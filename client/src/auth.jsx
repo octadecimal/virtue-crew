@@ -88,7 +88,7 @@ function Credentials({ kind, token, setMember, destination }) {
       <Feedback action={action} />
       {login
         ? <>
-          <p className="hint mt-4">Ask a crew admin for an invitation or a password reset link.</p>
+          <p className="hint mt-4 text-center">Ask a crew admin for an invitation or a password reset link.</p>
           <AppVersion className="login-version mt-2" />
         </>
         : <Link to="/login" className="text-link mt-4 inline-flex">Back to sign in</Link>}

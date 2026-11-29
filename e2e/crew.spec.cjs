@@ -132,6 +132,8 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
   const user = await browser.newPage();
   try {
     await admin.goto(`${app.origin}/admin/developer`);
+    await expect(admin.getByText('Ask a crew admin for an invitation or a password reset link.', { exact: true }))
+      .toHaveCSS('text-align', 'center');
     const loginVersion = admin.getByText(version, { exact: true });
     await expect(loginVersion).toBeVisible();
     await expect(loginVersion).toHaveCSS('text-align', 'center');
