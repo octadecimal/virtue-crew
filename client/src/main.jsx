@@ -1,5 +1,5 @@
 import { useHookstate } from '@hookstate/core';
-import { CalendarDays, Clock, LockKeyhole, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
+import { CalendarDays, Clock, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
 import { useCallback, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useOutletContext } from 'react-router-dom';
@@ -113,10 +113,7 @@ function Shell({ member, setMember, api }) {
       <header className="topbar shell-width">
         <Brand />
         <Navigation className="primary-nav" section={section} isAdmin={member.isAdmin} />
-        <div className="membership">
-          <LockKeyhole size={15} aria-hidden="true" />
-          <span>Stay connected</span>
-        </div>
+        <span className="tagline">Stay connected</span>
       </header>
       <main className="page shell-width" id="content" tabIndex={-1} ref={main}>
         <Outlet context={{ member, setMember, api, crew }} />

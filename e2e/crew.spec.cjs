@@ -132,7 +132,12 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
   try {
     await admin.goto(`${app.origin}/admin/developer`);
     await signIn(admin, username);
-    await expect(admin.getByText('1 member', { exact: true })).toBeVisible();
+    await expect(admin.getByRole('banner').getByText('Stay connected', { exact: true })).toBeVisible();
+    const crewLink = admin.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Crew', exact: true });
+    const main = admin.getByRole('main');
+    await crewLink.click();
+    await expect(main.getByText('1 member', { exact: true })).toBeVisible();
+    await admin.goBack();
     const section = admin.getByRole('region', { name: 'Users' });
     await section.getByLabel('Username').fill('direct-user');
     await section.getByLabel('Password').fill('direct-test-password');
@@ -140,7 +145,9 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
     await expect(section.getByText('Created user direct-user.')).toBeVisible();
     await expect(section.getByLabel('Username')).toBeEmpty();
     await expect(section.getByLabel('Password')).toBeEmpty();
-    await expect(admin.getByText('2 members', { exact: true })).toBeVisible();
+    await crewLink.click();
+    await expect(main.getByText('2 members', { exact: true })).toBeVisible();
+    await admin.goBack();
     await admin.setViewportSize({ width: 320, height: 800 });
     const tabs = admin.getByRole('navigation', { name: 'Admin sections' });
     for (const name of ['Invites', 'Members', 'Users', 'Developer']) await expect(tabs.getByRole('link', { name })).toBeVisible();
