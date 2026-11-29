@@ -137,19 +137,53 @@ app('the signed-in Guide works on small screens and with a keyboard', async ({ a
   const tagline = page.getByText('One day at a time, together.', { exact: true });
   const dialog = page.getByRole('dialog', { name: 'How Virtue Crew Works' });
   const close = dialog.getByRole('button', { name: 'Close', exact: true });
+  const heading = dialog.getByRole('heading', { level: 3 });
+  const back = dialog.getByRole('button', { name: 'Back', exact: true });
+  const next = dialog.getByRole('button', { name: 'Next', exact: true });
+  const done = dialog.getByRole('button', { name: 'Done', exact: true });
   await expect(guide).toBeVisible({ timeout: 5_000 });
   await guide.click();
   await expect(dialog).toBeVisible();
   await expect(close).toBeFocused();
-  await expect(dialog.getByRole('heading', { level: 3 })).toHaveText([
-    'Save Your Free Time', 'Find a Time Together', 'Confirm the Plan', 'Stay in Touch',
-  ]);
+  await expect(heading).toHaveText('Save Your Free Time');
+  await expect(back).toBeDisabled();
   const signOut = page.getByRole('button', { name: 'Sign out' });
   await signOut.evaluate(button => button.focus());
   await expect(close).toBeFocused();
-  await page.keyboard.press('End');
-  await expect(dialog.getByText(/chat status/)).toBeInViewport();
+
+  const content = dialog.getByRole('region', { name: 'Save Your Free Time' });
+  await content.press('End');
+  await expect(content.getByText(/Times are shown in Pacific time/)).toBeInViewport();
   await expect(close).toBeInViewport();
+  await expect(next).toBeInViewport();
+
+  const titles = ['Save Your Free Time', 'Find a Time Together', 'Confirm the Plan', 'Stay in Touch'];
+  const images = new Set();
+  for (const [index, title] of titles.entries()) {
+    const progress = `Page ${index + 1} of ${titles.length}`;
+    await expect(heading).toHaveText(title);
+    await expect(heading).toHaveAccessibleDescription(progress);
+    await expect(dialog.getByText(progress, { exact: true })).toBeInViewport();
+    const image = dialog.locator('img');
+    await expect.poll(() => image.evaluate(element => element.complete && element.naturalWidth > 0)).toBe(true);
+    images.add(await image.getAttribute('src'));
+    if (index < titles.length - 1) {
+      await next.press('Enter');
+      await expect(heading).toBeFocused();
+    }
+  }
+  expect(images.size).toBe(titles.length);
+  await expect(next).toHaveCount(0);
+  await expect(done).toBeInViewport();
+  await back.click();
+  await expect(heading).toHaveText('Confirm the Plan');
+  await next.click();
+  await done.press('Enter');
+  await expect(dialog).toBeHidden();
+  await expect(guide).toBeFocused();
+
+  await guide.click();
+  await expect(heading).toHaveText('Save Your Free Time');
   await close.click();
   await expect(dialog).toBeHidden();
   await expect(guide).toBeFocused();
@@ -172,9 +206,13 @@ app('the signed-in Guide works on small screens and with a keyboard', async ({ a
 
   await page.keyboard.press('Enter');
   await expect(close).toBeFocused();
+  await next.press('Enter');
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await expect(guide).toBeFocused();
+  await guide.press('Enter');
+  await expect(heading).toHaveText('Save Your Free Time');
+  await close.click();
   await signOut.click();
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   await expect(guide).toHaveCount(0);
