@@ -5,6 +5,7 @@ const { tmpdir } = require('node:os');
 const { dirname, join } = require('node:path');
 const { test } = require('node:test');
 const { DataSource } = require('typeorm');
+const sharp = require('sharp');
 const { bootstrapAdmin } = require('../dist/admin.js');
 const { activeAvailability, meetupSuggestions } = require('../dist/availability.js');
 const { hashPassword, newToken, tokenHash, verifyPassword } = require('../dist/credentials.js');
@@ -37,7 +38,8 @@ async function start(t, database, directory, verifierPath) {
     });
     return {
       status: response.status,
-      data: response.status === 204 ? undefined : await response.json(),
+      data: response.status === 204 ? undefined : response.headers.get('content-type') === 'image/jpeg'
+        ? Buffer.from(await response.arrayBuffer()) : await response.json(),
       cookie: response.headers.get('set-cookie')?.split(';')[0],
       headers: response.headers,
     };
@@ -375,6 +377,7 @@ test('invite claims are atomic and directory responses respect profile sharing',
   assert.deepEqual(me, {
     id: 2,
     displayName: me.username,
+    photoUrl: null,
     username: me.username,
     phone: '',
     sharePhone: true,
@@ -402,7 +405,7 @@ test('invite claims are atomic and directory responses respect profile sharing',
   assert.deepEqual(profileUpdate.data.areas, ['Eastside']);
   const { data: privateCrew } = await call('/crew', { cookie: admin });
   assert.deepEqual(privateCrew.find(member => member.id === 2), {
-    id: 2, displayName: 'Crew Peer', phone: null, availableToChat: false,
+    id: 2, displayName: 'Crew Peer', phone: null, availableToChat: false, photoUrl: null,
   });
   assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { sharePhone: true } })).status, 200);
   const { data: sharedCrew } = await call('/crew', { cookie: admin });
@@ -432,6 +435,52 @@ test('invite claims are atomic and directory responses respect profile sharing',
   assert.equal((await call('/crew', { cookie: admin })).data.find(member => member.id === 2).phone, null);
 
   assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { isAdmin: true } })).status, 400);
+});
+
+test('profile photos are bounded, private, and saved with the profile', async t => {
+  const { call, admin } = await fixture(t);
+  const { cookie } = await register(call, await invite(call, admin), 'photo-peer');
+  const patch = body => call('/me', { method: 'PATCH', cookie, body });
+  const photo = bytes => bytes.toString('base64');
+  const colored = (width, height, background) =>
+    sharp({ create: { width, height, channels: 3, background } }).jpeg();
+  const original = await colored(160, 160, 'red').withExif({ IFD0: { Artist: 'Private author' } }).toBuffer();
+  const saved = await patch({ displayName: 'Photo Peer', photo: photo(original) });
+  assert.equal(saved.status, 200);
+  assert.match(saved.data.photoUrl, /^\/api\/crew\/2\/photo\/[a-f0-9]+$/);
+  const path = saved.data.photoUrl.slice('/api'.length);
+  assert.equal((await call(path)).status, 401);
+  const image = await call(path, { cookie: admin });
+  assert.equal(image.status, 200);
+  assert.equal(image.headers.get('cache-control'), 'no-store');
+  const metadata = await sharp(image.data).metadata();
+  assert.equal(metadata.format, 'jpeg');
+  assert.equal(metadata.width, 160);
+  assert.equal(metadata.height, 160);
+  assert.equal(metadata.exif, undefined);
+  const { data: crew } = await call('/crew', { cookie: admin });
+  assert.equal(crew.find(member => member.id === 2).photoUrl, saved.data.photoUrl);
+  assert.ok(JSON.stringify(crew).length < 512);
+  assert.equal((await patch({ displayName: 'Edited' })).data.photoUrl, saved.data.photoUrl);
+  const wrongDimensions = await colored(160, 100, 'red').toBuffer();
+  const png = await colored(160, 160, 'red').png().toBuffer();
+  const truncated = Buffer.concat([original.subarray(0, -80), original.subarray(-2)]);
+  for (const bad of [42, '%%%=', photo(png), photo(wrongDimensions), photo(truncated), photo(Buffer.alloc(64 * 1024))]) {
+    assert.equal((await patch({ displayName: 'Must not save', photo: bad })).status, 400);
+  }
+  assert.equal((await patch({ phone: 'invalid', photo: null })).status, 400);
+  const { data: unchanged } = await call('/me', { cookie });
+  assert.equal(unchanged.displayName, 'Edited');
+  assert.equal(unchanged.photoUrl, saved.data.photoUrl);
+
+  const replacement = await patch({ photo: photo(await colored(160, 160, 'blue').toBuffer()) });
+  assert.equal(replacement.status, 200);
+  assert.notEqual(replacement.data.photoUrl, saved.data.photoUrl);
+  assert.equal((await call(path, { cookie: admin })).status, 404);
+  const newPath = replacement.data.photoUrl.slice('/api'.length);
+  assert.equal((await call(newPath, { cookie: admin })).status, 200);
+  assert.equal((await patch({ photo: null })).data.photoUrl, null);
+  assert.equal((await call(newPath, { cookie: admin })).status, 404);
 });
 
 test('reset supersession, access changes, and same-origin checks protect sessions', async t => {
@@ -809,6 +858,7 @@ test('upgrading preserves confirmed meetups and deduplicates a member’s legacy
     assert.equal((await migrated.run(db => db.query('SELECT last_login_at FROM members')))[0].last_login_at, null);
   } finally { await migrated.onApplicationShutdown(); }
   const { cookie } = await call('/auth/login', { method: 'POST', body: adminCredentials });
+  assert.equal((await call('/me', { cookie })).data.photoUrl, null);
   const { data } = await call('/me/availability', { cookie });
   assert.equal(data.windows.length, 1501);
   assert.deepEqual(data.windows[0], { start: startTime, end: endTime });
@@ -973,6 +1023,13 @@ test('demo scenario discovery and reset require the root admin and seed a comple
     method: 'POST', cookie: maya.cookie, body: { username: 'new-demo', password: 'test' },
   })).status, 400);
   const { data: crew } = await call('/crew', { cookie: maya.cookie });
+  assert.deepEqual(crew.filter(member => member.photoUrl).map(member => member.displayName), ['Avery Reed', 'Maya Chen', 'Sam Brooks']);
+  for (const member of crew.filter(member => member.photoUrl)) {
+    const image = await call(member.photoUrl.slice('/api'.length), { cookie: maya.cookie });
+    assert.equal(image.status, 200);
+    const { width, height } = await sharp(image.data).metadata();
+    assert.deepEqual({ width, height }, { width: 160, height: 160 });
+  }
   assert.equal(crew.filter(member => member.phone).length, 13);
   assert.equal(crew.find(member => member.displayName === 'Jordan Lee').phone, '702-555-0102');
   assert.equal(crew.find(member => member.displayName === 'Priya Shah').phone, null);
