@@ -104,6 +104,10 @@ Run `sudo systemctl restart virtue-crew.service` and check `curl --fail http://1
 
 After provisioning, use root-admin-capable releases for rollback so the operator credential remains available. Root sign-in is unavailable when the verifier setting is removed. If you later re-enable it, generate a fresh verifier to invalidate any previous root sessions.
 
+### Load the Crew demo
+
+Production releases include **Admin → Developer → Load Crew demo** for the configured root admin. To load it, confirm your current password and choose a separate private password for `demo01` through `demo19`. Loading keeps the root account and profile, clears availability, meetups, links and sessions, and replaces all other members with demo accounts. `demo20` stays inactive. The normal release rollout makes this action available on existing VMs. Demo data is created only when you confirm the action in the app.
+
 ### Recover a legacy username collision
 
 If a regular account already uses `dylanh` in any casing, provisioning stops with an error. Stop the app and take a SQLite-consistent backup. Confirm the existing row is the legacy account (`root_credential_id IS NULL`) and rename it to an unused username through SQLite, preserving its member ID and related records. Restart with the verifier configured, then confirm the legacy member can use their new username and the operator can sign in as `dylanh`. Only perform this rename after confirming who owns the legacy account. If ownership is unknown, resolve the account with the operator before restoring its access.

@@ -985,6 +985,7 @@ test('upgrading the earlier Developer preview preserves login history and recogn
     await migrated.onApplicationShutdown();
   }
 });
+
 test('upgrading keeps previously saved emails private until their owners opt in', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-email-sharing-migration-'));
   const path = join(directory, 'test.sqlite');
@@ -1023,6 +1024,76 @@ test('upgrading keeps previously saved emails private until their owners opt in'
   assert.equal((await directoryMember()).email, email);
 });
 
+test('production demo loading requires a separate password and preserves data on rejection', async t => {
+  const previousEnabled = process.env.DEMO_SCENARIOS;
+  const previousNodeEnv = process.env.NODE_ENV;
+  let db;
+  t.after(async () => {
+    await db?.onApplicationShutdown();
+    for (const [key, value] of [['DEMO_SCENARIOS', previousEnabled], ['NODE_ENV', previousNodeEnv]]) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  delete process.env.DEMO_SCENARIOS;
+  process.env.NODE_ENV = 'production';
+  const rootPassword = 'root-test-password';
+  const demoPassword = 'private-demo-password';
+  const { call, admin, path } = await rootFixture(t, rootPassword);
+  const login = (username, password) => call('/auth/login', { method: 'POST', body: { username, password } });
+  const root = (await login('dylanh', rootPassword)).cookie;
+  const scenarios = '/admin/database/scenarios';
+  const reset = (cookie, demoPassword, currentPassword = rootPassword) => call('/admin/database/reset', {
+    method: 'POST', cookie, body: { scenario: 'crew-demo', currentPassword, demoPassword },
+  });
+  db = await openDatabase(path);
+  assert.deepEqual(await db.run(sql => sql.query('SELECT username FROM members ORDER BY username')),
+    [{ username: 'crew-admin' }, { username: 'dylanh' }]);
+  await invite(call, root);
+  await db.run(async sql => {
+    await sql.query("INSERT INTO meetups(title, start_date, end_date, duration_minutes, organizer_id) VALUES ('Existing meetup', '2027-01-01', '2027-01-01', 60, 1)");
+    await sql.query('INSERT INTO member_availability(member_id, start, end) VALUES (1, 1, 2)');
+  });
+  const snapshot = () => db.run(async sql => {
+    const rows = [];
+    for (const table of ['members', 'member_availability', 'meetups', 'access_links', 'sessions']) {
+      rows.push(await sql.query(`SELECT * FROM ${table}`));
+    }
+    return rows;
+  });
+
+  await t.test('invalid production requests leave the database intact', async () => {
+    const before = await snapshot();
+    assert.equal((await call(scenarios, { cookie: admin })).status, 403);
+    assert.equal((await reset(admin, demoPassword)).status, 403);
+    assert.equal((await reset(root, demoPassword, 'incorrect-password')).status, 403);
+    for (const invalid of [undefined, 'test', ' '.repeat(8), 'x'.repeat(129), 12345678]) {
+      const response = await reset(root, invalid);
+      assert.equal(response.status, 400);
+      assert.match(response.data.message, /8–128 characters/);
+    }
+    const reused = await reset(root, rootPassword);
+    assert.equal(reused.status, 400);
+    assert.match(reused.data.message, /different/i);
+    assert.deepEqual(await snapshot(), before);
+  });
+
+  await t.test('the selected password signs in active demo members', async () => {
+    assert.deepEqual((await call(scenarios, { cookie: root })).data,
+      [{ id: 'crew-demo', title: 'Crew demo', requiresDemoPassword: true }]);
+    assert.equal((await reset(root, demoPassword)).status, 204);
+    assert.equal((await call('/me', { cookie: root })).status, 401);
+    assert.equal((await call('/me', { cookie: admin })).status, 401);
+    assert.equal((await login('demo02', 'test')).status, 401);
+    assert.equal((await login('demo02', rootPassword)).status, 401);
+    assert.equal((await login('demo20', demoPassword)).status, 401);
+    const demo = await login('demo02', demoPassword);
+    assert.equal(demo.status, 204);
+    assert.equal((await call('/me', { cookie: demo.cookie })).data.username, 'demo02');
+    assert.equal((await login('dylanh', rootPassword)).status, 204);
+  });
+});
+
 test('demo scenario discovery and reset require the root admin and seed a complete crew', async t => {
   t.mock.method(Date, 'now', () => Date.parse('2026-11-30T20:00:00.000Z'));
   const previousEnabled = process.env.DEMO_SCENARIOS;
@@ -1034,6 +1105,7 @@ test('demo scenario discovery and reset require the root admin and seed a comple
     }
   });
   delete process.env.DEMO_SCENARIOS;
+  process.env.NODE_ENV = 'test';
   const rootPassword = 'test';
   const { call, admin, path } = await rootFixture(t, rootPassword);
   const login = (username, password) => call('/auth/login', { method: 'POST', body: { username, password } });
@@ -1047,11 +1119,8 @@ test('demo scenario discovery and reset require the root admin and seed a comple
   assert.equal((await reset(root)).status, 400);
 
   process.env.DEMO_SCENARIOS = '1';
-  process.env.NODE_ENV = 'production';
-  assert.deepEqual((await call(scenarios, { cookie: root })).data, []);
-  assert.equal((await reset(root)).status, 400);
-  process.env.NODE_ENV = 'test';
-  assert.deepEqual((await call(scenarios, { cookie: root })).data, [{ id: 'crew-demo', title: 'Crew demo' }]);
+  assert.deepEqual((await call(scenarios, { cookie: root })).data,
+    [{ id: 'crew-demo', title: 'Crew demo', requiresDemoPassword: false }]);
   assert.equal((await reset(admin)).status, 403);
   assert.equal((await reset(root, 'unknown')).status, 400);
   assert.equal((await reset(root, 'crew-demo', 'wrong')).status, 403);
