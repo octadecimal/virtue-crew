@@ -3,6 +3,7 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 const scryptOptions = { N: 2 ** 15, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
 const saltBytes = 16;
 const keyBytes = 32;
+export const passwordHashPattern = /^scrypt\$([a-f0-9]{32})\$([a-f0-9]{64})$/;
 
 function derive(password: string, salt: Buffer): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -20,7 +21,7 @@ export async function hashPassword(password: string) {
 }
 
 export async function verifyPassword(password: string, hash?: string) {
-  const match = hash?.match(/^scrypt\$([a-f0-9]{32})\$([a-f0-9]{64})$/);
+  const match = hash?.match(passwordHashPattern);
   const salt = match ? Buffer.from(match[1], 'hex') : Buffer.alloc(saltBytes);
   const key = await derive(password, salt);
   return timingSafeEqual(key, match ? Buffer.from(match[2], 'hex') : Buffer.alloc(keyBytes)) && Boolean(match);

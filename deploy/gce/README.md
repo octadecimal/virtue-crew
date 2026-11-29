@@ -72,14 +72,43 @@ Check Medspread's existing HTTPS health after the reload. Caddy manages the Virt
 
 Set the **repository variable** `VIRTUE_CREW_DEPLOY_ENABLED=true` after setup. Push an approved change to master or use **Re-run all jobs** on the current master CI run to build and publish a fresh artifact. Check that the deploy job confirms HTTPS health and matches the public HTML to the tested archive. On the VM, `readlink /opt/virtue-crew/releases/current` shows the running release's commit SHA and Actions artifact ID.
 
-Create the first admin on the VM as the app user. The CLI prompts for the password.
+### Provision or rotate the root admin
+
+Use an operator SSH session after a root-admin-capable release is installed. Choose a long, unique password in a password manager. The CLI reads it without echo and emits the verifier. The config directory is outside the release tree and the SQLite state directory. Only the operator can write it, and the service can read it through its group. Enter a privileged shell with `sudo -s`, then run the following.
 
 ```sh
-sudo -u virtue-crew env DB_PATH=/var/lib/virtue-crew/virtue-crew.sqlite \
-  /usr/local/bin/node /opt/virtue-crew/releases/current/server/dist/admin.js crew-admin
+(
+  set -eu
+  umask 077
+  install -d -o root -g virtue-crew -m 0750 /etc/virtue-crew
+  next=$(mktemp /etc/virtue-crew/root-admin.verifier.XXXXXX)
+  trap 'rm -f -- "$next"' EXIT
+  sudo -u virtue-crew /usr/local/bin/node \
+    /opt/virtue-crew/releases/current/server/dist/admin.js --root-verifier > "$next"
+  test -s "$next"
+  chgrp virtue-crew "$next"
+  chmod 0640 "$next"
+  mv -f -- "$next" /etc/virtue-crew/root-admin.verifier
+)
+exit
 ```
 
-Open [Virtue Crew](https://www.virtue-crew.com/), sign in and verify a reload keeps the session. A restart should preserve accounts, profiles and confirmed meetups. Use `sudo journalctl -u virtue-crew.service` to inspect app logs.
+On first provisioning, run `sudo systemctl edit virtue-crew.service` and add this drop-in. Keep the verifier and drop-in with the VM's protected configuration backups.
+
+```ini
+[Service]
+Environment=ROOT_ADMIN_VERIFIER_FILE=/etc/virtue-crew/root-admin.verifier
+```
+
+Run `sudo systemctl restart virtue-crew.service` and check `curl --fail http://127.0.0.1:3081/api/health`. Sign in as `dylanh` and verify a reload keeps the session. Startup provisions the account on empty or populated SQLite databases. A restart with the same verifier preserves its identity and sessions. To rotate, repeat the verifier replacement and restart with a new password, then verify the old password and existing root sessions are rejected. Keep the verifier out of Git, deployment artifacts, and logs. Use `sudo journalctl -u virtue-crew.service` to inspect startup errors.
+
+After provisioning, use root-admin-capable releases for rollback so the operator credential remains available. Root sign-in is unavailable when the verifier setting is removed. If you later re-enable it, generate a fresh verifier to invalidate any previous root sessions.
+
+### Recover a legacy username collision
+
+If a regular account already uses `dylanh` in any casing, provisioning stops with an error. Stop the app and take a SQLite-consistent backup. Confirm the existing row is the legacy account (`root_credential_id IS NULL`) and rename it to an unused username through SQLite, preserving its member ID and related records. Restart with the verifier configured, then confirm the legacy member can use their new username and the operator can sign in as `dylanh`. Only perform this rename after confirming who owns the legacy account. If ownership is unknown, resolve the account with the operator before restoring its access.
+
+### Release recovery
 
 The VM restores the previous release if the new process fails either the loopback database health check or the HTML comparison. A public HTTPS failure after loopback passes fails the Actions job. Check Caddy and DNS, then roll back if the release is responsible. To pause automatic deployments set `VIRTUE_CREW_DEPLOY_ENABLED=false` and let any active deployment finish. An operator can switch to the last healthy release with the following command.
 

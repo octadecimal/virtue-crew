@@ -26,22 +26,22 @@ export function Admin({ section }) {
 }
 
 function Developer() {
-  const { api, setMember } = useOutletContext();
+  const { api, setMember, member } = useOutletContext();
+  const canReset = member.username.toLowerCase() === 'dylanh';
   const [open, setOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
   const action = useAction();
 
   function changeOpen(next) {
     if (action.pending) return;
     setOpen(next);
-    if (!next) { setCurrentPassword(''); setNewPassword(''); action.clear(); }
+    if (!next) { setCurrentPassword(''); action.clear(); }
   }
 
   function reset(event) {
     event.preventDefault();
     action.run(async () => {
-      await api('/admin/database/reset', { method: 'POST', body: { currentPassword, newPassword } });
+      await api('/admin/database/reset', { method: 'POST', body: { currentPassword } });
       setMember(null);
     });
   }
@@ -52,15 +52,14 @@ function Developer() {
       <h2>Database</h2>
       <div className="mt-3 flex flex-wrap gap-2">
         <AlertDialog.Root open={open} onOpenChange={changeOpen}>
-          <AlertDialog.Trigger asChild><Button>Reset database</Button></AlertDialog.Trigger>
+          <AlertDialog.Trigger asChild><Button disabled={!canReset}>Reset database</Button></AlertDialog.Trigger>
           <AlertDialog.Portal>
             <AlertDialog.Overlay className="dialog-overlay" />
             <AlertDialog.Content className="dialog" onEscapeKeyDown={(event) => action.pending && event.preventDefault()}>
               <AlertDialog.Title asChild><h2>Reset database</h2></AlertDialog.Title>
-              <AlertDialog.Description className="subtitle">This permanently deletes all crew data and sessions. The only account afterward will be the admin dylanh.</AlertDialog.Description>
+              <AlertDialog.Description className="subtitle">This permanently deletes all crew data and sessions. Sign back in as dylanh with your current password.</AlertDialog.Description>
               <form onSubmit={reset} className="grid gap-3 mt-4">
                 <Field label="Your current password" type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} />
-                <Field label="New password for dylanh" type="password" autoComplete="new-password" minLength={8} maxLength={128} required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} />
                 <Feedback action={action} />
                 <div className="dialog-actions">
                   <AlertDialog.Cancel asChild><Button variant="quiet" disabled={action.pending}>Cancel</Button></AlertDialog.Cancel>
@@ -72,6 +71,7 @@ function Developer() {
         </AlertDialog.Root>
         <Button variant="quiet" disabled>Seed dummy data</Button>
       </div>
+      {!canReset && <p className="hint mt-2">Only the configured root admin dylanh can reset the database.</p>}
     </section>
     <CreateUser />
     </>
@@ -265,7 +265,8 @@ function Members({ generate, generating }) {
                 </span>
               </div>
               <p className="hint break-all">@{person.username}</p>
-              {person.active && (
+              {person.operatorManaged && <p className="hint">Account access is managed by the operator.</p>}
+              {person.active && !person.operatorManaged && (
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Button variant="quiet" disabled={generating || action.pending} onClick={() => generate(person.id)}>
                     Generate reset link

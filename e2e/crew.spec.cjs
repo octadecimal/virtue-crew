@@ -2,7 +2,7 @@ const { test, expect } = require('@playwright/test');
 const { execFileSync, spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { once } = require('node:events');
-const { mkdtemp, rm } = require('node:fs/promises');
+const { mkdtemp, rm, writeFile } = require('node:fs/promises');
 const { createServer } = require('node:net');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -34,6 +34,7 @@ const app = test.extend({
       HOST: '127.0.0.1',
       DB_PATH: directory && join(directory, 'crew.sqlite'),
     };
+    delete env.ROOT_ADMIN_VERIFIER_FILE;
     let child;
     let container;
 
@@ -41,7 +42,8 @@ const app = test.extend({
       let address;
       if (image) {
         container = docker(['run', '--detach', '--name', name,
-          '--publish', '127.0.0.1::8080', '--volume', `${name}:/data`, image]);
+          '--publish', '127.0.0.1::8080', '--volume', `${name}:/data`,
+          ...(env.ROOT_ADMIN_VERIFIER_FILE ? ['--env', 'ROOT_ADMIN_VERIFIER_FILE=/data/root.verifier'] : []), image]);
         address = docker(['port', container, '8080/tcp']);
       } else {
         env.PORT = String(await localPort());
@@ -76,7 +78,18 @@ const app = test.extend({
       const input = `${password}\n`;
       if (container) docker(['exec', '-i', container, 'node', ...args], { input });
       else execFileSync(process.execPath, args, { cwd: appDir, env, input, timeout: 10_000 });
-      await use({ origin, restart: async () => { await stop(); return start(); } });
+      await use({ origin, restart: async () => { await stop(); return start(); }, configureRoot: async () => {
+        if (container) {
+          docker(['exec', '-i', container, 'sh', '-c', 'node server/dist/admin.js --root-verifier > /data/root.verifier'], { input });
+          env.ROOT_ADMIN_VERIFIER_FILE = '/data/root.verifier';
+        } else {
+          const verifier = execFileSync(process.execPath, ['server/dist/admin.js', '--root-verifier'], { cwd: appDir, env, input });
+          env.ROOT_ADMIN_VERIFIER_FILE = join(directory, 'root.verifier');
+          await writeFile(env.ROOT_ADMIN_VERIFIER_FILE, verifier);
+        }
+        await stop();
+        return start();
+      } });
     } finally {
       if (container) console.log(docker(['logs', container]));
       await stop();
@@ -153,32 +166,35 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
   }
 });
 
-app('developer reset requires confirmation and signs in with the replacement account', async ({ app, page }) => {
-  await page.goto(`${app.origin}/admin/developer`);
-  await signIn(page, username);
-  await expect(page).toHaveURL(`${app.origin}/admin/developer`);
+app('developer reset is restricted to the configured operator', async ({ app, browser }) => {
+  const ordinary = await browser.newPage();
+  await ordinary.goto(`${app.origin}/admin/developer`);
+  await signIn(ordinary, username);
+  await expect(ordinary.getByRole('button', { name: 'Reset database' })).toBeDisabled();
+  await expect(ordinary.getByText(/Only the configured root admin/)).toBeVisible();
+  await ordinary.close();
+  const origin = await app.configureRoot();
+  const page = await browser.newPage();
+  await page.goto(`${origin}/admin/developer`);
+  await signIn(page, 'dylanh');
   await expect(page.getByRole('button', { name: 'Seed dummy data' })).toBeDisabled();
   await page.getByRole('button', { name: 'Reset database' }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.getByText(/permanently deletes all crew data and sessions/i)).toBeVisible();
   await dialog.getByLabel('Your current password').fill('incorrect-password');
-  await dialog.getByLabel('New password for dylanh').fill('replacement-test-password');
   await dialog.getByRole('button', { name: 'Reset database' }).click();
   await expect(dialog.getByText('Current password is incorrect.')).toBeVisible();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
-  await expect(dialog).toBeHidden();
   await page.getByRole('button', { name: 'Reset database' }).click();
   await expect(dialog.getByText('Current password is incorrect.')).toBeHidden();
-  await expect(dialog.getByLabel('New password for dylanh')).toBeEmpty();
+  await expect(dialog.getByLabel('Your current password')).toBeEmpty();
   await dialog.getByLabel('Your current password').fill(password);
-  await dialog.getByLabel('New password for dylanh').fill('replacement-test-password');
   await dialog.getByRole('button', { name: 'Reset database' }).click();
   await expect(page).toHaveURL(/\/login\?next=/);
-  await page.getByLabel('Username').fill('dylanh');
-  await page.getByLabel('Password').fill('replacement-test-password');
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page).toHaveURL(`${app.origin}/admin/developer`);
+  await signIn(page, 'dylanh');
+  await expect(page).toHaveURL(`${origin}/admin/developer`);
   await expect(page.getByRole('heading', { name: 'Database' })).toBeVisible();
+  await page.close();
 });
 
 app('two devices coordinate a meetup and keep their data after replacement', async ({ app, browser }) => {

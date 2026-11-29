@@ -4,7 +4,7 @@ Virtue Crew is an invite-only app for finding meetup times and staying in touch.
 
 ## Run locally
 
-Install Node.js 24 and run the following from the repository root in PowerShell. The admin command prompts for a password and creates the first administrator in the local SQLite database. Choose the username you want to use in place of `crew-admin`.
+Install Node.js 24 and run the following from the repository root in PowerShell. The admin command prompts for a password and creates the first administrator in the local SQLite database. Choose the username you want to use in place of `crew-admin`, or use the operator-managed `dylanh` account described below.
 
 ```powershell
 npm ci
@@ -17,6 +17,25 @@ npm start
 ```
 
 Open [Virtue Crew](http://127.0.0.1:8080) and sign in with the account you created. Open **Invites** to generate links to share with crew members. Each invite can be used once and expires after 24 hours.
+
+### Provision or rotate the local root admin
+
+Build the app and configure `HOST`, `PORT`, and `DB_PATH` as above. You can skip the `crew-admin` bootstrap when you provision `dylanh`. With the app stopped, run the following in PowerShell. Use a long, unique password from a password manager. The CLI prompts without echo and writes a password verifier. Keep the file in your private user directory, outside the checkout and the database directory.
+
+```powershell
+$rootAdminDir = Join-Path $env:LOCALAPPDATA 'VirtueCrew'
+New-Item -ItemType Directory -Force -Path $rootAdminDir | Out-Null
+$env:ROOT_ADMIN_VERIFIER_FILE = Join-Path $rootAdminDir 'root-admin.verifier'
+$next = "$env:ROOT_ADMIN_VERIFIER_FILE.new"
+node server/dist/admin.js --root-verifier | Set-Content -Encoding Ascii -LiteralPath $next -ErrorAction Stop
+if ($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $next).Length -eq 0) { throw 'Verifier generation failed.' }
+Move-Item -LiteralPath $next -Destination $env:ROOT_ADMIN_VERIFIER_FILE -Force -ErrorAction Stop
+npm start
+```
+
+Start the app with the same `ROOT_ADMIN_VERIFIER_FILE` path in future shells. Sign in as `dylanh` with the password you entered. The account is created on startup, including when SQLite has existing members or is recreated. A restart with the same verifier preserves root sessions. To rotate, stop the app and repeat the verifier generation and restart with a new password. Startup revokes existing root sessions when it sees the new verifier. Keep a protected backup of the verifier alongside your recovery materials.
+
+`dylanh` is reserved regardless of case. If startup reports a legacy account with that username, back up SQLite and use the [collision recovery procedure](deploy/gce/README.md#recover-a-legacy-username-collision) before starting again.
 
 ## Run with Docker
 
