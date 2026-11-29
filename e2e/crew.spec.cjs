@@ -187,8 +187,10 @@ app('developer reset is restricted to the configured operator', async ({ app, br
   const origin = await app.configureRoot();
   const page = await browser.newPage();
   await page.goto(`${origin}/admin/developer`);
+  const scenarios = page.waitForResponse(response => new URL(response.url()).pathname === '/api/admin/database/scenarios');
   await signIn(page, 'dylanh');
-  await expect(page.getByRole('button', { name: 'Seed dummy data' })).toBeDisabled();
+  expect(await (await scenarios).json()).toEqual([]);
+  await expect(page.getByRole('button', { name: 'Load Crew demo' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Reset database' }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.getByText(/permanently deletes all crew data and sessions/i)).toBeVisible();

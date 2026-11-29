@@ -27,11 +27,37 @@ export function Admin({ section }) {
 }
 
 function Developer() {
-  const { api, setMember, member } = useOutletContext();
+  const { member } = useOutletContext();
   const canReset = member.username.toLowerCase() === 'dylanh';
+
+  return (
+    <>
+      <section aria-label="Database">
+        <h2>Database</h2>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <DatabaseReset disabled={!canReset} />
+          {canReset && <DatabaseScenarios />}
+        </div>
+        {!canReset && <p className="hint mt-2">Only the configured root admin dylanh can reset the database.</p>}
+      </section>
+      <CreateUser />
+    </>
+  );
+}
+
+function DatabaseScenarios() {
+  const { api } = useOutletContext();
+  const { data, error, refresh } = useResource('/admin/database/scenarios', api);
+  if (error) return <RequestError onRetry={refresh}>{error}</RequestError>;
+  return data?.map(scenario => <DatabaseReset key={scenario.id} scenario={scenario} />);
+}
+
+function DatabaseReset({ disabled, scenario }) {
+  const { api, setMember } = useOutletContext();
   const [open, setOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const action = useAction();
+  const label = scenario ? `Load ${scenario.title}` : 'Reset database';
 
   function changeOpen(next) {
     if (action.pending) return;
@@ -42,40 +68,34 @@ function Developer() {
   function reset(event) {
     event.preventDefault();
     action.run(async () => {
-      await api('/admin/database/reset', { method: 'POST', body: { currentPassword } });
+      await api('/admin/database/reset', { method: 'POST', body: { currentPassword, scenario: scenario?.id } });
       setMember(null);
     });
   }
 
   return (
-    <>
-    <section aria-label="Database">
-      <h2>Database</h2>
-      <div className="mt-3 flex flex-wrap gap-2">
-        <AlertDialog.Root open={open} onOpenChange={changeOpen}>
-          <AlertDialog.Trigger asChild><Button disabled={!canReset}>Reset database</Button></AlertDialog.Trigger>
-          <AlertDialog.Portal>
-            <AlertDialog.Overlay className="dialog-overlay" />
-            <AlertDialog.Content className="dialog" onEscapeKeyDown={(event) => action.pending && event.preventDefault()}>
-              <AlertDialog.Title asChild><h2>Reset database</h2></AlertDialog.Title>
-              <AlertDialog.Description className="subtitle">This permanently deletes all crew data and sessions. Sign back in as dylanh with your current password.</AlertDialog.Description>
-              <form onSubmit={reset} className="grid gap-3 mt-4">
-                <Field label="Your current password" type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} />
-                <Feedback action={action} />
-                <div className="dialog-actions">
-                  <AlertDialog.Cancel asChild><Button variant="quiet" disabled={action.pending}>Cancel</Button></AlertDialog.Cancel>
-                  <Button type="submit" disabled={action.pending}>Reset database</Button>
-                </div>
-              </form>
-            </AlertDialog.Content>
-          </AlertDialog.Portal>
-        </AlertDialog.Root>
-        <Button variant="quiet" disabled>Seed dummy data</Button>
-      </div>
-      {!canReset && <p className="hint mt-2">Only the configured root admin dylanh can reset the database.</p>}
-    </section>
-    <CreateUser />
-    </>
+    <AlertDialog.Root open={open} onOpenChange={changeOpen}>
+      <AlertDialog.Trigger asChild><Button variant={scenario ? 'quiet' : undefined} disabled={disabled}>{label}</Button></AlertDialog.Trigger>
+      <AlertDialog.Portal>
+        <AlertDialog.Overlay className="dialog-overlay" />
+        <AlertDialog.Content className="dialog" onEscapeKeyDown={(event) => action.pending && event.preventDefault()}>
+          <AlertDialog.Title asChild><h2>{label}</h2></AlertDialog.Title>
+          <AlertDialog.Description className="subtitle">
+            {scenario
+              ? `This permanently deletes all members except dylanh, clears all availability, meetups, links and sessions, and loads ${scenario.title}. Sign back in with your current password.`
+              : 'This permanently deletes all crew data and sessions. Sign back in as dylanh with your current password.'}
+          </AlertDialog.Description>
+          <form onSubmit={reset} className="grid gap-3 mt-4">
+            <Field label="Your current password" type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} />
+            <Feedback action={action} />
+            <div className="dialog-actions">
+              <AlertDialog.Cancel asChild><Button variant="quiet" disabled={action.pending}>Cancel</Button></AlertDialog.Cancel>
+              <Button type="submit" disabled={action.pending}>{label}</Button>
+            </div>
+          </form>
+        </AlertDialog.Content>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
   );
 }
 
