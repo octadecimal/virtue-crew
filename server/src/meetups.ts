@@ -4,7 +4,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import type { EntityManager } from 'typeorm';
-import { activeAvailability, availableMembers, bestDailySuggestion, meetupSuggestions, suggestionDetails } from './availability';
+import { activeAvailability, availableMembers, bestDailySuggestion, meetupSuggestions, proposalScheduleFits, suggestionDetails } from './availability';
 import { Accounts } from './auth';
 import { flag, id, object, trimmed } from './input';
 import { dateBounds, day, minute, pacificTime, timestamp, utcDate, type Suggestion, type Window } from './schedule';
@@ -48,6 +48,12 @@ function meetupSummary(meetup: Meetup) {
     proposedStart: meetup.proposed_start === null ? null : new Date(meetup.proposed_start).toISOString(),
     proposalVersion: meetup.proposal_version,
   };
+}
+
+function inviteeProposal(meetup: Meetup, memberId: number) {
+  if (meetup.organizer_id === memberId || meetup.confirmed_start !== null || meetup.proposed_start === null) return [];
+  const start = meetup.proposed_start;
+  return [{ id: meetup.id, start, end: start + meetup.duration_minutes * minute }];
 }
 
 async function findMeetup(db: EntityManager, meetupId: string) {
@@ -102,9 +108,17 @@ export class MeetupController {
 
   @Get()
   meetups(@Req() request: Request) {
-    return this.accounts.asMember(request, async db => {
-      const rows = await db.query<Meetup[]>(meetupSelect + ' ORDER BY m.start_date, m.id');
-      return rows.map(meetupSummary);
+    return this.accounts.asMember(request, async (db, member) => {
+      const rows = await db.query<(Meetup & { rsvp: string | null })[]>(`
+        SELECT m.*, organizer.display_name AS organizer_name, r.answer AS rsvp
+        FROM meetups m JOIN members organizer ON organizer.id = m.organizer_id
+        LEFT JOIN meetup_rsvps r ON r.meetup_id = m.id AND r.member_id = ?
+          AND r.member_id <> m.organizer_id AND r.proposal_version = m.proposal_version
+          AND m.confirmed_start IS NULL AND m.proposed_start IS NOT NULL
+        ORDER BY m.start_date, m.id
+      `, [member.id]);
+      const fits = await proposalScheduleFits(db, member, rows.flatMap(row => inviteeProposal(row, member.id)));
+      return rows.map(row => ({ ...meetupSummary(row), rsvp: row.rsvp, proposalFitsSchedule: fits.get(row.id) ?? null }));
     });
   }
 
@@ -129,7 +143,7 @@ export class MeetupController {
 
   @Get(':id')
   async meetup(@Req() request: Request, @Param('id') meetupId: string) {
-    const { meetup, bounds, schedules, memberId, total, rsvp, tally } = await this.accounts.asMember(request, async (db, member) => {
+    const { meetup, bounds, schedules, memberId, total, rsvp, tally, proposalFitsSchedule } = await this.accounts.asMember(request, async (db, member) => {
       const meetup = await findMeetup(db, meetupId);
       const members = await activeMembers(db);
       const bounds = dateBounds(meetup.start_date, meetup.end_date);
@@ -153,7 +167,11 @@ export class MeetupController {
           awaitingReply: invitees - counts.yes - counts.maybe - counts.no,
         };
       }
-      return { meetup, bounds, schedules, memberId: member.id, total: members.length, rsvp: saved?.answer ?? null, tally };
+      const fits = await proposalScheduleFits(db, member, inviteeProposal(meetup, member.id));
+      return {
+        meetup, bounds, schedules, memberId: member.id, total: members.length,
+        rsvp: saved?.answer ?? null, tally, proposalFitsSchedule: fits.get(meetup.id) ?? null,
+      };
     });
     const organizer = memberId === meetup.organizer_id;
     return {
@@ -164,6 +182,7 @@ export class MeetupController {
       responded: availableMembers(schedules, bounds).size,
       total,
       rsvp,
+      proposalFitsSchedule,
       ...(organizer && { rsvpTally: tally }),
     };
   }

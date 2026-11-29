@@ -19,38 +19,48 @@ export function Meetups() {
       {!data && !error && <Loading />}
       {data && (data.length ? (
         <>
-          <MeetupGroup title="Finding a time" meetups={data.filter((meetup) => !meetup.confirmedStart)} />
-          <MeetupGroup title="Confirmed" meetups={data.filter((meetup) => meetup.confirmedStart)} />
+          <MeetupGroup title="Finding a time" meetups={data.filter((meetup) => !meetup.confirmedStart)} refresh={refresh} />
+          <MeetupGroup title="Confirmed" meetups={data.filter((meetup) => meetup.confirmedStart)} refresh={refresh} />
         </>
       ) : <p className="note">No meetups yet. Create one to find a time together.</p>)}
     </>
   );
 }
 
-function MeetupGroup({ title, meetups }) {
+function MeetupGroup({ title, meetups, refresh }) {
   if (!meetups.length) return null;
   return (
     <section className="mb-6">
       <h2 className="mb-3">{title}</h2>
       <ul className="grid gap-2.5">
-        {meetups.map((meetup) => (
-          <li key={meetup.id}>
-            <Link to={`/meetups/${meetup.id}`} className="panel meetup-link">
-              <span className="avatar"><CalendarDays size={17} aria-hidden="true" /></span>
-              <span className="min-w-0 break-words">
-                <strong className="block font-semibold">{meetup.title}</strong>
-                <span className="hint mt-1 block">
-                  {meetup.confirmedStart ? pacificTimestamp(meetup.confirmedStart) : dateRange(meetup.startDate, meetup.endDate)}
-                  {' · '}{durationLabel(meetup.durationMinutes)}
-                </span>
-              </span>
-              <ChevronRight size={17} className="ml-auto shrink-0 text-muted" aria-hidden="true" />
-            </Link>
-          </li>
-        ))}
+        {meetups.map((meetup) => <MeetupRow key={meetup.id} meetup={meetup} refresh={refresh} />)}
       </ul>
     </section>
   );
+}
+
+function MeetupRow({ meetup, refresh }) {
+  const start = meetup.confirmedStart ?? meetup.proposedStart;
+  const canReply = typeof meetup.proposalFitsSchedule === 'boolean';
+  return <li className="panel meetup-row">
+    <Link to={`/meetups/${meetup.id}`} className="meetup-link">
+      <span className="avatar"><CalendarDays size={17} aria-hidden="true" /></span>
+      <span className="min-w-0 break-words">
+        <strong className="block font-semibold">{meetup.title}</strong>
+        <span className="hint mt-1 block">
+          {!meetup.confirmedStart && meetup.proposedStart && 'Proposed · '}
+          {start ? pacificTimestamp(start) : dateRange(meetup.startDate, meetup.endDate)}
+          {' · '}{durationLabel(meetup.durationMinutes)}
+        </span>
+        {!start && <span className="hint mt-1 block">Waiting for a proposed time</span>}
+      </span>
+      {!canReply && <ChevronRight size={17} className="ml-auto shrink-0 text-muted" aria-hidden="true" />}
+    </Link>
+    {canReply && <>
+      <RsvpControls meetup={meetup} refresh={refresh} inline />
+      <ScheduleFit fits={meetup.proposalFitsSchedule} />
+    </>}
+  </li>;
 }
 
 export function NewMeetup() {
@@ -135,15 +145,6 @@ function MeetupPage({ id }) {
     });
   }
 
-  function respond(answer) {
-    update.run(async () => {
-      await api(`${path}/rsvp`, {
-        method: 'POST', body: { proposalVersion: meetup.proposalVersion, answer },
-      });
-      refresh();
-    });
-  }
-
   return <>
     <Link to="/" className="back-link">← Meetups</Link>
     {error && <RequestError onRetry={refresh}>{error}</RequestError>}
@@ -162,7 +163,7 @@ function MeetupPage({ id }) {
         : isOrganizer
           ? <OrganizerMeetup path={path} meetup={meetup} action={update} showMore={showMore}
               api={api} onPropose={proposeTime} onConfirm={confirmTime} />
-          : <InviteeMeetup meetup={meetup} action={update} onRespond={respond} />}
+          : <InviteeMeetup meetup={meetup} refresh={refresh} />}
       <footer className="footer">
         <strong>Only invited crew members can open a shared meetup link.</strong>
         {!confirmed && <p className="mt-1">Exact saved hours stay private.</p>}
@@ -220,29 +221,65 @@ function OrganizerMeetup({ path, meetup, action, showMore, api, onPropose, onCon
   </>;
 }
 
-function InviteeMeetup({ meetup, action, onRespond }) {
+function InviteeMeetup({ meetup, refresh }) {
   if (!meetup.proposedStart) return <section className="panel"><h2>Finding a time</h2>
     <p className="hint mt-2">{meetup.organizerName} hasn’t proposed a time yet.</p></section>;
-  const options = [
-    ['yes', 'Can make it', Check, 'rsvp-yes'],
-    ['maybe', 'Maybe', CircleHelp, 'rsvp-maybe'],
-    ['no', 'Can’t make it', X, 'rsvp-no'],
-  ];
+
   return <section className="panel best-suggestion" aria-labelledby="proposed-time-title">
     <p className="eyebrow">Proposed time</p>
     <ProposedTime meetup={meetup} id="proposed-time-title" />
+    <ScheduleFit fits={meetup.proposalFitsSchedule} />
     <h3 className="mt-4" id="rsvp-question">Can you make it?</h3>
-    <div className="rsvp-options mt-2" role="group" aria-labelledby="rsvp-question">
-      {options.map(([answer, label, Icon, className]) => <Button key={answer} variant="quiet"
-        className={`rsvp-option ${className} ${meetup.rsvp === answer ? 'selected' : ''}`}
+    <RsvpControls meetup={meetup} refresh={refresh} />
+  </section>;
+}
+
+function ScheduleFit({ fits }) {
+  return <span className={`schedule-fit ${fits ? 'fits' : ''}`}>
+    {fits ? 'Fits your schedule' : 'Doesn’t fit your schedule'}
+  </span>;
+}
+
+const rsvpOptions = [
+  ['yes', 'Can make it', Check, 'rsvp-yes'],
+  ['maybe', 'Maybe', CircleHelp, 'rsvp-maybe'],
+  ['no', 'Can’t make it', X, 'rsvp-no'],
+];
+
+function RsvpControls({ meetup, refresh, inline = false }) {
+  const { api } = useOutletContext();
+  const action = useAction();
+
+  function respond(answer) {
+    action.run(async () => {
+      try {
+        await api(`/meetups/${meetup.id}/rsvp`, {
+          method: 'POST', body: { proposalVersion: meetup.proposalVersion, answer },
+        });
+      } catch (error) {
+        if (error.status === 409) refresh();
+        throw error;
+      }
+      refresh();
+    }, inline ? 'Reply saved.' : '');
+  }
+
+  return <>
+    <div className={`rsvp-options ${inline ? '' : 'mt-2'}`} role="group"
+      aria-label={inline ? `Reply to ${meetup.title}` : undefined} aria-labelledby={inline ? undefined : 'rsvp-question'}
+      aria-busy={action.pending}>
+      {rsvpOptions.map(([answer, label, Icon, className]) => <Button key={answer} variant="quiet"
+        className={`rsvp-option ${className}`}
         aria-label={label} title={label} aria-pressed={meetup.rsvp === answer}
-        disabled={action.pending} onClick={() => onRespond(answer)}>
+        aria-disabled={action.pending} onClick={() => respond(answer)}>
         <Icon size={23} strokeWidth={2.5} aria-hidden="true" />
       </Button>)}
     </div>
-    <p className="hint mt-3" role="status">{meetup.rsvp ? 'Your reply: ' + options.find(([value]) => value === meetup.rsvp)[1] : 'Awaiting your reply'}</p>
-    <Feedback action={action} />
-  </section>;
+    {!inline && <p className="hint mt-3" role="status">
+      {meetup.rsvp ? 'Your reply: ' + rsvpOptions.find(([value]) => value === meetup.rsvp)[1] : 'Awaiting your reply'}
+    </p>}
+    <Feedback action={action} className={inline ? `col-span-full mt-0 ${action.error ? '' : 'sr-only'}` : ''} />
+  </>;
 }
 
 function ProposedTime({ meetup, id }) {

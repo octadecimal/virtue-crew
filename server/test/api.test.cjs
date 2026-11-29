@@ -792,6 +792,12 @@ test('meetup proposals collect fresh editable RSVPs and reject stale or unauthor
   assert.equal(proposed.proposalVersion, 1);
   assert.equal(proposed.rsvp, null);
 
+  const listEntry = async cookie => (await call('/meetups', { cookie })).data.find(row => row.id === event.id);
+  assert.equal(proposed.proposalFitsSchedule, true);
+  assert.equal((await listEntry(yes)).proposalFitsSchedule, true);
+  assert.equal((await listEntry(maybe)).proposalFitsSchedule, false);
+  assert.equal((await listEntry(admin)).proposalFitsSchedule, null);
+
   const respond = (cookie, answer, proposalVersion = 1) => call(path + '/rsvp', {
     method: 'POST', cookie, body: { answer, proposalVersion },
   });
@@ -799,6 +805,9 @@ test('meetup proposals collect fresh editable RSVPs and reject stale or unauthor
   assert.equal((await respond(yes, 'yes')).status, 204);
   assert.equal((await respond(yes, 'no')).status, 204);
   assert.equal((await respond(maybe, 'maybe')).status, 204);
+  assert.equal((await listEntry(yes)).rsvp, 'no');
+  assert.equal((await listEntry(maybe)).rsvp, 'maybe');
+  assert.equal((await listEntry(admin)).rsvp, null);
   assert.deepEqual((await call(path, { cookie: admin })).data.rsvpTally, {
     canMakeIt: 0, maybe: 1, cantMakeIt: 1, awaitingReply: 0,
   });
@@ -888,6 +897,19 @@ test('nearby confirmation checks full Pacific date bounds and saves a trimmed op
   for (const meetingSpot of [15, 'x'.repeat(201)]) {
     assert.equal((await confirm({ proposalVersion: 1, meetingSpot })).status, 400);
   }
+  const availability = (windows, weekly) => call('/me/availability', { method: 'PUT', cookie: peer, body: { windows, weekly } });
+  const savedCoverage = async route => {
+    const { data } = await call(route, { cookie: peer });
+    return (route === path ? data : data.find(row => row.id === event.id)).proposalFitsSchedule;
+  };
+  const recurring = { days: [1], start: '00:00', end: '01:00', exceptions: [{ date: '2026-11-02', start: '00:00', end: '00:30' }] };
+  assert.equal((await availability([], [recurring])).status, 204);
+  assert.equal(await savedCoverage(path), false);
+  assert.equal(await savedCoverage('/meetups'), false);
+  const continuation = { start: '2026-11-02T08:30:00.000Z', end: '2026-11-02T09:00:00.000Z' };
+  assert.equal((await availability([continuation], [recurring])).status, 204);
+  assert.equal(await savedCoverage(path), true);
+  assert.equal(await savedCoverage('/meetups'), true);
   const before = (await call(path, { cookie: peer })).data;
   assert.equal(before.confirmedStart, null);
   assert.equal(before.meetingSpot, null);

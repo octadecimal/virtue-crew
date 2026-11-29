@@ -756,7 +756,12 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(admin.getByRole('button', { name: 'Propose this time' }).first()).toBeVisible();
     await expect(admin.getByRole('button', { name: 'Share meetup' })).toBeVisible();
 
-    await member.goto(`${app.origin}${path}`);
+    await member.goto(`${app.origin}/`);
+    const meetupLink = member.getByRole('link', { name: new RegExp(meetup) });
+    const meetupRow = member.getByRole('listitem').filter({ has: meetupLink });
+    await expect(meetupRow.getByText('Waiting for a proposed time', { exact: true })).toBeVisible();
+    await expect(meetupRow.getByRole('button')).toHaveCount(0);
+    await meetupLink.click();
     await expect(member.getByRole('heading', { name: meetup })).toBeVisible();
     await expect(member.getByText('Coffee shop counter', { exact: true })).toBeVisible();
     await expect(member.getByRole('button', { name: 'More suggestions' })).toHaveCount(0);
@@ -823,37 +828,72 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(admin.getByText('2/2', { exact: true })).toBeVisible();
     await admin.getByRole('button', { name: 'Propose this time' }).first().click();
 
-    await member.reload();
+    await admin.goto(`${app.origin}/`);
+    const organizerRow = admin.getByRole('listitem').filter({ has: admin.getByRole('link', { name: new RegExp(meetup) }) });
+    await expect(organizerRow.getByText(/Proposed/)).toBeVisible();
+    await expect(organizerRow.getByRole('button')).toHaveCount(0);
+    await member.setViewportSize({ width: 320, height: 844 });
+    await member.goto(`${app.origin}/`);
+    const fit = meetupRow.getByText('Fits your schedule', { exact: true });
+    await expect(fit).toBeVisible();
+    await expect(fit).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     const replies = [
-      member.getByRole('button', { name: 'Can make it' }),
-      member.getByRole('button', { name: 'Maybe' }),
-      member.getByRole('button', { name: 'Can’t make it' }),
+      meetupRow.getByRole('button', { name: 'Can make it' }),
+      meetupRow.getByRole('button', { name: 'Maybe' }),
+      meetupRow.getByRole('button', { name: 'Can’t make it' }),
     ];
+    const linkBox = await meetupLink.boundingBox();
     for (const [index, reply] of replies.entries()) {
       await expect(reply).toHaveAttribute('aria-pressed', 'false');
       await expect(reply).toHaveAttribute('title', ['Can make it', 'Maybe', 'Can’t make it'][index]);
       const box = await reply.boundingBox();
       expect(box.width).toBeGreaterThanOrEqual(44);
       expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.x).toBeGreaterThanOrEqual(linkBox.x + linkBox.width);
+      expect(box.x + box.width).toBeLessThanOrEqual(320);
+      expect(Math.abs(box.y + box.height / 2 - linkBox.y - linkBox.height / 2)).toBeLessThan(2);
     }
-    await replies[0].click();
+    const neutralColor = await replies[0].evaluate(element => getComputedStyle(element).color);
+    for (const reply of replies) await expect(reply).toHaveCSS('color', neutralColor);
+    await replies[0].focus();
+    await replies[0].press('Enter');
+    await expect(meetupRow.getByRole('status')).toHaveText('Reply saved.');
+    await expect(replies[0]).toBeFocused();
+    await expect(member).toHaveURL(`${app.origin}/`);
     await expect(replies[0]).toHaveAttribute('aria-pressed', 'true');
+    await expect(replies[0]).not.toHaveCSS('color', neutralColor);
+    await expect(replies[1]).toHaveCSS('color', neutralColor);
+    await expect(replies[2]).toHaveCSS('color', neutralColor);
     await replies[1].click();
     await expect(replies[0]).toHaveAttribute('aria-pressed', 'false');
     await expect(replies[1]).toHaveAttribute('aria-pressed', 'true');
     await member.reload();
     await expect(member.getByRole('button', { name: 'Maybe' })).toHaveAttribute('aria-pressed', 'true');
 
-    await admin.reload();
+    await admin.goto(`${app.origin}${path}`);
     await expect(admin.getByText('Awaiting reply').locator('..').getByText('0', { exact: true })).toBeVisible();
     await expect(admin.getByText('Maybe', { exact: true }).locator('..').getByText('1', { exact: true })).toBeVisible();
     await admin.getByRole('button', { name: 'Propose another time' }).click();
     await admin.getByRole('button', { name: 'Propose this time' }).first().click();
-    await member.reload();
+    await expect(admin.getByRole('button', { name: 'Propose another time' })).toBeVisible();
+    await replies[0].click();
+    await expect(meetupRow.getByRole('status')).toHaveText('The proposed time changed. Refresh and try again.');
+    const mismatch = meetupRow.getByText('Doesn’t fit your schedule', { exact: true });
+    await expect(mismatch).toBeVisible();
+    await expect(mismatch).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     for (const name of ['Can make it', 'Maybe', 'Can’t make it']) {
       await expect(member.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'false');
     }
-    await member.getByRole('button', { name: 'Can’t make it' }).click();
+    await replies[0].click();
+    await expect(replies[0]).toHaveAttribute('aria-pressed', 'true');
+    await meetupRow.getByRole('button', { name: 'Can’t make it' }).click();
+    await expect(member).toHaveURL(`${app.origin}/`);
+    await expect(replies[2]).toHaveAttribute('aria-pressed', 'true');
+    await member.reload();
+    await expect(replies[2]).toHaveAttribute('aria-pressed', 'true');
+    await meetupLink.click();
+    await expect(member).toHaveURL(`${app.origin}${path}`);
+    await expect(member.getByRole('button', { name: 'Can’t make it' })).toHaveAttribute('aria-pressed', 'true');
 
     await admin.reload();
     await expect(admin.getByText('Awaiting reply').locator('..').getByText('0', { exact: true })).toBeVisible();
@@ -879,6 +919,11 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
       const details = await (await memberDevice.request.get(`${app.origin}/api${path}`)).json();
       return details.confirmedStart;
     }).toBe(proposed.proposedStart);
+
+    await member.goto(`${app.origin}/`);
+    await expect(meetupLink).toBeVisible();
+    await expect(meetupRow.getByRole('button')).toHaveCount(0);
+    await expect(meetupRow.getByText(/your schedule/)).toHaveCount(0);
 
     const restarted = await app.restart();
     await member.goto(`${restarted}${path}`);

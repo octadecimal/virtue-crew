@@ -3,7 +3,7 @@ import { setImmediate } from 'node:timers/promises';
 import type { EntityManager } from 'typeorm';
 import { object } from './input';
 import {
-  bestSuggestion, day, isoWindow, minute, pacificDate, pacificTime, suggestionSegments, timestamp,
+  bestSuggestion, day, isoWindow, mergeWindows, minute, pacificDate, pacificTime, suggestionSegments, timestamp,
   utcDate, type Suggestion, type Window,
 } from './schedule';
 
@@ -145,6 +145,32 @@ export async function activeAvailability(db: EntityManager, members: WeeklyRecor
     schedules.get(member_id)?.dated.push({ start, end });
   }
   return schedules;
+}
+
+export async function proposalScheduleFits(db: EntityManager, member: WeeklyRecord, proposals: (Window & { id: number })[]) {
+  const ordered = proposals.sort((a, b) => a.start - b.start);
+  const fits = new Map<number, boolean>();
+  if (!ordered.length) return fits;
+
+  const first = ordered[0].start;
+  const last = ordered.reduce((end, proposal) => Math.max(end, proposal.end), first);
+  const dated = mergeWindows(await db.query<Window[]>(`
+    SELECT start, end FROM member_availability WHERE member_id = ? AND start < ? AND end > ?
+  `, [member.id, last, first]));
+  const weekly = (JSON.parse(member.weekly_availability) as Rule[]).flatMap(compileRule);
+
+  let firstDated = 0;
+  for (const proposal of ordered) {
+    while (firstDated < dated.length && dated[firstDated].end <= proposal.start) firstDated++;
+    const windows = [...weeklyWindows(weekly, proposal)];
+    for (let index = firstDated; index < dated.length && dated[index].start < proposal.end; index++) {
+      windows.push(dated[index]);
+    }
+    fits.set(proposal.id, mergeWindows(windows).some(window =>
+      window.start <= proposal.start && window.end >= proposal.end,
+    ));
+  }
+  return fits;
 }
 
 export function availableMembers(schedules: Schedules, bounds: Window) {

@@ -348,8 +348,20 @@
     @apply mr-1.5 inline-block size-1.5 rounded-full bg-success align-middle;
   }
 
+  .meetup-row:has(.rsvp-options) {
+    @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2;
+  }
+
   .meetup-link {
-    @apply flex items-center gap-3 transition-colors hover:border-primary;
+    @apply flex min-h-11 min-w-0 items-center gap-2 rounded-md hover:text-primary;
+  }
+
+  .meetup-row .rsvp-options {
+    @apply gap-1;
+  }
+
+  .meetup-row .schedule-fit {
+    @apply col-start-1 col-end-3 mt-0 justify-self-start;
   }
 
   .window-row {
@@ -432,23 +444,35 @@
   }
 
   .rsvp-option {
-    @apply h-[44px] min-h-[44px] w-[44px] min-w-[44px] shrink-0 justify-center p-0;
+    @apply h-11 min-h-[44px] w-11 min-w-[44px] shrink-0 justify-center p-0 text-muted;
   }
 
-  .rsvp-option.selected {
-    @apply border-current bg-background ring-2 ring-current ring-offset-2 ring-offset-secondary;
+  .rsvp-option[aria-disabled="true"] {
+    @apply cursor-wait opacity-60;
   }
 
-  .rsvp-yes {
+  .rsvp-option[aria-pressed="true"] {
+    @apply border-current bg-background ring-1 ring-current;
+  }
+
+  .rsvp-yes[aria-pressed="true"] {
     @apply text-success;
   }
 
-  .rsvp-maybe {
-    color: #92400e;
+  .rsvp-maybe[aria-pressed="true"] {
+    color: #f6ca7a;
   }
 
-  .rsvp-no {
+  .rsvp-no[aria-pressed="true"] {
     @apply text-error;
+  }
+
+  .schedule-fit {
+    @apply mt-2 inline-block rounded-full border border-input px-2 py-0.5 text-xs font-semibold text-muted;
+  }
+
+  .schedule-fit.fits {
+    @apply border-success bg-success text-background;
   }
 
   .rsvp-tally {
