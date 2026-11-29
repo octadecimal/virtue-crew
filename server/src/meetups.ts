@@ -19,6 +19,8 @@ interface Meetup {
   organizer_name: string;
   confirmed_start: number | null;
   meeting_spot: string | null;
+  proposed_start: number | null;
+  proposal_version: number;
 }
 
 const meetupSelect = `
@@ -43,6 +45,8 @@ function meetupSummary(meetup: Meetup) {
     organizerName: meetup.organizer_name,
     confirmedStart: meetup.confirmed_start === null ? null : new Date(meetup.confirmed_start).toISOString(),
     meetingSpot: meetup.meeting_spot,
+    proposedStart: meetup.proposed_start === null ? null : new Date(meetup.proposed_start).toISOString(),
+    proposalVersion: meetup.proposal_version,
   };
 }
 
@@ -62,6 +66,27 @@ function optionalMeetingSpot(value: unknown) {
 
 function within(window: Window, bounds: Window) {
   return window.start >= bounds.start && window.end <= bounds.end;
+}
+
+function proposalVersion(value: unknown) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new BadRequestException('Proposal version must be a non-negative whole number.');
+  }
+  return value;
+}
+
+function proposalWindow(meetup: Meetup, value: unknown, nearby: unknown) {
+  const start = timestamp(value);
+  if (start <= Date.now()) throw new BadRequestException('Choose a future start time.');
+  const window = { start, end: start + meetup.duration_minutes * minute };
+  if (nearby !== undefined && flag(nearby, 'Nearby')) {
+    if (!nearbyDateBounds(meetup).flat().some(bounds => within(window, bounds))) {
+      throw new BadRequestException('Choose a time that fits on a nearby date.');
+    }
+  } else if (!within(window, dateBounds(meetup.start_date, meetup.end_date))) {
+    throw new BadRequestException('Start and end must be in order and inside the meetup dates.');
+  }
+  return start;
 }
 
 function nearbyDateBounds(meetup: Meetup) {
@@ -104,20 +129,42 @@ export class MeetupController {
 
   @Get(':id')
   async meetup(@Req() request: Request, @Param('id') meetupId: string) {
-    const { meetup, bounds, schedules, memberId, total } = await this.accounts.asMember(request, async (db, member) => {
+    const { meetup, bounds, schedules, memberId, total, rsvp, tally } = await this.accounts.asMember(request, async (db, member) => {
       const meetup = await findMeetup(db, meetupId);
       const members = await activeMembers(db);
       const bounds = dateBounds(meetup.start_date, meetup.end_date);
       const schedules = await activeAvailability(db, members, bounds);
-      return { meetup, bounds, schedules, memberId: member.id, total: members.length };
+      const [saved] = await db.query<{ answer: string }[]>(
+        'SELECT answer FROM meetup_rsvps WHERE meetup_id = ? AND member_id = ? AND proposal_version = ?',
+        [meetup.id, member.id, meetup.proposal_version],
+      );
+      let tally;
+      if (member.id === meetup.organizer_id) {
+        const [counts] = await db.query<{ yes: number; maybe: number; no: number }[]>(`
+          SELECT COUNT(CASE WHEN answer = 'yes' THEN 1 END) AS yes,
+            COUNT(CASE WHEN answer = 'maybe' THEN 1 END) AS maybe,
+            COUNT(CASE WHEN answer = 'no' THEN 1 END) AS no
+          FROM meetup_rsvps r JOIN members m ON m.id = r.member_id
+          WHERE r.meetup_id = ? AND r.proposal_version = ? AND m.active = 1 AND m.id <> ?
+        `, [meetup.id, meetup.proposal_version, meetup.organizer_id]);
+        const invitees = members.filter(candidate => candidate.id !== meetup.organizer_id).length;
+        tally = {
+          canMakeIt: counts.yes, maybe: counts.maybe, cantMakeIt: counts.no,
+          awaitingReply: invitees - counts.yes - counts.maybe - counts.no,
+        };
+      }
+      return { meetup, bounds, schedules, memberId: member.id, total: members.length, rsvp: saved?.answer ?? null, tally };
     });
+    const organizer = memberId === meetup.organizer_id;
     return {
       ...meetupSummary(meetup),
-      suggestions: meetup.confirmed_start === null
+      suggestions: organizer && meetup.confirmed_start === null
         ? await meetupSuggestions(schedules, bounds, memberId, meetup.duration_minutes * minute, Date.now())
         : [],
       responded: availableMembers(schedules, bounds).size,
       total,
+      rsvp,
+      ...(organizer && { rsvpTally: tally }),
     };
   }
 
@@ -153,23 +200,60 @@ export class MeetupController {
       const meetup = await findMeetup(db, meetupId);
       if (meetup.organizer_id !== member.id) throw new ForbiddenException('Only the organizer can confirm this meetup.');
       requirePending(meetup);
-      const { start: value, nearby, meetingSpot } = object(raw);
-      const start = timestamp(value);
-      if (start <= Date.now()) throw new BadRequestException('Choose a future start time.');
-      const window = { start, end: start + meetup.duration_minutes * minute };
-      if (nearby !== undefined && flag(nearby, 'Nearby')) {
-        if (!nearbyDateBounds(meetup).flat().some(bounds => within(window, bounds))) {
-          throw new BadRequestException('Choose a time that fits on a nearby date.');
-        }
-      } else if (!within(window, dateBounds(meetup.start_date, meetup.end_date))) {
-        throw new BadRequestException('Start and end must be in order and inside the meetup dates.');
+      const { proposalVersion: rawVersion, meetingSpot } = object(raw);
+      const version = proposalVersion(rawVersion);
+      if (meetup.proposed_start === null || meetup.proposal_version !== version) {
+        throw new ConflictException('The proposed time changed. Refresh and try again.');
       }
+      if (meetup.proposed_start <= Date.now()) throw new BadRequestException('Choose a future start time.');
       const spot = meetingSpot === undefined ? meetup.meeting_spot : optionalMeetingSpot(meetingSpot);
       const [confirmed] = await db.query<{ id: number }[]>(`
-        UPDATE meetups SET confirmed_start = ?, meeting_spot = ?
-        WHERE id = ? AND confirmed_start IS NULL RETURNING id
-      `, [start, spot, meetup.id]);
-      if (!confirmed) throw new ConflictException('This meetup is already confirmed.');
-    });
+        UPDATE meetups SET confirmed_start = proposed_start, meeting_spot = ?
+        WHERE id = ? AND confirmed_start IS NULL AND proposed_start IS NOT NULL AND proposal_version = ? RETURNING id
+      `, [spot, meetup.id, version]);
+      if (!confirmed) throw new ConflictException('The proposed time changed. Refresh and try again.');
+    }, { transaction: true });
+  }
+
+  @Post(':id/proposal')
+  @HttpCode(204)
+  propose(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
+    return this.accounts.asMember(request, async (db, member) => {
+      const meetup = await findMeetup(db, meetupId);
+      if (meetup.organizer_id !== member.id) throw new ForbiddenException('Only the organizer can propose a time.');
+      requirePending(meetup);
+      const body = object(raw);
+      const version = proposalVersion(body.proposalVersion);
+      const start = proposalWindow(meetup, body.start, body.nearby);
+      if (start === meetup.proposed_start) throw new ConflictException('This time is already proposed.');
+      const [updated] = await db.query<{ id: number }[]>(`
+        UPDATE meetups SET proposed_start = ?, proposal_version = proposal_version + 1
+        WHERE id = ? AND confirmed_start IS NULL AND proposal_version = ? RETURNING id
+      `, [start, meetup.id, version]);
+      if (!updated) throw new ConflictException('The proposed time changed. Refresh and try again.');
+      await db.query('DELETE FROM meetup_rsvps WHERE meetup_id = ?', [meetup.id]);
+    }, { transaction: true });
+  }
+
+  @Post(':id/rsvp')
+  @HttpCode(204)
+  rsvp(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
+    return this.accounts.asMember(request, async (db, member) => {
+      const meetup = await findMeetup(db, meetupId);
+      if (meetup.organizer_id === member.id) throw new ForbiddenException('The organizer does not RSVP.');
+      requirePending(meetup);
+      const body = object(raw);
+      const version = proposalVersion(body.proposalVersion);
+      if (meetup.proposed_start === null || meetup.proposal_version !== version) {
+        throw new ConflictException('The proposed time changed. Refresh and try again.');
+      }
+      if (!['yes', 'maybe', 'no'].includes(body.answer as string)) {
+        throw new BadRequestException('Answer must be yes, maybe, or no.');
+      }
+      await db.query(`
+        INSERT INTO meetup_rsvps(meetup_id, proposal_version, member_id, answer) VALUES (?, ?, ?, ?)
+        ON CONFLICT(meetup_id, member_id) DO UPDATE SET proposal_version = excluded.proposal_version, answer = excluded.answer
+      `, [meetup.id, version, member.id, body.answer]);
+    }, { transaction: true });
   }
 }

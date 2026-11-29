@@ -427,6 +427,46 @@
     @apply col-span-full flex flex-wrap items-center justify-between gap-2;
   }
 
+  .rsvp-options {
+    @apply flex gap-3;
+  }
+
+  .rsvp-option {
+    @apply h-[44px] min-h-[44px] w-[44px] min-w-[44px] shrink-0 justify-center p-0;
+  }
+
+  .rsvp-option.selected {
+    @apply border-current bg-background ring-2 ring-current ring-offset-2 ring-offset-secondary;
+  }
+
+  .rsvp-yes {
+    @apply text-success;
+  }
+
+  .rsvp-maybe {
+    color: #92400e;
+  }
+
+  .rsvp-no {
+    @apply text-error;
+  }
+
+  .rsvp-tally {
+    @apply mt-2 grid grid-cols-2 gap-2;
+  }
+
+  .rsvp-tally div {
+    @apply flex items-center justify-between gap-3 rounded-lg border border-border bg-background px-3 py-2;
+  }
+
+  .rsvp-tally dt {
+    @apply text-xs text-muted;
+  }
+
+  .rsvp-tally dd {
+    @apply font-semibold;
+  }
+
   .subnav {
     @apply mb-4 flex flex-wrap gap-x-5 border-b border-border;
   }

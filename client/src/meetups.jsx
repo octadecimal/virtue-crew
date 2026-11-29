@@ -1,5 +1,5 @@
 import { useHookstate } from '@hookstate/core';
-import { CalendarDays, ChevronRight, Plus } from 'lucide-react';
+import { CalendarDays, Check, ChevronRight, CircleHelp, Plus, X } from 'lucide-react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { AddToCalendar } from './add-to-calendar.jsx';
 import { useAction, useResource } from './api.js';
@@ -109,144 +109,181 @@ function MeetupPage({ id }) {
   const path = `/meetups/${encodeURIComponent(id)}`;
   const { data: meetup, error, refresh } = useResource(path, api);
   const savedConfirmation = useHookstate(null);
-  const showNearby = useHookstate(false);
-  const confirm = useAction();
+  const showMore = useHookstate(false);
+  const update = useAction();
   const confirmed = (meetup?.confirmedStart && {
     start: meetup.confirmedStart, meetingSpot: meetup.meetingSpot,
   }) || savedConfirmation.get({ noproxy: true });
   const confirmedDate = confirmed && pacificInput(confirmed.start).date;
   const isOrganizer = member.id === meetup?.organizerId;
 
-  function confirmTime(start, meetingSpot, nearby = false) {
-    confirm.run(async () => {
-      await api(`${path}/confirm`, {
-        method: 'POST', body: { start, meetingSpot, ...(nearby && { nearby: true }) },
+  function proposeTime(start, nearby = false) {
+    update.run(async () => {
+      await api(`${path}/proposal`, {
+        method: 'POST', body: { start, proposalVersion: meetup.proposalVersion, ...(nearby && { nearby: true }) },
       });
-      savedConfirmation.set({ start, meetingSpot });
+      showMore.set(false);
       refresh();
     });
   }
 
-  return (
-    <>
-      <Link to="/" className="back-link">← Meetups</Link>
-      {error && <RequestError onRetry={refresh}>{error}</RequestError>}
-      {!meetup && !error && <Loading />}
-      {meetup && (
-        <>
-          <Intro eyebrow={confirmed ? 'Meetup confirmed' : 'Find time together'} title={meetup.title}
-            summary={confirmed ? undefined : 'Suggestions use the crew’s saved weekly hours and one-time windows.'}>
-            <div className="facts">
-              <span className="fact">{dateRange(confirmedDate || meetup.startDate, confirmedDate || meetup.endDate)}</span>
-              <span className="fact">{durationLabel(meetup.durationMinutes)} together</span>
-              <span className="fact">{meetup.organizerName} is organizing</span>
-            </div>
-            {!confirmed && meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
-          </Intro>
-          <Link to="/free-time" className="button quiet mb-5">My Free Time</Link>
-          {confirmed ? (
-            <ConfirmedMeetup path={path} meetup={meetup} {...confirmed} />
-          ) : (
-            <>
-              <section className="results" id="suggestions" aria-labelledby="results-title">
-                <div className="section-heading">
-                  <h2 id="results-title">Time together, found</h2>
-                  <span className="hint">Full {durationLabel(meetup.durationMinutes)} overlaps</span>
-                </div>
-                <p className="response">
-                  <span className="dot" aria-hidden="true" />
-                  {meetup.responded} of {meetup.total} have free time in this date range
-                </p>
-                {meetup.suggestions.length ? (
-                  <Suggestions suggestions={meetup.suggestions} total={meetup.total}
-                    action={confirm} onConfirm={isOrganizer ? confirmTime : undefined} initialMeetingSpot={meetup.meetingSpot} />
-                ) : (
-                  <p className="note">{meetup.responded
-                    ? 'The saved hours don’t cover a full meetup yet.'
-                    : 'Suggestions appear when a crew member has enough free time in this date range.'}</p>
-                )}
-                {meetup.suggestions.length > 0 && meetup.suggestions[0].count < meetup.total &&
-                  <p className="hint mt-2.5">No suggested time works for everyone yet.</p>}
-                <p className="hint mt-3">{isOrganizer
-                  ? 'When you’re ready, confirm a time and share the meetup link.'
-                  : `${meetup.organizerName} will confirm the meetup time.`}</p>
-                {isOrganizer && !showNearby.get() && (
-                  <Button variant="quiet" className="mt-3" onClick={() => showNearby.set(true)}>Try nearby dates</Button>
-                )}
-              </section>
-              {isOrganizer && showNearby.get() && (
-                <NearbySuggestions path={path} api={api} action={confirm} initialMeetingSpot={meetup.meetingSpot}
-                  onConfirm={(start, meetingSpot) => confirmTime(start, meetingSpot, true)} />
-              )}
-              <Feedback action={confirm} />
-            </>
-          )}
-          <footer className="footer">
-            <strong>Only invited crew members can open a shared meetup link.</strong>
-            {!confirmed && <p className="mt-1">Exact hours stay private. The crew sees suggested times and how many people can make them.</p>}
-          </footer>
-        </>
-      )}
-    </>
-  );
+  function confirmTime(meetingSpot) {
+    update.run(async () => {
+      await api(`${path}/confirm`, {
+        method: 'POST', body: { proposalVersion: meetup.proposalVersion, meetingSpot },
+      });
+      savedConfirmation.set({ start: meetup.proposedStart, meetingSpot });
+      refresh();
+    });
+  }
+
+  function respond(answer) {
+    update.run(async () => {
+      await api(`${path}/rsvp`, {
+        method: 'POST', body: { proposalVersion: meetup.proposalVersion, answer },
+      });
+      refresh();
+    });
+  }
+
+  return <>
+    <Link to="/" className="back-link">← Meetups</Link>
+    {error && <RequestError onRetry={refresh}>{error}</RequestError>}
+    {!meetup && !error && <Loading />}
+    {meetup && <>
+      <Intro eyebrow={confirmed ? 'Meetup confirmed' : 'Finding a time'} title={meetup.title}>
+        <div className="facts">
+          <span className="fact">{dateRange(confirmedDate || meetup.startDate, confirmedDate || meetup.endDate)}</span>
+          <span className="fact">{durationLabel(meetup.durationMinutes)} together</span>
+          <span className="fact">{meetup.organizerName} is organizing</span>
+        </div>
+        {!confirmed && meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
+      </Intro>
+      {!confirmed && <Link to="/free-time" className="button quiet mb-5">My Free Time</Link>}
+      {confirmed ? <ConfirmedMeetup path={path} meetup={meetup} {...confirmed} />
+        : isOrganizer
+          ? <OrganizerMeetup path={path} meetup={meetup} action={update} showMore={showMore}
+              api={api} onPropose={proposeTime} onConfirm={confirmTime} />
+          : <InviteeMeetup meetup={meetup} action={update} onRespond={respond} />}
+      <footer className="footer">
+        <strong>Only invited crew members can open a shared meetup link.</strong>
+        {!confirmed && <p className="mt-1">Exact saved hours stay private.</p>}
+      </footer>
+    </>}
+  </>;
 }
 
-function NearbySuggestions({ path, api, action, onConfirm, initialMeetingSpot }) {
-  const { data, error, refresh } = useResource(`${path}/nearby`, api);
-  return (
-    <section className="results mt-5" aria-labelledby="nearby-title">
-      <div className="section-heading">
-        <h2 id="nearby-title">Nearby Dates</h2>
-        <span className="hint">Up to 3 days before or after</span>
-      </div>
-      {error && <RequestError onRetry={refresh}>{error}</RequestError>}
-      {!data && !error && <Loading />}
-      {data && (data.suggestions.length ? (
-        <Suggestions suggestions={data.suggestions} total={data.total} action={action} onConfirm={onConfirm}
-          initialMeetingSpot={initialMeetingSpot} />
-      ) : <p className="note" role="status">No nearby times cover a full meetup.</p>)}
+function OrganizerMeetup({ path, meetup, action, showMore, api, onPropose, onConfirm }) {
+  const meetingSpot = useHookstate(meetup.meetingSpot ?? '');
+  const url = new URL(path, window.location.origin).href;
+  return <>
+    <section className="panel mb-5">
+      <h2>Share Meetup</h2>
+      <p className="hint mt-1">{meetup.proposedStart ? 'Share the proposed time so your crew can reply.'
+        : 'Share the meetup so your crew can add their free time. They can reply once you propose a time.'}</p>
+      <CopyLink label="Meetup link" url={url} buttonLabel="Share meetup" variant="primary" />
     </section>
-  );
+    {meetup.proposedStart && <section className="panel best-suggestion mb-5" aria-labelledby="proposal-title">
+      <p className="eyebrow">Proposed time</p>
+      <ProposedTime meetup={meetup} />
+      <h3 className="mt-4" id="proposal-title">Replies</h3>
+      <dl className="rsvp-tally">
+        <div><dt>Can make it</dt><dd>{meetup.rsvpTally.canMakeIt}</dd></div>
+        <div><dt>Maybe</dt><dd>{meetup.rsvpTally.maybe}</dd></div>
+        <div><dt>Can’t make it</dt><dd>{meetup.rsvpTally.cantMakeIt}</dd></div>
+        <div><dt>Awaiting reply</dt><dd>{meetup.rsvpTally.awaitingReply}</dd></div>
+      </dl>
+      <div className="mt-4"><ConfirmAction title="Confirm this time" action={action}
+        onConfirm={() => onConfirm(meetingSpot.get().trim() || null)}
+        fields={<Field label="Location" name="meetingSpot" optional maxLength={200} value={meetingSpot.get()}
+          onChange={(event) => meetingSpot.set(event.target.value)} />}
+        description="Confirm the proposed time for the crew? You can confirm with any reply tally.">
+        Confirm this time
+      </ConfirmAction></div>
+    </section>}
+    {meetup.proposedStart && !showMore.get() && <Button variant="quiet" onClick={() => showMore.set(true)}>Propose another time</Button>}
+    {(!meetup.proposedStart || showMore.get()) && <section className="results" id="suggestions" aria-labelledby="results-title">
+      <div className="section-heading">
+        <h2 id="results-title">{meetup.proposedStart ? 'Replace the proposal' : 'Time together, found'}</h2>
+        <span className="hint">Full {durationLabel(meetup.durationMinutes)} overlaps</span>
+      </div>
+      <p className="response"><span className="dot" aria-hidden="true" />
+        {meetup.responded} of {meetup.total} have free time in this date range</p>
+      {meetup.suggestions.length
+        ? <Suggestions suggestions={showMore.get() ? meetup.suggestions.filter(s => s.start !== meetup.proposedStart) : meetup.suggestions.slice(0, 1)}
+            total={meetup.total} action={action} onPropose={onPropose} />
+        : <p className="note">{meetup.responded ? 'The saved hours don’t cover a full meetup yet.'
+          : 'Suggestions appear when a crew member has enough free time in this date range.'}</p>}
+      {!showMore.get() && <Button variant="quiet" className="mt-3" onClick={() => showMore.set(true)}>More suggestions</Button>}
+    </section>}
+    {showMore.get() && <NearbySuggestions path={path} api={api} action={action} proposedStart={meetup.proposedStart}
+      onPropose={(start) => onPropose(start, true)} />}
+    <Feedback action={action} />
+  </>;
 }
 
-function Suggestions({ suggestions, total, action, onConfirm, initialMeetingSpot }) {
-  return (
-    <div className="grid gap-2.5">
-      {suggestions.map((suggestion, index) => (
-        <Suggestion key={suggestion.start} suggestion={suggestion} first={index === 0}
-          total={total} action={action} onConfirm={onConfirm} initialMeetingSpot={initialMeetingSpot} />
-      ))}
+function InviteeMeetup({ meetup, action, onRespond }) {
+  if (!meetup.proposedStart) return <section className="panel"><h2>Finding a time</h2>
+    <p className="hint mt-2">{meetup.organizerName} hasn’t proposed a time yet.</p></section>;
+  const options = [
+    ['yes', 'Can make it', Check, 'rsvp-yes'],
+    ['maybe', 'Maybe', CircleHelp, 'rsvp-maybe'],
+    ['no', 'Can’t make it', X, 'rsvp-no'],
+  ];
+  return <section className="panel best-suggestion" aria-labelledby="proposed-time-title">
+    <p className="eyebrow">Proposed time</p>
+    <ProposedTime meetup={meetup} id="proposed-time-title" />
+    <h3 className="mt-4" id="rsvp-question">Can you make it?</h3>
+    <div className="rsvp-options mt-2" role="group" aria-labelledby="rsvp-question">
+      {options.map(([answer, label, Icon, className]) => <Button key={answer} variant="quiet"
+        className={`rsvp-option ${className} ${meetup.rsvp === answer ? 'selected' : ''}`}
+        aria-label={label} title={label} aria-pressed={meetup.rsvp === answer}
+        disabled={action.pending} onClick={() => onRespond(answer)}>
+        <Icon size={23} strokeWidth={2.5} aria-hidden="true" />
+      </Button>)}
     </div>
-  );
+    <p className="hint mt-3" role="status">{meetup.rsvp ? 'Your reply: ' + options.find(([value]) => value === meetup.rsvp)[1] : 'Awaiting your reply'}</p>
+    <Feedback action={action} />
+  </section>;
 }
 
-function Suggestion({ suggestion, total, first, onConfirm, action, initialMeetingSpot }) {
-  const meetingSpot = useHookstate(initialMeetingSpot ?? '');
-  return (
-    <article className={`panel suggestion ${first ? 'best-suggestion' : ''}`}>
-      {first && <p className="eyebrow col-span-full mb-0">Best overlap</p>}
-      <div>
-        <h3>{meetupDate(suggestion.start)}</h3>
-        <p className="hint mt-1 text-xs">{meetupHours(suggestion.start, suggestion.end)} Pacific</p>
-      </div>
-      <div className="text-right">
-        <strong className="block text-lg leading-none">{suggestion.count}/{total}</strong>
-        <span className="hint mt-1 block">can make it</span>
-      </div>
-      <div className="suggestion-actions">
-        <p className="hint">{suggestion.includesMe ? 'Includes your availability' : 'Outside your saved availability'}</p>
-        {onConfirm && (
-          <ConfirmAction title="Confirm meetup" action={action}
-            onConfirm={() => onConfirm(suggestion.start, meetingSpot.get().trim() || null)}
-            fields={<Field label="Location" name="meetingSpot" optional maxLength={200} value={meetingSpot.get()}
-              onChange={(event) => meetingSpot.set(event.target.value)} />}
-            description={`Set the meetup for ${meetupDate(suggestion.start)} at ${meetupHours(suggestion.start, suggestion.end)} Pacific?`}>
-            Confirm this time
-          </ConfirmAction>
-        )}
-      </div>
-    </article>
-  );
+function ProposedTime({ meetup, id }) {
+  const end = new Date(Date.parse(meetup.proposedStart) + meetup.durationMinutes * 60_000).toISOString();
+  return <><h2 id={id}>{meetupDate(meetup.proposedStart)}</h2>
+    <p className="subtitle mt-1">{meetupHours(meetup.proposedStart, end)} Pacific</p></>;
+}
+
+function NearbySuggestions({ path, api, action, onPropose, proposedStart }) {
+  const { data, error, refresh } = useResource(`${path}/nearby`, api);
+  return <section className="results mt-5" aria-labelledby="nearby-title">
+    <div className="section-heading"><h2 id="nearby-title">Nearby Dates</h2>
+      <span className="hint">Up to 3 days before or after</span></div>
+    {error && <RequestError onRetry={refresh}>{error}</RequestError>}
+    {!data && !error && <Loading />}
+    {data && (data.suggestions.length
+      ? <Suggestions suggestions={data.suggestions.filter(s => s.start !== proposedStart)} total={data.total} action={action} onPropose={onPropose} />
+      : <p className="note" role="status">No nearby times cover a full meetup.</p>)}
+  </section>;
+}
+
+function Suggestions({ suggestions, total, action, onPropose }) {
+  return <div className="grid gap-2.5">{suggestions.map((suggestion, index) =>
+    <Suggestion key={suggestion.start} suggestion={suggestion} first={index === 0}
+      total={total} action={action} onPropose={onPropose} />)}</div>;
+}
+
+function Suggestion({ suggestion, total, first, onPropose, action }) {
+  return <article className={`panel suggestion ${first ? 'best-suggestion' : ''}`}>
+    {first && <p className="eyebrow col-span-full mb-0">Best overlap</p>}
+    <div><h3>{meetupDate(suggestion.start)}</h3>
+      <p className="hint mt-1 text-xs">{meetupHours(suggestion.start, suggestion.end)} Pacific</p></div>
+    <div className="text-right"><strong className="block text-lg leading-none">{suggestion.count}/{total}</strong>
+      <span className="hint mt-1 block">free then</span></div>
+    <div className="suggestion-actions">
+      <p className="hint">{suggestion.includesMe ? 'Includes your availability' : 'Outside your saved availability'}</p>
+      <Button variant="quiet" disabled={action.pending} onClick={() => onPropose(suggestion.start)}>Propose this time</Button>
+    </div>
+  </article>;
 }
 
 function ConfirmedMeetup({ path, meetup, start, meetingSpot }) {

@@ -739,22 +739,95 @@ test('Pacific availability finds distinct full-duration suggestions and confirms
     { start: '2026-11-02T06:00:00.000Z', end: '2026-11-02T07:00:00.000Z', count: 1, includesMe: false },
     { start: '2026-11-02T07:00:00.000Z', end: '2026-11-02T08:00:00.000Z', count: 1, includesMe: false },
   ]);
-  assert.deepEqual(emptyGuest.suggestions, organizer.suggestions.map(item => ({ ...item, includesMe: false })));
+  assert.deepEqual(emptyGuest.suggestions, []);
   assert.equal((await save(peer, [])).status, 204);
   assert.equal((await call(path, { cookie: admin })).data.responded, 1);
   assert.equal((await save(peer, guestWindows)).status, 204);
 
-  const confirm = (cookie, start) => call(path + '/confirm', { method: 'POST', cookie, body: { start } });
+  const propose = (cookie, start) => call(path + '/proposal', {
+    method: 'POST', cookie, body: { start, proposalVersion: 0 },
+  });
+  const confirm = (cookie, proposalVersion) => call(path + '/confirm', {
+    method: 'POST', cookie, body: { proposalVersion },
+  });
   const chosen = '2026-11-01T07:49:00.000Z';
-  assert.equal((await confirm(peer, chosen)).status, 403);
-  assert.equal((await confirm(admin, '2026-11-02T07:01:00.000Z')).status, 400);
-  assert.equal((await confirm(admin, chosen)).status, 204);
-  assert.equal((await confirm(admin, chosen)).status, 409);
+  assert.equal((await propose(peer, chosen)).status, 403);
+  assert.equal((await propose(admin, '2026-11-02T07:01:00.000Z')).status, 400);
+  assert.equal((await propose(admin, chosen)).status, 204);
+  assert.equal((await confirm(peer, 1)).status, 403);
+  assert.equal((await confirm(admin, 1)).status, 204);
+  assert.equal((await confirm(admin, 1)).status, 409);
   assert.equal((await save(peer, [])).status, 204);
   const confirmed = (await call(path, { cookie: guest })).data;
   assert.equal(confirmed.confirmedStart, chosen);
   assert.equal(confirmed.meetingSpot, 'Library lobby');
   assert.equal((await call('/meetups', { cookie: guest })).data[0].confirmedStart, chosen);
+});
+
+test('meetup proposals collect fresh editable RSVPs and reject stale or unauthorized writes', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-31T18:00:00.000Z') });
+  const { call, admin } = await fixture(t);
+  const yes = (await register(call, await invite(call, admin), 'proposal-yes')).cookie;
+  const maybe = (await register(call, await invite(call, admin), 'proposal-maybe')).cookie;
+  const { data: event } = await call('/meetups', {
+    method: 'POST', cookie: admin,
+    body: { title: 'Proposal', startDate: '2026-11-01', endDate: '2026-11-01', durationMinutes: 60 },
+  });
+  const path = `/meetups/${event.id}`;
+  const windows = [{ start: '2026-11-01T19:00:00.000Z', end: '2026-11-01T21:00:00.000Z' }];
+  assert.equal((await call('/me/availability', { method: 'PUT', cookie: yes, body: { windows, weekly: [] } })).status, 204);
+
+  const neutral = (await call(path, { cookie: yes })).data;
+  assert.equal(neutral.proposedStart, null);
+  assert.equal(neutral.rsvp, null);
+  assert.deepEqual(neutral.suggestions, []);
+
+  const first = '2026-11-01T19:00:00.000Z';
+  const second = '2026-11-01T20:00:00.000Z';
+  const propose = (cookie, body) => call(path + '/proposal', { method: 'POST', cookie, body });
+  assert.equal((await propose(yes, { start: first, proposalVersion: 0 })).status, 403);
+  assert.equal((await propose(admin, { start: first, proposalVersion: 0 })).status, 204);
+  const proposed = (await call(path, { cookie: yes })).data;
+  assert.equal(proposed.proposedStart, first);
+  assert.equal(proposed.proposalVersion, 1);
+  assert.equal(proposed.rsvp, null);
+
+  const respond = (cookie, answer, proposalVersion = 1) => call(path + '/rsvp', {
+    method: 'POST', cookie, body: { answer, proposalVersion },
+  });
+  assert.equal((await respond(admin, 'yes')).status, 403);
+  assert.equal((await respond(yes, 'yes')).status, 204);
+  assert.equal((await respond(yes, 'no')).status, 204);
+  assert.equal((await respond(maybe, 'maybe')).status, 204);
+  assert.deepEqual((await call(path, { cookie: admin })).data.rsvpTally, {
+    canMakeIt: 0, maybe: 1, cantMakeIt: 1, awaitingReply: 0,
+  });
+
+  assert.equal((await propose(admin, { start: first, proposalVersion: 1 })).status, 409);
+  assert.equal((await call(path, { cookie: yes })).data.rsvp, 'no');
+  const competing = await Promise.all([
+    propose(admin, { start: second, proposalVersion: 1 }),
+    propose(admin, { start: second, proposalVersion: 1 }),
+  ]);
+  assert.deepEqual(competing.map(result => result.status).sort(), [204, 409]);
+  assert.equal((await respond(yes, 'yes', 1)).status, 409);
+  assert.equal((await propose(admin, { start: first, proposalVersion: 1 })).status, 409);
+  const replaced = (await call(path, { cookie: admin })).data;
+  assert.equal(replaced.proposedStart, second);
+  assert.deepEqual(replaced.rsvpTally, { canMakeIt: 0, maybe: 0, cantMakeIt: 0, awaitingReply: 2 });
+  assert.equal((await call(path, { cookie: yes })).data.rsvp, null);
+
+  const confirm = (cookie, proposalVersion) => call(path + '/confirm', {
+    method: 'POST', cookie, body: { proposalVersion },
+  });
+  assert.equal((await confirm(yes, 2)).status, 403);
+  assert.equal((await confirm(admin, 1)).status, 409);
+  const now = Date.now();
+  t.mock.timers.setTime(Date.parse(second));
+  assert.equal((await confirm(admin, 2)).status, 400);
+  t.mock.timers.setTime(now);
+  assert.equal((await confirm(admin, 2)).status, 204);
+  assert.equal((await call(path, { cookie: maybe })).data.confirmedStart, replaced.proposedStart);
 });
 
 test('nearby meetup suggestions rank distinct Pacific days and only show aggregates to the organizer', async t => {
@@ -800,25 +873,27 @@ test('nearby confirmation checks full Pacific date bounds and saves a trimmed op
     body: { title: 'Meeting spot', startDate: '2026-10-31', endDate: '2026-11-01', durationMinutes: 60 },
   });
   const path = `/meetups/${event.id}`;
+  const propose = (body, cookie = admin) => call(path + '/proposal', { method: 'POST', cookie, body });
   const confirm = (body, cookie = admin) => call(path + '/confirm', { method: 'POST', cookie, body });
   const start = '2026-11-02T08:00:00.000Z';
-  assert.equal((await confirm({ start, nearby: true }, peer)).status, 403);
-  assert.equal((await confirm({ start })).status, 400);
-  assert.equal((await confirm({ start, nearby: 'true' })).status, 400);
+  assert.equal((await propose({ start, nearby: true, proposalVersion: 0 }, peer)).status, 403);
+  assert.equal((await propose({ start, proposalVersion: 0 })).status, 400);
+  assert.equal((await propose({ start, nearby: 'true', proposalVersion: 0 })).status, 400);
   for (const invalid of [
     '2026-10-28T19:00:00.000Z', '2026-11-02T07:00:00.000Z', '2026-11-03T07:30:00.000Z', '2026-11-05T19:00:00.000Z',
   ]) {
-    assert.equal((await confirm({ start: invalid, nearby: true })).status, 400);
+    assert.equal((await propose({ start: invalid, nearby: true, proposalVersion: 0 })).status, 400);
   }
+  assert.equal((await propose({ start, nearby: true, proposalVersion: 0 })).status, 204);
   for (const meetingSpot of [15, 'x'.repeat(201)]) {
-    assert.equal((await confirm({ start, nearby: true, meetingSpot })).status, 400);
+    assert.equal((await confirm({ proposalVersion: 1, meetingSpot })).status, 400);
   }
   const before = (await call(path, { cookie: peer })).data;
   assert.equal(before.confirmedStart, null);
   assert.equal(before.meetingSpot, null);
-  assert.equal((await confirm({ start, nearby: true, meetingSpot: '  Library lobby  ' })).status, 204);
+  assert.equal((await confirm({ proposalVersion: 1, meetingSpot: '  Library lobby  ' })).status, 204);
   assert.equal((await call(path + '/nearby', { cookie: admin })).status, 409);
-  assert.equal((await confirm({ start, nearby: true, meetingSpot: 'Other spot' })).status, 409);
+  assert.equal((await confirm({ proposalVersion: 1, meetingSpot: 'Other spot' })).status, 409);
   const after = (await call(path, { cookie: peer })).data;
   assert.equal(after.confirmedStart, start);
   assert.equal(after.startDate, '2026-10-31');
@@ -846,9 +921,14 @@ test('suggestions omit elapsed times and use the remainder of a window in progre
   assert.deepEqual(pending.suggestions, [
     { start: '2026-12-01T20:13:00.000Z', end: '2026-12-01T21:13:00.000Z', count: 1, includesMe: true },
   ]);
-  const confirm = start => call(path + '/confirm', { method: 'POST', cookie: admin, body: { start } });
-  assert.equal((await confirm(expired.start)).status, 400);
-  assert.equal((await confirm(pending.suggestions[0].start)).status, 204);
+  const propose = start => call(path + '/proposal', {
+    method: 'POST', cookie: admin, body: { start, proposalVersion: 0 },
+  });
+  assert.equal((await propose(expired.start)).status, 400);
+  assert.equal((await propose(pending.suggestions[0].start)).status, 204);
+  assert.equal((await call(path + '/confirm', {
+    method: 'POST', cookie: admin, body: { proposalVersion: 1 },
+  })).status, 204);
   t.mock.timers.setTime(Date.parse('2026-12-02T20:00:00.000Z'));
   assert.equal((await call(path, { cookie: admin })).data.confirmedStart, pending.suggestions[0].start);
 });
@@ -1301,9 +1381,7 @@ test('demo scenario discovery and reset require the root admin and seed a comple
   assert.deepEqual(workshop.suggestions, []);
   const coffee = await detail('Tuesday Coffee');
   assert.equal(coffee.responded, 6);
-  assert.deepEqual(coffee.suggestions[0], {
-    start: '2026-12-08T08:00:00.000Z', end: '2026-12-08T08:30:00.000Z', count: 2, includesMe: false,
-  });
+  assert.deepEqual(coffee.suggestions, []);
   assert.equal((await detail('Coffee and a Walk')).confirmedStart, '2026-12-12T18:00:00.000Z');
   assert.equal((await detail('Board Game Afternoon')).confirmedStart, '2026-12-13T21:00:00.000Z');
 });

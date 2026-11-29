@@ -728,12 +728,14 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     const stored = await (await adminDevice.request.get(`${app.origin}/api/me/availability`)).json();
     expect(stored.weekly).toEqual([{ days: [1, 2, 3, 4, 5], start: '12:00', end: '14:00', exceptions: [] }]);
     await admin.goto(`${app.origin}${path}`);
-    await expect(admin.getByRole('button', { name: 'Confirm this time' }).first()).toBeVisible();
+    await expect(admin.getByRole('button', { name: 'Propose this time' }).first()).toBeVisible();
+    await expect(admin.getByRole('button', { name: 'Share meetup' })).toBeVisible();
 
     await member.goto(`${app.origin}${path}`);
     await expect(member.getByRole('heading', { name: meetup })).toBeVisible();
     await expect(member.getByText('Coffee shop counter', { exact: true })).toBeVisible();
-    await expect(member.getByRole('button', { name: 'Try nearby dates' })).toHaveCount(0);
+    await expect(member.getByRole('button', { name: 'More suggestions' })).toHaveCount(0);
+    await expect(member.getByRole('button', { name: 'Can make it' })).toHaveCount(0);
     await openFreeTime(member);
     const availabilityWrite = () => member.waitForRequest(request =>
       request.url() === `${app.origin}/api/me/availability` && request.method() !== 'GET');
@@ -752,12 +754,10 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
       remove: [initialWindow],
     });
     await member.goto(`${app.origin}${path}`);
-    await expect.poll(async () => {
-      const details = await (await memberDevice.request.get(`${app.origin}/api${path}`)).json();
-      return details.suggestions?.[0]?.count;
-    }).toBe(2);
     const memberView = await (await memberDevice.request.get(`${app.origin}/api${path}`)).json();
     expect(memberView).not.toHaveProperty('windows');
+    expect(memberView.suggestions).toEqual([]);
+    expect(memberView.rsvp).toBeNull();
 
     await admin.reload();
     await openFreeTime(admin);
@@ -796,12 +796,50 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
 
     await admin.goto(`${app.origin}${path}`);
     await expect(admin.getByText('2/2', { exact: true })).toBeVisible();
-    await admin.getByRole('button', { name: 'Confirm this time' }).first().click();
+    await admin.getByRole('button', { name: 'Propose this time' }).first().click();
+
+    await member.reload();
+    const replies = [
+      member.getByRole('button', { name: 'Can make it' }),
+      member.getByRole('button', { name: 'Maybe' }),
+      member.getByRole('button', { name: 'Can’t make it' }),
+    ];
+    for (const [index, reply] of replies.entries()) {
+      await expect(reply).toHaveAttribute('aria-pressed', 'false');
+      await expect(reply).toHaveAttribute('title', ['Can make it', 'Maybe', 'Can’t make it'][index]);
+      const box = await reply.boundingBox();
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+    await replies[0].click();
+    await expect(replies[0]).toHaveAttribute('aria-pressed', 'true');
+    await replies[1].click();
+    await expect(replies[0]).toHaveAttribute('aria-pressed', 'false');
+    await expect(replies[1]).toHaveAttribute('aria-pressed', 'true');
+    await member.reload();
+    await expect(member.getByRole('button', { name: 'Maybe' })).toHaveAttribute('aria-pressed', 'true');
+
+    await admin.reload();
+    await expect(admin.getByText('Awaiting reply').locator('..').getByText('0', { exact: true })).toBeVisible();
+    await expect(admin.getByText('Maybe', { exact: true }).locator('..').getByText('1', { exact: true })).toBeVisible();
+    await admin.getByRole('button', { name: 'Propose another time' }).click();
+    await admin.getByRole('button', { name: 'Propose this time' }).first().click();
+    await member.reload();
+    for (const name of ['Can make it', 'Maybe', 'Can’t make it']) {
+      await expect(member.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'false');
+    }
+    await member.getByRole('button', { name: 'Can’t make it' }).click();
+
+    await admin.reload();
+    await expect(admin.getByText('Awaiting reply').locator('..').getByText('0', { exact: true })).toBeVisible();
+    await expect(admin.getByText('Can’t make it', { exact: true }).locator('..').getByText('1', { exact: true })).toBeVisible();
+    const proposed = await (await adminDevice.request.get(`${app.origin}/api${path}`)).json();
+    await admin.getByRole('button', { name: 'Confirm this time' }).click();
     const confirmation = admin.getByRole('alertdialog');
     const location = confirmation.getByRole('textbox', { name: 'Location' });
     await expect(location).toHaveValue('Coffee shop counter');
     await location.fill('  Coffee shop patio  ');
-    await confirmation.getByRole('button', { name: 'Confirm meetup', exact: true }).click();
+    await confirmation.getByRole('button', { name: 'Confirm this time', exact: true }).click();
     await expect(admin.getByLabel('Meetup link')).toHaveValue(`${app.origin}${path}`);
     await expect(admin.getByText('Coffee shop patio', { exact: true })).toBeVisible();
     const calendarFile = admin.waitForEvent('download');
@@ -815,14 +853,14 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect.poll(async () => {
       const details = await (await memberDevice.request.get(`${app.origin}/api${path}`)).json();
       return details.confirmedStart;
-    }).toBe(memberView.suggestions[0].start);
+    }).toBe(proposed.proposedStart);
 
     const restarted = await app.restart();
     await member.goto(`${restarted}${path}`);
     await expect(member.getByRole('heading', { name: meetup })).toBeVisible();
     await expect(member.getByText('Coffee shop patio', { exact: true })).toBeVisible();
     const saved = await (await memberDevice.request.get(`${restarted}/api${path}`)).json();
-    expect(saved.confirmedStart).toBe(memberView.suggestions[0].start);
+    expect(saved.confirmedStart).toBe(proposed.proposedStart);
 
     await memberDevice.clearCookies();
     await member.goto(`${restarted}${path}`);
@@ -857,7 +895,7 @@ app('an organizer can opt in to nearby dates and confirm a time', async ({ app, 
   const path = new URL(page.url()).pathname;
 
   await expect(page.getByRole('region', { name: 'Nearby Dates' })).toHaveCount(0);
-  const search = page.getByRole('button', { name: 'Try nearby dates' });
+  const search = page.getByRole('button', { name: 'More suggestions' });
   await expect(search).toBeVisible();
   await page.route(`**/api${path}/nearby`, (route) => route.fulfill({
     status: 503, json: { message: 'Nearby dates are temporarily unavailable.' },
@@ -871,15 +909,16 @@ app('an organizer can opt in to nearby dates and confirm a time', async ({ app, 
   await openFreeTime(page);
   await saveWindow(page, nearby, '13:00', '14:00');
   await page.goto(`${app.origin}${path}`);
-  await expect(page.getByRole('button', { name: 'Confirm this time' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Propose this time' })).toHaveCount(0);
   await search.click();
   await expect(results.getByText('1/1', { exact: true })).toBeVisible();
-  await results.getByRole('button', { name: 'Confirm this time' }).click();
+  await results.getByRole('button', { name: 'Propose this time' }).click();
+  await page.getByRole('button', { name: 'Confirm this time' }).click();
   const confirmation = page.getByRole('alertdialog');
   const location = confirmation.getByRole('textbox', { name: 'Location' });
   await expect(location).toHaveValue('Library lobby');
   await location.clear();
-  await confirmation.getByRole('button', { name: 'Confirm meetup', exact: true }).click();
+  await confirmation.getByRole('button', { name: 'Confirm this time', exact: true }).click();
   await expect(page.getByLabel('Meetup link')).toHaveValue(`${app.origin}${path}`);
   const nearbyHeading = new Intl.DateTimeFormat('en-US', {
     timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric',
