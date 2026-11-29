@@ -28,17 +28,20 @@ export function Admin({ section }) {
 
 function Developer() {
   const { member } = useOutletContext();
-  const canReset = member.username.toLowerCase() === 'dylanh';
+  const [cleanup, setCleanup] = useState(null);
+  const canManageDatabase = member.username.toLowerCase() === 'dylanh';
 
   return (
     <>
       <section aria-label="Database">
         <h2>Database</h2>
         <div className="mt-3 flex flex-wrap gap-2">
-          <DatabaseReset disabled={!canReset} />
-          {canReset && <DatabaseScenarios />}
+          <DatabaseAction disabled={!canManageDatabase} />
+          {canManageDatabase && <DatabaseScenarios />}
+          {canManageDatabase && <DatabaseAction onCleanup={setCleanup} />}
         </div>
-        {!canReset && <p className="hint mt-2">Only the configured root admin dylanh can reset the database.</p>}
+        {!canManageDatabase && <p className="hint mt-2">Only the configured root admin dylanh can manage the database.</p>}
+        {canManageDatabase && <CleanupResult result={cleanup} />}
       </section>
       <CreateUser />
     </>
@@ -49,16 +52,49 @@ function DatabaseScenarios() {
   const { api } = useOutletContext();
   const { data, error, refresh } = useResource('/admin/database/scenarios', api);
   if (error) return <RequestError onRetry={refresh}>{error}</RequestError>;
-  return data?.map(scenario => <DatabaseReset key={scenario.id} scenario={scenario} />);
+  return data?.map(scenario => <DatabaseAction key={scenario.id} scenario={scenario} />);
 }
 
-function DatabaseReset({ disabled, scenario }) {
-  const { api, setMember } = useOutletContext();
+function CleanupResult({ result }) {
+  const removed = result?.removed;
+  return (
+    <div className="feedback" role="status">
+      {result && (
+        <>
+          <p>{Object.values(removed).some(Boolean)
+            ? `Removed ${removed.members} members and ${removed.meetups} meetups, plus ${removed.windows} dated windows and ${removed.photos} profile photos.`
+            : 'No tracked demo data removed.'}</p>
+          {(result.retained.members.length > 0 || result.retained.meetups.length > 0) && (
+            <ul className="list-disc pl-5">
+              {result.retained.members.map(({ username, reasons }) => (
+                <li key={username}>Kept @{username} to preserve {reasons.join(', ')}.</li>
+              ))}
+              {result.retained.meetups.map(({ id, title, reason }) => (
+                <li key={id}>Kept {title} ({reason}).</li>
+              ))}
+            </ul>
+          )}
+          {result.retained.members.some(member => member.needsPasswordReset) && (
+            <p>Retained accounts that used the demo password need a password reset. Send a reset link from Members.</p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function DatabaseAction({ disabled, scenario, onCleanup }) {
+  const { api, setMember, crew } = useOutletContext();
   const [open, setOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [demoPassword, setDemoPassword] = useState('');
   const action = useAction();
-  const label = scenario ? `Load ${scenario.title}` : 'Reset database';
+  const label = onCleanup ? 'Remove seeded data' : scenario ? `Load ${scenario.title}` : 'Reset database';
+  const description = onCleanup
+    ? 'This removes tracked Crew demo data and keeps other crew data. You’ll stay signed in. For older demos, use Reset database only if all crew data can be deleted.'
+    : scenario
+      ? `This permanently deletes all members except dylanh, clears all availability, meetups, links and sessions, and loads ${scenario.title}. Sign back in as dylanh or as a demo member.`
+      : 'This permanently deletes all crew data and sessions. Sign back in as dylanh with your current password.';
 
   function changeOpen(next) {
     if (action.pending) return;
@@ -70,9 +106,20 @@ function DatabaseReset({ disabled, scenario }) {
     }
   }
 
-  function reset(event) {
+  function submit(event) {
     event.preventDefault();
     action.run(async () => {
+      if (onCleanup) {
+        const result = await api('/admin/database/remove-seeded', {
+          method: 'POST',
+          body: { currentPassword },
+        });
+        onCleanup(result);
+        crew.refresh();
+        setCurrentPassword('');
+        setOpen(false);
+        return;
+      }
       await api('/admin/database/reset', {
         method: 'POST',
         body: { currentPassword, scenario: scenario?.id, demoPassword: scenario?.requiresDemoPassword ? demoPassword : undefined },
@@ -84,17 +131,13 @@ function DatabaseReset({ disabled, scenario }) {
 
   return (
     <AlertDialog.Root open={open} onOpenChange={changeOpen}>
-      <AlertDialog.Trigger asChild><Button variant={scenario ? 'quiet' : undefined} disabled={disabled}>{label}</Button></AlertDialog.Trigger>
+      <AlertDialog.Trigger asChild><Button variant={scenario || onCleanup ? 'quiet' : undefined} disabled={disabled}>{label}</Button></AlertDialog.Trigger>
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="dialog-overlay" />
         <AlertDialog.Content className="dialog" onEscapeKeyDown={(event) => action.pending && event.preventDefault()}>
           <AlertDialog.Title asChild><h2>{label}</h2></AlertDialog.Title>
-          <AlertDialog.Description className="subtitle">
-            {scenario
-              ? `This permanently deletes all members except dylanh, clears all availability, meetups, links and sessions, and loads ${scenario.title}. Sign back in as dylanh or as a demo member.`
-              : 'This permanently deletes all crew data and sessions. Sign back in as dylanh with your current password.'}
-          </AlertDialog.Description>
-          <form onSubmit={reset} className="grid gap-3 mt-4">
+          <AlertDialog.Description className="subtitle">{description}</AlertDialog.Description>
+          <form onSubmit={submit} className="grid gap-3 mt-4">
             <Field label="Your current password" type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} />
             {scenario?.requiresDemoPassword && <Field label="Demo password" type="password" autoComplete="new-password"
               required minLength={8} maxLength={128} value={demoPassword} onChange={(event) => setDemoPassword(event.target.value)}

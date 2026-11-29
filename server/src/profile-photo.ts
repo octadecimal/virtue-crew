@@ -29,11 +29,11 @@ export function photoUrl(id: number, version: string | null) {
   return version ? `/api/crew/${id}/photo/${version}` : null;
 }
 
-export async function storePhoto(db: EntityManager, memberId: number, jpeg: Buffer) {
+export async function storePhoto(db: EntityManager, memberId: number, jpeg: Buffer, seeded = false) {
   const version = createHash('sha256').update(jpeg).digest('hex').slice(0, 24);
   await db.query(`
-    INSERT INTO member_photos(member_id, jpeg, version) VALUES (?, ?, ?)
-    ON CONFLICT(member_id) DO UPDATE SET jpeg = excluded.jpeg, version = excluded.version
-  `, [memberId, jpeg, version]);
+    INSERT INTO member_photos(member_id, jpeg, version, is_seeded) VALUES (?, ?, ?, ?)
+    ON CONFLICT(member_id) DO UPDATE SET jpeg = excluded.jpeg, version = excluded.version, is_seeded = excluded.is_seeded
+  `, [memberId, jpeg, version, Number(seeded)]);
   return version;
 }

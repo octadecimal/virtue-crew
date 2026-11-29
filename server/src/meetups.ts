@@ -166,7 +166,7 @@ export class MeetupController {
       }
       const spot = meetingSpot === undefined ? meetup.meeting_spot : optionalMeetingSpot(meetingSpot);
       const [confirmed] = await db.query<{ id: number }[]>(`
-        UPDATE meetups SET confirmed_start = ?, meeting_spot = ?
+        UPDATE meetups SET confirmed_start = ?, meeting_spot = ?, seed_confirmed = is_seeded
         WHERE id = ? AND confirmed_start IS NULL RETURNING id
       `, [start, spot, meetup.id]);
       if (!confirmed) throw new ConflictException('This meetup is already confirmed.');

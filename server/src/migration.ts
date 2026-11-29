@@ -181,3 +181,31 @@ export class MemberAboutMe1760000000007 implements MigrationInterface {
     await db.query('ALTER TABLE members DROP COLUMN about_me');
   }
 }
+
+export class DemoDataProvenance1760000000008 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    for (const table of ['members', 'meetups', 'member_availability', 'member_photos']) {
+      await db.query(`ALTER TABLE ${table} ADD COLUMN is_seeded INTEGER NOT NULL DEFAULT 0`);
+    }
+    await db.query('ALTER TABLE members ADD COLUMN seed_profile_edited INTEGER NOT NULL DEFAULT 0');
+    await db.query('ALTER TABLE members ADD COLUMN seed_weekly_edited INTEGER NOT NULL DEFAULT 0');
+    await db.query('ALTER TABLE members ADD COLUMN seed_access_edited INTEGER NOT NULL DEFAULT 0');
+    await db.query('ALTER TABLE members ADD COLUMN seed_password INTEGER NOT NULL DEFAULT 0');
+    await db.query("ALTER TABLE members ADD COLUMN seed_fields TEXT NOT NULL DEFAULT '[]'");
+    await db.query("ALTER TABLE members ADD COLUMN seed_weekly_rules TEXT NOT NULL DEFAULT '[]'");
+    await db.query('ALTER TABLE meetups ADD COLUMN seed_confirmed INTEGER NOT NULL DEFAULT 0');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE meetups DROP COLUMN seed_confirmed');
+    await db.query('ALTER TABLE members DROP COLUMN seed_weekly_rules');
+    await db.query('ALTER TABLE members DROP COLUMN seed_fields');
+    await db.query('ALTER TABLE members DROP COLUMN seed_password');
+    await db.query('ALTER TABLE members DROP COLUMN seed_access_edited');
+    await db.query('ALTER TABLE members DROP COLUMN seed_weekly_edited');
+    await db.query('ALTER TABLE members DROP COLUMN seed_profile_edited');
+    for (const table of ['members', 'meetups', 'member_availability', 'member_photos']) {
+      await db.query(`ALTER TABLE ${table} DROP COLUMN is_seeded`);
+    }
+  }
+}
