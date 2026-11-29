@@ -132,7 +132,12 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
   const user = await browser.newPage();
   try {
     await admin.goto(`${app.origin}/admin/developer`);
-    await expect(admin.getByText(version, { exact: true })).toBeVisible();
+    const loginVersion = admin.getByText(version, { exact: true });
+    await expect(loginVersion).toBeVisible();
+    await expect(loginVersion).toHaveCSS('text-align', 'center');
+    await expect(loginVersion).toHaveCSS('font-size', '9px');
+    await expect(loginVersion).toHaveCSS('line-height', '14px');
+    await expect(loginVersion).toHaveCSS('color', 'rgb(128, 128, 128)');
     await signIn(admin, username);
     await expect(admin.getByText('1 member', { exact: true })).toBeVisible();
     await expect(admin.getByText(version, { exact: true })).toBeVisible();

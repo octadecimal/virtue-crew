@@ -89,7 +89,7 @@ function Credentials({ kind, token, setMember, destination }) {
       {login
         ? <>
           <p className="hint mt-4">Ask a crew admin for an invitation or a password reset link.</p>
-          <AppVersion className="mt-2" />
+          <AppVersion className="login-version mt-2" />
         </>
         : <Link to="/login" className="text-link mt-4 inline-flex">Back to sign in</Link>}
     </main>
