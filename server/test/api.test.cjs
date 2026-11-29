@@ -1206,9 +1206,15 @@ test('demo scenario discovery and reset require the root admin and seed a comple
   assert.equal(crew.filter(member => member.phone).length, 13);
   assert.equal(crew.find(member => member.displayName === 'Jordan Lee').phone, '702-555-0102');
   assert.equal(crew.find(member => member.displayName === 'Priya Shah').phone, null);
+  const emails = crew.filter(member => member.email).map(member => member.email);
+  assert.equal(emails.length, 7);
+  assert.equal(new Set(emails).size, 7);
+  for (const email of emails) assert.match(email, /^[a-z.]+@example\.com$/);
+  assert.equal(crew.find(member => member.displayName === 'Priya Shah').email, null);
   const priya = await login('demo03', 'test');
   const { data: profile } = await call('/me', { cookie: priya.cookie });
   assert.equal(profile.phone, '702-555-0103');
+  assert.equal(profile.email, '');
   assert.equal(profile.hasEditedProfile, true);
   const { data: meetups } = await call('/meetups', { cookie: maya.cookie });
   assert.equal(meetups.length, 5);
