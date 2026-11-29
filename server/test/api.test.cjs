@@ -218,7 +218,7 @@ test('health is public and private routes reject unauthenticated requests', asyn
 });
 
 test('invite claims are atomic and directory responses respect profile sharing', async t => {
-  const { call, admin } = await fixture(t);
+  const { call, admin, path } = await fixture(t);
   const token = await invite(call, admin);
   assert.deepEqual((await call('/links/' + token)).data, { kind: 'invite' });
   assert.deepEqual((await call('/links/' + token)).data, { kind: 'invite' });
@@ -249,10 +249,10 @@ test('invite claims are atomic and directory responses respect profile sharing',
   const profileUpdate = await call('/me', {
     method: 'PATCH',
     cookie: peer,
-    body: { displayName: 'Crew Peer', phone: '+1 (415) 555-0106', sharePhone: false, areas: ['Eastside'] },
+    body: { displayName: 'Crew Peer', phone: '(415) 555-0106', sharePhone: false, areas: ['Eastside'] },
   });
   assert.equal(profileUpdate.status, 200);
-  assert.equal(profileUpdate.data.phone, '+14155550106');
+  assert.equal(profileUpdate.data.phone, '415-555-0106');
   assert.deepEqual(profileUpdate.data.areas, ['Eastside']);
   const { data: privateCrew } = await call('/crew', { cookie: admin });
   assert.deepEqual(privateCrew.find(member => member.id === 2), {
@@ -260,7 +260,30 @@ test('invite claims are atomic and directory responses respect profile sharing',
   });
   assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { sharePhone: true } })).status, 200);
   const { data: sharedCrew } = await call('/crew', { cookie: admin });
-  assert.equal(sharedCrew.find(member => member.id === 2).phone, '+14155550106');
+  assert.equal(sharedCrew.find(member => member.id === 2).phone, '415-555-0106');
+
+  for (const phone of ['4155550106', '415 555 0106', '415.555.0106', '1-415-555-0106', '+1 (415) 555-0106']) {
+    const saved = await call('/me', { method: 'PATCH', cookie: peer, body: { phone } });
+    assert.equal(saved.status, 200, phone);
+    assert.equal(saved.data.phone, '415-555-0106');
+    assert.equal((await call('/me', { cookie: peer })).data.phone, '415-555-0106');
+  }
+  for (const phone of ['415555010', '24155550106', '+44 20 7946 0958', '415abc5550106', '+4155550106']) {
+    assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { phone } })).status, 400, phone);
+  }
+  const db = await openDatabase(path);
+  try {
+    assert.equal((await db.run(manager => manager.query('SELECT phone FROM members WHERE id = 2')))[0].phone, '+14155550106');
+    await db.run(manager => manager.query('UPDATE members SET phone = ? WHERE id = 2', ['+442079460958']));
+    assert.equal((await call('/me', { cookie: peer })).data.phone, '');
+    assert.equal((await call('/crew', { cookie: admin })).data.find(member => member.id === 2).phone, null);
+    assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { displayName: 'Crew Peer' } })).status, 200);
+    assert.equal((await db.run(manager => manager.query('SELECT phone FROM members WHERE id = 2')))[0].phone, '+442079460958');
+  } finally {
+    await db.onApplicationShutdown();
+  }
+  assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { phone: '' } })).data.phone, '');
+  assert.equal((await call('/crew', { cookie: admin })).data.find(member => member.id === 2).phone, null);
 
   assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { isAdmin: true } })).status, 400);
 });

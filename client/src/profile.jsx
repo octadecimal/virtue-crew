@@ -21,7 +21,9 @@ export function Profile() {
   function submit(event) {
     event.preventDefault();
     save.run(async () => {
-      const updated = await api('/me', { method: 'PATCH', body: form.get({ noproxy: true }) });
+      const body = { ...form.get({ noproxy: true }) };
+      if (body.phone === member.phone) delete body.phone;
+      const updated = await api('/me', { method: 'PATCH', body });
       const { displayName, phone, areas, sharePhone, shareChat } = updated;
       form.set({ displayName, phone, areas, sharePhone, shareChat });
       setMember(updated);
@@ -39,7 +41,7 @@ export function Profile() {
             hint="A first name or familiar nickname is enough." disabled={save.pending}
             value={form.displayName.get()} onChange={(event) => form.displayName.set(event.target.value)} />
           <Field label="Phone number" name="phone" type="tel" autoComplete="tel" optional maxLength={40}
-            hint="Include your country code, such as +1." disabled={save.pending}
+            hint="Use a US phone number. The +1 country code is optional." disabled={save.pending}
             value={form.phone.get()} onChange={(event) => form.phone.set(event.target.value)} />
           <fieldset className="col-span-full" aria-describedby="area-help" disabled={save.pending}>
             <legend className="text-xs font-semibold">Preferred meetup areas <span className="optional">Optional</span></legend>
