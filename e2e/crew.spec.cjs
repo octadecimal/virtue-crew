@@ -975,6 +975,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
   const future = new Date(Date.now() + 3 * 86_400_000);
   future.setUTCDate(future.getUTCDate() + (3 - future.getUTCDay() + 7) % 7);
   const date = future.toISOString().slice(0, 10);
+  const resumeStream = Promise.withResolvers();
 
   try {
     await admin.goto(`${app.origin}/admin/invites`);
@@ -1014,6 +1015,8 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     expect(crew.find(person => person.displayName === displayName)).toMatchObject({ phone: null, availableToChat: false });
     expect(JSON.stringify(crew)).not.toContain('Northwest');
 
+    await member.getByRole('navigation').getByRole('link', { name: 'Meetups', exact: true }).click();
+    await expect(member.getByText('No meetups yet.', { exact: false })).toBeVisible();
     await admin.goto(`${app.origin}/meetups/new`);
     await admin.getByLabel('Title', { exact: true }).fill(meetup);
     await admin.getByLabel('Location', { exact: true }).fill('  Coffee shop counter  ');
@@ -1022,6 +1025,8 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await admin.getByLabel('Duration (minutes)').fill('60');
     await admin.getByRole('button', { name: 'Create meetup' }).click();
     await expect(admin).toHaveURL(/\/meetups\/\d+$/);
+    const liveMeetup = member.getByRole('link', { name: new RegExp(meetup) });
+    await expect(liveMeetup).toBeVisible();
     const path = new URL(admin.url()).pathname;
     const createdMeetup = await (await adminDevice.request.get(`${app.origin}/api${path}`)).json();
     expect(createdMeetup).toMatchObject({ startDate: date, endDate: date, meetingSpot: 'Coffee shop counter' });
@@ -1275,12 +1280,39 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(admin.getByText('Awaiting reply').locator('..').getByText('0', { exact: true })).toBeVisible();
     await expect(admin.getByText('Can’t make it', { exact: true }).locator('..').getByText('1', { exact: true })).toBeVisible();
     const proposed = await (await adminDevice.request.get(`${app.origin}/api${path}`)).json();
+    const memberList = await memberDevice.newPage();
+    await memberList.goto(`${app.origin}/meetups`);
+    await expect(memberList.getByRole('heading', { name: 'Finding a time', exact: true })).toBeVisible();
+    const reconnectingList = await memberDevice.newPage();
+    const reconnectRequested = Promise.withResolvers();
+    let firstConnection = true;
+    await reconnectingList.route('**/api/meetups/events', async route => {
+      if (firstConnection) {
+        firstConnection = false;
+        // End the first stream and hold the reconnect until after the meetup changes.
+        await route.fulfill({ contentType: 'text/event-stream', body: 'retry: 100\n\n' });
+      } else {
+        reconnectRequested.resolve();
+        await resumeStream.promise;
+        await route.continue();
+      }
+    });
+    await reconnectingList.goto(`${app.origin}/meetups`);
+    await expect(reconnectingList.getByRole('heading', { name: 'Finding a time', exact: true })).toBeVisible();
+    await reconnectRequested.promise;
     await admin.getByRole('button', { name: 'Confirm this time' }).click();
     const confirmation = admin.getByRole('alertdialog');
     const location = confirmation.getByRole('textbox', { name: 'Location' });
     await expect(location).toHaveValue('Coffee shop counter');
     await location.fill('  Coffee shop patio  ');
     await confirmation.getByRole('button', { name: 'Confirm this time', exact: true }).click();
+    await expect(member.getByText('Coffee shop patio', { exact: true })).toBeVisible();
+    await expect(member.getByRole('link', { name: 'Add to Google Calendar', exact: true })).toBeVisible();
+    await expect(memberList.getByRole('heading', { name: 'Confirmed', exact: true })).toBeVisible();
+    await expect(memberList.getByRole('heading', { name: 'Finding a time', exact: true })).toHaveCount(0);
+    await expect(reconnectingList.getByRole('heading', { name: 'Finding a time', exact: true })).toBeVisible();
+    resumeStream.resolve();
+    await expect(reconnectingList.getByRole('heading', { name: 'Confirmed', exact: true })).toBeVisible();
     await expect(admin.getByLabel('Meetup link')).toHaveValue(`${app.origin}${path}`);
     await expect(admin.getByText('Coffee shop patio', { exact: true })).toBeVisible();
     const googleCalendar = new URL(await admin.getByRole('link', { name: 'Add to Google Calendar', exact: true }).getAttribute('href'));
@@ -1335,6 +1367,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await member.goForward();
     await expect(member.getByRole('heading', { name: 'Your profile', exact: true })).toBeVisible();
   } finally {
+    resumeStream.resolve();
     await Promise.all([adminDevice.close(), memberDevice.close()]);
   }
 });
