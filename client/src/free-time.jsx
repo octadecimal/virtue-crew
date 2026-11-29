@@ -21,7 +21,7 @@ export function FreeTime() {
 
   return (
     <>
-      <Intro title="My free time"
+      <Intro title="My Free Time"
         summary="Set the hours you’re usually free and add extra windows for specific dates. Meetups use your saved hours to find times that work for the crew." />
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
