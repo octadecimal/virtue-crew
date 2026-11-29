@@ -709,10 +709,10 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
     await user.getByRole('button', { name: 'Sign out' }).click();
     await expect(user).toHaveURL(`${app.origin}/login`);
     await signInUser();
-    await expect(user.getByRole('heading', { name: 'Your profile' })).toBeVisible();
+    await expect(user.getByRole('heading', { name: 'Your profile', exact: true })).toBeVisible();
     await tabs.getByRole('link', { name: 'Members' }).click();
     await resetUser();
-    await expect(user.getByRole('heading', { name: 'Your profile' })).toBeVisible();
+    await expect(user.getByRole('heading', { name: 'Your profile', exact: true })).toBeVisible();
     await user.getByRole('button', { name: 'Save profile' }).click();
     await expect(user.getByText('Profile saved.', { exact: true })).toBeVisible();
     await user.getByRole('button', { name: 'Sign out' }).click();
@@ -1181,7 +1181,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await member.goBack();
     await expect(member.getByRole('heading', { name: meetup })).toBeVisible();
     await member.goForward();
-    await expect(member.getByRole('heading', { name: 'Your profile' })).toBeVisible();
+    await expect(member.getByRole('heading', { name: 'Your profile', exact: true })).toBeVisible();
   } finally {
     await Promise.all([adminDevice.close(), memberDevice.close()]);
   }

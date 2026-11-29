@@ -1,4 +1,5 @@
 import { useHookstate } from '@hookstate/core';
+import { Lock } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
@@ -51,6 +52,15 @@ export function Profile() {
     <div className="profile-page">
       <Intro eyebrow="A little about you" title="Your profile">
         <p className="subtitle max-w-none">Help the crew recognize you. Choose how you’d like to stay in touch.</p>
+        <div className="mt-4 flex items-start gap-3 rounded-xl border border-primary/25 bg-primary/10 px-4 py-3">
+          <Lock aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
+          <div>
+            <h2>Only Virtue Crew members can see your profile</h2>
+            <p className="mt-1 text-xs text-muted">
+              Virtue Crew is invite-only, and your profile isn’t public. Under <strong className="text-foreground">What you share</strong>, choose whether to show your phone number and email address. If you share call availability, members see you’re open to calls for help or a chat only during your saved free time.
+            </p>
+          </div>
+        </div>
       </Intro>
       <form onSubmit={submit}>
         <div className="profile-fields">
