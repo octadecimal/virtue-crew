@@ -385,7 +385,7 @@
   }
 
   .subnav {
-    @apply mb-4 flex gap-5 border-b border-border;
+    @apply mb-4 flex flex-wrap gap-x-5 border-b border-border;
   }
 
   .subnav a {

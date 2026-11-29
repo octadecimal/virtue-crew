@@ -1,8 +1,10 @@
+import * as AlertDialog from '@radix-ui/react-alert-dialog';
+import { useState } from 'react';
 import { useHookstate } from '@hookstate/core';
 import { NavLink, useOutletContext } from 'react-router-dom';
 import { useAction, useResource } from './api.js';
 import { pacificTimestamp } from './time.js';
-import { Button, ConfirmAction, CopyLink, Feedback, Intro, Loading, RequestError } from './ui.jsx';
+import { Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
 
 export function Admin({ section }) {
   const { member } = useOutletContext();
@@ -15,9 +17,121 @@ export function Admin({ section }) {
       <nav className="subnav" aria-label="Admin sections">
         <NavLink to="/admin/invites">Invites</NavLink>
         <NavLink to="/admin/members">Members</NavLink>
+        <NavLink to="/admin/users">Users</NavLink>
+        <NavLink to="/admin/developer">Developer</NavLink>
       </nav>
-      <AdminSection key={section} section={section} />
+      {section === 'developer' ? <Developer /> : section === 'users' ? <Users /> : <AdminSection key={section} section={section} />}
     </>
+  );
+}
+
+function Developer() {
+  const { api, setMember, member } = useOutletContext();
+  const canReset = member.username.toLowerCase() === 'dylanh';
+  const [open, setOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const action = useAction();
+
+  function changeOpen(next) {
+    if (action.pending) return;
+    setOpen(next);
+    if (!next) { setCurrentPassword(''); action.clear(); }
+  }
+
+  function reset(event) {
+    event.preventDefault();
+    action.run(async () => {
+      await api('/admin/database/reset', { method: 'POST', body: { currentPassword } });
+      setMember(null);
+    });
+  }
+
+  return (
+    <>
+    <section aria-label="Database">
+      <h2>Database</h2>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <AlertDialog.Root open={open} onOpenChange={changeOpen}>
+          <AlertDialog.Trigger asChild><Button disabled={!canReset}>Reset database</Button></AlertDialog.Trigger>
+          <AlertDialog.Portal>
+            <AlertDialog.Overlay className="dialog-overlay" />
+            <AlertDialog.Content className="dialog" onEscapeKeyDown={(event) => action.pending && event.preventDefault()}>
+              <AlertDialog.Title asChild><h2>Reset database</h2></AlertDialog.Title>
+              <AlertDialog.Description className="subtitle">This permanently deletes all crew data and sessions. Sign back in as dylanh with your current password.</AlertDialog.Description>
+              <form onSubmit={reset} className="grid gap-3 mt-4">
+                <Field label="Your current password" type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} />
+                <Feedback action={action} />
+                <div className="dialog-actions">
+                  <AlertDialog.Cancel asChild><Button variant="quiet" disabled={action.pending}>Cancel</Button></AlertDialog.Cancel>
+                  <Button type="submit" disabled={action.pending}>Reset database</Button>
+                </div>
+              </form>
+            </AlertDialog.Content>
+          </AlertDialog.Portal>
+        </AlertDialog.Root>
+        <Button variant="quiet" disabled>Seed dummy data</Button>
+      </div>
+      {!canReset && <p className="hint mt-2">Only the configured root admin dylanh can reset the database.</p>}
+    </section>
+    <CreateUser />
+    </>
+  );
+}
+
+function CreateUser() {
+  const { api, crew } = useOutletContext();
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const action = useAction();
+
+  function create(event) {
+    event.preventDefault();
+    const login = username.trim();
+    action.run(async () => {
+      await api('/admin/members', { method: 'POST', body: { username: login, password } });
+      setUsername('');
+      setPassword('');
+      crew.refresh();
+    }, `Created user ${login}.`);
+  }
+
+  return (
+    <section aria-label="Users" className="mt-6">
+      <h2>Users</h2>
+      <form onSubmit={create} className="grid gap-4 mt-3 max-w-md">
+        <Field label="Username" name="username" autoComplete="off" autoCapitalize="none" spellCheck={false}
+          required minLength={3} maxLength={32} pattern={'[A-Za-z0-9_\\-]{3,32}'}
+          value={username} onChange={(event) => setUsername(event.target.value)} />
+        <Field label="Password" name="password" type="password" autoComplete="new-password" required minLength={8} maxLength={128}
+          value={password} onChange={(event) => setPassword(event.target.value)} />
+        <Button type="submit" disabled={action.pending}>Create user</Button>
+      </form>
+      <Feedback action={action} />
+    </section>
+  );
+}
+
+function Users() {
+  const { api } = useOutletContext();
+  const { data, error, refresh } = useResource('/admin/members', api);
+  return (
+    <section aria-label="Users">
+      <h2>Users</h2>
+      {error && <RequestError onRetry={refresh}>{error}</RequestError>}
+      {!data && !error && <Loading />}
+      {data && (data.length ? (
+        <div className="overflow-x-auto mt-3">
+          <table className="w-full text-left text-sm">
+            <thead><tr><th scope="col" className="p-2">Username</th><th scope="col" className="p-2">Last login</th><th scope="col" className="p-2">Role</th></tr></thead>
+            <tbody>{data.map(user => <tr key={user.id} className="border-t border-border">
+              <th scope="row" className="p-2 break-all">{user.username}{!user.active && <span className="hint block">Deactivated</span>}</th>
+              <td className="p-2">{user.lastLoginAt ? pacificTimestamp(user.lastLoginAt) : 'No sign-in recorded'}</td>
+              <td className="p-2">{user.isAdmin ? 'Admin' : 'Member'}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+      ) : <p className="note mt-3">No users yet.</p>)}
+    </section>
   );
 }
 

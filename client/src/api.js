@@ -42,6 +42,7 @@ export function useAction() {
     pending: state.pending.get(),
     feedback: state.feedback.get(),
     error: state.message.get(),
+    clear() { state.set({ pending: false, feedback: '', message: '' }); },
     async run(work, feedback = '') {
       if (state.pending.get()) return;
       state.set({ pending: true, feedback: '', message: '' });

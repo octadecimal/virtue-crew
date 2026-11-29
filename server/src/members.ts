@@ -34,6 +34,7 @@ function adminMember(member: Member) {
     displayName: member.display_name,
     isAdmin: Boolean(member.is_admin),
     active: Boolean(member.active),
+    lastLoginAt: member.last_login_at === null ? null : new Date(member.last_login_at).toISOString(),
     operatorManaged: isRootUsername(member.username),
   };
 }
@@ -177,6 +178,11 @@ function linkStatus(link: Pick<LinkRecord, 'used_at' | 'revoked_at' | 'expires_a
 @Controller('admin')
 export class AdminController {
   constructor(private readonly accounts: Accounts) {}
+
+  @Post('members')
+  createMember(@Req() request: Request, @Body() raw: unknown) {
+    return this.accounts.createMember(request, raw);
+  }
 
   @Get('members')
   members(@Req() request: Request) {
