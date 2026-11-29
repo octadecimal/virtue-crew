@@ -654,11 +654,12 @@ test('Pacific availability finds distinct full-duration suggestions and confirms
   const { call, admin } = await fixture(t);
   const peer = (await register(call, await invite(call, admin), 'scheduler')).cookie;
   const guest = (await register(call, await invite(call, admin), 'no-response')).cookie;
-  const { status, data: event } = await call('/meetups', {
-    method: 'POST',
-    cookie: admin,
-    body: { title: 'Fall back', startDate: '2026-11-01', endDate: '2026-11-01', durationMinutes: 60 },
+  const create = meetingSpot => call('/meetups', {
+    method: 'POST', cookie: admin,
+    body: { title: 'Fall back', startDate: '2026-11-01', endDate: '2026-11-01', durationMinutes: 60, meetingSpot },
   });
+  for (const invalid of [15, 'x'.repeat(201)]) assert.equal((await create(invalid)).status, 400);
+  const { status, data: event } = await create('  Library lobby  ');
   assert.equal(status, 201);
   const path = '/meetups/' + event.id;
   const save = (cookie, windows) => call('/me/availability', {
@@ -686,6 +687,7 @@ test('Pacific availability finds distinct full-duration suggestions and confirms
   assert.equal('windows' in organizer, false);
   assert.equal(organizer.responded, 2);
   assert.equal(organizer.total, 3);
+  assert.equal(emptyGuest.meetingSpot, 'Library lobby');
   assert.deepEqual(organizer.suggestions, [
     { start: '2026-11-01T07:49:00.000Z', end: '2026-11-01T08:49:00.000Z', count: 2, includesMe: true },
     { start: '2026-11-02T06:00:00.000Z', end: '2026-11-02T07:00:00.000Z', count: 1, includesMe: false },
@@ -705,7 +707,7 @@ test('Pacific availability finds distinct full-duration suggestions and confirms
   assert.equal((await save(peer, [])).status, 204);
   const confirmed = (await call(path, { cookie: guest })).data;
   assert.equal(confirmed.confirmedStart, chosen);
-  assert.equal(confirmed.meetingSpot, null);
+  assert.equal(confirmed.meetingSpot, 'Library lobby');
   assert.equal((await call('/meetups', { cookie: guest })).data[0].confirmedStart, chosen);
 });
 
@@ -1230,9 +1232,15 @@ test('demo scenario discovery and reset require the root admin and seed a comple
   assert.equal(crew.filter(member => member.phone).length, 13);
   assert.equal(crew.find(member => member.displayName === 'Jordan Lee').phone, '702-555-0102');
   assert.equal(crew.find(member => member.displayName === 'Priya Shah').phone, null);
+  const emails = crew.filter(member => member.email).map(member => member.email);
+  assert.equal(emails.length, 7);
+  assert.equal(new Set(emails).size, 7);
+  for (const email of emails) assert.match(email, /^[a-z.]+@example\.com$/);
+  assert.equal(crew.find(member => member.displayName === 'Priya Shah').email, null);
   const priya = await login('demo03', 'test');
   const { data: profile } = await call('/me', { cookie: priya.cookie });
   assert.equal(profile.phone, '702-555-0103');
+  assert.equal(profile.email, '');
   assert.equal(profile.hasEditedProfile, true);
   const { data: meetups } = await call('/meetups', { cookie: maya.cookie });
   assert.equal(meetups.length, 5);
