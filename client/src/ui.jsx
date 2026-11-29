@@ -1,11 +1,13 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as Switch from '@radix-ui/react-switch';
 import { forwardRef, useEffect, useId, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { version } from '../../package.json';
 import { useAction } from './api.js';
 
-export function Brand() {
-  return <div className="brand"><span className="brand-mark" aria-hidden="true">✳</span>Virtue Crew</div>;
+export function Brand({ to }) {
+  const Element = to ? Link : 'div';
+  return <Element to={to} className="brand"><span className="brand-mark" aria-hidden="true">✳</span>Virtue Crew</Element>;
 }
 
 export function AppVersion({ className }) {
