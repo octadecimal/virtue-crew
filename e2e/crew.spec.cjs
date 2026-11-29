@@ -127,6 +127,56 @@ async function signIn(page, login, secret = password) {
 
 app.describe.configure({ timeout: 90_000 });
 
+app('the signed-in Guide works on small screens and with a keyboard', async ({ app, page }) => {
+  await page.setViewportSize({ width: 320, height: 320 });
+  await page.goto(`${app.origin}/profile`);
+  const guide = page.getByRole('button', { name: 'Guide', exact: true });
+  await expect(guide).toHaveCount(0);
+  await signIn(page, username);
+
+  const tagline = page.getByText('One day at a time, together.', { exact: true });
+  const dialog = page.getByRole('dialog', { name: 'How Virtue Crew Works' });
+  const close = dialog.getByRole('button', { name: 'Close', exact: true });
+  await expect(guide).toBeVisible({ timeout: 5_000 });
+  await guide.click();
+  await expect(dialog).toBeVisible();
+  await expect(close).toBeFocused();
+  await expect(dialog.getByRole('heading', { level: 3 })).toHaveText([
+    'Save Your Free Time', 'Find a Time Together', 'Confirm the Plan', 'Stay in Touch',
+  ]);
+  const signOut = page.getByRole('button', { name: 'Sign out' });
+  await signOut.evaluate(button => button.focus());
+  await expect(close).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(dialog.getByText(/chat status/)).toBeInViewport();
+  await expect(close).toBeInViewport();
+  await close.click();
+  await expect(dialog).toBeHidden();
+  await expect(guide).toBeFocused();
+
+  for (const width of [320, 561, 760, 950, 951, 1101, 1280]) {
+    await page.setViewportSize({ width, height: 425 });
+    const label = await tagline.boundingBox();
+    const trigger = await guide.boundingBox();
+    expect(label.x + label.width).toBeLessThanOrEqual(trigger.x);
+    expect(trigger.x + trigger.width).toBeLessThanOrEqual(width);
+    if (width > 560) {
+      const admin = await page.getByRole('navigation', { name: 'Main navigation' })
+        .getByRole('link', { name: 'Admin' }).boundingBox();
+      expect(admin.x + admin.width).toBeLessThanOrEqual(label.x);
+    }
+  }
+
+  await page.keyboard.press('Enter');
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(guide).toBeFocused();
+  await signOut.click();
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  await expect(guide).toHaveCount(0);
+});
+
 app('profile email can be shared with Crew, hidden, and cleared', async ({ app, page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(`${app.origin}/profile`);
