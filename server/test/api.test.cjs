@@ -7,7 +7,7 @@ const { test } = require('node:test');
 const { DataSource } = require('typeorm');
 const sharp = require('sharp');
 const { bootstrapAdmin } = require('../dist/admin.js');
-const { activeAvailability, meetupSuggestions } = require('../dist/availability.js');
+const { proposalScheduleFits } = require('../dist/availability.js');
 const { hashPassword, newToken, tokenHash, verifyPassword } = require('../dist/credentials.js');
 const { Database, openDatabase } = require('../dist/database.js');
 const { createApp } = require('../dist/main.js');
@@ -736,25 +736,135 @@ test('Pacific availability finds distinct full-duration suggestions and confirms
   assert.equal(emptyGuest.meetingSpot, 'Library lobby');
   assert.deepEqual(organizer.suggestions, [
     { start: '2026-11-01T07:49:00.000Z', end: '2026-11-01T08:49:00.000Z', count: 2, includesMe: true },
-    { start: '2026-11-02T06:00:00.000Z', end: '2026-11-02T07:00:00.000Z', count: 1, includesMe: false },
-    { start: '2026-11-02T07:00:00.000Z', end: '2026-11-02T08:00:00.000Z', count: 1, includesMe: false },
   ]);
-  assert.deepEqual(emptyGuest.suggestions, organizer.suggestions.map(item => ({ ...item, includesMe: false })));
+  assert.deepEqual(emptyGuest.suggestions, []);
   assert.equal((await save(peer, [])).status, 204);
   assert.equal((await call(path, { cookie: admin })).data.responded, 1);
   assert.equal((await save(peer, guestWindows)).status, 204);
 
-  const confirm = (cookie, start) => call(path + '/confirm', { method: 'POST', cookie, body: { start } });
+  const propose = (cookie, start) => call(path + '/proposal', {
+    method: 'POST', cookie, body: { start, proposalVersion: 0 },
+  });
+  const confirm = (cookie, proposalVersion) => call(path + '/confirm', {
+    method: 'POST', cookie, body: { proposalVersion },
+  });
   const chosen = '2026-11-01T07:49:00.000Z';
-  assert.equal((await confirm(peer, chosen)).status, 403);
-  assert.equal((await confirm(admin, '2026-11-02T07:01:00.000Z')).status, 400);
-  assert.equal((await confirm(admin, chosen)).status, 204);
-  assert.equal((await confirm(admin, chosen)).status, 409);
+  assert.equal((await propose(peer, chosen)).status, 403);
+  assert.equal((await propose(admin, '2026-11-02T06:00:00.000Z')).status, 400);
+  assert.equal((await propose(admin, '2026-11-02T07:01:00.000Z')).status, 400);
+  assert.equal((await propose(admin, chosen)).status, 204);
+  assert.equal((await confirm(peer, 1)).status, 403);
+  assert.equal((await confirm(admin, 1)).status, 204);
+  assert.equal((await confirm(admin, 1)).status, 409);
   assert.equal((await save(peer, [])).status, 204);
   const confirmed = (await call(path, { cookie: guest })).data;
   assert.equal(confirmed.confirmedStart, chosen);
   assert.equal(confirmed.meetingSpot, 'Library lobby');
   assert.equal((await call('/meetups', { cookie: guest })).data[0].confirmedStart, chosen);
+});
+
+test('meetup proposals collect fresh editable RSVPs and reject stale or unauthorized writes', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-31T18:00:00.000Z') });
+  const { call, admin } = await fixture(t);
+  const yes = (await register(call, await invite(call, admin), 'proposal-yes')).cookie;
+  const maybe = (await register(call, await invite(call, admin), 'proposal-maybe')).cookie;
+  const { data: event } = await call('/meetups', {
+    method: 'POST', cookie: admin,
+    body: { title: 'Proposal', startDate: '2026-11-01', endDate: '2026-11-01', durationMinutes: 60 },
+  });
+  const path = `/meetups/${event.id}`;
+  const windows = [{ start: '2026-11-01T19:00:00.000Z', end: '2026-11-01T21:00:00.000Z' }];
+  assert.equal((await call('/me/availability', { method: 'PUT', cookie: yes, body: { windows, weekly: [] } })).status, 204);
+  const saveOrganizer = windows => call('/me/availability', { method: 'PUT', cookie: admin, body: { windows, weekly: [] } });
+  assert.deepEqual((await call(path, { cookie: admin })).data.suggestions, []);
+  assert.equal((await saveOrganizer(windows)).status, 204);
+
+  const neutral = (await call(path, { cookie: yes })).data;
+  assert.equal(neutral.proposedStart, null);
+  assert.equal(neutral.rsvp, null);
+  assert.deepEqual(neutral.suggestions, []);
+
+  const first = '2026-11-01T19:00:00.000Z';
+  const second = '2026-11-01T20:00:00.000Z';
+  const propose = (cookie, body) => call(path + '/proposal', { method: 'POST', cookie, body });
+  assert.equal((await propose(yes, { start: first, proposalVersion: 0 })).status, 403);
+  assert.equal((await propose(admin, { start: first, proposalVersion: 0 })).status, 204);
+  const proposed = (await call(path, { cookie: yes })).data;
+  assert.equal(proposed.proposedStart, first);
+  assert.equal(proposed.proposalVersion, 1);
+  assert.equal(proposed.rsvp, null);
+
+  const listEntry = async cookie => (await call('/meetups', { cookie })).data.find(row => row.id === event.id);
+  assert.equal(proposed.proposalFitsSchedule, true);
+  assert.equal((await listEntry(yes)).proposalFitsSchedule, true);
+  assert.equal((await listEntry(maybe)).proposalFitsSchedule, false);
+  assert.equal((await listEntry(admin)).proposalFitsSchedule, null);
+
+  const respond = (cookie, answer, proposalVersion = 1) => call(path + '/rsvp', {
+    method: 'POST', cookie, body: { answer, proposalVersion },
+  });
+  assert.equal((await respond(admin, 'yes')).status, 403);
+  assert.equal((await respond(yes, 'yes')).status, 204);
+  assert.equal((await respond(yes, 'no')).status, 204);
+  assert.equal((await respond(maybe, 'maybe')).status, 204);
+  assert.equal((await listEntry(yes)).rsvp, 'no');
+  assert.equal((await listEntry(maybe)).rsvp, 'maybe');
+  assert.equal((await listEntry(admin)).rsvp, null);
+  assert.deepEqual((await call(path, { cookie: admin })).data.rsvpTally, {
+    canMakeIt: 0, maybe: 1, cantMakeIt: 1, awaitingReply: 0,
+  });
+
+  assert.equal((await respond(admin, null)).status, 403);
+  assert.equal((await respond(yes, undefined)).status, 400);
+  assert.equal((await respond(yes, 'null')).status, 400);
+  assert.equal((await respond(yes, null, 0)).status, 409);
+  assert.equal((await listEntry(yes)).rsvp, 'no');
+  assert.equal((await respond(yes, null)).status, 204);
+  assert.equal((await respond(yes, null)).status, 204);
+  assert.equal((await listEntry(yes)).rsvp, null);
+  assert.equal((await call(path, { cookie: yes })).data.rsvp, null);
+  assert.equal((await listEntry(maybe)).rsvp, 'maybe');
+  assert.deepEqual((await call(path, { cookie: admin })).data.rsvpTally, {
+    canMakeIt: 0, maybe: 1, cantMakeIt: 0, awaitingReply: 1,
+  });
+  assert.equal((await respond(yes, 'no')).status, 204);
+
+  assert.equal((await propose(admin, { start: first, proposalVersion: 1 })).status, 409);
+  assert.equal((await call(path, { cookie: yes })).data.rsvp, 'no');
+  assert.equal((await call(path, { cookie: admin })).data.suggestions[1].start, second);
+  assert.equal((await saveOrganizer([{ ...windows[0], end: '2026-11-01T20:30:00.000Z' }])).status, 204);
+  assert.equal((await propose(admin, { start: second, proposalVersion: 1 })).status, 400);
+  assert.equal((await listEntry(yes)).proposalVersion, 1);
+  assert.equal((await listEntry(yes)).rsvp, 'no');
+  assert.equal((await saveOrganizer(windows)).status, 204);
+  const competing = await Promise.all([
+    propose(admin, { start: second, proposalVersion: 1 }),
+    propose(admin, { start: second, proposalVersion: 1 }),
+  ]);
+  assert.deepEqual(competing.map(result => result.status).sort(), [204, 409]);
+  assert.equal((await respond(yes, 'yes', 1)).status, 409);
+  assert.equal((await propose(admin, { start: first, proposalVersion: 1 })).status, 409);
+  const replaced = (await call(path, { cookie: admin })).data;
+  assert.equal(replaced.proposedStart, second);
+  assert.deepEqual(replaced.rsvpTally, { canMakeIt: 0, maybe: 0, cantMakeIt: 0, awaitingReply: 2 });
+  assert.equal((await call(path, { cookie: yes })).data.rsvp, null);
+  assert.equal((await respond(yes, 'maybe', 2)).status, 204);
+  assert.equal((await respond(yes, null, 1)).status, 409);
+  assert.equal((await listEntry(yes)).rsvp, 'maybe');
+
+  const confirm = (cookie, proposalVersion) => call(path + '/confirm', {
+    method: 'POST', cookie, body: { proposalVersion },
+  });
+  assert.equal((await confirm(yes, 2)).status, 403);
+  assert.equal((await confirm(admin, 1)).status, 409);
+  const now = Date.now();
+  t.mock.timers.setTime(Date.parse(second));
+  assert.equal((await confirm(admin, 2)).status, 400);
+  t.mock.timers.setTime(now);
+  assert.equal((await saveOrganizer([])).status, 204);
+  assert.equal((await confirm(admin, 2)).status, 204);
+  assert.equal((await respond(yes, null, 2)).status, 409);
+  assert.equal((await call(path, { cookie: maybe })).data.confirmedStart, replaced.proposedStart);
 });
 
 test('nearby meetup suggestions rank distinct Pacific days and only show aggregates to the organizer', async t => {
@@ -774,7 +884,7 @@ test('nearby meetup suggestions rank distinct Pacific days and only show aggrega
     // 7 UTC is still November 1 in Pacific time after the fall transition.
     window('2026-11-02', '05', '12'), window('2026-11-04', '18', '23'), window('2026-11-05'),
   ])).status, 204);
-  assert.equal((await save(peer, [window('2026-10-29'), window('2026-11-02', '07', '10'), window('2026-11-05')], [
+  assert.equal((await save(peer, [window('2026-10-29'), window('2026-10-30', '17', '18'), window('2026-11-02', '07', '10'), window('2026-11-05')], [
     { days: [3, 6], start: '11:00', end: '13:00', exceptions: [] },
   ])).status, 204);
   assert.equal((await save(inactive, [window('2026-10-30'), window('2026-11-04')])).status, 204);
@@ -787,7 +897,7 @@ test('nearby meetup suggestions rank distinct Pacific days and only show aggrega
   assert.deepEqual(data, { total: 2, suggestions: [
     { ...window('2026-11-02', '08', '09'), count: 2, includesMe: true },
     { ...window('2026-11-04', '19', '20'), count: 2, includesMe: true },
-    { ...window('2026-10-29', '19', '20'), count: 1, includesMe: false },
+    { ...window('2026-10-30', '19', '20'), count: 1, includesMe: true },
   ] });
 });
 
@@ -800,25 +910,43 @@ test('nearby confirmation checks full Pacific date bounds and saves a trimmed op
     body: { title: 'Meeting spot', startDate: '2026-10-31', endDate: '2026-11-01', durationMinutes: 60 },
   });
   const path = `/meetups/${event.id}`;
+  const propose = (body, cookie = admin) => call(path + '/proposal', { method: 'POST', cookie, body });
   const confirm = (body, cookie = admin) => call(path + '/confirm', { method: 'POST', cookie, body });
   const start = '2026-11-02T08:00:00.000Z';
-  assert.equal((await confirm({ start, nearby: true }, peer)).status, 403);
-  assert.equal((await confirm({ start })).status, 400);
-  assert.equal((await confirm({ start, nearby: 'true' })).status, 400);
+  assert.equal((await propose({ start, nearby: true, proposalVersion: 0 }, peer)).status, 403);
+  assert.equal((await propose({ start, proposalVersion: 0 })).status, 400);
+  assert.equal((await propose({ start, nearby: 'true', proposalVersion: 0 })).status, 400);
   for (const invalid of [
     '2026-10-28T19:00:00.000Z', '2026-11-02T07:00:00.000Z', '2026-11-03T07:30:00.000Z', '2026-11-05T19:00:00.000Z',
   ]) {
-    assert.equal((await confirm({ start: invalid, nearby: true })).status, 400);
+    assert.equal((await propose({ start: invalid, nearby: true, proposalVersion: 0 })).status, 400);
   }
+  const availability = (cookie, windows, weekly) => call('/me/availability', { method: 'PUT', cookie, body: { windows, weekly } });
+  const recurring = { days: [1], start: '00:00', end: '01:00', exceptions: [{ date: '2026-11-02', start: '00:00', end: '00:30' }] };
+  const continuation = { start: '2026-11-02T08:30:00.000Z', end: '2026-11-02T09:00:00.000Z' };
+  assert.equal((await availability(admin, [], [recurring])).status, 204);
+  assert.equal((await propose({ start, nearby: true, proposalVersion: 0 })).status, 400);
+  assert.equal((await availability(admin, [continuation], [recurring])).status, 204);
+  assert.equal((await propose({ start, nearby: true, proposalVersion: 0 })).status, 204);
   for (const meetingSpot of [15, 'x'.repeat(201)]) {
-    assert.equal((await confirm({ start, nearby: true, meetingSpot })).status, 400);
+    assert.equal((await confirm({ proposalVersion: 1, meetingSpot })).status, 400);
   }
+  const savedCoverage = async route => {
+    const { data } = await call(route, { cookie: peer });
+    return (route === path ? data : data.find(row => row.id === event.id)).proposalFitsSchedule;
+  };
+  assert.equal((await availability(peer, [], [recurring])).status, 204);
+  assert.equal(await savedCoverage(path), false);
+  assert.equal(await savedCoverage('/meetups'), false);
+  assert.equal((await availability(peer, [continuation], [recurring])).status, 204);
+  assert.equal(await savedCoverage(path), true);
+  assert.equal(await savedCoverage('/meetups'), true);
   const before = (await call(path, { cookie: peer })).data;
   assert.equal(before.confirmedStart, null);
   assert.equal(before.meetingSpot, null);
-  assert.equal((await confirm({ start, nearby: true, meetingSpot: '  Library lobby  ' })).status, 204);
+  assert.equal((await confirm({ proposalVersion: 1, meetingSpot: '  Library lobby  ' })).status, 204);
   assert.equal((await call(path + '/nearby', { cookie: admin })).status, 409);
-  assert.equal((await confirm({ start, nearby: true, meetingSpot: 'Other spot' })).status, 409);
+  assert.equal((await confirm({ proposalVersion: 1, meetingSpot: 'Other spot' })).status, 409);
   const after = (await call(path, { cookie: peer })).data;
   assert.equal(after.confirmedStart, start);
   assert.equal(after.startDate, '2026-10-31');
@@ -846,9 +974,14 @@ test('suggestions omit elapsed times and use the remainder of a window in progre
   assert.deepEqual(pending.suggestions, [
     { start: '2026-12-01T20:13:00.000Z', end: '2026-12-01T21:13:00.000Z', count: 1, includesMe: true },
   ]);
-  const confirm = start => call(path + '/confirm', { method: 'POST', cookie: admin, body: { start } });
-  assert.equal((await confirm(expired.start)).status, 400);
-  assert.equal((await confirm(pending.suggestions[0].start)).status, 204);
+  const propose = start => call(path + '/proposal', {
+    method: 'POST', cookie: admin, body: { start, proposalVersion: 0 },
+  });
+  assert.equal((await propose(expired.start)).status, 400);
+  assert.equal((await propose(pending.suggestions[0].start)).status, 204);
+  assert.equal((await call(path + '/confirm', {
+    method: 'POST', cookie: admin, body: { proposalVersion: 1 },
+  })).status, 204);
   t.mock.timers.setTime(Date.parse('2026-12-02T20:00:00.000Z'));
   assert.equal((await call(path, { cookie: admin })).data.confirmedStart, pending.suggestions[0].start);
 });
@@ -1243,18 +1376,18 @@ test('demo scenario discovery and reset require the root admin and seed a comple
       assert.ok(JSON.parse(member.weekly_availability).length > 0, `${member.username} needs weekly hours`);
     }
     const chatMembers = demo.filter(member => member.active && member.share_chat);
-    // A suggestion covering the entire shift proves continuous coverage, including on DST Sundays.
+    // Check continuous coverage of each shift, including on DST Sundays.
     for (const monday of ['2026-12-07', '2027-03-08', '2027-11-01']) {
       const weekStart = Date.parse(monday);
-      const schedules = await db.run(sql => activeAvailability(sql, chatMembers, {
-        start: pacificTime(weekStart), end: pacificTime(weekStart + 7 * day),
-      }));
       const shift = 8 * 60 * minute;
+      const shifts = [];
       for (let wall = weekStart; wall < weekStart + 7 * day; wall += shift) {
-        const start = pacificTime(wall);
-        const end = pacificTime(wall + shift);
-        const [coverage] = await meetupSuggestions(schedules, { start, end }, operator.id, end - start, start - 1);
-        assert.ok(coverage?.count >= 2, `Fewer than two chat members cover the shift at ${new Date(start).toISOString()}`);
+        shifts.push({ id: wall, start: pacificTime(wall), end: pacificTime(wall + shift) });
+      }
+      const coverage = await db.run(sql => Promise.all(chatMembers.map(member => proposalScheduleFits(sql, member, [...shifts]))));
+      for (const { id, start } of shifts) {
+        const membersCoveringShift = coverage.filter(fits => fits.get(id)).length;
+        assert.ok(membersCoveringShift >= 2, `Fewer than two chat members cover the shift at ${new Date(start).toISOString()}`);
       }
     }
     const newRoot = await login('dylanh', rootPassword);
@@ -1301,9 +1434,7 @@ test('demo scenario discovery and reset require the root admin and seed a comple
   assert.deepEqual(workshop.suggestions, []);
   const coffee = await detail('Tuesday Coffee');
   assert.equal(coffee.responded, 6);
-  assert.deepEqual(coffee.suggestions[0], {
-    start: '2026-12-08T08:00:00.000Z', end: '2026-12-08T08:30:00.000Z', count: 2, includesMe: false,
-  });
+  assert.deepEqual(coffee.suggestions, []);
   assert.equal((await detail('Coffee and a Walk')).confirmedStart, '2026-12-12T18:00:00.000Z');
   assert.equal((await detail('Board Game Afternoon')).confirmedStart, '2026-12-13T21:00:00.000Z');
 });
@@ -1342,6 +1473,7 @@ test('root can remove tracked demo data while preserving user data and its depen
   const sam = (await login('demo05')).cookie;
   const avery = (await login('demo09')).cookie;
   const quinn = (await login('demo13')).cookie;
+  const riley = (await login('demo06')).cookie;
   const taylor = (await login('demo15')).cookie;
   const crewMembers = (await call('/admin/members', { cookie: root })).data;
   const memberId = username => crewMembers.find(member => member.username === username).id;
@@ -1399,9 +1531,26 @@ test('root can remove tracked demo data while preserving user data and its depen
 
   const existingMeetups = (await call('/meetups', { cookie: root })).data;
   const workshop = existingMeetups.find(meetup => meetup.title === 'Planning Workshop');
-  assert.equal((await call('/meetups/' + workshop.id + '/confirm', {
-    method: 'POST', cookie: taylor, body: { start: '2026-12-10T18:00:00.000Z', meetingSpot: 'Library' },
+  const pending = existingMeetups.find(meetup => meetup.title === 'Tuesday Coffee');
+  const proposedStart = '2026-12-08T18:00:00.000Z';
+  const workshopStart = '2026-12-10T18:00:00.000Z';
+  const writeMeetup = (meetup, action, cookie, body) =>
+    call('/meetups/' + meetup.id + '/' + action, { method: 'POST', cookie, body });
+  const workshopHours = { start: workshopStart, end: '2026-12-11T03:00:00.000Z' };
+  const coffeeHours = { start: proposedStart, end: '2026-12-08T18:30:00.000Z' };
+  const editHours = (cookie, add, remove) =>
+    call('/me/availability', { method: 'PATCH', cookie, body: { add, remove } });
+  assert.equal((await editHours(taylor, [workshopHours], [])).status, 204);
+  assert.equal((await editHours(avery, [coffeeHours], [])).status, 204);
+  assert.equal((await writeMeetup(workshop, 'proposal', taylor, {
+    start: workshopStart, proposalVersion: 0,
   })).status, 204);
+  assert.equal((await writeMeetup(workshop, 'confirm', taylor, { proposalVersion: 1, meetingSpot: 'Library' })).status, 204);
+  assert.equal((await writeMeetup(pending, 'proposal', avery, { start: proposedStart, proposalVersion: 0 })).status, 204);
+  assert.equal((await editHours(taylor, [], [workshopHours])).status, 204);
+  assert.equal((await editHours(avery, [], [coffeeHours])).status, 204);
+  assert.equal((await writeMeetup(pending, 'rsvp', riley, { proposalVersion: 1, answer: 'maybe' })).status, 204);
+  assert.equal((await writeMeetup(pending, 'rsvp', peer.cookie, { proposalVersion: 1, answer: 'yes' })).status, 204);
   const averyMeetup = await call('/meetups', {
     method: 'POST', cookie: avery,
     body: { title: 'Crew Dinner', startDate: '2026-12-11', endDate: '2026-12-11', durationMinutes: 60 },
@@ -1431,19 +1580,23 @@ test('root can remove tracked demo data while preserving user data and its depen
     assert.equal(result.cookie, undefined);
     assert.equal((await reopened('/me', { cookie: maya })).status, 401);
     assert.equal((await reopened('/auth/login', { method: 'POST', body: { username: 'demo01', password } })).status, 401);
-    assert.deepEqual(result.data.removed, { members: 11, meetups: 4, windows: 4, photos: 3 });
+    assert.deepEqual(result.data.removed, { members: 10, meetups: 3, windows: 4, photos: 3 });
     assert.deepEqual(result.data.retained.members, [
       { username: 'demo01', reasons: ['access links'], needsPasswordReset: true },
       { username: 'demo02', reasons: ['availability'], needsPasswordReset: true },
       { username: 'demo03', reasons: ['profile edits'], needsPasswordReset: true },
       { username: 'demo05', reasons: ['profile edits'], needsPasswordReset: true },
+      { username: 'demo06', reasons: ['meetup replies'], needsPasswordReset: true },
       { username: 'demo09', reasons: ['meetups'], needsPasswordReset: true },
       { username: 'demo13', reasons: ['availability', 'access links'], needsPasswordReset: false },
       { username: 'demo15', reasons: ['meetups'], needsPasswordReset: true },
       { username: 'demo17', reasons: ['access changes'], needsPasswordReset: true },
       { username: 'demo20', reasons: ['access changes'], needsPasswordReset: true },
     ]);
-    assert.deepEqual(result.data.retained.meetups, [{ id: workshop.id, title: 'Planning Workshop', reason: 'confirmed after loading' }]);
+    assert.deepEqual(result.data.retained.meetups, [
+      { id: workshop.id, title: 'Planning Workshop', reason: 'confirmed after loading' },
+      { id: pending.id, title: 'Tuesday Coffee', reason: 'time proposed after loading' },
+    ]);
     assert.deepEqual((await reopened('/me', { cookie: root })).data, rootProfile);
     assert.equal((await reopened(rootProfile.photoUrl.slice('/api'.length), { cookie: root })).status, 200);
     assert.equal((await reopened('/me', { cookie: peer.cookie })).data.username, 'demo99');
@@ -1463,8 +1616,10 @@ test('root can remove tracked demo data while preserving user data and its depen
     assert.equal(remainingMembers.find(member => member.username === 'demo17').isAdmin, true);
     assert.equal(remainingMembers.find(member => member.username === 'demo20').active, true);
     const remainingMeetups = (await reopened('/meetups', { cookie: root })).data;
-    assert.deepEqual(remainingMeetups.map(meetup => meetup.id), [workshop.id, averyMeetup.data.id]);
-    assert.equal(remainingMeetups[0].meetingSpot, 'Library');
+    assert.deepEqual(remainingMeetups.map(meetup => meetup.id), [pending.id, workshop.id, averyMeetup.data.id]);
+    assert.equal(remainingMeetups[0].proposedStart, proposedStart);
+    assert.equal(remainingMeetups[1].meetingSpot, 'Library');
+    assert.equal((await reopened('/meetups/' + pending.id, { cookie: peer.cookie })).data.rsvp, 'yes');
     assert.deepEqual((await removeFromReopened()).data, {
       removed: { members: 0, meetups: 0, windows: 0, photos: 0 },
       retained: result.data.retained,
@@ -1486,5 +1641,8 @@ test('root can remove tracked demo data while preserving user data and its depen
       { windows: [], weekly: [jordanWeekly[0], modified] });
     const recoveredAvery = await resetMember(reopened, 'demo09', resetPassword);
     assert.deepEqual((await reopened('/me/availability', { cookie: recoveredAvery })).data, { windows: [], weekly: [] });
+    const replies = (await reopened('/meetups/' + pending.id, { cookie: recoveredAvery })).data.rsvpTally;
+    assert.equal(replies.canMakeIt, 1);
+    assert.equal(replies.maybe, 1);
   });
 });

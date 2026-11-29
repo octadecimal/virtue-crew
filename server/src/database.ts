@@ -6,7 +6,8 @@ import {
   InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
   MemberLastLogin1760000000003, MemberProfileEdited1760000000004, MeetupSpot1760000000005,
   MemberEmail1760000000005, MemberPhoto1760000000006, MemberEmailSharing1760000000006,
-  MemberAboutMe1760000000007, DemoDataProvenance1760000000008,
+  MemberAboutMe1760000000007,
+  MeetupProposals1760000000008, DemoDataProvenance1760000000008,
 } from './migration';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
 
@@ -39,7 +40,8 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       MemberLastLogin1760000000003, MemberProfileEdited1760000000004, MeetupSpot1760000000005,
       // Email preview DBs already record these names. TypeORM keys migrations by name.
       MemberEmail1760000000005, MemberPhoto1760000000006, MemberEmailSharing1760000000006,
-      MemberAboutMe1760000000007, DemoDataProvenance1760000000008,
+      MemberAboutMe1760000000007,
+      MeetupProposals1760000000008, DemoDataProvenance1760000000008,
     ],
     migrationsRun: true,
   });

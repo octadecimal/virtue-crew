@@ -392,8 +392,26 @@
     @apply mr-1.5 inline-block size-1.5 rounded-full bg-success align-middle;
   }
 
+  .meetup-row:has(.rsvp-options) {
+    @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2;
+  }
+
   .meetup-link {
-    @apply flex items-center gap-3 transition-colors hover:border-primary;
+    @apply flex min-h-11 min-w-0 items-center gap-2 rounded-md hover:text-primary;
+  }
+
+  .meetup-row .rsvp-options {
+    --rsvp-target-size: 44px;
+    @apply gap-0;
+  }
+
+  .meetup-row .rsvp-option {
+    @apply size-[var(--rsvp-target-size)] min-h-[var(--rsvp-target-size)] min-w-[var(--rsvp-target-size)];
+  }
+
+  .meetup-row .schedule-fit {
+    /* Match the calendar avatar width plus the meetup link gap. */
+    @apply col-start-1 col-end-3 ms-11 mt-0 justify-self-start;
   }
 
   .window-row {
@@ -469,6 +487,54 @@
 
   .suggestion-actions {
     @apply col-span-full flex flex-wrap items-center justify-between gap-2;
+  }
+
+  .rsvp-options {
+    @apply flex gap-1;
+  }
+
+  .rsvp-option {
+    @apply h-11 min-h-[44px] w-11 min-w-[44px] shrink-0 justify-center border-0 bg-transparent p-0 text-muted;
+  }
+
+  .rsvp-option[aria-disabled="true"] {
+    @apply cursor-wait opacity-60;
+  }
+
+  .rsvp-yes[aria-pressed="true"] {
+    @apply text-success;
+  }
+
+  .rsvp-maybe[aria-pressed="true"] {
+    color: #f6ca7a;
+  }
+
+  .rsvp-no[aria-pressed="true"] {
+    @apply text-error;
+  }
+
+  .schedule-fit {
+    @apply mt-2 inline-block rounded-full border border-input px-2 py-0.5 text-xs font-semibold text-muted;
+  }
+
+  .schedule-fit.fits {
+    @apply border-success bg-success text-background;
+  }
+
+  .rsvp-tally {
+    @apply mt-2 grid grid-cols-2 gap-2;
+  }
+
+  .rsvp-tally div {
+    @apply flex items-center justify-between gap-3 rounded-lg border border-border bg-background px-3 py-2;
+  }
+
+  .rsvp-tally dt {
+    @apply text-xs text-muted;
+  }
+
+  .rsvp-tally dd {
+    @apply font-semibold;
   }
 
   .subnav {
@@ -567,13 +633,30 @@
   }
 }
 
+@media (pointer: fine) and (not (any-pointer: coarse)) {
+  .meetup-row .rsvp-options {
+    --rsvp-target-size: 32px;
+  }
+}
+
 @media (min-width: 760px) {
   body {
     zoom: 1.5;
   }
 
+  /* With desktop zoom, this renders a 45px square touch target. */
+  .meetup-row .rsvp-options {
+    --rsvp-target-size: 30px;
+  }
+
   :root:has(.topbar) {
     scroll-padding-top: 6rem;
+  }
+}
+
+@media (min-width: 760px) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .meetup-row .rsvp-options {
+    --rsvp-target-size: 24px;
   }
 }
 

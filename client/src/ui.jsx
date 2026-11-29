@@ -111,7 +111,7 @@ export function ConfirmAction({ children, title, description, fields, onConfirm,
   );
 }
 
-export function CopyLink({ label, url, autoFocus }) {
+export function CopyLink({ label, url, autoFocus, buttonLabel = 'Copy link', variant = 'quiet' }) {
   const action = useAction();
   const id = useId();
   return (
@@ -120,7 +120,7 @@ export function CopyLink({ label, url, autoFocus }) {
       <div className="copy-row">
         <input className="control" id={id} value={url} readOnly spellCheck={false} autoFocus={autoFocus}
           onFocus={(event) => event.target.select()} />
-        <Button variant="quiet" disabled={action.pending} onClick={() => action.run(async () => {
+        <Button variant={variant} disabled={action.pending} onClick={() => action.run(async () => {
           if (navigator.clipboard?.writeText) {
             try {
               await navigator.clipboard.writeText(url);
@@ -131,7 +131,7 @@ export function CopyLink({ label, url, autoFocus }) {
           }
           document.getElementById(id).select();
           if (!document.execCommand('copy')) throw new Error('Select the link and copy it manually.');
-        }, 'Link copied.')}>Copy link</Button>
+        }, 'Link copied.')}>{buttonLabel}</Button>
       </div>
       <Feedback action={action} />
     </>
