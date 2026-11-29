@@ -24,6 +24,7 @@ function profile(member: Member) {
     shareChat: Boolean(member.share_chat),
     areas: JSON.parse(member.areas) as string[],
     isAdmin: Boolean(member.is_admin),
+    hasEditedProfile: Boolean(member.has_edited_profile),
   };
 }
 
@@ -83,7 +84,7 @@ export class MemberController {
       const shareChat = 'shareChat' in body ? Number(flag(body.shareChat, 'Chat sharing')) : member.share_chat;
       const areas = 'areas' in body ? memberAreas(body.areas) : member.areas;
       const [updated] = await db.query<Member[]>(`
-        UPDATE members SET display_name = ?, phone = ?, share_phone = ?, share_chat = ?, areas = ?
+        UPDATE members SET display_name = ?, phone = ?, share_phone = ?, share_chat = ?, areas = ?, has_edited_profile = 1
         WHERE id = ? RETURNING *
       `, [display, phone, sharePhone, shareChat, areas, member.id]);
       return profile(updated);

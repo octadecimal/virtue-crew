@@ -6,9 +6,8 @@ import { AppVersion, Brand, Button, Feedback, Field, Intro, Loading, RequestErro
 
 export function SignIn({ member, setMember }) {
   const [params] = useSearchParams();
-  const destination = signInDestination(params);
-  if (member) return <Navigate to={destination} replace />;
-  return <Credentials kind="login" setMember={setMember} destination={destination} />;
+  if (member) return <Navigate to={signInDestination(params, member)} replace />;
+  return <Credentials kind="login" setMember={setMember} params={params} />;
 }
 
 export function LinkLanding({ kind, setMember }) {
@@ -25,8 +24,7 @@ export function LinkLanding({ kind, setMember }) {
     );
   }
   if (!link.data) return <main className="auth-page"><Brand /><Loading /></main>;
-  return <Credentials key={token} kind={kind} token={token} setMember={setMember}
-    destination={kind === 'invite' ? '/profile' : '/'} />;
+  return <Credentials key={token} kind={kind} token={token} setMember={setMember} />;
 }
 
 const copy = {
@@ -50,7 +48,7 @@ const copy = {
   },
 };
 
-function Credentials({ kind, token, setMember, destination }) {
+function Credentials({ kind, token, setMember, params }) {
   const form = useHookstate({ username: '', password: '' });
   const action = useAction();
   const navigate = useNavigate();
@@ -64,8 +62,9 @@ function Credentials({ kind, token, setMember, destination }) {
       if (kind !== 'reset') body.username = form.username.get().trim();
       if (!login) body.token = token;
       await request(`/auth/${actionPath}`, { method: 'POST', body });
-      setMember(await request('/me'));
-      navigate(destination, { replace: true });
+      const member = await request('/me');
+      setMember(member);
+      navigate(signInDestination(params, member), { replace: true });
     });
   }
 

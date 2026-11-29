@@ -1,5 +1,5 @@
 import { useHookstate } from '@hookstate/core';
-import { useOutletContext, useNavigate } from 'react-router-dom';
+import { useOutletContext } from 'react-router-dom';
 import { request, useAction } from './api.js';
 import { Button, Feedback, Field, Intro, Setting } from './ui.jsx';
 
@@ -16,7 +16,6 @@ export function Profile() {
   });
   const save = useAction();
   const logout = useAction();
-  const navigate = useNavigate();
 
   function submit(event) {
     event.preventDefault();
@@ -80,8 +79,7 @@ export function Profile() {
           await request('/auth/logout', { method: 'POST' }).catch((error) => {
             if (error.status !== 401) throw error;
           });
-          setMember(null);
-          navigate('/login', { replace: true });
+          window.location.replace('/login');
         })}>Sign out</Button>
         <Feedback action={logout} />
       </footer>
