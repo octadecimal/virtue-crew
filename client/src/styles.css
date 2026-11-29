@@ -252,7 +252,7 @@
   }
 
   .profile-save {
-    @apply pointer-events-none fixed z-[9] mt-0;
+    @apply pointer-events-none fixed z-[9] mt-0 flex-col-reverse items-start gap-0;
     bottom: 16px;
     left: 50%;
     width: min(calc(100% - 48px), 752px);
@@ -260,7 +260,7 @@
   }
 
   .profile-save .button {
-    @apply pointer-events-auto;
+    @apply pointer-events-auto w-full;
   }
 
   .profile-save .feedback:not(:empty) {
@@ -648,7 +648,7 @@
   }
 
   .profile-save .button {
-    @apply w-full rounded-none;
+    @apply rounded-none;
     padding-left: max(16px, env(safe-area-inset-left));
     padding-right: max(16px, env(safe-area-inset-right));
   }

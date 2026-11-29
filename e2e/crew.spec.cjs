@@ -321,11 +321,19 @@ app('profile save stays fixed without covering profile controls', async ({ app, 
   const desktopForm = await box(form);
   const desktopBefore = await box(save);
   expect(desktopBefore.x).toBeCloseTo(desktopForm.x, 0);
+  expect(desktopBefore.width).toBeCloseTo(desktopForm.width, 0);
   expect(desktopBefore.bottom).toBeCloseTo(696, 0);
   await signOut.scrollIntoViewIfNeeded();
   const desktopAfter = await box(save);
   expect(desktopAfter).toEqual(desktopBefore);
   expect((await box(signOut)).bottom).toBeLessThanOrEqual(desktopAfter.y);
+  await save.click();
+  const saved = page.getByText('Profile saved.', { exact: true });
+  await expect(saved).toBeVisible();
+  expect(await box(save)).toEqual(desktopBefore);
+  const desktopFeedback = await box(saved);
+  expect(desktopFeedback.bottom).toBeLessThanOrEqual(desktopBefore.y);
+  expect((await box(signOut)).bottom).toBeLessThanOrEqual(desktopFeedback.y);
 
   await page.setViewportSize({ width: 390, height: 700 });
   await page.evaluate(() => window.scrollTo(0, 0));
