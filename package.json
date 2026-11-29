@@ -13,7 +13,7 @@
   "scripts": {
     "build": "npm run build --workspaces",
     "start": "node server/dist/main.js",
-    "test": "npm test --workspaces",
+    "test": "node --test test/app-version.test.cjs && npm test --workspaces",
     "test:e2e": "playwright test --workers=1 e2e"
   },
   "devDependencies": {

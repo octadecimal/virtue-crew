@@ -9,6 +9,7 @@ const { join } = require('node:path');
 
 const image = process.env.E2E_DOCKER_IMAGE;
 const appDir = process.env.E2E_APP_DIR;
+const version = `v${process.env.VITE_APP_VERSION || `${require('../package.json').version}-dev`}`;
 const username = 'e2e-admin';
 const password = 'virtue crew local test 2026';
 
@@ -131,8 +132,17 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
   const user = await browser.newPage();
   try {
     await admin.goto(`${app.origin}/admin/developer`);
+    await expect(admin.getByText('Ask a crew admin for an invitation or a password reset link.', { exact: true }))
+      .toHaveCSS('text-align', 'center');
+    const loginVersion = admin.getByText(version, { exact: true });
+    await expect(loginVersion).toBeVisible();
+    await expect(loginVersion).toHaveCSS('text-align', 'center');
+    await expect(loginVersion).toHaveCSS('font-size', '9px');
+    await expect(loginVersion).toHaveCSS('line-height', '14px');
+    await expect(loginVersion).toHaveCSS('color', 'rgb(128, 128, 128)');
     await signIn(admin, username);
     await expect(admin.getByRole('banner').getByText('Stay connected', { exact: true })).toBeVisible();
+    await expect(admin.getByText(version, { exact: true })).toBeVisible();
     const crewLink = admin.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Crew', exact: true });
     const main = admin.getByRole('main');
     await crewLink.click();
@@ -158,6 +168,7 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
     await expect(newUser).toContainText('Member');
     await expect(table.getByRole('row').filter({ hasText: username })).toContainText('Admin');
     await expect(admin).toHaveURL(`${app.origin}/admin/users`);
+    await expect(admin.getByText(version, { exact: true })).toBeVisible();
     await tabs.getByRole('link', { name: 'Developer' }).click();
     await expect(admin).toHaveURL(`${app.origin}/admin/developer`);
     await user.goto(`${app.origin}/login`);
@@ -228,6 +239,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(invite).toHaveValue(/\/join\//);
 
     await member.goto(await invite.inputValue());
+    await expect(member.getByText(version, { exact: true })).toHaveCount(0);
     await member.getByLabel('Username').fill('e2e-member');
     await member.getByLabel('Password').fill(password);
     await member.getByRole('button', { name: 'Create account' }).click();

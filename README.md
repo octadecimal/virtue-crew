@@ -70,6 +70,12 @@ Playwright uses a temporary database and two isolated browser sessions. It exerc
 
 See the [GCE deployment runbook](deploy/gce/README.md) for production setup and operations.
 
+## App version
+
+CI starts at `1.0.0` on master commit `ae0e9c49896758733c343ac07ada6fa55264b86f`. Each first-parent integration after that commit bumps the version once. CI reads the newly integrated commits and applies the strongest change. An exclamation mark before the subject colon or a `BREAKING CHANGE` or `BREAKING-CHANGE` footer bumps the major version. A `feat` subject bumps the minor version. Other changes bump the patch version. Merge commit subjects are ignored. For a squash merge, the squashed commit message determines the bump.
+
+PR builds calculate from GitHub's test merge and append `-pr.<number>`. The eventual master version depends on the history and commit messages that land. CI embeds the version in the same artifact it tests and deploys. Local and Docker builds default to `1.0.0-dev` using the root package version. The sign-in page and each Admin section show the embedded version.
+
 ## UI Copy
 
 Use title case for UI headings, navigation labels, and links that repeat those labels (for example, **My Free Time**).
