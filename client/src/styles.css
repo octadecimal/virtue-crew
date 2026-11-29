@@ -50,7 +50,7 @@
   }
 
   .topbar {
-    @apply sticky top-0 z-10 grid min-h-16 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-7 border-b border-border bg-background;
+    @apply sticky top-0 z-10 grid min-h-16 grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-7 border-b border-border bg-background;
   }
 
   .brand {
@@ -67,8 +67,9 @@
   }
 
   .tagline {
-    @apply whitespace-nowrap leading-tight text-muted;
+    @apply min-w-0 text-right leading-tight text-muted;
     font-size: 11px;
+    overflow-wrap: anywhere;
   }
 
   .guide-icon {
@@ -534,13 +535,6 @@
 @media (min-width: 760px) and (max-width: 1200px) {
   :root:has(.topbar) {
     scroll-padding-top: 9rem;
-  }
-}
-
-@media (max-width: 1200px) {
-  .tagline {
-    white-space: normal;
-    text-align: right;
   }
 }
 

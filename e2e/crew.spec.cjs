@@ -154,7 +154,7 @@ app('the signed-in Guide works on small screens and with a keyboard', async ({ a
   await expect(dialog).toBeHidden();
   await expect(guide).toBeFocused();
 
-  await page.addStyleTag({ content: '.topbar .brand, .topbar .primary-nav a, .topbar .tagline { letter-spacing: 1.4px; }' });
+  await page.addStyleTag({ content: '.topbar .brand, .topbar .primary-nav a, .topbar .tagline { letter-spacing: 2.4px; }' });
   for (const width of [320, 560, 561, 759, 760, 950, 951, 1101, 1200, 1201, 1280]) {
     await page.setViewportSize({ width, height: 425 });
     const label = await tagline.boundingBox();
