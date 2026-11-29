@@ -4,10 +4,10 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import type { EntityManager } from 'typeorm';
-import { activeAvailability, availableMembers, meetupSuggestions } from './availability';
+import { activeAvailability, availableMembers, bestDailySuggestion, meetupSuggestions, suggestionDetails } from './availability';
 import { Accounts } from './auth';
-import { id, object, trimmed } from './input';
-import { dateBounds, minute, timestamp, type Window } from './schedule';
+import { flag, id, object, trimmed } from './input';
+import { dateBounds, day, minute, pacificTime, timestamp, utcDate, type Suggestion, type Window } from './schedule';
 
 interface Meetup {
   id: number;
@@ -18,12 +18,19 @@ interface Meetup {
   organizer_id: number;
   organizer_name: string;
   confirmed_start: number | null;
+  meeting_spot: string | null;
 }
 
 const meetupSelect = `
   SELECT m.*, organizer.display_name AS organizer_name
   FROM meetups m JOIN members organizer ON organizer.id = m.organizer_id
 `;
+
+function activeMembers(db: EntityManager) {
+  return db.query<{ id: number; weekly_availability: string }[]>(
+    'SELECT id, weekly_availability FROM members WHERE active = 1',
+  );
+}
 
 function meetupSummary(meetup: Meetup) {
   return {
@@ -35,6 +42,7 @@ function meetupSummary(meetup: Meetup) {
     organizerId: meetup.organizer_id,
     organizerName: meetup.organizer_name,
     confirmedStart: meetup.confirmed_start === null ? null : new Date(meetup.confirmed_start).toISOString(),
+    meetingSpot: meetup.meeting_spot,
   };
 }
 
@@ -48,10 +56,15 @@ function requirePending(meetup: Meetup) {
   if (meetup.confirmed_start !== null) throw new ConflictException('This meetup is already confirmed.');
 }
 
-function requireWithin(window: Window, bounds: Window) {
-  if (window.start >= window.end || window.start < bounds.start || window.end > bounds.end) {
-    throw new BadRequestException('Start and end must be in order and inside the meetup dates.');
-  }
+function within(window: Window, bounds: Window) {
+  return window.start >= bounds.start && window.end <= bounds.end;
+}
+
+function nearbyDateBounds(meetup: Meetup) {
+  const start = utcDate(meetup.start_date);
+  const end = utcDate(meetup.end_date);
+  return [start - 3 * day, end + day].map(first => [first, first + day, first + 2 * day]
+    .map(date => ({ start: pacificTime(date), end: pacificTime(date + day) })));
 }
 
 @Controller('meetups')
@@ -88,9 +101,7 @@ export class MeetupController {
   async meetup(@Req() request: Request, @Param('id') meetupId: string) {
     const { meetup, bounds, schedules, memberId, total } = await this.accounts.asMember(request, async (db, member) => {
       const meetup = await findMeetup(db, meetupId);
-      const members = await db.query<{ id: number; weekly_availability: string }[]>(
-        'SELECT id, weekly_availability FROM members WHERE active = 1',
-      );
+      const members = await activeMembers(db);
       const bounds = dateBounds(meetup.start_date, meetup.end_date);
       const schedules = await activeAvailability(db, members, bounds);
       return { meetup, bounds, schedules, memberId: member.id, total: members.length };
@@ -105,6 +116,31 @@ export class MeetupController {
     };
   }
 
+  @Get(':id/nearby')
+  nearby(@Req() request: Request, @Param('id') meetupId: string) {
+    return this.accounts.asMember(request, async (db, member) => {
+      const meetup = await findMeetup(db, meetupId);
+      if (meetup.organizer_id !== member.id) throw new ForbiddenException('Only the organizer can look for nearby dates.');
+      requirePending(meetup);
+      const members = await activeMembers(db);
+      const now = Date.now();
+      const duration = meetup.duration_minutes * minute;
+      const suggestions: Suggestion[] = [];
+      for (const dates of nearbyDateBounds(meetup)) {
+        const end = dates[2].end;
+        if (end <= now) continue;
+        const schedules = await activeAvailability(db, members, { start: dates[0].start, end });
+        for (const bounds of dates) {
+          if (bounds.end <= now) continue;
+          const suggestion = bestDailySuggestion(schedules, bounds, member.id, duration, now);
+          if (suggestion) suggestions.push(suggestion);
+        }
+      }
+      suggestions.sort((a, b) => b.count - a.count || a.start - b.start);
+      return { total: members.length, suggestions: suggestions.slice(0, 3).map(suggestionDetails) };
+    });
+  }
+
   @Post(':id/confirm')
   @HttpCode(204)
   confirm(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
@@ -112,11 +148,23 @@ export class MeetupController {
       const meetup = await findMeetup(db, meetupId);
       if (meetup.organizer_id !== member.id) throw new ForbiddenException('Only the organizer can confirm this meetup.');
       requirePending(meetup);
-      const { start: value } = object(raw);
+      const { start: value, nearby, meetingSpot } = object(raw);
       const start = timestamp(value);
       if (start <= Date.now()) throw new BadRequestException('Choose a future start time.');
-      requireWithin({ start, end: start + meetup.duration_minutes * minute }, dateBounds(meetup.start_date, meetup.end_date));
-      await db.query('UPDATE meetups SET confirmed_start = ? WHERE id = ?', [start, meetup.id]);
+      const window = { start, end: start + meetup.duration_minutes * minute };
+      if (nearby !== undefined && flag(nearby, 'Nearby')) {
+        if (!nearbyDateBounds(meetup).flat().some(bounds => within(window, bounds))) {
+          throw new BadRequestException('Choose a time that fits on a nearby date.');
+        }
+      } else if (!within(window, dateBounds(meetup.start_date, meetup.end_date))) {
+        throw new BadRequestException('Start and end must be in order and inside the meetup dates.');
+      }
+      const spot = meetingSpot == null ? null : trimmed(meetingSpot, 'Meeting spot', 200, 0) || null;
+      const [confirmed] = await db.query<{ id: number }[]>(`
+        UPDATE meetups SET confirmed_start = ?, meeting_spot = ?
+        WHERE id = ? AND confirmed_start IS NULL RETURNING id
+      `, [start, spot, meetup.id]);
+      if (!confirmed) throw new ConflictException('This meetup is already confirmed.');
     });
   }
 }

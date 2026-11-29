@@ -2,7 +2,7 @@ const { test, expect } = require('@playwright/test');
 const { execFileSync, spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { once } = require('node:events');
-const { mkdtemp, rm, writeFile } = require('node:fs/promises');
+const { mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
 const { createServer } = require('node:net');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -340,6 +340,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
 
     await member.goto(`${app.origin}${path}`);
     await expect(member.getByRole('heading', { name: meetup })).toBeVisible();
+    await expect(member.getByRole('button', { name: 'Try nearby dates' })).toHaveCount(0);
     await openFreeTime(member);
     const availabilityWrite = () => member.waitForRequest(request =>
       request.url() === `${app.origin}/api/me/availability` && request.method() !== 'GET');
@@ -403,8 +404,19 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await admin.goto(`${app.origin}${path}`);
     await expect(admin.getByText('2/2', { exact: true })).toBeVisible();
     await admin.getByRole('button', { name: 'Confirm this time' }).first().click();
-    await admin.getByRole('alertdialog').getByRole('button', { name: 'Confirm meetup', exact: true }).click();
+    const confirmation = admin.getByRole('alertdialog');
+    await confirmation.getByRole('textbox', { name: 'Meeting spot' }).fill('  Coffee shop patio  ');
+    await confirmation.getByRole('button', { name: 'Confirm meetup', exact: true }).click();
     await expect(admin.getByLabel('Meetup link')).toHaveValue(`${app.origin}${path}`);
+    await expect(admin.getByText('Coffee shop patio', { exact: true })).toBeVisible();
+    const calendarFile = admin.waitForEvent('download');
+    await admin.getByRole('link', { name: 'Add to calendar' }).click();
+    const download = await calendarFile;
+    expect(download.suggestedFilename()).toBe('meetup.ics');
+    const calendar = await readFile(await download.path(), 'utf8');
+    expect(calendar).toContain(`SUMMARY:${meetup}`);
+    expect(calendar).toContain('LOCATION:Coffee shop patio');
+    expect(calendar).toContain(`URL:${app.origin}${path}`);
     await expect.poll(async () => {
       const details = await (await memberDevice.request.get(`${app.origin}/api${path}`)).json();
       return details.confirmedStart;
@@ -413,6 +425,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     const restarted = await app.restart();
     await member.goto(`${restarted}${path}`);
     await expect(member.getByRole('heading', { name: meetup })).toBeVisible();
+    await expect(member.getByText('Coffee shop patio', { exact: true })).toBeVisible();
     const saved = await (await memberDevice.request.get(`${restarted}/api${path}`)).json();
     expect(saved.confirmedStart).toBe(memberView.suggestions[0].start);
 
@@ -432,4 +445,50 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
   } finally {
     await Promise.all([adminDevice.close(), memberDevice.close()]);
   }
+});
+
+app('an organizer can opt in to nearby dates and confirm a time', async ({ app, page }) => {
+  const title = 'A nearby meetup';
+  const requested = new Date(Date.now() + 7 * 86_400_000);
+  const date = requested.toISOString().slice(0, 10);
+  const nearby = new Date(requested.getTime() + 86_400_000).toISOString().slice(0, 10);
+  await page.goto(`${app.origin}/meetups/new`);
+  await signIn(page, username);
+  await page.getByLabel('Title', { exact: true }).fill(title);
+  await page.getByLabel('Date', { exact: true }).fill(date);
+  await page.getByRole('button', { name: 'Create meetup' }).click();
+  await expect(page).toHaveURL(/\/meetups\/\d+$/);
+  const path = new URL(page.url()).pathname;
+
+  await expect(page.getByRole('region', { name: 'Nearby Dates' })).toHaveCount(0);
+  const search = page.getByRole('button', { name: 'Try nearby dates' });
+  await expect(search).toBeVisible();
+  await page.route(`**/api${path}/nearby`, (route) => route.fulfill({
+    status: 503, json: { message: 'Nearby dates are temporarily unavailable.' },
+  }), { times: 1 });
+  await search.click();
+  const results = page.getByRole('region', { name: 'Nearby Dates' });
+  await expect(results.getByRole('alert')).toBeVisible();
+  await results.getByRole('button', { name: 'Try again' }).click();
+  await expect(results.getByText(/no nearby times/i)).toBeVisible();
+
+  await openFreeTime(page);
+  await saveWindow(page, nearby, '13:00', '14:00');
+  await page.goto(`${app.origin}${path}`);
+  await expect(page.getByRole('button', { name: 'Confirm this time' })).toHaveCount(0);
+  await search.click();
+  await expect(results.getByText('1/1', { exact: true })).toBeVisible();
+  await results.getByRole('button', { name: 'Confirm this time' }).click();
+  const confirmation = page.getByRole('alertdialog');
+  await expect(confirmation.getByRole('textbox', { name: 'Meeting spot' })).toHaveValue('');
+  await confirmation.getByRole('button', { name: 'Confirm meetup', exact: true }).click();
+  await expect(page.getByLabel('Meetup link')).toHaveValue(`${app.origin}${path}`);
+  const nearbyHeading = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric',
+  }).format(new Date(`${nearby}T00:00:00Z`));
+  await expect(page.getByRole('heading', { name: nearbyHeading, exact: true })).toBeVisible();
+  await expect(search).toHaveCount(0);
+  const saved = await (await page.request.get(`${app.origin}/api${path}`)).json();
+  expect(saved).toMatchObject({ startDate: date, endDate: date, meetingSpot: null });
+  expect(saved.confirmedStart.slice(0, 10)).toBe(nearby);
 });

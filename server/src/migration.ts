@@ -125,3 +125,13 @@ export class MemberProfileEdited1760000000004 implements MigrationInterface {
     await db.query('ALTER TABLE members DROP COLUMN has_edited_profile');
   }
 }
+
+export class MeetupSpot1760000000005 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE meetups ADD COLUMN meeting_spot TEXT');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE meetups DROP COLUMN meeting_spot');
+  }
+}
