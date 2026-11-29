@@ -803,11 +803,12 @@ app('developer reset is restricted to the configured operator', async ({ app, br
 
 app('two devices coordinate a meetup and keep their data after replacement', async ({ app, browser }) => {
   const adminDevice = await browser.newContext();
-  const memberDevice = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const memberOptions = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
+  let memberDevice = await browser.newContext(memberOptions);
   adminDevice.setDefaultTimeout(10_000);
   memberDevice.setDefaultTimeout(10_000);
   const admin = await adminDevice.newPage();
-  const member = await memberDevice.newPage();
+  let member = await memberDevice.newPage();
   const meetup = 'Coffee and catch-up';
   const displayName = 'Coffee Friend';
   const future = new Date(Date.now() + 3 * 86_400_000);
@@ -963,7 +964,13 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
       return details.confirmedStart;
     }).toBe(memberView.suggestions[0].start);
 
+    const storageState = await memberDevice.storageState();
+    // Chromium can hold an unused connection open and stall graceful HTTP shutdown.
+    await Promise.all([adminDevice.close(), memberDevice.close()]);
     const restarted = await app.restart();
+    memberDevice = await browser.newContext({ ...memberOptions, storageState });
+    memberDevice.setDefaultTimeout(10_000);
+    member = await memberDevice.newPage();
     await member.goto(`${restarted}${path}`);
     await expect(member.getByRole('heading', { name: meetup })).toBeVisible();
     await expect(member.getByText('Coffee shop patio', { exact: true })).toBeVisible();
