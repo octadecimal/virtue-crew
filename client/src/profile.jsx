@@ -12,8 +12,10 @@ export function Profile() {
   const form = useHookstate({
     displayName: member.displayName,
     phone: member.phone,
+    email: member.email,
     areas: member.areas,
     sharePhone: member.sharePhone,
+    shareEmail: member.shareEmail,
     shareChat: member.shareChat,
   });
   const save = useAction();
@@ -31,10 +33,12 @@ export function Profile() {
     save.run(async () => {
       const body = { ...form.get({ noproxy: true }) };
       if (body.phone === member.phone) delete body.phone;
+      if (body.email === member.email) delete body.email;
+      if (body.shareEmail === member.shareEmail) delete body.shareEmail;
       if (draftPhoto !== undefined) body.photo = draftPhoto?.slice(photoPrefix.length) ?? null;
       const updated = await api('/me', { method: 'PATCH', body });
-      const { displayName, phone, areas, sharePhone, shareChat } = updated;
-      form.set({ displayName, phone, areas, sharePhone, shareChat });
+      const { displayName, phone, email, areas, sharePhone, shareEmail, shareChat } = updated;
+      form.set({ displayName, phone, email, areas, sharePhone, shareEmail, shareChat });
       setMember(updated);
       setDraftPhoto(undefined);
       crew.refresh();
@@ -72,12 +76,17 @@ export function Profile() {
               {(photoAction.pending || photoAction.error) && <Feedback action={photoAction} />}
             </div>
           </div>
-          <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80}
-            hint="A first name or familiar nickname is enough." disabled={save.pending}
-            value={form.displayName.get()} onChange={(event) => form.displayName.set(event.target.value)} />
+          <div className="col-span-full">
+            <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80}
+              hint="A first name or familiar nickname is enough." disabled={save.pending}
+              value={form.displayName.get()} onChange={(event) => form.displayName.set(event.target.value)} />
+          </div>
           <Field label="Phone number" name="phone" type="tel" autoComplete="tel" optional maxLength={40}
-            hint="Use a US phone number. The +1 country code is optional." disabled={save.pending}
+            hint="Choose whether to share your phone number with Crew below." disabled={save.pending}
             value={form.phone.get()} onChange={(event) => form.phone.set(event.target.value)} />
+          <Field label="Email address" name="email" type="email" autoComplete="email" optional maxLength={254}
+            hint="Choose whether to share your email address with Crew below." disabled={save.pending}
+            value={form.email.get()} onChange={(event) => form.email.set(event.target.value)} />
           <fieldset className="col-span-full" aria-describedby="area-help" disabled={save.pending}>
             <legend className="text-xs font-semibold">Preferred meetup areas <span className="optional">Optional</span></legend>
             <div className="mt-2 grid grid-cols-2 gap-2">
@@ -99,6 +108,8 @@ export function Profile() {
           <h2 className="mb-3" id="sharing-title">What you share</h2>
           <Setting title="Share my phone number" description="Show my number in the members-only Crew directory."
             checked={form.sharePhone.get()} onCheckedChange={(checked) => form.sharePhone.set(checked)} disabled={save.pending} />
+          <Setting title="Share my email address" description="Show my email address in the members-only Crew directory."
+            checked={form.shareEmail.get()} onCheckedChange={(checked) => form.shareEmail.set(checked)} disabled={save.pending} />
           <Setting title="Show when I’m available to chat"
             description="Use my saved availability to show a badge in Crew. No need to enter hours again."
             checked={form.shareChat.get()} onCheckedChange={(checked) => form.shareChat.set(checked)} disabled={save.pending} />

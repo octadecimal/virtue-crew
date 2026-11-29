@@ -5,7 +5,7 @@ import { DataSource, type EntityManager } from 'typeorm';
 import {
   InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
   MemberLastLogin1760000000003, MemberProfileEdited1760000000004, MeetupSpot1760000000005,
-  MemberPhoto1760000000006,
+  MemberEmail1760000000005, MemberPhoto1760000000006, MemberEmailSharing1760000000006,
 } from './migration';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
 
@@ -36,7 +36,8 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
     migrations: [
       InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
       MemberLastLogin1760000000003, MemberProfileEdited1760000000004, MeetupSpot1760000000005,
-      MemberPhoto1760000000006,
+      // Email preview DBs already record these names. TypeORM keys migrations by name.
+      MemberEmail1760000000005, MemberPhoto1760000000006, MemberEmailSharing1760000000006,
     ],
     migrationsRun: true,
   });

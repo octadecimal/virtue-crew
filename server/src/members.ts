@@ -13,7 +13,7 @@ import { isRootUsername } from './root-admin';
 import { isoWindow, type Window } from './schedule';
 
 const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson'];
-const profileFields = ['displayName', 'phone', 'sharePhone', 'shareChat', 'areas', 'photo'];
+const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'shareChat', 'areas', 'photo'];
 const linkLifetime = 24 * 60 * 60 * 1000;
 
 async function profile(db: EntityManager, member: Member) {
@@ -24,7 +24,9 @@ async function profile(db: EntityManager, member: Member) {
     displayName: member.display_name,
     photoUrl: photoUrl(member.id, photo?.version ?? null),
     phone: displayPhone(member.phone),
+    email: member.email,
     sharePhone: Boolean(member.share_phone),
+    shareEmail: Boolean(member.share_email),
     shareChat: Boolean(member.share_chat),
     areas: JSON.parse(member.areas) as string[],
     isAdmin: Boolean(member.is_admin),
@@ -58,6 +60,14 @@ function phoneNumber(value: unknown) {
   return `+1${phone.slice(-10)}`;
 }
 
+function emailAddress(value: unknown) {
+  const email = trimmed(value, 'Email address', 254, 0);
+  if (email && !/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i.test(email)) {
+    throw new BadRequestException('Enter a valid email address.');
+  }
+  return email;
+}
+
 function memberAreas(value: unknown) {
   if (!Array.isArray(value) || value.length > areaNames.length ||
       value.some(area => typeof area !== 'string' || !areaNames.includes(area))) {
@@ -84,7 +94,9 @@ export class MemberController {
       }
       const display = 'displayName' in body ? trimmed(body.displayName, 'Display name', 80) : member.display_name;
       const phone = 'phone' in body ? phoneNumber(body.phone) : member.phone;
+      const email = 'email' in body ? emailAddress(body.email) : member.email;
       const sharePhone = 'sharePhone' in body ? Number(flag(body.sharePhone, 'Phone sharing')) : member.share_phone;
+      const shareEmail = 'shareEmail' in body ? Number(flag(body.shareEmail, 'Email sharing')) : member.share_email;
       const shareChat = 'shareChat' in body ? Number(flag(body.shareChat, 'Chat sharing')) : member.share_chat;
       const areas = 'areas' in body ? memberAreas(body.areas) : member.areas;
       if (body.photo === null) {
@@ -93,9 +105,10 @@ export class MemberController {
         await storePhoto(db, member.id, await profilePhoto(body.photo));
       }
       const [updated] = await db.query<Member[]>(`
-        UPDATE members SET display_name = ?, phone = ?, share_phone = ?, share_chat = ?, areas = ?, has_edited_profile = 1
+        UPDATE members SET display_name = ?, phone = ?, email = ?,
+          share_phone = ?, share_email = ?, share_chat = ?, areas = ?, has_edited_profile = 1
         WHERE id = ? RETURNING *
-      `, [display, phone, sharePhone, shareChat, areas, member.id]);
+      `, [display, phone, email, sharePhone, shareEmail, shareChat, areas, member.id]);
       return profile(db, updated);
     }, { transaction: true });
   }
@@ -150,10 +163,12 @@ export class MemberController {
     return this.accounts.asMember(request, async db => {
       const now = Date.now();
       const rows = await db.query<{
-        id: number; displayName: string; phone: string | null; share_chat: number; weekly_availability: string; version: string | null;
+        id: number; displayName: string; phone: string | null; email: string | null;
+        share_chat: number; weekly_availability: string; version: string | null;
       }[]>(`
         SELECT m.id, m.display_name AS displayName,
           CASE WHEN m.share_phone = 1 THEN NULLIF(m.phone, '') END AS phone,
+          CASE WHEN m.share_email = 1 THEN NULLIF(m.email, '') END AS email,
           m.share_chat, m.weekly_availability, p.version
         FROM members m LEFT JOIN member_photos p ON p.member_id = m.id
         WHERE m.active = 1 ORDER BY m.display_name COLLATE NOCASE, m.id
@@ -161,8 +176,8 @@ export class MemberController {
       const bounds = { start: now, end: now + 1 };
       const schedules = await activeAvailability(db, rows.filter(row => row.share_chat), bounds);
       const free = availableMembers(schedules, bounds);
-      return rows.map(({ id, displayName, phone, share_chat, version }) => ({
-        id, displayName, phone: phone ? displayPhone(phone) || null : null, availableToChat: Boolean(share_chat) && free.has(id),
+      return rows.map(({ id, displayName, phone, email, share_chat, version }) => ({
+        id, displayName, phone: phone ? displayPhone(phone) || null : null, email, availableToChat: Boolean(share_chat) && free.has(id),
         photoUrl: photoUrl(id, version),
       }));
     });

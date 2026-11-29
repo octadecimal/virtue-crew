@@ -127,6 +127,51 @@ async function signIn(page, login) {
 
 app.describe.configure({ timeout: 90_000 });
 
+app('profile email can be shared with Crew, hidden, and cleared', async ({ app, page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto(`${app.origin}/profile`);
+  await signIn(page, username);
+  const email = page.getByLabel('Email address', { exact: true });
+  const shareEmail = page.getByRole('switch', { name: 'Share my email address', exact: true });
+  const save = page.getByRole('button', { name: 'Save profile' });
+  const saved = page.getByText('Profile saved.', { exact: true });
+  await expect(email).toBeEmpty();
+  await expect(shareEmail).toBeChecked();
+  await expect(email).toHaveAttribute('type', 'email');
+  await expect(email).toHaveAttribute('autocomplete', 'email');
+  await expect(email).toHaveAttribute('maxlength', '254');
+  await save.click();
+  await expect(saved).toBeVisible();
+
+  const domain = `${'a'.repeat(60)}.Example.COM`;
+  const address = `Crew?tag#2%+meetup@${domain}`;
+  await email.fill(address);
+  await save.click();
+  await expect(saved).toBeVisible();
+  await page.goto(`${app.origin}/crew`);
+  const link = page.getByRole('link', { name: address, exact: true });
+  await expect(link).toHaveAttribute('href', `mailto:Crew%3Ftag%232%25%2Bmeetup@${domain}`);
+  expect(await link.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+
+  await page.goto(`${app.origin}/profile`);
+  await expect(email).toHaveValue(address);
+  await shareEmail.click();
+  await save.click();
+  await expect(saved).toBeVisible();
+  await page.goto(`${app.origin}/crew`);
+  await expect(page.getByText('1 member', { exact: true })).toBeVisible();
+  await expect(page.getByText(address, { exact: true })).toHaveCount(0);
+
+  await page.goto(`${app.origin}/profile`);
+  await expect(shareEmail).not.toBeChecked();
+  await expect(email).toHaveValue(address);
+  await email.clear();
+  await save.click();
+  await expect(saved).toBeVisible();
+  await page.reload();
+  await expect(email).toBeEmpty();
+});
+
 app('profile photos preview, persist across restart, and return to initials when removed', async ({ app, page, browser }) => {
   const guest = await browser.newPage();
   const profilePhoto = page.getByRole('group', { name: 'Profile photo' });

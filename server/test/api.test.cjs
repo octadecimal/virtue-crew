@@ -11,7 +11,10 @@ const { activeAvailability, meetupSuggestions } = require('../dist/availability.
 const { hashPassword, newToken, tokenHash, verifyPassword } = require('../dist/credentials.js');
 const { Database, openDatabase } = require('../dist/database.js');
 const { createApp } = require('../dist/main.js');
-const { InitialSchema1760000000000, MemberAvailability1760000000001 } = require('../dist/migration.js');
+const {
+  InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
+  MemberLastLogin1760000000003, MemberProfileEdited1760000000004, MemberEmail1760000000005,
+} = require('../dist/migration.js');
 const { day, minute, pacificTime } = require('../dist/schedule.js');
 
 const adminCredentials = { username: 'crew-admin', password: 'admin-test-password' };
@@ -380,7 +383,9 @@ test('invite claims are atomic and directory responses respect profile sharing',
     photoUrl: null,
     username: me.username,
     phone: '',
+    email: '',
     sharePhone: true,
+    shareEmail: true,
     shareChat: true,
     areas: [],
     isAdmin: false,
@@ -405,7 +410,7 @@ test('invite claims are atomic and directory responses respect profile sharing',
   assert.deepEqual(profileUpdate.data.areas, ['Eastside']);
   const { data: privateCrew } = await call('/crew', { cookie: admin });
   assert.deepEqual(privateCrew.find(member => member.id === 2), {
-    id: 2, displayName: 'Crew Peer', phone: null, availableToChat: false, photoUrl: null,
+    id: 2, displayName: 'Crew Peer', phone: null, email: null, availableToChat: false, photoUrl: null,
   });
   assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { sharePhone: true } })).status, 200);
   const { data: sharedCrew } = await call('/crew', { cookie: admin });
@@ -437,6 +442,55 @@ test('invite claims are atomic and directory responses respect profile sharing',
   assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { isAdmin: true } })).status, 400);
 });
 
+test('members control whether Crew can see their optional email', async t => {
+  const { call, admin } = await fixture(t);
+  const { cookie: peer } = await register(call, await invite(call, admin), 'email-member');
+  const save = body => call('/me', { method: 'PATCH', cookie: peer, body });
+  const read = () => call('/me', { cookie: peer });
+  const directoryMember = async () => (await call('/crew', { cookie: admin })).data.find(member => member.id === 2);
+  const email = 'Crew.Member+meetup@Example.COM';
+
+  assert.equal((await read()).data.email, '');
+  assert.equal((await read()).data.shareEmail, true);
+  assert.equal((await directoryMember()).email, null);
+  const saved = await save({ email: `  ${email}  `, phone: '415-555-0106' });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.email, email);
+  assert.equal((await read()).data.email, email);
+  assert.equal((await directoryMember()).email, email);
+  assert.equal((await call('/crew')).status, 401);
+  assert.equal((await call('/me', { cookie: admin })).data.email, '');
+
+  const adminMember = (await call('/admin/members', { cookie: admin })).data.find(member => member.id === 2);
+  assert.equal(Object.hasOwn(adminMember, 'email'), false);
+  assert.equal(Object.hasOwn(adminMember, 'shareEmail'), false);
+  assert.equal(JSON.stringify(adminMember).includes(email), false);
+
+  assert.equal((await save({ shareEmail: false })).data.shareEmail, false);
+  assert.equal((await read()).data.email, email);
+  assert.equal((await directoryMember()).email, null);
+  assert.equal((await directoryMember()).phone, '415-555-0106');
+  const renamed = await save({ displayName: 'Email Member', sharePhone: false });
+  assert.equal(renamed.data.email, email);
+  assert.equal(renamed.data.shareEmail, false);
+  assert.equal((await save({ shareEmail: 'true' })).status, 400);
+  assert.equal((await read()).data.shareEmail, false);
+  assert.equal((await save({ shareEmail: true })).data.shareEmail, true);
+  assert.equal((await directoryMember()).email, email);
+  assert.equal((await directoryMember()).phone, null);
+
+  const maxEmail = `${'a'.repeat(64)}@${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(61)}`;
+  assert.equal(maxEmail.length, 254);
+  assert.equal((await save({ email: maxEmail })).data.email, maxEmail);
+  for (const email of [null, 123, 'missing-at.example.com', 'two addresses@example.com', 'user@@example.com', `${maxEmail}d`]) {
+    assert.equal((await save({ email })).status, 400, JSON.stringify(email));
+  }
+  assert.equal((await read()).data.email, maxEmail);
+  assert.equal((await save({ email: '   ' })).data.email, '');
+  assert.equal((await read()).data.email, '');
+  assert.equal((await directoryMember()).email, null);
+});
+
 test('profile photos are bounded, private, and saved with the profile', async t => {
   const { call, admin } = await fixture(t);
   const { cookie } = await register(call, await invite(call, admin), 'photo-peer');
@@ -445,7 +499,7 @@ test('profile photos are bounded, private, and saved with the profile', async t 
   const colored = (width, height, background) =>
     sharp({ create: { width, height, channels: 3, background } }).jpeg();
   const original = await colored(160, 160, 'red').withExif({ IFD0: { Artist: 'Private author' } }).toBuffer();
-  const saved = await patch({ displayName: 'Photo Peer', photo: photo(original) });
+  const saved = await patch({ displayName: 'Photo Peer', photo: photo(original), email: 'private@example.com', shareEmail: false });
   assert.equal(saved.status, 200);
   assert.match(saved.data.photoUrl, /^\/api\/crew\/2\/photo\/[a-f0-9]+$/);
   const path = saved.data.photoUrl.slice('/api'.length);
@@ -460,8 +514,14 @@ test('profile photos are bounded, private, and saved with the profile', async t 
   assert.equal(metadata.exif, undefined);
   const { data: crew } = await call('/crew', { cookie: admin });
   assert.equal(crew.find(member => member.id === 2).photoUrl, saved.data.photoUrl);
+  assert.equal(crew.find(member => member.id === 2).email, null);
   assert.ok(JSON.stringify(crew).length < 512);
   assert.equal((await patch({ displayName: 'Edited' })).data.photoUrl, saved.data.photoUrl);
+  const email = 'updated-private@example.com';
+  const updatedEmail = await patch({ email });
+  assert.equal(updatedEmail.status, 200);
+  assert.equal(updatedEmail.data.email, email);
+  assert.equal(updatedEmail.data.photoUrl, saved.data.photoUrl);
   const wrongDimensions = await colored(160, 100, 'red').toBuffer();
   const png = await colored(160, 160, 'red').png().toBuffer();
   const truncated = Buffer.concat([original.subarray(0, -80), original.subarray(-2)]);
@@ -476,6 +536,8 @@ test('profile photos are bounded, private, and saved with the profile', async t 
   const replacement = await patch({ photo: photo(await colored(160, 160, 'blue').toBuffer()) });
   assert.equal(replacement.status, 200);
   assert.notEqual(replacement.data.photoUrl, saved.data.photoUrl);
+  assert.equal(replacement.data.email, email);
+  assert.equal(replacement.data.shareEmail, false);
   assert.equal((await call(path, { cookie: admin })).status, 404);
   const newPath = replacement.data.photoUrl.slice('/api'.length);
   assert.equal((await call(newPath, { cookie: admin })).status, 200);
@@ -858,7 +920,9 @@ test('upgrading preserves confirmed meetups and deduplicates a member’s legacy
     assert.equal((await migrated.run(db => db.query('SELECT last_login_at FROM members')))[0].last_login_at, null);
   } finally { await migrated.onApplicationShutdown(); }
   const { cookie } = await call('/auth/login', { method: 'POST', body: adminCredentials });
-  assert.equal((await call('/me', { cookie })).data.photoUrl, null);
+  const { data: profile } = await call('/me', { cookie });
+  assert.equal(profile.email, '');
+  assert.equal(profile.photoUrl, null);
   const { data } = await call('/me/availability', { cookie });
   assert.equal(data.windows.length, 1501);
   assert.deepEqual(data.windows[0], { start: startTime, end: endTime });
@@ -921,6 +985,44 @@ test('upgrading the earlier Developer preview preserves login history and recogn
     await migrated.onApplicationShutdown();
   }
 });
+test('upgrading keeps previously saved emails private until their owners opt in', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-email-sharing-migration-'));
+  const path = join(directory, 'test.sqlite');
+  const legacy = new DataSource({
+    type: 'better-sqlite3', database: path,
+    migrations: [
+      InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
+      MemberLastLogin1760000000003, MemberProfileEdited1760000000004, MemberEmail1760000000005,
+    ],
+    migrationsRun: true,
+  });
+  const email = 'private-before-upgrade@example.com';
+  await legacy.initialize();
+  try {
+    await bootstrapAdmin(new Database(legacy), adminCredentials.username, adminCredentials.password);
+    await legacy.query('UPDATE members SET email = ? WHERE username = ?', [email, adminCredentials.username]);
+    await legacy.query("INSERT INTO members(username, password_hash, display_name) VALUES ('blank-email', '', 'Blank email')");
+  } finally {
+    await legacy.destroy();
+  }
+  const call = await start(t, path, directory);
+  const { cookie } = await call('/auth/login', { method: 'POST', body: adminCredentials });
+  const { data: profile } = await call('/me', { cookie });
+  assert.equal(profile.email, email);
+  assert.equal(profile.shareEmail, false);
+  const directoryMember = async () => (await call('/crew', { cookie })).data.find(member => member.id === profile.id);
+  assert.equal((await directoryMember()).email, null);
+  const migrated = await openDatabase(path);
+  try {
+    const [blank] = await migrated.run(db => db.query("SELECT share_email FROM members WHERE username = 'blank-email'"));
+    assert.equal(blank.share_email, 1);
+  } finally {
+    await migrated.onApplicationShutdown();
+  }
+  assert.equal((await call('/me', { method: 'PATCH', cookie, body: { shareEmail: true } })).status, 200);
+  assert.equal((await directoryMember()).email, email);
+});
+
 test('demo scenario discovery and reset require the root admin and seed a complete crew', async t => {
   t.mock.method(Date, 'now', () => Date.parse('2026-11-30T20:00:00.000Z'));
   const previousEnabled = process.env.DEMO_SCENARIOS;
