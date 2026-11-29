@@ -14,9 +14,7 @@ export function Meetups() {
     <>
       <Intro eyebrow="Find time together" title="Meetups"
         summary="See what’s coming up and find a time that works for the crew." />
-      <div className="mb-5 flex justify-end">
-        <Link to="/meetups/new" className="button primary"><Plus size={16} aria-hidden="true" />New meetup</Link>
-      </div>
+      <Link to="/meetups/new" className="button primary mb-5 flex w-full"><Plus size={16} aria-hidden="true" />New meetup</Link>
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
       {data && (data.length ? (
