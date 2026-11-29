@@ -5,7 +5,7 @@ import {
 import type { Request } from 'express';
 import type { EntityManager } from 'typeorm';
 import { activeAvailability, availableMembers, parseWeekly, parseWindows, partitionWeeklyRules } from './availability';
-import { Accounts, type LinkKind, type Member } from './auth';
+import { Accounts, type ContactAudience, type LinkKind, type Member } from './auth';
 import { newToken, tokenHash } from './credentials';
 import { flag, id, object, trimmed } from './input';
 import { aboutMeMaxLength } from './profile-limits';
@@ -14,11 +14,74 @@ import { isRootUsername } from './root-admin';
 import { isoWindow, type Window } from './schedule';
 
 const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson'];
-const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'shareChat', 'areas', 'photo', 'aboutMe'];
+const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'phoneAudience', 'emailAudience',
+  'phoneMemberIds', 'emailMemberIds', 'shareChat', 'areas', 'photo', 'aboutMe'];
 const linkLifetime = 24 * 60 * 60 * 1000;
+
+type ContactField = 'phone' | 'email';
+
+async function contactGrants(db: EntityManager, ownerId: number) {
+  const grants = await db.query<{ field: ContactField; member_id: number }[]>(`
+    SELECT field, member_id FROM member_contact_grants WHERE owner_id = ? ORDER BY member_id
+  `, [ownerId]);
+  const members: Record<ContactField, number[]> = { phone: [], email: [] };
+  for (const grant of grants) members[grant.field].push(grant.member_id);
+  return members;
+}
+
+async function updateContactSharing(db: EntityManager, member: Member, body: Record<string, unknown>,
+  field: ContactField, previousGrants: number[]) {
+  const legacyKey = field === 'phone' ? 'sharePhone' : 'shareEmail';
+  const audienceKey = `${field}Audience`;
+  const grantsKey = `${field}MemberIds`;
+  const previousAudience = member[`${field}_audience`];
+  const legacy = legacyKey in body ? flag(body[legacyKey], `${field} sharing`) : undefined;
+  let audience: ContactAudience = previousAudience;
+  if (audienceKey in body) {
+    const value = body[audienceKey];
+    if (value !== 'everyone' && value !== 'selected' && value !== 'onlyMe') {
+      throw new BadRequestException('Choose a valid contact audience.');
+    }
+    audience = value;
+  } else if (legacy === true) {
+    audience = 'everyone';
+  } else if (legacy === false && previousAudience !== 'selected') {
+    // Older editors send the current checkbox value with unrelated edits.
+    audience = 'onlyMe';
+  }
+
+  let grants = audience === 'selected' ? previousGrants : [];
+  if (grantsKey in body) {
+    const value = body[grantsKey];
+    if (!Array.isArray(value) || value.some(id => !Number.isSafeInteger(id) || id < 1)) {
+      throw new BadRequestException('Choose crew members by ID.');
+    }
+    if (value.length && audience !== 'selected') {
+      throw new BadRequestException('Choose Selected members to share with individual crew members.');
+    }
+    grants = [...new Set<number>(value)].sort((a, b) => a - b);
+    if (grants.length) {
+      const [{ count }] = await db.query<{ count: number }[]>(`
+        SELECT COUNT(*) AS count FROM json_each(?) ids JOIN members m ON m.id = ids.value
+        WHERE m.active = 1 AND m.id <> ?
+      `, [JSON.stringify(grants), member.id]);
+      if (count !== grants.length) throw new BadRequestException('Choose only active crew members other than yourself.');
+    }
+  }
+
+  const grantsChanged = grants.length !== previousGrants.length || grants.some((id, index) => id !== previousGrants[index]);
+  if (grantsChanged) {
+    await db.query('DELETE FROM member_contact_grants WHERE owner_id = ? AND field = ?', [member.id, field]);
+    await db.query(`
+      INSERT INTO member_contact_grants(owner_id, field, member_id) SELECT ?, ?, value FROM json_each(?)
+    `, [member.id, field, JSON.stringify(grants)]);
+  }
+  return { audience, grantsChanged };
+}
 
 async function profile(db: EntityManager, member: Member) {
   const [photo] = await db.query<{ version: string }[]>('SELECT version FROM member_photos WHERE member_id = ?', [member.id]);
+  const grants = await contactGrants(db, member.id);
   return {
     id: member.id,
     username: member.username,
@@ -27,8 +90,12 @@ async function profile(db: EntityManager, member: Member) {
     phone: displayPhone(member.phone),
     email: member.email,
     aboutMe: member.about_me,
-    sharePhone: Boolean(member.share_phone),
-    shareEmail: Boolean(member.share_email),
+    sharePhone: member.phone_audience === 'everyone',
+    shareEmail: member.email_audience === 'everyone',
+    phoneAudience: member.phone_audience,
+    emailAudience: member.email_audience,
+    phoneMemberIds: grants.phone,
+    emailMemberIds: grants.email,
     shareChat: Boolean(member.share_chat),
     areas: JSON.parse(member.areas) as string[],
     isAdmin: Boolean(member.is_admin),
@@ -78,20 +145,27 @@ function memberAreas(value: unknown) {
   return JSON.stringify([...new Set(value)]);
 }
 
-async function crewMembers(db: EntityManager, memberId?: number) {
+async function crewMembers(db: EntityManager, viewerId: number, memberId?: number) {
   const now = Date.now();
   const rows = await db.query<{
     id: number; displayName: string; phone: string | null; email: string | null; aboutMe?: string;
     share_chat: number; weekly_availability: string; version: string | null;
   }[]>(`
+    WITH viewer(id) AS (VALUES (?))
     SELECT m.id, m.display_name AS displayName,
-      CASE WHEN m.share_phone = 1 THEN NULLIF(m.phone, '') END AS phone,
-      CASE WHEN m.share_email = 1 THEN NULLIF(m.email, '') END AS email,
+      CASE WHEN viewer.id = m.id OR m.phone_audience = 'everyone' OR (
+        m.phone_audience = 'selected' AND EXISTS (SELECT 1 FROM member_contact_grants g
+          WHERE g.owner_id = m.id AND g.field = 'phone' AND g.member_id = viewer.id)
+      ) THEN NULLIF(m.phone, '') END AS phone,
+      CASE WHEN viewer.id = m.id OR m.email_audience = 'everyone' OR (
+        m.email_audience = 'selected' AND EXISTS (SELECT 1 FROM member_contact_grants g
+          WHERE g.owner_id = m.id AND g.field = 'email' AND g.member_id = viewer.id)
+      ) THEN NULLIF(m.email, '') END AS email,
       m.share_chat, m.weekly_availability, p.version
       ${memberId === undefined ? '' : ', m.about_me AS aboutMe'}
-    FROM members m LEFT JOIN member_photos p ON p.member_id = m.id
+    FROM members m CROSS JOIN viewer LEFT JOIN member_photos p ON p.member_id = m.id
     WHERE m.active = 1 ${memberId === undefined ? 'ORDER BY m.display_name COLLATE NOCASE, m.id' : 'AND m.id = ?'}
-  `, memberId === undefined ? [] : [memberId]);
+  `, memberId === undefined ? [viewerId] : [viewerId, memberId]);
   const chatMembers = rows.filter(row => row.share_chat);
   const bounds = { start: now, end: now + 1 };
   const free = chatMembers.length ? availableMembers(await activeAvailability(db, chatMembers, bounds), bounds) : new Set<number>();
@@ -121,13 +195,14 @@ export class MemberController {
       const phone = 'phone' in body ? phoneNumber(body.phone) : member.phone;
       const email = 'email' in body ? emailAddress(body.email) : member.email;
       const aboutMe = 'aboutMe' in body ? trimmed(body.aboutMe, 'About Me', aboutMeMaxLength, 0) : member.about_me;
-      const sharePhone = 'sharePhone' in body ? Number(flag(body.sharePhone, 'Phone sharing')) : member.share_phone;
-      const shareEmail = 'shareEmail' in body ? Number(flag(body.shareEmail, 'Email sharing')) : member.share_email;
       const shareChat = 'shareChat' in body ? Number(flag(body.shareChat, 'Chat sharing')) : member.share_chat;
       const areas = 'areas' in body ? memberAreas(body.areas) : member.areas;
+      const grants = await contactGrants(db, member.id);
+      const phoneSharing = await updateContactSharing(db, member, body, 'phone', grants.phone);
+      const emailSharing = await updateContactSharing(db, member, body, 'email', grants.email);
       const next = {
         display_name: display, phone, email, about_me: aboutMe,
-        share_phone: sharePhone, share_email: shareEmail, share_chat: shareChat, areas,
+        phone_audience: phoneSharing.audience, email_audience: emailSharing.audience, share_chat: shareChat, areas,
       };
       const changed: string[] = (Object.keys(next) as (keyof typeof next)[]).filter(field => next[field] !== member[field]);
       const untouched: string[] = JSON.parse(member.seed_fields);
@@ -138,11 +213,14 @@ export class MemberController {
       }
       const [updated] = await db.query<Member[]>(`
         UPDATE members SET display_name = ?, phone = ?, email = ?, about_me = ?,
-          share_phone = ?, share_email = ?, share_chat = ?, areas = ?, has_edited_profile = 1,
+          phone_audience = ?, email_audience = ?, share_phone = ?, share_email = ?,
+          share_chat = ?, areas = ?, has_edited_profile = 1,
           seed_profile_edited = seed_profile_edited OR (is_seeded AND ?), seed_fields = ?
         WHERE id = ? RETURNING *
-      `, [display, phone, email, aboutMe, sharePhone, shareEmail, shareChat, areas,
-        Number(changed.length > 0 || 'photo' in body), JSON.stringify(untouched.filter(field => !changed.includes(field))), member.id]);
+      `, [display, phone, email, aboutMe, phoneSharing.audience, emailSharing.audience,
+        Number(phoneSharing.audience === 'everyone'), Number(emailSharing.audience === 'everyone'), shareChat, areas,
+        Number(changed.length > 0 || phoneSharing.grantsChanged || emailSharing.grantsChanged || 'photo' in body),
+        JSON.stringify(untouched.filter(field => !changed.includes(field))), member.id]);
       return profile(db, updated);
     }, { transaction: true });
   }
@@ -201,13 +279,13 @@ export class MemberController {
 
   @Get('crew')
   crew(@Req() request: Request) {
-    return this.accounts.asMember(request, db => crewMembers(db));
+    return this.accounts.asMember(request, (db, viewer) => crewMembers(db, viewer.id));
   }
 
   @Get('crew/:memberId')
   crewMember(@Req() request: Request, @Param('memberId') memberId: string) {
-    return this.accounts.asMember(request, async db => {
-      const [member] = await crewMembers(db, id(memberId));
+    return this.accounts.asMember(request, async (db, viewer) => {
+      const [member] = await crewMembers(db, viewer.id, id(memberId));
       if (!member) throw new NotFoundException('This crew profile is unavailable.');
       return member;
     });
@@ -287,6 +365,7 @@ export class AdminController {
           JSON.stringify(seedFields.filter(field => !roleChanged || field !== 'is_admin')), member.id],
       );
       if (!active) {
+        await db.query('DELETE FROM member_contact_grants WHERE member_id = ?', [member.id]);
         await db.query('DELETE FROM sessions WHERE member_id = ?', [member.id]);
         const now = Date.now();
         await db.query(`
