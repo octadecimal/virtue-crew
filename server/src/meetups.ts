@@ -56,6 +56,10 @@ function requirePending(meetup: Meetup) {
   if (meetup.confirmed_start !== null) throw new ConflictException('This meetup is already confirmed.');
 }
 
+function optionalMeetingSpot(value: unknown) {
+  return value == null ? null : trimmed(value, 'Meeting spot', 200, 0) || null;
+}
+
 function within(window: Window, bounds: Window) {
   return window.start >= bounds.start && window.end <= bounds.end;
 }
@@ -89,10 +93,11 @@ export class MeetupController {
       if (typeof duration !== 'number' || !Number.isInteger(duration) || duration < 1 || duration > 1440) {
         throw new BadRequestException('Duration must be 1–1440 whole minutes.');
       }
+      const meetingSpot = optionalMeetingSpot(body.meetingSpot);
       const [meetup] = await db.query<{ id: number }[]>(`
-        INSERT INTO meetups(title, start_date, end_date, duration_minutes, organizer_id)
-        VALUES (?, ?, ?, ?, ?) RETURNING id
-      `, [title, body.startDate, body.endDate, duration, organizer.id]);
+        INSERT INTO meetups(title, start_date, end_date, duration_minutes, organizer_id, meeting_spot)
+        VALUES (?, ?, ?, ?, ?, ?) RETURNING id
+      `, [title, body.startDate, body.endDate, duration, organizer.id, meetingSpot]);
       return meetup;
     });
   }
@@ -159,7 +164,7 @@ export class MeetupController {
       } else if (!within(window, dateBounds(meetup.start_date, meetup.end_date))) {
         throw new BadRequestException('Start and end must be in order and inside the meetup dates.');
       }
-      const spot = meetingSpot == null ? null : trimmed(meetingSpot, 'Meeting spot', 200, 0) || null;
+      const spot = meetingSpot === undefined ? meetup.meeting_spot : optionalMeetingSpot(meetingSpot);
       const [confirmed] = await db.query<{ id: number }[]>(`
         UPDATE meetups SET confirmed_start = ?, meeting_spot = ?
         WHERE id = ? AND confirmed_start IS NULL RETURNING id
