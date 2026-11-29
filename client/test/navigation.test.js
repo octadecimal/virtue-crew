@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { signInDestination } from '../src/navigation.js';
 
-const from = (path) => signInDestination(new URLSearchParams({ next: path }));
+const freshMember = { hasEditedProfile: false };
+const from = (path) => signInDestination(new URLSearchParams({ next: path }), freshMember);
 
 test('sign-in restores local protected destinations with search and fragment', () => {
   assert.equal(from('/meetups/42?view=day#suggestions'), '/meetups/42?view=day#suggestions');
+  assert.equal(from('/meetups'), '/meetups');
   assert.equal(from('/free-time'), '/free-time');
   assert.equal(from('/crew'), '/crew');
   assert.equal(from('/Crew'), '/Crew');
@@ -14,9 +16,10 @@ test('sign-in restores local protected destinations with search and fragment', (
   assert.equal(from('/admin/developer'), '/admin/developer');
 });
 
-test('sign-in falls back for external references and public routes', () => {
-  for (const path of ['//', '//outside.example/crew', 'https://outside.example/crew', '/\\outside.example/crew', '/login', '/join/x', '/reset/x']) {
-    assert.equal(from(path), '/');
+test('sign-in falls back to the member’s landing page for external references and public routes', () => {
+  for (const path of ['/', '//', '//outside.example/crew', 'https://outside.example/crew', '/\\outside.example/crew', '/login', '/join/x', '/reset/x']) {
+    assert.equal(from(path), '/profile');
   }
-  assert.equal(signInDestination(new URLSearchParams()), '/');
+  assert.equal(signInDestination(new URLSearchParams(), freshMember), '/profile');
+  assert.equal(signInDestination(new URLSearchParams(), { hasEditedProfile: true }), '/');
 });

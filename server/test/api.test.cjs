@@ -344,6 +344,24 @@ test('a database reset rolls back if the root account cannot be provisioned', as
   } finally { await db.onApplicationShutdown(); }
 });
 
+test('a successful own profile save persists even when the submitted values match the defaults', async t => {
+  const { call, admin } = await fixture(t);
+  const login = 'profile-peer';
+  const { cookie } = await register(call, await invite(call, admin), login);
+  const me = async (session = cookie) => (await call('/me', { cookie: session })).data;
+  const save = body => call('/me', { method: 'PATCH', cookie, body });
+
+  assert.equal((await save({ phone: 'invalid' })).status, 400);
+  assert.equal((await call('/me/availability', { method: 'PUT', cookie, body: { windows: [], weekly: [] } })).status, 204);
+  assert.equal((await me()).hasEditedProfile, false);
+  assert.equal((await save({ displayName: login })).data.hasEditedProfile, true);
+  assert.equal((await me(admin)).hasEditedProfile, false);
+
+  await call('/auth/logout', { method: 'POST', cookie });
+  const signedIn = await call('/auth/login', { method: 'POST', body: { username: login, password: peerPassword } });
+  assert.equal((await me(signedIn.cookie)).hasEditedProfile, true);
+});
+
 test('invite claims are atomic and directory responses respect profile sharing', async t => {
   const { call, admin, path } = await fixture(t);
   const token = await invite(call, admin);
@@ -363,6 +381,7 @@ test('invite claims are atomic and directory responses respect profile sharing',
     shareChat: true,
     areas: [],
     isAdmin: false,
+    hasEditedProfile: false,
   });
   assert.equal((await call('/admin/members', { cookie: peer })).status, 403);
   assert.equal((await call('/links/' + token)).status, 404);
@@ -740,7 +759,7 @@ test('upgrading preserves confirmed meetups and deduplicates a member’s legacy
   assert.equal((await call('/meetups/1', { cookie })).data.confirmedStart, startTime);
 });
 
-test('upgrading the earlier Developer preview preserves recorded login history', async t => {
+test('upgrading the earlier Developer preview preserves login history and recognizes customized profiles', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-preview-migration-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const path = join(directory, 'test.sqlite');
@@ -757,13 +776,23 @@ test('upgrading the earlier Developer preview preserves recorded login history',
   try {
     await bootstrapAdmin(new Database(preview), adminCredentials.username, adminCredentials.password);
     await preview.query('UPDATE members SET last_login_at = ?', [lastLoginAt]);
+    await preview.query(`
+      INSERT INTO members(username, password_hash, display_name, phone, share_phone, share_chat, areas) VALUES
+        ('name', '', 'Name', '', 1, 1, '[]'),
+        ('phone', '', 'phone', '+14155550106', 1, 1, '[]'),
+        ('private-phone', '', 'private-phone', '', 0, 1, '[]'),
+        ('private-chat', '', 'private-chat', '', 1, 0, '[]'),
+        ('area', '', 'area', '', 1, 1, '["Eastside"]')
+    `);
   } finally {
     await preview.destroy();
   }
   const migrated = await openDatabase(path);
   try {
-    assert.deepEqual(await migrated.run(db => db.query('SELECT last_login_at, root_credential_id FROM members')),
+    assert.deepEqual(await migrated.run(db => db.query('SELECT last_login_at, root_credential_id FROM members WHERE id = 1')),
       [{ last_login_at: lastLoginAt, root_credential_id: null }]);
+    const members = await migrated.run(db => db.query('SELECT * FROM members ORDER BY id'));
+    assert.deepEqual(members.map(member => member.has_edited_profile), [0, 1, 1, 1, 1, 1]);
   } finally {
     await migrated.onApplicationShutdown();
   }
@@ -874,7 +903,9 @@ test('demo scenario discovery and reset require the root admin and seed a comple
   assert.equal(crew.find(member => member.displayName === 'Jordan Lee').phone, '702-555-0102');
   assert.equal(crew.find(member => member.displayName === 'Priya Shah').phone, null);
   const priya = await login('demo03', 'test');
-  assert.equal((await call('/me', { cookie: priya.cookie })).data.phone, '702-555-0103');
+  const { data: profile } = await call('/me', { cookie: priya.cookie });
+  assert.equal(profile.phone, '702-555-0103');
+  assert.equal(profile.hasEditedProfile, true);
   const { data: meetups } = await call('/meetups', { cookie: maya.cookie });
   assert.equal(meetups.length, 5);
   const detail = async title => (await call('/meetups/' + meetups.find(item => item.title === title).id, { cookie: maya.cookie })).data;

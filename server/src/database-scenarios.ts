@@ -80,8 +80,8 @@ async function prepareCrewDemo() {
     for (const [index, member] of members.entries()) {
       const number = String(index + 1).padStart(2, '0');
       const [inserted] = await db.query<{ id: number }[]>(`
-        INSERT INTO members(username, password_hash, display_name, phone, share_phone, share_chat, areas, weekly_availability, is_admin, active)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+        INSERT INTO members(username, password_hash, display_name, phone, share_phone, share_chat, areas, weekly_availability, is_admin, active, has_edited_profile)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1) RETURNING id
       `, [
         'demo' + number, hashes[index], member.name, member.phone === 'blank' ? '' : '+170255501' + number,
         Number(member.phone === undefined), Number(!member.chatOff), JSON.stringify(member.areas),
