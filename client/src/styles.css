@@ -482,6 +482,17 @@
   }
 }
 
+@media (min-width: 760px) and (max-width: 950px) {
+  .topbar {
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+
+  .tagline {
+    white-space: normal;
+    text-align: right;
+  }
+}
+
 @media (max-width: 560px) {
   .shell-width {
     padding-left: max(16px, env(safe-area-inset-left));
