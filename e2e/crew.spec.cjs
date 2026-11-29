@@ -164,11 +164,42 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
     await expect(admin.getByText(version, { exact: true })).toBeVisible();
     await tabs.getByRole('link', { name: 'Developer' }).click();
     await expect(admin).toHaveURL(`${app.origin}/admin/developer`);
-    await user.goto(`${app.origin}/login`);
-    await user.getByLabel('Username').fill('direct-user');
-    await user.getByLabel('Password').fill('direct-test-password');
-    await user.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const signInUser = async () => {
+      await user.getByLabel('Username').fill('direct-user');
+      await user.getByLabel('Password').fill('direct-test-password');
+      await user.getByRole('button', { name: 'Sign in', exact: true }).click();
+    };
+    const resetUser = async () => {
+      const member = admin.getByRole('listitem').filter({ hasText: '@direct-user' });
+      const link = admin.getByLabel('New password reset link');
+      const previous = await link.count() ? await link.inputValue() : '';
+      await member.getByRole('button', { name: 'Generate reset link' }).click();
+      await expect(link).not.toHaveValue(previous);
+      await user.goto(await link.inputValue());
+      await user.getByLabel('Password').fill('direct-test-password');
+      await user.getByRole('button', { name: 'Reset password', exact: true }).click();
+    };
+    await user.goto(app.origin);
+    await signInUser();
+    await expect(user).toHaveURL(`${app.origin}/profile`);
+    await user.getByRole('link', { name: 'Meetups', exact: true }).click();
     await expect(user).toHaveURL(`${app.origin}/`);
+    await user.getByRole('link', { name: 'Profile', exact: true }).click();
+    await user.getByRole('button', { name: 'Sign out' }).click();
+    await expect(user).toHaveURL(`${app.origin}/login`);
+    await signInUser();
+    await expect(user.getByRole('heading', { name: 'Your profile' })).toBeVisible();
+    await tabs.getByRole('link', { name: 'Members' }).click();
+    await resetUser();
+    await expect(user.getByRole('heading', { name: 'Your profile' })).toBeVisible();
+    await user.getByRole('button', { name: 'Save profile' }).click();
+    await expect(user.getByText('Profile saved.', { exact: true })).toBeVisible();
+    await user.getByRole('button', { name: 'Sign out' }).click();
+    await expect(user).toHaveURL(`${app.origin}/login`);
+    await signInUser();
+    await expect(user.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
+    await resetUser();
+    await expect(user.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
     await tabs.getByRole('link', { name: 'Users' }).click();
     await expect(admin.getByRole('row').filter({ hasText: 'direct-user' })).toContainText(/P[DS]T/);
   } finally {

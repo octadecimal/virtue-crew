@@ -24,6 +24,7 @@ export interface Member {
   share_phone: number;
   share_chat: number;
   areas: string;
+  has_edited_profile: number;
   weekly_availability: string;
   is_admin: number;
   active: number;
