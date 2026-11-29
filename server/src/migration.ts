@@ -111,7 +111,22 @@ export class MemberLastLogin1760000000003 implements MigrationInterface {
   }
 }
 
-export class MemberPhoto1760000000004 implements MigrationInterface {
+export class MemberProfileEdited1760000000004 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE members ADD COLUMN has_edited_profile INTEGER NOT NULL DEFAULT 0');
+    // Legacy saves that kept or restored all profile defaults left no record.
+    await db.query(`
+      UPDATE members SET has_edited_profile = 1
+      WHERE display_name COLLATE BINARY <> username OR phone <> '' OR share_phone <> 1 OR share_chat <> 1 OR areas <> '[]'
+    `);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE members DROP COLUMN has_edited_profile');
+  }
+}
+
+export class MemberPhoto1760000000005 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query(`CREATE TABLE member_photos (
       member_id INTEGER PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,

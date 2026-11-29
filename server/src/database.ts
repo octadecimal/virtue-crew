@@ -2,7 +2,10 @@ import type { OnApplicationShutdown } from '@nestjs/common';
 import { mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { DataSource, type EntityManager } from 'typeorm';
-import { InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002, MemberLastLogin1760000000003, MemberPhoto1760000000004 } from './migration';
+import {
+  InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
+  MemberLastLogin1760000000003, MemberProfileEdited1760000000004, MemberPhoto1760000000005,
+} from './migration';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
 
 export class Database implements OnApplicationShutdown {
@@ -29,7 +32,10 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
     type: 'better-sqlite3',
     database,
     enableWAL: true,
-    migrations: [InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002, MemberLastLogin1760000000003, MemberPhoto1760000000004],
+    migrations: [
+      InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
+      MemberLastLogin1760000000003, MemberProfileEdited1760000000004, MemberPhoto1760000000005,
+    ],
     migrationsRun: true,
   });
   await source.initialize();

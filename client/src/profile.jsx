@@ -1,6 +1,6 @@
 import { useHookstate } from '@hookstate/core';
 import { useRef, useState } from 'react';
-import { useOutletContext, useNavigate } from 'react-router-dom';
+import { useOutletContext } from 'react-router-dom';
 import { request, useAction } from './api.js';
 import { photoPrefix, photoTypes, preparePhoto } from './profile-photo.js';
 import { Avatar, Button, Feedback, Field, Intro, Setting } from './ui.jsx';
@@ -24,7 +24,6 @@ export function Profile() {
   const [draftPhoto, setDraftPhoto] = useState();
   const photoUrl = draftPhoto === undefined ? member.photoUrl : draftPhoto;
   const photoBusy = save.pending || logout.pending || photoAction.pending;
-  const navigate = useNavigate();
 
   function submit(event) {
     event.preventDefault();
@@ -115,8 +114,7 @@ export function Profile() {
           await request('/auth/logout', { method: 'POST' }).catch((error) => {
             if (error.status !== 401) throw error;
           });
-          setMember(null);
-          navigate('/login', { replace: true });
+          window.location.replace('/login');
         })}>Sign out</Button>
         <Feedback action={logout} />
       </footer>
