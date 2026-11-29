@@ -135,3 +135,15 @@ export class MemberEmail1760000000005 implements MigrationInterface {
     await db.query('ALTER TABLE members DROP COLUMN email');
   }
 }
+
+export class MemberEmailSharing1760000000006 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE members ADD COLUMN share_email INTEGER NOT NULL DEFAULT 1');
+    // Previously saved addresses were private when their owners entered them.
+    await db.query("UPDATE members SET share_email = 0 WHERE email <> ''");
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE members DROP COLUMN share_email');
+  }
+}

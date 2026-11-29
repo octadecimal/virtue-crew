@@ -11,7 +11,7 @@ import { isRootUsername } from './root-admin';
 import { isoWindow, type Window } from './schedule';
 
 const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson'];
-const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareChat', 'areas'];
+const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'shareChat', 'areas'];
 const linkLifetime = 24 * 60 * 60 * 1000;
 
 function profile(member: Member) {
@@ -22,6 +22,7 @@ function profile(member: Member) {
     phone: displayPhone(member.phone),
     email: member.email,
     sharePhone: Boolean(member.share_phone),
+    shareEmail: Boolean(member.share_email),
     shareChat: Boolean(member.share_chat),
     areas: JSON.parse(member.areas) as string[],
     isAdmin: Boolean(member.is_admin),
@@ -91,12 +92,14 @@ export class MemberController {
       const phone = 'phone' in body ? phoneNumber(body.phone) : member.phone;
       const email = 'email' in body ? emailAddress(body.email) : member.email;
       const sharePhone = 'sharePhone' in body ? Number(flag(body.sharePhone, 'Phone sharing')) : member.share_phone;
+      const shareEmail = 'shareEmail' in body ? Number(flag(body.shareEmail, 'Email sharing')) : member.share_email;
       const shareChat = 'shareChat' in body ? Number(flag(body.shareChat, 'Chat sharing')) : member.share_chat;
       const areas = 'areas' in body ? memberAreas(body.areas) : member.areas;
       const [updated] = await db.query<Member[]>(`
-        UPDATE members SET display_name = ?, phone = ?, email = ?, share_phone = ?, share_chat = ?, areas = ?, has_edited_profile = 1
+        UPDATE members SET display_name = ?, phone = ?, email = ?,
+          share_phone = ?, share_email = ?, share_chat = ?, areas = ?, has_edited_profile = 1
         WHERE id = ? RETURNING *
-      `, [display, phone, email, sharePhone, shareChat, areas, member.id]);
+      `, [display, phone, email, sharePhone, shareEmail, shareChat, areas, member.id]);
       return profile(updated);
     });
   }
@@ -151,18 +154,20 @@ export class MemberController {
     return this.accounts.asMember(request, async db => {
       const now = Date.now();
       const rows = await db.query<{
-        id: number; displayName: string; phone: string | null; share_chat: number; weekly_availability: string;
+        id: number; displayName: string; phone: string | null; email: string | null;
+        share_chat: number; weekly_availability: string;
       }[]>(`
         SELECT m.id, m.display_name AS displayName,
           CASE WHEN m.share_phone = 1 THEN NULLIF(m.phone, '') END AS phone,
+          CASE WHEN m.share_email = 1 THEN NULLIF(m.email, '') END AS email,
           m.share_chat, m.weekly_availability
         FROM members m WHERE m.active = 1 ORDER BY m.display_name COLLATE NOCASE, m.id
       `);
       const bounds = { start: now, end: now + 1 };
       const schedules = await activeAvailability(db, rows.filter(row => row.share_chat), bounds);
       const free = availableMembers(schedules, bounds);
-      return rows.map(({ id, displayName, phone, share_chat }) => ({
-        id, displayName, phone: phone ? displayPhone(phone) || null : null, availableToChat: Boolean(share_chat) && free.has(id),
+      return rows.map(({ id, displayName, phone, email, share_chat }) => ({
+        id, displayName, phone: phone ? displayPhone(phone) || null : null, email, availableToChat: Boolean(share_chat) && free.has(id),
       }));
     });
   }

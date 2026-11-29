@@ -175,6 +175,11 @@ function Crew() {
                 {person.phone
                   ? <a className="phone-link text-link" href={`tel:+1${person.phone.replace(/-/g, '')}`}>{person.phone}</a>
                   : <span className="phone-link text-muted">Phone hidden</span>}
+                {person.email && (
+                  <a className="email-link text-link" href={`mailto:${encodeURIComponent(person.email).replace('%40', '@')}`}>
+                    {person.email}
+                  </a>
+                )}
                 {person.availableToChat && (
                   <div className="chat-status">
                     <span className="font-semibold text-success"><span className="dot" aria-hidden="true" />Available to chat</span>
@@ -186,7 +191,7 @@ function Crew() {
           <p className="hint mt-4">A green badge means they’ve opted in and their shared free time includes now. A reply may take a little time.</p>
           <footer className="footer">
             <strong>Shared with our invited crew only.</strong>
-            <p>Members choose whether to share a number and show their chat availability.</p>
+            <p>Members choose which contact details to share and whether to show their chat availability.</p>
           </footer>
         </>
       )}

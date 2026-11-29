@@ -292,9 +292,17 @@
     @apply underline decoration-input underline-offset-4 hover:text-primary;
   }
 
-  .phone-link {
-    @apply mt-1 inline-flex min-h-11 items-center break-all;
+  .phone-link, .email-link {
+    @apply mt-1 min-h-11 break-all;
     font-size: 13px;
+  }
+
+  .phone-link {
+    @apply inline-flex items-center;
+  }
+
+  .email-link {
+    @apply col-span-full block w-fit max-w-full py-3;
   }
 
   .chat-status {
@@ -524,7 +532,7 @@
     @apply grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-0.5;
   }
 
-  .phone-link {
+  .phone-link, .email-link {
     @apply m-0 text-xs;
   }
 

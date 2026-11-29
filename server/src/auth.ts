@@ -23,6 +23,7 @@ export interface Member {
   phone: string;
   email: string;
   share_phone: number;
+  share_email: number;
   share_chat: number;
   areas: string;
   has_edited_profile: number;
