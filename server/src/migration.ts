@@ -1,4 +1,5 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
+import { rootUsername } from './root-admin';
 
 export class InitialSchema1760000000000 implements MigrationInterface {
   async up(db: QueryRunner) {
@@ -81,5 +82,19 @@ export class MemberAvailability1760000000001 implements MigrationInterface {
 
   async down() {
     throw new Error('Member availability no longer records which meetup a window came from.');
+  }
+}
+
+export class RootAdmin1760000000002 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`ALTER TABLE members ADD COLUMN root_credential_id TEXT CHECK (
+      root_credential_id IS NULL OR (
+        username = '${rootUsername}' AND password_hash = '' AND active = 1 AND is_admin = 1
+      )
+    )`);
+  }
+
+  async down() {
+    throw new Error('Removing the root admin credential marker requires an operator to retire the root account first.');
   }
 }

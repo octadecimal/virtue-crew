@@ -9,6 +9,7 @@ import { Accounts, AuthController } from './auth';
 import { Database, openDatabase } from './database';
 import { AdminController, MemberController } from './members';
 import { MeetupController } from './meetups';
+import { loadRootCredential } from './root-admin';
 
 @Controller('health')
 class HealthController {
@@ -43,8 +44,8 @@ function sameOrigin(request: Request) {
   }
 }
 
-export async function createApp(databasePath?: string) {
-  const database = await openDatabase(databasePath);
+export async function createApp(databasePath?: string, verifierPath?: string) {
+  const database = await openDatabase(databasePath, await loadRootCredential(verifierPath));
   const app = await NestFactory.create<NestExpressApplication>({
     module: AppModule,
     providers: [{ provide: Database, useValue: database }],
@@ -83,7 +84,7 @@ export async function createApp(databasePath?: string) {
 }
 
 async function main() {
-  const app = await createApp();
+  const app = await createApp(undefined, process.env.ROOT_ADMIN_VERIFIER_FILE);
   app.enableShutdownHooks();
   await app.listen(Number(process.env.PORT || '3000'), process.env.HOST || '0.0.0.0');
   console.log(`Virtue Crew listening at ${await app.getUrl()}`);

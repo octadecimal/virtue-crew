@@ -7,6 +7,7 @@ import { activeAvailability, availableMembers, parseWeekly, parseWindows } from 
 import { Accounts, type LinkKind, type Member } from './auth';
 import { newToken, tokenHash } from './credentials';
 import { flag, id, object, trimmed } from './input';
+import { isRootUsername } from './root-admin';
 import { isoWindow, type Window } from './schedule';
 
 const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson'];
@@ -33,6 +34,7 @@ function adminMember(member: Member) {
     displayName: member.display_name,
     isAdmin: Boolean(member.is_admin),
     active: Boolean(member.active),
+    operatorManaged: isRootUsername(member.username),
   };
 }
 
@@ -184,6 +186,7 @@ export class AdminController {
       const body = object(raw);
       const [member] = await db.query<Member[]>('SELECT * FROM members WHERE id = ?', [id(memberId)]);
       if (!member) throw new NotFoundException('Member not found.');
+      if (isRootUsername(member.username)) throw new ForbiddenException('Only the operator manages root admin access.');
       if (Object.keys(body).length !== 1 || !('isAdmin' in body || body.active === false)) {
         throw new BadRequestException('Choose one change for this member.');
       }
@@ -239,8 +242,9 @@ export class AdminController {
       let targetId = null;
       if (body.kind === 'reset') {
         targetId = id(body.memberId);
-        const [target] = await db.query<{ id: number }[]>('SELECT id FROM members WHERE id = ? AND active = 1', [targetId]);
+        const [target] = await db.query<{ username: string }[]>('SELECT username FROM members WHERE id = ? AND active = 1', [targetId]);
         if (!target) throw new NotFoundException('Active member not found.');
+        if (isRootUsername(target.username)) throw new ForbiddenException('Only the operator can rotate the root admin password.');
       }
       const token = newToken();
       const now = Date.now();

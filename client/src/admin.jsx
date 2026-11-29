@@ -151,7 +151,8 @@ function Members({ generate, generating }) {
                 </span>
               </div>
               <p className="hint break-all">@{person.username}</p>
-              {person.active && (
+              {person.operatorManaged && <p className="hint">Account access is managed by the operator.</p>}
+              {person.active && !person.operatorManaged && (
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Button variant="quiet" disabled={generating || action.pending} onClick={() => generate(person.id)}>
                     Generate reset link

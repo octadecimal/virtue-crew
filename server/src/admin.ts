@@ -4,9 +4,11 @@ import { Writable } from 'node:stream';
 import { hashPassword } from './credentials';
 import { openDatabase, type Database } from './database';
 import { password, username } from './input';
+import { isRootUsername } from './root-admin';
 
 export async function bootstrapAdmin(database: Database, name: string, secret: string) {
   const login = username(name);
+  if (isRootUsername(login)) throw new Error('That username is reserved for the operator-provisioned root admin.');
   const hash = await hashPassword(password(secret));
   const [member] = await database.run(db => db.query<{ id: number }[]>(`
     INSERT INTO members(username, password_hash, display_name, is_admin)
@@ -32,7 +34,11 @@ async function readPassword() {
 }
 
 async function main() {
-  if (process.argv.length !== 3) throw new Error('Usage: node server/dist/admin.js <username>');
+  if (process.argv.length !== 3) throw new Error('Usage: node server/dist/admin.js <username|--root-verifier>');
+  if (process.argv[2] === '--root-verifier') {
+    console.log(await hashPassword(password(await readPassword())));
+    return;
+  }
   const login = username(process.argv[2]);
   const secret = password(await readPassword());
   const db = await openDatabase();
