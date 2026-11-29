@@ -1,5 +1,5 @@
 import { useHookstate } from '@hookstate/core';
-import { CalendarDays, Clock, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
+import { CalendarDays, Clock, Mail, Phone, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
 import { useCallback, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useOutletContext, useParams } from 'react-router-dom';
@@ -139,17 +139,23 @@ function Navigation({ className, isAdmin, mobile, section }) {
 
 const memberCount = (count) => `${count} ${count === 1 ? 'member' : 'members'}`;
 
-function CrewContact({ person, showHiddenPhone }) {
+function CrewContact({ person, directory }) {
+  const phoneIcon = directory && <Phone className="crew-contact-icon" size={14} aria-hidden="true" />;
+  const emailIcon = directory && <Mail className="crew-contact-icon" size={14} aria-hidden="true" />;
   return (
     <>
       {person.phone
-        ? <a className="phone-link text-link" href={`tel:+1${person.phone.replace(/-/g, '')}`}>{person.phone}</a>
-        : showHiddenPhone && <span className="phone-link text-muted">Phone hidden</span>}
-      {person.email && (
-        <a className="email-link text-link" href={`mailto:${encodeURIComponent(person.email).replace('%40', '@')}`}>
-          {person.email}
-        </a>
-      )}
+        ? <a className="phone-link text-link" href={`tel:+1${person.phone.replace(/-/g, '')}`}>
+            {phoneIcon}<span>{person.phone}</span>
+          </a>
+        : directory && <span className="phone-link text-muted">
+            {phoneIcon}<span className="crew-desktop-label">Phone hidden</span><span className="crew-mobile-label">Phone not shared</span>
+          </span>}
+      {person.email
+        ? <a className="email-link text-link" href={`mailto:${encodeURIComponent(person.email).replace('%40', '@')}`} title={directory ? person.email : undefined}>
+            {emailIcon}<span>{person.email}</span>
+          </a>
+        : directory && <span className="email-link crew-mobile-label text-muted">{emailIcon}Email not shared</span>}
       {person.availableToChat && (
         <div className="chat-status">
           <span className="font-semibold text-success"><span className="dot" aria-hidden="true" />Available to chat</span>
@@ -188,11 +194,11 @@ function Crew() {
                 <div className="member-heading">
                   <Avatar displayName={person.displayName} photoUrl={person.photoUrl} lazy />
                   <h2 className="break-words text-sm">
-                    <Link className="text-link" to={`/crew/${person.id}`}>{person.displayName}</Link>
+                    <Link className="text-link" to={`/crew/${person.id}`} title={person.displayName}>{person.displayName}</Link>
                     {person.id === member.id && <span className="hint ml-1.5 font-normal">You</span>}
                   </h2>
                 </div>
-                <CrewContact person={person} showHiddenPhone />
+                <CrewContact person={person} directory />
               </li>
             ))}
           </ul>

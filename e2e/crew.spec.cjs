@@ -127,6 +127,62 @@ async function signIn(page, login, secret = password) {
 
 app.describe.configure({ timeout: 90_000 });
 
+app('mobile Crew cards keep the same layout as contact sharing and chat availability change', async ({ app, page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto(`${app.origin}/crew`);
+  await signIn(page, username);
+  await expect(page.getByRole('heading', { name: 'Crew', exact: true })).toBeVisible();
+
+  const displayName = 'Alexandria'.repeat(8);
+  const phone = '415-555-0106';
+  const email = `crew.member@${'a'.repeat(60)}.example.com`;
+  const now = Date.now();
+  await expect(await page.request.put(`${app.origin}/api/me/availability`, {
+    data: {
+      windows: [{ start: new Date(now - 60_000).toISOString(), end: new Date(now + 600_000).toISOString() }],
+      weekly: [],
+    },
+  })).toBeOK();
+
+  const name = page.getByRole('link', { name: displayName, exact: true });
+  const card = page.getByRole('listitem').filter({ has: name });
+  const chat = card.getByText('Available to chat', { exact: true });
+  for (const sharePhone of [true, false]) {
+    for (const shareEmail of [true, false]) {
+      for (const shareChat of [true, false]) {
+        await expect(await page.request.patch(`${app.origin}/api/me`, {
+          data: { displayName, phone, email, sharePhone, shareEmail, shareChat },
+        })).toBeOK();
+        await page.reload();
+        await expect(name).toBeVisible();
+        await expect(card).toHaveCSS('height', '128px');
+        await expect(card.locator('.avatar')).toHaveCSS('width', '32px');
+        await expect(card.getByText('You', { exact: true })).toBeVisible();
+        if (shareChat) await expect(chat).toBeVisible();
+        else await expect(chat).toHaveCount(0);
+
+        const phoneRow = sharePhone ? card.getByRole('link', { name: phone }) : card.getByText('Phone not shared');
+        const emailRow = shareEmail ? card.getByRole('link', { name: email }) : card.getByText('Email not shared');
+        await expect(phoneRow).toBeVisible();
+        await expect(emailRow).toBeVisible();
+        if (sharePhone) await expect(phoneRow).toHaveAttribute('href', 'tel:+14155550106');
+        if (shareEmail) await expect(emailRow).toHaveAttribute('href', `mailto:${email}`);
+        const phoneBox = await card.locator('.phone-link').boundingBox();
+        const emailBox = await card.locator('.email-link').boundingBox();
+        expect(phoneBox.y + phoneBox.height).toBeLessThanOrEqual(emailBox.y);
+        expect(emailBox.x).toBe(phoneBox.x);
+        expect(emailBox.width).toBe(phoneBox.width);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+      }
+    }
+  }
+
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await expect(card.getByText('Phone hidden', { exact: true })).toBeVisible();
+  await expect(card.getByText('Phone not shared', { exact: true })).toBeHidden();
+  await expect(card.getByText('Email not shared', { exact: true })).toBeHidden();
+});
+
 app('profile email can be shared with Crew, hidden, and cleared', async ({ app, page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(`${app.origin}/profile`);
