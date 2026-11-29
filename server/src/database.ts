@@ -2,12 +2,13 @@ import type { OnApplicationShutdown } from '@nestjs/common';
 import { mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { DataSource, type EntityManager } from 'typeorm';
-import { InitialSchema1760000000000, MemberAvailability1760000000001 } from './migration';
+import { InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002 } from './migration';
+import { provisionRootAdmin, type RootCredential } from './root-admin';
 
 export class Database implements OnApplicationShutdown {
   private pending = Promise.resolve();
 
-  constructor(private readonly source: DataSource) {}
+  constructor(private readonly source: DataSource, readonly rootCredential?: RootCredential) {}
 
   run<T>(operation: (db: EntityManager) => Promise<T>): Promise<T> {
     // TypeORM shares one SQLite connection, so requests must stay outside each other's transactions.
@@ -21,16 +22,22 @@ export class Database implements OnApplicationShutdown {
   }
 }
 
-export async function openDatabase(path = process.env.DB_PATH || resolve(__dirname, '../../data/virtue-crew.sqlite')) {
+export async function openDatabase(path = process.env.DB_PATH || resolve(__dirname, '../../data/virtue-crew.sqlite'), rootCredential?: RootCredential) {
   const database = path === ':memory:' ? path : resolve(path);
   if (database !== ':memory:') await mkdir(dirname(database), { recursive: true });
   const source = new DataSource({
     type: 'better-sqlite3',
     database,
     enableWAL: true,
-    migrations: [InitialSchema1760000000000, MemberAvailability1760000000001],
+    migrations: [InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002],
     migrationsRun: true,
   });
   await source.initialize();
-  return new Database(source);
+  try {
+    if (rootCredential) await source.transaction(db => provisionRootAdmin(db, rootCredential.id));
+    return new Database(source, rootCredential);
+  } catch (error) {
+    await source.destroy();
+    throw error;
+  }
 }

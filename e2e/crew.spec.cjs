@@ -34,6 +34,7 @@ const app = test.extend({
       HOST: '127.0.0.1',
       DB_PATH: directory && join(directory, 'crew.sqlite'),
     };
+    delete env.ROOT_ADMIN_VERIFIER_FILE;
     let child;
     let container;
 

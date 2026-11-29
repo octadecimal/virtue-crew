@@ -7,6 +7,7 @@ import type { EntityManager } from 'typeorm';
 import { hashPassword, newToken, tokenHash, tokenPattern, verifyPassword } from './credentials';
 import { Database } from './database';
 import { object, password, username } from './input';
+import { isRootUsername, rootUsername } from './root-admin';
 
 const cookieName = 'virtue_session';
 const sessionLifetime = 30 * 24 * 60 * 60 * 1000;
@@ -25,6 +26,7 @@ export interface Member {
   weekly_availability: string;
   is_admin: number;
   active: number;
+  root_credential_id: string | null;
 }
 
 export type LinkKind = 'invite' | 'reset';
@@ -45,8 +47,8 @@ async function activeLink(db: EntityManager, hash: string, kind?: LinkKind) {
     SELECT l.id, l.kind, l.target_id
     FROM access_links l LEFT JOIN members m ON m.id = l.target_id
     WHERE l.token_hash = ? AND l.expires_at > ? AND l.used_at IS NULL AND l.revoked_at IS NULL
-      AND (l.kind = 'invite' OR m.active = 1)
-  `, [hash, Date.now()]);
+      AND (l.kind = 'invite' OR (m.active = 1 AND m.username <> ?))
+  `, [hash, Date.now(), rootUsername]);
   if (!link || (kind && link.kind !== kind)) throw new NotFoundException('This link is invalid or no longer available.');
   return link;
 }
@@ -88,7 +90,8 @@ export class Accounts {
       const [member] = await db.query<Member[]>(`
         SELECT m.* FROM members m JOIN sessions s ON s.member_id = m.id
         WHERE s.token_hash = ? AND s.expires_at > ? AND m.active = 1
-      `, [sessionHash(request), Date.now()]);
+          AND (m.username <> ? OR m.root_credential_id = ?)
+      `, [sessionHash(request), Date.now(), rootUsername, this.database.rootCredential?.id ?? null]);
       if (!member) throw new UnauthorizedException('Sign in to continue.');
       if (options.admin && !member.is_admin) throw new ForbiddenException('Administrator access is required.');
       return operation(db, member);
@@ -126,15 +129,17 @@ export class Accounts {
 
   async login(request: Request, login: string, secret: string) {
     this.limitLogin(request.ip ?? request.socket.remoteAddress ?? 'unknown');
-    const [candidate] = await this.database.run(db => db.query<Member[]>(
-      'SELECT * FROM members WHERE username = ? AND active = 1', [login],
-    ));
-    const valid = await this.passwordWork(() => verifyPassword(secret, candidate?.password_hash));
+    const root = isRootUsername(login) ? this.database.rootCredential : undefined;
+    const [candidate] = await this.database.run(db => db.query<Member[]>(`
+      SELECT * FROM members WHERE username = ? AND active = 1
+        AND (username <> ? OR root_credential_id = ?)
+    `, [login, rootUsername, root?.id ?? null]));
+    const valid = await this.passwordWork(() => verifyPassword(secret, root?.hash ?? candidate?.password_hash));
     if (!candidate || !valid) throw new UnauthorizedException('Username or password is incorrect.');
     return this.database.run(db => db.transaction(async tx => {
       const [current] = await tx.query<Member[]>(
-        'SELECT * FROM members WHERE id = ? AND password_hash = ? AND active = 1',
-        [candidate.id, candidate.password_hash],
+        'SELECT * FROM members WHERE id = ? AND username = ? AND password_hash = ? AND active = 1 AND root_credential_id IS ?',
+        [candidate.id, login, candidate.password_hash, candidate.root_credential_id],
       );
       if (!current) throw new UnauthorizedException('Username or password is incorrect.');
       return issueSession(tx, request, current.id);
@@ -155,6 +160,7 @@ export class Accounts {
     const hash = linkHash(token);
     const kind = login === undefined ? 'reset' : 'invite';
     await this.database.run(db => activeLink(db, hash, kind));
+    if (login !== undefined && isRootUsername(login)) throw new ConflictException('That username is reserved.');
     const passwordHash = await this.passwordWork(() => hashPassword(secret));
 
     return this.database.run(db => db.transaction(async tx => {

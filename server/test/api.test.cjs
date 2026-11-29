@@ -1,10 +1,12 @@
 const assert = require('node:assert/strict');
-const { mkdtemp, rm } = require('node:fs/promises');
+const { execFileSync } = require('node:child_process');
+const { mkdtemp, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
-const { join } = require('node:path');
+const { dirname, join } = require('node:path');
 const { test } = require('node:test');
 const { DataSource } = require('typeorm');
 const { bootstrapAdmin } = require('../dist/admin.js');
+const { hashPassword, newToken, tokenHash, verifyPassword } = require('../dist/credentials.js');
 const { Database, openDatabase } = require('../dist/database.js');
 const { createApp } = require('../dist/main.js');
 const { InitialSchema1760000000000 } = require('../dist/migration.js');
@@ -12,8 +14,8 @@ const { InitialSchema1760000000000 } = require('../dist/migration.js');
 const adminCredentials = { username: 'crew-admin', password: 'admin-test-password' };
 const peerPassword = 'peer-test-password';
 
-async function start(t, database, directory) {
-  const app = await createApp(database);
+async function start(t, database, directory, verifierPath) {
+  const app = await createApp(database, verifierPath);
   t.after(async () => {
     await app.close();
     if (directory) await rm(directory, { recursive: true, force: true });
@@ -65,6 +67,144 @@ async function invite(call, admin) {
 async function register(call, token, username) {
   return call('/auth/register', { method: 'POST', body: { token, username, password: peerPassword } });
 }
+
+test('the root username is reserved even without operator provisioning', async t => {
+  const db = await openDatabase(':memory:');
+  try {
+    await assert.rejects(bootstrapAdmin(db, ' DyLaNh ', peerPassword), /reserved/i);
+  } finally {
+    await db.onApplicationShutdown();
+  }
+  const { call, admin } = await fixture(t);
+  const token = await invite(call, admin);
+  assert.equal((await register(call, token, ' DyLaNh ')).status, 409);
+  assert.equal((await register(call, token, 'regular-member')).status, 204);
+});
+
+test('the operator verifier provisions root on populated and recreated databases and rotates root sessions', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-root-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'test.sqlite');
+  const verifierPath = join(directory, 'root.verifier');
+  const root = { username: 'DyLaNh', password: 'root-test-password' };
+  const rotated = { ...root, password: 'rotated-test-password' };
+  const verifier = await hashPassword(root.password);
+  await writeFile(verifierPath, verifier + '\n');
+  const db = await openDatabase(path);
+  try {
+    await bootstrapAdmin(db, adminCredentials.username, adminCredentials.password);
+  } finally {
+    await db.onApplicationShutdown();
+  }
+  let rootSession;
+  let adminSession;
+  let rootId;
+  const login = (call, body) => call('/auth/login', { method: 'POST', body });
+
+  await t.test('provisions a separate administrator using only the operator password', async sub => {
+    const call = await start(sub, path, undefined, verifierPath);
+    const auth = await login(call, root);
+    assert.equal(auth.status, 204);
+    rootSession = auth.cookie;
+    const admin = await login(call, adminCredentials);
+    assert.equal(admin.status, 204);
+    adminSession = admin.cookie;
+    const { data: members } = await call('/admin/members', { cookie: rootSession });
+    const provisioned = members.find(member => member.username === 'dylanh');
+    assert.equal(provisioned.isAdmin, true);
+    assert.equal(provisioned.operatorManaged, true);
+    rootId = provisioned.id;
+    for (const body of [{ active: false }, { isAdmin: false }]) {
+      assert.equal((await call(`/admin/members/${rootId}`, { method: 'PATCH', cookie: adminSession, body })).status, 403);
+    }
+    assert.equal((await call('/admin/links', {
+      method: 'POST', cookie: adminSession, body: { kind: 'reset', memberId: rootId },
+    })).status, 403);
+    assert.equal((await login(call, { ...root, password: adminCredentials.password })).status, 401);
+  });
+
+  await t.test('preserves the same identity and session on restart', async sub => {
+    const call = await start(sub, path, undefined, verifierPath);
+    const me = await call('/me', { cookie: rootSession });
+    assert.equal(me.status, 200);
+    assert.equal(me.data.id, rootId);
+    const db = await openDatabase(path);
+    try {
+      const [member] = await db.run(sql => sql.query('SELECT * FROM members WHERE id = ?', [rootId]));
+      assert.equal(JSON.stringify(member).includes(verifier), false);
+      assert.equal(await verifyPassword(root.password, member.password_hash), false);
+      await assert.rejects(db.run(sql => sql.query('UPDATE members SET password_hash = ? WHERE id = ?', [verifier, rootId])), /CHECK constraint/);
+    } finally {
+      await db.onApplicationShutdown();
+    }
+  });
+
+  await t.test('rotation revokes root sessions and preserves ordinary admin sessions', async sub => {
+    const stale = await start(sub, path, undefined, verifierPath);
+    await writeFile(verifierPath, await hashPassword(rotated.password));
+    const call = await start(sub, path, undefined, verifierPath);
+    assert.equal((await call('/me', { cookie: rootSession })).status, 401);
+    assert.equal((await call('/me', { cookie: adminSession })).status, 200);
+    assert.equal((await login(call, root)).status, 401);
+    const auth = await login(call, rotated);
+    assert.equal(auth.status, 204);
+    assert.equal((await call('/me', { cookie: auth.cookie })).data.id, rootId);
+    assert.equal((await login(stale, root)).status, 401);
+    assert.equal((await stale('/me', { cookie: auth.cookie })).status, 401);
+  });
+
+  await t.test('provisions root from the same file after DB recreation', async sub => {
+    await rm(path);
+    const call = await start(sub, path, undefined, verifierPath);
+    const auth = await login(call, rotated);
+    assert.equal(auth.status, 204);
+    const { data: members } = await call('/admin/members', { cookie: auth.cookie });
+    assert.deepEqual(members.map(member => member.username), ['dylanh']);
+  });
+});
+
+test('legacy accounts using the reserved name are never adopted', async t => {
+  const { call, admin, path } = await fixture(t);
+  const db = await openDatabase(path);
+  const reset = newToken();
+  const session = newToken();
+  const hash = await hashPassword(peerPassword);
+  const expires = Date.now() + 60_000;
+  try {
+    await db.run(async sql => {
+      await sql.query('INSERT INTO members(id, username, password_hash, display_name) VALUES (2, ?, ?, ?)', ['DYLANH', hash, 'Legacy member']);
+      await sql.query('INSERT INTO sessions VALUES (?, 2, ?)', [tokenHash(session), expires]);
+      await sql.query(`INSERT INTO access_links(token_hash, kind, target_id, created_by, created_at, expires_at)
+        VALUES (?, 'reset', 2, 1, ?, ?)`, [tokenHash(reset), Date.now(), expires]);
+    });
+    const verifierPath = join(dirname(path), 'root.verifier');
+    await writeFile(verifierPath, await hashPassword('operator-test-password'));
+    await assert.rejects(createApp(path, verifierPath), /already exists/i);
+    assert.equal((await call('/auth/login', { method: 'POST', body: { username: 'dylanh', password: peerPassword } })).status, 401);
+    assert.equal((await call('/me', { cookie: `virtue_session=${session}` })).status, 401);
+    assert.equal((await call('/links/' + reset)).status, 404);
+    assert.equal((await call('/auth/reset', { method: 'POST', body: { token: reset, password: peerPassword } })).status, 404);
+    const { data: members } = await call('/admin/members', { cookie: admin });
+    assert.equal(members.find(member => member.id === 2).isAdmin, false);
+    const [member] = await db.run(sql => sql.query('SELECT password_hash FROM members WHERE id = 2'));
+    assert.equal(member.password_hash, hash);
+  } finally {
+    await db.onApplicationShutdown();
+  }
+});
+
+test('verifier CLI emits a password verifier and startup rejects an unusable file', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-verifier-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'root.verifier');
+  await assert.rejects(createApp(':memory:', file), /root admin verifier/i);
+  await writeFile(file, 'invalid');
+  await assert.rejects(createApp(':memory:', file), /root admin verifier/i);
+  const verifier = execFileSync(process.execPath, [require.resolve('../dist/admin.js'), '--root-verifier'], {
+    input: peerPassword + '\n', encoding: 'utf8',
+  }).trim();
+  assert.equal(await verifyPassword(peerPassword, verifier), true);
+});
 
 test('health is public and private routes reject unauthenticated requests', async (t) => {
   const call = await start(t, ':memory:');
