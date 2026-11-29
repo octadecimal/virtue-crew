@@ -253,7 +253,7 @@
 
   .profile-save {
     @apply pointer-events-none fixed z-[9] mt-0 flex-col-reverse items-start gap-0;
-    bottom: 16px;
+    bottom: 0;
     left: 50%;
     width: min(calc(100% - 48px), 752px);
     transform: translateX(-50%);
