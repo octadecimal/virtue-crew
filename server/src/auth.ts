@@ -6,7 +6,7 @@ import type { Request, Response } from 'express';
 import type { EntityManager } from 'typeorm';
 import { hashPassword, newToken, tokenHash, tokenPattern, verifyPassword } from './credentials';
 import { Database } from './database';
-import { databaseScenarios } from './database-scenarios';
+import { databaseScenarios, removeSeededData } from './database-scenarios';
 import { object, password, username } from './input';
 import { isRootUsername, provisionRootAdmin, rootUsername } from './root-admin';
 
@@ -33,6 +33,8 @@ export interface Member {
   active: number;
   last_login_at: number | null;
   root_credential_id: string | null;
+  seed_fields: string;
+  seed_weekly_rules: string;
 }
 
 export type LinkKind = 'invite' | 'reset';
@@ -180,7 +182,7 @@ export class Accounts {
     const credential = this.database.rootCredential;
     const candidate = await this.asMember(request, async (_db, member) => member, { admin: true });
     if (!credential || !isRootUsername(candidate.username) || candidate.root_credential_id !== credential.id) {
-      throw new ForbiddenException('Only the configured root admin can reset the database.');
+      throw new ForbiddenException('Only the configured root admin can manage the database.');
     }
     return { candidate, credential };
   }
@@ -190,8 +192,39 @@ export class Accounts {
     return databaseScenarios().map(({ id, title, requiresDemoPassword }) => ({ id, title, requiresDemoPassword }));
   }
 
+  private async verifyDatabasePassword(request: Request, raw: unknown, hash: string) {
+    const currentPassword = password(raw, 1);
+    this.limitLogin(request.ip ?? request.socket.remoteAddress ?? 'unknown');
+    const valid = await this.passwordWork(() => verifyPassword(currentPassword, hash));
+    if (!valid) throw new ForbiddenException('Current password is incorrect.');
+  }
+
+  private databaseTransaction<T>(
+    request: Request, authorization: Awaited<ReturnType<Accounts['asRoot']>>,
+    operation: (db: EntityManager, member: Member) => Promise<T>,
+  ) {
+    const { candidate, credential } = authorization;
+    return this.asMember(request, async (db, member) => {
+      if (member.id !== candidate.id || !isRootUsername(member.username) || member.root_credential_id !== credential.id) {
+        throw new ForbiddenException('Your account changed. Try again.');
+      }
+      return operation(db, member);
+    }, { admin: true, transaction: true });
+  }
+
+  async removeSeededData(request: Request, raw: unknown) {
+    const authorization = await this.asRoot(request);
+    const body = object(raw);
+    if (Object.keys(body).some(field => field !== 'currentPassword')) {
+      throw new BadRequestException('Unknown cleanup field.');
+    }
+    await this.verifyDatabasePassword(request, body.currentPassword, authorization.credential.hash);
+    return this.databaseTransaction(request, authorization, removeSeededData);
+  }
+
   async resetDatabase(request: Request, raw: unknown) {
-    const { candidate, credential } = await this.asRoot(request);
+    const authorization = await this.asRoot(request);
+    const { credential } = authorization;
     const body = object(raw);
     const scenario = databaseScenarios().find(({ id }) => id === body.scenario);
     const fields = ['currentPassword', 'scenario'];
@@ -200,10 +233,7 @@ export class Accounts {
       throw new BadRequestException('Unknown reset field.');
     }
     if (body.scenario !== undefined && !scenario) throw new BadRequestException('Unknown or unavailable database scenario.');
-    const currentPassword = password(body.currentPassword, 1);
-    this.limitLogin(request.ip ?? request.socket.remoteAddress ?? 'unknown');
-    const valid = await this.passwordWork(() => verifyPassword(currentPassword, credential.hash));
-    if (!valid) throw new ForbiddenException('Current password is incorrect.');
+    await this.verifyDatabasePassword(request, body.currentPassword, credential.hash);
     const seed = scenario && await this.passwordWork(async () => {
       const demoPassword = scenario.requiresDemoPassword ? password(body.demoPassword) : 'test';
       if (scenario.requiresDemoPassword && await verifyPassword(demoPassword, credential.hash)) {
@@ -211,10 +241,7 @@ export class Accounts {
       }
       return scenario.prepare(demoPassword);
     });
-    await this.asMember(request, async (db, member) => {
-      if (member.id !== candidate.id || !isRootUsername(member.username) || member.root_credential_id !== credential.id) {
-        throw new ForbiddenException('Your account changed. Try again.');
-      }
+    await this.databaseTransaction(request, authorization, async (db, member) => {
       for (const table of ['member_availability', 'meetups', 'access_links', 'sessions']) {
         await db.query(`DELETE FROM ${table}`);
       }
@@ -226,7 +253,7 @@ export class Accounts {
         await db.query('DELETE FROM members');
         await provisionRootAdmin(db, credential.id);
       }
-    }, { admin: true, transaction: true });
+    });
   }
 
   async logout(request: Request) {
@@ -253,7 +280,7 @@ export class Accounts {
         memberId = await insertMember(tx, login, passwordHash);
       } else {
         memberId = link.target_id!;
-        await tx.query('UPDATE members SET password_hash = ? WHERE id = ?', [passwordHash, memberId]);
+        await tx.query('UPDATE members SET password_hash = ?, seed_password = 0 WHERE id = ?', [passwordHash, memberId]);
         await tx.query('DELETE FROM sessions WHERE member_id = ?', [memberId]);
       }
       await tx.query('UPDATE access_links SET used_at = ?, used_by = ? WHERE id = ?', [Date.now(), memberId, link.id]);
@@ -284,6 +311,12 @@ export class AuthController {
   async resetDatabase(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() raw: unknown) {
     await this.accounts.resetDatabase(request, raw);
     response.clearCookie(cookieName, cookieOptions(request));
+  }
+
+  @Post('admin/database/remove-seeded')
+  @HttpCode(200)
+  removeSeededData(@Req() request: Request, @Body() raw: unknown) {
+    return this.accounts.removeSeededData(request, raw);
   }
 
   @Post('auth/logout')

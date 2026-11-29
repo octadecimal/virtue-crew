@@ -1,12 +1,17 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { EntityManager } from 'typeorm';
+import { partitionWeeklyRules } from './availability';
 import { hashPassword } from './credentials';
 import { storePhoto } from './profile-photo';
 import { day, minute, pacificDate, pacificTime } from './schedule';
 
 const [sun, mon, tue, wed, thu, fri, sat] = [0, 1, 2, 3, 4, 5, 6];
 const [northwest, southwest, eastside, henderson] = ['Northwest', 'Southwest', 'Eastside', 'Henderson'];
+
+const seedFieldDefaults = (username: string) => ({
+  display_name: username, phone: '', email: '', areas: '[]', is_admin: 0,
+});
 
 function crewDemo(now: number) {
   const today = pacificDate(now);
@@ -85,19 +90,21 @@ async function prepareCrewDemo(password: string) {
     for (const [index, member] of members.entries()) {
       const number = String(index + 1).padStart(2, '0');
       const [inserted] = await db.query<{ id: number }[]>(`
-        INSERT INTO members(username, password_hash, display_name, phone, email, share_phone, share_chat, areas, weekly_availability, is_admin, active, has_edited_profile)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1) RETURNING id
+        INSERT INTO members(username, password_hash, display_name, phone, email, share_phone, share_chat, areas,
+          weekly_availability, is_admin, active, has_edited_profile, is_seeded, seed_password, seed_fields, seed_weekly_rules)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, ?, ?) RETURNING id
       `, [
         'demo' + number, hashes[index], member.name, member.phone === 'blank' ? '' : '+170255501' + number,
         member.email ?? '', Number(member.phone === undefined), Number(!member.chatOff), JSON.stringify(member.areas),
         JSON.stringify(member.weekly), Number(Boolean(member.admin)), Number(!member.inactive),
+        JSON.stringify(Object.keys(seedFieldDefaults(''))), JSON.stringify(member.weekly),
       ]);
       ids.push(inserted.id);
       if (member.photo) {
-        await storePhoto(db, inserted.id, await readFile(join(__dirname, 'assets', `${member.photo}.jpg`)));
+        await storePhoto(db, inserted.id, await readFile(join(__dirname, 'assets', `${member.photo}.jpg`)), true);
       }
       if (member.window) {
-        await db.query('INSERT INTO member_availability (member_id, start, end) VALUES (?, ?, ?)',
+        await db.query('INSERT INTO member_availability (member_id, start, end, is_seeded) VALUES (?, ?, ?, 1)',
           [inserted.id, member.window.start, member.window.end]);
       }
     }
@@ -105,8 +112,8 @@ async function prepareCrewDemo(password: string) {
     for (const { title, organizer, weekday, duration, confirmed } of meetups) {
       const meetupDate = date(weekday);
       await db.query(`
-        INSERT INTO meetups(title, start_date, end_date, duration_minutes, organizer_id, confirmed_start)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO meetups(title, start_date, end_date, duration_minutes, organizer_id, confirmed_start, is_seeded)
+        VALUES (?, ?, ?, ?, ?, ?, 1)
       `, [title, meetupDate, meetupDate, duration, ids[organizer - 1], confirmed ? time(weekday, confirmed) : null]);
     }
   };
@@ -116,4 +123,70 @@ export function databaseScenarios() {
   const requiresDemoPassword = process.env.NODE_ENV === 'production';
   if (!requiresDemoPassword && process.env.DEMO_SCENARIOS !== '1') return [];
   return [{ id: 'crew-demo', title: 'Crew demo', requiresDemoPassword, prepare: prepareCrewDemo }];
+}
+
+export async function removeSeededData(db: EntityManager) {
+  const meetups = await db.query<{ id: number }[]>(
+    'DELETE FROM meetups WHERE is_seeded = 1 AND seed_confirmed = 0 RETURNING id',
+  );
+  const retainedMeetups = await db.query<{ id: number; title: string }[]>(
+    'SELECT id, title FROM meetups WHERE is_seeded = 1 ORDER BY id',
+  );
+  const windows = await db.query('DELETE FROM member_availability WHERE is_seeded = 1 RETURNING member_id');
+  const photos = await db.query('DELETE FROM member_photos WHERE is_seeded = 1 RETURNING member_id');
+
+  // Any remaining record that refers to a seeded account must keep its owner.
+  const members = await db.query<{
+    id: number; username: string; profile: number; availability: number; meetups: number; links: number;
+    seed_access_edited: number; seed_password: number; password_hash: string; seed_fields: string;
+    weekly_availability: string; seed_weekly_rules: string;
+  }[]>(`
+    SELECT m.id, m.username, m.seed_access_edited, m.seed_password, m.password_hash, m.seed_fields,
+      m.weekly_availability, m.seed_weekly_rules,
+      m.seed_profile_edited OR EXISTS (SELECT 1 FROM member_photos p WHERE p.member_id = m.id) AS profile,
+      m.seed_weekly_edited OR EXISTS (SELECT 1 FROM member_availability a WHERE a.member_id = m.id) AS availability,
+      EXISTS (SELECT 1 FROM meetups WHERE organizer_id = m.id) AS meetups,
+      EXISTS (SELECT 1 FROM access_links WHERE m.id IN (created_by, target_id, used_by)) AS links
+    FROM members m
+    WHERE m.is_seeded = 1 AND m.root_credential_id IS NULL
+    ORDER BY m.username
+  `);
+
+  const retainedMembers: { username: string; reasons: string[]; needsPasswordReset: boolean }[] = [];
+  for (const member of members) {
+    const reasons: string[] = [];
+    if (member.profile) reasons.push('profile edits');
+    if (member.availability) reasons.push('availability');
+    if (member.meetups) reasons.push('meetups');
+    if (member.links) reasons.push('access links');
+    if (member.seed_access_edited) reasons.push('access changes');
+    if (reasons.length) {
+      const needsPasswordReset = Boolean(member.seed_password) || member.password_hash === '';
+      retainedMembers.push({ username: member.username, reasons, needsPasswordReset });
+      const untouched: string[] = JSON.parse(member.seed_fields);
+      const defaults = Object.entries(seedFieldDefaults(member.username)).filter(([field]) => untouched.includes(field));
+      const weekly = partitionWeeklyRules(JSON.parse(member.weekly_availability), JSON.parse(member.seed_weekly_rules)).unmatched;
+      if (member.seed_password) {
+        await db.query('DELETE FROM sessions WHERE member_id = ?', [member.id]);
+      }
+      await db.query(`
+        UPDATE members SET weekly_availability = ?, seed_weekly_rules = '[]', seed_fields = '[]',
+          password_hash = ?, seed_password = 0, has_edited_profile = seed_profile_edited
+          ${defaults.map(([field]) => `, ${field} = ?`).join('')}
+        WHERE id = ?
+      `, [JSON.stringify(weekly), needsPasswordReset ? '' : member.password_hash,
+        ...defaults.map(([, value]) => value), member.id]);
+    } else {
+      await db.query('DELETE FROM sessions WHERE member_id = ?', [member.id]);
+      await db.query('DELETE FROM members WHERE id = ?', [member.id]);
+    }
+  }
+
+  return {
+    removed: { members: members.length - retainedMembers.length, meetups: meetups.length,
+      windows: windows.length, photos: photos.length },
+    retained: { members: retainedMembers, meetups: retainedMeetups.map(meetup => ({
+      ...meetup, reason: 'confirmed after loading',
+    })) },
+  };
 }
