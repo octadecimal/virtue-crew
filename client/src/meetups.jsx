@@ -1,6 +1,7 @@
 import { useHookstate } from '@hookstate/core';
 import { CalendarDays, ChevronRight, Plus } from 'lucide-react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
+import { AddToCalendar } from './add-to-calendar.jsx';
 import { useAction, useResource } from './api.js';
 import { dateRange, durationLabel, meetupDate, meetupHours, pacificInput, pacificTimestamp } from './time.js';
 import { Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
@@ -101,11 +102,26 @@ export function Meetup() {
 
 function MeetupPage({ id }) {
   const { api, member } = useOutletContext();
-  const { data: meetup, error, refresh } = useResource(`/meetups/${encodeURIComponent(id)}`, api);
+  const path = `/meetups/${encodeURIComponent(id)}`;
+  const { data: meetup, error, refresh } = useResource(path, api);
   const savedConfirmation = useHookstate(null);
+  const showNearby = useHookstate(false);
   const confirm = useAction();
-  const confirmed = savedConfirmation.get() || meetup?.confirmedStart;
+  const confirmed = savedConfirmation.get({ noproxy: true }) || (meetup?.confirmedStart && {
+    start: meetup.confirmedStart, meetingSpot: meetup.meetingSpot,
+  });
+  const confirmedDate = confirmed && pacificInput(confirmed.start).date;
   const isOrganizer = member.id === meetup?.organizerId;
+
+  function confirmTime(start, meetingSpot, nearby = false) {
+    confirm.run(async () => {
+      await api(`${path}/confirm`, {
+        method: 'POST', body: { start, meetingSpot, ...(nearby && { nearby: true }) },
+      });
+      savedConfirmation.set({ start, meetingSpot });
+      refresh();
+    });
+  }
 
   return (
     <>
@@ -117,14 +133,14 @@ function MeetupPage({ id }) {
           <Intro eyebrow={confirmed ? 'Meetup confirmed' : 'Find time together'} title={meetup.title}
             summary={confirmed ? undefined : 'Suggestions use the crew’s saved weekly hours and one-time windows.'}>
             <div className="facts">
-              <span className="fact">{dateRange(meetup.startDate, meetup.endDate)}</span>
+              <span className="fact">{dateRange(confirmedDate || meetup.startDate, confirmedDate || meetup.endDate)}</span>
               <span className="fact">{durationLabel(meetup.durationMinutes)} together</span>
               <span className="fact">{meetup.organizerName} is organizing</span>
             </div>
           </Intro>
           <Link to="/free-time" className="button quiet mb-5">My Free Time</Link>
           {confirmed ? (
-            <ConfirmedMeetup id={id} meetup={meetup} start={confirmed} />
+            <ConfirmedMeetup path={path} meetup={meetup} {...confirmed} />
           ) : (
             <>
               <section className="results" id="suggestions" aria-labelledby="results-title">
@@ -137,16 +153,8 @@ function MeetupPage({ id }) {
                   {meetup.responded} of {meetup.total} have free time in this date range
                 </p>
                 {meetup.suggestions.length ? (
-                  <div className="grid gap-2.5">
-                    {meetup.suggestions.map((suggestion, index) => (
-                      <Suggestion key={suggestion.start} suggestion={suggestion} first={index === 0}
-                        total={meetup.total} action={confirm} onConfirm={isOrganizer ? () => confirm.run(async () => {
-                          await api(`/meetups/${id}/confirm`, { method: 'POST', body: { start: suggestion.start } });
-                          savedConfirmation.set(suggestion.start);
-                          refresh();
-                        }) : undefined} />
-                    ))}
-                  </div>
+                  <Suggestions suggestions={meetup.suggestions} total={meetup.total}
+                    action={confirm} onConfirm={isOrganizer ? confirmTime : undefined} />
                 ) : (
                   <p className="note">{meetup.responded
                     ? 'The saved hours don’t cover a full meetup yet.'
@@ -157,8 +165,15 @@ function MeetupPage({ id }) {
                 <p className="hint mt-3">{isOrganizer
                   ? 'When you’re ready, confirm a time and share the meetup link.'
                   : `${meetup.organizerName} will confirm the meetup time.`}</p>
-                <Feedback action={confirm} />
+                {isOrganizer && !showNearby.get() && (
+                  <Button variant="quiet" className="mt-3" onClick={() => showNearby.set(true)}>Try nearby dates</Button>
+                )}
               </section>
+              {isOrganizer && showNearby.get() && (
+                <NearbySuggestions path={path} api={api} action={confirm}
+                  onConfirm={(start, meetingSpot) => confirmTime(start, meetingSpot, true)} />
+              )}
+              <Feedback action={confirm} />
             </>
           )}
           <footer className="footer">
@@ -171,7 +186,36 @@ function MeetupPage({ id }) {
   );
 }
 
+function NearbySuggestions({ path, api, action, onConfirm }) {
+  const { data, error, refresh } = useResource(`${path}/nearby`, api);
+  return (
+    <section className="results mt-5" aria-labelledby="nearby-title">
+      <div className="section-heading">
+        <h2 id="nearby-title">Nearby Dates</h2>
+        <span className="hint">Up to 3 days before or after</span>
+      </div>
+      {error && <RequestError onRetry={refresh}>{error}</RequestError>}
+      {!data && !error && <Loading />}
+      {data && (data.suggestions.length ? (
+        <Suggestions suggestions={data.suggestions} total={data.total} action={action} onConfirm={onConfirm} />
+      ) : <p className="note" role="status">No nearby times cover a full meetup.</p>)}
+    </section>
+  );
+}
+
+function Suggestions({ suggestions, total, action, onConfirm }) {
+  return (
+    <div className="grid gap-2.5">
+      {suggestions.map((suggestion, index) => (
+        <Suggestion key={suggestion.start} suggestion={suggestion} first={index === 0}
+          total={total} action={action} onConfirm={onConfirm} />
+      ))}
+    </div>
+  );
+}
+
 function Suggestion({ suggestion, total, first, onConfirm, action }) {
+  const meetingSpot = useHookstate('');
   return (
     <article className={`panel suggestion ${first ? 'best-suggestion' : ''}`}>
       {first && <p className="eyebrow col-span-full mb-0">Best overlap</p>}
@@ -186,7 +230,10 @@ function Suggestion({ suggestion, total, first, onConfirm, action }) {
       <div className="suggestion-actions">
         <p className="hint">{suggestion.includesMe ? 'Includes your availability' : 'Outside your saved availability'}</p>
         {onConfirm && (
-          <ConfirmAction title="Confirm meetup" action={action} onConfirm={onConfirm}
+          <ConfirmAction title="Confirm meetup" action={action}
+            onConfirm={() => onConfirm(suggestion.start, meetingSpot.get().trim() || null)}
+            fields={<Field label="Meeting spot" name="meetingSpot" optional maxLength={200} value={meetingSpot.get()}
+              onChange={(event) => meetingSpot.set(event.target.value)} />}
             description={`Set the meetup for ${meetupDate(suggestion.start)} at ${meetupHours(suggestion.start, suggestion.end)} Pacific?`}>
             Confirm this time
           </ConfirmAction>
@@ -196,15 +243,18 @@ function Suggestion({ suggestion, total, first, onConfirm, action }) {
   );
 }
 
-function ConfirmedMeetup({ id, meetup, start }) {
+function ConfirmedMeetup({ path, meetup, start, meetingSpot }) {
   const end = new Date(Date.parse(start) + meetup.durationMinutes * 60_000).toISOString();
+  const url = new URL(path, window.location.origin).href;
   return (
     <section className="panel best-suggestion">
       <p className="eyebrow">Confirmed time</p>
       <h2>{meetupDate(start)}</h2>
       <p className="subtitle mt-1">{meetupHours(start, end)} Pacific</p>
+      {meetingSpot && <p className="mt-3 break-words">{meetingSpot}</p>}
+      <div className="mt-4"><AddToCalendar title={meetup.title} start={start} end={end} meetingSpot={meetingSpot} url={url} /></div>
       <p className="hint mt-4">Share the meetup link through any channel.</p>
-      <CopyLink label="Meetup link" url={new URL(`/meetups/${id}`, window.location.origin).href} />
+      <CopyLink label="Meetup link" url={url} />
     </section>
   );
 }

@@ -620,8 +620,80 @@ test('Pacific availability finds distinct full-duration suggestions and confirms
   assert.equal((await confirm(admin, chosen)).status, 204);
   assert.equal((await confirm(admin, chosen)).status, 409);
   assert.equal((await save(peer, [])).status, 204);
-  assert.equal((await call(path, { cookie: guest })).data.confirmedStart, chosen);
+  const confirmed = (await call(path, { cookie: guest })).data;
+  assert.equal(confirmed.confirmedStart, chosen);
+  assert.equal(confirmed.meetingSpot, null);
   assert.equal((await call('/meetups', { cookie: guest })).data[0].confirmedStart, chosen);
+});
+
+test('nearby meetup suggestions rank distinct Pacific days and only show aggregates to the organizer', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-29T05:00:00.000Z') });
+  const { call, admin } = await fixture(t);
+  const peer = (await register(call, await invite(call, admin), 'nearby-peer')).cookie;
+  const inactive = (await register(call, await invite(call, admin), 'inactive-peer')).cookie;
+  const { data: event } = await call('/meetups', {
+    method: 'POST', cookie: admin,
+    body: { title: 'Nearby dates', startDate: '2026-10-31', endDate: '2026-11-01', durationMinutes: 60 },
+  });
+  const path = `/meetups/${event.id}/nearby`;
+  const window = (date, start = '19', end = '23') => ({ start: `${date}T${start}:00:00.000Z`, end: `${date}T${end}:00:00.000Z` });
+  const save = (cookie, windows, weekly = []) => call('/me/availability', { method: 'PUT', cookie, body: { windows, weekly } });
+  assert.equal((await save(admin, [
+    window('2026-10-28'), window('2026-10-30'), window('2026-10-31'),
+    // 7 UTC is still November 1 in Pacific time after the fall transition.
+    window('2026-11-02', '05', '12'), window('2026-11-04', '18', '23'), window('2026-11-05'),
+  ])).status, 204);
+  assert.equal((await save(peer, [window('2026-10-29'), window('2026-11-02', '07', '10'), window('2026-11-05')], [
+    { days: [3, 6], start: '11:00', end: '13:00', exceptions: [] },
+  ])).status, 204);
+  assert.equal((await save(inactive, [window('2026-10-30'), window('2026-11-04')])).status, 204);
+  assert.equal((await call(`/meetups/${event.id}`, { cookie: admin })).data.total, 3);
+  assert.equal((await call('/admin/members/3', { method: 'PATCH', cookie: admin, body: { active: false } })).status, 200);
+  assert.equal((await call(path)).status, 401);
+  assert.equal((await call(path, { cookie: peer })).status, 403);
+  const { status, data } = await call(path, { cookie: admin });
+  assert.equal(status, 200);
+  assert.deepEqual(data, { total: 2, suggestions: [
+    { ...window('2026-11-02', '08', '09'), count: 2, includesMe: true },
+    { ...window('2026-11-04', '19', '20'), count: 2, includesMe: true },
+    { ...window('2026-10-29', '19', '20'), count: 1, includesMe: false },
+  ] });
+});
+
+test('nearby confirmation checks full Pacific date bounds and saves a trimmed optional meeting spot', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-29T05:00:00.000Z') });
+  const { call, admin } = await fixture(t);
+  const peer = (await register(call, await invite(call, admin), 'confirmation-peer')).cookie;
+  const { data: event } = await call('/meetups', {
+    method: 'POST', cookie: admin,
+    body: { title: 'Meeting spot', startDate: '2026-10-31', endDate: '2026-11-01', durationMinutes: 60 },
+  });
+  const path = `/meetups/${event.id}`;
+  const confirm = (body, cookie = admin) => call(path + '/confirm', { method: 'POST', cookie, body });
+  const start = '2026-11-02T08:00:00.000Z';
+  assert.equal((await confirm({ start, nearby: true }, peer)).status, 403);
+  assert.equal((await confirm({ start })).status, 400);
+  assert.equal((await confirm({ start, nearby: 'true' })).status, 400);
+  for (const invalid of [
+    '2026-10-28T19:00:00.000Z', '2026-11-02T07:00:00.000Z', '2026-11-03T07:30:00.000Z', '2026-11-05T19:00:00.000Z',
+  ]) {
+    assert.equal((await confirm({ start: invalid, nearby: true })).status, 400);
+  }
+  for (const meetingSpot of [15, 'x'.repeat(201)]) {
+    assert.equal((await confirm({ start, nearby: true, meetingSpot })).status, 400);
+  }
+  const before = (await call(path, { cookie: peer })).data;
+  assert.equal(before.confirmedStart, null);
+  assert.equal(before.meetingSpot, null);
+  assert.equal((await confirm({ start, nearby: true, meetingSpot: '  Library lobby  ' })).status, 204);
+  assert.equal((await call(path + '/nearby', { cookie: admin })).status, 409);
+  assert.equal((await confirm({ start, nearby: true, meetingSpot: 'Other spot' })).status, 409);
+  const after = (await call(path, { cookie: peer })).data;
+  assert.equal(after.confirmedStart, start);
+  assert.equal(after.startDate, '2026-10-31');
+  assert.equal(after.endDate, '2026-11-01');
+  assert.equal(after.meetingSpot, 'Library lobby');
+  assert.equal((await call('/meetups', { cookie: peer })).data[0].meetingSpot, 'Library lobby');
 });
 
 test('suggestions omit elapsed times and use the remainder of a window in progress', async t => {
@@ -811,7 +883,9 @@ test('upgrading preserves confirmed meetups and deduplicates a member’s legacy
   assert.deepEqual((await call('/me/availability', { cookie })).data, expected);
   assert.equal((await patch({ add: [], remove: [edited], weekly: null })).status, 400);
   assert.deepEqual((await call('/me/availability', { cookie })).data, expected);
-  assert.equal((await call('/meetups/1', { cookie })).data.confirmedStart, startTime);
+  const confirmed = (await call('/meetups/1', { cookie })).data;
+  assert.equal(confirmed.confirmedStart, startTime);
+  assert.equal(confirmed.meetingSpot, null);
 });
 
 test('upgrading the earlier Developer preview preserves login history and recognizes customized profiles', async t => {

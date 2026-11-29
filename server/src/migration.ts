@@ -126,6 +126,16 @@ export class MemberProfileEdited1760000000004 implements MigrationInterface {
   }
 }
 
+export class MeetupSpot1760000000005 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE meetups ADD COLUMN meeting_spot TEXT');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE meetups DROP COLUMN meeting_spot');
+  }
+}
+
 export class MemberEmail1760000000005 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query("ALTER TABLE members ADD COLUMN email TEXT NOT NULL DEFAULT ''");
