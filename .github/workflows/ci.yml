@@ -33,3 +33,24 @@ jobs:
             fi
           done <<< "$commits"
           exit "$status"
+
+  production:
+    name: Build, tests, and container restart
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: docker build --tag virtue-crew:ci .
+      - run: npm run test:e2e
+        env:
+          E2E_DOCKER_IMAGE: virtue-crew:ci
