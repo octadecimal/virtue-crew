@@ -37,7 +37,7 @@ function AdminSection({ section }) {
       });
       generated.set(link);
       links.refresh();
-    });
+    }, invites ? 'Invitation link generated.' : 'Password reset link generated.');
   }
 
   function revoke(id) {
@@ -113,7 +113,7 @@ function NewLink({ current, invite }) {
     <section className="panel mt-4" aria-label={invite ? 'New invitation' : 'New password reset'}>
       <h2>{invite ? 'Your new invite link' : 'Your new password reset link'}</h2>
       <p className="hint mt-2">Expires after 24 hours. Copy the link before you leave this page.</p>
-      <CopyLink label={invite ? 'New invitation link' : 'New password reset link'}
+      <CopyLink label={invite ? 'New invitation link' : 'New password reset link'} autoFocus
         url={new URL(`/${route}/${current.token}`, window.location.origin).href} />
       <p className="hint mt-1">Send this single-use link only to the person it’s for.</p>
     </section>
@@ -151,23 +151,27 @@ function Members({ generate, generating }) {
                 </span>
               </div>
               <p className="hint break-all">@{person.username}</p>
-              {person.active && person.id !== member.id && (
+              {person.active && (
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Button variant="quiet" disabled={generating || action.pending} onClick={() => generate(person.id)}>
                     Generate reset link
                   </Button>
-                  <ConfirmAction title={person.isAdmin ? 'Remove admin access' : 'Grant admin access'} action={action}
-                    description={person.isAdmin
-                      ? `${person.displayName} will keep their member account but can no longer manage access.`
-                      : `${person.displayName} will be able to manage crew access and issue password reset links.`}
-                    onConfirm={() => update(person.id, { isAdmin: !person.isAdmin }, 'Member access updated.')}>
-                    {person.isAdmin ? 'Remove admin access' : 'Grant admin access'}
-                  </ConfirmAction>
-                  <ConfirmAction title="Deactivate member" action={action}
-                    description={`${person.displayName} will lose access to Virtue Crew and their active sessions will end.`}
-                    onConfirm={() => update(person.id, { active: false }, 'Member deactivated.')}>
-                    Deactivate member
-                  </ConfirmAction>
+                  {person.id !== member.id && (
+                    <>
+                      <ConfirmAction title={person.isAdmin ? 'Remove admin access' : 'Grant admin access'} action={action}
+                        description={person.isAdmin
+                          ? `${person.displayName} will keep their member account but can no longer manage access.`
+                          : `${person.displayName} will be able to manage crew access and issue password reset links.`}
+                        onConfirm={() => update(person.id, { isAdmin: !person.isAdmin }, 'Member access updated.')}>
+                        {person.isAdmin ? 'Remove admin access' : 'Grant admin access'}
+                      </ConfirmAction>
+                      <ConfirmAction title="Deactivate member" action={action}
+                        description={`${person.displayName} will lose access to Virtue Crew and their active sessions will end.`}
+                        onConfirm={() => update(person.id, { active: false }, 'Member deactivated.')}>
+                        Deactivate member
+                      </ConfirmAction>
+                    </>
+                  )}
                 </div>
               )}
             </li>

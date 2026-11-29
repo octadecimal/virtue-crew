@@ -92,14 +92,14 @@ export function ConfirmAction({ children, title, description, onConfirm, action,
   );
 }
 
-export function CopyLink({ label, url }) {
+export function CopyLink({ label, url, autoFocus }) {
   const action = useAction();
   const id = useId();
   return (
     <>
       <label htmlFor={id} className="sr-only">{label}</label>
       <div className="copy-row">
-        <input className="control" id={id} value={url} readOnly spellCheck={false}
+        <input className="control" id={id} value={url} readOnly spellCheck={false} autoFocus={autoFocus}
           onFocus={(event) => event.target.select()} />
         <Button variant="quiet" disabled={action.pending} onClick={() => action.run(async () => {
           if (navigator.clipboard?.writeText) {

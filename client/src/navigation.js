@@ -1,8 +1,8 @@
-const protectedPath = /^\/(?:meetups(?:\/(?:new|[0-9]+))?|crew|profile|admin(?:\/(?:invites|members))?)?\/?$/;
+const protectedPath = /^\/(?:meetups(?:\/(?:new|[0-9]+))?|crew|profile|admin(?:\/(?:invites|members))?)?\/?$/i;
 
 export function signInDestination(params) {
   const next = params.get('next');
-  if (!next || !next.startsWith('/') || /[\\\x00-\x1f]/.test(next)) return '/';
+  if (!next || !next.startsWith('/') || next.startsWith('//') || /[\\\x00-\x1f]/.test(next)) return '/';
 
   const base = 'https://virtue-crew.invalid';
   const url = new URL(next, base);

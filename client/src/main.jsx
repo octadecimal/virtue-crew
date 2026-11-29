@@ -93,7 +93,7 @@ function Protected(props) {
 
 function Shell({ member, setMember, api }) {
   const { pathname } = useLocation();
-  const section = pathname.split('/')[1] || 'meetups';
+  const section = pathname.split('/')[1].toLowerCase() || 'meetups';
   const crew = useResource('/crew', api);
   const main = useRef(null);
 
