@@ -37,30 +37,31 @@ function crewDemo(now: number) {
     weekly: ReturnType<typeof weekly>[];
     window?: ReturnType<typeof dated>;
     phone?: 'hidden' | 'blank';
+    email?: string;
     chatOff?: true;
     admin?: true;
     inactive?: true;
     photo?: string;
   }
   const members: DemoMember[] = [
-    { name: 'Maya Chen', photo: 'maya', areas: [northwest], admin: true, weekly: [weekdayEvening, weekly([sat], '09:00', '12:00')] },
-    { name: 'Jordan Lee', areas: [southwest], weekly: [weekdayEvening, weekly([sun], '12:00', '16:00')] },
+    { name: 'Maya Chen', photo: 'maya', email: 'maya.chen@example.com', areas: [northwest], admin: true, weekly: [weekdayEvening, weekly([sat], '09:00', '12:00')] },
+    { name: 'Jordan Lee', email: 'jordan.lee@example.com', areas: [southwest], weekly: [weekdayEvening, weekly([sun], '12:00', '16:00')] },
     { name: 'Priya Shah', areas: [henderson], phone: 'hidden', weekly: [weekendOvernight, weekly([fri], '18:00', '22:00'), weekly([sat], '09:00', '12:00')] },
     { name: 'Alex Rivera', areas: [northwest, eastside], chatOff: true, weekly: [weekly([fri], '18:00', '21:00'), weekly([sat], '10:00', '12:00')] },
-    { name: 'Sam Brooks', photo: 'sam', areas: [eastside], weekly: [weekendDaytime, weekly([fri], '19:00', '22:00')] },
+    { name: 'Sam Brooks', photo: 'sam', email: 'sam.brooks@example.com', areas: [eastside], weekly: [weekendDaytime, weekly([fri], '19:00', '22:00')] },
     { name: 'Riley Park', areas: [henderson], weekly: [weekendDaytime, weekly([fri], '18:00', '21:00', [{ date: date(fri), start: null, end: null }])] },
-    { name: 'Cameron Diaz', areas: [southwest], phone: 'hidden', weekly: [weekdayOvernight, weekendEvening, weekly([sat], '09:00', '13:00')] },
+    { name: 'Cameron Diaz', email: 'cameron.diaz@example.com', areas: [southwest], phone: 'hidden', weekly: [weekdayOvernight, weekendEvening, weekly([sat], '09:00', '13:00')] },
     { name: 'Casey Nguyen', areas: [eastside], weekly: [weekdayOvernight, weekly([sun], '11:00', '15:00')] },
-    { name: 'Avery Reed', photo: 'avery', areas: [northwest], chatOff: true, weekly: [weekly([mon, wed], '18:00', '21:00')] },
+    { name: 'Avery Reed', photo: 'avery', email: 'avery.reed@example.com', areas: [northwest], chatOff: true, weekly: [weekly([mon, wed], '18:00', '21:00')] },
     { name: 'Drew Patel', areas: [henderson], weekly: [weekdayDaytime, weekly([sat], '09:00', '12:00', [{ date: date(sat), start: '12:00', end: '15:00' }])] },
-    { name: 'Morgan Bell', areas: [southwest], phone: 'hidden', weekly: [weekendOvernight, weekly([fri], '22:00', '02:00')] },
+    { name: 'Morgan Bell', email: 'morgan.bell@example.com', areas: [southwest], phone: 'hidden', weekly: [weekendOvernight, weekly([fri], '22:00', '02:00')] },
     { name: 'Jamie Cruz', areas: [northwest, henderson], weekly: [weekdayDaytime, weekly([mon], '19:00', '22:00'), weekly([sun], '12:00', '15:00')] },
     { name: 'Quinn Baker', areas: [eastside], chatOff: true, weekly: [weekly([mon], '17:30', '20:30')], window: dated(fri, '18:00', '20:00') },
     { name: 'Rowan Kim', areas: [southwest], phone: 'hidden', chatOff: true, weekly: [weekly([wed], '17:00', '19:30')], window: dated(fri, '19:00', '21:00') },
     { name: 'Taylor James', areas: [henderson], weekly: [weekendEvening, weekly([mon], '12:00', '14:00')], window: dated(thu, '18:00', '19:00') },
     { name: 'Devon Ellis', areas: [eastside], chatOff: true, weekly: [weekly([wed], '18:30', '21:00')], window: dated(thu, '18:30', '19:30') },
     { name: 'Skyler Moore', areas: [northwest], chatOff: true, weekly: [weekly([mon, wed], '08:00', '10:00')], window: dated(sat, '10:00', '12:00') },
-    { name: 'Reese Young', areas: [], phone: 'blank', chatOff: true, weekly: [weekly([mon], '20:00', '22:00')] },
+    { name: 'Reese Young', email: 'reese.young@example.com', areas: [], phone: 'blank', chatOff: true, weekly: [weekly([mon], '20:00', '22:00')] },
     { name: 'Robin Scott', areas: [northwest, southwest, eastside, henderson], phone: 'hidden', chatOff: true, weekly: [weekly([wed], '14:00', '17:00')] },
     { name: 'Finley Adams', areas: [eastside], inactive: true, weekly: [weekly([fri], '18:00', '22:00')] },
   ];
@@ -84,11 +85,11 @@ async function prepareCrewDemo(password: string) {
     for (const [index, member] of members.entries()) {
       const number = String(index + 1).padStart(2, '0');
       const [inserted] = await db.query<{ id: number }[]>(`
-        INSERT INTO members(username, password_hash, display_name, phone, share_phone, share_chat, areas, weekly_availability, is_admin, active, has_edited_profile)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1) RETURNING id
+        INSERT INTO members(username, password_hash, display_name, phone, email, share_phone, share_chat, areas, weekly_availability, is_admin, active, has_edited_profile)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1) RETURNING id
       `, [
         'demo' + number, hashes[index], member.name, member.phone === 'blank' ? '' : '+170255501' + number,
-        Number(member.phone === undefined), Number(!member.chatOff), JSON.stringify(member.areas),
+        member.email ?? '', Number(member.phone === undefined), Number(!member.chatOff), JSON.stringify(member.areas),
         JSON.stringify(member.weekly), Number(Boolean(member.admin)), Number(!member.inactive),
       ]);
       ids.push(inserted.id);
