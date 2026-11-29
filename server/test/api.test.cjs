@@ -28,9 +28,10 @@ async function start(t, database, directory, verifierPath) {
   });
   await app.listen(0, '127.0.0.1');
   const origin = await app.getUrl();
-  return async (path, { method = 'GET', cookie, body, headers = {} } = {}) => {
+  return async (path, { method = 'GET', cookie, body, headers = {}, signal } = {}) => {
     const response = await fetch(origin + '/api' + path, {
       method,
+      signal,
       headers: {
         ...(method !== 'GET' && { Origin: origin }),
         ...(body !== undefined && { 'Content-Type': 'application/json' }),
@@ -39,10 +40,11 @@ async function start(t, database, directory, verifierPath) {
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+    const type = response.headers.get('content-type')?.split(';', 1)[0];
     return {
       status: response.status,
-      data: response.status === 204 ? undefined : response.headers.get('content-type') === 'image/jpeg'
-        ? Buffer.from(await response.arrayBuffer()) : await response.json(),
+      data: response.status === 204 ? undefined : type === 'text/event-stream' ? response.body
+        : type === 'image/jpeg' ? Buffer.from(await response.arrayBuffer()) : await response.json(),
       cookie: response.headers.get('set-cookie')?.split(';')[0],
       headers: response.headers,
     };
@@ -839,6 +841,33 @@ test('Pacific availability finds distinct full-duration suggestions and confirms
   assert.equal(confirmed.confirmedStart, chosen);
   assert.equal(confirmed.meetingSpot, 'Library lobby');
   assert.equal((await call('/meetups', { cookie: guest })).data[0].confirmedStart, chosen);
+});
+
+test('meetup change streams require an active session and only send meetup IDs', async t => {
+  const { call, admin } = await fixture(t);
+  const peer = (await register(call, await invite(call, admin), 'stream-peer')).cookie;
+  const signal = AbortSignal.timeout(5000);
+  const events = '/meetups/events';
+  assert.equal((await call(events, { signal })).status, 401);
+  const stream = await call(events, { cookie: peer, signal });
+  assert.equal(stream.status, 200);
+  assert.equal(stream.headers.get('cache-control'), 'no-store');
+  const reader = stream.data.pipeThrough(new TextDecoderStream()).getReader();
+  try {
+    const create = title => call('/meetups', {
+      method: 'POST', cookie: admin, body: { title, startDate: '2027-01-01', endDate: '2027-01-01', durationMinutes: 60 },
+    });
+    assert.equal((await create('')).status, 400);
+    const created = await create('Private meetup title');
+    assert.equal(created.status, 201);
+    assert.deepEqual(await reader.read(), { value: `data: ${created.data.id}\n\n`, done: false });
+    assert.equal((await call('/auth/logout', { method: 'POST', cookie: peer })).status, 204);
+    assert.equal((await create('Do not notify revoked sessions')).status, 201);
+    assert.equal((await reader.read()).done, true);
+    assert.equal((await call(events, { cookie: peer, signal })).status, 401);
+  } finally {
+    await reader.cancel();
+  }
 });
 
 test('meetup proposals collect fresh editable RSVPs and reject stale or unauthorized writes', async t => {
