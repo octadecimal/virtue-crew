@@ -127,17 +127,18 @@ export function databaseScenarios() {
 
 export async function removeSeededData(db: EntityManager) {
   const meetups = await db.query<{ id: number }[]>(
-    'DELETE FROM meetups WHERE is_seeded = 1 AND seed_confirmed = 0 RETURNING id',
+    'DELETE FROM meetups WHERE is_seeded = 1 AND seed_confirmed = 0 AND proposed_start IS NULL RETURNING id',
   );
-  const retainedMeetups = await db.query<{ id: number; title: string }[]>(
-    'SELECT id, title FROM meetups WHERE is_seeded = 1 ORDER BY id',
-  );
+  const retainedMeetups = await db.query<{ id: number; title: string; reason: string }[]>(`
+    SELECT id, title, CASE WHEN seed_confirmed = 1 THEN 'confirmed after loading' ELSE 'time proposed after loading' END AS reason
+    FROM meetups WHERE is_seeded = 1 ORDER BY id
+  `);
   const windows = await db.query('DELETE FROM member_availability WHERE is_seeded = 1 RETURNING member_id');
   const photos = await db.query('DELETE FROM member_photos WHERE is_seeded = 1 RETURNING member_id');
 
   // Any remaining record that refers to a seeded account must keep its owner.
   const members = await db.query<{
-    id: number; username: string; profile: number; availability: number; meetups: number; links: number;
+    id: number; username: string; profile: number; availability: number; meetups: number; replies: number; links: number;
     seed_access_edited: number; seed_password: number; password_hash: string; seed_fields: string;
     weekly_availability: string; seed_weekly_rules: string;
   }[]>(`
@@ -146,6 +147,7 @@ export async function removeSeededData(db: EntityManager) {
       m.seed_profile_edited OR EXISTS (SELECT 1 FROM member_photos p WHERE p.member_id = m.id) AS profile,
       m.seed_weekly_edited OR EXISTS (SELECT 1 FROM member_availability a WHERE a.member_id = m.id) AS availability,
       EXISTS (SELECT 1 FROM meetups WHERE organizer_id = m.id) AS meetups,
+      EXISTS (SELECT 1 FROM meetup_rsvps WHERE member_id = m.id) AS replies,
       EXISTS (SELECT 1 FROM access_links WHERE m.id IN (created_by, target_id, used_by)) AS links
     FROM members m
     WHERE m.is_seeded = 1 AND m.root_credential_id IS NULL
@@ -158,6 +160,7 @@ export async function removeSeededData(db: EntityManager) {
     if (member.profile) reasons.push('profile edits');
     if (member.availability) reasons.push('availability');
     if (member.meetups) reasons.push('meetups');
+    if (member.replies) reasons.push('meetup replies');
     if (member.links) reasons.push('access links');
     if (member.seed_access_edited) reasons.push('access changes');
     if (reasons.length) {
@@ -185,8 +188,6 @@ export async function removeSeededData(db: EntityManager) {
   return {
     removed: { members: members.length - retainedMembers.length, meetups: meetups.length,
       windows: windows.length, photos: photos.length },
-    retained: { members: retainedMembers, meetups: retainedMeetups.map(meetup => ({
-      ...meetup, reason: 'confirmed after loading',
-    })) },
+    retained: { members: retainedMembers, meetups: retainedMeetups },
   };
 }

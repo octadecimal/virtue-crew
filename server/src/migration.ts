@@ -182,6 +182,26 @@ export class MemberAboutMe1760000000007 implements MigrationInterface {
   }
 }
 
+export class MeetupProposals1760000000008 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE meetups ADD COLUMN proposed_start INTEGER');
+    await db.query('ALTER TABLE meetups ADD COLUMN proposal_version INTEGER NOT NULL DEFAULT 0');
+    await db.query(`CREATE TABLE meetup_rsvps (
+      meetup_id INTEGER NOT NULL REFERENCES meetups(id) ON DELETE CASCADE,
+      proposal_version INTEGER NOT NULL,
+      member_id INTEGER NOT NULL REFERENCES members(id),
+      answer TEXT NOT NULL CHECK (answer IN ('yes', 'maybe', 'no')),
+      PRIMARY KEY (meetup_id, member_id)
+    )`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE meetup_rsvps');
+    await db.query('ALTER TABLE meetups DROP COLUMN proposal_version');
+    await db.query('ALTER TABLE meetups DROP COLUMN proposed_start');
+  }
+}
+
 export class DemoDataProvenance1760000000008 implements MigrationInterface {
   async up(db: QueryRunner) {
     for (const table of ['members', 'meetups', 'member_availability', 'member_photos']) {

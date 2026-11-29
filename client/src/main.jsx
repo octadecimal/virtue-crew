@@ -139,11 +139,11 @@ const guidePages = [
   },
   {
     title: 'Find a Time Together', illustration: findTimeIllustration,
-    description: 'Start a meetup with a date and duration. Suggestions show how many members are free for the full meetup and keep individual schedules private. Use “Try nearby dates” to search a wider date range when needed.',
+    description: 'Start with a date and duration. Suggestions fit the organizer’s saved availability for the full meetup. The organizer can explore nearby dates, propose a time, and share it for replies.',
   },
   {
     title: 'Confirm the Plan', illustration: confirmIllustration,
-    description: 'The organizer picks a time and can add a location. Once the meetup is confirmed, members can add it to their calendars.',
+    description: 'Invitees reply Can make it, Maybe, or Can’t make it to the active proposal. The organizer can replace or confirm it, then members can add the confirmed meetup to their calendars.',
   },
   {
     title: 'Stay in Touch', illustration: stayInTouchIllustration,

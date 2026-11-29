@@ -67,7 +67,7 @@ export function isoWindow({ start, end }: Window) {
   return { start: new Date(start).toISOString(), end: new Date(end).toISOString() };
 }
 
-function mergeWindows(windows: Window[]) {
+export function mergeWindows(windows: Window[]) {
   const merged: Window[] = [];
   for (const window of [...windows].sort((a, b) => a.start - b.start)) {
     const last = merged.at(-1);
