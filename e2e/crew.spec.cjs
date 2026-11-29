@@ -1004,8 +1004,44 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     const organizerRow = admin.getByRole('listitem').filter({ has: admin.getByRole('link', { name: new RegExp(meetup) }) });
     await expect(organizerRow.getByText(/Proposed/)).toBeVisible();
     await expect(organizerRow.getByRole('button')).toHaveCount(0);
+
+    async function expectCompactReplies(page, minimum, maximum) {
+      const options = page.getByRole('group', { name: `Reply to ${meetup}` }).getByRole('button');
+      await expect(options).toHaveCount(3);
+      const boxes = await options.evaluateAll(buttons => buttons.map(button => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return { x, y, width, height };
+      }));
+      for (const box of boxes) {
+        expect(box.width).toBeGreaterThanOrEqual(minimum);
+        expect(box.height).toBeGreaterThanOrEqual(minimum);
+      }
+      for (const [left, right] of [[boxes[0], boxes[1]], [boxes[1], boxes[2]]]) {
+        const spacing = right.x + right.width / 2 - left.x - left.width / 2;
+        expect(spacing).toBeGreaterThanOrEqual(minimum);
+        expect(spacing).toBeLessThanOrEqual(maximum);
+        expect(right.x).toBeCloseTo(left.x + left.width, 1);
+        expect(right.y).toBeCloseTo(left.y, 1);
+      }
+    }
+
+    const desktop = await browser.newContext({
+      storageState: await memberDevice.storageState(), viewport: { width: 1280, height: 844 },
+    });
+    try {
+      const desktopMember = await desktop.newPage();
+      await desktopMember.goto(`${app.origin}/`);
+      await expectCompactReplies(desktopMember, 30, 36);
+    } finally {
+      await desktop.close();
+    }
+
+    await member.setViewportSize({ width: 1280, height: 844 });
+    await member.goto(`${app.origin}/`);
+    await expectCompactReplies(member, 44, 46);
     await member.setViewportSize({ width: 320, height: 844 });
     await member.goto(`${app.origin}/`);
+    await expectCompactReplies(member, 44, 45);
     const meetupTitle = meetupLink.getByText(meetup, { exact: true });
     const fit = meetupRow.getByText('Fits your schedule', { exact: true });
     await expect(fit).toBeVisible();
