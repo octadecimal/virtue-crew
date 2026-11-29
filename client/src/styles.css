@@ -109,6 +109,12 @@
     @apply pt-7;
   }
 
+  .auth-page .login-version {
+    @apply text-center text-input;
+    font-size: 9px;
+    line-height: 14px;
+  }
+
   .intro {
     padding-block: 25px 22px;
   }

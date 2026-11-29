@@ -4,7 +4,7 @@ import { useHookstate } from '@hookstate/core';
 import { NavLink, useOutletContext } from 'react-router-dom';
 import { useAction, useResource } from './api.js';
 import { pacificTimestamp } from './time.js';
-import { Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
+import { AppVersion, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
 
 export function Admin({ section }) {
   const { member } = useOutletContext();
@@ -21,6 +21,7 @@ export function Admin({ section }) {
         <NavLink to="/admin/developer">Developer</NavLink>
       </nav>
       {section === 'developer' ? <Developer /> : section === 'users' ? <Users /> : <AdminSection key={section} section={section} />}
+      <AppVersion className="mt-6" />
     </>
   );
 }
