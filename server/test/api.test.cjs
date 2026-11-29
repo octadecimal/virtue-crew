@@ -276,11 +276,11 @@ test('admins can create ordinary members without an invitation or session', asyn
   assert.equal((await call('/admin/members', { cookie: login.cookie })).status, 403);
 });
 
-async function rootFixture(t) {
+async function rootFixture(t, password = 'root-test-password') {
   const directory = await mkdtemp(join(tmpdir(), 'virtue-reset-'));
   const path = join(directory, 'test.sqlite');
   const verifierPath = join(directory, 'root.verifier');
-  const verifier = await hashPassword('root-test-password');
+  const verifier = await hashPassword(password);
   await writeFile(verifierPath, verifier);
   const db = await openDatabase(path);
   try { await bootstrapAdmin(db, adminCredentials.username, adminCredentials.password); }
@@ -765,4 +765,102 @@ test('upgrading the earlier Developer preview preserves recorded login history',
   } finally {
     await migrated.onApplicationShutdown();
   }
+});
+test('demo scenario discovery and reset require the root admin and seed a complete crew', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-11-30T20:00:00.000Z'));
+  const previousEnabled = process.env.DEMO_SCENARIOS;
+  const previousNodeEnv = process.env.NODE_ENV;
+  t.after(() => {
+    for (const [key, value] of [['DEMO_SCENARIOS', previousEnabled], ['NODE_ENV', previousNodeEnv]]) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  delete process.env.DEMO_SCENARIOS;
+  const rootPassword = 'test';
+  const { call, admin, path } = await rootFixture(t, rootPassword);
+  const login = (username, password) => call('/auth/login', { method: 'POST', body: { username, password } });
+  const root = (await login('dylanh', rootPassword)).cookie;
+  const scenarios = '/admin/database/scenarios';
+  const reset = (cookie, scenario = 'crew-demo', currentPassword = rootPassword) =>
+    call('/admin/database/reset', { method: 'POST', cookie, body: { currentPassword, scenario } });
+  assert.equal((await call(scenarios)).status, 401);
+  assert.equal((await call(scenarios, { cookie: admin })).status, 403);
+  assert.deepEqual((await call(scenarios, { cookie: root })).data, []);
+  assert.equal((await reset(root)).status, 400);
+
+  process.env.DEMO_SCENARIOS = '1';
+  process.env.NODE_ENV = 'production';
+  assert.deepEqual((await call(scenarios, { cookie: root })).data, []);
+  assert.equal((await reset(root)).status, 400);
+  process.env.NODE_ENV = 'test';
+  assert.deepEqual((await call(scenarios, { cookie: root })).data, [{ id: 'crew-demo', title: 'Crew demo' }]);
+  assert.equal((await reset(admin)).status, 403);
+  assert.equal((await reset(root, 'unknown')).status, 400);
+  assert.equal((await reset(root, 'crew-demo', 'wrong')).status, 403);
+
+  const token = await invite(call, root);
+  const db = await openDatabase(path);
+  try {
+    const weekly = '[{"days":[5],"start":"18:00","end":"22:00","exceptions":[]}]';
+    await db.run(sql => sql.query("UPDATE members SET display_name = 'Operator', weekly_availability = ? WHERE username = 'dylanh'", [weekly]));
+    const [operator] = await db.run(sql => sql.query("SELECT * FROM members WHERE username = 'dylanh'"));
+    await db.run(sql => sql.query('INSERT INTO member_availability (member_id, start, end) VALUES (?, 1, 2)', [operator.id]));
+    const resetLink = await call('/admin/links', {
+      method: 'POST', cookie: root, body: { kind: 'reset', memberId: 1 },
+    });
+    assert.equal(resetLink.status, 201);
+    const existing = await call('/meetups', {
+      method: 'POST', cookie: root, body: { title: 'Old meetup', startDate: '2026-12-02', endDate: '2026-12-02', durationMinutes: 60 },
+    });
+    assert.equal(existing.status, 201);
+    await db.run(sql => sql.query("CREATE TRIGGER reject_demo BEFORE INSERT ON members WHEN NEW.username = 'demo20' BEGIN SELECT RAISE(ABORT, 'test failure'); END"));
+    assert.equal((await reset(root)).status, 500);
+    assert.equal((await call('/me', { cookie: root })).status, 200);
+    assert.equal((await call('/admin/members', { cookie: root })).data.length, 2);
+    assert.equal((await call('/links/' + token)).status, 200);
+    assert.equal((await call('/meetups', { cookie: root })).data[0].title, 'Old meetup');
+    await db.run(sql => sql.query('DROP TRIGGER reject_demo'));
+
+    const result = await reset(root);
+    assert.equal(result.status, 204);
+    assert.equal(result.cookie, 'virtue_session=');
+    for (const cookie of [root, admin]) assert.equal((await call('/me', { cookie })).status, 401);
+    assert.equal((await call('/links/' + token)).status, 404);
+    assert.equal((await call('/links/' + resetLink.data.token)).status, 404);
+    const rows = await db.run(sql => sql.query('SELECT * FROM members ORDER BY username'));
+    assert.equal(rows.length, 21);
+    assert.equal(rows.filter(row => row.active).length, 20);
+    assert.deepEqual(rows.at(-1), { ...operator, weekly_availability: '[]' });
+    const newRoot = await login('dylanh', rootPassword);
+    assert.equal(newRoot.status, 204);
+    assert.deepEqual((await call('/me/availability', { cookie: newRoot.cookie })).data, { windows: [], weekly: [] });
+  } finally { await db.onApplicationShutdown(); }
+  assert.equal((await login('demo20', 'test')).status, 401);
+  assert.equal((await login('demo01', ' test ')).status, 401);
+  const maya = await login('demo01', 'test');
+  assert.equal(maya.status, 204);
+  assert.equal((await call('/admin/members', {
+    method: 'POST', cookie: maya.cookie, body: { username: 'new-demo', password: 'test' },
+  })).status, 400);
+  const { data: crew } = await call('/crew', { cookie: maya.cookie });
+  assert.equal(crew.find(member => member.displayName === 'Jordan Lee').phone, '702-555-0102');
+  assert.equal(crew.find(member => member.displayName === 'Priya Shah').phone, null);
+  const priya = await login('demo03', 'test');
+  assert.equal((await call('/me', { cookie: priya.cookie })).data.phone, '702-555-0103');
+  const { data: meetups } = await call('/meetups', { cookie: maya.cookie });
+  assert.equal(meetups.length, 5);
+  const detail = async title => (await call('/meetups/' + meetups.find(item => item.title === title).id, { cookie: maya.cookie })).data;
+  const dinner = await detail('Crew Dinner');
+  assert.deepEqual(dinner.suggestions[0], {
+    start: '2026-12-12T03:00:00.000Z', end: '2026-12-12T04:00:00.000Z', count: 7, includesMe: true,
+  });
+  const workshop = await detail('Planning Workshop');
+  assert.equal(workshop.responded, 2);
+  assert.deepEqual(workshop.suggestions, []);
+  const coffee = await detail('Tuesday Coffee');
+  assert.equal(coffee.responded, 0);
+  assert.deepEqual(coffee.suggestions, []);
+  assert.equal((await detail('Coffee and a Walk')).confirmedStart, '2026-12-12T18:00:00.000Z');
+  assert.equal((await detail('Board Game Afternoon')).confirmedStart, '2026-12-13T21:00:00.000Z');
 });

@@ -6,6 +6,7 @@ import type { Request, Response } from 'express';
 import type { EntityManager } from 'typeorm';
 import { hashPassword, newToken, tokenHash, tokenPattern, verifyPassword } from './credentials';
 import { Database } from './database';
+import { databaseScenarios } from './database-scenarios';
 import { object, password, username } from './input';
 import { isRootUsername, provisionRootAdmin, rootUsername } from './root-admin';
 
@@ -171,26 +172,48 @@ export class Accounts {
     return { username: login };
   }
 
-  async resetDatabase(request: Request, raw: unknown) {
+  private async asRoot(request: Request) {
     const credential = this.database.rootCredential;
     const candidate = await this.asMember(request, async (_db, member) => member, { admin: true });
     if (!credential || !isRootUsername(candidate.username) || candidate.root_credential_id !== credential.id) {
       throw new ForbiddenException('Only the configured root admin can reset the database.');
     }
+    return { candidate, credential };
+  }
+
+  async listDatabaseScenarios(request: Request) {
+    await this.asRoot(request);
+    return databaseScenarios().map(({ id, title }) => ({ id, title }));
+  }
+
+  async resetDatabase(request: Request, raw: unknown) {
+    const { candidate, credential } = await this.asRoot(request);
     const body = object(raw);
-    if (Object.keys(body).some(field => field !== 'currentPassword')) throw new BadRequestException('Unknown reset field.');
-    const currentPassword = password(body.currentPassword);
+    if (Object.keys(body).some(field => !['currentPassword', 'scenario'].includes(field))) {
+      throw new BadRequestException('Unknown reset field.');
+    }
+    const scenario = databaseScenarios().find(({ id }) => id === body.scenario);
+    if (body.scenario !== undefined && !scenario) throw new BadRequestException('Unknown or unavailable database scenario.');
+    const currentPassword = password(body.currentPassword, 1);
     this.limitLogin(request.ip ?? request.socket.remoteAddress ?? 'unknown');
     const valid = await this.passwordWork(() => verifyPassword(currentPassword, credential.hash));
     if (!valid) throw new ForbiddenException('Current password is incorrect.');
+    const seed = scenario && await this.passwordWork(scenario.prepare);
     await this.asMember(request, async (db, member) => {
       if (member.id !== candidate.id || !isRootUsername(member.username) || member.root_credential_id !== credential.id) {
         throw new ForbiddenException('Your account changed. Try again.');
       }
-      for (const table of ['member_availability', 'meetups', 'access_links', 'sessions', 'members']) {
+      for (const table of ['member_availability', 'meetups', 'access_links', 'sessions']) {
         await db.query(`DELETE FROM ${table}`);
       }
-      await provisionRootAdmin(db, credential.id);
+      if (seed) {
+        await db.query('DELETE FROM members WHERE id <> ?', [member.id]);
+        await db.query("UPDATE members SET weekly_availability = '[]' WHERE id = ?", [member.id]);
+        await seed(db);
+      } else {
+        await db.query('DELETE FROM members');
+        await provisionRootAdmin(db, credential.id);
+      }
     }, { admin: true, transaction: true });
   }
 
@@ -235,8 +258,13 @@ export class AuthController {
   @HttpCode(204)
   async login(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() raw: unknown) {
     const body = object(raw);
-    const token = await this.accounts.login(request, username(body.username), password(body.password));
+    const token = await this.accounts.login(request, username(body.username), password(body.password, 1));
     response.cookie(cookieName, token, { ...cookieOptions(request), maxAge: sessionLifetime });
+  }
+
+  @Get('admin/database/scenarios')
+  databaseScenarios(@Req() request: Request) {
+    return this.accounts.listDatabaseScenarios(request);
   }
 
   @Post('admin/database/reset')

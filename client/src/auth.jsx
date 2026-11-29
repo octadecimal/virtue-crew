@@ -80,7 +80,7 @@ function Credentials({ kind, token, setMember, destination }) {
           hint={login ? undefined : 'Use 3–32 letters, numbers, dashes, or underscores.'}
           value={form.username.get()} onChange={(event) => form.username.set(event.target.value)} />}
         <Field label="Password" name="password" type="password"
-          autoComplete={login ? 'current-password' : 'new-password'} required minLength={8} maxLength={128}
+          autoComplete={login ? 'current-password' : 'new-password'} required minLength={login ? 1 : 8} maxLength={128}
           hint={login ? undefined : 'Use at least 8 characters.'}
           value={form.password.get()} onChange={(event) => form.password.set(event.target.value)} />
         <Button type="submit" disabled={action.pending}>{button}</Button>
