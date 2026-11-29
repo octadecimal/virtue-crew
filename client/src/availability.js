@@ -20,9 +20,17 @@ export function availabilityInput(window) {
 function chooseInstant(date, time, selection) {
   const options = pacificInstants(date, time);
   if (!options.length) throw new Error('Choose a valid Pacific time. The clock skips an hour when daylight saving starts.');
+  if (selectedOccurrence(options, selection)) return selection;
   if (options.length === 1) return options[0];
-  if (!options.includes(selection)) throw new Error('Choose the first or second occurrence of each repeated time.');
-  return selection;
+  throw new Error('Choose the first or second occurrence of each repeated time.');
+}
+
+export function selectedOccurrence(options, selection) {
+  const instant = Date.parse(selection);
+  return options.find((option) => {
+    const offset = instant - Date.parse(option);
+    return offset >= 0 && offset < 60_000;
+  });
 }
 
 export function availabilityWindow(input) {

@@ -2,13 +2,12 @@ import { BadRequestException } from '@nestjs/common';
 
 export const minute = 60_000;
 const hour = 60 * minute;
-const day = 24 * hour;
+export const day = 24 * hour;
 const pacificOffset = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/Los_Angeles',
   timeZoneName: 'longOffset',
 });
-
-function utcDate(value: unknown) {
+export function utcDate(value: unknown) {
   if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
     const instant = new Date(value + 'T00:00:00.000Z');
     if (Number.isFinite(instant.getTime()) && instant.toISOString().slice(0, 10) === value) {
@@ -18,19 +17,33 @@ function utcDate(value: unknown) {
   throw new BadRequestException('Enter a valid date.');
 }
 
-function localMidnight(utc: number) {
-  const offset = pacificOffset.formatToParts(utc + 8 * hour).find(part => part.type === 'timeZoneName')?.value;
+function offsetAt(instant: number) {
+  const offset = pacificOffset.formatToParts(instant).find(part => part.type === 'timeZoneName')?.value;
   const match = offset?.match(/^GMT([+-])(\d{2}):(\d{2})(?::(\d{2}))?$/);
   if (!match) throw new Error('Pacific time offset could not be determined.');
   const [, sign, hours, minutes, seconds = '0'] = match;
-  return utc - (sign === '-' ? -1 : 1) * (Number(hours) * hour + Number(minutes) * minute + Number(seconds) * 1000);
+  return (sign === '-' ? -1 : 1) * (Number(hours) * hour + Number(minutes) * minute + Number(seconds) * 1000);
+}
+
+export function pacificTime(wallTime: number) {
+  const first = wallTime - offsetAt(wallTime);
+  const second = wallTime - offsetAt(wallTime + day);
+  if (first === second) return first;
+  // Choose the first occurrence in a fall overlap and shift forward across a spring gap.
+  const earlier = Math.min(first, second);
+  return earlier + offsetAt(earlier) === wallTime ? earlier : Math.max(first, second);
+}
+
+export function pacificDate(instant: number) {
+  const wallTime = instant + offsetAt(instant);
+  return Math.floor(wallTime / day) * day;
 }
 
 export function dateBounds(startDate: unknown, endDate: unknown) {
   const start = utcDate(startDate);
   const end = utcDate(endDate);
   if (end < start) throw new BadRequestException('End date must be on or after the start date.');
-  return { start: localMidnight(start), end: localMidnight(end + day) };
+  return { start: pacificTime(start), end: pacificTime(end + day) };
 }
 
 export function timestamp(value: unknown) {
@@ -64,12 +77,12 @@ function mergeWindows(windows: Window[]) {
   return merged;
 }
 
-interface Suggestion extends Window {
+export interface Suggestion extends Window {
   count: number;
   includesMe: boolean;
 }
 
-export function suggest(windowsByMember: Map<number, Window[]>, memberId: number, duration: number, now: number) {
+export function suggestionSegments(windowsByMember: Map<number, Window[]>, memberId: number, duration: number, now: number) {
   const nextMinute = (Math.floor(now / minute) + 1) * minute;
   const events = new Map<number, { count: number; mine: number }>();
   for (const [id, windows] of windowsByMember) {
@@ -99,21 +112,20 @@ export function suggest(windowsByMember: Map<number, Window[]>, memberId: number
     previous = time;
   }
 
-  const choices: Suggestion[] = [];
-  while (choices.length < 3) {
-    let best: Suggestion | undefined;
-    const taken = [...choices].sort((a, b) => a.start - b.start);
-    for (const segment of segments) {
-      if (best && segment.count <= best.count) continue;
-      let start = segment.start;
-      for (const choice of taken) {
-        if (start + duration <= choice.start) break;
-        if (start < choice.end) start = choice.end;
-      }
-      if (start < segment.end) best = { ...segment, start, end: start + duration };
+  return segments;
+}
+
+export function bestSuggestion(segments: Suggestion[], taken: Suggestion[], duration: number, stop: number) {
+  let best: Suggestion | undefined;
+  for (const segment of segments) {
+    if (segment.start >= stop) break;
+    if (best && segment.count <= best.count) continue;
+    let start = segment.start;
+    for (const choice of taken) {
+      if (start + duration <= choice.start) break;
+      if (start < choice.end) start = choice.end;
     }
-    if (!best) break;
-    choices.push(best);
+    if (start < Math.min(segment.end, stop)) best = { ...segment, start, end: start + duration };
   }
-  return choices.map(choice => ({ ...isoWindow(choice), count: choice.count, includesMe: choice.includesMe }));
+  return best;
 }

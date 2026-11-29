@@ -1,11 +1,13 @@
 import {
   BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException,
-  Get, HttpCode, NotFoundException, Param, Patch, Post, Req,
+  Get, HttpCode, NotFoundException, Param, Patch, Post, Put, Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import { activeAvailability, availableMembers, parseWeekly, parseWindows } from './availability';
 import { Accounts, type LinkKind, type Member } from './auth';
 import { newToken, tokenHash } from './credentials';
 import { flag, id, object, trimmed } from './input';
+import { isoWindow, type Window } from './schedule';
 
 const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson'];
 const profileFields = ['displayName', 'phone', 'sharePhone', 'shareChat', 'areas'];
@@ -79,21 +81,69 @@ export class MemberController {
     });
   }
 
+  @Get('me/availability')
+  availability(@Req() request: Request) {
+    return this.accounts.asMember(request, async (db, member) => {
+      const rows = await db.query<Window[]>(`
+        SELECT start, end FROM member_availability WHERE member_id = ? ORDER BY start, end
+      `, [member.id]);
+      return { windows: rows.map(isoWindow), weekly: JSON.parse(member.weekly_availability) };
+    });
+  }
+
+  @Put('me/availability')
+  @HttpCode(204)
+  saveAvailability(@Req() request: Request, @Body() raw: unknown) {
+    return this.writeAvailability(request, raw, true);
+  }
+
+  @Patch('me/availability')
+  @HttpCode(204)
+  patchAvailability(@Req() request: Request, @Body() raw: unknown) {
+    return this.writeAvailability(request, raw, false);
+  }
+
+  private writeAvailability(request: Request, raw: unknown, replace: boolean) {
+    return this.accounts.asMember(request, async (db, member) => {
+      const body = object(raw);
+      const windows = parseWindows(replace ? body.windows : body.add);
+      const remove = replace ? [] : parseWindows(body.remove);
+      const weekly = replace || 'weekly' in body ? parseWeekly(body.weekly) : undefined;
+      if (weekly) {
+        await db.query('UPDATE members SET weekly_availability = ? WHERE id = ?', [JSON.stringify(weekly), member.id]);
+      }
+      if (replace) {
+        await db.query('DELETE FROM member_availability WHERE member_id = ?', [member.id]);
+      }
+      for (const { start, end } of remove) {
+        await db.query('DELETE FROM member_availability WHERE member_id = ? AND start = ? AND end = ?',
+          [member.id, start, end]);
+      }
+      for (const { start, end } of windows) {
+        await db.query('INSERT OR IGNORE INTO member_availability(member_id, start, end) VALUES (?, ?, ?)',
+          [member.id, start, end]);
+      }
+    }, { transaction: true });
+  }
+
   @Get('crew')
   crew(@Req() request: Request) {
     return this.accounts.asMember(request, async db => {
       const now = Date.now();
       const rows = await db.query<{
-        id: number; displayName: string; phone: string | null; availableToChat: number;
+        id: number; displayName: string; phone: string | null; share_chat: number; weekly_availability: string;
       }[]>(`
         SELECT m.id, m.display_name AS displayName,
           CASE WHEN m.share_phone = 1 THEN NULLIF(m.phone, '') END AS phone,
-          m.share_chat = 1 AND EXISTS (
-            SELECT 1 FROM availability a WHERE a.member_id = m.id AND a.start <= ? AND a.end > ?
-          ) AS availableToChat
+          m.share_chat, m.weekly_availability
         FROM members m WHERE m.active = 1 ORDER BY m.display_name COLLATE NOCASE, m.id
-      `, [now, now]);
-      return rows.map(row => ({ ...row, availableToChat: Boolean(row.availableToChat) }));
+      `);
+      const bounds = { start: now, end: now + 1 };
+      const schedules = await activeAvailability(db, rows.filter(row => row.share_chat), bounds);
+      const free = availableMembers(schedules, bounds);
+      return rows.map(({ id, displayName, phone, share_chat }) => ({
+        id, displayName, phone, availableToChat: Boolean(share_chat) && free.has(id),
+      }));
     });
   }
 }

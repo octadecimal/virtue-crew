@@ -1,11 +1,12 @@
 import { useHookstate } from '@hookstate/core';
-import { CalendarDays, LockKeyhole, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
+import { CalendarDays, Clock, LockKeyhole, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
 import { useCallback, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useOutletContext } from 'react-router-dom';
 import { Admin } from './admin.jsx';
 import { request, useResource } from './api.js';
 import { LinkLanding, SignIn } from './auth.jsx';
+import { FreeTime } from './free-time.jsx';
 import { Meetup, Meetups, NewMeetup } from './meetups.jsx';
 import { Profile } from './profile.jsx';
 import { Brand, Intro, Loading, RequestError } from './ui.jsx';
@@ -13,6 +14,7 @@ import './styles.css';
 
 const navigation = [
   { section: 'meetups', path: '/', label: 'Meetups', Icon: CalendarDays },
+  { section: 'free-time', path: '/free-time', label: 'My free time', Icon: Clock },
   { section: 'crew', path: '/crew', label: 'Crew', Icon: UsersRound },
   { section: 'profile', path: '/profile', label: 'Profile', Icon: UserRound },
   { section: 'admin', path: '/admin/invites', label: 'Admin', Icon: ShieldCheck, adminOnly: true },
@@ -69,6 +71,7 @@ function App() {
         <Route path="/meetups" element={<Meetups />} />
         <Route path="/meetups/new" element={<NewMeetup />} />
         <Route path="/meetups/:id" element={<Meetup />} />
+        <Route path="/free-time" element={<FreeTime />} />
         <Route path="/crew" element={<Crew />} />
         <Route path="/profile" element={<Profile />} />
         <Route path="/admin" element={<Navigate to="/admin/invites" replace />} />

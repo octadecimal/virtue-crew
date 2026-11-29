@@ -87,11 +87,22 @@ const app = test.extend({
 });
 
 async function saveWindow(page, date, start, end) {
-  await page.getByRole('button', { name: 'Add another window' }).click();
-  await page.getByLabel('Date', { exact: true }).fill(date);
-  await page.getByLabel('Start time', { exact: true }).fill(start);
-  await page.getByLabel('End time', { exact: true }).fill(end);
-  await page.getByRole('button', { name: 'Save & find good times' }).click();
+  await page.getByRole('button', { name: 'Add a window' }).click();
+  const window = page.getByRole('group', { name: 'Window 1', exact: true });
+  await window.getByLabel('Date', { exact: true }).fill(date);
+  await window.getByLabel('From', { exact: true }).fill(start);
+  await window.getByLabel('Until', { exact: true }).fill(end);
+  await saveFreeTime(page);
+}
+
+async function saveFreeTime(page) {
+  await page.getByRole('button', { name: 'Save free time' }).click();
+  await expect(page.getByText('Free time saved.', { exact: true })).toBeVisible();
+}
+
+async function openFreeTime(page) {
+  await page.getByRole('main').getByRole('link', { name: 'My free time', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'My free time', exact: true })).toBeVisible();
 }
 
 async function signIn(page, login) {
@@ -111,7 +122,9 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
   const member = await memberDevice.newPage();
   const meetup = 'Coffee and catch-up';
   const displayName = 'Coffee Friend';
-  const date = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+  const future = new Date(Date.now() + 3 * 86_400_000);
+  future.setUTCDate(future.getUTCDate() + (3 - future.getUTCDay() + 7) % 7);
+  const date = future.toISOString().slice(0, 10);
 
   try {
     await admin.goto(`${app.origin}/admin/invites`);
@@ -149,23 +162,83 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await admin.getByRole('button', { name: 'Create meetup' }).click();
     await expect(admin).toHaveURL(/\/meetups\/\d+$/);
     const path = new URL(admin.url()).pathname;
-    await saveWindow(admin, date, '12:00', '14:00');
+    await openFreeTime(admin);
+    await admin.getByRole('button', { name: 'Add weekly window' }).click();
+    const weekly = admin.getByRole('group', { name: 'Weekly window 1', exact: true });
+    const days = weekly.getByRole('group', { name: 'Days of week', exact: true });
+    await expect(days.getByRole('checkbox', { name: 'Monday', exact: true })).toBeFocused();
+    await days.getByRole('button', { name: 'Weekdays', exact: true }).click();
+    await weekly.getByLabel('Start time', { exact: true }).fill('12:00');
+    await weekly.getByLabel('End time', { exact: true }).fill('14:00');
+    await saveFreeTime(admin);
+    const stored = await (await adminDevice.request.get(`${app.origin}/api/me/availability`)).json();
+    expect(stored.weekly).toEqual([{ days: [1, 2, 3, 4, 5], start: '12:00', end: '14:00', exceptions: [] }]);
+    await admin.goto(`${app.origin}${path}`);
     await expect(admin.getByRole('button', { name: 'Confirm this time' }).first()).toBeVisible();
 
     await member.goto(`${app.origin}${path}`);
     await expect(member.getByRole('heading', { name: meetup })).toBeVisible();
+    await openFreeTime(member);
+    const availabilityWrite = () => member.waitForRequest(request =>
+      request.url() === `${app.origin}/api/me/availability` && request.method() !== 'GET');
+    const firstWrite = availabilityWrite();
     await saveWindow(member, date, '13:00', '14:30');
+    const firstRequest = await firstWrite;
+    expect(firstRequest.method()).toBe('PATCH');
+    const initialWindow = firstRequest.postDataJSON().add[0];
+    expect(firstRequest.postDataJSON()).toEqual({ add: [initialWindow], remove: [] });
+
+    const nextWrite = availabilityWrite();
+    await member.getByRole('group', { name: 'Window 1', exact: true }).getByLabel('Until', { exact: true }).fill('14:45');
+    await saveFreeTime(member);
+    expect((await nextWrite).postDataJSON()).toEqual({
+      add: [{ start: initialWindow.start, end: new Date(Date.parse(initialWindow.end) + 15 * 60_000).toISOString() }],
+      remove: [initialWindow],
+    });
+    await member.goto(`${app.origin}${path}`);
     await expect.poll(async () => {
       const details = await (await memberDevice.request.get(`${app.origin}/api${path}`)).json();
       return details.suggestions?.[0]?.count;
     }).toBe(2);
     const memberView = await (await memberDevice.request.get(`${app.origin}/api${path}`)).json();
-    expect(memberView.windows).toHaveLength(1);
-    expect(new Date(memberView.windows[0].start).toLocaleTimeString('en-GB', {
-      timeZone: 'America/Los_Angeles', hour: '2-digit', minute: '2-digit',
-    })).toBe('13:00');
+    expect(memberView).not.toHaveProperty('windows');
 
     await admin.reload();
+    await openFreeTime(admin);
+    for (const name of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']) {
+      await expect(days.getByRole('checkbox', { name, exact: true })).toBeChecked();
+    }
+    await expect(days.getByRole('checkbox', { name: 'Saturday', exact: true })).not.toBeChecked();
+    await days.getByRole('checkbox', { name: 'Saturday', exact: true }).check();
+    await weekly.getByRole('button', { name: 'Change one date' }).click();
+    const change = weekly.getByRole('group', { name: 'Date change 1' });
+    const defaultDate = await change.getByLabel('Date', { exact: true }).inputValue();
+    expect([1, 2, 3, 4, 5, 6]).toContain(new Date(`${defaultDate}T00:00:00Z`).getUTCDay());
+    const sunday = new Date(future.getTime() + 4 * 86_400_000).toISOString().slice(0, 10);
+    await change.getByLabel('Date', { exact: true }).fill(sunday);
+    await admin.getByRole('button', { name: 'Save free time' }).click();
+    await expect(admin.getByText('must fall on a selected day', { exact: false })).toBeVisible();
+    await change.getByLabel('Date', { exact: true }).fill(date);
+    await change.getByRole('combobox', { name: 'Change', exact: true }).selectOption('replace');
+    await change.getByLabel('Start time', { exact: true }).fill('17:00');
+    await change.getByLabel('End time', { exact: true }).fill('18:00');
+    await saveFreeTime(admin);
+    await admin.goto(`${app.origin}${path}`);
+    await expect(admin.getByText('2 of 2 have free time', { exact: false })).toBeVisible();
+    await expect(admin.getByText('2/2', { exact: true })).toHaveCount(0);
+
+    await openFreeTime(admin);
+    await expect(days.getByRole('checkbox', { name: 'Saturday', exact: true })).toBeChecked();
+    await change.getByRole('combobox', { name: 'Change', exact: true }).selectOption('skip');
+    await saveFreeTime(admin);
+    await admin.goto(`${app.origin}${path}`);
+    await expect(admin.getByText('1 of 2 have free time', { exact: false })).toBeVisible();
+
+    await openFreeTime(admin);
+    await change.getByRole('button', { name: 'Remove date change 1' }).click();
+    await saveFreeTime(admin);
+
+    await admin.goto(`${app.origin}${path}`);
     await expect(admin.getByText('2/2', { exact: true })).toBeVisible();
     await admin.getByRole('button', { name: 'Confirm this time' }).first().click();
     await admin.getByRole('alertdialog').getByRole('button', { name: 'Confirm meetup', exact: true }).click();

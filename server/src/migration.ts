@@ -61,3 +61,25 @@ export class InitialSchema1760000000000 implements MigrationInterface {
     }
   }
 }
+
+export class MemberAvailability1760000000001 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query("ALTER TABLE members ADD COLUMN weekly_availability TEXT NOT NULL DEFAULT '[]'");
+    await db.query(`CREATE TABLE member_availability (
+      member_id INTEGER NOT NULL REFERENCES members(id),
+      start INTEGER NOT NULL,
+      end INTEGER NOT NULL,
+      PRIMARY KEY (member_id, start, end),
+      CHECK (start < end)
+    )`);
+    await db.query(`
+      INSERT INTO member_availability (member_id, start, end)
+      SELECT DISTINCT member_id, start, end FROM availability
+    `);
+    await db.query('DROP TABLE availability');
+  }
+
+  async down() {
+    throw new Error('Member availability no longer records which meetup a window came from.');
+  }
+}

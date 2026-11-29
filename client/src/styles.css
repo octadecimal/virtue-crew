@@ -313,18 +313,50 @@
     @apply grid grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)_minmax(0,1fr)_auto] items-start gap-2.5 px-3.5 py-3;
   }
 
-  .window-row .field {
+  .weekly-row {
+    @apply grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2.5 px-3.5 py-3;
+  }
+
+  .weekly-hours {
+    @apply col-span-full grid grid-cols-2 gap-2.5;
+  }
+
+  .weekday-option {
+    @apply inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-input px-2 text-xs font-semibold;
+  }
+
+  .weekday-option:has(input:checked) {
+    @apply border-primary bg-secondary;
+  }
+
+  .weekday-option:has(input:disabled) {
+    @apply cursor-not-allowed opacity-60;
+  }
+
+  .weekday-option input {
+    @apply size-3.5 shrink-0 accent-primary;
+  }
+
+  .window-row .field, .weekly-row .field {
     @apply text-muted;
     font-size: 11px;
   }
 
-  .window-row .field input, .window-row select {
+  .window-row .field input, .window-row select, .weekly-row .field input, .weekly-row select {
     @apply min-h-10 px-2 py-1.5;
   }
 
   .window-remove {
     @apply self-start;
     margin-top: 21px;
+  }
+
+  .date-change {
+    @apply grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-start gap-2 rounded-lg bg-secondary p-2;
+  }
+
+  .replacement-hours {
+    @apply col-span-full grid grid-cols-2 gap-2;
   }
 
   .results {
@@ -408,6 +440,23 @@
   }
 }
 
+@media (min-width: 760px) {
+  body {
+    zoom: 1.5;
+  }
+}
+
+@media (min-width: 561px) and (max-width: 950px) {
+  .topbar {
+    @apply gap-3;
+    padding-inline: 16px;
+  }
+
+  .primary-nav {
+    @apply gap-2;
+  }
+}
+
 @media (max-width: 560px) {
   .shell-width {
     padding-left: max(16px, env(safe-area-inset-left));
@@ -470,14 +519,6 @@
     @apply max-w-none;
   }
 
-  .availability-actions {
-    @apply flex-row items-center;
-  }
-
-  .availability-actions .button {
-    @apply w-auto shrink-0 px-3;
-  }
-
   .crew-member {
     @apply grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-0.5;
   }
@@ -521,7 +562,25 @@
   }
 }
 
+@media (max-width: 420px) {
+  .date-change {
+    @apply grid-cols-[minmax(0,1fr)_auto];
+  }
+
+  .date-change > .field:nth-child(2) {
+    @apply col-span-full row-start-2;
+  }
+
+  .date-change > .window-remove {
+    @apply col-start-2 row-start-1;
+  }
+}
+
 @media (max-width: 360px) {
+  .weekly-hours {
+    @apply grid-cols-1;
+  }
+
   .window-start, .window-end {
     @apply col-span-full col-start-1;
   }
