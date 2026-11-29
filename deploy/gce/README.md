@@ -1,0 +1,94 @@
+# Deploy Virtue Crew on the shared GCE VM
+
+CI builds on Linux x64 with Node.js 24. It runs the unit tests and a Playwright restart test against the extracted production archive. A successful master push publishes that archive. When deployment is enabled, the job downloads it by artifact ID, checks that its commit is still current master, and streams it through IAP to the VM. The VM selects a release in `/opt/virtue-crew/releases` and keeps SQLite in `/var/lib/virtue-crew` across deploys and reboots.
+
+## One-time GCP and GitHub setup
+
+1. Create a dedicated Google service account and a dedicated GitHub OIDC provider in a separate workload identity pool. Map `google.subject=assertion.sub` and `attribute.repository_id=assertion.repository_id`. Find the numeric IDs with `gh api repos/octadecimal/virtue-crew --jq '[.id, .owner.id]'`. Restrict the provider with this condition, substituting the IDs.
+
+   ```cel
+   assertion.repository_id == 'REPO_ID' &&
+   assertion.repository_owner_id == 'OWNER_ID' &&
+   assertion.ref == 'refs/heads/master' &&
+   assertion.event_name == 'push' &&
+   assertion.workflow_ref == 'octadecimal/virtue-crew/.github/workflows/ci.yml@refs/heads/master' &&
+   assertion.environment == 'production'
+   ```
+
+2. On the service account grant `roles/iam.workloadIdentityUser` to `principalSet://iam.googleapis.com/projects/POOL_PROJECT_NUMBER/locations/global/workloadIdentityPools/POOL_ID/attribute.repository_id/REPO_ID`. On the shared VM grant the service account `roles/iap.tunnelResourceAccessor` with `destination.port == 22`. For tunnel discovery grant a project custom role with `compute.instances.get` and `compute.instances.list`. Use the existing IAP SSH ingress from `35.235.240.0/20`. The deploy service account requires no instance metadata write, OS Login, or Medspread IAM grants. [Google Cloud guidance for WIF](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines) and [IAP](https://docs.cloud.google.com/iap/docs/using-tcp-forwarding).
+3. Create a GitHub environment named `production`, limited to the master branch. Add the following environment variables and secret. The SSH key is a dedicated Ed25519 key with an empty passphrase for unattended use. WIF authenticates the IAP tunnel and the key authenticates the restricted Linux account inside it. Pin the VM host key using the public key from `/etc/ssh/ssh_host_ed25519_key.pub` obtained through a trusted operator session.
+
+   | Name | Value |
+   | --- | --- |
+   | `VIRTUE_CREW_GCP_PROJECT` | GCP project ID |
+   | `VIRTUE_CREW_GCP_ZONE` | Shared VM zone |
+   | `VIRTUE_CREW_GCP_VM` | Shared VM name |
+   | `VIRTUE_CREW_GCP_WIF_PROVIDER` | `projects/POOL_PROJECT_NUMBER/locations/global/workloadIdentityPools/POOL_ID/providers/PROVIDER_ID` |
+   | `VIRTUE_CREW_GCP_DEPLOY_SERVICE_ACCOUNT` | Dedicated deploy service account email |
+   | `VIRTUE_CREW_SSH_KNOWN_HOST` | `virtue-crew-gce ssh-ed25519 BASE64_HOST_PUBLIC_KEY` |
+   | `VIRTUE_CREW_SSH_PRIVATE_KEY` | GitHub environment secret with the dedicated private key |
+
+## One-time VM setup
+
+Use an existing operator session. Check `uname -m` for `x86_64`, `/usr/local/bin/node --version` for Node.js 24, and `sudo ss -ltn 'sport = :3081'` for a free listener. Use an Ubuntu 24.04-compatible Linux x64 runtime for the archive's native SQLite module. If the VM runs another distribution, check the archive's native module against its libc and Node runtime before enabling deployment. If port 3081 is in use, choose a free loopback port and update the unit, activation check, Caddy snippet, and deployment test together. Verify host disk space for two copies of an incoming release and the retained releases. Check the existing SSH configuration accepts local public keys scoped by `Match User` and leaves Medspread SSH working.
+
+Run these commands from the reviewed `deploy/gce` directory on the VM. Substitute the generated public key path.
+
+```sh
+sudo useradd --system --user-group --home-dir /var/lib/virtue-crew --shell /usr/sbin/nologin virtue-crew
+sudo useradd --system --user-group --home-dir /opt/virtue-crew --shell /bin/sh virtue-crew-deploy
+sudo install -d -o root -g root -m 0755 /opt/virtue-crew /usr/local/libexec
+sudo install -d -o virtue-crew-deploy -g virtue-crew -m 2750 /opt/virtue-crew/releases
+sudo install -d -o virtue-crew -g virtue-crew -m 0700 /var/lib/virtue-crew
+sudo install -o root -g root -m 0644 activate-release.sh /usr/local/libexec/virtue-crew-activate
+sudo install -o root -g root -m 0644 virtue-crew.service /etc/systemd/system/virtue-crew.service
+sudo visudo -cf sudoers
+sudo install -o root -g root -m 0440 sudoers /etc/sudoers.d/virtue-crew
+sed 's/^/from="35.235.240.0\/20",restrict /' /path/to/virtue-crew-deploy.pub \
+  | sudo tee /etc/ssh/virtue-crew-deploy.keys >/dev/null
+sudo chown root:root /etc/ssh/virtue-crew-deploy.keys
+sudo chmod 0644 /etc/ssh/virtue-crew-deploy.keys
+sudo install -o root -g root -m 0644 sshd.conf /etc/ssh/sshd_config.d/90-virtue-crew.conf
+sudo sshd -t
+sudo sshd -T -C user=virtue-crew-deploy,host=localhost,addr=35.235.240.1
+sudo systemctl reload ssh
+sudo systemctl daemon-reload
+sudo systemctl enable virtue-crew.service
+```
+
+Before reloading SSH, verify the effective configuration shows the force command, dedicated authorized keys file, and disabled forwarding and TTY. If the VM uses a different SSH include or service name, use its existing layout. Keep the operator session open while testing a second session. The deploy key must reject shell commands, SFTP, and port forwarding. Confirm `sudo -l -U virtue-crew-deploy` grants only the two listed Virtue Crew service actions and that the user cannot read `/var/lib/medspread`, `/etc/medspread/hosted-dev.env`, or `/var/lib/virtue-crew`. Use dedicated ownership and groups for Medspread's private data and credentials. The service itself runs as `virtue-crew`.
+
+Point the `www.virtue-crew.com` DNS record at the shared VM's existing public address. Back up the active Caddy config and append `virtue-crew.caddy` as a second site block in the active Caddyfile, or import it through an existing site include. Preserve Medspread's site and the existing global options. Validate using the same environment as the live Caddy service. On the Medspread layout, use the following commands.
+
+```sh
+sudo systemd-run --wait --pipe -p EnvironmentFile=/etc/medspread/caddy.env \
+  /usr/bin/caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+sudo systemctl reload caddy
+```
+
+Check Medspread's existing HTTPS health after the reload. Caddy manages the Virtue Crew certificate and forwards the HTTPS scheme and public host to the app. Keep 3081 off public ingress.
+
+## First deployment and ongoing operations
+
+Set the **repository variable** `VIRTUE_CREW_DEPLOY_ENABLED=true` after setup. Push an approved change to master or use **Re-run all jobs** on the current master CI run to build and publish a fresh artifact. Check that the deploy job confirms HTTPS health and matches the public HTML to the tested archive. On the VM, `readlink /opt/virtue-crew/releases/current` shows the running release's commit SHA and Actions artifact ID.
+
+Create the first admin on the VM as the app user. The CLI prompts for the password.
+
+```sh
+sudo -u virtue-crew env DB_PATH=/var/lib/virtue-crew/virtue-crew.sqlite \
+  /usr/local/bin/node /opt/virtue-crew/releases/current/server/dist/admin.js crew-admin
+```
+
+Open [Virtue Crew](https://www.virtue-crew.com/), sign in and verify a reload keeps the session. A restart should preserve accounts, profiles and confirmed meetups. Use `sudo journalctl -u virtue-crew.service` to inspect app logs.
+
+The VM restores the previous release if the new process fails either the loopback database health check or the HTML comparison. A public HTTPS failure after loopback passes fails the Actions job. Check Caddy and DNS, then roll back if the release is responsible. To pause automatic deployments set `VIRTUE_CREW_DEPLOY_ENABLED=false` and let any active deployment finish. An operator can switch to the last healthy release with the following command.
+
+```sh
+cd /opt/virtue-crew
+sudo -u virtue-crew-deploy /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+  /bin/bash /usr/local/libexec/virtue-crew-activate rollback
+```
+
+Rollback swaps release pointers and restarts against the same SQLite file. SQLite uses WAL. Take SQLite-consistent backups with the SQLite `.backup` command or online backup API, keep them outside the deploy user's writable tree, and verify restoration before releases that change the schema. An older release requires a compatible schema. Restore a backup only as an explicit operator recovery step with the service stopped. Preserve `current` and `previous` when removing older release directories, and do housekeeping while deployments are paused.
+
+Update the installed activator and host config through the operator when their files change. To rotate the deploy key, add the new public key with the same IAP source and `restrict` options, update the GitHub environment secret, verify a deploy, then remove the old key.

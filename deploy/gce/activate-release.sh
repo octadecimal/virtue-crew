@@ -1,0 +1,104 @@
+#!/bin/bash
+set -euo pipefail
+umask 027
+
+release_pattern='^[0-9a-f]{40}-[1-9][0-9]*$'
+command=${SSH_ORIGINAL_COMMAND-}
+if [[ $# == 0 && $command == 'activate '* && ${command#activate } =~ $release_pattern ]]; then
+  release=${command#activate }
+elif [[ $# == 1 && $1 == rollback && -z $command ]]; then
+  release=
+else
+  echo 'Expected activate <commit-sha>-<artifact-id>' >&2
+  exit 2
+fi
+
+cd releases
+exec 9>.deploy.lock
+flock --timeout 60 9
+
+current=$(readlink current || true)
+if [[ -n $current && ! $current =~ $release_pattern ]]; then
+  echo 'Invalid current release pointer' >&2
+  exit 1
+fi
+if [[ -z $release ]]; then
+  release=$(readlink previous)
+  [[ $release =~ $release_pattern && -d $release ]]
+fi
+
+stage=$(mktemp -d .incoming.XXXXXXXX)
+switched=false
+installed=false
+committed=false
+
+point() {
+  ln -s -- "$2" "$stage/pointer"
+  mv -Tf -- "$stage/pointer" "$1"
+}
+
+service() {
+  sudo -n /usr/bin/systemctl "$1" virtue-crew.service
+}
+
+ready() {
+  local endpoint=http://127.0.0.1:3081
+  local flags=(--fail --silent --noproxy '*' --max-time 2)
+  for ((attempt = 0; attempt < 20; attempt++)); do
+    if [[ $(curl "${flags[@]}" "$endpoint/api/health") == '{"status":"ok"}' ]] &&
+      curl "${flags[@]}" "$endpoint/" | cmp -s -- "$1/client/dist/index.html" -; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+cleanup() {
+  local status=$?
+  trap - EXIT HUP INT TERM
+  set +e
+  if $switched && ! $committed; then
+    status=1
+    echo "Release $release failed health verification. Restoring the previous service state." >&2
+    if [[ -n $current ]]; then
+      rm -f -- "$stage/pointer"
+      if ! point current "$current" || ! service restart || ! ready "$current"; then
+        echo 'Automatic recovery failed. Inspect virtue-crew.service on the VM.' >&2
+        installed=false
+      fi
+    elif ! service stop || ! rm -f -- current; then
+      echo 'First-release cleanup failed. Inspect virtue-crew.service on the VM.' >&2
+      installed=false
+    fi
+  fi
+  if $installed && ! $committed; then rm -rf -- "$release"; fi
+  rm -rf -- "$stage"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+if [[ $command == 'activate '* ]]; then
+  mkdir "$stage/payload"
+  tar --extract --gzip --file=- --directory="$stage/payload" --no-same-owner --no-same-permissions
+  [[ -f $stage/payload/server/dist/main.js && -f $stage/payload/server/dist/admin.js &&
+     -f $stage/payload/client/dist/index.html ]]
+  if [[ ! -d $release ]]; then
+    mv -T -- "$stage/payload" "$release"
+    installed=true
+  fi
+fi
+
+if [[ $current == "$release" ]]; then
+  service restart
+  ready "$release"
+else
+  switched=true
+  point current "$release"
+  service restart
+  ready "$release"
+  if [[ -n $current ]]; then point previous "$current"; fi
+fi
+committed=true
+printf 'Serving Virtue Crew release %s\n' "$release"

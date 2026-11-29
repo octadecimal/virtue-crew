@@ -8,6 +8,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 
 const image = process.env.E2E_DOCKER_IMAGE;
+const appDir = process.env.E2E_APP_DIR;
 const username = 'e2e-admin';
 const password = 'virtue crew local test 2026';
 
@@ -44,7 +45,7 @@ const app = test.extend({
         address = docker(['port', container, '8080/tcp']);
       } else {
         env.PORT = String(await localPort());
-        child = spawn(process.execPath, ['server/dist/main.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+        child = spawn(process.execPath, ['server/dist/main.js'], { cwd: appDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
         child.stdout.pipe(process.stdout);
         child.stderr.pipe(process.stderr);
         address = `127.0.0.1:${env.PORT}`;
@@ -74,7 +75,7 @@ const app = test.extend({
       const args = ['server/dist/admin.js', username];
       const input = `${password}\n`;
       if (container) docker(['exec', '-i', container, 'node', ...args], { input });
-      else execFileSync(process.execPath, args, { env, input, timeout: 10_000 });
+      else execFileSync(process.execPath, args, { cwd: appDir, env, input, timeout: 10_000 });
       await use({ origin, restart: async () => { await stop(); return start(); } });
     } finally {
       if (container) console.log(docker(['logs', container]));
