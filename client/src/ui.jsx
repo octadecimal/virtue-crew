@@ -1,6 +1,6 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as Switch from '@radix-ui/react-switch';
-import { forwardRef, useEffect, useId } from 'react';
+import { forwardRef, useEffect, useId, useState } from 'react';
 import { version } from '../../package.json';
 import { useAction } from './api.js';
 
@@ -15,6 +15,17 @@ export function AppVersion({ className }) {
 export const Button = forwardRef(function Button({ variant, className = '', type = 'button', ...props }, ref) {
   return <button ref={ref} type={type} className={`button ${variant || 'primary'} ${className}`} {...props} />;
 });
+
+export function Avatar({ displayName, photoUrl, className = '', lazy = false }) {
+  const [failedUrl, setFailedUrl] = useState(null);
+  return (
+    <span className={`avatar ${className}`} aria-hidden="true">
+      {photoUrl && photoUrl !== failedUrl
+        ? <img src={photoUrl} alt="" loading={lazy ? 'lazy' : undefined} onError={() => setFailedUrl(photoUrl)} />
+        : displayName.trim().split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]?.toUpperCase()).join('')}
+    </span>
+  );
+}
 
 export function Intro({ eyebrow, title, children, summary }) {
   useEffect(() => {

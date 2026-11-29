@@ -233,6 +233,14 @@
     @apply grid grid-cols-2 gap-[18px];
   }
 
+  .profile-photo {
+    @apply flex items-center gap-3;
+  }
+
+  .profile-photo-actions {
+    @apply mt-1 flex flex-wrap gap-2;
+  }
+
   .area-option {
     @apply flex min-h-[46px] cursor-pointer items-center gap-2.5 rounded-lg border border-input bg-card px-3 py-2.5 text-xs;
   }
@@ -285,7 +293,15 @@
   }
 
   .avatar {
-    @apply grid size-9 shrink-0 place-items-center rounded-full bg-secondary text-xs font-semibold;
+    @apply grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-secondary text-xs font-semibold;
+  }
+
+  .avatar img {
+    @apply size-full object-cover;
+  }
+
+  .profile-avatar {
+    @apply size-16 text-lg;
   }
 
   .text-link {

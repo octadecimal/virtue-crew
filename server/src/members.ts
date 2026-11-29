@@ -1,24 +1,28 @@
 import {
   BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException,
-  Get, HttpCode, NotFoundException, Param, Patch, Post, Put, Req,
+  Get, Header, HttpCode, NotFoundException, Param, Patch, Post, Put, Req, StreamableFile,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import type { EntityManager } from 'typeorm';
 import { activeAvailability, availableMembers, parseWeekly, parseWindows } from './availability';
 import { Accounts, type LinkKind, type Member } from './auth';
 import { newToken, tokenHash } from './credentials';
 import { flag, id, object, trimmed } from './input';
+import { photoUrl, profilePhoto, storePhoto } from './profile-photo';
 import { isRootUsername } from './root-admin';
 import { isoWindow, type Window } from './schedule';
 
 const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson'];
-const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'shareChat', 'areas'];
+const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'shareChat', 'areas', 'photo'];
 const linkLifetime = 24 * 60 * 60 * 1000;
 
-function profile(member: Member) {
+async function profile(db: EntityManager, member: Member) {
+  const [photo] = await db.query<{ version: string }[]>('SELECT version FROM member_photos WHERE member_id = ?', [member.id]);
   return {
     id: member.id,
     username: member.username,
     displayName: member.display_name,
+    photoUrl: photoUrl(member.id, photo?.version ?? null),
     phone: displayPhone(member.phone),
     email: member.email,
     sharePhone: Boolean(member.share_phone),
@@ -78,7 +82,7 @@ export class MemberController {
 
   @Get('me')
   me(@Req() request: Request) {
-    return this.accounts.asMember(request, async (_db, member) => profile(member));
+    return this.accounts.asMember(request, profile);
   }
 
   @Patch('me')
@@ -95,13 +99,18 @@ export class MemberController {
       const shareEmail = 'shareEmail' in body ? Number(flag(body.shareEmail, 'Email sharing')) : member.share_email;
       const shareChat = 'shareChat' in body ? Number(flag(body.shareChat, 'Chat sharing')) : member.share_chat;
       const areas = 'areas' in body ? memberAreas(body.areas) : member.areas;
+      if (body.photo === null) {
+        await db.query('DELETE FROM member_photos WHERE member_id = ?', [member.id]);
+      } else if ('photo' in body) {
+        await storePhoto(db, member.id, await profilePhoto(body.photo));
+      }
       const [updated] = await db.query<Member[]>(`
         UPDATE members SET display_name = ?, phone = ?, email = ?,
           share_phone = ?, share_email = ?, share_chat = ?, areas = ?, has_edited_profile = 1
         WHERE id = ? RETURNING *
       `, [display, phone, email, sharePhone, shareEmail, shareChat, areas, member.id]);
-      return profile(updated);
-    });
+      return profile(db, updated);
+    }, { transaction: true });
   }
 
   @Get('me/availability')
@@ -155,20 +164,35 @@ export class MemberController {
       const now = Date.now();
       const rows = await db.query<{
         id: number; displayName: string; phone: string | null; email: string | null;
-        share_chat: number; weekly_availability: string;
+        share_chat: number; weekly_availability: string; version: string | null;
       }[]>(`
         SELECT m.id, m.display_name AS displayName,
           CASE WHEN m.share_phone = 1 THEN NULLIF(m.phone, '') END AS phone,
           CASE WHEN m.share_email = 1 THEN NULLIF(m.email, '') END AS email,
-          m.share_chat, m.weekly_availability
-        FROM members m WHERE m.active = 1 ORDER BY m.display_name COLLATE NOCASE, m.id
+          m.share_chat, m.weekly_availability, p.version
+        FROM members m LEFT JOIN member_photos p ON p.member_id = m.id
+        WHERE m.active = 1 ORDER BY m.display_name COLLATE NOCASE, m.id
       `);
       const bounds = { start: now, end: now + 1 };
       const schedules = await activeAvailability(db, rows.filter(row => row.share_chat), bounds);
       const free = availableMembers(schedules, bounds);
-      return rows.map(({ id, displayName, phone, email, share_chat }) => ({
+      return rows.map(({ id, displayName, phone, email, share_chat, version }) => ({
         id, displayName, phone: phone ? displayPhone(phone) || null : null, email, availableToChat: Boolean(share_chat) && free.has(id),
+        photoUrl: photoUrl(id, version),
       }));
+    });
+  }
+
+  @Get('crew/:memberId/photo/:version')
+  @Header('Cross-Origin-Resource-Policy', 'same-origin')
+  crewPhoto(@Req() request: Request, @Param('memberId') memberId: string, @Param('version') version: string) {
+    return this.accounts.asMember(request, async db => {
+      const [photo] = await db.query<{ jpeg: Buffer }[]>(`
+        SELECT p.jpeg FROM member_photos p JOIN members m ON m.id = p.member_id
+        WHERE m.id = ? AND m.active = 1 AND p.version = ?
+      `, [id(memberId), version]);
+      if (!photo) throw new NotFoundException('Profile photo not found.');
+      return new StreamableFile(photo.jpeg, { type: 'image/jpeg' });
     });
   }
 }

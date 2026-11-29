@@ -1,5 +1,8 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { EntityManager } from 'typeorm';
 import { hashPassword } from './credentials';
+import { storePhoto } from './profile-photo';
 import { day, minute, pacificDate, pacificTime } from './schedule';
 
 const [sun, mon, tue, wed, thu, fri, sat] = [0, 1, 2, 3, 4, 5, 6];
@@ -37,17 +40,18 @@ function crewDemo(now: number) {
     chatOff?: true;
     admin?: true;
     inactive?: true;
+    photo?: string;
   }
   const members: DemoMember[] = [
-    { name: 'Maya Chen', areas: [northwest], admin: true, weekly: [weekdayEvening, weekly([sat], '09:00', '12:00')] },
+    { name: 'Maya Chen', photo: 'maya', areas: [northwest], admin: true, weekly: [weekdayEvening, weekly([sat], '09:00', '12:00')] },
     { name: 'Jordan Lee', areas: [southwest], weekly: [weekdayEvening, weekly([sun], '12:00', '16:00')] },
     { name: 'Priya Shah', areas: [henderson], phone: 'hidden', weekly: [weekendOvernight, weekly([fri], '18:00', '22:00'), weekly([sat], '09:00', '12:00')] },
     { name: 'Alex Rivera', areas: [northwest, eastside], chatOff: true, weekly: [weekly([fri], '18:00', '21:00'), weekly([sat], '10:00', '12:00')] },
-    { name: 'Sam Brooks', areas: [eastside], weekly: [weekendDaytime, weekly([fri], '19:00', '22:00')] },
+    { name: 'Sam Brooks', photo: 'sam', areas: [eastside], weekly: [weekendDaytime, weekly([fri], '19:00', '22:00')] },
     { name: 'Riley Park', areas: [henderson], weekly: [weekendDaytime, weekly([fri], '18:00', '21:00', [{ date: date(fri), start: null, end: null }])] },
     { name: 'Cameron Diaz', areas: [southwest], phone: 'hidden', weekly: [weekdayOvernight, weekendEvening, weekly([sat], '09:00', '13:00')] },
     { name: 'Casey Nguyen', areas: [eastside], weekly: [weekdayOvernight, weekly([sun], '11:00', '15:00')] },
-    { name: 'Avery Reed', areas: [northwest], chatOff: true, weekly: [weekly([mon, wed], '18:00', '21:00')] },
+    { name: 'Avery Reed', photo: 'avery', areas: [northwest], chatOff: true, weekly: [weekly([mon, wed], '18:00', '21:00')] },
     { name: 'Drew Patel', areas: [henderson], weekly: [weekdayDaytime, weekly([sat], '09:00', '12:00', [{ date: date(sat), start: '12:00', end: '15:00' }])] },
     { name: 'Morgan Bell', areas: [southwest], phone: 'hidden', weekly: [weekendOvernight, weekly([fri], '22:00', '02:00')] },
     { name: 'Jamie Cruz', areas: [northwest, henderson], weekly: [weekdayDaytime, weekly([mon], '19:00', '22:00'), weekly([sun], '12:00', '15:00')] },
@@ -88,6 +92,9 @@ async function prepareCrewDemo() {
         JSON.stringify(member.weekly), Number(Boolean(member.admin)), Number(!member.inactive),
       ]);
       ids.push(inserted.id);
+      if (member.photo) {
+        await storePhoto(db, inserted.id, await readFile(join(__dirname, 'assets', `${member.photo}.jpg`)));
+      }
       if (member.window) {
         await db.query('INSERT INTO member_availability (member_id, start, end) VALUES (?, ?, ?)',
           [inserted.id, member.window.start, member.window.end]);

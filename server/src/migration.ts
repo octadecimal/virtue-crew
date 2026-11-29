@@ -157,3 +157,17 @@ export class MemberEmailSharing1760000000006 implements MigrationInterface {
     await db.query('ALTER TABLE members DROP COLUMN share_email');
   }
 }
+
+export class MemberPhoto1760000000006 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE member_photos (
+      member_id INTEGER PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+      jpeg BLOB NOT NULL,
+      version TEXT NOT NULL
+    )`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE member_photos');
+  }
+}

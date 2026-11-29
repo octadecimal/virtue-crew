@@ -9,7 +9,7 @@ import { LinkLanding, SignIn } from './auth.jsx';
 import { FreeTime } from './free-time.jsx';
 import { Meetup, Meetups, NewMeetup } from './meetups.jsx';
 import { Profile } from './profile.jsx';
-import { Brand, Intro, Loading, RequestError } from './ui.jsx';
+import { Avatar, Brand, Intro, Loading, RequestError } from './ui.jsx';
 import './styles.css';
 
 const navigation = [
@@ -165,9 +165,7 @@ function Crew() {
             {data.map((person) => (
               <li className="panel crew-member" key={person.id}>
                 <div className="member-heading">
-                  <span className="avatar" aria-hidden="true">
-                    {person.displayName.trim().split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]?.toUpperCase()).join('')}
-                  </span>
+                  <Avatar displayName={person.displayName} photoUrl={person.photoUrl} lazy />
                   <h2 className="break-words text-sm">
                     {person.displayName}{person.id === member.id && <span className="hint ml-1.5 font-normal">You</span>}
                   </h2>

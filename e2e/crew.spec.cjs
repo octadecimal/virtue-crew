@@ -172,6 +172,65 @@ app('profile email can be shared with Crew, hidden, and cleared', async ({ app, 
   await expect(email).toBeEmpty();
 });
 
+app('profile photos preview, persist across restart, and return to initials when removed', async ({ app, page, browser }) => {
+  const guest = await browser.newPage();
+  const profilePhoto = page.getByRole('group', { name: 'Profile photo' });
+  const save = async () => {
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
+  };
+  try {
+    await page.goto(`${app.origin}/profile`);
+    await signIn(page, username);
+    await expect(profilePhoto.getByText('E', { exact: true })).toBeVisible();
+    const png = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 320;
+      canvas.height = 200;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#db6247';
+      ctx.fillRect(60, 0, 200, 200);
+      return canvas.toDataURL().split(',')[1];
+    });
+    const chooser = page.waitForEvent('filechooser');
+    await profilePhoto.getByRole('button', { name: 'Choose photo' }).click();
+    await (await chooser).setFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+    const preview = profilePhoto.locator('img');
+    await expect(preview).toHaveAttribute('src', /^data:image\/jpeg;base64,/);
+    await expect.poll(() => preview.evaluate(img => [img.naturalWidth, img.naturalHeight])).toEqual([160, 160]);
+    const edge = await preview.evaluate(img => {
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      return Array.from(ctx.getImageData(2, 80, 1, 1).data.slice(0, 3));
+    });
+    expect(edge[0]).toBeGreaterThan(200);
+    expect(edge[1]).toBeLessThan(120);
+    expect(await (await page.request.get(`${app.origin}/api/me`)).json()).toMatchObject({ photoUrl: null });
+    await save();
+    const savedUrl = await preview.getAttribute('src');
+    expect(savedUrl).toMatch(/^\/api\/crew\//);
+    expect((await guest.request.get(`${app.origin}${savedUrl}`)).status()).toBe(401);
+
+    const origin = await app.restart();
+    await page.goto(`${origin}/crew`);
+    const card = page.getByRole('listitem').filter({ hasText: username });
+    await expect(card.locator('img')).toHaveAttribute('src', savedUrl);
+    await expect.poll(() => card.locator('img').evaluate(img => img.naturalWidth)).toBe(160);
+    await page.getByRole('link', { name: 'Profile', exact: true }).filter({ visible: true }).click();
+    await expect(profilePhoto.getByRole('button', { name: 'Change photo' })).toBeVisible();
+    await profilePhoto.getByRole('button', { name: 'Remove' }).click();
+    await expect(profilePhoto.getByText('E', { exact: true })).toBeVisible();
+    expect((await page.request.get(`${origin}${savedUrl}`)).status()).toBe(200);
+    await save();
+    await page.goto(`${origin}/crew`);
+    await expect(card.getByText('E', { exact: true })).toBeVisible();
+    await expect(card.locator('img')).toHaveCount(0);
+    expect((await page.request.get(`${origin}${savedUrl}`)).status()).toBe(404);
+  } finally {
+    await guest.close();
+  }
+});
+
 app('production responses disable caching', async ({ app, request }) => {
   const root = await request.get(`${app.origin}/`);
   expect(root.status()).toBe(200);
