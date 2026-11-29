@@ -74,10 +74,10 @@ function crewDemo(now: number) {
   return { members, meetups, date, time };
 }
 
-async function prepareCrewDemo() {
+async function prepareCrewDemo(password: string) {
   const { members, meetups, date, time } = crewDemo(Date.now());
   const hashes: string[] = [];
-  for (const _member of members) hashes.push(await hashPassword('test'));
+  for (const _member of members) hashes.push(await hashPassword(password));
 
   return async (db: EntityManager) => {
     const ids: number[] = [];
@@ -112,6 +112,7 @@ async function prepareCrewDemo() {
 }
 
 export function databaseScenarios() {
-  if (process.env.DEMO_SCENARIOS !== '1' || process.env.NODE_ENV === 'production') return [];
-  return [{ id: 'crew-demo', title: 'Crew demo', prepare: prepareCrewDemo }];
+  const requiresDemoPassword = process.env.NODE_ENV === 'production';
+  if (!requiresDemoPassword && process.env.DEMO_SCENARIOS !== '1') return [];
+  return [{ id: 'crew-demo', title: 'Crew demo', requiresDemoPassword, prepare: prepareCrewDemo }];
 }

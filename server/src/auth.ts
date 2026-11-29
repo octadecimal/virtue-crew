@@ -186,22 +186,30 @@ export class Accounts {
 
   async listDatabaseScenarios(request: Request) {
     await this.asRoot(request);
-    return databaseScenarios().map(({ id, title }) => ({ id, title }));
+    return databaseScenarios().map(({ id, title, requiresDemoPassword }) => ({ id, title, requiresDemoPassword }));
   }
 
   async resetDatabase(request: Request, raw: unknown) {
     const { candidate, credential } = await this.asRoot(request);
     const body = object(raw);
-    if (Object.keys(body).some(field => !['currentPassword', 'scenario'].includes(field))) {
+    const scenario = databaseScenarios().find(({ id }) => id === body.scenario);
+    const fields = ['currentPassword', 'scenario'];
+    if (scenario?.requiresDemoPassword) fields.push('demoPassword');
+    if (Object.keys(body).some(field => !fields.includes(field))) {
       throw new BadRequestException('Unknown reset field.');
     }
-    const scenario = databaseScenarios().find(({ id }) => id === body.scenario);
     if (body.scenario !== undefined && !scenario) throw new BadRequestException('Unknown or unavailable database scenario.');
     const currentPassword = password(body.currentPassword, 1);
     this.limitLogin(request.ip ?? request.socket.remoteAddress ?? 'unknown');
     const valid = await this.passwordWork(() => verifyPassword(currentPassword, credential.hash));
     if (!valid) throw new ForbiddenException('Current password is incorrect.');
-    const seed = scenario && await this.passwordWork(scenario.prepare);
+    const seed = scenario && await this.passwordWork(async () => {
+      const demoPassword = scenario.requiresDemoPassword ? password(body.demoPassword) : 'test';
+      if (scenario.requiresDemoPassword && await verifyPassword(demoPassword, credential.hash)) {
+        throw new BadRequestException('Choose a demo password different from your current password.');
+      }
+      return scenario.prepare(demoPassword);
+    });
     await this.asMember(request, async (db, member) => {
       if (member.id !== candidate.id || !isRootUsername(member.username) || member.root_credential_id !== credential.id) {
         throw new ForbiddenException('Your account changed. Try again.');
