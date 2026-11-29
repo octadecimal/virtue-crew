@@ -1,0 +1,63 @@
+import type { MigrationInterface, QueryRunner } from 'typeorm';
+
+export class InitialSchema1760000000000 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE members (
+      id INTEGER PRIMARY KEY,
+      username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      password_hash TEXT NOT NULL,
+      display_name TEXT NOT NULL,
+      phone TEXT NOT NULL DEFAULT '',
+      share_phone INTEGER NOT NULL DEFAULT 1,
+      share_chat INTEGER NOT NULL DEFAULT 1,
+      areas TEXT NOT NULL DEFAULT '[]',
+      is_admin INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1
+    )`);
+    await db.query(`CREATE TABLE sessions (
+      token_hash TEXT PRIMARY KEY,
+      member_id INTEGER NOT NULL REFERENCES members(id),
+      expires_at INTEGER NOT NULL
+    )`);
+    await db.query('CREATE INDEX sessions_by_member ON sessions(member_id)');
+
+    await db.query(`CREATE TABLE access_links (
+      id INTEGER PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      kind TEXT NOT NULL CHECK (kind IN ('invite', 'reset')),
+      target_id INTEGER REFERENCES members(id),
+      created_by INTEGER NOT NULL REFERENCES members(id),
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      used_by INTEGER REFERENCES members(id),
+      used_at INTEGER,
+      revoked_at INTEGER,
+      CHECK ((kind = 'reset') = (target_id IS NOT NULL))
+    )`);
+
+    await db.query(`CREATE TABLE meetups (
+      id INTEGER PRIMARY KEY,
+      title TEXT NOT NULL,
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      duration_minutes INTEGER NOT NULL,
+      organizer_id INTEGER NOT NULL REFERENCES members(id),
+      confirmed_start INTEGER
+    )`);
+    await db.query(`CREATE TABLE availability (
+      meetup_id INTEGER NOT NULL REFERENCES meetups(id),
+      member_id INTEGER NOT NULL REFERENCES members(id),
+      start INTEGER NOT NULL,
+      end INTEGER NOT NULL,
+      PRIMARY KEY (meetup_id, member_id, start, end),
+      CHECK (start < end)
+    )`);
+    await db.query('CREATE INDEX availability_by_member ON availability(member_id, start, end)');
+  }
+
+  async down(db: QueryRunner) {
+    for (const table of ['availability', 'meetups', 'access_links', 'sessions', 'members']) {
+      await db.query(`DROP TABLE ${table}`);
+    }
+  }
+}

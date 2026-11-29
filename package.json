@@ -1,0 +1,18 @@
+{
+  "name": "virtue-crew",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": "24.x"
+  },
+  "workspaces": ["server", "client"],
+  "scripts": {
+    "build": "npm run build --workspaces",
+    "start": "node server/dist/main.js",
+    "test": "npm test --workspaces",
+    "test:e2e": "playwright test --workers=1 e2e"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1"
+  }
+}

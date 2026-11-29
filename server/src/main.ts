@@ -1,0 +1,97 @@
+import 'reflect-metadata';
+import { Controller, Get, Module } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { type NestExpressApplication } from '@nestjs/platform-express';
+import express, { type Express, type Request } from 'express';
+import { existsSync } from 'node:fs';
+import { extname, join, resolve } from 'node:path';
+import { Accounts, AuthController } from './auth';
+import { Database, openDatabase } from './database';
+import { AdminController, MemberController } from './members';
+import { MeetupController } from './meetups';
+
+@Controller('health')
+class HealthController {
+  constructor(private readonly database: Database) {}
+
+  @Get()
+  async health() {
+    await this.database.run(db => db.query('SELECT 1'));
+    return { status: 'ok' };
+  }
+}
+
+@Module({
+  controllers: [HealthController, AuthController, AdminController, MemberController, MeetupController],
+  providers: [Accounts],
+})
+class AppModule {}
+
+function isApi(request: Request) {
+  return /^\/api(?:\/|$)/i.test(request.path);
+}
+
+function sameOrigin(request: Request) {
+  const site = request.get('sec-fetch-site');
+  if (site && site !== 'same-origin') return false;
+  const origin = request.get('origin');
+  if (origin === undefined) return true;
+  try {
+    return origin === new URL(`${request.protocol}://${request.get('host')}`).origin;
+  } catch {
+    return false;
+  }
+}
+
+export async function createApp(databasePath?: string) {
+  const database = await openDatabase(databasePath);
+  const app = await NestFactory.create<NestExpressApplication>({
+    module: AppModule,
+    providers: [{ provide: Database, useValue: database }],
+  }, { logger: false, abortOnError: false });
+  const server: Express = app.getHttpAdapter().getInstance();
+  server.disable('x-powered-by');
+  if (process.env.TRUST_PROXY === '1') server.set('trust proxy', 1);
+  server.use((request, response, next) => {
+    response.set('Referrer-Policy', 'no-referrer');
+    response.set('X-Content-Type-Options', 'nosniff');
+    if (isApi(request)) {
+      response.set('Cache-Control', 'no-store');
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && !sameOrigin(request)) {
+        response.status(403).json({ message: 'This request must come from the app.' });
+        return;
+      }
+    }
+    next();
+  });
+
+  const client = resolve(__dirname, '../../client/dist');
+  const index = join(client, 'index.html');
+  if (existsSync(index)) {
+    const files = express.static(client);
+    server.use((request, response, next) => {
+      if (isApi(request)) next();
+      else files(request, response, next);
+    });
+    server.get('/{*route}', (request, response, next) => {
+      if (isApi(request) || extname(request.path) || !request.accepts('html')) next();
+      else response.sendFile(index);
+    });
+  }
+  app.setGlobalPrefix('api');
+  return app;
+}
+
+async function main() {
+  const app = await createApp();
+  app.enableShutdownHooks();
+  await app.listen(Number(process.env.PORT || '3000'), process.env.HOST || '0.0.0.0');
+  console.log(`Virtue Crew listening at ${await app.getUrl()}`);
+}
+
+if (require.main === module) {
+  main().catch(error => {
+    console.error(error instanceof Error ? error.message : 'Server startup failed.');
+    process.exitCode = 1;
+  });
+}

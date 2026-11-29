@@ -1,0 +1,36 @@
+import type { OnApplicationShutdown } from '@nestjs/common';
+import { mkdir } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { DataSource, type EntityManager } from 'typeorm';
+import { InitialSchema1760000000000 } from './migration';
+
+export class Database implements OnApplicationShutdown {
+  private pending = Promise.resolve();
+
+  constructor(private readonly source: DataSource) {}
+
+  run<T>(operation: (db: EntityManager) => Promise<T>): Promise<T> {
+    // TypeORM shares one SQLite connection, so requests must stay outside each other's transactions.
+    const result = this.pending.then(() => operation(this.source.manager));
+    this.pending = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  onApplicationShutdown() {
+    return this.run(() => this.source.destroy());
+  }
+}
+
+export async function openDatabase(path = process.env.DB_PATH || resolve(__dirname, '../../data/virtue-crew.sqlite')) {
+  const database = path === ':memory:' ? path : resolve(path);
+  if (database !== ':memory:') await mkdir(dirname(database), { recursive: true });
+  const source = new DataSource({
+    type: 'better-sqlite3',
+    database,
+    enableWAL: true,
+    migrations: [InitialSchema1760000000000],
+    migrationsRun: true,
+  });
+  await source.initialize();
+  return new Database(source);
+}

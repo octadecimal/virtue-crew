@@ -1,0 +1,532 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    scroll-padding-bottom: 85px;
+    font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+    font-size: 14px;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+
+  h1 {
+    @apply break-words font-bold leading-tight;
+    font-size: clamp(28px, 5vw, 34px);
+    letter-spacing: -1px;
+  }
+
+  h2 {
+    @apply text-base font-bold tracking-tight;
+    font-size: 16px;
+  }
+
+  h3 {
+    @apply text-sm font-semibold;
+  }
+
+  :focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-ring;
+  }
+
+  ::selection {
+    @apply bg-primary text-primary-foreground;
+  }
+}
+
+@layer components {
+  .shell-width {
+    @apply mx-auto w-full;
+    max-width: 800px;
+    padding-inline: 24px;
+  }
+
+  .topbar {
+    @apply grid min-h-16 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-7 border-b border-border;
+  }
+
+  .brand {
+    @apply flex items-center gap-2 whitespace-nowrap font-bold tracking-tight;
+    font-size: 17px;
+  }
+
+  .brand-mark {
+    @apply grid size-7 shrink-0 place-items-center rounded-full bg-secondary text-lg leading-none;
+  }
+
+  .membership {
+    @apply flex items-center gap-1.5 whitespace-nowrap text-xs leading-tight text-muted;
+    font-size: 11px;
+  }
+
+  .membership small {
+    @apply mt-0.5;
+    font-size: 10px;
+  }
+
+  .primary-nav {
+    @apply flex h-full items-stretch gap-5;
+  }
+
+  .primary-nav a, .subnav a {
+    @apply flex items-center whitespace-nowrap border-b-2 border-transparent px-0.5 text-xs font-semibold text-muted;
+  }
+
+  .primary-nav a:hover, .subnav a:hover {
+    @apply text-foreground;
+  }
+
+  .primary-nav a[aria-current], .subnav a[aria-current] {
+    @apply border-primary text-primary;
+  }
+
+  .mobile-tabbar {
+    display: none;
+  }
+
+  .page {
+    @apply pb-8;
+  }
+
+  .page:focus, .page:focus-visible {
+    outline: none;
+  }
+
+  .skip-link {
+    @apply sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-2 focus:z-20 focus:bg-card focus:p-3;
+  }
+
+  .auth-page {
+    @apply mx-auto w-full px-4 pb-8 pt-7;
+    max-width: 422px;
+  }
+
+  .auth-page .intro {
+    @apply pt-7;
+  }
+
+  .intro {
+    padding-block: 25px 22px;
+  }
+
+  .back-link {
+    @apply mt-4 inline-flex text-xs font-semibold text-muted hover:text-primary;
+  }
+
+  .back-link + .intro {
+    @apply pt-4;
+  }
+
+  .eyebrow {
+    @apply mb-2 font-bold uppercase text-muted;
+    font-size: 10px;
+    letter-spacing: .13em;
+  }
+
+  .subtitle {
+    @apply mt-2 max-w-[53ch] text-muted;
+  }
+
+  .facts {
+    @apply mt-4 flex flex-wrap gap-2;
+  }
+
+  .fact {
+    @apply rounded-md border border-border px-2 py-1;
+    font-size: 11px;
+  }
+
+  .panel {
+    @apply min-w-0 rounded-xl border border-border bg-card p-4;
+  }
+
+  .section-heading {
+    @apply mb-1 flex items-baseline justify-between gap-3;
+  }
+
+  .section-heading > .hint {
+    @apply shrink-0 text-right;
+  }
+
+  .hint, .feedback, .optional {
+    @apply font-normal text-muted;
+    font-size: 11px;
+  }
+
+  .feedback {
+    @apply mt-2 min-h-4;
+  }
+
+  .optional {
+    @apply ml-1;
+    font-size: 10px;
+  }
+
+  .note {
+    @apply rounded-xl bg-secondary px-4 py-3 text-xs text-muted;
+  }
+
+  .footer {
+    @apply mt-5 border-t border-border pt-3.5 text-muted;
+    font-size: 11px;
+  }
+
+  .footer strong {
+    @apply font-semibold text-foreground;
+  }
+
+  .button {
+    @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-center text-xs font-semibold;
+    touch-action: manipulation;
+  }
+
+  .button:disabled {
+    @apply cursor-not-allowed opacity-60;
+  }
+
+  .primary {
+    @apply bg-primary text-primary-foreground enabled:hover:bg-ring;
+  }
+
+  a.primary:hover {
+    @apply bg-ring;
+  }
+
+  .quiet {
+    @apply border border-input bg-card text-foreground enabled:hover:bg-secondary;
+  }
+
+  .plain {
+    @apply px-0 text-foreground enabled:hover:text-primary;
+  }
+
+  .icon {
+    @apply min-h-10 w-9 px-0 text-muted enabled:hover:bg-secondary enabled:hover:text-foreground;
+  }
+
+  .field {
+    @apply grid min-w-0 content-start gap-1.5 text-xs font-semibold;
+  }
+
+  .field input, .control {
+    @apply block min-h-[45px] w-full min-w-0 rounded-lg border border-input bg-card px-3 py-2.5 text-base font-normal text-foreground disabled:opacity-60;
+  }
+
+  .field input::-webkit-date-and-time-value {
+    text-align: left;
+  }
+
+  .form-actions {
+    @apply mt-5 flex items-center gap-3.5;
+  }
+
+  .form-actions .feedback {
+    @apply mt-0;
+  }
+
+  .profile-fields {
+    @apply grid grid-cols-2 gap-[18px];
+  }
+
+  .area-option {
+    @apply flex min-h-[46px] cursor-pointer items-center gap-2.5 rounded-lg border border-input bg-card px-3 py-2.5 text-xs;
+  }
+
+  .area-option:has(input:checked) {
+    @apply border-primary bg-secondary;
+  }
+
+  .area-option input {
+    @apply size-4 shrink-0 accent-primary;
+  }
+
+  .setting {
+    @apply flex items-center justify-between gap-5 border-t border-border py-4;
+  }
+
+  .setting label {
+    @apply max-w-[49ch] cursor-pointer;
+  }
+
+  .setting strong {
+    @apply block font-semibold;
+    font-size: 13px;
+  }
+
+  .setting label span {
+    @apply mt-1 block text-muted;
+    font-size: 11px;
+  }
+
+  .switch {
+    @apply inline-flex h-[26px] w-[43px] shrink-0 cursor-pointer items-center rounded-full border border-input bg-secondary pl-[3px] transition-colors
+      data-[state=checked]:border-primary data-[state=checked]:bg-primary disabled:cursor-not-allowed;
+  }
+
+  .switch-thumb {
+    @apply size-[18px] rounded-full bg-foreground shadow transition-transform data-[state=checked]:translate-x-[17px] data-[state=checked]:bg-primary-foreground;
+  }
+
+  .crew-summary {
+    @apply mb-4 flex items-center justify-between gap-3 rounded-xl bg-secondary px-4 py-3.5;
+  }
+
+  .crew-directory {
+    @apply grid grid-cols-2 gap-2.5;
+  }
+
+  .member-heading {
+    @apply flex min-w-0 items-center gap-2.5;
+  }
+
+  .avatar {
+    @apply grid size-9 shrink-0 place-items-center rounded-full bg-secondary text-xs font-semibold;
+  }
+
+  .text-link {
+    @apply underline decoration-input underline-offset-4 hover:text-primary;
+  }
+
+  .phone-link {
+    @apply mt-1 inline-flex min-h-11 items-center break-all;
+    font-size: 13px;
+  }
+
+  .chat-status {
+    @apply flex min-h-5 items-center;
+    font-size: 10px;
+  }
+
+  .dot {
+    @apply mr-1.5 inline-block size-1.5 rounded-full bg-success align-middle;
+  }
+
+  .meetup-link {
+    @apply flex items-center gap-3 transition-colors hover:border-primary;
+  }
+
+  .window-row {
+    @apply grid grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)_minmax(0,1fr)_auto] items-start gap-2.5 px-3.5 py-3;
+  }
+
+  .window-row .field {
+    @apply text-muted;
+    font-size: 11px;
+  }
+
+  .window-row .field input, .window-row select {
+    @apply min-h-10 px-2 py-1.5;
+  }
+
+  .window-remove {
+    @apply self-start;
+    margin-top: 21px;
+  }
+
+  .results {
+    @apply border-t border-border pt-5;
+  }
+
+  .response {
+    @apply mb-3 mt-1 text-muted;
+    font-size: 11px;
+  }
+
+  .suggestion {
+    @apply grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3.5 gap-y-2;
+  }
+
+  .best-suggestion {
+    @apply border-primary bg-secondary;
+  }
+
+  .suggestion .eyebrow {
+    margin-bottom: 0;
+  }
+
+  .suggestion-actions {
+    @apply col-span-full flex flex-wrap items-center justify-between gap-2;
+  }
+
+  .subnav {
+    @apply mb-4 flex gap-5 border-b border-border;
+  }
+
+  .subnav a {
+    @apply min-h-11 pb-0.5;
+    font-size: 13px;
+  }
+
+  .invite-create {
+    @apply flex items-center justify-between gap-6 rounded-xl bg-secondary p-4;
+  }
+
+  .copy-row {
+    @apply mt-3 flex gap-2;
+  }
+
+  .copy-row .control {
+    @apply flex-1 bg-background text-xs;
+  }
+
+  .status-badge {
+    @apply shrink-0 rounded-full border border-input bg-secondary px-2 py-1 font-semibold capitalize leading-tight;
+    font-size: 10px;
+  }
+
+  .status-active {
+    @apply border-primary bg-primary text-primary-foreground;
+  }
+
+  .invite-meta {
+    @apply mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1 text-muted;
+    font-size: 11px;
+  }
+
+  .invite-meta dt, .invite-meta dd {
+    @apply inline;
+  }
+
+  .invite-meta dd {
+    @apply break-words font-medium text-foreground;
+  }
+
+  .dialog-overlay {
+    @apply fixed inset-0 z-20 bg-black/70;
+  }
+
+  .dialog {
+    @apply fixed left-1/2 top-1/2 z-30 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-card p-5 shadow-xl;
+  }
+
+  .dialog-actions {
+    @apply mt-5 flex flex-wrap justify-end gap-2;
+  }
+}
+
+@media (max-width: 560px) {
+  .shell-width {
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+  }
+
+  .topbar {
+    @apply min-h-[60px] grid-cols-[1fr_auto] gap-3;
+  }
+
+  .primary-nav {
+    display: none;
+  }
+
+  .mobile-tabbar {
+    @apply fixed inset-x-0 bottom-0 z-10 flex border-t border-border bg-card pt-1.5 shadow-xl;
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+    padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .mobile-tabbar a {
+    @apply flex min-h-[49px] min-w-0 flex-1 flex-col items-center justify-center gap-1 whitespace-nowrap rounded-lg font-semibold text-muted;
+    font-size: 10px;
+  }
+
+  .mobile-tabbar a[aria-current] {
+    @apply text-primary;
+  }
+
+  .page {
+    padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .intro {
+    @apply pt-5;
+  }
+
+  .panel {
+    @apply p-3.5;
+  }
+
+  .profile-fields, .crew-directory, .invite-meta {
+    @apply grid-cols-1;
+  }
+
+  .field input, .control {
+    font-size: 16px;
+  }
+
+  .form-actions {
+    @apply flex-col items-start gap-2;
+  }
+
+  .form-actions .button, .invite-create .button {
+    @apply w-full;
+  }
+
+  .form-actions .hint {
+    @apply max-w-none;
+  }
+
+  .availability-actions {
+    @apply flex-row items-center;
+  }
+
+  .availability-actions .button {
+    @apply w-auto shrink-0 px-3;
+  }
+
+  .crew-member {
+    @apply grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-0.5;
+  }
+
+  .phone-link {
+    @apply m-0 text-xs;
+  }
+
+  .chat-status {
+    @apply col-span-full ml-[46px];
+  }
+
+  .invite-create, .copy-row {
+    @apply flex-col items-stretch gap-3;
+  }
+
+  .copy-row .control {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 480px) {
+  .window-row {
+    @apply grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2 p-3;
+  }
+
+  .window-date {
+    @apply col-span-2;
+  }
+
+  .window-start {
+    @apply col-start-1 row-start-2;
+  }
+
+  .window-end {
+    @apply col-span-2 col-start-2 row-start-2;
+  }
+
+  .window-remove {
+    @apply col-start-3 row-start-1;
+  }
+}
+
+@media (max-width: 360px) {
+  .window-start, .window-end {
+    @apply col-span-full col-start-1;
+  }
+
+  .window-end {
+    @apply row-start-3;
+  }
+}
