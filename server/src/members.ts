@@ -11,7 +11,7 @@ import { isRootUsername } from './root-admin';
 import { isoWindow, type Window } from './schedule';
 
 const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson'];
-const profileFields = ['displayName', 'phone', 'sharePhone', 'shareChat', 'areas'];
+const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareChat', 'areas'];
 const linkLifetime = 24 * 60 * 60 * 1000;
 
 function profile(member: Member) {
@@ -20,6 +20,7 @@ function profile(member: Member) {
     username: member.username,
     displayName: member.display_name,
     phone: displayPhone(member.phone),
+    email: member.email,
     sharePhone: Boolean(member.share_phone),
     shareChat: Boolean(member.share_chat),
     areas: JSON.parse(member.areas) as string[],
@@ -54,6 +55,14 @@ function phoneNumber(value: unknown) {
   return `+1${phone.slice(-10)}`;
 }
 
+function emailAddress(value: unknown) {
+  const email = trimmed(value, 'Email address', 254, 0);
+  if (email && !/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i.test(email)) {
+    throw new BadRequestException('Enter a valid email address.');
+  }
+  return email;
+}
+
 function memberAreas(value: unknown) {
   if (!Array.isArray(value) || value.length > areaNames.length ||
       value.some(area => typeof area !== 'string' || !areaNames.includes(area))) {
@@ -80,13 +89,14 @@ export class MemberController {
       }
       const display = 'displayName' in body ? trimmed(body.displayName, 'Display name', 80) : member.display_name;
       const phone = 'phone' in body ? phoneNumber(body.phone) : member.phone;
+      const email = 'email' in body ? emailAddress(body.email) : member.email;
       const sharePhone = 'sharePhone' in body ? Number(flag(body.sharePhone, 'Phone sharing')) : member.share_phone;
       const shareChat = 'shareChat' in body ? Number(flag(body.shareChat, 'Chat sharing')) : member.share_chat;
       const areas = 'areas' in body ? memberAreas(body.areas) : member.areas;
       const [updated] = await db.query<Member[]>(`
-        UPDATE members SET display_name = ?, phone = ?, share_phone = ?, share_chat = ?, areas = ?, has_edited_profile = 1
+        UPDATE members SET display_name = ?, phone = ?, email = ?, share_phone = ?, share_chat = ?, areas = ?, has_edited_profile = 1
         WHERE id = ? RETURNING *
-      `, [display, phone, sharePhone, shareChat, areas, member.id]);
+      `, [display, phone, email, sharePhone, shareChat, areas, member.id]);
       return profile(updated);
     });
   }

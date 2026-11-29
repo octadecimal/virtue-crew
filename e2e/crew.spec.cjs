@@ -127,6 +127,33 @@ async function signIn(page, login) {
 
 app.describe.configure({ timeout: 90_000 });
 
+app('profile email is optional and can be saved and cleared', async ({ app, page }) => {
+  await page.goto(`${app.origin}/profile`);
+  await signIn(page, username);
+  const email = page.getByLabel('Email address', { exact: true });
+  const save = page.getByRole('button', { name: 'Save profile' });
+  const saved = page.getByText('Profile saved.', { exact: true });
+  await expect(email).toBeEmpty();
+  await expect(email).toHaveAttribute('type', 'email');
+  await expect(email).toHaveAttribute('autocomplete', 'email');
+  await expect(email).toHaveAttribute('maxlength', '254');
+  await expect(email).toHaveAccessibleDescription('Only you can see your email address.');
+  await save.click();
+  await expect(saved).toBeVisible();
+
+  await email.fill('Crew.Member+meetup@Example.COM');
+  await save.click();
+  await expect(saved).toBeVisible();
+  await page.reload();
+  await expect(email).toHaveValue('Crew.Member+meetup@Example.COM');
+
+  await email.clear();
+  await save.click();
+  await expect(saved).toBeVisible();
+  await page.reload();
+  await expect(email).toBeEmpty();
+});
+
 app('an admin creates a user directly from Developer', async ({ app, browser }) => {
   const admin = await browser.newPage();
   const user = await browser.newPage();

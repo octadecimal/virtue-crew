@@ -10,6 +10,7 @@ export function Profile() {
   const form = useHookstate({
     displayName: member.displayName,
     phone: member.phone,
+    email: member.email,
     areas: member.areas,
     sharePhone: member.sharePhone,
     shareChat: member.shareChat,
@@ -22,9 +23,10 @@ export function Profile() {
     save.run(async () => {
       const body = { ...form.get({ noproxy: true }) };
       if (body.phone === member.phone) delete body.phone;
+      if (body.email === member.email) delete body.email;
       const updated = await api('/me', { method: 'PATCH', body });
-      const { displayName, phone, areas, sharePhone, shareChat } = updated;
-      form.set({ displayName, phone, areas, sharePhone, shareChat });
+      const { displayName, phone, email, areas, sharePhone, shareChat } = updated;
+      form.set({ displayName, phone, email, areas, sharePhone, shareChat });
       setMember(updated);
       crew.refresh();
     }, 'Profile saved.');
@@ -37,12 +39,17 @@ export function Profile() {
       </Intro>
       <form onSubmit={submit}>
         <div className="profile-fields">
-          <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80}
-            hint="A first name or familiar nickname is enough." disabled={save.pending}
-            value={form.displayName.get()} onChange={(event) => form.displayName.set(event.target.value)} />
+          <div className="col-span-full">
+            <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80}
+              hint="A first name or familiar nickname is enough." disabled={save.pending}
+              value={form.displayName.get()} onChange={(event) => form.displayName.set(event.target.value)} />
+          </div>
           <Field label="Phone number" name="phone" type="tel" autoComplete="tel" optional maxLength={40}
             hint="Use a US phone number. The +1 country code is optional." disabled={save.pending}
             value={form.phone.get()} onChange={(event) => form.phone.set(event.target.value)} />
+          <Field label="Email address" name="email" type="email" autoComplete="email" optional maxLength={254}
+            hint="Only you can see your email address." disabled={save.pending}
+            value={form.email.get()} onChange={(event) => form.email.set(event.target.value)} />
           <fieldset className="col-span-full" aria-describedby="area-help" disabled={save.pending}>
             <legend className="text-xs font-semibold">Preferred meetup areas <span className="optional">Optional</span></legend>
             <div className="mt-2 grid grid-cols-2 gap-2">

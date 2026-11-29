@@ -377,6 +377,7 @@ test('invite claims are atomic and directory responses respect profile sharing',
     displayName: me.username,
     username: me.username,
     phone: '',
+    email: '',
     sharePhone: true,
     shareChat: true,
     areas: [],
@@ -432,6 +433,41 @@ test('invite claims are atomic and directory responses respect profile sharing',
   assert.equal((await call('/crew', { cookie: admin })).data.find(member => member.id === 2).phone, null);
 
   assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { isAdmin: true } })).status, 400);
+});
+
+test('members can save and clear a private profile email', async t => {
+  const { call, admin } = await fixture(t);
+  const { cookie: peer } = await register(call, await invite(call, admin), 'email-member');
+  const save = body => call('/me', { method: 'PATCH', cookie: peer, body });
+  const read = () => call('/me', { cookie: peer });
+  const email = 'Crew.Member+meetup@Example.COM';
+
+  assert.equal((await read()).data.email, '');
+  const saved = await save({ email: `  ${email}  ` });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.email, email);
+  assert.equal((await read()).data.email, email);
+  assert.equal((await save({ displayName: 'Private Email Member' })).data.email, email);
+
+  for (const path of ['/crew', '/admin/members']) {
+    const response = await call(path, { cookie: admin });
+    assert.equal(response.status, 200);
+    const member = response.data.find(member => member.displayName === 'Private Email Member');
+    assert.ok(member);
+    assert.equal(Object.hasOwn(member, 'email'), false);
+    assert.equal(JSON.stringify(response.data).includes(email), false);
+  }
+  assert.equal((await call('/me', { cookie: admin })).data.email, '');
+
+  const maxEmail = `${'a'.repeat(64)}@${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(61)}`;
+  assert.equal(maxEmail.length, 254);
+  assert.equal((await save({ email: maxEmail })).data.email, maxEmail);
+  for (const email of [null, 123, 'missing-at.example.com', 'two addresses@example.com', 'user@@example.com', `${maxEmail}d`]) {
+    assert.equal((await save({ email })).status, 400, JSON.stringify(email));
+  }
+  assert.equal((await read()).data.email, maxEmail);
+  assert.equal((await save({ email: '   ' })).data.email, '');
+  assert.equal((await read()).data.email, '');
 });
 
 test('reset supersession, access changes, and same-origin checks protect sessions', async t => {
@@ -737,6 +773,7 @@ test('upgrading preserves confirmed meetups and deduplicates a member’s legacy
     assert.equal((await migrated.run(db => db.query('SELECT last_login_at FROM members')))[0].last_login_at, null);
   } finally { await migrated.onApplicationShutdown(); }
   const { cookie } = await call('/auth/login', { method: 'POST', body: adminCredentials });
+  assert.equal((await call('/me', { cookie })).data.email, '');
   const { data } = await call('/me/availability', { cookie });
   assert.equal(data.windows.length, 1501);
   assert.deepEqual(data.windows[0], { start: startTime, end: endTime });
