@@ -113,7 +113,7 @@ function Shell({ member, setMember, api }) {
       <header className="topbar shell-width">
         <Brand />
         <Navigation className="primary-nav" section={section} isAdmin={member.isAdmin} />
-        <span className="tagline">Stay connected</span>
+        <span className="tagline">One day at a time, together.</span>
       </header>
       <main className="page shell-width" id="content" tabIndex={-1} ref={main}>
         <Outlet context={{ member, setMember, api, crew }} />

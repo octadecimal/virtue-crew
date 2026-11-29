@@ -261,7 +261,12 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
     await expect(loginVersion).toHaveCSS('line-height', '14px');
     await expect(loginVersion).toHaveCSS('color', 'rgb(128, 128, 128)');
     await signIn(admin, username);
-    await expect(admin.getByRole('banner').getByText('Stay connected', { exact: true })).toBeVisible();
+    await expect(admin.getByRole('banner').getByText('One day at a time, together.', { exact: true })).toBeVisible();
+    await admin.setViewportSize({ width: 760, height: 900 });
+    const navBox = await admin.locator('.primary-nav a').last().boundingBox();
+    const taglineBox = await admin.locator('.tagline').boundingBox();
+    expect(navBox.x + navBox.width).toBeLessThanOrEqual(taglineBox.x);
+    await admin.setViewportSize({ width: 1280, height: 720 });
     await expect(admin.getByText(version, { exact: true })).toBeVisible();
     const crewLink = admin.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Crew', exact: true });
     const main = admin.getByRole('main');
