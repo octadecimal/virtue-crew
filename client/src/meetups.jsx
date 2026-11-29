@@ -211,8 +211,7 @@ function OrganizerMeetup({ path, meetup, action, showMore, api, onPropose, onCon
       {meetup.suggestions.length
         ? <Suggestions suggestions={showMore.get() ? meetup.suggestions.filter(s => s.start !== meetup.proposedStart) : meetup.suggestions.slice(0, 1)}
             total={meetup.total} action={action} onPropose={onPropose} />
-        : <p className="note">{meetup.responded ? 'The saved hours don’t cover a full meetup yet.'
-          : 'Suggestions appear when a crew member has enough free time in this date range.'}</p>}
+        : <p className="note">Add enough free time for the full meetup on these dates to see suggestions.</p>}
       {!showMore.get() && <Button variant="quiet" className="mt-3" onClick={() => showMore.set(true)}>More suggestions</Button>}
     </section>}
     {showMore.get() && <NearbySuggestions path={path} api={api} action={action} proposedStart={meetup.proposedStart}
@@ -297,7 +296,7 @@ function NearbySuggestions({ path, api, action, onPropose, proposedStart }) {
     {!data && !error && <Loading />}
     {data && (data.suggestions.length
       ? <Suggestions suggestions={data.suggestions.filter(s => s.start !== proposedStart)} total={data.total} action={action} onPropose={onPropose} />
-      : <p className="note" role="status">No nearby times cover a full meetup.</p>)}
+      : <p className="note" role="status">No nearby times fit your saved availability for the full meetup.</p>)}
   </section>;
 }
 
@@ -315,7 +314,7 @@ function Suggestion({ suggestion, total, first, onPropose, action }) {
     <div className="text-right"><strong className="block text-lg leading-none">{suggestion.count}/{total}</strong>
       <span className="hint mt-1 block">free then</span></div>
     <div className="suggestion-actions">
-      <p className="hint">{suggestion.includesMe ? 'Includes your availability' : 'Outside your saved availability'}</p>
+      <p className="hint">Includes your availability</p>
       <Button variant="quiet" disabled={action.pending} onClick={() => onPropose(suggestion.start)}>Propose this time</Button>
     </div>
   </article>;

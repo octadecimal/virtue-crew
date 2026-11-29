@@ -198,8 +198,9 @@ function windowsDuring(schedules: Schedules, bounds: Window) {
   return windows;
 }
 
-export function bestDailySuggestion(schedules: Schedules, bounds: Window, member: number, duration: number, now: number) {
-  const segments = suggestionSegments(windowsDuring(schedules, bounds), member, duration, now);
+export function bestDailySuggestion(schedules: Schedules, bounds: Window, organizer: number, duration: number, now: number) {
+  const segments = suggestionSegments(windowsDuring(schedules, bounds), organizer, duration, now)
+    .filter(segment => segment.includesMe);
   return bestSuggestion(segments, [], duration, bounds.end);
 }
 
@@ -207,7 +208,7 @@ export function suggestionDetails({ start, end, count, includesMe }: Suggestion)
   return { ...isoWindow({ start, end }), count, includesMe };
 }
 
-function suggestionCeiling(schedules: Schedules, bounds: Window, duration: number) {
+function suggestionCeiling(schedules: Schedules, bounds: Window, organizer: number, duration: number) {
   const week = 7 * day;
   const repeating = new Map<number, Window[]>();
   let datedCount = 0;
@@ -229,12 +230,22 @@ function suggestionCeiling(schedules: Schedules, bounds: Window, duration: numbe
     }
     if (entries.length) repeating.set(id, entries);
   }
-  const overlap = suggestionSegments(repeating, -1, duration, -minute)
+  const needsWeeklyOrganizer = repeating.has(organizer);
+  const overlap = suggestionSegments(repeating, organizer, duration, -minute)
+    .filter(segment => !needsWeeklyOrganizer || segment.includesMe)
     .reduce((most, segment) => Math.max(most, segment.count), 0);
-  return datedCount + overlap;
+  return needsWeeklyOrganizer && !overlap ? 0 : datedCount + overlap;
 }
 
-export async function meetupSuggestions(schedules: Schedules, bounds: Window, member: number, duration: number, now: number) {
+export async function meetupSuggestions(schedules: Schedules, bounds: Window, organizer: number, duration: number, now: number) {
+  const schedule = schedules.get(organizer);
+  if (!schedule?.weekly.length && !schedule?.dated.length) return [];
+  if (!schedule.weekly.length) {
+    bounds = schedule.dated.reduce(({ start, end }, window) => ({
+      start: Math.min(start, Math.max(bounds.start, window.start)),
+      end: Math.max(end, Math.min(bounds.end, window.end)),
+    }), { start: bounds.end, end: bounds.start });
+  }
   const first = Math.max(bounds.start, now);
   const last = bounds.end - duration + 1;
   if (first >= last) return [];
@@ -243,11 +254,11 @@ export async function meetupSuggestions(schedules: Schedules, bounds: Window, me
   const chunkDuration = 28 * day;
   const useChunks = [...schedules.values()].some(schedule => schedule.weekly.length > 0);
   const firstStop = useChunks ? Math.min(first + chunkDuration, last) : last;
-  const limit = firstStop < last ? suggestionCeiling(schedules, { start: first, end: bounds.end }, duration) : 0;
+  const limit = firstStop < last ? suggestionCeiling(schedules, { start: first, end: bounds.end }, organizer, duration) : 0;
   if (firstStop < last && !limit) return [];
   const segments = (start: number, stop: number) => suggestionSegments(
-    windowsDuring(schedules, { start, end: Math.min(stop + duration, bounds.end) }), member, duration, now,
-  );
+    windowsDuring(schedules, { start, end: Math.min(stop + duration, bounds.end) }), organizer, duration, now,
+  ).filter(segment => segment.includesMe);
   const firstSegments = segments(first, firstStop);
   while (choices.length < 3) {
     const taken = [...choices].sort((a, b) => a.start - b.start);

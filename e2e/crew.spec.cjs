@@ -819,6 +819,8 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await saveFreeTime(admin);
     await admin.goto(`${app.origin}${path}`);
     await expect(admin.getByText('1 of 2 have free time', { exact: false })).toBeVisible();
+    await expect(admin.getByText('Add enough free time for the full meetup', { exact: false })).toBeVisible();
+    await expect(admin.getByRole('button', { name: 'Propose this time' })).toHaveCount(0);
 
     await openFreeTime(admin);
     await change.getByRole('button', { name: 'Remove date change 1' }).click();

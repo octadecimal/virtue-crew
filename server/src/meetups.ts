@@ -92,7 +92,7 @@ function proposalWindow(meetup: Meetup, value: unknown, nearby: unknown) {
   } else if (!within(window, dateBounds(meetup.start_date, meetup.end_date))) {
     throw new BadRequestException('Start and end must be in order and inside the meetup dates.');
   }
-  return start;
+  return window;
 }
 
 function nearbyDateBounds(meetup: Meetup) {
@@ -243,8 +243,12 @@ export class MeetupController {
       requirePending(meetup);
       const body = object(raw);
       const version = proposalVersion(body.proposalVersion);
-      const start = proposalWindow(meetup, body.start, body.nearby);
+      const window = proposalWindow(meetup, body.start, body.nearby);
+      const { start } = window;
       if (start === meetup.proposed_start) throw new ConflictException('This time is already proposed.');
+      if (version !== meetup.proposal_version) throw new ConflictException('The proposed time changed. Refresh and try again.');
+      const fits = await proposalScheduleFits(db, member, [{ id: meetup.id, ...window }]);
+      if (!fits.get(meetup.id)) throw new BadRequestException('Choose a time that fits your saved availability for the full meetup.');
       const [updated] = await db.query<{ id: number }[]>(`
         UPDATE meetups SET proposed_start = ?, proposal_version = proposal_version + 1
         WHERE id = ? AND confirmed_start IS NULL AND proposal_version = ? RETURNING id
