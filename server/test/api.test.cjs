@@ -6,10 +6,12 @@ const { dirname, join } = require('node:path');
 const { test } = require('node:test');
 const { DataSource } = require('typeorm');
 const { bootstrapAdmin } = require('../dist/admin.js');
+const { activeAvailability, meetupSuggestions } = require('../dist/availability.js');
 const { hashPassword, newToken, tokenHash, verifyPassword } = require('../dist/credentials.js');
 const { Database, openDatabase } = require('../dist/database.js');
 const { createApp } = require('../dist/main.js');
 const { InitialSchema1760000000000, MemberAvailability1760000000001 } = require('../dist/migration.js');
+const { day, minute, pacificTime } = require('../dist/schedule.js');
 
 const adminCredentials = { username: 'crew-admin', password: 'admin-test-password' };
 const peerPassword = 'peer-test-password';
@@ -841,6 +843,21 @@ test('demo scenario discovery and reset require the root admin and seed a comple
     for (const member of demo) {
       assert.ok(JSON.parse(member.weekly_availability).length > 0, `${member.username} needs weekly hours`);
     }
+    const chatMembers = demo.filter(member => member.active && member.share_chat);
+    // A suggestion covering the entire shift proves continuous coverage, including on DST Sundays.
+    for (const monday of ['2026-12-07', '2027-03-08', '2027-11-01']) {
+      const weekStart = Date.parse(monday);
+      const schedules = await db.run(sql => activeAvailability(sql, chatMembers, {
+        start: pacificTime(weekStart), end: pacificTime(weekStart + 7 * day),
+      }));
+      const shift = 8 * 60 * minute;
+      for (let wall = weekStart; wall < weekStart + 7 * day; wall += shift) {
+        const start = pacificTime(wall);
+        const end = pacificTime(wall + shift);
+        const [coverage] = await meetupSuggestions(schedules, { start, end }, operator.id, end - start, start - 1);
+        assert.ok(coverage?.count >= 2, `Fewer than two chat members cover the shift at ${new Date(start).toISOString()}`);
+      }
+    }
     const newRoot = await login('dylanh', rootPassword);
     assert.equal(newRoot.status, 204);
     assert.deepEqual((await call('/me/availability', { cookie: newRoot.cookie })).data, { windows: [], weekly: [] });
@@ -866,11 +883,13 @@ test('demo scenario discovery and reset require the root admin and seed a comple
     start: '2026-12-12T03:00:00.000Z', end: '2026-12-12T04:00:00.000Z', count: 7, includesMe: true,
   });
   const workshop = await detail('Planning Workshop');
-  assert.equal(workshop.responded, 2);
+  assert.equal(workshop.responded, 8);
   assert.deepEqual(workshop.suggestions, []);
   const coffee = await detail('Tuesday Coffee');
-  assert.equal(coffee.responded, 0);
-  assert.deepEqual(coffee.suggestions, []);
+  assert.equal(coffee.responded, 6);
+  assert.deepEqual(coffee.suggestions[0], {
+    start: '2026-12-08T08:00:00.000Z', end: '2026-12-08T08:30:00.000Z', count: 2, includesMe: false,
+  });
   assert.equal((await detail('Coffee and a Walk')).confirmedStart, '2026-12-12T18:00:00.000Z');
   assert.equal((await detail('Board Game Afternoon')).confirmedStart, '2026-12-13T21:00:00.000Z');
 });

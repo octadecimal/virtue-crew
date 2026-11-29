@@ -17,6 +17,15 @@ function crewDemo(now: number) {
   const weekly = (days: number[], start: string, end: string, exceptions: {
     date: string; start: string | null; end: string | null;
   }[] = []) => ({ days, start, end, exceptions });
+  // Each shift has two active members who share their chat availability.
+  const weekdays = [mon, tue, wed, thu, fri];
+  const weekend = [sat, sun];
+  const weekdayOvernight = weekly(weekdays, '00:00', '08:00');
+  const weekdayDaytime = weekly(weekdays, '08:00', '16:00');
+  const weekdayEvening = weekly(weekdays, '16:00', '00:00');
+  const weekendOvernight = weekly(weekend, '00:00', '08:00');
+  const weekendDaytime = weekly(weekend, '08:00', '16:00');
+  const weekendEvening = weekly(weekend, '16:00', '00:00');
   const dated = (weekday: number, start: string, end: string) =>
     ({ start: time(weekday, start), end: time(weekday, end) });
   interface DemoMember {
@@ -30,21 +39,21 @@ function crewDemo(now: number) {
     inactive?: true;
   }
   const members: DemoMember[] = [
-    { name: 'Maya Chen', areas: [northwest], admin: true, weekly: [weekly([fri], '18:00', '21:00'), weekly([sat], '09:00', '12:00')] },
-    { name: 'Jordan Lee', areas: [southwest], weekly: [weekly([fri], '17:00', '21:00'), weekly([sun], '12:00', '16:00')] },
-    { name: 'Priya Shah', areas: [henderson], phone: 'hidden', weekly: [weekly([fri], '18:00', '22:00'), weekly([sat], '09:00', '12:00')] },
+    { name: 'Maya Chen', areas: [northwest], admin: true, weekly: [weekdayEvening, weekly([sat], '09:00', '12:00')] },
+    { name: 'Jordan Lee', areas: [southwest], weekly: [weekdayEvening, weekly([sun], '12:00', '16:00')] },
+    { name: 'Priya Shah', areas: [henderson], phone: 'hidden', weekly: [weekendOvernight, weekly([fri], '18:00', '22:00'), weekly([sat], '09:00', '12:00')] },
     { name: 'Alex Rivera', areas: [northwest, eastside], chatOff: true, weekly: [weekly([fri], '18:00', '21:00'), weekly([sat], '10:00', '12:00')] },
-    { name: 'Sam Brooks', areas: [eastside], weekly: [weekly([fri], '19:00', '22:00'), weekly([sun], '12:00', '16:00')] },
-    { name: 'Riley Park', areas: [henderson], weekly: [weekly([fri], '18:00', '21:00', [{ date: date(fri), start: null, end: null }])] },
-    { name: 'Cameron Diaz', areas: [southwest], phone: 'hidden', weekly: [weekly([sat], '09:00', '13:00')] },
-    { name: 'Casey Nguyen', areas: [eastside], weekly: [weekly([sun], '11:00', '15:00')] },
+    { name: 'Sam Brooks', areas: [eastside], weekly: [weekendDaytime, weekly([fri], '19:00', '22:00')] },
+    { name: 'Riley Park', areas: [henderson], weekly: [weekendDaytime, weekly([fri], '18:00', '21:00', [{ date: date(fri), start: null, end: null }])] },
+    { name: 'Cameron Diaz', areas: [southwest], phone: 'hidden', weekly: [weekdayOvernight, weekendEvening, weekly([sat], '09:00', '13:00')] },
+    { name: 'Casey Nguyen', areas: [eastside], weekly: [weekdayOvernight, weekly([sun], '11:00', '15:00')] },
     { name: 'Avery Reed', areas: [northwest], chatOff: true, weekly: [weekly([mon, wed], '18:00', '21:00')] },
-    { name: 'Drew Patel', areas: [henderson], weekly: [weekly([sat], '09:00', '12:00', [{ date: date(sat), start: '12:00', end: '15:00' }])] },
-    { name: 'Morgan Bell', areas: [southwest], phone: 'hidden', weekly: [weekly([fri], '22:00', '02:00')] },
-    { name: 'Jamie Cruz', areas: [northwest, henderson], weekly: [weekly([mon], '19:00', '22:00'), weekly([sun], '12:00', '15:00')] },
+    { name: 'Drew Patel', areas: [henderson], weekly: [weekdayDaytime, weekly([sat], '09:00', '12:00', [{ date: date(sat), start: '12:00', end: '15:00' }])] },
+    { name: 'Morgan Bell', areas: [southwest], phone: 'hidden', weekly: [weekendOvernight, weekly([fri], '22:00', '02:00')] },
+    { name: 'Jamie Cruz', areas: [northwest, henderson], weekly: [weekdayDaytime, weekly([mon], '19:00', '22:00'), weekly([sun], '12:00', '15:00')] },
     { name: 'Quinn Baker', areas: [eastside], chatOff: true, weekly: [weekly([mon], '17:30', '20:30')], window: dated(fri, '18:00', '20:00') },
     { name: 'Rowan Kim', areas: [southwest], phone: 'hidden', chatOff: true, weekly: [weekly([wed], '17:00', '19:30')], window: dated(fri, '19:00', '21:00') },
-    { name: 'Taylor James', areas: [henderson], weekly: [weekly([mon], '12:00', '14:00')], window: dated(thu, '18:00', '19:00') },
+    { name: 'Taylor James', areas: [henderson], weekly: [weekendEvening, weekly([mon], '12:00', '14:00')], window: dated(thu, '18:00', '19:00') },
     { name: 'Devon Ellis', areas: [eastside], chatOff: true, weekly: [weekly([wed], '18:30', '21:00')], window: dated(thu, '18:30', '19:30') },
     { name: 'Skyler Moore', areas: [northwest], chatOff: true, weekly: [weekly([mon, wed], '08:00', '10:00')], window: dated(sat, '10:00', '12:00') },
     { name: 'Reese Young', areas: [], phone: 'blank', chatOff: true, weekly: [weekly([mon], '20:00', '22:00')] },
@@ -53,7 +62,7 @@ function crewDemo(now: number) {
   ];
   const meetups = [
     { title: 'Crew Dinner', organizer: 1, weekday: fri, duration: 60 },
-    { title: 'Planning Workshop', organizer: 15, weekday: thu, duration: 120 },
+    { title: 'Planning Workshop', organizer: 15, weekday: thu, duration: 540 },
     { title: 'Tuesday Coffee', organizer: 9, weekday: tue, duration: 30 },
     { title: 'Coffee and a Walk', organizer: 3, weekday: sat, duration: 60, confirmed: '10:00' },
     { title: 'Board Game Afternoon', organizer: 5, weekday: sun, duration: 120, confirmed: '13:00' },
