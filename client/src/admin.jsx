@@ -276,7 +276,7 @@ function Members({ generate, generating }) {
     action.run(async () => {
       await api(`/admin/members/${id}`, { method: 'PATCH', body });
       refresh();
-      if (body.active === false) crew.refresh();
+      if ('active' in body) crew.refresh();
     }, feedback);
   }
 
@@ -299,6 +299,17 @@ function Members({ generate, generating }) {
               </div>
               <p className="hint break-all">@{person.username}</p>
               {person.operatorManaged && <p className="hint">Account access is managed by the operator.</p>}
+              {!person.active && !person.operatorManaged && (
+                <div className="mt-3">
+                  <ConfirmAction title="Reactivate member" action={action}
+                    description={person.isAdmin
+                      ? `${person.displayName} will be able to sign in again with their existing admin access.`
+                      : `${person.displayName} will be able to sign in to Virtue Crew again.`}
+                    onConfirm={() => update(person.id, { active: true }, 'Member reactivated.')}>
+                    Reactivate member
+                  </ConfirmAction>
+                </div>
+              )}
               {person.active && !person.operatorManaged && (
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Button variant="quiet" disabled={generating || action.pending} onClick={() => generate(person.id)}>

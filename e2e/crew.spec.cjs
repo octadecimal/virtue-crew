@@ -340,6 +340,48 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
   }
 });
 
+app('a reactivated crew member can sign in with their existing admin access', async ({ app, page, browser }) => {
+  const login = 'returning-member';
+  const user = await browser.newPage();
+  try {
+    await page.goto(`${app.origin}/admin/developer`);
+    await signIn(page, username);
+    const users = page.getByRole('region', { name: 'Users' });
+    await users.getByLabel('Username').fill(login);
+    await users.getByLabel('Password').fill(password);
+    await users.getByRole('button', { name: 'Create user' }).click();
+    await expect(users.getByText(`Created user ${login}.`)).toBeVisible();
+    await page.getByRole('link', { name: 'Members', exact: true }).click();
+    const member = page.getByRole('listitem').filter({ hasText: `@${login}` });
+    const dialog = page.getByRole('alertdialog');
+    await member.getByRole('button', { name: 'Grant admin access' }).click();
+    await dialog.getByRole('button', { name: 'Grant admin access' }).click();
+    await expect(member.getByText('Admin', { exact: true })).toBeVisible();
+    await member.getByRole('button', { name: 'Deactivate member' }).click();
+    await dialog.getByRole('button', { name: 'Deactivate member' }).click();
+    await expect(member.getByText('Deactivated', { exact: true })).toBeVisible();
+
+    const reactivate = member.getByRole('button', { name: 'Reactivate member' });
+    await expect(reactivate).toBeVisible();
+    await reactivate.click();
+    await expect(dialog.getByText(/admin access/i)).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(member.getByText('Deactivated', { exact: true })).toBeVisible();
+    await reactivate.click();
+    await dialog.getByRole('button', { name: 'Reactivate member' }).click();
+    await expect(page.getByText('Member reactivated.', { exact: true })).toBeVisible();
+    await expect(member.getByText('Admin', { exact: true })).toBeVisible();
+
+    await page.getByRole('link', { name: 'Crew', exact: true }).click();
+    await expect(page.getByText('2 members', { exact: true })).toBeVisible();
+    await user.goto(`${app.origin}/admin/members`);
+    await signIn(user, login);
+    await expect(user.getByRole('heading', { name: 'Crew members' })).toBeVisible();
+  } finally {
+    await user.close();
+  }
+});
+
 app('developer reset is restricted to the configured operator', async ({ app, browser }) => {
   const ordinary = await browser.newPage();
   await ordinary.goto(`${app.origin}/admin/developer`);

@@ -239,10 +239,10 @@ export class AdminController {
       const [member] = await db.query<Member[]>('SELECT * FROM members WHERE id = ?', [id(memberId)]);
       if (!member) throw new NotFoundException('Member not found.');
       if (isRootUsername(member.username)) throw new ForbiddenException('Only the operator manages root admin access.');
-      if (Object.keys(body).length !== 1 || !('isAdmin' in body || body.active === false)) {
+      if (Object.keys(body).length !== 1 || !('isAdmin' in body || 'active' in body)) {
         throw new BadRequestException('Choose one change for this member.');
       }
-      const active = body.active === false ? 0 : member.active;
+      const active = 'active' in body ? Number(flag(body.active, 'Active status')) : member.active;
       const isAdmin = 'isAdmin' in body ? Number(flag(body.isAdmin, 'Administrator status')) : member.is_admin;
       if (actor.id === member.id && (!active || !isAdmin)) {
         throw new ForbiddenException('You cannot deactivate or remove administrator access from your own account.');
