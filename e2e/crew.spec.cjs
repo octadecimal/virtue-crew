@@ -489,6 +489,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
 
     await admin.goto(`${app.origin}/meetups/new`);
     await admin.getByLabel('Title', { exact: true }).fill(meetup);
+    await admin.getByLabel('Location', { exact: true }).fill('  Coffee shop counter  ');
     await expect(admin.locator('input[type="date"]')).toHaveCount(1);
     await admin.getByLabel('Date', { exact: true }).fill(date);
     await admin.getByLabel('Duration (minutes)').fill('60');
@@ -496,7 +497,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(admin).toHaveURL(/\/meetups\/\d+$/);
     const path = new URL(admin.url()).pathname;
     const createdMeetup = await (await adminDevice.request.get(`${app.origin}/api${path}`)).json();
-    expect(createdMeetup).toMatchObject({ startDate: date, endDate: date });
+    expect(createdMeetup).toMatchObject({ startDate: date, endDate: date, meetingSpot: 'Coffee shop counter' });
     await openFreeTime(admin);
     await admin.getByRole('button', { name: 'Add weekly window' }).click();
     const weekly = admin.getByRole('group', { name: 'Weekly window 1', exact: true });
@@ -513,6 +514,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
 
     await member.goto(`${app.origin}${path}`);
     await expect(member.getByRole('heading', { name: meetup })).toBeVisible();
+    await expect(member.getByText('Coffee shop counter', { exact: true })).toBeVisible();
     await expect(member.getByRole('button', { name: 'Try nearby dates' })).toHaveCount(0);
     await openFreeTime(member);
     const availabilityWrite = () => member.waitForRequest(request =>
@@ -578,7 +580,9 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(admin.getByText('2/2', { exact: true })).toBeVisible();
     await admin.getByRole('button', { name: 'Confirm this time' }).first().click();
     const confirmation = admin.getByRole('alertdialog');
-    await confirmation.getByRole('textbox', { name: 'Meeting spot' }).fill('  Coffee shop patio  ');
+    const location = confirmation.getByRole('textbox', { name: 'Location' });
+    await expect(location).toHaveValue('Coffee shop counter');
+    await location.fill('  Coffee shop patio  ');
     await confirmation.getByRole('button', { name: 'Confirm meetup', exact: true }).click();
     await expect(admin.getByLabel('Meetup link')).toHaveValue(`${app.origin}${path}`);
     await expect(admin.getByText('Coffee shop patio', { exact: true })).toBeVisible();
@@ -628,6 +632,7 @@ app('an organizer can opt in to nearby dates and confirm a time', async ({ app, 
   await page.goto(`${app.origin}/meetups/new`);
   await signIn(page, username);
   await page.getByLabel('Title', { exact: true }).fill(title);
+  await page.getByLabel('Location', { exact: true }).fill('Library lobby');
   await page.getByLabel('Date', { exact: true }).fill(date);
   await page.getByRole('button', { name: 'Create meetup' }).click();
   await expect(page).toHaveURL(/\/meetups\/\d+$/);
@@ -653,7 +658,9 @@ app('an organizer can opt in to nearby dates and confirm a time', async ({ app, 
   await expect(results.getByText('1/1', { exact: true })).toBeVisible();
   await results.getByRole('button', { name: 'Confirm this time' }).click();
   const confirmation = page.getByRole('alertdialog');
-  await expect(confirmation.getByRole('textbox', { name: 'Meeting spot' })).toHaveValue('');
+  const location = confirmation.getByRole('textbox', { name: 'Location' });
+  await expect(location).toHaveValue('Library lobby');
+  await location.clear();
   await confirmation.getByRole('button', { name: 'Confirm meetup', exact: true }).click();
   await expect(page.getByLabel('Meetup link')).toHaveValue(`${app.origin}${path}`);
   const nearbyHeading = new Intl.DateTimeFormat('en-US', {
