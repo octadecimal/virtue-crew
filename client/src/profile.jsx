@@ -57,7 +57,10 @@ export function Profile() {
           <div>
             <h2>Only Virtue Crew members can see your profile</h2>
             <p className="mt-1 text-xs text-muted">
-              Virtue Crew is invite-only, and your profile isn’t public. Under <strong className="text-foreground">What you share</strong>, choose whether to show your phone number and email address. If you share call availability, members see you’re open to calls for help or a chat only during your saved free time.
+              Virtue Crew is invite-only, and your profile isn’t public. Under <strong className="text-foreground">What you share</strong>, choose whether to show your phone number and email address.
+            </p>
+            <p className="mt-2 text-xs text-muted">
+              If you share call availability, members see you’re open to calls for help or a chat only during your saved free time.
             </p>
           </div>
         </div>
