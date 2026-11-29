@@ -247,6 +247,26 @@
     @apply grid grid-cols-2 gap-[18px];
   }
 
+  .profile-page {
+    padding-bottom: 64px;
+  }
+
+  .profile-save {
+    @apply pointer-events-none fixed z-[9] mt-0;
+    bottom: 16px;
+    left: 50%;
+    width: min(calc(100% - 48px), 752px);
+    transform: translateX(-50%);
+  }
+
+  .profile-save .button {
+    @apply pointer-events-auto;
+  }
+
+  .profile-save .feedback:not(:empty) {
+    @apply bg-background;
+  }
+
   .profile-photo {
     @apply flex items-center gap-3;
   }
@@ -618,6 +638,23 @@
 
   .form-actions .hint {
     @apply max-w-none;
+  }
+
+  .profile-save {
+    @apply inset-x-0 flex-col-reverse gap-0;
+    bottom: calc(61px + env(safe-area-inset-bottom, 0px));
+    width: 100%;
+    transform: none;
+  }
+
+  .profile-save .button {
+    @apply w-full rounded-none;
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+  }
+
+  .profile-save .feedback {
+    @apply w-full bg-background px-4;
   }
 
   .phone-link, .email-link {

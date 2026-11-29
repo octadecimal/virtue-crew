@@ -48,7 +48,7 @@ export function Profile() {
   }
 
   return (
-    <>
+    <div className="profile-page">
       <Intro eyebrow="A little about you" title="Your profile">
         <p className="subtitle max-w-none">Help the crew recognize you. Choose how you’d like to stay in touch.</p>
       </Intro>
@@ -122,7 +122,7 @@ export function Profile() {
             hint="A short introduction is encouraged but optional. Only crew members can see it." disabled={save.pending}
             className="resize-y" value={form.aboutMe.get()} onChange={(event) => form.aboutMe.set(event.target.value)} />
         </div>
-        <div className="form-actions">
+        <div className="form-actions profile-save">
           <Button type="submit" disabled={photoBusy}>Save profile</Button>
           <Feedback action={save} />
         </div>
@@ -136,6 +136,6 @@ export function Profile() {
         })}>Sign out</Button>
         <Feedback action={logout} />
       </footer>
-    </>
+    </div>
   );
 }
