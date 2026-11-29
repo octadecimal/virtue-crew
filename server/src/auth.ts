@@ -15,6 +15,8 @@ const sessionLifetime = 30 * 24 * 60 * 60 * 1000;
 const loginInterval = 15 * 60 * 1000;
 const loginLimit = 15;
 
+export type ContactAudience = 'everyone' | 'selected' | 'onlyMe';
+
 export interface Member {
   id: number;
   username: string;
@@ -23,8 +25,8 @@ export interface Member {
   phone: string;
   email: string;
   about_me: string;
-  share_phone: number;
-  share_email: number;
+  phone_audience: ContactAudience;
+  email_audience: ContactAudience;
   share_chat: number;
   areas: string;
   has_edited_profile: number;

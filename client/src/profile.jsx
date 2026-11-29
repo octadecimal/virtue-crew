@@ -1,47 +1,69 @@
 import { useHookstate } from '@hookstate/core';
 import { Lock } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
 import { request, useAction } from './api.js';
 import { photoPrefix, photoTypes, preparePhoto } from './profile-photo.js';
-import { Avatar, Button, Feedback, Field, Intro, Setting } from './ui.jsx';
+import { Avatar, Button, Feedback, Field, Intro, Loading, RequestError, Setting } from './ui.jsx';
 
 const areas = ['Northwest', 'Southwest', 'Eastside', 'Henderson'];
+const contactFields = ['phone', 'email'];
+const memberNames = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
+
+function profileForm({
+  displayName, phone, email, aboutMe, areas, phoneAudience, emailAudience, phoneMemberIds, emailMemberIds, shareChat,
+}) {
+  return { displayName, phone, email, aboutMe, areas, phoneAudience, emailAudience, phoneMemberIds, emailMemberIds, shareChat };
+}
 
 export function Profile() {
   const { member, setMember, api, crew } = useOutletContext();
-  const form = useHookstate({
-    displayName: member.displayName,
-    phone: member.phone,
-    email: member.email,
-    aboutMe: member.aboutMe,
-    areas: member.areas,
-    sharePhone: member.sharePhone,
-    shareEmail: member.shareEmail,
-    shareChat: member.shareChat,
-  });
+  const form = useHookstate(profileForm(member));
   const save = useAction();
   const logout = useAction();
   const photoAction = useAction();
   const fileInput = useRef(null);
   const choosePhoto = useRef(null);
   const [draftPhoto, setDraftPhoto] = useState();
+  const [editingMembers, setEditingMembers] = useState(null);
+  const { refresh } = crew;
+  const otherMembers = (crew.data ?? []).filter((person) => person.id !== member.id);
+  const names = new Map();
+  for (const { displayName } of otherMembers) {
+    const key = displayName.toLowerCase();
+    names.set(key, (names.get(key) ?? 0) + 1);
+  }
+  const peers = otherMembers.map((person) => {
+    const ambiguousName = names.get(person.displayName.toLowerCase()) > 1;
+    const pickerName = ambiguousName ? `${person.displayName} · Member #${person.id}` : person.displayName;
+    return { ...person, ambiguousName, pickerName };
+  });
   const photoUrl = draftPhoto === undefined ? member.photoUrl : draftPhoto;
   const photoBusy = save.pending || logout.pending || photoAction.pending;
+
+  useEffect(() => { refresh(); }, [refresh]);
 
   function submit(event) {
     event.preventDefault();
     if (photoBusy) return;
     save.run(async () => {
       const body = { ...form.get({ noproxy: true }) };
-      if (body.phone === member.phone) delete body.phone;
-      if (body.email === member.email) delete body.email;
-      if (body.shareEmail === member.shareEmail) delete body.shareEmail;
+      for (const field of contactFields) {
+        const audience = `${field}Audience`;
+        const memberIds = `${field}MemberIds`;
+        const sameAudience = body[audience] === member[audience];
+        if (body[field] === member[field]) delete body[field];
+        if (body[audience] !== 'selected'
+          || (sameAudience && body[memberIds].length === member[memberIds].length
+            && body[memberIds].every((id) => member[memberIds].includes(id)))) {
+          delete body[memberIds];
+        }
+        if (sameAudience) delete body[audience];
+      }
       if (draftPhoto !== undefined) body.photo = draftPhoto?.slice(photoPrefix.length) ?? null;
       const updated = await api('/me', { method: 'PATCH', body });
-      const { displayName, phone, email, aboutMe, areas, sharePhone, shareEmail, shareChat } = updated;
-      form.set({ displayName, phone, email, aboutMe, areas, sharePhone, shareEmail, shareChat });
+      form.set(profileForm(updated));
       setMember(updated);
       setDraftPhoto(undefined);
       crew.refresh();
@@ -57,7 +79,7 @@ export function Profile() {
           <div>
             <h2>Only Virtue Crew members can see your profile</h2>
             <p className="mt-1 text-xs text-muted">
-              Virtue Crew is invite-only, and your profile isn’t public. Under <strong className="text-foreground">What you share</strong>, choose whether to show your phone number and email address. If you share call availability, members see you’re open to calls for help or a chat only during your saved free time.
+              Virtue Crew is invite-only. Under <strong className="text-foreground">What you share</strong>, choose who can see your phone number and email address. If you share call availability, members see you’re open to calls for help or a chat only during your saved free time.
             </p>
           </div>
         </div>
@@ -94,10 +116,10 @@ export function Profile() {
               value={form.displayName.get()} onChange={(event) => form.displayName.set(event.target.value)} />
           </div>
           <Field label="Phone number" name="phone" type="tel" autoComplete="tel" optional maxLength={40}
-            hint="Choose whether to share your phone number with Crew below." disabled={save.pending}
+            hint="Choose who can see your phone number below." disabled={save.pending}
             value={form.phone.get()} onChange={(event) => form.phone.set(event.target.value)} />
           <Field label="Email address" name="email" type="email" autoComplete="email" optional maxLength={254}
-            hint="Choose whether to share your email address with Crew below." disabled={save.pending}
+            hint="Choose who can see your email address below." disabled={save.pending}
             value={form.email.get()} onChange={(event) => form.email.set(event.target.value)} />
           <fieldset className="col-span-full" aria-describedby="area-help" disabled={save.pending}>
             <legend className="text-xs font-semibold">Preferred meetup areas <span className="optional">Optional</span></legend>
@@ -118,10 +140,21 @@ export function Profile() {
         </div>
         <section className="mt-6" aria-labelledby="sharing-title">
           <h2 className="mb-3" id="sharing-title">What you share</h2>
-          <Setting title="Share my phone number" description="Show my number in the Crew directory and on my member page."
-            checked={form.sharePhone.get()} onCheckedChange={(checked) => form.sharePhone.set(checked)} disabled={save.pending} />
-          <Setting title="Share my email address" description="Show my email address in the Crew directory and on my member page."
-            checked={form.shareEmail.get()} onCheckedChange={(checked) => form.shareEmail.set(checked)} disabled={save.pending} />
+          {contactFields.map((field) => {
+            const audience = form[`${field}Audience`];
+            const memberIds = form[`${field}MemberIds`];
+            return (
+              <ContactSharing key={field} label={field === 'phone' ? 'Phone number' : 'Email address'}
+                value={form[field].get()} audience={audience.get()} memberIds={memberIds.get()}
+                crew={crew} peers={peers} disabled={save.pending}
+                editing={editingMembers === field} onEdit={(open) => setEditingMembers(open ? field : null)}
+                onChange={(value) => {
+                  audience.set(value);
+                  setEditingMembers(value === 'selected' ? field : null);
+                }}
+                onToggle={(id, checked) => memberIds.set((ids) => checked ? [...ids, id] : ids.filter((item) => item !== id))} />
+            );
+          })}
           <Setting title="Show when I’m available to call"
             description="Use my saved availability to show a badge in Crew. No need to enter hours again."
             checked={form.shareChat.get()} onCheckedChange={(checked) => form.shareChat.set(checked)} disabled={save.pending} />
@@ -147,5 +180,87 @@ export function Profile() {
         <Feedback action={logout} />
       </footer>
     </div>
+  );
+}
+
+function ContactSharing({ label, value, audience, memberIds, crew, peers, disabled, editing, onEdit, onChange, onToggle }) {
+  const id = useId();
+  const editButton = useRef(null);
+  const names = peers.filter((person) => memberIds.includes(person.id)).map((person) => person.pickerName);
+  const summary = !memberIds.length
+    ? 'Only you can see this until you select someone.'
+    : `Shared with ${names.length === memberIds.length ? memberNames.format(names) : `${memberIds.length} selected members`}`;
+
+  return (
+    <div className="border-t border-border py-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
+        <div className="min-w-0">
+          <label htmlFor={id} className="block text-xs font-semibold">{label}<span className="sr-only"> audience</span></label>
+          {value && <p className="hint mt-1 break-all">{value}</p>}
+        </div>
+        <select id={id} className="control !w-auto max-w-full" value={audience} disabled={disabled}
+          onChange={(event) => onChange(event.target.value)}>
+          <option value="onlyMe">Only me</option>
+          <option value="selected">Selected members</option>
+          <option value="everyone">Everyone in Crew</option>
+        </select>
+      </div>
+      {audience === 'selected' && (
+        <>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3">
+            <p className="hint min-w-0 break-words">{summary}</p>
+            <Button variant="quiet" ref={editButton} disabled={disabled}
+              aria-label={`Edit members for ${label.toLowerCase()}`} aria-expanded={editing}
+              onClick={() => onEdit(!editing)}>Edit members</Button>
+          </div>
+          {editing && <MemberPicker peers={peers} crew={crew} memberIds={memberIds}
+            disabled={disabled} onToggle={onToggle} onDone={() => {
+              onEdit(false);
+              editButton.current.focus();
+            }} />}
+        </>
+      )}
+    </div>
+  );
+}
+
+function MemberPicker({ peers, crew, memberIds, disabled, onToggle, onDone }) {
+  const [query, setQuery] = useState('');
+  const matches = peers.filter((person) => person.displayName.toLowerCase().includes(query.trim().toLowerCase()));
+
+  return (
+    <fieldset className="panel mt-2 min-w-0" disabled={disabled} onKeyDown={(event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onDone();
+      }
+    }}>
+      <legend className="px-1 text-xs font-semibold">Choose members</legend>
+      <Field label="Search members" type="search" value={query} autoFocus
+        onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault(); }} />
+      {crew.error && <RequestError onRetry={crew.refresh}>{crew.error}</RequestError>}
+      {!crew.data && !crew.error && <Loading />}
+      {crew.data && (
+        <div className="mt-2 grid max-h-60 gap-1 overflow-auto p-1">
+          {matches.map((person) => (
+            <div key={person.id} className="flex items-center gap-2">
+              <label className="area-option min-w-0 flex-1">
+                <input type="checkbox" checked={memberIds.includes(person.id)}
+                  onChange={(event) => onToggle(person.id, event.target.checked)} />
+                <span className="min-w-0 break-words">{person.pickerName}</span>
+              </label>
+              {person.ambiguousName && (
+                <a href={`/crew/${person.id}`} target="_blank" rel="noopener"
+                  className="text-link flex min-h-11 shrink-0 items-center text-xs"
+                  aria-label={`View profile for ${person.pickerName} (opens in a new tab)`}>View profile</a>
+              )}
+            </div>
+          ))}
+          {!matches.length && <p className="hint" role="status">{peers.length ? 'No matching members.' : 'No other members yet.'}</p>}
+        </div>
+      )}
+      <Button className="mt-2" onClick={onDone}>Done</Button>
+    </fieldset>
   );
 }

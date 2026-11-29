@@ -379,7 +379,7 @@
     @apply col-span-full block w-fit max-w-full py-3;
   }
 
-  .crew-contact-icon, .crew-member .crew-mobile-label {
+  .crew-contact-icon {
     @apply hidden;
   }
 
@@ -773,8 +773,7 @@
   }
 
   .crew-member {
-    @apply grid min-w-0 grid-cols-[minmax(0,1fr)_auto] grid-rows-[38px_30px_30px] gap-x-2 rounded-[14px];
-    height: 128px;
+    @apply grid min-w-0 auto-rows-[30px] grid-cols-[minmax(0,1fr)_auto] grid-rows-[38px] gap-x-2 rounded-[14px];
     padding: 12px 16px;
   }
 
@@ -809,12 +808,8 @@
     font-size: 15px;
   }
 
-  .crew-member .crew-contact-icon, .crew-member .phone-link .crew-mobile-label {
+  .crew-member .crew-contact-icon {
     @apply block shrink-0;
-  }
-
-  .crew-member .crew-desktop-label {
-    @apply hidden;
   }
 
   .invite-create, .copy-row {

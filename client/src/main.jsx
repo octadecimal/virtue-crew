@@ -224,18 +224,16 @@ function CrewContact({ person, directory }) {
   const emailIcon = directory && <Mail className="crew-contact-icon" size={14} aria-hidden="true" />;
   return (
     <>
-      {person.phone
-        ? <a className="phone-link text-link" href={`tel:+1${person.phone.replace(/-/g, '')}`}>
-            {phoneIcon}<span>{person.phone}</span>
-          </a>
-        : directory && <span className="phone-link text-muted">
-            {phoneIcon}<span className="crew-desktop-label">Phone hidden</span><span className="crew-mobile-label">Phone not shared</span>
-          </span>}
-      {person.email
-        ? <a className="email-link text-link" href={`mailto:${encodeURIComponent(person.email).replace('%40', '@')}`} title={directory ? person.email : undefined}>
-            {emailIcon}<span>{person.email}</span>
-          </a>
-        : directory && <span className="email-link crew-mobile-label text-muted">{emailIcon}Email not shared</span>}
+      {person.phone && (
+        <a className="phone-link text-link" href={`tel:+1${person.phone.replace(/-/g, '')}`}>
+          {phoneIcon}<span>{person.phone}</span>
+        </a>
+      )}
+      {person.email && (
+        <a className="email-link text-link" href={`mailto:${encodeURIComponent(person.email).replace('%40', '@')}`} title={directory ? person.email : undefined}>
+          {emailIcon}<span>{person.email}</span>
+        </a>
+      )}
       {person.availableToChat && (
         <div className="chat-status">
           <span className="font-semibold text-success"><span className="dot" aria-hidden="true" />Available to call</span>

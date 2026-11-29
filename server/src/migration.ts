@@ -229,3 +229,27 @@ export class DemoDataProvenance1760000000008 implements MigrationInterface {
     }
   }
 }
+
+export class MemberContactAudiences1760000000009 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    for (const field of ['phone', 'email']) {
+      await db.query(`ALTER TABLE members ADD COLUMN ${field}_audience TEXT NOT NULL DEFAULT 'everyone'
+        CHECK (${field}_audience IN ('everyone', 'selected', 'onlyMe'))`);
+      await db.query(`UPDATE members SET ${field}_audience = 'onlyMe' WHERE share_${field} <> 1`);
+    }
+    await db.query(`CREATE TABLE member_contact_grants (
+      owner_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      field TEXT NOT NULL CHECK (field IN ('phone', 'email')),
+      member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      PRIMARY KEY (owner_id, field, member_id),
+      CHECK (owner_id <> member_id)
+    )`);
+    await db.query('CREATE INDEX contact_grants_by_member ON member_contact_grants(member_id)');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE member_contact_grants');
+    await db.query('ALTER TABLE members DROP COLUMN email_audience');
+    await db.query('ALTER TABLE members DROP COLUMN phone_audience');
+  }
+}

@@ -90,12 +90,13 @@ async function prepareCrewDemo(password: string) {
     for (const [index, member] of members.entries()) {
       const number = String(index + 1).padStart(2, '0');
       const [inserted] = await db.query<{ id: number }[]>(`
-        INSERT INTO members(username, password_hash, display_name, phone, email, share_phone, share_chat, areas,
+        INSERT INTO members(username, password_hash, display_name, phone, email, phone_audience, share_phone, share_chat, areas,
           weekly_availability, is_admin, active, has_edited_profile, is_seeded, seed_password, seed_fields, seed_weekly_rules)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, ?, ?) RETURNING id
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, ?, ?) RETURNING id
       `, [
         'demo' + number, hashes[index], member.name, member.phone === 'blank' ? '' : '+170255501' + number,
-        member.email ?? '', Number(member.phone === undefined), Number(!member.chatOff), JSON.stringify(member.areas),
+        member.email ?? '', member.phone === undefined ? 'everyone' : 'onlyMe', Number(member.phone === undefined),
+        Number(!member.chatOff), JSON.stringify(member.areas),
         JSON.stringify(member.weekly), Number(Boolean(member.admin)), Number(!member.inactive),
         JSON.stringify(Object.keys(seedFieldDefaults(''))), JSON.stringify(member.weekly),
       ]);
