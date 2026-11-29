@@ -1,4 +1,4 @@
-const protectedPath = /^\/(?:meetups(?:\/(?:new|[0-9]+))?|free-time|crew|profile|admin(?:\/(?:invites|members))?)?\/?$/i;
+const protectedPath = /^\/(?:meetups(?:\/(?:new|[0-9]+))?|free-time|crew|profile|admin(?:\/(?:invites|members|users|developer))?)?\/?$/i;
 
 export function signInDestination(params) {
   const next = params.get('next');

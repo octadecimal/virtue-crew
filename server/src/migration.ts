@@ -98,3 +98,15 @@ export class RootAdmin1760000000002 implements MigrationInterface {
     throw new Error('Removing the root admin credential marker requires an operator to retire the root account first.');
   }
 }
+
+export class MemberLastLogin1760000000003 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    // The earlier Developer preview added this column under a different migration ID.
+    if (await db.hasColumn('members', 'last_login_at')) return;
+    await db.query('ALTER TABLE members ADD COLUMN last_login_at INTEGER');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE members DROP COLUMN last_login_at');
+  }
+}
