@@ -4,7 +4,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import type { EntityManager } from 'typeorm';
-import { activeAvailability, availableMembers, parseWeekly, parseWindows } from './availability';
+import { activeAvailability, availableMembers, parseWeekly, parseWindows, partitionWeeklyRules } from './availability';
 import { Accounts, type LinkKind, type Member } from './auth';
 import { newToken, tokenHash } from './credentials';
 import { flag, id, object, trimmed } from './input';
@@ -125,6 +125,12 @@ export class MemberController {
       const shareEmail = 'shareEmail' in body ? Number(flag(body.shareEmail, 'Email sharing')) : member.share_email;
       const shareChat = 'shareChat' in body ? Number(flag(body.shareChat, 'Chat sharing')) : member.share_chat;
       const areas = 'areas' in body ? memberAreas(body.areas) : member.areas;
+      const next = {
+        display_name: display, phone, email, about_me: aboutMe,
+        share_phone: sharePhone, share_email: shareEmail, share_chat: shareChat, areas,
+      };
+      const changed: string[] = (Object.keys(next) as (keyof typeof next)[]).filter(field => next[field] !== member[field]);
+      const untouched: string[] = JSON.parse(member.seed_fields);
       if (body.photo === null) {
         await db.query('DELETE FROM member_photos WHERE member_id = ?', [member.id]);
       } else if ('photo' in body) {
@@ -132,9 +138,11 @@ export class MemberController {
       }
       const [updated] = await db.query<Member[]>(`
         UPDATE members SET display_name = ?, phone = ?, email = ?, about_me = ?,
-          share_phone = ?, share_email = ?, share_chat = ?, areas = ?, has_edited_profile = 1
+          share_phone = ?, share_email = ?, share_chat = ?, areas = ?, has_edited_profile = 1,
+          seed_profile_edited = seed_profile_edited OR (is_seeded AND ?), seed_fields = ?
         WHERE id = ? RETURNING *
-      `, [display, phone, email, aboutMe, sharePhone, shareEmail, shareChat, areas, member.id]);
+      `, [display, phone, email, aboutMe, sharePhone, shareEmail, shareChat, areas,
+        Number(changed.length > 0 || 'photo' in body), JSON.stringify(untouched.filter(field => !changed.includes(field))), member.id]);
       return profile(db, updated);
     }, { transaction: true });
   }
@@ -168,7 +176,12 @@ export class MemberController {
       const remove = replace ? [] : parseWindows(body.remove);
       const weekly = replace || 'weekly' in body ? parseWeekly(body.weekly) : undefined;
       if (weekly) {
-        await db.query('UPDATE members SET weekly_availability = ? WHERE id = ?', [JSON.stringify(weekly), member.id]);
+        const saved = JSON.stringify(weekly);
+        const seeded = partitionWeeklyRules(JSON.parse(member.seed_weekly_rules), weekly).matched;
+        await db.query(`
+          UPDATE members SET weekly_availability = ?, seed_weekly_edited = is_seeded, seed_weekly_rules = ?
+          WHERE id = ? AND weekly_availability <> ?
+        `, [saved, JSON.stringify(seeded), member.id, saved]);
       }
       if (replace) {
         await db.query('DELETE FROM member_availability WHERE member_id = ?', [member.id]);
@@ -178,8 +191,10 @@ export class MemberController {
           [member.id, start, end]);
       }
       for (const { start, end } of windows) {
-        await db.query('INSERT OR IGNORE INTO member_availability(member_id, start, end) VALUES (?, ?, ?)',
-          [member.id, start, end]);
+        await db.query(`
+          INSERT INTO member_availability(member_id, start, end) VALUES (?, ?, ?)
+          ON CONFLICT(member_id, start, end) DO UPDATE SET is_seeded = 0 WHERE is_seeded = 1
+        `, [member.id, start, end]);
       }
     }, { transaction: true });
   }
@@ -262,9 +277,14 @@ export class AdminController {
       if (actor.id === member.id && (!active || !isAdmin)) {
         throw new ForbiddenException('You cannot deactivate or remove administrator access from your own account.');
       }
+      const roleChanged = isAdmin !== member.is_admin;
+      const seedFields: string[] = JSON.parse(member.seed_fields);
       const [updated] = await db.query<Member[]>(
-        'UPDATE members SET active = ?, is_admin = ? WHERE id = ? RETURNING *',
-        [active, isAdmin, member.id],
+        `UPDATE members SET active = ?, is_admin = ?,
+          seed_access_edited = seed_access_edited OR (is_seeded AND ?), seed_fields = ?
+          WHERE id = ? RETURNING *`,
+        [active, isAdmin, Number(roleChanged || active !== member.active),
+          JSON.stringify(seedFields.filter(field => !roleChanged || field !== 'is_admin')), member.id],
       );
       if (!active) {
         await db.query('DELETE FROM sessions WHERE member_id = ?', [member.id]);
