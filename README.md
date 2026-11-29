@@ -1,6 +1,6 @@
 # Virtue Crew
 
-Virtue Crew is an invite-only app for finding meetup times and staying in touch. In **My free time**, members save weekly hours and one-time windows. A weekly entry can cover several days, such as Monday through Friday from 5–9 pm. **Change one date** lets a member skip or replace a single occurrence. All meetups use these private schedules to suggest times that fit their dates and duration. Organizers see participation counts and can confirm a time for the crew. Dates and times use Las Vegas time.
+Virtue Crew is an invite-only app for finding meetup times and staying in touch. In **My Free Time**, members save weekly hours and one-time windows. A weekly entry can cover several days, such as Monday through Friday from 5–9 pm. **Change one date** lets a member skip or replace a single occurrence. All meetups use these private schedules to suggest times that fit their dates and duration. Organizers see participation counts and can confirm a time for the crew. Dates and times use Las Vegas time.
 
 ## Run locally
 
@@ -69,3 +69,7 @@ npm run test:e2e
 Playwright uses a temporary database and two isolated browser sessions. It exercises invite redemption, phone and area privacy, overlapping availability, and meetup confirmation. It restarts the production server and checks the saved session, profile, and confirmed meetup. CI runs the test against the extracted Node.js 24 release archive.
 
 See the [GCE deployment runbook](deploy/gce/README.md) for production setup and operations.
+
+## UI Copy
+
+Use title case for UI headings, navigation labels, and links that repeat those labels (for example, **My Free Time**).
