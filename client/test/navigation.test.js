@@ -10,6 +10,8 @@ test('sign-in restores local protected destinations with search and fragment', (
   assert.equal(from('/crew'), '/crew');
   assert.equal(from('/Crew'), '/Crew');
   assert.equal(from('/admin/members'), '/admin/members');
+  assert.equal(from('/admin/users'), '/admin/users');
+  assert.equal(from('/admin/developer'), '/admin/developer');
 });
 
 test('sign-in falls back for external references and public routes', () => {

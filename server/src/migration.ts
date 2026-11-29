@@ -83,3 +83,13 @@ export class MemberAvailability1760000000001 implements MigrationInterface {
     throw new Error('Member availability no longer records which meetup a window came from.');
   }
 }
+
+export class MemberLastLogin1760000000002 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE members ADD COLUMN last_login_at INTEGER');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE members DROP COLUMN last_login_at');
+  }
+}

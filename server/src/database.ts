@@ -2,7 +2,7 @@ import type { OnApplicationShutdown } from '@nestjs/common';
 import { mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { DataSource, type EntityManager } from 'typeorm';
-import { InitialSchema1760000000000, MemberAvailability1760000000001 } from './migration';
+import { InitialSchema1760000000000, MemberAvailability1760000000001, MemberLastLogin1760000000002 } from './migration';
 
 export class Database implements OnApplicationShutdown {
   private pending = Promise.resolve();
@@ -28,7 +28,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
     type: 'better-sqlite3',
     database,
     enableWAL: true,
-    migrations: [InitialSchema1760000000000, MemberAvailability1760000000001],
+    migrations: [InitialSchema1760000000000, MemberAvailability1760000000001, MemberLastLogin1760000000002],
     migrationsRun: true,
   });
   await source.initialize();

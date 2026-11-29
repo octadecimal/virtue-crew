@@ -113,6 +113,74 @@ async function signIn(page, login) {
 
 app.describe.configure({ timeout: 90_000 });
 
+app('an admin creates a user directly from Developer', async ({ app, browser }) => {
+  const admin = await browser.newPage();
+  const user = await browser.newPage();
+  try {
+    await admin.goto(`${app.origin}/admin/developer`);
+    await signIn(admin, username);
+    await expect(admin.getByText('1 member', { exact: true })).toBeVisible();
+    const section = admin.getByRole('region', { name: 'Users' });
+    await section.getByLabel('Username').fill('direct-user');
+    await section.getByLabel('Password').fill('direct-test-password');
+    await section.getByRole('button', { name: 'Create user' }).click();
+    await expect(section.getByText('Created user direct-user.')).toBeVisible();
+    await expect(section.getByLabel('Username')).toBeEmpty();
+    await expect(section.getByLabel('Password')).toBeEmpty();
+    await expect(admin.getByText('2 members', { exact: true })).toBeVisible();
+    await admin.setViewportSize({ width: 320, height: 800 });
+    const tabs = admin.getByRole('navigation', { name: 'Admin sections' });
+    for (const name of ['Invites', 'Members', 'Users', 'Developer']) await expect(tabs.getByRole('link', { name })).toBeVisible();
+    await tabs.getByRole('link', { name: 'Users' }).click();
+    const table = admin.getByRole('table');
+    const newUser = table.getByRole('row').filter({ hasText: 'direct-user' });
+    await expect(newUser).toContainText('No sign-in recorded');
+    await expect(newUser).toContainText('Member');
+    await expect(table.getByRole('row').filter({ hasText: username })).toContainText('Admin');
+    await expect(admin).toHaveURL(`${app.origin}/admin/users`);
+    await tabs.getByRole('link', { name: 'Developer' }).click();
+    await expect(admin).toHaveURL(`${app.origin}/admin/developer`);
+    await user.goto(`${app.origin}/login`);
+    await user.getByLabel('Username').fill('direct-user');
+    await user.getByLabel('Password').fill('direct-test-password');
+    await user.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(user).toHaveURL(`${app.origin}/`);
+    await tabs.getByRole('link', { name: 'Users' }).click();
+    await expect(admin.getByRole('row').filter({ hasText: 'direct-user' })).toContainText(/P[DS]T/);
+  } finally {
+    await admin.close();
+    await user.close();
+  }
+});
+
+app('developer reset requires confirmation and signs in with the replacement account', async ({ app, page }) => {
+  await page.goto(`${app.origin}/admin/developer`);
+  await signIn(page, username);
+  await expect(page).toHaveURL(`${app.origin}/admin/developer`);
+  await expect(page.getByRole('button', { name: 'Seed dummy data' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Reset database' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog.getByText(/permanently deletes all crew data and sessions/i)).toBeVisible();
+  await dialog.getByLabel('Your current password').fill('incorrect-password');
+  await dialog.getByLabel('New password for dylanh').fill('replacement-test-password');
+  await dialog.getByRole('button', { name: 'Reset database' }).click();
+  await expect(dialog.getByText('Current password is incorrect.')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole('button', { name: 'Reset database' }).click();
+  await expect(dialog.getByText('Current password is incorrect.')).toBeHidden();
+  await expect(dialog.getByLabel('New password for dylanh')).toBeEmpty();
+  await dialog.getByLabel('Your current password').fill(password);
+  await dialog.getByLabel('New password for dylanh').fill('replacement-test-password');
+  await dialog.getByRole('button', { name: 'Reset database' }).click();
+  await expect(page).toHaveURL(/\/login\?next=/);
+  await page.getByLabel('Username').fill('dylanh');
+  await page.getByLabel('Password').fill('replacement-test-password');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page).toHaveURL(`${app.origin}/admin/developer`);
+  await expect(page.getByRole('heading', { name: 'Database' })).toBeVisible();
+});
+
 app('two devices coordinate a meetup and keep their data after replacement', async ({ app, browser }) => {
   const adminDevice = await browser.newContext();
   const memberDevice = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });

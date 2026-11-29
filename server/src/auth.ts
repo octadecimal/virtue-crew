@@ -1,5 +1,5 @@
 import {
-  Body, ConflictException, Controller, ForbiddenException, Get, HttpCode, HttpException, Injectable,
+  BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, HttpCode, HttpException, Injectable,
   NotFoundException, Param, Post, Req, Res, UnauthorizedException,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
@@ -25,6 +25,7 @@ export interface Member {
   weekly_availability: string;
   is_admin: number;
   active: number;
+  last_login_at: number | null;
 }
 
 export type LinkKind = 'invite' | 'reset';
@@ -58,10 +59,20 @@ function linkHash(token: unknown) {
   return tokenHash(token);
 }
 
+async function insertMember(db: EntityManager, login: string, hash: string) {
+  const [member] = await db.query<{ id: number }[]>(`
+    INSERT INTO members(username, password_hash, display_name)
+    VALUES (?, ?, ?) ON CONFLICT(username) DO NOTHING RETURNING id
+  `, [login, hash, login]);
+  if (!member) throw new ConflictException('That username is already in use.');
+  return member.id;
+}
+
 async function issueSession(db: EntityManager, request: Request, memberId: number) {
   const token = newToken();
   const now = Date.now();
   await db.query('DELETE FROM sessions WHERE expires_at <= ? OR token_hash = ?', [now, sessionHash(request)]);
+  await db.query('UPDATE members SET last_login_at = ? WHERE id = ?', [now, memberId]);
   await db.query('INSERT INTO sessions(token_hash, member_id, expires_at) VALUES (?, ?, ?)',
     [tokenHash(token), memberId, now + sessionLifetime]);
   return token;
@@ -141,6 +152,40 @@ export class Accounts {
     }));
   }
 
+  async createMember(request: Request, raw: unknown) {
+    await this.asMember(request, async () => undefined, { admin: true });
+    const body = object(raw);
+    if (Object.keys(body).some(field => !['username', 'password'].includes(field))) {
+      throw new BadRequestException('Unknown member field.');
+    }
+    const login = username(body.username);
+    const secret = password(body.password);
+    const hash = await this.passwordWork(() => hashPassword(secret));
+    await this.asMember(request, async db => { await insertMember(db, login, hash); }, { admin: true });
+    return { username: login };
+  }
+
+  async resetDatabase(request: Request, raw: unknown) {
+    const candidate = await this.asMember(request, async (_db, member) => member, { admin: true });
+    const body = object(raw);
+    const currentPassword = password(body.currentPassword);
+    const newPassword = password(body.newPassword);
+    this.limitLogin(request.ip ?? request.socket.remoteAddress ?? 'unknown');
+    const valid = await this.passwordWork(() => verifyPassword(currentPassword, candidate.password_hash));
+    if (!valid) throw new ForbiddenException('Current password is incorrect.');
+    const hash = await this.passwordWork(() => hashPassword(newPassword));
+    await this.asMember(request, async (db, member) => {
+      if (member.id !== candidate.id || member.password_hash !== candidate.password_hash) {
+        throw new ForbiddenException('Your account changed. Try again.');
+      }
+      for (const table of ['member_availability', 'meetups', 'access_links', 'sessions', 'members']) {
+        await db.query(`DELETE FROM ${table}`);
+      }
+      await db.query('INSERT INTO members(username, password_hash, display_name, is_admin) VALUES (?, ?, ?, 1)',
+        ['dylanh', hash, 'dylanh']);
+    }, { admin: true, transaction: true });
+  }
+
   async logout(request: Request) {
     await this.database.run(db => db.query('DELETE FROM sessions WHERE token_hash = ?', [sessionHash(request)]));
   }
@@ -161,12 +206,7 @@ export class Accounts {
       const link = await activeLink(tx, hash, kind);
       let memberId: number;
       if (login !== undefined) {
-        const [member] = await tx.query<{ id: number }[]>(`
-          INSERT INTO members(username, password_hash, display_name)
-          VALUES (?, ?, ?) ON CONFLICT(username) DO NOTHING RETURNING id
-        `, [login, passwordHash, login]);
-        if (!member) throw new ConflictException('That username is already in use.');
-        memberId = member.id;
+        memberId = await insertMember(tx, login, passwordHash);
       } else {
         memberId = link.target_id!;
         await tx.query('UPDATE members SET password_hash = ? WHERE id = ?', [passwordHash, memberId]);
@@ -188,6 +228,13 @@ export class AuthController {
     const body = object(raw);
     const token = await this.accounts.login(request, username(body.username), password(body.password));
     response.cookie(cookieName, token, { ...cookieOptions(request), maxAge: sessionLifetime });
+  }
+
+  @Post('admin/database/reset')
+  @HttpCode(204)
+  async resetDatabase(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() raw: unknown) {
+    await this.accounts.resetDatabase(request, raw);
+    response.clearCookie(cookieName, cookieOptions(request));
   }
 
   @Post('auth/logout')

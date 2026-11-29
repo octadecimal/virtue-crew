@@ -77,6 +77,107 @@ test('health is public and private routes reject unauthenticated requests', asyn
   assert.equal((await call('/me/availability', { method: 'PATCH', body: { add: [], remove: [] } })).status, 401);
 });
 
+test('admin users include last successful sign-in and deactivated accounts', async t => {
+  const now = Date.parse('2026-11-01T12:00:00.000Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const { call, admin } = await fixture(t);
+  const body = { username: 'manual-user', password: 'manual-test-password' };
+  assert.equal((await call('/admin/members', { method: 'POST', cookie: admin, body })).status, 201);
+  const users = async () => (await call('/admin/members', { cookie: admin })).data;
+  assert.equal((await users()).find(user => user.username === 'crew-admin').lastLoginAt, new Date(now).toISOString());
+  assert.equal((await users()).find(user => user.username === body.username).lastLoginAt, null);
+  t.mock.timers.tick(1000);
+  assert.equal((await call('/auth/login', { method: 'POST', body: { ...body, password: 'incorrect-password' } })).status, 401);
+  assert.equal((await users()).find(user => user.username === body.username).lastLoginAt, null);
+  const login = await call('/auth/login', { method: 'POST', body });
+  assert.equal(login.status, 204);
+  const user = (await users()).find(user => user.username === body.username);
+  assert.equal(user.lastLoginAt, new Date(now + 1000).toISOString());
+  t.mock.timers.tick(1000);
+  await call('/me', { cookie: login.cookie });
+  assert.equal((await users()).find(item => item.id === user.id).lastLoginAt, user.lastLoginAt);
+  assert.equal((await call(`/admin/members/${user.id}`, { method: 'PATCH', cookie: admin, body: { active: false } })).status, 200);
+  assert.equal((await users()).find(item => item.id === user.id).active, false);
+  const peer = await register(call, await invite(call, admin), 'invited-user');
+  assert.equal(peer.status, 204);
+  assert.equal((await users()).find(item => item.username === 'invited-user').lastLoginAt, new Date(now + 2000).toISOString());
+  const peerId = (await users()).find(item => item.username === 'invited-user').id;
+  const link = await call('/admin/links', { method: 'POST', cookie: admin, body: { kind: 'reset', memberId: peerId } });
+  t.mock.timers.tick(1000);
+  assert.equal((await call('/auth/reset', { method: 'POST', body: { token: link.data.token, password: 'replacement-password' } })).status, 204);
+  assert.equal((await users()).find(item => item.id === peerId).lastLoginAt, new Date(now + 3000).toISOString());
+});
+
+test('admins can create ordinary members without an invitation or session', async t => {
+  const { call, admin } = await fixture(t);
+  const peer = (await register(call, await invite(call, admin), 'crew-peer')).cookie;
+  const beforeLinks = (await call('/admin/links', { cookie: admin })).data;
+  const body = { username: 'manual-user', password: 'manual-test-password' };
+  const create = (cookie, payload = body) => call('/admin/members', { method: 'POST', cookie, body: payload });
+  assert.equal((await create()).status, 401);
+  assert.equal((await create(peer)).status, 403);
+  assert.equal((await create(admin, { ...body, username: 'bad name' })).status, 400);
+  assert.equal((await create(admin, { ...body, password: 'short' })).status, 400);
+  assert.equal((await create(admin, { ...body, isAdmin: true })).status, 400);
+  const result = await create(admin);
+  assert.equal(result.status, 201);
+  assert.equal(result.cookie, undefined);
+  assert.equal(result.data.username, 'manual-user');
+  assert.equal((await create(admin, { ...body, username: 'MANUAL-USER' })).status, 409);
+  assert.deepEqual((await call('/admin/links', { cookie: admin })).data, beforeLinks);
+  assert.equal((await call('/me', { cookie: admin })).status, 200);
+  const login = await call('/auth/login', { method: 'POST', body });
+  assert.equal(login.status, 204);
+  const member = (await call('/me', { cookie: login.cookie })).data;
+  assert.equal(member.username, body.username);
+  assert.equal(member.displayName, body.username);
+  assert.equal(member.isAdmin, false);
+  assert.equal((await call('/admin/members', { cookie: login.cookie })).status, 403);
+});
+
+test('an admin can reset the database after reauthentication', async t => {
+  const { call, admin, path } = await fixture(t);
+  const peer = (await register(call, await invite(call, admin), 'crew-peer')).cookie;
+  const db = await openDatabase(path);
+  try {
+    await db.run(sql => sql.query("INSERT INTO meetups(title, start_date, end_date, duration_minutes, organizer_id) VALUES ('Test', '2026-01-01', '2026-01-02', 60, 1)"));
+    await db.run(sql => sql.query('INSERT INTO member_availability(member_id, start, end) VALUES (2, 1, 2)'));
+  } finally { await db.onApplicationShutdown(); }
+  const body = { currentPassword: adminCredentials.password, newPassword: 'replacement-password' };
+  const reset = (cookie, payload = body, headers = {}) => call('/admin/database/reset', { method: 'POST', cookie, body: payload, headers });
+  assert.equal((await reset(undefined)).status, 401);
+  assert.equal((await reset(peer)).status, 403);
+  assert.equal((await reset(admin, body, { Origin: 'https://foreign.example' })).status, 403);
+  assert.equal((await reset(admin, { ...body, newPassword: 'short' })).status, 400);
+  assert.equal((await reset(admin, { ...body, currentPassword: 'wrong-password' })).status, 403);
+  assert.equal((await call('/me', { cookie: admin })).status, 200);
+  const result = await reset(admin);
+  assert.equal(result.status, 204);
+  assert.match(result.headers.get('set-cookie'), /virtue_session=;/);
+  assert.equal((await call('/me', { cookie: admin })).status, 401);
+  assert.equal((await call('/me', { cookie: peer })).status, 401);
+  assert.equal((await call('/auth/login', { method: 'POST', body: adminCredentials })).status, 401);
+  const login = await call('/auth/login', { method: 'POST', body: { username: 'dylanh', password: body.newPassword } });
+  assert.equal(login.status, 204);
+  assert.deepEqual((await call('/admin/members', { cookie: login.cookie })).data.map(m => [m.username, m.isAdmin, m.active]), [['dylanh', true, true]]);
+  assert.deepEqual((await call('/admin/links', { cookie: login.cookie })).data, []);
+  assert.deepEqual((await call('/meetups', { cookie: login.cookie })).data, []);
+  const check = await openDatabase(path);
+  try {
+    assert.equal((await check.run(sql => sql.query('SELECT COUNT(*) AS count FROM member_availability')))[0].count, 0);
+  } finally { await check.onApplicationShutdown(); }
+});
+
+test('a database reset rolls back if the replacement account cannot be created', async t => {
+  const { call, admin, path } = await fixture(t);
+  const db = await openDatabase(path);
+  try {
+    await db.run(sql => sql.query("CREATE TRIGGER reject_root BEFORE INSERT ON members BEGIN SELECT RAISE(ABORT, 'test failure'); END"));
+    assert.equal((await call('/admin/database/reset', { method: 'POST', cookie: admin, body: { currentPassword: adminCredentials.password, newPassword: 'replacement-password' } })).status, 500);
+    assert.equal((await call('/me', { cookie: admin })).status, 200);
+  } finally { await db.onApplicationShutdown(); }
+});
+
 test('invite claims are atomic and directory responses respect profile sharing', async t => {
   const { call, admin } = await fixture(t);
   const token = await invite(call, admin);
@@ -423,6 +524,10 @@ test('upgrading preserves confirmed meetups and deduplicates a member’s legacy
     await legacy.destroy();
   }
   const call = await start(t, path, directory);
+  const migrated = await openDatabase(path);
+  try {
+    assert.equal((await migrated.run(db => db.query('SELECT last_login_at FROM members')))[0].last_login_at, null);
+  } finally { await migrated.onApplicationShutdown(); }
   const { cookie } = await call('/auth/login', { method: 'POST', body: adminCredentials });
   const { data } = await call('/me/availability', { cookie });
   assert.equal(data.windows.length, 1501);
