@@ -171,3 +171,17 @@ export class MemberPhoto1760000000006 implements MigrationInterface {
     await db.query('DROP TABLE member_photos');
   }
 }
+
+export class DailyQuotes1760000000007 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE daily_quotes (
+      date INTEGER PRIMARY KEY,
+      text TEXT NOT NULL,
+      author TEXT NOT NULL
+    )`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE daily_quotes');
+  }
+}

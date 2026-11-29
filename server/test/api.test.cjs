@@ -26,6 +26,10 @@ async function start(t, database, directory, verifierPath) {
     await app.close();
     if (directory) await rm(directory, { recursive: true, force: true });
   });
+  return listen(app);
+}
+
+async function listen(app) {
   await app.listen(0, '127.0.0.1');
   const origin = await app.getUrl();
   return async (path, { method = 'GET', cookie, body, headers = {} } = {}) => {
@@ -74,6 +78,92 @@ async function invite(call, admin) {
 async function register(call, token, username) {
   return call('/auth/register', { method: 'POST', body: { token, username, password: peerPassword } });
 }
+
+function mockQuoteProvider(t, respond) {
+  const localFetch = globalThis.fetch;
+  const isLocal = url => new URL(url).hostname === '127.0.0.1';
+  const upstream = t.mock.method(globalThis, 'fetch', (url, options) =>
+    isLocal(url) ? localFetch(url, options) : respond());
+  const originalKey = process.env.QUOTABLE_WISDOM_API_KEY;
+  t.after(() => {
+    if (originalKey === undefined) delete process.env.QUOTABLE_WISDOM_API_KEY;
+    else process.env.QUOTABLE_WISDOM_API_KEY = originalKey;
+  });
+  process.env.QUOTABLE_WISDOM_API_KEY = 'test';
+  return () => upstream.mock.calls.filter(({ arguments: [url] }) => !isLocal(url));
+}
+
+test('the Crew quote is shared, persists across server starts, and changes at Pacific midnight', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-02T07:58:00Z') });
+  const { call, admin, path } = await fixture(t);
+  const peer = await register(call, await invite(call, admin), 'quote-reader');
+  assert.equal(peer.status, 204);
+
+  let providerCalls = 0;
+  const externalCalls = mockQuoteProvider(t, () => {
+    providerCalls++;
+    return Promise.resolve(Response.json({ text: providerCalls === 1 ? ' Keep going. ' : 'Start again.', author: ' Crew Friend ' }));
+  });
+
+  const quotePath = '/crew/quote';
+  assert.equal((await call(quotePath)).status, 401);
+  const quote = { text: 'Keep going.', author: 'Crew Friend' };
+  const responses = await Promise.all([call(quotePath, { cookie: admin }), call(quotePath, { cookie: peer.cookie })]);
+  for (const response of responses) {
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.data.quote, quote);
+  }
+  assert.equal(externalCalls().length, 1);
+  const [providerUrl, options] = externalCalls()[0].arguments;
+  assert.equal(providerUrl, 'https://quotable-wisdom.p.rapidapi.com/quotes-random?category=motivation');
+  const headers = new Headers(options.headers);
+  assert.equal(headers.get('X-RapidAPI-Key'), 'test');
+  assert.equal(headers.get('X-RapidAPI-Host'), 'quotable-wisdom.p.rapidapi.com');
+  assert.equal(options.redirect, 'error');
+  assert.ok(options.signal instanceof AbortSignal);
+
+  const restarted = await createApp(path);
+  try {
+    const afterRestart = await listen(restarted);
+    assert.deepEqual((await afterRestart(quotePath, { cookie: admin })).data.quote, quote);
+    assert.equal(externalCalls().length, 1);
+    t.mock.timers.setTime(Date.parse('2026-11-02T08:00:00Z'));
+    assert.deepEqual((await afterRestart(quotePath, { cookie: admin })).data.quote, { ...quote, text: 'Start again.' });
+    assert.equal(externalCalls().length, 2);
+  } finally {
+    await restarted.close();
+  }
+});
+
+test('Crew quote failures fall back and wait an hour before calling the provider again', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-02T18:00:00Z') });
+  const { call, admin } = await fixture(t);
+  let reply = Response.json({ text: 'x'.repeat(100), author: 'Crew Friend' });
+  const externalCalls = mockQuoteProvider(t, async () => reply);
+  const getQuote = async () => {
+    const response = await call('/crew/quote', { cookie: admin });
+    assert.equal(response.status, 200);
+    return response.data.quote;
+  };
+
+  delete process.env.QUOTABLE_WISDOM_API_KEY;
+  assert.equal(await getQuote(), null);
+  assert.equal(externalCalls().length, 0);
+  process.env.QUOTABLE_WISDOM_API_KEY = 'test';
+  assert.equal(await getQuote(), null);
+  t.mock.timers.tick(59 * minute);
+  assert.equal(await getQuote(), null);
+  assert.equal(externalCalls().length, 1);
+
+  t.mock.timers.tick(minute);
+  reply = Response.json({ text: 'Keep going.', author: '  ' });
+  assert.equal(await getQuote(), null);
+  t.mock.timers.tick(60 * minute);
+  reply = new Response(null, { status: 429 });
+  assert.equal(await getQuote(), null);
+  assert.equal(externalCalls().length, 3);
+  assert.equal((await call('/crew', { cookie: admin })).status, 200);
+});
 
 test('the root username is reserved even without operator provisioning', async t => {
   const db = await openDatabase(':memory:');
