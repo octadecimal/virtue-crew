@@ -6,6 +6,7 @@ import express, { type Express, type Request } from 'express';
 import { existsSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { Accounts, AuthController } from './auth';
+import { DailyQuoteController } from './daily-quote';
 import { Database, openDatabase } from './database';
 import { AdminController, MemberController } from './members';
 import { MeetupController } from './meetups';
@@ -23,7 +24,7 @@ class HealthController {
 }
 
 @Module({
-  controllers: [HealthController, AuthController, AdminController, MemberController, MeetupController],
+  controllers: [HealthController, AuthController, AdminController, MemberController, MeetupController, DailyQuoteController],
   providers: [Accounts],
 })
 class AppModule {}

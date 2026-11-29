@@ -18,6 +18,17 @@ npm start
 
 Open [Virtue Crew](http://127.0.0.1:8080) and sign in with the account you created. Open **Invites** to generate links to share with crew members. Each invite can be used once and expires after 24 hours.
 
+### Enable the daily Crew quote
+
+Subscribe to [Quotable Wisdom on RapidAPI](https://rapidapi.com/quotable2026/api/quotable-wisdom) and enter your RapidAPI key in the PowerShell session that starts the server.
+
+```powershell
+$env:QUOTABLE_WISDOM_API_KEY = Read-Host 'RapidAPI key' -MaskInput
+npm start
+```
+
+Crew members share one short motivational quote per Pacific day. The server stores it in SQLite so it survives restarts. If the key is missing or a quote is unavailable, Crew displays its usual subtitle. The member directory loads independently.
+
 ### Provision or rotate the local root admin
 
 Build the app and configure `HOST`, `PORT`, and `DB_PATH` as above. You can skip the `crew-admin` bootstrap when you provision `dylanh`. With the app stopped, run the following in PowerShell. Use a long, unique password from a password manager. The CLI prompts without echo and writes a password verifier. Keep the file in your private user directory, outside the checkout and the database directory.

@@ -36,6 +36,7 @@ const app = test.extend({
       DB_PATH: directory && join(directory, 'crew.sqlite'),
     };
     delete env.ROOT_ADMIN_VERIFIER_FILE;
+    delete env.QUOTABLE_WISDOM_API_KEY;
     let child;
     let container;
 
@@ -126,6 +127,32 @@ async function signIn(page, login) {
 }
 
 app.describe.configure({ timeout: 90_000 });
+
+app('Crew displays the daily quote with its author and keeps the directory available', async ({ app, page }) => {
+  const crewUrl = `${app.origin}/crew`;
+  await page.goto(crewUrl);
+  await signIn(page, username);
+  await expect(page.getByText('A familiar name when you feel like a chat.', { exact: true })).toBeVisible();
+  await expect(page.getByText('1 member', { exact: true })).toBeVisible();
+
+  await page.clock.install();
+  let quoteRequests = 0;
+  await page.route('**/api/crew/quote', route => {
+    if (++quoteRequests <= 2) {
+      return route.fulfill({ status: 503, json: { message: 'Quote temporarily unavailable.' } });
+    }
+    return route.fulfill({ json: { quote: { text: 'Keep going.', author: 'Crew Friend' }, refreshIn: 60_000 } });
+  });
+  await page.goto(crewUrl);
+  await expect.poll(() => quoteRequests).toBe(1);
+  await expect(page.getByText('A familiar name when you feel like a chat.', { exact: true })).toBeVisible();
+  await expect.poll(async () => {
+    await page.clock.fastForward(60_000);
+    return quoteRequests;
+  }).toBeGreaterThanOrEqual(3);
+  await expect(page.getByText('“Keep going.” — Crew Friend', { exact: true })).toBeVisible();
+  await expect(page.getByText('1 member', { exact: true })).toBeVisible();
+});
 
 app('profile email can be shared with Crew, hidden, and cleared', async ({ app, page }) => {
   await page.setViewportSize({ width: 320, height: 800 });

@@ -139,17 +139,30 @@ function Navigation({ className, isAdmin, mobile, section }) {
 const memberCount = (count) => `${count} ${count === 1 ? 'member' : 'members'}`;
 
 function Crew() {
-  const { member, crew } = useOutletContext();
+  const { member, api, crew } = useOutletContext();
   const { data, error, refresh } = crew;
+  const { data: dailyQuote, error: quoteError, refresh: refreshQuote } = useResource('/crew/quote', api);
+  const quote = !quoteError && dailyQuote?.quote;
   useEffect(() => {
     refresh();
     const timer = setInterval(refresh, 30_000);
     return () => clearInterval(timer);
   }, [refresh]);
+  useEffect(() => {
+    if (quoteError) {
+      const timer = setInterval(refreshQuote, 60_000);
+      return () => clearInterval(timer);
+    }
+    if (!dailyQuote) return;
+    const timer = setTimeout(refreshQuote, dailyQuote.refreshIn);
+    return () => clearTimeout(timer);
+  }, [dailyQuote, quoteError, refreshQuote]);
 
   return (
     <>
-      <Intro eyebrow="Your people, within reach" title="Crew" summary="A familiar name when you feel like a chat." />
+      <Intro eyebrow="Your people, within reach" title="Crew" summary={quote
+        ? <span className="break-words">“{quote.text}” — {quote.author}</span>
+        : 'A familiar name when you feel like a chat.'} />
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
       {data && (
