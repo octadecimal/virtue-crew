@@ -106,6 +106,7 @@ function Shell({ member, setMember, api }) {
   const section = pathname.split('/')[1].toLowerCase() || 'meetups';
   const crew = useResource('/crew', api);
   const main = useRef(null);
+  const focusContent = () => main.current?.focus({ preventScroll: true });
 
   useEffect(() => {
     main.current?.focus({ preventScroll: true });
@@ -124,7 +125,7 @@ function Shell({ member, setMember, api }) {
         </div>
       </header>
       <main className="page shell-width" id="content" tabIndex={-1} ref={main}>
-        <Outlet context={{ member, setMember, api, crew }} />
+        <Outlet context={{ member, setMember, api, crew, focusContent }} />
       </main>
       <Navigation className="mobile-tabbar" section={section} isAdmin={member.isAdmin} mobile />
     </>
