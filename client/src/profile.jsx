@@ -31,8 +31,9 @@ export function Profile() {
 
   return (
     <>
-      <Intro eyebrow="A little about you" title="Your profile"
-        summary="Help the crew recognize you. Choose how you’d like to stay in touch." />
+      <Intro eyebrow="A little about you" title="Your profile">
+        <p className="subtitle max-w-none">Help the crew recognize you. Choose how you’d like to stay in touch.</p>
+      </Intro>
       <form onSubmit={submit}>
         <div className="profile-fields">
           <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80}
