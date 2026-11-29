@@ -47,7 +47,7 @@ export function Profile() {
               value={form.displayName.get()} onChange={(event) => form.displayName.set(event.target.value)} />
           </div>
           <Field label="Phone number" name="phone" type="tel" autoComplete="tel" optional maxLength={40}
-            hint="Use a US phone number. The +1 country code is optional." disabled={save.pending}
+            hint="Choose whether to share your phone number with Crew below." disabled={save.pending}
             value={form.phone.get()} onChange={(event) => form.phone.set(event.target.value)} />
           <Field label="Email address" name="email" type="email" autoComplete="email" optional maxLength={254}
             hint="Choose whether to share your email address with Crew below." disabled={save.pending}
