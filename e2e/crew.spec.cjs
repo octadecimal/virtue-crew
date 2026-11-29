@@ -127,6 +127,93 @@ async function signIn(page, login, secret = password) {
 
 app.describe.configure({ timeout: 90_000 });
 
+app('the setup reminder tracks saved details and can be dismissed for this tab', async ({ app, page, context }) => {
+  const reminder = page.getByRole('region', { name: 'Finish setting up your account' });
+  const name = reminder.getByRole('link', { name: 'Add your display name in Profile' });
+  const schedule = reminder.getByRole('link', { name: 'Add weekly hours or a one-time window in My Free Time' });
+  await page.goto(`${app.origin}/login`);
+  await expect(reminder).toHaveCount(0);
+  await page.route('**/api/me', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), displayName: ' ' } });
+  }, { times: 1 });
+  await signIn(page, username);
+  await expect(name).toBeVisible();
+  await expect(schedule).toBeVisible();
+
+  await name.click();
+  await expect(page).toHaveURL(`${app.origin}/profile`);
+  await page.getByLabel('Display name').fill('Crew Admin');
+  await page.getByRole('button', { name: 'Save profile' }).click();
+  await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
+  await expect(name).toHaveCount(0);
+
+  await schedule.click();
+  await expect(page).toHaveURL(`${app.origin}/free-time`);
+  const now = Date.now();
+  const before = new Date(now - 2 * 86_400_000).toISOString().slice(0, 10);
+  const later = new Date(now + 2 * 86_400_000).toISOString().slice(0, 10);
+  await saveWindow(page, before, '13:00', '14:00');
+  await expect(schedule).toBeVisible();
+  const window = page.getByRole('group', { name: 'Window 1', exact: true });
+  await window.getByLabel('Date', { exact: true }).fill(later);
+  await saveFreeTime(page);
+  await expect(reminder).toHaveCount(0);
+  await window.getByRole('button', { name: 'Remove window 1' }).click();
+  await saveFreeTime(page);
+  await expect(schedule).toBeVisible();
+
+  await page.getByRole('button', { name: 'Add weekly window' }).click();
+  const weekly = page.getByRole('group', { name: 'Weekly window 1', exact: true });
+  await weekly.getByRole('checkbox', { name: 'Monday', exact: true }).check();
+  await weekly.getByLabel('Start time', { exact: true }).fill('12:00');
+  await weekly.getByLabel('End time', { exact: true }).fill('14:00');
+  await saveFreeTime(page);
+  await expect(reminder).toHaveCount(0);
+  await weekly.getByRole('button', { name: 'Remove weekly window 1' }).click();
+  await saveFreeTime(page);
+  await expect(schedule).toBeVisible();
+
+  await reminder.getByRole('button', { name: 'Dismiss setup reminder' }).press('Enter');
+  await expect(reminder).toHaveCount(0);
+  await expect(page.getByRole('main')).toBeFocused();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Save free time' })).toBeVisible();
+  await expect(reminder).toHaveCount(0);
+
+  const otherTab = await context.newPage();
+  try {
+    await otherTab.goto(`${app.origin}/free-time`);
+    await expect(otherTab.getByRole('region', { name: 'Finish setting up your account' })).toBeVisible();
+  } finally {
+    await otherTab.close();
+  }
+});
+
+app('the setup reminder waits for a successful schedule check', async ({ app, page }) => {
+  const requested = Promise.withResolvers();
+  const respond = Promise.withResolvers();
+  await page.route('**/api/me/availability', async route => {
+    requested.resolve();
+    await respond.promise;
+    await route.fulfill({ status: 503, json: { message: 'Free time is temporarily unavailable.' } });
+  }, { times: 1 });
+  await page.goto(`${app.origin}/free-time`);
+  await signIn(page, username);
+  const reminder = page.getByRole('region', { name: 'Finish setting up your account' });
+  try {
+    await requested.promise;
+    await expect(page.getByRole('heading', { name: 'My Free Time', exact: true })).toBeVisible();
+    await expect(reminder).toHaveCount(0);
+  } finally {
+    respond.resolve();
+  }
+  await expect(page.getByRole('alert')).toHaveText('Free time is temporarily unavailable.');
+  await expect(reminder).toHaveCount(0);
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(reminder.getByRole('link')).toHaveText('Add weekly hours or a one-time window in My Free Time');
+});
+
 app('the signed-in Guide works on small screens and with a keyboard', async ({ app, page }) => {
   await page.setViewportSize({ width: 320, height: 320 });
   await page.goto(`${app.origin}/profile`);

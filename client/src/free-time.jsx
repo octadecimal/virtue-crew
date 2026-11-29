@@ -2,7 +2,7 @@ import { useHookstate } from '@hookstate/core';
 import { Plus, X } from 'lucide-react';
 import { useId, useRef } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { useAction, useResource } from './api.js';
+import { useAction } from './api.js';
 import { availabilityEndDate, availabilityInput, availabilityWindow, selectedOccurrence } from './availability.js';
 import { addDays, pacificInput, pacificInstants } from './time.js';
 import { Button, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
@@ -16,8 +16,8 @@ const weeklySignature = (rules) => JSON.stringify(rules, ['days', 'start', 'end'
 let nextRow = 0;
 
 export function FreeTime() {
-  const { api } = useOutletContext();
-  const { data, error, refresh } = useResource('/me/availability', api);
+  const { api, availability } = useOutletContext();
+  const { data, error, refresh } = availability;
 
   return (
     <>
@@ -25,12 +25,12 @@ export function FreeTime() {
         summary="Set the hours you’re usually free and add extra windows for specific dates. Meetups use your saved hours to find times that work for the crew." />
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
-      {data && <FreeTimeEditor data={data} api={api} />}
+      {data && <FreeTimeEditor data={data} api={api} onSave={refresh} />}
     </>
   );
 }
 
-function FreeTimeEditor({ data, api }) {
+function FreeTimeEditor({ data, api, onSave }) {
   const windows = useHookstate(() => data.windows.map((window) => ({ ...availabilityInput(window), id: ++nextRow })));
   const weekly = useHookstate(() => data.weekly.map((rule) => ({
     ...rule, id: ++nextRow, exceptions: rule.exceptions.map((change) => ({ ...change, id: ++nextRow })),
@@ -71,6 +71,7 @@ function FreeTimeEditor({ data, api }) {
       if (add.length || remove.length || weeklyChanged) {
         await api('/me/availability', { method: 'PATCH', body: { add, remove, weekly: weeklyChanged ? rules : undefined } });
         saved.current = current;
+        onSave();
       }
     }, 'Free time saved.');
   }

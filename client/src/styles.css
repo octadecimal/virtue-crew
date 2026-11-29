@@ -101,6 +101,26 @@
     @apply pb-8;
   }
 
+  .setup-reminder {
+    @apply mt-4 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 rounded-xl border border-l-4 border-amber-500/40 border-l-amber-500 bg-amber-950/60 px-4 pb-2 pt-1 text-amber-100;
+  }
+
+  .setup-reminder ul {
+    @apply col-span-full divide-y divide-amber-500/30 border-t border-amber-500/30;
+  }
+
+  .setup-reminder a {
+    @apply flex min-h-11 items-center justify-between gap-3 py-2 font-medium underline underline-offset-2 hover:text-white;
+  }
+
+  .setup-reminder a svg {
+    @apply shrink-0;
+  }
+
+  .setup-reminder .button.icon {
+    @apply size-11 shrink-0 border-transparent text-amber-100 hover:bg-amber-900/60;
+  }
+
   .page:focus, .page:focus-visible {
     outline: none;
   }

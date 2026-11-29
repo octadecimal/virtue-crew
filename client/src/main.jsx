@@ -1,5 +1,5 @@
 import { useHookstate } from '@hookstate/core';
-import { CalendarDays, CircleHelp, Clock, Mail, Phone, ShieldCheck, UserRound, UsersRound, X } from 'lucide-react';
+import { ArrowRight, CalendarDays, CircleHelp, Clock, Mail, Phone, ShieldCheck, UserRound, UsersRound, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useOutletContext, useParams } from 'react-router-dom';
@@ -98,13 +98,14 @@ function Protected(props) {
   if (!props.member) {
     return <Navigate to={`/login?${new URLSearchParams({ next: pathname + search + hash })}`} replace />;
   }
-  return <Shell {...props} />;
+  return <Shell key={props.member.id} {...props} />;
 }
 
 function Shell({ member, setMember, api }) {
   const { pathname } = useLocation();
   const section = pathname.split('/')[1].toLowerCase() || 'meetups';
   const crew = useResource('/crew', api);
+  const availability = useResource('/me/availability', api, section === 'free-time');
   const main = useRef(null);
 
   useEffect(() => {
@@ -124,10 +125,53 @@ function Shell({ member, setMember, api }) {
         </div>
       </header>
       <main className="page shell-width" id="content" tabIndex={-1} ref={main}>
-        <Outlet context={{ member, setMember, api, crew }} />
+        <SetupReminder member={member} availability={availability} onDismiss={() => main.current?.focus({ preventScroll: true })} />
+        <Outlet context={{ member, setMember, api, crew, availability }} />
       </main>
       <Navigation className="mobile-tabbar" section={section} isAdmin={member.isAdmin} mobile />
     </>
+  );
+}
+
+function SetupReminder({ member, availability, onDismiss }) {
+  const dismissalKey = `setup-reminder-dismissed:${member.id}`;
+  const [dismissed, setDismissed] = useState(() => {
+    try {
+      return sessionStorage.getItem(dismissalKey) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const needsName = !member.displayName.trim();
+  const { data, error, loading } = availability;
+  const needsSchedule = data && !error && !loading &&
+    !data.weekly.length && !data.windows.some((window) => Date.parse(window.end) > Date.now());
+
+  if (dismissed || (!needsName && !needsSchedule)) return null;
+
+  return (
+    <section className="setup-reminder" aria-labelledby="setup-reminder-title">
+      <h2 id="setup-reminder-title">Finish setting up your account</h2>
+      <Button variant="icon" aria-label="Dismiss setup reminder" onClick={() => {
+        try {
+          sessionStorage.setItem(dismissalKey, 'true');
+        } catch {
+          // Still dismiss for the current page if browser storage is blocked.
+        }
+        setDismissed(true);
+        onDismiss();
+      }}>
+        <X size={19} aria-hidden="true" />
+      </Button>
+      <ul>
+        {needsName && <li><Link to="/profile">
+          Add your display name in Profile <ArrowRight size={16} aria-hidden="true" />
+        </Link></li>}
+        {needsSchedule && <li><Link to="/free-time">
+          Add weekly hours or a one-time window in My Free Time <ArrowRight size={16} aria-hidden="true" />
+        </Link></li>}
+      </ul>
+    </section>
   );
 }
 
