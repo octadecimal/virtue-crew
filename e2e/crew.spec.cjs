@@ -114,8 +114,8 @@ async function saveFreeTime(page) {
 }
 
 async function openFreeTime(page) {
-  await page.getByRole('main').getByRole('link', { name: 'My free time', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'My free time', exact: true })).toBeVisible();
+  await page.getByRole('main').getByRole('link', { name: 'My Free Time', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'My Free Time', exact: true })).toBeVisible();
 }
 
 async function signIn(page, login) {

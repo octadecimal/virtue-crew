@@ -130,7 +130,7 @@ function MeetupPage({ id }) {
               <span className="fact">{meetup.organizerName} is organizing</span>
             </div>
           </Intro>
-          <Link to="/free-time" className="button quiet mb-5">My free time</Link>
+          <Link to="/free-time" className="button quiet mb-5">My Free Time</Link>
           {confirmed ? (
             <ConfirmedMeetup id={id} meetup={meetup} start={confirmed} />
           ) : (
