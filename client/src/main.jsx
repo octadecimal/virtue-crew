@@ -146,7 +146,7 @@ const guidePages = [
   },
   {
     title: 'Stay in Touch', illustration: stayInTouchIllustration,
-    description: 'Crew shows the contact details members choose to share. In Profile, choose which details to share and whether to show your chat status.',
+    description: 'Crew shows the contact details members choose to share. In Profile, choose which details to share and whether to show when you’re available to call.',
   },
 ];
 
@@ -237,7 +237,7 @@ function CrewContact({ person, directory }) {
         : directory && <span className="email-link crew-mobile-label text-muted">{emailIcon}Email not shared</span>}
       {person.availableToChat && (
         <div className="chat-status">
-          <span className="font-semibold text-success"><span className="dot" aria-hidden="true" />Available to chat</span>
+          <span className="font-semibold text-success"><span className="dot" aria-hidden="true" />Available to call</span>
         </div>
       )}
     </>
@@ -255,14 +255,14 @@ function Crew() {
 
   return (
     <>
-      <Intro eyebrow="Your people, within reach" title="Crew" summary="A familiar name when you feel like a chat." />
+      <Intro eyebrow="Your people, within reach" title="Crew" summary="A familiar name when you feel like calling someone." />
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
       {data && !error && (
         <>
           <div className="crew-summary">
             <div>
-              <strong>{data.filter((person) => person.availableToChat).length} available to chat</strong>
+              <strong>{data.filter((person) => person.availableToChat).length} available to call</strong>
               <p className="hint mt-1">Based on shared Pacific-time availability</p>
             </div>
             <span className="hint whitespace-nowrap">{memberCount(data.length)}</span>
@@ -281,10 +281,10 @@ function Crew() {
               </li>
             ))}
           </ul>
-          <p className="hint mt-4">A green badge means they’ve opted in and their shared free time includes now. A reply may take a little time.</p>
+          <p className="hint mt-4">A green badge means they’ve opted in and their shared free time includes now.</p>
           <footer className="footer">
             <strong>Shared with our invited crew only.</strong>
-            <p>Members choose which contact details to share and whether to show their chat availability.</p>
+            <p>Members choose which contact details to share and whether to show when they’re available to call.</p>
           </footer>
         </>
       )}
