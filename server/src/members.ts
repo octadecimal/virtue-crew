@@ -19,7 +19,7 @@ function profile(member: Member) {
     id: member.id,
     username: member.username,
     displayName: member.display_name,
-    phone: member.phone,
+    phone: displayPhone(member.phone),
     sharePhone: Boolean(member.share_phone),
     shareChat: Boolean(member.share_chat),
     areas: JSON.parse(member.areas) as string[],
@@ -39,12 +39,18 @@ function adminMember(member: Member) {
   };
 }
 
+function displayPhone(phone: string) {
+  const match = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(phone);
+  return match ? `${match[1]}-${match[2]}-${match[3]}` : '';
+}
+
 function phoneNumber(value: unknown) {
-  const phone = trimmed(value, 'Phone number', 40, 0).replace(/[ ()-]/g, '');
-  if (phone && !/^\+[1-9]\d{6,14}$/.test(phone)) {
-    throw new BadRequestException('Use a country code and phone number, for example +1 415 555 0106.');
+  const phone = trimmed(value, 'Phone number', 40, 0).replace(/[\s().-]/g, '');
+  if (!phone) return '';
+  if (!/^(?:\+?1)?\d{10}$/.test(phone)) {
+    throw new BadRequestException('Use a 10-digit US phone number, for example 415-555-0106. The +1 country code is optional.');
   }
-  return phone;
+  return `+1${phone.slice(-10)}`;
 }
 
 function memberAreas(value: unknown) {
@@ -145,7 +151,7 @@ export class MemberController {
       const schedules = await activeAvailability(db, rows.filter(row => row.share_chat), bounds);
       const free = availableMembers(schedules, bounds);
       return rows.map(({ id, displayName, phone, share_chat }) => ({
-        id, displayName, phone, availableToChat: Boolean(share_chat) && free.has(id),
+        id, displayName, phone: phone ? displayPhone(phone) || null : null, availableToChat: Boolean(share_chat) && free.has(id),
       }));
     });
   }
