@@ -1,8 +1,8 @@
 import {
   BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get,
-  HttpCode, NotFoundException, Param, Post, Req,
+  HttpCode, NotFoundException, Param, Post, Req, Res, ServiceUnavailableException, type OnModuleDestroy,
 } from '@nestjs/common';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import type { EntityManager } from 'typeorm';
 import { activeAvailability, availableMembers, bestDailySuggestion, meetupSuggestions, suggestionDetails } from './availability';
 import { Accounts } from './auth';
@@ -72,8 +72,50 @@ function nearbyDateBounds(meetup: Meetup) {
 }
 
 @Controller('meetups')
-export class MeetupController {
+export class MeetupController implements OnModuleDestroy {
+  // shortcut: notices reach this server process only, add shared delivery if the app runs multiple replicas.
+  private readonly streams = new Map<Response, Request>();
+  private stopping = false;
+
   constructor(private readonly accounts: Accounts) {}
+
+  @Get('events')
+  async events(@Req() request: Request, @Res() response: Response) {
+    await this.accounts.asMember(request, async () => {});
+    if (this.stopping) throw new ServiceUnavailableException();
+    if (response.destroyed) return;
+
+    response.set('Content-Type', 'text/event-stream');
+    this.streams.set(response, request);
+    const heartbeat = setInterval(() => void this.sendEvent(response, request, ': keepalive\n\n'), 25_000);
+    response.once('close', () => {
+      clearInterval(heartbeat);
+      this.streams.delete(response);
+    });
+    response.flushHeaders();
+  }
+
+  onModuleDestroy() {
+    this.stopping = true;
+    for (const response of this.streams.keys()) response.end();
+  }
+
+  private async sendEvent(response: Response, request: Request, frame: string) {
+    if (response.destroyed || response.writableEnded) return;
+    try {
+      await this.accounts.asMember(request, async () => {
+        if (!response.destroyed && !response.writableEnded && !response.write(frame)) response.destroy();
+      });
+    } catch {
+      response.end();
+    }
+  }
+
+  private publishChange(meetupId: number) {
+    for (const [response, request] of this.streams) {
+      void this.sendEvent(response, request, `data: ${meetupId}\n\n`);
+    }
+  }
 
   @Get()
   meetups(@Req() request: Request) {
@@ -84,8 +126,8 @@ export class MeetupController {
   }
 
   @Post()
-  createMeetup(@Req() request: Request, @Body() raw: unknown) {
-    return this.accounts.asMember(request, async (db, organizer) => {
+  async createMeetup(@Req() request: Request, @Body() raw: unknown) {
+    const meetup = await this.accounts.asMember(request, async (db, organizer) => {
       const body = object(raw);
       const title = trimmed(body.title, 'Title', 120);
       dateBounds(body.startDate, body.endDate);
@@ -100,6 +142,8 @@ export class MeetupController {
       `, [title, body.startDate, body.endDate, duration, organizer.id, meetingSpot]);
       return meetup;
     });
+    this.publishChange(meetup.id);
+    return meetup;
   }
 
   @Get(':id')
@@ -148,8 +192,8 @@ export class MeetupController {
 
   @Post(':id/confirm')
   @HttpCode(204)
-  confirm(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
-    return this.accounts.asMember(request, async (db, member) => {
+  async confirm(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
+    const confirmed = await this.accounts.asMember(request, async (db, member) => {
       const meetup = await findMeetup(db, meetupId);
       if (meetup.organizer_id !== member.id) throw new ForbiddenException('Only the organizer can confirm this meetup.');
       requirePending(meetup);
@@ -170,6 +214,8 @@ export class MeetupController {
         WHERE id = ? AND confirmed_start IS NULL RETURNING id
       `, [start, spot, meetup.id]);
       if (!confirmed) throw new ConflictException('This meetup is already confirmed.');
+      return confirmed;
     });
+    this.publishChange(confirmed.id);
   }
 }

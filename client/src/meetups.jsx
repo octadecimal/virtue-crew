@@ -1,15 +1,38 @@
 import { useHookstate } from '@hookstate/core';
 import { ArrowRight, CalendarDays, ChevronRight, Plus, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { AddToCalendar } from './add-to-calendar.jsx';
 import { useAction, useResource } from './api.js';
 import { dateRange, durationLabel, meetupDate, meetupHours, pacificInput, pacificTimestamp } from './time.js';
 import { Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
 
+function useMeetupResource(id) {
+  const { api, member } = useOutletContext();
+  const path = id === undefined ? '/meetups' : `/meetups/${encodeURIComponent(id)}`;
+  const resource = useResource(path, api);
+  const { refresh } = resource;
+  const memberId = member.id;
+
+  useEffect(() => {
+    const events = new EventSource('/api/meetups/events');
+    events.onopen = () => refresh();
+    events.onmessage = (event) => {
+      if (id === undefined || event.data === id) refresh();
+    };
+    events.onerror = () => {
+      // A rejected connection can mean the session ended. Let the resource request handle the 401.
+      if (events.readyState === EventSource.CLOSED) refresh();
+    };
+    return () => events.close();
+  }, [id, memberId, refresh]);
+
+  return { path, ...resource };
+}
+
 export function Meetups() {
   const { api, member, focusContent } = useOutletContext();
-  const { data, error, refresh } = useResource('/meetups', api);
+  const { data, error, refresh } = useMeetupResource();
 
   return (
     <>
@@ -148,8 +171,7 @@ export function Meetup() {
 
 function MeetupPage({ id }) {
   const { api, member } = useOutletContext();
-  const path = `/meetups/${encodeURIComponent(id)}`;
-  const { data: meetup, error, refresh } = useResource(path, api);
+  const { path, data: meetup, error, refresh } = useMeetupResource(id);
   const savedConfirmation = useHookstate(null);
   const showNearby = useHookstate(false);
   const confirm = useAction();
