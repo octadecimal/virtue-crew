@@ -371,16 +371,20 @@ app('authenticated navigation signs out and revokes the session', async ({ app, 
   const header = page.getByRole('banner');
   const signOut = header.getByRole('button', { name: 'Sign out' });
   await expect(header.getByText('Invite-only')).toBeVisible();
-  for (const width of [320, 560, 561, 759, 760, 950, 1280]) {
+  for (const width of [320, 560, 561, 759, 760, 950, 951, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await expect(signOut).toBeVisible();
     const button = await signOut.boundingBox();
-    const membership = await header.getByText('Invite-only').boundingBox();
-    const navigation = await page.getByRole('navigation', { name: 'Main navigation' }).filter({ visible: true }).boundingBox();
+    const actions = await header.locator('.topbar-actions').boundingBox();
+    const navigation = page.getByRole('navigation', { name: 'Main navigation' }).filter({ visible: true });
+    const navigationBox = await navigation.boundingBox();
+    const linksRight = await navigation.getByRole('link').evaluateAll((links) =>
+      Math.max(...links.map((link) => link.getBoundingClientRect().right)));
     expect(button.width).toBeGreaterThanOrEqual(44);
     expect(button.height).toBeGreaterThanOrEqual(44);
     expect(button.x + button.width).toBeLessThanOrEqual(width);
-    expect(navigation.y >= button.y + button.height || navigation.x + navigation.width <= membership.x).toBe(true);
+    expect(navigationBox.y >= button.y + button.height || linksRight <= actions.x,
+      `${width}px viewport: navigation links end at ${linksRight}px and header actions start at ${actions.x}px`).toBe(true);
   }
 
   const session = await page.context().request.get(`${app.origin}/api/me`);

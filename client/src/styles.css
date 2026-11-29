@@ -81,7 +81,7 @@
   }
 
   .primary-nav {
-    @apply flex h-full w-fit items-stretch gap-5;
+    @apply flex h-full min-w-0 flex-wrap items-stretch gap-x-5;
   }
 
   .primary-nav a, .subnav a {
@@ -465,7 +465,7 @@
   }
 
   .primary-nav {
-    @apply gap-2;
+    @apply gap-x-2;
   }
 }
 
