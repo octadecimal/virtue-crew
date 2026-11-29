@@ -117,7 +117,7 @@ function MeetupPage({ id }) {
   const path = `/meetups/${encodeURIComponent(id)}`;
   const { data: meetup, error, refresh } = useResource(path, api);
   const savedConfirmation = useHookstate(null);
-  const showMore = useHookstate(false);
+  const choosingReplacement = useHookstate(false);
   const update = useAction();
   const confirmed = (meetup?.confirmedStart && {
     start: meetup.confirmedStart, meetingSpot: meetup.meetingSpot,
@@ -130,7 +130,7 @@ function MeetupPage({ id }) {
       await api(`${path}/proposal`, {
         method: 'POST', body: { start, proposalVersion: meetup.proposalVersion, ...(nearby && { nearby: true }) },
       });
-      showMore.set(false);
+      choosingReplacement.set(false);
       refresh();
     });
   }
@@ -161,7 +161,7 @@ function MeetupPage({ id }) {
       {!confirmed && <Link to="/free-time" className="button quiet mb-5">My Free Time</Link>}
       {confirmed ? <ConfirmedMeetup path={path} meetup={meetup} {...confirmed} />
         : isOrganizer
-          ? <OrganizerMeetup path={path} meetup={meetup} action={update} showMore={showMore}
+          ? <OrganizerMeetup path={path} meetup={meetup} action={update} choosingReplacement={choosingReplacement}
               api={api} onPropose={proposeTime} onConfirm={confirmTime} />
           : <InviteeMeetup meetup={meetup} refresh={refresh} />}
       <footer className="footer">
@@ -172,9 +172,11 @@ function MeetupPage({ id }) {
   </>;
 }
 
-function OrganizerMeetup({ path, meetup, action, showMore, api, onPropose, onConfirm }) {
+function OrganizerMeetup({ path, meetup, action, choosingReplacement, api, onPropose, onConfirm }) {
   const meetingSpot = useHookstate(meetup.meetingSpot ?? '');
   const url = new URL(path, window.location.origin).href;
+  const showChooser = !meetup.proposedStart || choosingReplacement.get();
+  const suggestions = meetup.suggestions.filter(suggestion => suggestion.start !== meetup.proposedStart);
   return <>
     <section className="panel mb-5">
       <h2>Share Meetup</h2>
@@ -200,21 +202,20 @@ function OrganizerMeetup({ path, meetup, action, showMore, api, onPropose, onCon
         Confirm this time
       </ConfirmAction></div>
     </section>}
-    {meetup.proposedStart && !showMore.get() && <Button variant="quiet" onClick={() => showMore.set(true)}>Propose another time</Button>}
-    {(!meetup.proposedStart || showMore.get()) && <section className="results" id="suggestions" aria-labelledby="results-title">
+    {!showChooser && <Button variant="quiet" onClick={() => choosingReplacement.set(true)}>Propose another time</Button>}
+    {showChooser && <section className="results" id="suggestions" aria-labelledby="results-title">
       <div className="section-heading">
         <h2 id="results-title">{meetup.proposedStart ? 'Replace the proposal' : 'Time together, found'}</h2>
         <span className="hint">Full {durationLabel(meetup.durationMinutes)} overlaps</span>
       </div>
       <p className="response"><span className="dot" aria-hidden="true" />
         {meetup.responded} of {meetup.total} have free time in this date range</p>
-      {meetup.suggestions.length
-        ? <Suggestions suggestions={showMore.get() ? meetup.suggestions.filter(s => s.start !== meetup.proposedStart) : meetup.suggestions.slice(0, 1)}
-            total={meetup.total} action={action} onPropose={onPropose} />
-        : <p className="note">Add enough free time for the full meetup on these dates to see suggestions.</p>}
-      {!showMore.get() && <Button variant="quiet" className="mt-3" onClick={() => showMore.set(true)}>More suggestions</Button>}
+      {suggestions.length
+        ? <Suggestions suggestions={suggestions} total={meetup.total} action={action} onPropose={onPropose} />
+        : <p className="note">{meetup.proposedStart ? 'No other times on the selected dates fit your saved availability.'
+          : 'Add enough free time for the full meetup on these dates to see suggestions.'}</p>}
     </section>}
-    {showMore.get() && <NearbySuggestions path={path} api={api} action={action} proposedStart={meetup.proposedStart}
+    {showChooser && <NearbySuggestions path={path} api={api} action={action} proposedStart={meetup.proposedStart}
       onPropose={(start) => onPropose(start, true)} />}
     <Feedback action={action} />
   </>;
@@ -289,14 +290,16 @@ function ProposedTime({ meetup, id }) {
 
 function NearbySuggestions({ path, api, action, onPropose, proposedStart }) {
   const { data, error, refresh } = useResource(`${path}/nearby`, api);
+  const suggestions = data?.suggestions.filter(suggestion => suggestion.start !== proposedStart);
   return <section className="results mt-5" aria-labelledby="nearby-title">
     <div className="section-heading"><h2 id="nearby-title">Nearby Dates</h2>
       <span className="hint">Up to 3 days before or after</span></div>
     {error && <RequestError onRetry={refresh}>{error}</RequestError>}
     {!data && !error && <Loading />}
-    {data && (data.suggestions.length
-      ? <Suggestions suggestions={data.suggestions.filter(s => s.start !== proposedStart)} total={data.total} action={action} onPropose={onPropose} />
-      : <p className="note" role="status">No nearby times fit your saved availability for the full meetup.</p>)}
+    {data && (suggestions.length
+      ? <Suggestions suggestions={suggestions} total={data.total} action={action} onPropose={onPropose} />
+      : <p className="note" role="status">{proposedStart ? 'No other nearby times fit your saved availability for the full meetup.'
+        : 'No nearby times fit your saved availability for the full meetup.'}</p>)}
   </section>;
 }
 
