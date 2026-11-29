@@ -115,9 +115,7 @@ function Shell({ member, setMember, api }) {
         <Navigation className="primary-nav" section={section} isAdmin={member.isAdmin} />
         <div className="membership">
           <LockKeyhole size={15} aria-hidden="true" />
-          <span>Invite-only
-            {crew.data && <small className="block">{memberCount(crew.data.length)}</small>}
-          </span>
+          <span>Stay connected</span>
         </div>
       </header>
       <main className="page shell-width" id="content" tabIndex={-1} ref={main}>
