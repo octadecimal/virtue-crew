@@ -1,10 +1,15 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as Switch from '@radix-ui/react-switch';
 import { forwardRef, useEffect, useId } from 'react';
+import { version } from '../../package.json';
 import { useAction } from './api.js';
 
 export function Brand() {
   return <div className="brand"><span className="brand-mark" aria-hidden="true">✳</span>Virtue Crew</div>;
+}
+
+export function AppVersion({ className }) {
+  return <p className={`text-xs text-muted ${className}`}>v{import.meta.env.VITE_APP_VERSION || `${version}-dev`}</p>;
 }
 
 export const Button = forwardRef(function Button({ variant, className = '', type = 'button', ...props }, ref) {

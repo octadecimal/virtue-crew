@@ -2,7 +2,7 @@ import { useHookstate } from '@hookstate/core';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { request, useAction, useResource } from './api.js';
 import { signInDestination } from './navigation.js';
-import { Brand, Button, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
+import { AppVersion, Brand, Button, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
 
 export function SignIn({ member, setMember }) {
   const [params] = useSearchParams();
@@ -87,7 +87,10 @@ function Credentials({ kind, token, setMember, destination }) {
       </form>
       <Feedback action={action} />
       {login
-        ? <p className="hint mt-4">Ask a crew admin for an invitation or a password reset link.</p>
+        ? <>
+          <p className="hint mt-4">Ask a crew admin for an invitation or a password reset link.</p>
+          <AppVersion className="mt-2" />
+        </>
         : <Link to="/login" className="text-link mt-4 inline-flex">Back to sign in</Link>}
     </main>
   );
