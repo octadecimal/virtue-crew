@@ -392,6 +392,7 @@ test('invite claims are atomic and directory responses respect profile sharing',
     username: me.username,
     phone: '',
     email: '',
+    aboutMe: '',
     sharePhone: true,
     shareEmail: true,
     shareChat: true,
@@ -497,6 +498,51 @@ test('members control whether Crew can see their optional email', async t => {
   assert.equal((await save({ email: '   ' })).data.email, '');
   assert.equal((await read()).data.email, '');
   assert.equal((await directoryMember()).email, null);
+});
+
+test('crew profiles show introductions and only currently shared details for active members', async t => {
+  const { call, admin } = await fixture(t);
+  const { cookie: peer } = await register(call, await invite(call, admin), 'profile-member');
+  const save = body => call('/me', { method: 'PATCH', cookie: peer, body });
+  const read = () => call('/crew/2', { cookie: admin });
+  const aboutMe = 'I enjoy trying new coffee shops.\n\nSee you at a meetup!';
+  const phone = '415-555-0106';
+  const email = 'Member+crew@Example.COM';
+
+  const saved = await save({ displayName: 'Crew Member', aboutMe: `\n${aboutMe}  `, phone, email, areas: ['Eastside'] });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.aboutMe, aboutMe);
+  assert.equal((await call('/me', { cookie: peer })).data.aboutMe, aboutMe);
+
+  assert.equal((await call('/crew/2')).status, 401);
+  assert.equal((await call('/crew/999', { cookie: admin })).status, 404);
+  const profile = await read();
+  assert.equal(profile.status, 200);
+  assert.equal(profile.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(profile.data, {
+    id: 2, displayName: 'Crew Member', photoUrl: null, phone, email, aboutMe, availableToChat: false,
+  });
+  const { data: directory } = await call('/crew', { cookie: admin });
+  assert.equal(Object.hasOwn(directory.find(member => member.id === 2), 'aboutMe'), false);
+
+  const start = new Date(Date.now() - 60_000).toISOString();
+  const end = new Date(Date.now() + 60_000).toISOString();
+  assert.equal((await call('/me/availability', { method: 'PUT', cookie: peer, body: { windows: [{ start, end }], weekly: [] } })).status, 204);
+  assert.equal((await read()).data.availableToChat, true);
+  assert.equal((await save({ sharePhone: false, shareEmail: false, shareChat: false })).status, 200);
+  assert.deepEqual((await read()).data, { ...profile.data, phone: null, email: null });
+
+  for (const invalid of [null, 123, 'x'.repeat(501)]) {
+    assert.equal((await save({ aboutMe: invalid })).status, 400);
+  }
+  assert.equal((await read()).data.aboutMe, aboutMe);
+  assert.equal((await save({ aboutMe: 'x'.repeat(500) })).status, 200);
+  assert.equal((await save({ aboutMe: ' \n\t ' })).data.aboutMe, '');
+  assert.equal((await read()).data.aboutMe, '');
+
+  assert.equal((await call('/admin/members/2', { method: 'PATCH', cookie: admin, body: { active: false } })).status, 200);
+  assert.equal((await read()).status, 404);
+  assert.equal((await call('/crew/1', { cookie: peer })).status, 401);
 });
 
 test('profile photos are bounded, private, and saved with the profile', async t => {
@@ -951,6 +997,7 @@ test('upgrading preserves confirmed meetups and deduplicates a member’s legacy
   const { data: profile } = await call('/me', { cookie });
   assert.equal(profile.email, '');
   assert.equal(profile.photoUrl, null);
+  assert.equal(profile.aboutMe, '');
   const { data } = await call('/me/availability', { cookie });
   assert.equal(data.windows.length, 1501);
   assert.deepEqual(data.windows[0], { start: startTime, end: endTime });

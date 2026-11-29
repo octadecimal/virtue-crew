@@ -213,7 +213,7 @@
     @apply grid min-w-0 content-start gap-1.5 text-xs font-semibold;
   }
 
-  .field input, .control {
+  .field input, .field textarea, .control {
     @apply block min-h-[45px] w-full min-w-0 rounded-lg border border-input bg-card px-3 py-2.5 text-base font-normal text-foreground disabled:opacity-60;
   }
 
@@ -539,7 +539,7 @@
     @apply grid-cols-1;
   }
 
-  .field input, .control {
+  .field input, .field textarea, .control {
     font-size: 16px;
   }
 
@@ -563,7 +563,7 @@
     @apply m-0 text-xs;
   }
 
-  .chat-status {
+  .crew-member .chat-status {
     @apply col-span-full ml-[46px];
   }
 

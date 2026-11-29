@@ -8,12 +8,13 @@ import { activeAvailability, availableMembers, parseWeekly, parseWindows } from 
 import { Accounts, type LinkKind, type Member } from './auth';
 import { newToken, tokenHash } from './credentials';
 import { flag, id, object, trimmed } from './input';
+import { aboutMeMaxLength } from './profile-limits';
 import { photoUrl, profilePhoto, storePhoto } from './profile-photo';
 import { isRootUsername } from './root-admin';
 import { isoWindow, type Window } from './schedule';
 
 const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson'];
-const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'shareChat', 'areas', 'photo'];
+const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'shareChat', 'areas', 'photo', 'aboutMe'];
 const linkLifetime = 24 * 60 * 60 * 1000;
 
 async function profile(db: EntityManager, member: Member) {
@@ -25,6 +26,7 @@ async function profile(db: EntityManager, member: Member) {
     photoUrl: photoUrl(member.id, photo?.version ?? null),
     phone: displayPhone(member.phone),
     email: member.email,
+    aboutMe: member.about_me,
     sharePhone: Boolean(member.share_phone),
     shareEmail: Boolean(member.share_email),
     shareChat: Boolean(member.share_chat),
@@ -76,6 +78,29 @@ function memberAreas(value: unknown) {
   return JSON.stringify([...new Set(value)]);
 }
 
+async function crewMembers(db: EntityManager, memberId?: number) {
+  const now = Date.now();
+  const rows = await db.query<{
+    id: number; displayName: string; phone: string | null; email: string | null; aboutMe?: string;
+    share_chat: number; weekly_availability: string; version: string | null;
+  }[]>(`
+    SELECT m.id, m.display_name AS displayName,
+      CASE WHEN m.share_phone = 1 THEN NULLIF(m.phone, '') END AS phone,
+      CASE WHEN m.share_email = 1 THEN NULLIF(m.email, '') END AS email,
+      m.share_chat, m.weekly_availability, p.version
+      ${memberId === undefined ? '' : ', m.about_me AS aboutMe'}
+    FROM members m LEFT JOIN member_photos p ON p.member_id = m.id
+    WHERE m.active = 1 ${memberId === undefined ? 'ORDER BY m.display_name COLLATE NOCASE, m.id' : 'AND m.id = ?'}
+  `, memberId === undefined ? [] : [memberId]);
+  const chatMembers = rows.filter(row => row.share_chat);
+  const bounds = { start: now, end: now + 1 };
+  const free = chatMembers.length ? availableMembers(await activeAvailability(db, chatMembers, bounds), bounds) : new Set<number>();
+  return rows.map(({ id, displayName, phone, email, version, aboutMe }) => ({
+    id, displayName, phone: phone ? displayPhone(phone) || null : null, email, availableToChat: free.has(id),
+    photoUrl: photoUrl(id, version), ...(aboutMe === undefined ? {} : { aboutMe }),
+  }));
+}
+
 @Controller()
 export class MemberController {
   constructor(private readonly accounts: Accounts) {}
@@ -95,6 +120,7 @@ export class MemberController {
       const display = 'displayName' in body ? trimmed(body.displayName, 'Display name', 80) : member.display_name;
       const phone = 'phone' in body ? phoneNumber(body.phone) : member.phone;
       const email = 'email' in body ? emailAddress(body.email) : member.email;
+      const aboutMe = 'aboutMe' in body ? trimmed(body.aboutMe, 'About Me', aboutMeMaxLength, 0) : member.about_me;
       const sharePhone = 'sharePhone' in body ? Number(flag(body.sharePhone, 'Phone sharing')) : member.share_phone;
       const shareEmail = 'shareEmail' in body ? Number(flag(body.shareEmail, 'Email sharing')) : member.share_email;
       const shareChat = 'shareChat' in body ? Number(flag(body.shareChat, 'Chat sharing')) : member.share_chat;
@@ -105,10 +131,10 @@ export class MemberController {
         await storePhoto(db, member.id, await profilePhoto(body.photo));
       }
       const [updated] = await db.query<Member[]>(`
-        UPDATE members SET display_name = ?, phone = ?, email = ?,
+        UPDATE members SET display_name = ?, phone = ?, email = ?, about_me = ?,
           share_phone = ?, share_email = ?, share_chat = ?, areas = ?, has_edited_profile = 1
         WHERE id = ? RETURNING *
-      `, [display, phone, email, sharePhone, shareEmail, shareChat, areas, member.id]);
+      `, [display, phone, email, aboutMe, sharePhone, shareEmail, shareChat, areas, member.id]);
       return profile(db, updated);
     }, { transaction: true });
   }
@@ -160,26 +186,15 @@ export class MemberController {
 
   @Get('crew')
   crew(@Req() request: Request) {
+    return this.accounts.asMember(request, db => crewMembers(db));
+  }
+
+  @Get('crew/:memberId')
+  crewMember(@Req() request: Request, @Param('memberId') memberId: string) {
     return this.accounts.asMember(request, async db => {
-      const now = Date.now();
-      const rows = await db.query<{
-        id: number; displayName: string; phone: string | null; email: string | null;
-        share_chat: number; weekly_availability: string; version: string | null;
-      }[]>(`
-        SELECT m.id, m.display_name AS displayName,
-          CASE WHEN m.share_phone = 1 THEN NULLIF(m.phone, '') END AS phone,
-          CASE WHEN m.share_email = 1 THEN NULLIF(m.email, '') END AS email,
-          m.share_chat, m.weekly_availability, p.version
-        FROM members m LEFT JOIN member_photos p ON p.member_id = m.id
-        WHERE m.active = 1 ORDER BY m.display_name COLLATE NOCASE, m.id
-      `);
-      const bounds = { start: now, end: now + 1 };
-      const schedules = await activeAvailability(db, rows.filter(row => row.share_chat), bounds);
-      const free = availableMembers(schedules, bounds);
-      return rows.map(({ id, displayName, phone, email, share_chat, version }) => ({
-        id, displayName, phone: phone ? displayPhone(phone) || null : null, email, availableToChat: Boolean(share_chat) && free.has(id),
-        photoUrl: photoUrl(id, version),
-      }));
+      const [member] = await crewMembers(db, id(memberId));
+      if (!member) throw new NotFoundException('This crew profile is unavailable.');
+      return member;
     });
   }
 

@@ -1,6 +1,7 @@
 import { useHookstate } from '@hookstate/core';
 import { useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
+import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
 import { request, useAction } from './api.js';
 import { photoPrefix, photoTypes, preparePhoto } from './profile-photo.js';
 import { Avatar, Button, Feedback, Field, Intro, Setting } from './ui.jsx';
@@ -13,6 +14,7 @@ export function Profile() {
     displayName: member.displayName,
     phone: member.phone,
     email: member.email,
+    aboutMe: member.aboutMe,
     areas: member.areas,
     sharePhone: member.sharePhone,
     shareEmail: member.shareEmail,
@@ -37,8 +39,8 @@ export function Profile() {
       if (body.shareEmail === member.shareEmail) delete body.shareEmail;
       if (draftPhoto !== undefined) body.photo = draftPhoto?.slice(photoPrefix.length) ?? null;
       const updated = await api('/me', { method: 'PATCH', body });
-      const { displayName, phone, email, areas, sharePhone, shareEmail, shareChat } = updated;
-      form.set({ displayName, phone, email, areas, sharePhone, shareEmail, shareChat });
+      const { displayName, phone, email, aboutMe, areas, sharePhone, shareEmail, shareChat } = updated;
+      form.set({ displayName, phone, email, aboutMe, areas, sharePhone, shareEmail, shareChat });
       setMember(updated);
       setDraftPhoto(undefined);
       crew.refresh();
@@ -106,15 +108,20 @@ export function Profile() {
         </div>
         <section className="mt-6" aria-labelledby="sharing-title">
           <h2 className="mb-3" id="sharing-title">What you share</h2>
-          <Setting title="Share my phone number" description="Show my number in the members-only Crew directory."
+          <Setting title="Share my phone number" description="Show my number in the Crew directory and on my member page."
             checked={form.sharePhone.get()} onCheckedChange={(checked) => form.sharePhone.set(checked)} disabled={save.pending} />
-          <Setting title="Share my email address" description="Show my email address in the members-only Crew directory."
+          <Setting title="Share my email address" description="Show my email address in the Crew directory and on my member page."
             checked={form.shareEmail.get()} onCheckedChange={(checked) => form.shareEmail.set(checked)} disabled={save.pending} />
           <Setting title="Show when I’m available to chat"
             description="Use my saved availability to show a badge in Crew. No need to enter hours again."
             checked={form.shareChat.get()} onCheckedChange={(checked) => form.shareChat.set(checked)} disabled={save.pending} />
         </section>
         <p className="note">Your exact free-time windows stay private. The chat badge lets the crew know when it’s a good time to reach out.</p>
+        <div className="mt-6">
+          <Field as="textarea" label="About Me" name="aboutMe" optional rows={4} maxLength={aboutMeMaxLength}
+            hint="A short introduction is encouraged but optional. Only crew members can see it." disabled={save.pending}
+            className="resize-y" value={form.aboutMe.get()} onChange={(event) => form.aboutMe.set(event.target.value)} />
+        </div>
         <div className="form-actions">
           <Button type="submit" disabled={photoBusy}>Save profile</Button>
           <Feedback action={save} />

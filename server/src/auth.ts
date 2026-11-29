@@ -22,6 +22,7 @@ export interface Member {
   display_name: string;
   phone: string;
   email: string;
+  about_me: string;
   share_phone: number;
   share_email: number;
   share_chat: number;
