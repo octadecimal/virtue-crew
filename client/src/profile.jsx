@@ -57,7 +57,7 @@ export function Profile() {
           <div>
             <h2>Only Virtue Crew members can see your profile</h2>
             <p className="mt-1 text-xs text-muted">
-              Your profile isn’t public. Under <strong className="text-foreground">What you share</strong>, you choose whether members can see your phone number, email address, and when you’re available to chat.
+              Virtue Crew is invite-only, and your profile isn’t public. Under <strong className="text-foreground">What you share</strong>, you choose whether members can see your phone number, email address, and when you’re available to chat.
             </p>
           </div>
         </div>
