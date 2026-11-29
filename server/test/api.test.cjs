@@ -397,6 +397,10 @@ test('invite claims are atomic and directory responses respect profile sharing',
     aboutMe: '',
     sharePhone: true,
     shareEmail: true,
+    phoneAudience: 'everyone',
+    emailAudience: 'everyone',
+    phoneMemberIds: [],
+    emailMemberIds: [],
     shareChat: true,
     areas: [],
     isAdmin: false,
@@ -500,6 +504,80 @@ test('members control whether Crew can see their optional email', async t => {
   assert.equal((await save({ email: '   ' })).data.email, '');
   assert.equal((await read()).data.email, '');
   assert.equal((await directoryMember()).email, null);
+});
+
+test('the directory and crew profiles honor individual contact grants and revocations', async t => {
+  const { call, admin } = await fixture(t);
+  const { cookie: owner } = await register(call, await invite(call, admin), 'contact-owner');
+  const { cookie: phoneViewer } = await register(call, await invite(call, admin), 'phone-viewer');
+  const { cookie: emailViewer } = await register(call, await invite(call, admin), 'email-viewer');
+  const phone = '415-555-0106';
+  const email = 'member@example.com';
+  const save = body => call('/me', { method: 'PATCH', cookie: owner, body });
+  const read = () => call('/me', { cookie: owner });
+  const contact = profile => [profile.phone, profile.email];
+  const checkCrew = async (cookie, expected) => {
+    const list = await call('/crew', { cookie });
+    const detail = await call('/crew/2', { cookie });
+    assert.equal(list.status, 200);
+    assert.equal(detail.status, 200);
+    for (const profile of [list.data.find(member => member.id === 2), detail.data]) {
+      assert.deepEqual(contact(profile), expected);
+      for (const field of ['phoneAudience', 'emailAudience', 'phoneMemberIds', 'emailMemberIds', 'sharePhone', 'shareEmail']) {
+        assert.equal(Object.hasOwn(profile, field), false);
+      }
+    }
+  };
+
+  assert.equal((await save({ phone, email })).status, 200);
+  await checkCrew(admin, [phone, email]);
+  const saved = await save({ phoneAudience: 'selected', phoneMemberIds: [3, 3], emailAudience: 'selected', emailMemberIds: [4] });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.data.phoneMemberIds, [3]);
+  assert.deepEqual(saved.data.emailMemberIds, [4]);
+  assert.equal(saved.data.phoneAudience, 'selected');
+  assert.equal(saved.data.emailAudience, 'selected');
+  assert.deepEqual(contact((await read()).data), [phone, email]);
+  await checkCrew(owner, [phone, email]);
+  await checkCrew(phoneViewer, [phone, null]);
+  await checkCrew(emailViewer, [null, email]);
+  await checkCrew(admin, [null, null]);
+  const adminMember = (await call('/admin/members', { cookie: admin })).data.find(member => member.id === 2);
+  assert.equal(Object.hasOwn(adminMember, 'phoneMemberIds'), false);
+  assert.equal(Object.hasOwn(adminMember, 'emailAudience'), false);
+
+  for (const body of [
+    { phoneAudience: 'public' }, { phoneAudience: null }, { phoneMemberIds: {} },
+    { phoneMemberIds: ['3'] }, { phoneMemberIds: [3.5] }, { phoneMemberIds: [0] },
+    { phoneMemberIds: [2] }, { phoneMemberIds: [999] },
+    { phoneAudience: 'onlyMe', phoneMemberIds: [3] },
+    { emailAudience: 'everyone', emailMemberIds: [4] },
+    { phoneMemberIds: [], emailAudience: 'invalid' },
+  ]) {
+    assert.equal((await save(body)).status, 400, JSON.stringify(body));
+  }
+  assert.equal((await save({ displayName: 'Owner Update', sharePhone: false, shareEmail: false })).status, 200);
+  await checkCrew(phoneViewer, [phone, null]);
+  await checkCrew(emailViewer, [null, email]);
+
+  assert.equal((await save({ phoneMemberIds: [] })).status, 200);
+  await checkCrew(phoneViewer, [null, null]);
+  assert.equal((await save({ emailAudience: 'onlyMe' })).status, 200);
+  assert.deepEqual((await read()).data.emailMemberIds, []);
+  await checkCrew(emailViewer, [null, null]);
+  await checkCrew(owner, [phone, email]);
+  assert.equal((await save({ shareEmail: true })).data.emailAudience, 'everyone');
+  await checkCrew(admin, [null, email]);
+
+  assert.equal((await save({ phoneMemberIds: [3] })).status, 200);
+  assert.equal((await call('/admin/members/3', { method: 'PATCH', cookie: admin, body: { active: false } })).status, 200);
+  assert.deepEqual((await read()).data.phoneMemberIds, []);
+  assert.equal((await save({ displayName: 'Renamed Owner' })).status, 200);
+  assert.equal((await save({ phoneMemberIds: [3] })).status, 400);
+  assert.equal((await call('/admin/members/3', { method: 'PATCH', cookie: admin, body: { active: true } })).status, 200);
+  const relogin = await call('/auth/login', { method: 'POST', body: { username: 'phone-viewer', password: peerPassword } });
+  assert.equal(relogin.status, 204);
+  await checkCrew(relogin.cookie, [null, email]);
 });
 
 test('crew profiles show introductions and only currently shared details for active members', async t => {
@@ -1235,10 +1313,12 @@ test('upgrading keeps previously saved emails private until their owners opt in'
     migrationsRun: true,
   });
   const email = 'private-before-upgrade@example.com';
+  const phone = '415-555-0106';
   await legacy.initialize();
   try {
     await bootstrapAdmin(new Database(legacy), adminCredentials.username, adminCredentials.password);
-    await legacy.query('UPDATE members SET email = ? WHERE username = ?', [email, adminCredentials.username]);
+    await legacy.query('UPDATE members SET email = ?, phone = ?, share_phone = 0 WHERE username = ?',
+      [email, '+14155550106', adminCredentials.username]);
     await legacy.query("INSERT INTO members(username, password_hash, display_name) VALUES ('blank-email', '', 'Blank email')");
   } finally {
     await legacy.destroy();
@@ -1248,12 +1328,20 @@ test('upgrading keeps previously saved emails private until their owners opt in'
   const { data: profile } = await call('/me', { cookie });
   assert.equal(profile.email, email);
   assert.equal(profile.shareEmail, false);
-  const directoryMember = async () => (await call('/crew', { cookie })).data.find(member => member.id === profile.id);
+  assert.equal(profile.emailAudience, 'onlyMe');
+  assert.equal(profile.phone, phone);
+  assert.equal(profile.phoneAudience, 'onlyMe');
+  assert.deepEqual(profile.emailMemberIds, []);
+  assert.deepEqual(profile.phoneMemberIds, []);
+  const { cookie: viewer } = await register(call, await invite(call, cookie), 'migration-viewer');
+  const directoryMember = async () => (await call('/crew', { cookie: viewer })).data.find(member => member.id === profile.id);
   assert.equal((await directoryMember()).email, null);
+  assert.equal((await directoryMember()).phone, null);
   const migrated = await openDatabase(path);
   try {
-    const [blank] = await migrated.run(db => db.query("SELECT share_email FROM members WHERE username = 'blank-email'"));
-    assert.equal(blank.share_email, 1);
+    const [blank] = await migrated.run(db => db.query(
+      "SELECT phone_audience, email_audience FROM members WHERE username = 'blank-email'"));
+    assert.deepEqual(blank, { phone_audience: 'everyone', email_audience: 'everyone' });
   } finally {
     await migrated.onApplicationShutdown();
   }
@@ -1530,7 +1618,10 @@ test('root can remove tracked demo data while preserving user data and its depen
 
   const photo = await sharp({ create: { width: 160, height: 160, channels: 3, background: 'red' } }).jpeg().toBuffer();
   assert.equal((await call('/me', {
-    method: 'PATCH', cookie: root, body: { displayName: 'Operator', photo: photo.toString('base64') },
+    method: 'PATCH', cookie: root, body: {
+      displayName: 'Operator', photo: photo.toString('base64'), phone: '415-555-0106',
+      phoneAudience: 'selected', phoneMemberIds: [memberId('demo04')],
+    },
   })).status, 200);
   assert.equal((await call('/me', {
     method: 'PATCH', cookie: sam, body: { displayName: 'Actual profile' },
@@ -1593,6 +1684,7 @@ test('root can remove tracked demo data while preserving user data and its depen
       assert.equal((await remove(root)).status, 500);
       assert.equal((await call('/me', { cookie: jordan })).status, 200);
       assert.equal((await call('/meetups', { cookie: root })).data.length, 6);
+      assert.deepEqual((await call('/me', { cookie: root })).data.phoneMemberIds, [memberId('demo04')]);
       await db.run(sql => sql.query('DROP TRIGGER reject_seed_cleanup'));
     } finally {
       await db.onApplicationShutdown();
@@ -1626,7 +1718,7 @@ test('root can remove tracked demo data while preserving user data and its depen
       { id: workshop.id, title: 'Planning Workshop', reason: 'confirmed after loading' },
       { id: pending.id, title: 'Tuesday Coffee', reason: 'time proposed after loading' },
     ]);
-    assert.deepEqual((await reopened('/me', { cookie: root })).data, rootProfile);
+    assert.deepEqual((await reopened('/me', { cookie: root })).data, { ...rootProfile, phoneMemberIds: [] });
     assert.equal((await reopened(rootProfile.photoUrl.slice('/api'.length), { cookie: root })).status, 200);
     assert.equal((await reopened('/me', { cookie: peer.cookie })).data.username, 'demo99');
     assert.equal((await reopened('/me', { cookie: jordan })).status, 401);
