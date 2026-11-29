@@ -112,11 +112,11 @@ export function Profile() {
             checked={form.sharePhone.get()} onCheckedChange={(checked) => form.sharePhone.set(checked)} disabled={save.pending} />
           <Setting title="Share my email address" description="Show my email address in the Crew directory and on my member page."
             checked={form.shareEmail.get()} onCheckedChange={(checked) => form.shareEmail.set(checked)} disabled={save.pending} />
-          <Setting title="Show when I’m available to chat"
+          <Setting title="Show when I’m available to call"
             description="Use my saved availability to show a badge in Crew. No need to enter hours again."
             checked={form.shareChat.get()} onCheckedChange={(checked) => form.shareChat.set(checked)} disabled={save.pending} />
         </section>
-        <p className="note">Your exact free-time windows stay private. The chat badge lets the crew know when it’s a good time to reach out.</p>
+        <p className="note">Your exact free-time windows stay private. The badge lets the crew know when it’s a good time to call.</p>
         <div className="mt-6">
           <Field as="textarea" label="About Me" name="aboutMe" optional rows={4} maxLength={aboutMeMaxLength}
             hint="A short introduction is encouraged but optional. Only crew members can see it." disabled={save.pending}

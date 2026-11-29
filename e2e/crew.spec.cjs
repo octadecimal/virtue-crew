@@ -218,7 +218,7 @@ app('the signed-in Guide works on small screens and with a keyboard', async ({ a
   await expect(guide).toHaveCount(0);
 });
 
-app('mobile Crew cards keep the same layout as contact sharing and chat availability change', async ({ app, page }) => {
+app('mobile Crew cards keep the same layout as contact sharing and call availability change', async ({ app, page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(`${app.origin}/crew`);
   await signIn(page, username);
@@ -237,7 +237,7 @@ app('mobile Crew cards keep the same layout as contact sharing and chat availabi
 
   const name = page.getByRole('link', { name: displayName, exact: true });
   const card = page.getByRole('listitem').filter({ has: name });
-  const chat = card.getByText('Available to chat', { exact: true });
+  const callBadge = card.getByText('Available to call', { exact: true });
   for (const sharePhone of [true, false]) {
     for (const shareEmail of [true, false]) {
       for (const shareChat of [true, false]) {
@@ -249,8 +249,8 @@ app('mobile Crew cards keep the same layout as contact sharing and chat availabi
         await expect(card).toHaveCSS('height', '128px');
         await expect(card.locator('.avatar')).toHaveCSS('width', '32px');
         await expect(card.getByText('You', { exact: true })).toBeVisible();
-        if (shareChat) await expect(chat).toBeVisible();
-        else await expect(chat).toHaveCount(0);
+        if (shareChat) await expect(callBadge).toBeVisible();
+        else await expect(callBadge).toHaveCount(0);
 
         const phoneRow = sharePhone ? card.getByRole('link', { name: phone }) : card.getByText('Phone not shared');
         const emailRow = shareEmail ? card.getByRole('link', { name: email }) : card.getByText('Email not shared');
@@ -770,7 +770,8 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
 
     await admin.goto(`${app.origin}/crew`);
     await expect(admin.getByText(displayName, { exact: true })).toBeVisible();
-    await expect(admin.getByText('No chat badge', { exact: true })).toHaveCount(0);
+    const memberCard = admin.getByRole('listitem').filter({ has: admin.getByRole('link', { name: displayName, exact: true }) });
+    await expect(memberCard.getByText('Available to call', { exact: true })).toHaveCount(0);
     const crew = await (await adminDevice.request.get(`${app.origin}/api/crew`)).json();
     expect(crew.find(person => person.displayName === displayName)).toMatchObject({ phone: null, availableToChat: false });
     expect(JSON.stringify(crew)).not.toContain('Northwest');
