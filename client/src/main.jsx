@@ -112,7 +112,7 @@ function Shell({ member, setMember, api }) {
     <>
       <a href="#content" className="skip-link">Skip to content</a>
       <header className="topbar shell-width">
-        <Brand />
+        <Brand to="/" />
         <Navigation className="primary-nav" section={section} isAdmin={member.isAdmin} />
         <div className="header-guide">
           <span className="tagline">One day at a time, together.</span>

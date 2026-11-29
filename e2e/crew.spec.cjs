@@ -177,6 +177,32 @@ app('the signed-in Guide works on small screens and with a keyboard', async ({ a
   await expect(guide).toHaveCount(0);
 });
 
+app('signed-in header stays visible and its logo opens Meetups', async ({ app, page }) => {
+  await page.goto(`${app.origin}/profile`);
+  await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Virtue Crew/ })).toHaveCount(0);
+  await signIn(page, username);
+  await expect(page.getByRole('button', { name: 'Save profile' })).toBeVisible();
+
+  const header = page.getByRole('banner');
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 320 });
+    await page.evaluate(() => window.scrollTo(0, 200));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    await expect.poll(async () => (await header.boundingBox())?.y, { timeout: 1000 }).toBe(0);
+
+    const skipLink = page.getByRole('link', { name: 'Skip to content' });
+    const main = page.getByRole('main');
+    await skipLink.focus();
+    await skipLink.press('Enter');
+    await expect(main).toBeFocused();
+    await expect.poll(async () => (await main.boundingBox()).y).toBeGreaterThanOrEqual((await header.boundingBox()).height);
+  }
+
+  await header.getByRole('link', { name: /Virtue Crew/ }).click();
+  await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
+});
+
 app('profile email can be shared with Crew, hidden, and cleared', async ({ app, page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(`${app.origin}/profile`);

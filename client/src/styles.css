@@ -10,6 +10,10 @@
     font-size: 14px;
   }
 
+  :root:has(.topbar) {
+    scroll-padding-top: 60px;
+  }
+
   body {
     @apply bg-background text-foreground antialiased;
   }
@@ -46,7 +50,7 @@
   }
 
   .topbar {
-    @apply grid min-h-16 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-7 border-b border-border;
+    @apply sticky top-0 z-10 grid min-h-16 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-7 border-b border-border bg-background;
   }
 
   .brand {
@@ -101,7 +105,7 @@
   }
 
   .skip-link {
-    @apply sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-2 focus:z-20 focus:bg-card focus:p-3;
+    @apply sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-2 focus:z-20 focus:bg-card focus:p-3;
   }
 
   .auth-page {
@@ -497,6 +501,10 @@
 @media (min-width: 760px) {
   body {
     zoom: 1.5;
+  }
+
+  :root:has(.topbar) {
+    scroll-padding-top: 6rem;
   }
 }
 
