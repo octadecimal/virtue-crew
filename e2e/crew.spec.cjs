@@ -362,3 +362,54 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await Promise.all([adminDevice.close(), memberDevice.close()]);
   }
 });
+
+app('authenticated navigation signs out and revokes the session', async ({ app, page }) => {
+  await page.goto(`${app.origin}/admin/invites`);
+  await signIn(page, username);
+  await expect(page).toHaveURL(`${app.origin}/admin/invites`);
+
+  const header = page.getByRole('banner');
+  const signOut = header.getByRole('button', { name: 'Sign out' });
+  await expect(header.getByText('Invite-only')).toBeVisible();
+  for (const width of [320, 560, 561, 759, 760, 950, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(signOut).toBeVisible();
+    const button = await signOut.boundingBox();
+    const membership = await header.getByText('Invite-only').boundingBox();
+    const navigation = await page.getByRole('navigation', { name: 'Main navigation' }).filter({ visible: true }).boundingBox();
+    expect(button.width).toBeGreaterThanOrEqual(44);
+    expect(button.height).toBeGreaterThanOrEqual(44);
+    expect(button.x + button.width).toBeLessThanOrEqual(width);
+    expect(navigation.y >= button.y + button.height || navigation.x + navigation.width <= membership.x).toBe(true);
+  }
+
+  const session = await page.context().request.get(`${app.origin}/api/me`);
+  expect(session.status()).toBe(200);
+  const { cookies } = await page.context().storageState();
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Profile' }).click();
+  await page.route('**/api/me', async (route) => {
+    await expect(signOut).toBeDisabled();
+    await route.continue();
+  }, { times: 1 });
+  await page.getByRole('button', { name: 'Save profile' }).click();
+  await expect(page.getByText('Profile saved.')).toBeVisible();
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Admin' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route('**/api/auth/logout', async (route) => {
+    await expect(signOut).toBeDisabled();
+    await route.fulfill({ status: 503 });
+  }, { times: 1 });
+  await signOut.click();
+  await expect(page.getByText('Could not sign out. Try again.')).toBeVisible();
+  await expect(signOut).toBeEnabled();
+  await signOut.click();
+  await expect(page).toHaveURL(`${app.origin}/login`);
+  await expect(signOut).toHaveCount(0);
+
+  const revoked = await page.context().request.get(`${app.origin}/api/me`, {
+    headers: { cookie: cookies.map(({ name, value }) => `${name}=${value}`).join('; ') },
+  });
+  expect(revoked.status()).toBe(401);
+  await page.goto(`${app.origin}/admin/invites`);
+  await expect(page).toHaveURL(`${app.origin}/login?next=%2Fadmin%2Finvites`);
+});

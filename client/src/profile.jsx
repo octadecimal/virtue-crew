@@ -1,12 +1,12 @@
 import { useHookstate } from '@hookstate/core';
-import { useOutletContext, useNavigate } from 'react-router-dom';
-import { request, useAction } from './api.js';
+import { useOutletContext } from 'react-router-dom';
+import { useAction } from './api.js';
 import { Button, Feedback, Field, Intro, Setting } from './ui.jsx';
 
 const areas = ['Northwest', 'Southwest', 'Eastside', 'Henderson'];
 
 export function Profile() {
-  const { member, setMember, api, crew } = useOutletContext();
+  const { member, setMember, api, crew, saveProfile, savingProfile, logout, signOut, showProfileLogoutFeedback } = useOutletContext();
   const form = useHookstate({
     displayName: member.displayName,
     phone: member.phone,
@@ -15,12 +15,11 @@ export function Profile() {
     shareChat: member.shareChat,
   });
   const save = useAction();
-  const logout = useAction();
-  const navigate = useNavigate();
 
   function submit(event) {
     event.preventDefault();
-    save.run(async () => {
+    if (savingProfile || logout.pending) return;
+    save.run(() => saveProfile(async () => {
       const body = { ...form.get({ noproxy: true }) };
       if (body.phone === member.phone) delete body.phone;
       const updated = await api('/me', { method: 'PATCH', body });
@@ -28,7 +27,7 @@ export function Profile() {
       form.set({ displayName, phone, areas, sharePhone, shareChat });
       setMember(updated);
       crew.refresh();
-    }, 'Profile saved.');
+    }), 'Profile saved.');
   }
 
   return (
@@ -71,19 +70,13 @@ export function Profile() {
         </section>
         <p className="note">Your exact free-time windows stay private. The chat badge lets the crew know when it’s a good time to reach out.</p>
         <div className="form-actions">
-          <Button type="submit" disabled={save.pending || logout.pending}>Save profile</Button>
+          <Button type="submit" disabled={savingProfile || logout.pending}>Save profile</Button>
           <Feedback action={save} />
         </div>
       </form>
       <footer className="footer">
-        <Button variant="quiet" disabled={save.pending || logout.pending} onClick={() => logout.run(async () => {
-          await request('/auth/logout', { method: 'POST' }).catch((error) => {
-            if (error.status !== 401) throw error;
-          });
-          setMember(null);
-          navigate('/login', { replace: true });
-        })}>Sign out</Button>
-        <Feedback action={logout} />
+        <Button variant="quiet" disabled={savingProfile || logout.pending} onClick={() => signOut(true)}>Sign out</Button>
+        {showProfileLogoutFeedback && <Feedback action={logout} />}
       </footer>
     </>
   );

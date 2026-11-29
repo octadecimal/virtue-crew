@@ -68,8 +68,20 @@
     font-size: 10px;
   }
 
+  .topbar-actions {
+    @apply flex items-center gap-3;
+  }
+
+  .button.topbar-sign-out {
+    @apply min-w-[44px] whitespace-nowrap text-muted enabled:hover:text-primary;
+  }
+
+  .topbar-feedback:empty {
+    @apply sr-only;
+  }
+
   .primary-nav {
-    @apply flex h-full items-stretch gap-5;
+    @apply flex h-full w-fit items-stretch gap-5;
   }
 
   .primary-nav a, .subnav a {

@@ -1,15 +1,15 @@
 import { useHookstate } from '@hookstate/core';
 import { CalendarDays, Clock, LockKeyhole, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useOutletContext } from 'react-router-dom';
 import { Admin } from './admin.jsx';
-import { request, useResource } from './api.js';
+import { request, useAction, useResource } from './api.js';
 import { LinkLanding, SignIn } from './auth.jsx';
 import { FreeTime } from './free-time.jsx';
 import { Meetup, Meetups, NewMeetup } from './meetups.jsx';
 import { Profile } from './profile.jsx';
-import { Brand, Intro, Loading, RequestError } from './ui.jsx';
+import { Brand, Button, Feedback, Intro, Loading, RequestError } from './ui.jsx';
 import './styles.css';
 
 const navigation = [
@@ -100,7 +100,32 @@ function Shell({ member, setMember, api }) {
   const { pathname } = useLocation();
   const section = pathname.split('/')[1].toLowerCase() || 'meetups';
   const crew = useResource('/crew', api);
+  const logout = useAction();
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [logoutFromProfile, setLogoutFromProfile] = useState(false);
+  const showProfileLogoutFeedback = section === 'profile' && logoutFromProfile;
   const main = useRef(null);
+
+  function signOut(fromProfile = false) {
+    setLogoutFromProfile(fromProfile);
+    logout.run(async () => {
+      try {
+        await request('/auth/logout', { method: 'POST' });
+      } catch (error) {
+        if (error.status !== 401) throw new Error('Could not sign out. Try again.');
+      }
+      window.location.replace('/login');
+    });
+  }
+
+  async function saveProfile(work) {
+    setSavingProfile(true);
+    try {
+      await work();
+    } finally {
+      setSavingProfile(false);
+    }
+  }
 
   useEffect(() => {
     main.current?.focus({ preventScroll: true });
@@ -113,15 +138,20 @@ function Shell({ member, setMember, api }) {
       <header className="topbar shell-width">
         <Brand />
         <Navigation className="primary-nav" section={section} isAdmin={member.isAdmin} />
-        <div className="membership">
-          <LockKeyhole size={15} aria-hidden="true" />
-          <span>Invite-only
-            {crew.data && <small className="block">{memberCount(crew.data.length)}</small>}
-          </span>
+        <div className="topbar-actions">
+          <div className="membership">
+            <LockKeyhole size={15} aria-hidden="true" />
+            <span>Invite-only
+              {crew.data && <small className="block">{memberCount(crew.data.length)}</small>}
+            </span>
+          </div>
+          <Button variant="plain" className="topbar-sign-out" disabled={savingProfile || logout.pending}
+            onClick={() => signOut()}>Sign out</Button>
         </div>
       </header>
       <main className="page shell-width" id="content" tabIndex={-1} ref={main}>
-        <Outlet context={{ member, setMember, api, crew }} />
+        {!showProfileLogoutFeedback && <Feedback action={logout} className="topbar-feedback" />}
+        <Outlet context={{ member, setMember, api, crew, saveProfile, savingProfile, logout, signOut, showProfileLogoutFeedback }} />
       </main>
       <Navigation className="mobile-tabbar" section={section} isAdmin={member.isAdmin} mobile />
     </>
