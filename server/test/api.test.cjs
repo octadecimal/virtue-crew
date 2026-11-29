@@ -832,6 +832,15 @@ test('demo scenario discovery and reset require the root admin and seed a comple
     assert.equal(rows.length, 21);
     assert.equal(rows.filter(row => row.active).length, 20);
     assert.deepEqual(rows.at(-1), { ...operator, weekly_availability: '[]' });
+    const demo = rows.slice(0, 20);
+    assert.equal(demo.filter(member => member.share_phone && member.phone).length, 14);
+    assert.equal(demo.filter(member => member.share_phone).length, 14);
+    assert.equal(demo.filter(member => member.share_chat).length, 12);
+    assert.equal(new Set(demo.filter(member => member.active)
+      .map(member => `${member.share_phone},${member.share_chat}`)).size, 4);
+    for (const member of demo) {
+      assert.ok(JSON.parse(member.weekly_availability).length > 0, `${member.username} needs weekly hours`);
+    }
     const newRoot = await login('dylanh', rootPassword);
     assert.equal(newRoot.status, 204);
     assert.deepEqual((await call('/me/availability', { cookie: newRoot.cookie })).data, { windows: [], weekly: [] });
@@ -844,6 +853,7 @@ test('demo scenario discovery and reset require the root admin and seed a comple
     method: 'POST', cookie: maya.cookie, body: { username: 'new-demo', password: 'test' },
   })).status, 400);
   const { data: crew } = await call('/crew', { cookie: maya.cookie });
+  assert.equal(crew.filter(member => member.phone).length, 13);
   assert.equal(crew.find(member => member.displayName === 'Jordan Lee').phone, '702-555-0102');
   assert.equal(crew.find(member => member.displayName === 'Priya Shah').phone, null);
   const priya = await login('demo03', 'test');
