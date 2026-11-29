@@ -56,8 +56,8 @@ export async function createApp(databasePath?: string, verifierPath?: string) {
   server.use((request, response, next) => {
     response.set('Referrer-Policy', 'no-referrer');
     response.set('X-Content-Type-Options', 'nosniff');
+    response.set('Cache-Control', 'no-store');
     if (isApi(request)) {
-      response.set('Cache-Control', 'no-store');
       if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && !sameOrigin(request)) {
         response.status(403).json({ message: 'This request must come from the app.' });
         return;
