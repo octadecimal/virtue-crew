@@ -3,9 +3,11 @@ const { mkdtemp, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
+const { DataSource } = require('typeorm');
 const { bootstrapAdmin } = require('../dist/admin.js');
-const { openDatabase } = require('../dist/database.js');
+const { Database, openDatabase } = require('../dist/database.js');
 const { createApp } = require('../dist/main.js');
+const { InitialSchema1760000000000 } = require('../dist/migration.js');
 
 const adminCredentials = { username: 'crew-admin', password: 'admin-test-password' };
 const peerPassword = 'peer-test-password';
@@ -70,6 +72,8 @@ test('health is public and private routes reject unauthenticated requests', asyn
   const me = await call('/me');
   assert.equal(me.status, 401);
   assert.equal(me.headers.get('cache-control'), 'no-store');
+  assert.equal((await call('/me/availability')).status, 401);
+  assert.equal((await call('/me/availability', { method: 'PUT', body: { windows: [], weekly: [] } })).status, 401);
 });
 
 test('invite claims are atomic and directory responses respect profile sharing', async t => {
@@ -210,25 +214,29 @@ test('Pacific availability finds distinct full-duration suggestions and confirms
   });
   assert.equal(status, 201);
   const path = '/meetups/' + event.id;
-  const save = (cookie, windows) => call(path + '/availability', { method: 'PUT', cookie, body: { windows } });
+  const save = (cookie, windows) => call('/me/availability', {
+    method: 'PUT', cookie, body: { windows, weekly: [] },
+  });
   const organizerWindows = [
     { start: '2026-11-01T07:37:00.000Z', end: '2026-11-01T08:14:00.000Z' },
     { start: '2026-11-01T08:14:00.000Z', end: '2026-11-01T08:49:00.000Z' },
   ];
   const guestWindows = [
     { start: '2026-11-01T07:49:00.000Z', end: '2026-11-01T09:06:00.000Z' },
-    { start: '2026-11-02T06:00:00.000Z', end: '2026-11-02T08:00:00.000Z' },
+    { start: '2026-11-02T06:00:00.000Z', end: '2026-11-02T10:00:00.000Z' },
+    { start: '2026-11-03T06:00:00.000Z', end: '2026-11-03T10:00:00.000Z' },
   ];
   assert.equal((await save(admin, organizerWindows)).status, 204);
   assert.equal((await save(peer, guestWindows)).status, 204);
   assert.equal((await save(admin, [
-    { start: '2026-11-01T06:59:00.000Z', end: '2026-11-01T08:14:00.000Z' },
+    { start: '2026-11-01T08:14:00.000Z', end: '2026-11-01T08:14:00.000Z' },
   ])).status, 400);
 
   const { data: organizer } = await call(path, { cookie: admin });
   const { data: emptyGuest } = await call(path, { cookie: guest });
-  assert.deepEqual(organizer.windows, organizerWindows);
-  assert.deepEqual(emptyGuest.windows, []);
+  assert.deepEqual((await call('/me/availability', { cookie: admin })).data, { windows: organizerWindows, weekly: [] });
+  assert.deepEqual((await call('/me/availability', { cookie: guest })).data, { windows: [], weekly: [] });
+  assert.equal('windows' in organizer, false);
   assert.equal(organizer.responded, 2);
   assert.equal(organizer.total, 3);
   assert.deepEqual(organizer.suggestions, [
@@ -247,7 +255,7 @@ test('Pacific availability finds distinct full-duration suggestions and confirms
   assert.equal((await confirm(admin, '2026-11-02T07:01:00.000Z')).status, 400);
   assert.equal((await confirm(admin, chosen)).status, 204);
   assert.equal((await confirm(admin, chosen)).status, 409);
-  assert.equal((await save(peer, [])).status, 409);
+  assert.equal((await save(peer, [])).status, 204);
   assert.equal((await call(path, { cookie: guest })).data.confirmedStart, chosen);
   assert.equal((await call('/meetups', { cookie: guest })).data[0].confirmedStart, chosen);
 });
@@ -263,7 +271,7 @@ test('suggestions omit elapsed times and use the remainder of a window in progre
   const path = '/meetups/' + event.id;
   const expired = { start: '2026-11-30T18:00:00.000Z', end: '2026-11-30T19:30:00.000Z' };
   const ongoing = { start: '2026-12-01T20:00:00.000Z', end: '2026-12-01T21:30:00.000Z' };
-  const save = windows => call(path + '/availability', { method: 'PUT', cookie: admin, body: { windows } });
+  const save = windows => call('/me/availability', { method: 'PUT', cookie: admin, body: { windows, weekly: [] } });
   assert.equal((await save([expired])).status, 204);
   assert.deepEqual((await call(path, { cookie: admin })).data.suggestions, []);
   assert.equal((await save([expired, ongoing])).status, 204);
@@ -278,27 +286,148 @@ test('suggestions omit elapsed times and use the remainder of a window in progre
   assert.equal((await call(path, { cookie: admin })).data.confirmedStart, pending.suggestions[0].start);
 });
 
-test('chat availability uses saved windows only while the member opts in', async t => {
+test('chat availability follows weekly overnight exceptions and only appears while the member opts in', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-03-09T07:30:00.000Z') });
   const { call, admin } = await fixture(t);
   const peer = (await register(call, await invite(call, admin), 'chat-peer')).cookie;
-  const now = Date.now();
-  const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Los_Angeles' });
-  const startDate = dateFormat.format(now - 300_000);
-  const endDate = dateFormat.format(now + 300_000);
-  const { data: event } = await call('/meetups', {
-    method: 'POST', cookie: admin, body: { title: 'Today', startDate, endDate, durationMinutes: 30 },
+  const save = exceptions => call('/me/availability', {
+    method: 'PUT', cookie: peer, body: {
+      windows: [], weekly: [{ days: [0], start: '23:00', end: '01:00', exceptions }],
+    },
   });
-  const save = windows => call('/meetups/' + event.id + '/availability', {
-    method: 'PUT', cookie: peer, body: { windows },
-  });
-  assert.equal((await save([
-    { start: new Date(now - 300_000).toISOString(), end: new Date(now + 300_000).toISOString() },
-  ])).status, 204);
+  assert.equal((await save([])).status, 204);
   const available = async () => (await call('/crew', { cookie: admin })).data.find(member => member.id === 2).availableToChat;
   assert.equal(await available(), true);
   assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { shareChat: false } })).status, 200);
   assert.equal(await available(), false);
   assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { shareChat: true } })).status, 200);
-  assert.equal((await save([])).status, 204);
+  assert.equal((await save([{ date: '2026-03-08', start: null, end: null }])).status, 204);
   assert.equal(await available(), false);
+});
+
+test('weekly rules stay on Pacific wall time and a dated exception replaces one occurrence', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-02-28T10:00:00.000Z') });
+  const { call, admin } = await fixture(t);
+  const availability = {
+    windows: [],
+    weekly: [{ days: [0], start: '09:00', end: '10:00', exceptions: [
+      { date: '2026-03-15', start: '16:00', end: '17:00' },
+    ] }],
+  };
+  const save = body => call('/me/availability', { method: 'PUT', cookie: admin, body });
+  assert.equal((await save(availability)).status, 204);
+  for (const exception of [
+    { date: '2026-02-29', start: null, end: null },
+    { date: '2026-03-08', start: null, end: '10:30' },
+    { date: '2026-03-08', start: '09:00', end: '09:00' },
+    { date: '2026-03-09', start: null, end: null },
+  ]) {
+    assert.equal((await save({ ...availability, weekly: [{ ...availability.weekly[0], exceptions: [exception] }] })).status, 400);
+  }
+  assert.deepEqual((await call('/me/availability', { cookie: admin })).data, availability);
+  const { data: event } = await call('/meetups', {
+    method: 'POST',
+    cookie: admin,
+    body: { title: 'Spring forward', startDate: '2026-03-01', endDate: '2026-03-15', durationMinutes: 60 },
+  });
+  const { data: meetup } = await call('/meetups/' + event.id, { cookie: admin });
+  assert.deepEqual(meetup.suggestions.map(suggestion => suggestion.start), [
+    '2026-03-01T17:00:00.000Z',
+    '2026-03-08T16:00:00.000Z',
+    '2026-03-15T23:00:00.000Z',
+  ]);
+});
+
+test('a weekly entry covers several weekdays and exceptions affect only their dates', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-04-03T17:00:00.000Z') });
+  const { call, admin } = await fixture(t);
+  const rule = {
+    days: [1, 2, 3, 4, 5], start: '09:00', end: '10:00', exceptions: [
+      { date: '2026-04-06', start: null, end: null },
+      { date: '2026-04-08', start: '16:00', end: '17:00' },
+    ],
+  };
+  const save = rule => call('/me/availability', { method: 'PUT', cookie: admin, body: { windows: [], weekly: [rule] } });
+  assert.equal((await save(rule)).status, 204);
+  for (const days of [[], [1, 3, 3], [1, 3, 7], [2, 3]]) {
+    assert.equal((await save({ ...rule, days })).status, 400);
+  }
+  assert.deepEqual((await call('/me/availability', { cookie: admin })).data, { windows: [], weekly: [rule] });
+  const starts = async (startDate, endDate) => {
+    const { status, data: { id } } = await call('/meetups', {
+      method: 'POST', cookie: admin, body: { title: 'Work week', startDate, endDate, durationMinutes: 60 },
+    });
+    assert.equal(status, 201);
+    return (await call('/meetups/' + id, { cookie: admin })).data.suggestions.map(window => window.start);
+  };
+  assert.deepEqual(await starts('2026-04-06', '2026-04-10'), [
+    '2026-04-07T16:00:00.000Z',
+    '2026-04-08T23:00:00.000Z',
+    '2026-04-09T16:00:00.000Z',
+  ]);
+  assert.deepEqual(await starts('2026-04-15', '2026-04-15'), ['2026-04-15T16:00:00.000Z']);
+});
+
+test('suggestions compare late overlap with candidates that cross an expansion boundary', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2025-12-31T10:00:00.000Z') });
+  const { call, admin } = await fixture(t);
+  const peer = (await register(call, await invite(call, admin), 'late-peer')).cookie;
+  const guest = (await register(call, await invite(call, admin), 'late-guest')).cookie;
+  const { data: event } = await call('/meetups', {
+    method: 'POST',
+    cookie: admin,
+    body: { title: 'Long range', startDate: '2026-01-04', endDate: '2026-04-01', durationMinutes: 60 },
+  });
+  const save = (cookie, windows, weekly = []) => call('/me/availability', {
+    method: 'PUT', cookie, body: { windows, weekly },
+  });
+  const crossing = { start: '2026-02-01T07:30:00.000Z', end: '2026-02-01T08:30:00.000Z' };
+  const late = { start: '2026-03-29T06:30:00.000Z', end: '2026-03-29T07:30:00.000Z' };
+  assert.equal((await save(admin, [], [{ days: [6], start: '23:30', end: '01:30', exceptions: [] }])).status, 204);
+  assert.equal((await save(peer, [crossing, late])).status, 204);
+  assert.equal((await save(guest, [late])).status, 204);
+  const { data: meetup } = await call('/meetups/' + event.id, { cookie: admin });
+  assert.deepEqual(meetup.suggestions, [
+    { ...late, count: 3, includesMe: true },
+    { ...crossing, count: 2, includesMe: true },
+    { start: '2026-01-04T08:00:00.000Z', end: '2026-01-04T09:00:00.000Z', count: 1, includesMe: true },
+  ]);
+});
+
+test('upgrading preserves confirmed meetups and deduplicates a member’s legacy windows', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-migration-'));
+  const path = join(directory, 'test.sqlite');
+  const legacy = new DataSource({
+    type: 'better-sqlite3', database: path, migrations: [InitialSchema1760000000000], migrationsRun: true,
+  });
+  const startTime = '2027-01-05T19:00:00.000Z';
+  const endTime = '2027-01-05T20:00:00.000Z';
+  await legacy.initialize();
+  try {
+    await bootstrapAdmin(new Database(legacy), adminCredentials.username, adminCredentials.password);
+    await legacy.manager.transaction(async db => {
+      await db.query(`
+        INSERT INTO meetups VALUES
+          (1, 'Confirmed', '2027-01-05', '2027-01-05', 30, 1, ?),
+          (2, 'Pending', '2027-01-05', '2027-01-05', 30, 1, NULL)
+      `, [Date.parse(startTime)]);
+      await db.query('INSERT INTO availability VALUES (1, 1, ?, ?), (2, 1, ?, ?)',
+        [Date.parse(startTime), Date.parse(endTime), Date.parse(startTime), Date.parse(endTime)]);
+      for (let index = 1; index <= 100; index++) {
+        await db.query('INSERT INTO availability VALUES (1, 1, ?, ?)',
+          [Date.parse(startTime) + index, Date.parse(endTime)]);
+      }
+    });
+  } finally {
+    await legacy.destroy();
+  }
+  const call = await start(t, path, directory);
+  const { cookie } = await call('/auth/login', { method: 'POST', body: adminCredentials });
+  const { data } = await call('/me/availability', { cookie });
+  assert.equal(data.windows.length, 101);
+  assert.deepEqual(data.windows[0], { start: startTime, end: endTime });
+  assert.deepEqual(data.weekly, []);
+  assert.equal((await call('/me/availability', { method: 'PUT', cookie, body: data })).status, 204);
+  assert.deepEqual((await call('/me/availability', { cookie })).data, data);
+  assert.equal((await call('/meetups/1', { cookie })).data.confirmedStart, startTime);
 });

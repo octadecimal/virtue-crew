@@ -1,12 +1,13 @@
 import {
   BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get,
-  HttpCode, NotFoundException, Param, Post, Put, Req,
+  HttpCode, NotFoundException, Param, Post, Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import type { EntityManager } from 'typeorm';
+import { activeAvailability, availableMembers, meetupSuggestions } from './availability';
 import { Accounts } from './auth';
 import { id, object, trimmed } from './input';
-import { dateBounds, isoWindow, minute, suggest, timestamp, type Window } from './schedule';
+import { dateBounds, minute, timestamp, type Window } from './schedule';
 
 interface Meetup {
   id: number;
@@ -84,58 +85,24 @@ export class MeetupController {
   }
 
   @Get(':id')
-  meetup(@Req() request: Request, @Param('id') meetupId: string) {
-    return this.accounts.asMember(request, async (db, member) => {
+  async meetup(@Req() request: Request, @Param('id') meetupId: string) {
+    const { meetup, bounds, schedules, memberId, total } = await this.accounts.asMember(request, async (db, member) => {
       const meetup = await findMeetup(db, meetupId);
-      const rows = await db.query<(Window & { member_id: number })[]>(`
-        SELECT a.member_id, a.start, a.end
-        FROM availability a JOIN members m ON m.id = a.member_id
-        WHERE a.meetup_id = ? AND m.active = 1 ORDER BY a.start, a.end
-      `, [meetup.id]);
-      const byMember = new Map<number, Window[]>();
-      for (const { member_id, start, end } of rows) {
-        const windows = byMember.get(member_id) ?? [];
-        windows.push({ start, end });
-        byMember.set(member_id, windows);
-      }
-      const [{ total }] = await db.query<{ total: number }[]>('SELECT COUNT(*) AS total FROM members WHERE active = 1');
-      return {
-        ...meetupSummary(meetup),
-        windows: (byMember.get(member.id) ?? []).map(isoWindow),
-        suggestions: meetup.confirmed_start === null
-          ? suggest(byMember, member.id, meetup.duration_minutes * minute, Date.now())
-          : [],
-        responded: byMember.size,
-        total,
-      };
-    });
-  }
-
-  @Put(':id/availability')
-  @HttpCode(204)
-  saveAvailability(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
-    return this.accounts.asMember(request, async (db, member) => {
-      const meetup = await findMeetup(db, meetupId);
-      requirePending(meetup);
-      const { windows } = object(raw);
-      if (!Array.isArray(windows) || windows.length > 100) {
-        throw new BadRequestException('Send a list of up to 100 availability windows.');
-      }
+      const members = await db.query<{ id: number; weekly_availability: string }[]>(
+        'SELECT id, weekly_availability FROM members WHERE active = 1',
+      );
       const bounds = dateBounds(meetup.start_date, meetup.end_date);
-      const parsed = windows.map(value => {
-        const body = object(value);
-        const window = { start: timestamp(body.start), end: timestamp(body.end) };
-        requireWithin(window, bounds);
-        return window;
-      });
-      await db.query('DELETE FROM availability WHERE meetup_id = ? AND member_id = ?', [meetup.id, member.id]);
-      for (const { start, end } of parsed) {
-        await db.query(
-          'INSERT OR IGNORE INTO availability(meetup_id, member_id, start, end) VALUES (?, ?, ?, ?)',
-          [meetup.id, member.id, start, end],
-        );
-      }
-    }, { transaction: true });
+      const schedules = await activeAvailability(db, members, bounds);
+      return { meetup, bounds, schedules, memberId: member.id, total: members.length };
+    });
+    return {
+      ...meetupSummary(meetup),
+      suggestions: meetup.confirmed_start === null
+        ? await meetupSuggestions(schedules, bounds, memberId, meetup.duration_minutes * minute, Date.now())
+        : [],
+      responded: availableMembers(schedules, bounds).size,
+      total,
+    };
   }
 
   @Post(':id/confirm')
