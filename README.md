@@ -43,4 +43,6 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Playwright uses a temporary database and two isolated browser sessions. It exercises invite redemption, phone and area privacy, overlapping availability, and meetup confirmation. It restarts the production server and checks the saved session, profile, and confirmed meetup. CI runs the same test against a freshly built Docker image and replaces the container using its existing volume.
+Playwright uses a temporary database and two isolated browser sessions. It exercises invite redemption, phone and area privacy, overlapping availability, and meetup confirmation. It restarts the production server and checks the saved session, profile, and confirmed meetup. CI runs the test against the extracted Node.js 24 release archive.
+
+See the [GCE deployment runbook](deploy/gce/README.md) for production setup and operations.

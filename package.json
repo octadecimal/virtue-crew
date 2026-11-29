@@ -5,6 +5,10 @@
   "engines": {
     "node": "24.x"
   },
+  "allowScripts": {
+    "better-sqlite3": true,
+    "esbuild": true
+  },
   "workspaces": ["server", "client"],
   "scripts": {
     "build": "npm run build --workspaces",
