@@ -58,14 +58,9 @@
     @apply grid size-7 shrink-0 place-items-center rounded-full bg-secondary text-lg leading-none;
   }
 
-  .membership {
-    @apply flex items-center gap-1.5 whitespace-nowrap text-xs leading-tight text-muted;
+  .tagline {
+    @apply whitespace-nowrap leading-tight text-muted;
     font-size: 11px;
-  }
-
-  .membership small {
-    @apply mt-0.5;
-    font-size: 10px;
   }
 
   .primary-nav {
