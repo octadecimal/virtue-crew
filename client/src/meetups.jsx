@@ -1,5 +1,6 @@
 import { useHookstate } from '@hookstate/core';
-import { CalendarDays, Check, ChevronRight, CircleHelp, Plus, X } from 'lucide-react';
+import { ArrowRight, CalendarDays, Check, ChevronRight, CircleHelp, Plus, X } from 'lucide-react';
+import { useState } from 'react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { AddToCalendar } from './add-to-calendar.jsx';
 import { useAction, useResource } from './api.js';
@@ -7,11 +8,12 @@ import { dateRange, durationLabel, meetupDate, meetupHours, pacificInput, pacifi
 import { Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
 
 export function Meetups() {
-  const { api } = useOutletContext();
+  const { api, member, focusContent } = useOutletContext();
   const { data, error, refresh } = useResource('/meetups', api);
 
   return (
     <>
+      <SetupReminder key={member.id} member={member} api={api} onDismiss={focusContent} />
       <Intro eyebrow="Find time together" title="Meetups"
         summary="See what’s coming up and find a time that works for the crew." />
       <Link to="/meetups/new" className="button primary mb-5 flex w-full"><Plus size={16} aria-hidden="true" />New meetup</Link>
@@ -24,6 +26,48 @@ export function Meetups() {
         </>
       ) : <p className="note">No meetups yet. Create one to find a time together.</p>)}
     </>
+  );
+}
+
+function SetupReminder({ member, api, onDismiss }) {
+  const dismissalKey = `setup-reminder-dismissed:${member.id}`;
+  const [dismissed, setDismissed] = useState(() => {
+    try {
+      return sessionStorage.getItem(dismissalKey) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const { data, error } = useResource('/me/availability', api);
+  const needsName = !member.displayName.trim();
+  const needsSchedule = data && !error &&
+    !data.weekly.length && !data.windows.some((window) => Date.parse(window.end) > Date.now());
+
+  if (dismissed || (!needsName && !needsSchedule)) return null;
+
+  return (
+    <section className="setup-reminder" aria-labelledby="setup-reminder-title">
+      <h2 id="setup-reminder-title">Finish setting up your account</h2>
+      <Button variant="icon" aria-label="Dismiss setup reminder" onClick={() => {
+        try {
+          sessionStorage.setItem(dismissalKey, 'true');
+        } catch {
+          // Still dismiss for the current page if browser storage is blocked.
+        }
+        setDismissed(true);
+        onDismiss();
+      }}>
+        <X size={19} aria-hidden="true" />
+      </Button>
+      <ul>
+        {needsName && <li><Link to="/profile">
+          Add your display name in Profile <ArrowRight size={16} aria-hidden="true" />
+        </Link></li>}
+        {needsSchedule && <li><Link to="/free-time">
+          Add weekly hours or a one-time window in My Free Time <ArrowRight size={16} aria-hidden="true" />
+        </Link></li>}
+      </ul>
+    </section>
   );
 }
 
