@@ -303,6 +303,51 @@ app('signed-in header stays visible and its logo opens Meetups', async ({ app, p
   await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
 });
 
+app('profile save stays fixed without covering profile controls', async ({ app, page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(`${app.origin}/profile`);
+  await signIn(page, username);
+
+  const form = page.getByRole('main').locator('form');
+  const save = page.getByRole('button', { name: 'Save profile' });
+  const signOut = page.getByRole('button', { name: 'Sign out' });
+  const mobileToolbar = page.locator('.mobile-tabbar');
+  await expect(save).toBeVisible();
+  const box = locator => locator.evaluate(element => {
+    const { x, y, width, bottom } = element.getBoundingClientRect();
+    return { x, y, width, bottom };
+  });
+
+  const desktopForm = await box(form);
+  const desktopBefore = await box(save);
+  expect(desktopBefore.x).toBeCloseTo(desktopForm.x, 0);
+  expect(desktopBefore.width).toBeCloseTo(desktopForm.width, 0);
+  expect(desktopBefore.bottom).toBeCloseTo(page.viewportSize().height, 0);
+  await signOut.scrollIntoViewIfNeeded();
+  const desktopAfter = await box(save);
+  expect(desktopAfter).toEqual(desktopBefore);
+  expect((await box(signOut)).bottom).toBeLessThanOrEqual(desktopAfter.y);
+  await save.click();
+  const saved = page.getByText('Profile saved.', { exact: true });
+  await expect(saved).toBeVisible();
+  expect(await box(save)).toEqual(desktopBefore);
+  const desktopFeedback = await box(saved);
+  expect(desktopFeedback.bottom).toBeLessThanOrEqual(desktopBefore.y);
+  expect((await box(signOut)).bottom).toBeLessThanOrEqual(desktopFeedback.y);
+
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const mobileBefore = await box(save);
+  const toolbarBefore = await box(mobileToolbar);
+  expect(mobileBefore.x).toBe(0);
+  expect(mobileBefore.width).toBe(390);
+  expect(mobileBefore.bottom).toBeCloseTo(toolbarBefore.y, 0);
+  await signOut.scrollIntoViewIfNeeded();
+  const mobileAfter = await box(save);
+  expect(mobileAfter).toEqual(mobileBefore);
+  expect((await box(signOut)).bottom).toBeLessThanOrEqual(mobileAfter.y);
+});
+
 app('profile email can be shared with Crew, hidden, and cleared', async ({ app, page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(`${app.origin}/profile`);
