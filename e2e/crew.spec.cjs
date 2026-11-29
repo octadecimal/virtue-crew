@@ -172,7 +172,10 @@ app('mobile Crew cards keep the same layout as contact sharing and chat availabi
         expect(phoneBox.y + phoneBox.height).toBeLessThanOrEqual(emailBox.y);
         expect(emailBox.x).toBe(phoneBox.x);
         expect(emailBox.width).toBe(phoneBox.width);
-        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+        const cardBox = await card.boundingBox();
+        expect(cardBox.x).toBeGreaterThanOrEqual(0);
+        expect(cardBox.x + cardBox.width).toBeLessThanOrEqual(320);
+        expect(await card.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       }
     }
   }
