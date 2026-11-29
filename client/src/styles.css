@@ -361,7 +361,8 @@
   }
 
   .meetup-row .schedule-fit {
-    @apply col-start-1 col-end-3 mt-0 justify-self-start;
+    /* Match the calendar avatar width plus the meetup link gap. */
+    @apply col-start-1 col-end-3 ms-11 mt-0 justify-self-start;
   }
 
   .window-row {

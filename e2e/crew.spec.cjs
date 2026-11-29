@@ -834,8 +834,10 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(organizerRow.getByRole('button')).toHaveCount(0);
     await member.setViewportSize({ width: 320, height: 844 });
     await member.goto(`${app.origin}/`);
+    const meetupTitle = meetupLink.getByText(meetup, { exact: true });
     const fit = meetupRow.getByText('Fits your schedule', { exact: true });
     await expect(fit).toBeVisible();
+    expect((await fit.boundingBox()).x).toBe((await meetupTitle.boundingBox()).x);
     await expect(fit).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     const replies = [
       meetupRow.getByRole('button', { name: 'Can make it' }),
@@ -880,6 +882,10 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(meetupRow.getByRole('status')).toHaveText('The proposed time changed. Refresh and try again.');
     const mismatch = meetupRow.getByText('Doesn’t fit your schedule', { exact: true });
     await expect(mismatch).toBeVisible();
+    const mismatchBox = await mismatch.boundingBox();
+    const rowBox = await meetupRow.boundingBox();
+    expect(mismatchBox.x).toBe((await meetupTitle.boundingBox()).x);
+    expect(mismatchBox.x + mismatchBox.width).toBeLessThan(rowBox.x + rowBox.width);
     await expect(mismatch).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     for (const name of ['Can make it', 'Maybe', 'Can’t make it']) {
       await expect(member.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'false');
