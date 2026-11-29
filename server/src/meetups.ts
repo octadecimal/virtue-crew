@@ -116,7 +116,7 @@ export class MeetupController {
       dateBounds(body.startDate, body.endDate);
       const duration = body.durationMinutes;
       if (typeof duration !== 'number' || !Number.isInteger(duration) || duration < 1 || duration > 1440) {
-        throw new BadRequestException('Duration must be 1â€“1440 whole minutes.');
+        throw new BadRequestException('Duration must be 1–1440 whole minutes.');
       }
       const meetingSpot = optionalMeetingSpot(body.meetingSpot);
       const [meetup] = await db.query<{ id: number }[]>(`
@@ -208,7 +208,7 @@ export class MeetupController {
       if (meetup.proposed_start <= Date.now()) throw new BadRequestException('Choose a future start time.');
       const spot = meetingSpot === undefined ? meetup.meeting_spot : optionalMeetingSpot(meetingSpot);
       const [confirmed] = await db.query<{ id: number }[]>(`
-        UPDATE meetups SET confirmed_start = proposed_start, meeting_spot = ?
+        UPDATE meetups SET confirmed_start = proposed_start, meeting_spot = ?, seed_confirmed = is_seeded
         WHERE id = ? AND confirmed_start IS NULL AND proposed_start IS NOT NULL AND proposal_version = ? RETURNING id
       `, [spot, meetup.id, version]);
       if (!confirmed) throw new ConflictException('The proposed time changed. Refresh and try again.');

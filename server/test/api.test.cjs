@@ -1385,3 +1385,202 @@ test('demo scenario discovery and reset require the root admin and seed a comple
   assert.equal((await detail('Coffee and a Walk')).confirmedStart, '2026-12-12T18:00:00.000Z');
   assert.equal((await detail('Board Game Afternoon')).confirmedStart, '2026-12-13T21:00:00.000Z');
 });
+
+test('root can remove tracked demo data while preserving user data and its dependencies', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-11-30T20:00:00.000Z'));
+  const previousDemoScenarios = process.env.DEMO_SCENARIOS;
+  const previousNodeEnv = process.env.NODE_ENV;
+  process.env.DEMO_SCENARIOS = '1';
+  process.env.NODE_ENV = 'test';
+  t.after(() => {
+    if (previousDemoScenarios === undefined) delete process.env.DEMO_SCENARIOS;
+    else process.env.DEMO_SCENARIOS = previousDemoScenarios;
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+  });
+  const password = 'test';
+  const { call, admin, path, verifierPath } = await rootFixture(t, password);
+  const login = username => call('/auth/login', { method: 'POST', body: { username, password } });
+  const originalRoot = (await login('dylanh')).cookie;
+  const remove = (cookie, body = { currentPassword: password }, headers) =>
+    call('/admin/database/remove-seeded', { method: 'POST', cookie, body, headers });
+  assert.equal((await remove()).status, 401);
+  assert.equal((await remove(admin)).status, 403);
+  assert.equal((await remove(originalRoot, { currentPassword: 'incorrect' })).status, 403);
+  assert.equal((await remove(originalRoot, { currentPassword: password, scenario: 'crew-demo' })).status, 400);
+  assert.equal((await remove(originalRoot, undefined, { Origin: 'https://foreign.example' })).status, 403);
+  assert.equal((await call('/admin/database/reset', {
+    method: 'POST', cookie: originalRoot, body: { currentPassword: password, scenario: 'crew-demo' },
+  })).status, 204);
+
+  const root = (await login('dylanh')).cookie;
+  const maya = (await login('demo01')).cookie;
+  const jordan = (await login('demo02')).cookie;
+  const priya = (await login('demo03')).cookie;
+  const sam = (await login('demo05')).cookie;
+  const avery = (await login('demo09')).cookie;
+  const quinn = (await login('demo13')).cookie;
+  const riley = (await login('demo06')).cookie;
+  const taylor = (await login('demo15')).cookie;
+  const crewMembers = (await call('/admin/members', { cookie: root })).data;
+  const memberId = username => crewMembers.find(member => member.username === username).id;
+  const resetMember = async (api, username, newPassword) => {
+    const reset = await api('/admin/links', {
+      method: 'POST', cookie: root, body: { kind: 'reset', memberId: memberId(username) },
+    });
+    assert.equal(reset.status, 201);
+    const updated = await api('/auth/reset', { method: 'POST', body: { token: reset.data.token, password: newPassword } });
+    assert.equal(updated.status, 204);
+    return updated.cookie;
+  };
+  const resetPassword = 'member-chosen-password';
+  const quinnAfterReset = await resetMember(call, 'demo13', resetPassword);
+  assert.equal((await call('/admin/members/' + memberId('demo17'), {
+    method: 'PATCH', cookie: root, body: { isAdmin: true },
+  })).status, 200);
+  assert.equal((await call('/admin/members/' + memberId('demo20'), {
+    method: 'PATCH', cookie: root, body: { active: true },
+  })).status, 200);
+  const inviteToken = await invite(call, maya);
+  const peer = await register(call, inviteToken, 'demo99');
+  assert.equal(peer.status, 204);
+  const rootInvite = await invite(call, root);
+
+  const photo = await sharp({ create: { width: 160, height: 160, channels: 3, background: 'red' } }).jpeg().toBuffer();
+  assert.equal((await call('/me', {
+    method: 'PATCH', cookie: root, body: { displayName: 'Operator', photo: photo.toString('base64') },
+  })).status, 200);
+  assert.equal((await call('/me', {
+    method: 'PATCH', cookie: sam, body: { displayName: 'Actual profile' },
+  })).status, 200);
+  assert.equal((await call('/me', {
+    method: 'PATCH', cookie: priya, body: { phone: '415-555-0106' },
+  })).status, 200);
+  const rootProfile = (await call('/me', { cookie: root })).data;
+  const windows = [{ start: '2026-12-12T02:00:00.000Z', end: '2026-12-12T04:00:00.000Z' }];
+  const weekly = [{ days: [5], start: '18:00', end: '21:00', exceptions: [] }];
+  assert.equal((await call('/me/availability', { method: 'PUT', cookie: root, body: { windows, weekly } })).status, 204);
+  const originalWeekly = (await call('/me/availability', { cookie: quinnAfterReset })).data.weekly;
+  const saveQuinnWeekly = async (weekly, add = []) => {
+    const result = await call('/me/availability', {
+      method: 'PATCH', cookie: quinnAfterReset, body: { add, remove: [], weekly },
+    });
+    assert.equal(result.status, 204, result.data?.message);
+  };
+  await saveQuinnWeekly([...originalWeekly, ...weekly], windows);
+  const jordanWeekly = (await call('/me/availability', { cookie: jordan })).data.weekly;
+  const saveJordanWeekly = async weekly => assert.equal((await call('/me/availability', {
+    method: 'PATCH', cookie: jordan, body: { add: [], remove: [], weekly },
+  })).status, 204);
+  const modified = { ...jordanWeekly[1], start: '13:00' };
+  await saveJordanWeekly([modified]);
+  await saveJordanWeekly([...jordanWeekly.slice(0, 1), modified]);
+
+  const existingMeetups = (await call('/meetups', { cookie: root })).data;
+  const workshop = existingMeetups.find(meetup => meetup.title === 'Planning Workshop');
+  const pending = existingMeetups.find(meetup => meetup.title === 'Tuesday Coffee');
+  const proposedStart = '2026-12-08T18:00:00.000Z';
+  const writeMeetup = (meetup, action, cookie, body) =>
+    call('/meetups/' + meetup.id + '/' + action, { method: 'POST', cookie, body });
+  assert.equal((await writeMeetup(workshop, 'proposal', taylor, {
+    start: '2026-12-10T18:00:00.000Z', proposalVersion: 0,
+  })).status, 204);
+  assert.equal((await writeMeetup(workshop, 'confirm', taylor, { proposalVersion: 1, meetingSpot: 'Library' })).status, 204);
+  assert.equal((await writeMeetup(pending, 'proposal', avery, { start: proposedStart, proposalVersion: 0 })).status, 204);
+  assert.equal((await writeMeetup(pending, 'rsvp', riley, { proposalVersion: 1, answer: 'maybe' })).status, 204);
+  assert.equal((await writeMeetup(pending, 'rsvp', peer.cookie, { proposalVersion: 1, answer: 'yes' })).status, 204);
+  const averyMeetup = await call('/meetups', {
+    method: 'POST', cookie: avery,
+    body: { title: 'Crew Dinner', startDate: '2026-12-11', endDate: '2026-12-11', durationMinutes: 60 },
+  });
+  assert.equal(averyMeetup.status, 201);
+
+  await t.test('rollback preserves demo and real rows on a mid-cleanup error', async () => {
+    const db = await openDatabase(path);
+    try {
+      await db.run(sql => sql.query("CREATE TRIGGER reject_seed_cleanup BEFORE DELETE ON members WHEN OLD.username = 'demo04' BEGIN SELECT RAISE(ABORT, 'test failure'); END"));
+      assert.equal((await remove(root)).status, 500);
+      assert.equal((await call('/me', { cookie: jordan })).status, 200);
+      assert.equal((await call('/meetups', { cookie: root })).data.length, 6);
+      await db.run(sql => sql.query('DROP TRIGGER reject_seed_cleanup'));
+    } finally {
+      await db.onApplicationShutdown();
+    }
+  });
+
+  await t.test('provenance persists and cleanup can be repeated', async sub => {
+    const reopened = await start(sub, path, undefined, verifierPath);
+    const removeFromReopened = () => reopened('/admin/database/remove-seeded', {
+      method: 'POST', cookie: root, body: { currentPassword: password },
+    });
+    const result = await removeFromReopened();
+    assert.equal(result.status, 200);
+    assert.equal(result.cookie, undefined);
+    assert.equal((await reopened('/me', { cookie: maya })).status, 401);
+    assert.equal((await reopened('/auth/login', { method: 'POST', body: { username: 'demo01', password } })).status, 401);
+    assert.deepEqual(result.data.removed, { members: 10, meetups: 3, windows: 4, photos: 3 });
+    assert.deepEqual(result.data.retained.members, [
+      { username: 'demo01', reasons: ['access links'], needsPasswordReset: true },
+      { username: 'demo02', reasons: ['availability'], needsPasswordReset: true },
+      { username: 'demo03', reasons: ['profile edits'], needsPasswordReset: true },
+      { username: 'demo05', reasons: ['profile edits'], needsPasswordReset: true },
+      { username: 'demo06', reasons: ['meetup replies'], needsPasswordReset: true },
+      { username: 'demo09', reasons: ['meetups'], needsPasswordReset: true },
+      { username: 'demo13', reasons: ['availability', 'access links'], needsPasswordReset: false },
+      { username: 'demo15', reasons: ['meetups'], needsPasswordReset: true },
+      { username: 'demo17', reasons: ['access changes'], needsPasswordReset: true },
+      { username: 'demo20', reasons: ['access changes'], needsPasswordReset: true },
+    ]);
+    assert.deepEqual(result.data.retained.meetups, [
+      { id: workshop.id, title: 'Planning Workshop', reason: 'confirmed after loading' },
+      { id: pending.id, title: 'Tuesday Coffee', reason: 'time proposed after loading' },
+    ]);
+    assert.deepEqual((await reopened('/me', { cookie: root })).data, rootProfile);
+    assert.equal((await reopened(rootProfile.photoUrl.slice('/api'.length), { cookie: root })).status, 200);
+    assert.equal((await reopened('/me', { cookie: peer.cookie })).data.username, 'demo99');
+    assert.equal((await reopened('/me', { cookie: jordan })).status, 401);
+    assert.equal((await reopened('/me', { cookie: sam })).status, 401);
+    assert.equal((await reopened('/me', { cookie: quinn })).status, 401);
+    assert.equal((await reopened('/me', { cookie: quinnAfterReset })).data.shareChat, false);
+    assert.equal((await reopened('/auth/login', {
+      method: 'POST', body: { username: 'demo13', password: resetPassword },
+    })).status, 204);
+    assert.deepEqual((await reopened('/me/availability', { cookie: root })).data, { windows, weekly });
+    assert.deepEqual((await reopened('/me/availability', { cookie: quinnAfterReset })).data, { windows, weekly });
+    assert.equal((await reopened('/links/' + rootInvite)).status, 200);
+    assert.equal((await reopened('/admin/links', { cookie: root })).data.find(link => link.createdBy === 'demo01')?.usedBy, 'demo99');
+    const remainingMembers = (await reopened('/admin/members', { cookie: root })).data;
+    assert.equal(remainingMembers.find(member => member.username === 'demo01').isAdmin, false);
+    assert.equal(remainingMembers.find(member => member.username === 'demo17').isAdmin, true);
+    assert.equal(remainingMembers.find(member => member.username === 'demo20').active, true);
+    const remainingMeetups = (await reopened('/meetups', { cookie: root })).data;
+    assert.deepEqual(remainingMeetups.map(meetup => meetup.id), [pending.id, workshop.id, averyMeetup.data.id]);
+    assert.equal(remainingMeetups[0].proposedStart, proposedStart);
+    assert.equal(remainingMeetups[1].meetingSpot, 'Library');
+    assert.equal((await reopened('/meetups/' + pending.id, { cookie: peer.cookie })).data.rsvp, 'yes');
+    assert.deepEqual((await removeFromReopened()).data, {
+      removed: { members: 0, meetups: 0, windows: 0, photos: 0 },
+      retained: result.data.retained,
+    });
+    const recoveredSam = await resetMember(reopened, 'demo05', resetPassword);
+    const samProfile = (await reopened('/me', { cookie: recoveredSam })).data;
+    assert.equal(samProfile.displayName, 'Actual profile');
+    assert.equal(samProfile.photoUrl, null);
+    assert.equal(samProfile.email, '');
+    assert.equal(samProfile.phone, '');
+    assert.deepEqual(samProfile.areas, []);
+    const recoveredPriya = await resetMember(reopened, 'demo03', resetPassword);
+    const priyaProfile = (await reopened('/me', { cookie: recoveredPriya })).data;
+    assert.equal(priyaProfile.phone, '415-555-0106');
+    assert.equal(priyaProfile.sharePhone, false);
+    assert.equal((await reopened('/crew/' + priyaProfile.id, { cookie: root })).data.phone, null);
+    const recoveredJordan = await resetMember(reopened, 'demo02', resetPassword);
+    assert.deepEqual((await reopened('/me/availability', { cookie: recoveredJordan })).data,
+      { windows: [], weekly: [jordanWeekly[0], modified] });
+    const recoveredAvery = await resetMember(reopened, 'demo09', resetPassword);
+    assert.deepEqual((await reopened('/me/availability', { cookie: recoveredAvery })).data, { windows: [], weekly: [] });
+    const replies = (await reopened('/meetups/' + pending.id, { cookie: recoveredAvery })).data.rsvpTally;
+    assert.equal(replies.canMakeIt, 1);
+    assert.equal(replies.maybe, 1);
+  });
+});

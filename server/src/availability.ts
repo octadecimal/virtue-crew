@@ -71,6 +71,25 @@ export function parseWeekly(raw: unknown): Rule[] {
   });
 }
 
+export function partitionWeeklyRules(rules: Rule[], comparison: Rule[]) {
+  const key = ({ days, start, end, exceptions }: Rule) => JSON.stringify([
+    [...days].sort(), start, end, [...exceptions].sort((a, b) => a.date.localeCompare(b.date)),
+  ]);
+  const keys = comparison.map(key);
+  const matched: Rule[] = [];
+  const unmatched: Rule[] = [];
+  for (const rule of rules) {
+    const index = keys.indexOf(key(rule));
+    if (index === -1) {
+      unmatched.push(rule);
+    } else {
+      keys.splice(index, 1);
+      matched.push(rule);
+    }
+  }
+  return { matched, unmatched };
+}
+
 interface WeeklyRecord {
   id: number;
   weekly_availability: string;
