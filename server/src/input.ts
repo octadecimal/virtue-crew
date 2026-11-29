@@ -23,9 +23,9 @@ export function username(value: unknown) {
   return name;
 }
 
-export function password(value: unknown) {
-  if (typeof value !== 'string' || value.length < 8 || value.length > 128 || !value.trim()) {
-    throw new BadRequestException('Password must be 8–128 characters.');
+export function password(value: unknown, min = 8) {
+  if (typeof value !== 'string' || value.length < min || value.length > 128 || !value.trim()) {
+    throw new BadRequestException(`Password must be ${min}–128 characters.`);
   }
   return value;
 }

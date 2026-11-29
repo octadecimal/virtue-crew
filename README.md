@@ -37,6 +37,10 @@ Start the app with the same `ROOT_ADMIN_VERIFIER_FILE` path in future shells. Si
 
 `dylanh` is reserved regardless of case. If startup reports a legacy account with that username, back up SQLite and use the [collision recovery procedure](deploy/gce/README.md#recover-a-legacy-username-collision) before starting again.
 
+### Load the demo crew
+
+Point `DB_PATH` at a disposable local SQLite database and set `$env:DEMO_SCENARIOS = '1'` before starting the app outside production. Sign in as `dylanh` and select **Admin → Developer → Load Crew demo**. Loading the scenario keeps the operator account and profile, clears all availability, meetups, links and sessions, and replaces all other members with demo accounts. Sign back in as `dylanh` or select a demo account from `demo01` through `demo19` with password `test`. The fixture includes an inactive account, `demo20`, and dates its meetups relative to the next Monday in Las Vegas.
+
 ## Run with Docker
 
 Build one image for the app and API. Use a named volume for the SQLite database so the data survives container replacement. These commands publish the app on the host’s loopback address.
