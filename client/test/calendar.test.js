@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { meetupCalendar } from '../src/calendar.js';
+import { googleCalendarUrl, meetupCalendar } from '../src/calendar.js';
 
 const meetup = {
   title: 'Crew dinner',
@@ -8,6 +8,15 @@ const meetup = {
   end: '2026-12-07T00:45:00-08:00',
   url: 'https://crew.example/meetups/abc123',
 };
+
+test('creates a Google Calendar event with the confirmed meetup details', () => {
+  const url = new URL(googleCalendarUrl({ ...meetup, title: 'Dinner & games', meetingSpot: 'Café & patio' }));
+  assert.equal(url.origin + url.pathname, 'https://calendar.google.com/calendar/r/eventedit');
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    action: 'TEMPLATE', text: 'Dinner & games', dates: '20261207T073000Z/20261207T084500Z',
+    location: 'Café & patio', details: meetup.url,
+  });
+});
 
 test('exports one calendar event with UTC times, a stable UID, and the meetup link', () => {
   const calendar = meetupCalendar(meetup);

@@ -27,6 +27,14 @@ function fold(line) {
   return folded;
 }
 
+export function googleCalendarUrl({ title, start, end, meetingSpot, url }) {
+  const params = new URLSearchParams({
+    action: 'TEMPLATE', text: title, dates: `${utc(start)}/${utc(end)}`,
+    location: meetingSpot || '', details: url,
+  });
+  return `https://calendar.google.com/calendar/r/eventedit?${params}`;
+}
+
 export function meetupCalendar({ title, start, end, meetingSpot, url }) {
   const meetupUrl = new URL(url).href;
   return [

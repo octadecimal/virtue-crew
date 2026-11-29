@@ -656,7 +656,7 @@
     @apply flex-col items-start gap-2;
   }
 
-  .form-actions .button, .invite-create .button {
+  .form-actions .button, .invite-create .button, .calendar-actions .button {
     @apply w-full;
   }
 
