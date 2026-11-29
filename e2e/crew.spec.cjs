@@ -611,6 +611,7 @@ app('developer reset is restricted to the configured operator', async ({ app, br
   await signIn(ordinary, username);
   await expect(ordinary.getByRole('button', { name: 'Reset database' })).toBeDisabled();
   await expect(ordinary.getByRole('button', { name: 'Load Crew demo' })).toHaveCount(0);
+  await expect(ordinary.getByRole('button', { name: 'Remove seeded data' })).toHaveCount(0);
   await expect(ordinary.getByText(/Only the configured root admin/)).toBeVisible();
   await ordinary.close();
   const origin = await app.configureRoot();
@@ -652,7 +653,31 @@ app('developer reset is restricted to the configured operator', async ({ app, br
   await expect(page).toHaveURL(`${origin}/login`);
   await signIn(page, 'demo02', demoPassword);
   await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
+  await expect(await page.request.patch(`${origin}/api/me`, {
+    headers: { Origin: origin }, data: { displayName: 'Retained profile' },
+  })).toBeOK();
   await page.close();
+
+  const cleanup = await browser.newPage();
+  await cleanup.goto(`${origin}/admin/developer`);
+  await signIn(cleanup, 'dylanh');
+  const removeSeededData = cleanup.getByRole('button', { name: 'Remove seeded data' });
+  const cleanupDialog = cleanup.getByRole('alertdialog');
+  await removeSeededData.click();
+  await cleanupDialog.getByLabel('Your current password').fill('incorrect-password');
+  await cleanupDialog.getByRole('button', { name: 'Remove seeded data' }).click();
+  await expect(cleanupDialog.getByText('Current password is incorrect.')).toBeVisible();
+  await cleanupDialog.getByRole('button', { name: 'Cancel' }).click();
+  await removeSeededData.click();
+  await expect(cleanupDialog.getByLabel('Your current password')).toBeEmpty();
+  await cleanupDialog.getByLabel('Your current password').fill(password);
+  await cleanupDialog.getByRole('button', { name: 'Remove seeded data' }).click();
+  await expect(cleanupDialog).toBeHidden();
+  await expect(cleanup.getByRole('status').filter({ hasText: 'Removed 19 members and 5 meetups' })).toBeVisible();
+  await expect(cleanup.getByText('Kept @demo02 to preserve profile edits.')).toBeVisible();
+  await expect(cleanup.getByText(/need a password reset/)).toBeVisible();
+  await expect(cleanup).toHaveURL(`${origin}/admin/developer`);
+  await cleanup.close();
 });
 
 app('two devices coordinate a meetup and keep their data after replacement', async ({ app, browser }) => {
