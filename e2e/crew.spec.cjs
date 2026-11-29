@@ -373,7 +373,12 @@ app('developer reset is restricted to the configured operator', async ({ app, br
   await loadDemo.click();
   await expect(dialog.getByText(/choose a demo password different/i)).toBeVisible();
   await demoField.fill(demoPassword);
-  await loadDemo.click();
+  const [reset] = await Promise.all([
+    page.waitForResponse(response => response.url() === `${origin}/api/admin/database/reset` &&
+      response.request().method() === 'POST'),
+    loadDemo.click(),
+  ]);
+  expect(reset.status()).toBe(204);
   await expect(page).toHaveURL(`${origin}/login`);
   await signIn(page, 'demo02', demoPassword);
   await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
