@@ -149,10 +149,14 @@ function Crew() {
     return () => clearInterval(timer);
   }, [refresh]);
   useEffect(() => {
+    if (quoteError) {
+      const timer = setInterval(refreshQuote, 60_000);
+      return () => clearInterval(timer);
+    }
     if (!dailyQuote) return;
     const timer = setTimeout(refreshQuote, dailyQuote.refreshIn);
     return () => clearTimeout(timer);
-  }, [dailyQuote, refreshQuote]);
+  }, [dailyQuote, quoteError, refreshQuote]);
 
   return (
     <>

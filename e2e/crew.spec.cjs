@@ -135,10 +135,21 @@ app('Crew displays the daily quote with its author and keeps the directory avail
   await expect(page.getByText('A familiar name when you feel like a chat.', { exact: true })).toBeVisible();
   await expect(page.getByText('1 member', { exact: true })).toBeVisible();
 
-  await page.route('**/api/crew/quote', route => route.fulfill({
-    json: { quote: { text: 'Keep going.', author: 'Crew Friend' }, refreshIn: 60_000 },
-  }));
+  await page.clock.install();
+  let quoteRequests = 0;
+  await page.route('**/api/crew/quote', route => {
+    if (++quoteRequests <= 2) {
+      return route.fulfill({ status: 503, json: { message: 'Quote temporarily unavailable.' } });
+    }
+    return route.fulfill({ json: { quote: { text: 'Keep going.', author: 'Crew Friend' }, refreshIn: 60_000 } });
+  });
   await page.goto(crewUrl);
+  await expect.poll(() => quoteRequests).toBe(1);
+  await expect(page.getByText('A familiar name when you feel like a chat.', { exact: true })).toBeVisible();
+  await expect.poll(async () => {
+    await page.clock.fastForward(60_000);
+    return quoteRequests;
+  }).toBeGreaterThanOrEqual(3);
   await expect(page.getByText('“Keep going.” — Crew Friend', { exact: true })).toBeVisible();
   await expect(page.getByText('1 member', { exact: true })).toBeVisible();
 });
