@@ -178,7 +178,22 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await member.goto(`${app.origin}${path}`);
     await expect(member.getByRole('heading', { name: meetup })).toBeVisible();
     await openFreeTime(member);
+    const availabilityWrite = () => member.waitForRequest(request =>
+      request.url() === `${app.origin}/api/me/availability` && request.method() !== 'GET');
+    const firstWrite = availabilityWrite();
     await saveWindow(member, date, '13:00', '14:30');
+    const firstRequest = await firstWrite;
+    expect(firstRequest.method()).toBe('PATCH');
+    const initialWindow = firstRequest.postDataJSON().add[0];
+    expect(firstRequest.postDataJSON()).toEqual({ add: [initialWindow], remove: [] });
+
+    const nextWrite = availabilityWrite();
+    await member.getByRole('group', { name: 'Window 1', exact: true }).getByLabel('Until', { exact: true }).fill('14:45');
+    await saveFreeTime(member);
+    expect((await nextWrite).postDataJSON()).toEqual({
+      add: [{ start: initialWindow.start, end: new Date(Date.parse(initialWindow.end) + 15 * 60_000).toISOString() }],
+      remove: [initialWindow],
+    });
     await member.goto(`${app.origin}${path}`);
     await expect.poll(async () => {
       const details = await (await memberDevice.request.get(`${app.origin}/api${path}`)).json();

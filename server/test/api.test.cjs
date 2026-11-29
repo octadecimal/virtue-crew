@@ -74,6 +74,7 @@ test('health is public and private routes reject unauthenticated requests', asyn
   assert.equal(me.headers.get('cache-control'), 'no-store');
   assert.equal((await call('/me/availability')).status, 401);
   assert.equal((await call('/me/availability', { method: 'PUT', body: { windows: [], weekly: [] } })).status, 401);
+  assert.equal((await call('/me/availability', { method: 'PATCH', body: { add: [], remove: [] } })).status, 401);
 });
 
 test('invite claims are atomic and directory responses respect profile sharing', async t => {
@@ -413,7 +414,7 @@ test('upgrading preserves confirmed meetups and deduplicates a member’s legacy
       `, [Date.parse(startTime)]);
       await db.query('INSERT INTO availability VALUES (1, 1, ?, ?), (2, 1, ?, ?)',
         [Date.parse(startTime), Date.parse(endTime), Date.parse(startTime), Date.parse(endTime)]);
-      for (let index = 1; index <= 100; index++) {
+      for (let index = 1; index <= 1500; index++) {
         await db.query('INSERT INTO availability VALUES (1, 1, ?, ?)',
           [Date.parse(startTime) + index, Date.parse(endTime)]);
       }
@@ -424,10 +425,23 @@ test('upgrading preserves confirmed meetups and deduplicates a member’s legacy
   const call = await start(t, path, directory);
   const { cookie } = await call('/auth/login', { method: 'POST', body: adminCredentials });
   const { data } = await call('/me/availability', { cookie });
-  assert.equal(data.windows.length, 101);
+  assert.equal(data.windows.length, 1501);
   assert.deepEqual(data.windows[0], { start: startTime, end: endTime });
   assert.deepEqual(data.weekly, []);
-  assert.equal((await call('/me/availability', { method: 'PUT', cookie, body: data })).status, 204);
-  assert.deepEqual((await call('/me/availability', { cookie })).data, data);
+  assert.equal((await call('/me/availability', { method: 'PUT', cookie, body: data })).status, 413);
+  const patch = (body) => call('/me/availability', { method: 'PATCH', cookie, body });
+  const edited = { start: '2027-01-05T18:00:00.000Z', end: endTime };
+  const unrelated = { start: '2027-01-06T19:00:00.000Z', end: '2027-01-06T20:00:00.000Z' };
+  const weekly = [{ days: [1, 2], start: '09:00', end: '10:00', exceptions: [] }];
+  const results = await Promise.all([
+    patch({ add: [edited], remove: [data.windows[0]] }),
+    patch({ add: [unrelated], remove: [] }),
+    patch({ add: [], remove: [], weekly }),
+  ]);
+  assert.deepEqual(results.map(result => result.status), [204, 204, 204]);
+  const expected = { windows: [edited, ...data.windows.slice(1), unrelated], weekly };
+  assert.deepEqual((await call('/me/availability', { cookie })).data, expected);
+  assert.equal((await patch({ add: [], remove: [edited], weekly: null })).status, 400);
+  assert.deepEqual((await call('/me/availability', { cookie })).data, expected);
   assert.equal((await call('/meetups/1', { cookie })).data.confirmedStart, startTime);
 });

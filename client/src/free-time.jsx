@@ -1,9 +1,9 @@
 import { useHookstate } from '@hookstate/core';
 import { Plus, X } from 'lucide-react';
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { useAction, useResource } from './api.js';
-import { availabilityEndDate, availabilityInput, availabilityWindow } from './availability.js';
+import { availabilityEndDate, availabilityInput, availabilityWindow, selectedOccurrence } from './availability.js';
 import { addDays, pacificInput, pacificInstants } from './time.js';
 import { Button, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
 
@@ -11,6 +11,8 @@ const daysOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Fri
 const weekdays = [1, 2, 3, 4, 5];
 const displayDays = [...weekdays, 6, 0];
 const weekdayOf = (date) => new Date(`${date}T00:00:00Z`).getUTCDay();
+const windowsByTime = (windows) => new Map(windows.map((window) => [`${window.start}/${window.end}`, window]));
+const weeklySignature = (rules) => JSON.stringify(rules, ['days', 'start', 'end', 'exceptions', 'date']);
 let nextRow = 0;
 
 export function FreeTime() {
@@ -33,6 +35,8 @@ function FreeTimeEditor({ data, api }) {
   const weekly = useHookstate(() => data.weekly.map((rule) => ({
     ...rule, id: ++nextRow, exceptions: rule.exceptions.map((change) => ({ ...change, id: ++nextRow })),
   })));
+  const saved = useRef(null);
+  if (!saved.current) saved.current = { windows: windowsByTime(data.windows), weekly: weeklySignature(data.weekly) };
   const save = useAction();
   const today = pacificInput(Date.now()).date;
 
@@ -60,7 +64,14 @@ function FreeTimeEditor({ data, api }) {
           }),
         };
       });
-      await api('/me/availability', { method: 'PUT', body: { windows: dates, weekly: rules } });
+      const current = { windows: windowsByTime(dates), weekly: weeklySignature(rules) };
+      const add = [...current.windows].filter(([key]) => !saved.current.windows.has(key)).map(([, window]) => window);
+      const remove = [...saved.current.windows].filter(([key]) => !current.windows.has(key)).map(([, window]) => window);
+      const weeklyChanged = current.weekly !== saved.current.weekly;
+      if (add.length || remove.length || weeklyChanged) {
+        await api('/me/availability', { method: 'PATCH', body: { add, remove, weekly: weeklyChanged ? rules : undefined } });
+        saved.current = current;
+      }
     }, 'Free time saved.');
   }
 
@@ -225,7 +236,7 @@ function Occurrence({ id, label, options, value, onChange }) {
   return (
     <div className="field mt-2">
       <label htmlFor={id}>{label}</label>
-      <select className="control" id={id} required value={options.includes(value) ? value : ''} onChange={onChange}>
+      <select className="control" id={id} required value={selectedOccurrence(options, value) ?? ''} onChange={onChange}>
         <option value="" disabled>Choose an occurrence</option>
         <option value={options[0]}>First occurrence</option>
         <option value={options[1]}>Second occurrence</option>

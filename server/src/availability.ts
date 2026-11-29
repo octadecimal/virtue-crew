@@ -33,43 +33,42 @@ function hours(start: unknown, end: unknown) {
   return window;
 }
 
-export function parseAvailability(raw: unknown) {
-  const { windows, weekly } = object(raw);
-  if (!Array.isArray(windows) || !Array.isArray(weekly)) {
-    throw new BadRequestException('Send lists of dated windows and weekly rules.');
-  }
-  return {
-    windows: windows.map(value => {
-      const body = object(value);
-      const start = timestamp(body.start);
-      const end = timestamp(body.end);
-      if (start >= end) throw new BadRequestException('End must be after start.');
-      return { start, end };
-    }),
-    weekly: weekly.map((value): Rule => {
-      const rule = object(value);
-      const days = rule.days;
-      if (!Array.isArray(days) || !days.length || new Set(days).size !== days.length ||
-          days.some(day => typeof day !== 'number' || !Number.isInteger(day) || day < 0 || day > 6)) {
-        throw new BadRequestException('Choose one or more distinct days of the week.');
-      }
-      if (!Array.isArray(rule.exceptions)) throw new BadRequestException('Send a list of rule exceptions.');
-      const dates = new Set<number>();
-      return {
-        days,
-        ...hours(rule.start, rule.end),
-        exceptions: rule.exceptions.map(value => {
-          const { date, start, end } = object(value);
-          const instant = utcDate(date);
-          if (!days.includes(new Date(instant).getUTCDay()) || dates.has(instant)) {
-            throw new BadRequestException('Choose a distinct date on a selected weekday for each exception.');
-          }
-          dates.add(instant);
-          return { date: date as string, ...(start === null && end === null ? { start, end } : hours(start, end)) };
-        }),
-      };
-    }),
-  };
+export function parseWindows(raw: unknown) {
+  if (!Array.isArray(raw)) throw new BadRequestException('Send a list of dated windows.');
+  return raw.map(value => {
+    const body = object(value);
+    const start = timestamp(body.start);
+    const end = timestamp(body.end);
+    if (start >= end) throw new BadRequestException('End must be after start.');
+    return { start, end };
+  });
+}
+
+export function parseWeekly(raw: unknown): Rule[] {
+  if (!Array.isArray(raw)) throw new BadRequestException('Send a list of weekly rules.');
+  return raw.map(value => {
+    const rule = object(value);
+    const days = rule.days;
+    if (!Array.isArray(days) || !days.length || new Set(days).size !== days.length ||
+        days.some(day => typeof day !== 'number' || !Number.isInteger(day) || day < 0 || day > 6)) {
+      throw new BadRequestException('Choose one or more distinct days of the week.');
+    }
+    if (!Array.isArray(rule.exceptions)) throw new BadRequestException('Send a list of rule exceptions.');
+    const dates = new Set<number>();
+    return {
+      days,
+      ...hours(rule.start, rule.end),
+      exceptions: rule.exceptions.map(value => {
+        const { date, start, end } = object(value);
+        const instant = utcDate(date);
+        if (!days.includes(new Date(instant).getUTCDay()) || dates.has(instant)) {
+          throw new BadRequestException('Choose a distinct date on a selected weekday for each exception.');
+        }
+        dates.add(instant);
+        return { date: date as string, ...(start === null && end === null ? { start, end } : hours(start, end)) };
+      }),
+    };
+  });
 }
 
 interface WeeklyRecord {

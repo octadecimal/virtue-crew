@@ -3,7 +3,7 @@ import {
   Get, HttpCode, NotFoundException, Param, Patch, Post, Put, Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { activeAvailability, availableMembers, parseAvailability } from './availability';
+import { activeAvailability, availableMembers, parseWeekly, parseWindows } from './availability';
 import { Accounts, type LinkKind, type Member } from './auth';
 import { newToken, tokenHash } from './credentials';
 import { flag, id, object, trimmed } from './input';
@@ -94,10 +94,31 @@ export class MemberController {
   @Put('me/availability')
   @HttpCode(204)
   saveAvailability(@Req() request: Request, @Body() raw: unknown) {
+    return this.writeAvailability(request, raw, true);
+  }
+
+  @Patch('me/availability')
+  @HttpCode(204)
+  patchAvailability(@Req() request: Request, @Body() raw: unknown) {
+    return this.writeAvailability(request, raw, false);
+  }
+
+  private writeAvailability(request: Request, raw: unknown, replace: boolean) {
     return this.accounts.asMember(request, async (db, member) => {
-      const { windows, weekly } = parseAvailability(raw);
-      await db.query('UPDATE members SET weekly_availability = ? WHERE id = ?', [JSON.stringify(weekly), member.id]);
-      await db.query('DELETE FROM member_availability WHERE member_id = ?', [member.id]);
+      const body = object(raw);
+      const windows = parseWindows(replace ? body.windows : body.add);
+      const remove = replace ? [] : parseWindows(body.remove);
+      const weekly = replace || 'weekly' in body ? parseWeekly(body.weekly) : undefined;
+      if (weekly) {
+        await db.query('UPDATE members SET weekly_availability = ? WHERE id = ?', [JSON.stringify(weekly), member.id]);
+      }
+      if (replace) {
+        await db.query('DELETE FROM member_availability WHERE member_id = ?', [member.id]);
+      }
+      for (const { start, end } of remove) {
+        await db.query('DELETE FROM member_availability WHERE member_id = ? AND start = ? AND end = ?',
+          [member.id, start, end]);
+      }
       for (const { start, end } of windows) {
         await db.query('INSERT OR IGNORE INTO member_availability(member_id, start, end) VALUES (?, ?, ?)',
           [member.id, start, end]);

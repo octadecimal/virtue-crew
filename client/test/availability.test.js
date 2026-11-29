@@ -19,3 +19,8 @@ test('the repeated hour needs an occurrence choice and saves the chosen UTC offs
   assert.deepEqual(availabilityWindow({ ...input, startInstant: window.start, endInstant: window.end }), window);
   assert.deepEqual(availabilityWindow(availabilityInput(window)), window);
 });
+
+test('an unchanged legacy window retains seconds and milliseconds during a save', () => {
+  const window = { start: '2026-11-01T08:10:12.345Z', end: '2026-11-01T09:10:15.678Z' };
+  assert.deepEqual(availabilityWindow(availabilityInput(window)), window);
+});
