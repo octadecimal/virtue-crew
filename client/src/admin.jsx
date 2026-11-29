@@ -56,20 +56,29 @@ function DatabaseReset({ disabled, scenario }) {
   const { api, setMember } = useOutletContext();
   const [open, setOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
+  const [demoPassword, setDemoPassword] = useState('');
   const action = useAction();
   const label = scenario ? `Load ${scenario.title}` : 'Reset database';
 
   function changeOpen(next) {
     if (action.pending) return;
     setOpen(next);
-    if (!next) { setCurrentPassword(''); action.clear(); }
+    if (!next) {
+      setCurrentPassword('');
+      setDemoPassword('');
+      action.clear();
+    }
   }
 
   function reset(event) {
     event.preventDefault();
     action.run(async () => {
-      await api('/admin/database/reset', { method: 'POST', body: { currentPassword, scenario: scenario?.id } });
-      setMember(null);
+      await api('/admin/database/reset', {
+        method: 'POST',
+        body: { currentPassword, scenario: scenario?.id, demoPassword: scenario?.requiresDemoPassword ? demoPassword : undefined },
+      });
+      if (scenario?.requiresDemoPassword) window.location.replace('/login');
+      else setMember(null);
     });
   }
 
@@ -82,11 +91,14 @@ function DatabaseReset({ disabled, scenario }) {
           <AlertDialog.Title asChild><h2>{label}</h2></AlertDialog.Title>
           <AlertDialog.Description className="subtitle">
             {scenario
-              ? `This permanently deletes all members except dylanh, clears all availability, meetups, links and sessions, and loads ${scenario.title}. Sign back in with your current password.`
+              ? `This permanently deletes all members except dylanh, clears all availability, meetups, links and sessions, and loads ${scenario.title}. Sign back in as dylanh or as a demo member.`
               : 'This permanently deletes all crew data and sessions. Sign back in as dylanh with your current password.'}
           </AlertDialog.Description>
           <form onSubmit={reset} className="grid gap-3 mt-4">
             <Field label="Your current password" type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} />
+            {scenario?.requiresDemoPassword && <Field label="Demo password" type="password" autoComplete="new-password"
+              required minLength={8} maxLength={128} value={demoPassword} onChange={(event) => setDemoPassword(event.target.value)}
+              hint="Choose a private password of 8–128 characters for demo01 through demo19. Use a different password from your own." />}
             <Feedback action={action} />
             <div className="dialog-actions">
               <AlertDialog.Cancel asChild><Button variant="quiet" disabled={action.pending}>Cancel</Button></AlertDialog.Cancel>

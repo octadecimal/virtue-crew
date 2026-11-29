@@ -119,9 +119,9 @@ async function openFreeTime(page) {
   await expect(page.getByRole('heading', { name: 'My Free Time', exact: true })).toBeVisible();
 }
 
-async function signIn(page, login) {
+async function signIn(page, login, secret = password) {
   await page.getByLabel('Username').fill(login);
-  await page.getByLabel('Password').fill(password);
+  await page.getByLabel('Password').fill(secret);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
@@ -340,15 +340,13 @@ app('developer reset is restricted to the configured operator', async ({ app, br
   await ordinary.goto(`${app.origin}/admin/developer`);
   await signIn(ordinary, username);
   await expect(ordinary.getByRole('button', { name: 'Reset database' })).toBeDisabled();
+  await expect(ordinary.getByRole('button', { name: 'Load Crew demo' })).toHaveCount(0);
   await expect(ordinary.getByText(/Only the configured root admin/)).toBeVisible();
   await ordinary.close();
   const origin = await app.configureRoot();
   const page = await browser.newPage();
   await page.goto(`${origin}/admin/developer`);
-  const scenarios = page.waitForResponse(response => new URL(response.url()).pathname === '/api/admin/database/scenarios');
   await signIn(page, 'dylanh');
-  expect(await (await scenarios).json()).toEqual([]);
-  await expect(page.getByRole('button', { name: 'Load Crew demo' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Reset database' }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.getByText(/permanently deletes all crew data and sessions/i)).toBeVisible();
@@ -365,6 +363,20 @@ app('developer reset is restricted to the configured operator', async ({ app, br
   await signIn(page, 'dylanh');
   await expect(page).toHaveURL(`${origin}/admin/developer`);
   await expect(page.getByRole('heading', { name: 'Database' })).toBeVisible();
+
+  const demoPassword = 'private-e2e-demo-password';
+  await page.getByRole('button', { name: 'Load Crew demo' }).click();
+  await dialog.getByLabel('Your current password').fill(password);
+  const demoField = dialog.getByLabel('Demo password', { exact: true });
+  const loadDemo = dialog.getByRole('button', { name: 'Load Crew demo' });
+  await demoField.fill(password);
+  await loadDemo.click();
+  await expect(dialog.getByText(/choose a demo password different/i)).toBeVisible();
+  await demoField.fill(demoPassword);
+  await loadDemo.click();
+  await expect(page).toHaveURL(`${origin}/login`);
+  await signIn(page, 'demo02', demoPassword);
+  await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
   await page.close();
 });
 
