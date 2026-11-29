@@ -180,11 +180,11 @@ function Crew() {
                 {person.phone
                   ? <a className="phone-link text-link" href={`tel:+1${person.phone.replace(/-/g, '')}`}>{person.phone}</a>
                   : <span className="phone-link text-muted">Phone hidden</span>}
-                <div className="chat-status">
-                  {person.availableToChat
-                    ? <span className="font-semibold text-success"><span className="dot" aria-hidden="true" />Available to chat</span>
-                    : <span className="text-muted">No chat badge</span>}
-                </div>
+                {person.availableToChat && (
+                  <div className="chat-status">
+                    <span className="font-semibold text-success"><span className="dot" aria-hidden="true" />Available to chat</span>
+                  </div>
+                )}
               </li>
             ))}
           </ul>
