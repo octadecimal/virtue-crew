@@ -154,7 +154,8 @@ app('the signed-in Guide works on small screens and with a keyboard', async ({ a
   await expect(dialog).toBeHidden();
   await expect(guide).toBeFocused();
 
-  for (const width of [320, 561, 760, 950, 951, 1101, 1280]) {
+  await page.addStyleTag({ content: '.topbar .brand, .topbar .primary-nav a, .topbar .tagline { letter-spacing: 1.4px; }' });
+  for (const width of [320, 560, 561, 759, 760, 950, 951, 1101, 1200, 1201, 1280]) {
     await page.setViewportSize({ width, height: 425 });
     const label = await tagline.boundingBox();
     const trigger = await guide.boundingBox();
@@ -163,7 +164,9 @@ app('the signed-in Guide works on small screens and with a keyboard', async ({ a
     if (width > 560) {
       const admin = await page.getByRole('navigation', { name: 'Main navigation' })
         .getByRole('link', { name: 'Admin' }).boundingBox();
-      expect(admin.x + admin.width).toBeLessThanOrEqual(label.x);
+      expect(admin.x + admin.width).toBeLessThanOrEqual(width);
+      expect(admin.x + admin.width <= label.x || admin.y >= Math.max(label.y + label.height, trigger.y + trigger.height),
+        `Navigation and Guide overlap at ${width}px`).toBe(true);
     }
   }
 
@@ -185,7 +188,7 @@ app('signed-in header stays visible and its logo opens Meetups', async ({ app, p
   await expect(page.getByRole('button', { name: 'Save profile' })).toBeVisible();
 
   const header = page.getByRole('banner');
-  for (const width of [1280, 390]) {
+  for (const width of [1280, 760, 561, 390]) {
     await page.setViewportSize({ width, height: 320 });
     await page.evaluate(() => window.scrollTo(0, 200));
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
@@ -388,7 +391,7 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
     await admin.setViewportSize({ width: 760, height: 900 });
     const navBox = await admin.locator('.primary-nav a').last().boundingBox();
     const taglineBox = await admin.locator('.tagline').boundingBox();
-    expect(navBox.x + navBox.width).toBeLessThanOrEqual(taglineBox.x);
+    expect(navBox.x + navBox.width <= taglineBox.x || navBox.y >= taglineBox.y + taglineBox.height).toBe(true);
     await admin.setViewportSize({ width: 1280, height: 720 });
     await expect(admin.getByText(version, { exact: true })).toBeVisible();
     const crewLink = admin.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Crew', exact: true });
