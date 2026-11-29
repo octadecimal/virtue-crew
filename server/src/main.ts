@@ -76,7 +76,7 @@ export async function createApp(databasePath?: string, verifierPath?: string) {
     });
     server.get('/{*route}', (request, response, next) => {
       if (isApi(request) || extname(request.path) || !request.accepts('html')) next();
-      else response.sendFile(index);
+      else response.sendFile('index.html', { root: client });
     });
   }
   app.setGlobalPrefix('api');

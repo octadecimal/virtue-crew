@@ -1,7 +1,9 @@
 import { useHookstate } from '@hookstate/core';
+import { useRef, useState } from 'react';
 import { useOutletContext, useNavigate } from 'react-router-dom';
 import { request, useAction } from './api.js';
-import { Button, Feedback, Field, Intro, Setting } from './ui.jsx';
+import { photoPrefix, photoTypes, preparePhoto } from './profile-photo.js';
+import { Avatar, Button, Feedback, Field, Intro, Setting } from './ui.jsx';
 
 const areas = ['Northwest', 'Southwest', 'Eastside', 'Henderson'];
 
@@ -16,17 +18,26 @@ export function Profile() {
   });
   const save = useAction();
   const logout = useAction();
+  const photoAction = useAction();
+  const fileInput = useRef(null);
+  const choosePhoto = useRef(null);
+  const [draftPhoto, setDraftPhoto] = useState();
+  const photoUrl = draftPhoto === undefined ? member.photoUrl : draftPhoto;
+  const photoBusy = save.pending || logout.pending || photoAction.pending;
   const navigate = useNavigate();
 
   function submit(event) {
     event.preventDefault();
+    if (photoBusy) return;
     save.run(async () => {
       const body = { ...form.get({ noproxy: true }) };
       if (body.phone === member.phone) delete body.phone;
+      if (draftPhoto !== undefined) body.photo = draftPhoto?.slice(photoPrefix.length) ?? null;
       const updated = await api('/me', { method: 'PATCH', body });
       const { displayName, phone, areas, sharePhone, shareChat } = updated;
       form.set({ displayName, phone, areas, sharePhone, shareChat });
       setMember(updated);
+      setDraftPhoto(undefined);
       crew.refresh();
     }, 'Profile saved.');
   }
@@ -38,6 +49,30 @@ export function Profile() {
       </Intro>
       <form onSubmit={submit}>
         <div className="profile-fields">
+          <div className="profile-photo col-span-full" role="group" aria-labelledby="profile-photo-label" aria-describedby="profile-photo-hint">
+            <Avatar className="profile-avatar" displayName={form.displayName.get()} photoUrl={photoUrl} />
+            <div>
+              <strong id="profile-photo-label" className="text-xs">Profile photo</strong>
+              <div className="profile-photo-actions">
+                <input ref={fileInput} type="file" accept={photoTypes} hidden disabled={photoBusy}
+                  onChange={(event) => {
+                    const file = event.target.files[0];
+                    event.target.value = '';
+                    if (file) photoAction.run(async () => setDraftPhoto(await preparePhoto(file)));
+                  }} />
+                <Button ref={choosePhoto} variant="quiet" disabled={photoBusy} onClick={() => fileInput.current.click()}>
+                  {photoUrl ? 'Change photo' : 'Choose photo'}
+                </Button>
+                {photoUrl && <Button variant="quiet" disabled={photoBusy} onClick={() => {
+                  photoAction.clear();
+                  setDraftPhoto(null);
+                  choosePhoto.current.focus();
+                }}>Remove</Button>}
+              </div>
+              <p className="hint mt-1.5" id="profile-photo-hint">Only crew members can see your photo.</p>
+              {(photoAction.pending || photoAction.error) && <Feedback action={photoAction} />}
+            </div>
+          </div>
           <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80}
             hint="A first name or familiar nickname is enough." disabled={save.pending}
             value={form.displayName.get()} onChange={(event) => form.displayName.set(event.target.value)} />
@@ -71,12 +106,12 @@ export function Profile() {
         </section>
         <p className="note">Your exact free-time windows stay private. The chat badge lets the crew know when it’s a good time to reach out.</p>
         <div className="form-actions">
-          <Button type="submit" disabled={save.pending || logout.pending}>Save profile</Button>
+          <Button type="submit" disabled={photoBusy}>Save profile</Button>
           <Feedback action={save} />
         </div>
       </form>
       <footer className="footer">
-        <Button variant="quiet" disabled={save.pending || logout.pending} onClick={() => logout.run(async () => {
+        <Button variant="quiet" disabled={photoBusy} onClick={() => logout.run(async () => {
           await request('/auth/logout', { method: 'POST' }).catch((error) => {
             if (error.status !== 401) throw error;
           });
