@@ -176,7 +176,7 @@ function Crew() {
                   </h2>
                 </div>
                 {person.phone
-                  ? <a className="phone-link text-link" href={`tel:${person.phone}`}>{person.phone}</a>
+                  ? <a className="phone-link text-link" href={`tel:+1${person.phone.replace(/-/g, '')}`}>{person.phone}</a>
                   : <span className="phone-link text-muted">Phone hidden</span>}
                 <div className="chat-status">
                   {person.availableToChat

@@ -141,11 +141,18 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await member.getByRole('button', { name: 'Create account' }).click();
     await expect(member).toHaveURL(`${app.origin}/profile`);
     await member.getByLabel('Display name').fill(displayName);
-    await member.getByLabel('Phone number', { exact: true }).fill('+1 415 555 0106');
+    await member.getByLabel('Phone number', { exact: true }).fill('(415) 555-0106');
     await member.getByRole('checkbox', { name: 'Northwest' }).check();
     const sharing = member.getByRole('switch', { name: 'Share my phone number' });
     await expect(sharing).toBeChecked();
-    await sharing.click();
+    await member.getByRole('button', { name: 'Save profile' }).click();
+    await expect(member.getByText('Profile saved.', { exact: true })).toBeVisible();
+    await expect(member.getByLabel('Phone number', { exact: true })).toHaveValue('415-555-0106');
+    await member.reload();
+    await expect(member.getByLabel('Phone number', { exact: true })).toHaveValue('415-555-0106');
+    await admin.goto(`${app.origin}/crew`);
+    await expect(admin.getByRole('link', { name: '415-555-0106' })).toHaveAttribute('href', 'tel:+14155550106');
+    await member.getByRole('switch', { name: 'Share my phone number' }).click();
     await member.getByRole('button', { name: 'Save profile' }).click();
     await expect(member.getByText('Profile saved.', { exact: true })).toBeVisible();
 
