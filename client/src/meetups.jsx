@@ -57,16 +57,16 @@ function MeetupGroup({ title, meetups }) {
 export function NewMeetup() {
   const { api } = useOutletContext();
   const today = pacificInput(Date.now()).date;
-  const form = useHookstate({ title: '', startDate: today, endDate: today, durationMinutes: '60' });
+  const form = useHookstate({ title: '', date: today, durationMinutes: '60' });
   const action = useAction();
   const navigate = useNavigate();
 
   function submit(event) {
     event.preventDefault();
     action.run(async () => {
-      const { title, startDate, endDate, durationMinutes } = form.get({ noproxy: true });
+      const { title, date, durationMinutes } = form.get({ noproxy: true });
       const { id } = await api('/meetups', {
-        method: 'POST', body: { title: title.trim(), startDate, endDate, durationMinutes: Number(durationMinutes) },
+        method: 'POST', body: { title: title.trim(), startDate: date, endDate: date, durationMinutes: Number(durationMinutes) },
       });
       navigate(`/meetups/${id}`, { replace: true });
     });
@@ -76,20 +76,12 @@ export function NewMeetup() {
     <>
       <Link to="/" className="back-link">← Meetups</Link>
       <Intro eyebrow="Make a plan" title="New meetup"
-        summary="Choose a date range and a duration. Suggestions use the crew’s saved free time." />
+        summary="Choose a date and a duration. Suggestions use the crew’s saved free time." />
       <form className="grid gap-4" onSubmit={submit}>
         <Field label="Title" name="title" required maxLength={120} value={form.title.get()}
           onChange={(event) => form.title.set(event.target.value)} />
-        <div className="profile-fields">
-          <Field label="Start date" name="startDate" type="date" required value={form.startDate.get()}
-            onChange={(event) => {
-              const start = event.target.value;
-              form.startDate.set(start);
-              if (start > form.endDate.get()) form.endDate.set(start);
-            }} />
-          <Field label="End date" name="endDate" type="date" min={form.startDate.get()} required
-            value={form.endDate.get()} onChange={(event) => form.endDate.set(event.target.value)} />
-        </div>
+        <Field label="Date" name="date" type="date" required value={form.date.get()}
+          onChange={(event) => form.date.set(event.target.value)} />
         <Field label="Duration (minutes)" name="durationMinutes" type="number" required min={1} max={1440} step={1}
           value={form.durationMinutes.get()} onChange={(event) => form.durationMinutes.set(event.target.value)}
           hint="Dates and times are shown in Pacific time." />

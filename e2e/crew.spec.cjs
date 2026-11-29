@@ -247,12 +247,14 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
 
     await admin.goto(`${app.origin}/meetups/new`);
     await admin.getByLabel('Title', { exact: true }).fill(meetup);
-    await admin.getByLabel('Start date', { exact: true }).fill(date);
-    await admin.getByLabel('End date', { exact: true }).fill(date);
+    await expect(admin.locator('input[type="date"]')).toHaveCount(1);
+    await admin.getByLabel('Date', { exact: true }).fill(date);
     await admin.getByLabel('Duration (minutes)').fill('60');
     await admin.getByRole('button', { name: 'Create meetup' }).click();
     await expect(admin).toHaveURL(/\/meetups\/\d+$/);
     const path = new URL(admin.url()).pathname;
+    const createdMeetup = await (await adminDevice.request.get(`${app.origin}/api${path}`)).json();
+    expect(createdMeetup).toMatchObject({ startDate: date, endDate: date });
     await openFreeTime(admin);
     await admin.getByRole('button', { name: 'Add weekly window' }).click();
     const weekly = admin.getByRole('group', { name: 'Weekly window 1', exact: true });
