@@ -257,7 +257,7 @@ function AvailabilityEditor({ meetup, api, onSave }) {
           disabled={save.pending} remove={() => rows.set((current) => current.filter((item) => item.id !== row.id.get()))} />)}
       </div>
       <Button variant="plain" disabled={save.pending} onClick={addWindow}><Plus size={15} aria-hidden="true" />Add another window</Button>
-      <div className="form-actions mt-1">
+      <div className="form-actions availability-actions mt-1">
         <Button type="submit" disabled={save.pending}>Save &amp; find good times</Button>
         <p className="hint max-w-52">Your exact windows stay private. The group sees suggested times.</p>
       </div>

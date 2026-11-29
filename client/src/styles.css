@@ -180,7 +180,7 @@
   }
 
   .button {
-    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-center text-xs font-semibold;
+    @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-center text-xs font-semibold;
     touch-action: manipulation;
   }
 
@@ -213,7 +213,7 @@
   }
 
   .field input, .control {
-    @apply block min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-3 py-2.5 text-base font-normal text-foreground disabled:opacity-60;
+    @apply block min-h-[45px] w-full min-w-0 rounded-lg border border-input bg-card px-3 py-2.5 text-base font-normal text-foreground disabled:opacity-60;
   }
 
   .field input::-webkit-date-and-time-value {
@@ -470,6 +470,14 @@
     @apply max-w-none;
   }
 
+  .availability-actions {
+    @apply flex-row items-center;
+  }
+
+  .availability-actions .button {
+    @apply w-auto shrink-0 px-3;
+  }
+
   .crew-member {
     @apply grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-0.5;
   }
@@ -510,5 +518,15 @@
 
   .window-remove {
     @apply col-start-3 row-start-1;
+  }
+}
+
+@media (max-width: 360px) {
+  .window-start, .window-end {
+    @apply col-span-full col-start-1;
+  }
+
+  .window-end {
+    @apply row-start-3;
   }
 }
