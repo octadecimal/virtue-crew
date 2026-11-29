@@ -153,6 +153,15 @@ function windowsDuring(schedules: Schedules, bounds: Window) {
   return windows;
 }
 
+export function bestDailySuggestion(schedules: Schedules, bounds: Window, member: number, duration: number, now: number) {
+  const segments = suggestionSegments(windowsDuring(schedules, bounds), member, duration, now);
+  return bestSuggestion(segments, [], duration, bounds.end);
+}
+
+export function suggestionDetails({ start, end, count, includesMe }: Suggestion) {
+  return { ...isoWindow({ start, end }), count, includesMe };
+}
+
 function suggestionCeiling(schedules: Schedules, bounds: Window, duration: number) {
   const week = 7 * day;
   const repeating = new Map<number, Window[]>();
@@ -208,5 +217,5 @@ export async function meetupSuggestions(schedules: Schedules, bounds: Window, me
     if (!best) break;
     choices.push(best);
   }
-  return choices.map(({ start, end, count, includesMe }) => ({ ...isoWindow({ start, end }), count, includesMe }));
+  return choices.map(suggestionDetails);
 }

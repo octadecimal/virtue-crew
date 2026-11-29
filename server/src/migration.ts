@@ -126,7 +126,17 @@ export class MemberProfileEdited1760000000004 implements MigrationInterface {
   }
 }
 
-export class MemberPhoto1760000000005 implements MigrationInterface {
+export class MeetupSpot1760000000005 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE meetups ADD COLUMN meeting_spot TEXT');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE meetups DROP COLUMN meeting_spot');
+  }
+}
+
+export class MemberPhoto1760000000006 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query(`CREATE TABLE member_photos (
       member_id INTEGER PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
