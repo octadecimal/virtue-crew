@@ -125,6 +125,15 @@ async function signIn(page, login, secret = password) {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
+async function createViewer(admin, viewer, origin, login) {
+  await expect(await admin.request.post(`${origin}/api/admin/members`, {
+    data: { username: login, password },
+  })).toBeOK();
+  await expect(await viewer.request.post(`${origin}/api/auth/login`, {
+    data: { username: login, password },
+  })).toBeOK();
+}
+
 app.describe.configure({ timeout: 90_000 });
 
 app('the Meetups setup reminder tracks saved details and can be dismissed for this tab', async ({ app, page, context }) => {
@@ -339,8 +348,7 @@ app('the signed-in Guide works on small screens and with a keyboard', async ({ a
   await expect(guide).toHaveCount(0);
 });
 
-app('mobile Crew cards keep the same layout as contact sharing and call availability change', async ({ app, page }) => {
-  await page.setViewportSize({ width: 320, height: 800 });
+app('mobile Crew cards fit shared contact details and call availability without hidden rows', async ({ app, page, browser }) => {
   await page.goto(`${app.origin}/crew`);
   await signIn(page, username);
   await expect(page.getByRole('heading', { name: 'Crew', exact: true })).toBeVisible();
@@ -356,46 +364,50 @@ app('mobile Crew cards keep the same layout as contact sharing and call availabi
     },
   })).toBeOK();
 
-  const name = page.getByRole('link', { name: displayName, exact: true });
-  const card = page.getByRole('listitem').filter({ has: name });
-  const callBadge = card.getByText('Available to call', { exact: true });
-  for (const sharePhone of [true, false]) {
-    for (const shareEmail of [true, false]) {
-      for (const shareChat of [true, false]) {
-        await expect(await page.request.patch(`${app.origin}/api/me`, {
-          data: { displayName, phone, email, sharePhone, shareEmail, shareChat },
-        })).toBeOK();
-        await page.reload();
-        await expect(name).toBeVisible();
-        await expect(card).toHaveCSS('height', '128px');
-        await expect(card.locator('.avatar')).toHaveCSS('width', '32px');
-        await expect(card.getByText('You', { exact: true })).toBeVisible();
-        if (shareChat) await expect(callBadge).toBeVisible();
-        else await expect(callBadge).toHaveCount(0);
+  const viewer = await browser.newPage({ viewport: { width: 320, height: 800 } });
+  try {
+    await createViewer(page, viewer, app.origin, 'crew-viewer');
+    const name = viewer.getByRole('link', { name: displayName, exact: true });
+    const card = viewer.getByRole('listitem').filter({ has: name });
+    const callBadge = card.getByText('Available to call', { exact: true });
+    const phoneRow = card.getByRole('link', { name: phone });
+    const emailRow = card.getByRole('link', { name: email });
+    for (const phoneAudience of ['everyone', 'onlyMe']) {
+      for (const emailAudience of ['everyone', 'onlyMe']) {
+        for (const shareChat of [true, false]) {
+          await expect(await page.request.patch(`${app.origin}/api/me`, {
+            data: { displayName, phone, email, phoneAudience, emailAudience, shareChat },
+          })).toBeOK();
+          await viewer.goto(`${app.origin}/crew`);
+          await expect(name).toBeVisible();
+          await expect(card.locator('.avatar')).toHaveCSS('width', '32px');
+          if (shareChat) await expect(callBadge).toBeVisible();
+          else await expect(callBadge).toHaveCount(0);
 
-        const phoneRow = sharePhone ? card.getByRole('link', { name: phone }) : card.getByText('Phone not shared');
-        const emailRow = shareEmail ? card.getByRole('link', { name: email }) : card.getByText('Email not shared');
-        await expect(phoneRow).toBeVisible();
-        await expect(emailRow).toBeVisible();
-        if (sharePhone) await expect(phoneRow).toHaveAttribute('href', 'tel:+14155550106');
-        if (shareEmail) await expect(emailRow).toHaveAttribute('href', `mailto:${email}`);
-        const phoneBox = await card.locator('.phone-link').boundingBox();
-        const emailBox = await card.locator('.email-link').boundingBox();
-        expect(phoneBox.y + phoneBox.height).toBeLessThanOrEqual(emailBox.y);
-        expect(emailBox.x).toBe(phoneBox.x);
-        expect(emailBox.width).toBe(phoneBox.width);
-        const cardBox = await card.boundingBox();
-        expect(cardBox.x).toBeGreaterThanOrEqual(0);
-        expect(cardBox.x + cardBox.width).toBeLessThanOrEqual(320);
-        expect(await card.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+          if (phoneAudience === 'everyone') await expect(phoneRow).toHaveAttribute('href', 'tel:+14155550106');
+          else await expect(phoneRow).toHaveCount(0);
+          if (emailAudience === 'everyone') await expect(emailRow).toHaveAttribute('href', `mailto:${email}`);
+          else await expect(emailRow).toHaveCount(0);
+          if (phoneAudience === 'everyone' && emailAudience === 'everyone') {
+            const phoneBox = await phoneRow.boundingBox();
+            const emailBox = await emailRow.boundingBox();
+            expect(phoneBox.y + phoneBox.height).toBeLessThanOrEqual(emailBox.y);
+            expect(emailBox.x).toBe(phoneBox.x);
+            expect(emailBox.width).toBe(phoneBox.width);
+          }
+          await expect(card.getByText(/hidden|not shared/i)).toHaveCount(0);
+          const cardBox = await card.boundingBox();
+          expect(cardBox.x).toBeGreaterThanOrEqual(0);
+          expect(cardBox.x + cardBox.width).toBeLessThanOrEqual(320);
+          expect(await card.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+        }
       }
     }
+    await viewer.setViewportSize({ width: 1024, height: 800 });
+    await expect(card.getByText(/hidden|not shared/i)).toHaveCount(0);
+  } finally {
+    await viewer.close();
   }
-
-  await page.setViewportSize({ width: 1024, height: 800 });
-  await expect(card.getByText('Phone hidden', { exact: true })).toBeVisible();
-  await expect(card.getByText('Phone not shared', { exact: true })).toBeHidden();
-  await expect(card.getByText('Email not shared', { exact: true })).toBeHidden();
 });
 
 app('signed-in header stays visible and its logo opens Meetups', async ({ app, page }) => {
@@ -469,16 +481,120 @@ app('profile save stays fixed without covering profile controls', async ({ app, 
   expect((await box(signOut)).bottom).toBeLessThanOrEqual(mobileAfter.y);
 });
 
-app('profile email can be shared with Crew, hidden, and cleared', async ({ app, page }) => {
+app('profile contact selections stay private until saved and apply independently to Crew viewers', async ({ app, page, browser }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto(`${app.origin}/profile`);
+  await signIn(page, username);
+  await expect(page.getByRole('heading', { name: 'Your profile', exact: true })).toBeVisible();
+  const phoneAudience = page.getByRole('combobox', { name: 'Phone number audience', exact: true });
+  const emailAudience = page.getByRole('combobox', { name: 'Email address audience', exact: true });
+  await expect(phoneAudience).toHaveValue('everyone');
+  await expect(emailAudience).toHaveValue('everyone');
+
+  const maya = await browser.newPage();
+  const jordan = await browser.newPage();
+  const staleProfile = await page.context().newPage();
+  try {
+    await createViewer(page, maya, app.origin, 'maya-chen');
+    await createViewer(page, jordan, app.origin, 'jordan-ellis');
+    await staleProfile.goto(`${app.origin}/profile`);
+    const stalePhoneAudience = staleProfile.getByRole('combobox', { name: 'Phone number audience', exact: true });
+    await expect(stalePhoneAudience).toHaveValue('everyone');
+    await page.reload();
+    const phone = '415-555-0106';
+    const email = 'crew.member@example.com';
+    await page.getByRole('textbox', { name: 'Phone number', exact: true }).fill(phone);
+    await page.getByRole('textbox', { name: 'Email address', exact: true }).fill(email);
+    await phoneAudience.selectOption('selected');
+    const search = page.getByRole('searchbox', { name: 'Search members' });
+    await expect(search).toBeFocused();
+    await expect(page.getByRole('checkbox', { name: username })).toHaveCount(0);
+    await search.fill('MAYA');
+    await expect(page.getByRole('checkbox', { name: 'jordan-ellis' })).toHaveCount(0);
+    await page.getByRole('checkbox', { name: 'maya-chen' }).check();
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(search).toHaveCount(0);
+    await expect(page.getByText('Shared with maya-chen', { exact: true })).toBeVisible();
+    await emailAudience.selectOption('selected');
+    await page.getByRole('checkbox', { name: 'jordan-ellis' }).check();
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(page.getByText('Shared with jordan-ellis', { exact: true })).toBeVisible();
+
+    await maya.goto(`${app.origin}/crew/1`);
+    await expect(maya.getByRole('heading', { name: username })).toBeVisible();
+    await expect(maya.getByRole('heading', { name: 'Contact' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
+
+    await maya.reload();
+    await expect(maya.getByRole('link', { name: phone })).toHaveAttribute('href', 'tel:+14155550106');
+    await expect(maya.getByRole('link', { name: email })).toHaveCount(0);
+    await jordan.goto(`${app.origin}/crew`);
+    const owner = jordan.getByRole('listitem').filter({ has: jordan.getByRole('link', { name: username }) });
+    await expect(owner.getByRole('link', { name: email })).toHaveAttribute('href', `mailto:${email}`);
+    await expect(owner.getByRole('link', { name: phone })).toHaveCount(0);
+    await expect(owner.getByText(/hidden|not shared/i)).toHaveCount(0);
+
+    await page.reload();
+    await expect(phoneAudience).toHaveValue('selected');
+    await expect(emailAudience).toHaveValue('selected');
+    await page.getByRole('button', { name: 'Edit members for phone number' }).click();
+    await expect(page.getByRole('checkbox', { name: 'maya-chen' })).toBeChecked();
+    await page.getByRole('checkbox', { name: 'maya-chen' }).uncheck();
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(page.getByText('Only you can see this until you select someone.')).toBeVisible();
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
+    await maya.reload();
+    await expect(maya.getByRole('heading', { name: username })).toBeVisible();
+    await expect(maya.getByRole('heading', { name: 'Contact' })).toHaveCount(0);
+
+    const sameName = 'Alex Chen';
+    const mayaProfile = await maya.request.patch(`${app.origin}/api/me`, { data: { displayName: sameName } });
+    const jordanProfile = await jordan.request.patch(`${app.origin}/api/me`, { data: { displayName: sameName } });
+    await expect(mayaProfile).toBeOK();
+    await expect(jordanProfile).toBeOK();
+    const { id: mayaId } = await mayaProfile.json();
+    const { id: jordanId } = await jordanProfile.json();
+    await page.reload();
+    await page.getByRole('button', { name: 'Edit members for phone number' }).click();
+    for (const id of [mayaId, jordanId]) {
+      await expect(page.getByRole('checkbox', { name: `${sameName} · Member #${id}` })).toBeVisible();
+      await expect(page.getByRole('link', { name: `View profile for ${sameName} · Member #${id}` }))
+        .toHaveAttribute('href', `/crew/${id}`);
+    }
+    await page.getByRole('checkbox', { name: `${sameName} · Member #${mayaId}`, exact: true }).check();
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
+    await maya.reload();
+    await expect(maya.getByRole('link', { name: phone })).toBeVisible();
+
+    await stalePhoneAudience.selectOption('selected');
+    await staleProfile.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(staleProfile.getByText('Only you can see this until you select someone.')).toBeVisible();
+    await staleProfile.getByRole('button', { name: 'Save profile' }).click();
+    await expect(staleProfile.getByText('Profile saved.', { exact: true })).toBeVisible();
+    await maya.reload();
+    await expect(maya.getByRole('heading', { name: username })).toBeVisible();
+    await expect(maya.getByRole('heading', { name: 'Contact' })).toHaveCount(0);
+  } finally {
+    await staleProfile.close();
+    await maya.close();
+    await jordan.close();
+  }
+});
+
+app('profile email can be shared with Crew, hidden, and cleared', async ({ app, page, browser }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(`${app.origin}/profile`);
   await signIn(page, username);
   const email = page.getByLabel('Email address', { exact: true });
-  const shareEmail = page.getByRole('switch', { name: 'Share my email address', exact: true });
+  const emailAudience = page.getByRole('combobox', { name: 'Email address audience', exact: true });
   const save = page.getByRole('button', { name: 'Save profile' });
   const saved = page.getByText('Profile saved.', { exact: true });
   await expect(email).toBeEmpty();
-  await expect(shareEmail).toBeChecked();
+  await expect(emailAudience).toHaveValue('everyone');
   await expect(email).toHaveAttribute('type', 'email');
   await expect(email).toHaveAttribute('autocomplete', 'email');
   await expect(email).toHaveAttribute('maxlength', '254');
@@ -490,22 +606,26 @@ app('profile email can be shared with Crew, hidden, and cleared', async ({ app, 
   await email.fill(address);
   await save.click();
   await expect(saved).toBeVisible();
-  await page.goto(`${app.origin}/crew`);
-  const link = page.getByRole('link', { name: address, exact: true });
-  await expect(link).toHaveAttribute('href', `mailto:Crew%3Ftag%232%25%2Bmeetup@${domain}`);
-  expect(await link.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  const viewer = await browser.newPage({ viewport: { width: 320, height: 800 } });
+  try {
+    await createViewer(page, viewer, app.origin, 'crew-viewer');
+    await viewer.goto(`${app.origin}/crew`);
+    const link = viewer.getByRole('link', { name: address, exact: true });
+    await expect(link).toHaveAttribute('href', `mailto:Crew%3Ftag%232%25%2Bmeetup@${domain}`);
+    expect(await link.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
 
-  await page.goto(`${app.origin}/profile`);
-  await expect(email).toHaveValue(address);
-  await shareEmail.click();
-  await save.click();
-  await expect(saved).toBeVisible();
-  await page.goto(`${app.origin}/crew`);
-  await expect(page.getByText('1 member', { exact: true })).toBeVisible();
-  await expect(page.getByText(address, { exact: true })).toHaveCount(0);
+    await emailAudience.selectOption('onlyMe');
+    await save.click();
+    await expect(saved).toBeVisible();
+    await viewer.reload();
+    await expect(viewer.getByText('2 members', { exact: true })).toBeVisible();
+    await expect(link).toHaveCount(0);
+  } finally {
+    await viewer.close();
+  }
 
-  await page.goto(`${app.origin}/profile`);
-  await expect(shareEmail).not.toBeChecked();
+  await page.reload();
+  await expect(emailAudience).toHaveValue('onlyMe');
   await expect(email).toHaveValue(address);
   await email.clear();
   await save.click();
@@ -550,15 +670,11 @@ app('a Crew name opens a members-only page with their introduction and shared co
   await page.getByRole('link', { name: 'Profile', exact: true }).filter({ visible: true }).click();
   await expect(aboutMe).toHaveValue(introduction);
   await aboutMe.clear();
-  await page.getByRole('switch', { name: 'Share my phone number' }).click();
-  await page.getByRole('switch', { name: 'Share my email address' }).click();
   await save.click();
   await expect(saved).toBeVisible();
   await page.goto(`${app.origin}/crew/1`);
   await expect(page.getByRole('heading', { name: 'Crew Member', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'About Me' })).toHaveCount(0);
-  await expect(page.getByRole('link', { name: '415-555-0106' })).toHaveCount(0);
-  await expect(page.getByRole('link', { name: 'crew.member@example.com' })).toHaveCount(0);
 });
 
 app('profile photos preview, persist across restart, and return to initials when removed', async ({ app, page, browser }) => {
@@ -877,8 +993,8 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await member.getByLabel('Display name').fill(displayName);
     await member.getByLabel('Phone number', { exact: true }).fill('(415) 555-0106');
     await member.getByRole('checkbox', { name: 'Northwest' }).check();
-    const sharing = member.getByRole('switch', { name: 'Share my phone number' });
-    await expect(sharing).toBeChecked();
+    const sharing = member.getByRole('combobox', { name: 'Phone number audience', exact: true });
+    await expect(sharing).toHaveValue('everyone');
     await member.getByRole('button', { name: 'Save profile' }).click();
     await expect(member.getByText('Profile saved.', { exact: true })).toBeVisible();
     await expect(member.getByLabel('Phone number', { exact: true })).toHaveValue('415-555-0106');
@@ -886,7 +1002,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(member.getByLabel('Phone number', { exact: true })).toHaveValue('415-555-0106');
     await admin.goto(`${app.origin}/crew`);
     await expect(admin.getByRole('link', { name: '415-555-0106' })).toHaveAttribute('href', 'tel:+14155550106');
-    await member.getByRole('switch', { name: 'Share my phone number' }).click();
+    await sharing.selectOption('onlyMe');
     await member.getByRole('button', { name: 'Save profile' }).click();
     await expect(member.getByText('Profile saved.', { exact: true })).toBeVisible();
 
@@ -1212,7 +1328,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(member.getByRole('heading', { name: meetup })).toBeVisible();
     await member.getByRole('link', { name: 'Profile', exact: true }).click();
     await expect(member.getByLabel('Display name')).toHaveValue(displayName);
-    await expect(member.getByRole('switch', { name: 'Share my phone number' })).not.toBeChecked();
+    await expect(member.getByRole('combobox', { name: 'Phone number audience', exact: true })).toHaveValue('onlyMe');
     await expect(member.getByRole('checkbox', { name: 'Northwest' })).toBeChecked();
     await member.goBack();
     await expect(member.getByRole('heading', { name: meetup })).toBeVisible();
