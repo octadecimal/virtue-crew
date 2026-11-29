@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  semantic-commits:
+    name: Semantic commits
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate commit subjects
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          pattern='^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([^[:space:]()]+\))?!?: [^[:space:]].*$'
+          commits=$(git log --no-merges --format='%H %s' "$BASE_SHA..$HEAD_SHA")
+          status=0
+          while IFS=' ' read -r sha subject; do
+            [[ -n "$sha" ]] || continue
+            if [[ ! "$subject" =~ $pattern ]]; then
+              printf 'Commit %s must use type(scope)!: description (scope and ! are optional).\n' "$sha"
+              status=1
+            fi
+          done <<< "$commits"
+          exit "$status"
