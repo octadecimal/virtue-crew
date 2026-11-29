@@ -58,16 +58,18 @@ function MeetupGroup({ title, meetups }) {
 export function NewMeetup() {
   const { api } = useOutletContext();
   const today = pacificInput(Date.now()).date;
-  const form = useHookstate({ title: '', date: today, durationMinutes: '60' });
+  const form = useHookstate({ title: '', meetingSpot: '', date: today, durationMinutes: '60' });
   const action = useAction();
   const navigate = useNavigate();
 
   function submit(event) {
     event.preventDefault();
     action.run(async () => {
-      const { title, date, durationMinutes } = form.get({ noproxy: true });
+      const { title, meetingSpot, date, durationMinutes } = form.get({ noproxy: true });
       const { id } = await api('/meetups', {
-        method: 'POST', body: { title: title.trim(), startDate: date, endDate: date, durationMinutes: Number(durationMinutes) },
+        method: 'POST',
+        body: { title: title.trim(), meetingSpot: meetingSpot.trim() || null,
+          startDate: date, endDate: date, durationMinutes: Number(durationMinutes) },
       });
       navigate(`/meetups/${id}`, { replace: true });
     });
@@ -81,6 +83,8 @@ export function NewMeetup() {
       <form className="grid gap-4" onSubmit={submit}>
         <Field label="Title" name="title" required maxLength={120} value={form.title.get()}
           onChange={(event) => form.title.set(event.target.value)} />
+        <Field label="Location" name="meetingSpot" optional maxLength={200} value={form.meetingSpot.get()}
+          onChange={(event) => form.meetingSpot.set(event.target.value)} />
         <Field label="Date" name="date" type="date" required value={form.date.get()}
           onChange={(event) => form.date.set(event.target.value)} />
         <Field label="Duration (minutes)" name="durationMinutes" type="number" required min={1} max={1440} step={1}
@@ -107,9 +111,9 @@ function MeetupPage({ id }) {
   const savedConfirmation = useHookstate(null);
   const showNearby = useHookstate(false);
   const confirm = useAction();
-  const confirmed = savedConfirmation.get({ noproxy: true }) || (meetup?.confirmedStart && {
+  const confirmed = (meetup?.confirmedStart && {
     start: meetup.confirmedStart, meetingSpot: meetup.meetingSpot,
-  });
+  }) || savedConfirmation.get({ noproxy: true });
   const confirmedDate = confirmed && pacificInput(confirmed.start).date;
   const isOrganizer = member.id === meetup?.organizerId;
 
@@ -137,6 +141,7 @@ function MeetupPage({ id }) {
               <span className="fact">{durationLabel(meetup.durationMinutes)} together</span>
               <span className="fact">{meetup.organizerName} is organizing</span>
             </div>
+            {!confirmed && meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
           </Intro>
           <Link to="/free-time" className="button quiet mb-5">My Free Time</Link>
           {confirmed ? (
@@ -154,7 +159,7 @@ function MeetupPage({ id }) {
                 </p>
                 {meetup.suggestions.length ? (
                   <Suggestions suggestions={meetup.suggestions} total={meetup.total}
-                    action={confirm} onConfirm={isOrganizer ? confirmTime : undefined} />
+                    action={confirm} onConfirm={isOrganizer ? confirmTime : undefined} initialMeetingSpot={meetup.meetingSpot} />
                 ) : (
                   <p className="note">{meetup.responded
                     ? 'The saved hours don’t cover a full meetup yet.'
@@ -170,7 +175,7 @@ function MeetupPage({ id }) {
                 )}
               </section>
               {isOrganizer && showNearby.get() && (
-                <NearbySuggestions path={path} api={api} action={confirm}
+                <NearbySuggestions path={path} api={api} action={confirm} initialMeetingSpot={meetup.meetingSpot}
                   onConfirm={(start, meetingSpot) => confirmTime(start, meetingSpot, true)} />
               )}
               <Feedback action={confirm} />
@@ -186,7 +191,7 @@ function MeetupPage({ id }) {
   );
 }
 
-function NearbySuggestions({ path, api, action, onConfirm }) {
+function NearbySuggestions({ path, api, action, onConfirm, initialMeetingSpot }) {
   const { data, error, refresh } = useResource(`${path}/nearby`, api);
   return (
     <section className="results mt-5" aria-labelledby="nearby-title">
@@ -197,25 +202,26 @@ function NearbySuggestions({ path, api, action, onConfirm }) {
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
       {data && (data.suggestions.length ? (
-        <Suggestions suggestions={data.suggestions} total={data.total} action={action} onConfirm={onConfirm} />
+        <Suggestions suggestions={data.suggestions} total={data.total} action={action} onConfirm={onConfirm}
+          initialMeetingSpot={initialMeetingSpot} />
       ) : <p className="note" role="status">No nearby times cover a full meetup.</p>)}
     </section>
   );
 }
 
-function Suggestions({ suggestions, total, action, onConfirm }) {
+function Suggestions({ suggestions, total, action, onConfirm, initialMeetingSpot }) {
   return (
     <div className="grid gap-2.5">
       {suggestions.map((suggestion, index) => (
         <Suggestion key={suggestion.start} suggestion={suggestion} first={index === 0}
-          total={total} action={action} onConfirm={onConfirm} />
+          total={total} action={action} onConfirm={onConfirm} initialMeetingSpot={initialMeetingSpot} />
       ))}
     </div>
   );
 }
 
-function Suggestion({ suggestion, total, first, onConfirm, action }) {
-  const meetingSpot = useHookstate('');
+function Suggestion({ suggestion, total, first, onConfirm, action, initialMeetingSpot }) {
+  const meetingSpot = useHookstate(initialMeetingSpot ?? '');
   return (
     <article className={`panel suggestion ${first ? 'best-suggestion' : ''}`}>
       {first && <p className="eyebrow col-span-full mb-0">Best overlap</p>}
@@ -232,7 +238,7 @@ function Suggestion({ suggestion, total, first, onConfirm, action }) {
         {onConfirm && (
           <ConfirmAction title="Confirm meetup" action={action}
             onConfirm={() => onConfirm(suggestion.start, meetingSpot.get().trim() || null)}
-            fields={<Field label="Meeting spot" name="meetingSpot" optional maxLength={200} value={meetingSpot.get()}
+            fields={<Field label="Location" name="meetingSpot" optional maxLength={200} value={meetingSpot.get()}
               onChange={(event) => meetingSpot.set(event.target.value)} />}
             description={`Set the meetup for ${meetupDate(suggestion.start)} at ${meetupHours(suggestion.start, suggestion.end)} Pacific?`}>
             Confirm this time
