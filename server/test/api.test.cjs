@@ -121,7 +121,7 @@ test('the operator verifier provisions root on populated and recreated databases
     assert.equal(provisioned.isAdmin, true);
     assert.equal(provisioned.operatorManaged, true);
     rootId = provisioned.id;
-    for (const body of [{ active: false }, { isAdmin: false }]) {
+    for (const body of [{ active: false }, { active: true }, { isAdmin: false }]) {
       assert.equal((await call(`/admin/members/${rootId}`, { method: 'PATCH', cookie: adminSession, body })).status, 403);
     }
     assert.equal((await call('/admin/links', {
@@ -249,6 +249,14 @@ test('admin users include last successful sign-in and deactivated accounts', asy
   assert.equal(peer.status, 204);
   assert.equal((await users()).find(item => item.username === 'invited-user').lastLoginAt, new Date(now + 2000).toISOString());
   const peerId = (await users()).find(item => item.username === 'invited-user').id;
+  const reactivate = cookie => call(`/admin/members/${user.id}`, {
+    method: 'PATCH', cookie, body: { active: true },
+  });
+  assert.equal((await reactivate(peer.cookie)).status, 403);
+  const restored = await reactivate(admin);
+  assert.equal(restored.status, 200);
+  assert.equal(restored.data.active, true);
+  assert.equal(restored.data.isAdmin, false);
   const link = await call('/admin/links', { method: 'POST', cookie: admin, body: { kind: 'reset', memberId: peerId } });
   t.mock.timers.tick(1000);
   assert.equal((await call('/auth/reset', { method: 'POST', body: { token: link.data.token, password: 'replacement-password' } })).status, 204);
@@ -636,6 +644,24 @@ test('reset supersession, access changes, and same-origin checks protect session
   assert.equal((await call('/me', { cookie: replacement.cookie })).status, 401);
   assert.equal((await call('/auth/login', { method: 'POST', body: { username: 'crew-peer', password: replacementPassword } })).status, 401);
   assert.equal((await call('/crew', { cookie: admin })).data.length, 1);
+
+  const reactivate = body => call('/admin/members/2', { method: 'PATCH', cookie: admin, body });
+  for (const body of [{ active: 'true' }, { active: null }, { active: true, isAdmin: false }]) {
+    assert.equal((await reactivate(body)).status, 400);
+  }
+  assert.equal((await call('/crew', { cookie: admin })).data.length, 1);
+  const restored = await reactivate({ active: true });
+  assert.equal(restored.status, 200);
+  assert.equal(restored.data.active, true);
+  assert.equal(restored.data.isAdmin, true);
+  assert.equal((await call('/crew', { cookie: admin })).data.some(member => member.id === 2), true);
+  assert.equal((await call('/links/' + toRevoke)).status, 404);
+  assert.equal((await call('/me', { cookie: replacement.cookie })).status, 401);
+  const signedBackIn = await call('/auth/login', {
+    method: 'POST', body: { username: 'crew-peer', password: replacementPassword },
+  });
+  assert.equal(signedBackIn.status, 204);
+  assert.equal((await call('/admin/members', { cookie: signedBackIn.cookie })).status, 200);
 
   assert.equal((await call('/auth/logout', { method: 'POST', cookie: admin })).status, 204);
   assert.equal((await call('/me', { cookie: admin })).status, 401);
