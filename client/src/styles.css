@@ -400,10 +400,6 @@
     @apply flex min-h-11 min-w-0 items-center gap-2 rounded-md hover:text-primary;
   }
 
-  .meetup-row .rsvp-options {
-    @apply gap-1;
-  }
-
   .meetup-row .schedule-fit {
     /* Match the calendar avatar width plus the meetup link gap. */
     @apply col-start-1 col-end-3 ms-11 mt-0 justify-self-start;
@@ -485,19 +481,15 @@
   }
 
   .rsvp-options {
-    @apply flex gap-3;
+    @apply flex gap-1;
   }
 
   .rsvp-option {
-    @apply h-11 min-h-[44px] w-11 min-w-[44px] shrink-0 justify-center p-0 text-muted;
+    @apply h-11 min-h-[44px] w-11 min-w-[44px] shrink-0 justify-center border-0 bg-transparent p-0 text-muted;
   }
 
   .rsvp-option[aria-disabled="true"] {
     @apply cursor-wait opacity-60;
-  }
-
-  .rsvp-option[aria-pressed="true"] {
-    @apply border-current bg-background ring-1 ring-current;
   }
 
   .rsvp-yes[aria-pressed="true"] {

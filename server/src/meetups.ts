@@ -270,8 +270,13 @@ export class MeetupController {
       if (meetup.proposed_start === null || meetup.proposal_version !== version) {
         throw new ConflictException('The proposed time changed. Refresh and try again.');
       }
+      if (body.answer === null) {
+        await db.query('DELETE FROM meetup_rsvps WHERE meetup_id = ? AND member_id = ? AND proposal_version = ?',
+          [meetup.id, member.id, version]);
+        return;
+      }
       if (!['yes', 'maybe', 'no'].includes(body.answer as string)) {
-        throw new BadRequestException('Answer must be yes, maybe, or no.');
+        throw new BadRequestException('Answer must be yes, maybe, no, or null.');
       }
       await db.query(`
         INSERT INTO meetup_rsvps(meetup_id, proposal_version, member_id, answer) VALUES (?, ?, ?, ?)

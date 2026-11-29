@@ -16,24 +16,24 @@ export async function request(path, { body, headers, ...options } = {}) {
 }
 
 export function useResource(path, api = request) {
-  const [result, setResult] = useState({ path, data: null, error: '' });
+  const [result, setResult] = useState({ path, data: null, error: '', revision: -1 });
   const [revision, refresh] = useReducer((value) => value + 1, 0);
   useEffect(() => {
     const controller = new AbortController();
     api(path, { signal: controller.signal })
       .then((data) => {
-        if (!controller.signal.aborted) setResult({ path, data, error: '' });
+        if (!controller.signal.aborted) setResult({ path, data, error: '', revision });
       })
       .catch((error) => {
         if (!controller.signal.aborted) {
-          setResult((previous) => ({ path, data: previous.path === path ? previous.data : null, error: error.message }));
+          setResult((previous) => ({ path, data: previous.path === path ? previous.data : null, error: error.message, revision }));
         }
       });
     return () => controller.abort();
   }, [path, api, revision]);
 
   const current = result.path === path ? result : { data: null, error: '' };
-  return { data: current.data, error: current.error, refresh };
+  return { data: current.data, error: current.error, refresh, refreshing: current.revision !== revision };
 }
 
 export function useAction() {

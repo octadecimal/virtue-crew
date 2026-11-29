@@ -1038,6 +1038,32 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(replies[0]).not.toHaveCSS('color', neutralColor);
     await expect(replies[1]).toHaveCSS('color', neutralColor);
     await expect(replies[2]).toHaveCSS('color', neutralColor);
+    let releaseRefresh;
+    const refreshGate = new Promise(resolve => { releaseRefresh = resolve; });
+    await member.route('**/api/meetups', async route => {
+      await refreshGate;
+      await route.continue();
+    }, { times: 1 });
+    const refreshRequested = member.waitForRequest(`${app.origin}/api/meetups`);
+    try {
+      await replies[0].click();
+      await refreshRequested;
+      await expect(meetupRow.getByRole('status')).toHaveText('Reply cleared.');
+      await expect(replies[1]).toHaveAttribute('aria-disabled', 'true');
+      await replies[1].press('Space');
+    } finally {
+      releaseRefresh();
+    }
+    await expect(member).toHaveURL(`${app.origin}/`);
+    await expect(replies[0]).toHaveAttribute('aria-pressed', 'false');
+    await member.reload();
+    for (const reply of replies) {
+      await expect(reply).toHaveAttribute('aria-pressed', 'false');
+      await expect(reply).toHaveCSS('color', neutralColor);
+      await expect(reply).toHaveCSS('border-top-width', '0px');
+      await expect(reply).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(reply.locator('svg')).toHaveCSS('width', '18px');
+    }
     await replies[1].click();
     await expect(replies[0]).toHaveAttribute('aria-pressed', 'false');
     await expect(replies[1]).toHaveAttribute('aria-pressed', 'true');
@@ -1074,7 +1100,24 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(replies[2]).toHaveAttribute('aria-pressed', 'true');
     await meetupLink.click();
     await expect(member).toHaveURL(`${app.origin}${path}`);
-    await expect(member.getByRole('button', { name: 'Can’t make it' })).toHaveAttribute('aria-pressed', 'true');
+    const detailReply = member.getByRole('button', { name: 'Can’t make it' });
+    await expect(detailReply).toHaveAttribute('aria-pressed', 'true');
+    await detailReply.hover();
+    await expect(detailReply).toHaveCSS('border-top-width', '0px');
+    await expect(detailReply).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(detailReply).toHaveCSS('box-shadow', 'none');
+    await detailReply.focus();
+    await detailReply.press('Space');
+    await expect(member.getByRole('status').filter({ hasText: 'Reply cleared.' })).toBeVisible();
+    await expect(detailReply).toHaveAttribute('aria-pressed', 'false');
+    await expect(detailReply).toBeFocused();
+    await expect(detailReply).toHaveCSS('outline-style', 'solid');
+    await member.reload();
+    await expect(detailReply).toHaveAttribute('aria-pressed', 'false');
+    await admin.reload();
+    await expect(admin.getByText('Awaiting reply').locator('..').getByText('1', { exact: true })).toBeVisible();
+    await detailReply.click();
+    await expect(detailReply).toHaveAttribute('aria-pressed', 'true');
 
     await admin.reload();
     await expect(admin.getByText('Awaiting reply').locator('..').getByText('0', { exact: true })).toBeVisible();

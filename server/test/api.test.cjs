@@ -814,6 +814,21 @@ test('meetup proposals collect fresh editable RSVPs and reject stale or unauthor
     canMakeIt: 0, maybe: 1, cantMakeIt: 1, awaitingReply: 0,
   });
 
+  assert.equal((await respond(admin, null)).status, 403);
+  assert.equal((await respond(yes, undefined)).status, 400);
+  assert.equal((await respond(yes, 'null')).status, 400);
+  assert.equal((await respond(yes, null, 0)).status, 409);
+  assert.equal((await listEntry(yes)).rsvp, 'no');
+  assert.equal((await respond(yes, null)).status, 204);
+  assert.equal((await respond(yes, null)).status, 204);
+  assert.equal((await listEntry(yes)).rsvp, null);
+  assert.equal((await call(path, { cookie: yes })).data.rsvp, null);
+  assert.equal((await listEntry(maybe)).rsvp, 'maybe');
+  assert.deepEqual((await call(path, { cookie: admin })).data.rsvpTally, {
+    canMakeIt: 0, maybe: 1, cantMakeIt: 0, awaitingReply: 1,
+  });
+  assert.equal((await respond(yes, 'no')).status, 204);
+
   assert.equal((await propose(admin, { start: first, proposalVersion: 1 })).status, 409);
   assert.equal((await call(path, { cookie: yes })).data.rsvp, 'no');
   assert.equal((await call(path, { cookie: admin })).data.suggestions[1].start, second);
@@ -833,6 +848,9 @@ test('meetup proposals collect fresh editable RSVPs and reject stale or unauthor
   assert.equal(replaced.proposedStart, second);
   assert.deepEqual(replaced.rsvpTally, { canMakeIt: 0, maybe: 0, cantMakeIt: 0, awaitingReply: 2 });
   assert.equal((await call(path, { cookie: yes })).data.rsvp, null);
+  assert.equal((await respond(yes, 'maybe', 2)).status, 204);
+  assert.equal((await respond(yes, null, 1)).status, 409);
+  assert.equal((await listEntry(yes)).rsvp, 'maybe');
 
   const confirm = (cookie, proposalVersion) => call(path + '/confirm', {
     method: 'POST', cookie, body: { proposalVersion },
@@ -845,6 +863,7 @@ test('meetup proposals collect fresh editable RSVPs and reject stale or unauthor
   t.mock.timers.setTime(now);
   assert.equal((await saveOrganizer([])).status, 204);
   assert.equal((await confirm(admin, 2)).status, 204);
+  assert.equal((await respond(yes, null, 2)).status, 409);
   assert.equal((await call(path, { cookie: maybe })).data.confirmedStart, replaced.proposedStart);
 });
 

@@ -1,5 +1,5 @@
 import { useHookstate } from '@hookstate/core';
-import { ArrowRight, CalendarDays, Check, ChevronRight, CircleHelp, Plus, X } from 'lucide-react';
+import { ArrowRight, CalendarDays, ChevronRight, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { AddToCalendar } from './add-to-calendar.jsx';
@@ -9,7 +9,8 @@ import { Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, Reque
 
 export function Meetups() {
   const { api, member, focusContent } = useOutletContext();
-  const { data, error, refresh } = useResource('/meetups', api);
+  const resource = useResource('/meetups', api);
+  const { data, error, refresh } = resource;
 
   return (
     <>
@@ -21,8 +22,8 @@ export function Meetups() {
       {!data && !error && <Loading />}
       {data && (data.length ? (
         <>
-          <MeetupGroup title="Finding a time" meetups={data.filter((meetup) => !meetup.confirmedStart)} refresh={refresh} />
-          <MeetupGroup title="Confirmed" meetups={data.filter((meetup) => meetup.confirmedStart)} refresh={refresh} />
+          <MeetupGroup title="Finding a time" meetups={data.filter((meetup) => !meetup.confirmedStart)} resource={resource} />
+          <MeetupGroup title="Confirmed" meetups={data.filter((meetup) => meetup.confirmedStart)} resource={resource} />
         </>
       ) : <p className="note">No meetups yet. Create one to find a time together.</p>)}
     </>
@@ -71,19 +72,19 @@ function SetupReminder({ member, api, onDismiss }) {
   );
 }
 
-function MeetupGroup({ title, meetups, refresh }) {
+function MeetupGroup({ title, meetups, resource }) {
   if (!meetups.length) return null;
   return (
     <section className="mb-6">
       <h2 className="mb-3">{title}</h2>
       <ul className="grid gap-2.5">
-        {meetups.map((meetup) => <MeetupRow key={meetup.id} meetup={meetup} refresh={refresh} />)}
+        {meetups.map((meetup) => <MeetupRow key={meetup.id} meetup={meetup} resource={resource} />)}
       </ul>
     </section>
   );
 }
 
-function MeetupRow({ meetup, refresh }) {
+function MeetupRow({ meetup, resource }) {
   const start = meetup.confirmedStart ?? meetup.proposedStart;
   const canReply = typeof meetup.proposalFitsSchedule === 'boolean';
   return <li className="panel meetup-row">
@@ -101,7 +102,7 @@ function MeetupRow({ meetup, refresh }) {
       {!canReply && <ChevronRight size={17} className="ml-auto shrink-0 text-muted" aria-hidden="true" />}
     </Link>
     {canReply && <>
-      <RsvpControls meetup={meetup} refresh={refresh} inline />
+      <RsvpControls meetup={meetup} resource={resource} inline />
       <ScheduleFit fits={meetup.proposalFitsSchedule} />
     </>}
   </li>;
@@ -159,7 +160,8 @@ export function Meetup() {
 function MeetupPage({ id }) {
   const { api, member } = useOutletContext();
   const path = `/meetups/${encodeURIComponent(id)}`;
-  const { data: meetup, error, refresh } = useResource(path, api);
+  const resource = useResource(path, api);
+  const { data: meetup, error, refresh } = resource;
   const savedConfirmation = useHookstate(null);
   const choosingReplacement = useHookstate(false);
   const update = useAction();
@@ -207,7 +209,7 @@ function MeetupPage({ id }) {
         : isOrganizer
           ? <OrganizerMeetup path={path} meetup={meetup} action={update} choosingReplacement={choosingReplacement}
               api={api} onPropose={proposeTime} onConfirm={confirmTime} />
-          : <InviteeMeetup meetup={meetup} refresh={refresh} />}
+          : <InviteeMeetup meetup={meetup} resource={resource} />}
       <footer className="footer">
         <strong>Only invited crew members can open a shared meetup link.</strong>
         {!confirmed && <p className="mt-1">Exact saved hours stay private.</p>}
@@ -265,7 +267,7 @@ function OrganizerMeetup({ path, meetup, action, choosingReplacement, api, onPro
   </>;
 }
 
-function InviteeMeetup({ meetup, refresh }) {
+function InviteeMeetup({ meetup, resource }) {
   if (!meetup.proposedStart) return <section className="panel"><h2>Finding a time</h2>
     <p className="hint mt-2">{meetup.organizerName} hasn’t proposed a time yet.</p></section>;
 
@@ -274,7 +276,7 @@ function InviteeMeetup({ meetup, refresh }) {
     <ProposedTime meetup={meetup} id="proposed-time-title" />
     <ScheduleFit fits={meetup.proposalFitsSchedule} />
     <h3 className="mt-4" id="rsvp-question">Can you make it?</h3>
-    <RsvpControls meetup={meetup} refresh={refresh} />
+    <RsvpControls meetup={meetup} resource={resource} />
   </section>;
 }
 
@@ -285,16 +287,20 @@ function ScheduleFit({ fits }) {
 }
 
 const rsvpOptions = [
-  ['yes', 'Can make it', Check, 'rsvp-yes'],
-  ['maybe', 'Maybe', CircleHelp, 'rsvp-maybe'],
-  ['no', 'Can’t make it', X, 'rsvp-no'],
+  ['yes', 'Can make it', 'rsvp-yes', 'm2.8 10 4.8 5.2 9.6-10.4'],
+  ['maybe', 'Maybe', 'rsvp-maybe', 'M6 7c.2-2 1.8-3.4 4-3.4 2.3 0 4 1.4 4 3.4 0 2.8-4 3.1-4 5.8'],
+  ['no', 'Can’t make it', 'rsvp-no', 'm4.7 4.7 10.6 10.6m0-10.6L4.7 15.3'],
 ];
 
-function RsvpControls({ meetup, refresh, inline = false }) {
+function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inline = false }) {
   const { api } = useOutletContext();
   const action = useAction();
+  const busy = action.pending || refreshing;
+  const blocked = busy || Boolean(error);
 
-  function respond(answer) {
+  function respond(choice) {
+    if (blocked) return;
+    const answer = meetup.rsvp === choice ? null : choice;
     action.run(async () => {
       try {
         await api(`/meetups/${meetup.id}/rsvp`, {
@@ -305,18 +311,21 @@ function RsvpControls({ meetup, refresh, inline = false }) {
         throw error;
       }
       refresh();
-    }, inline ? 'Reply saved.' : '');
+    }, answer === null ? 'Reply cleared.' : inline ? 'Reply saved.' : '');
   }
 
   return <>
     <div className={`rsvp-options ${inline ? '' : 'mt-2'}`} role="group"
       aria-label={inline ? `Reply to ${meetup.title}` : undefined} aria-labelledby={inline ? undefined : 'rsvp-question'}
-      aria-busy={action.pending}>
-      {rsvpOptions.map(([answer, label, Icon, className]) => <Button key={answer} variant="quiet"
-        className={`rsvp-option ${className}`}
-        aria-label={label} title={label} aria-pressed={meetup.rsvp === answer}
-        aria-disabled={action.pending} onClick={() => respond(answer)}>
-        <Icon size={23} strokeWidth={2.5} aria-hidden="true" />
+      aria-busy={busy}>
+      {rsvpOptions.map(([answer, label, className, path]) => <Button key={answer} variant="rsvp-option"
+        className={className} aria-label={label} title={label} aria-pressed={meetup.rsvp === answer}
+        aria-disabled={blocked} onClick={() => respond(answer)}>
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.85"
+          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d={path} />
+          {answer === 'maybe' && <circle cx="10" cy="16.1" r="1.05" fill="currentColor" stroke="none" />}
+        </svg>
       </Button>)}
     </div>
     {!inline && <p className="hint mt-3" role="status">
