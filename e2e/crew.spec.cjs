@@ -127,6 +127,59 @@ async function signIn(page, login, secret = password) {
 
 app.describe.configure({ timeout: 90_000 });
 
+app('the signed-in Guide works on small screens and with a keyboard', async ({ app, page }) => {
+  await page.setViewportSize({ width: 320, height: 320 });
+  await page.goto(`${app.origin}/profile`);
+  const guide = page.getByRole('button', { name: 'Guide', exact: true });
+  await expect(guide).toHaveCount(0);
+  await signIn(page, username);
+
+  const tagline = page.getByText('One day at a time, together.', { exact: true });
+  const dialog = page.getByRole('dialog', { name: 'How Virtue Crew Works' });
+  const close = dialog.getByRole('button', { name: 'Close', exact: true });
+  await expect(guide).toBeVisible({ timeout: 5_000 });
+  await guide.click();
+  await expect(dialog).toBeVisible();
+  await expect(close).toBeFocused();
+  await expect(dialog.getByRole('heading', { level: 3 })).toHaveText([
+    'Save Your Free Time', 'Find a Time Together', 'Confirm the Plan', 'Stay in Touch',
+  ]);
+  const signOut = page.getByRole('button', { name: 'Sign out' });
+  await signOut.evaluate(button => button.focus());
+  await expect(close).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(dialog.getByText(/chat status/)).toBeInViewport();
+  await expect(close).toBeInViewport();
+  await close.click();
+  await expect(dialog).toBeHidden();
+  await expect(guide).toBeFocused();
+
+  await page.addStyleTag({ content: '.topbar .brand, .topbar .primary-nav a, .topbar .tagline { letter-spacing: 2.4px; }' });
+  for (const width of [320, 560, 561, 759, 760, 950, 951, 1101, 1200, 1201, 1280]) {
+    await page.setViewportSize({ width, height: 425 });
+    const label = await tagline.boundingBox();
+    const trigger = await guide.boundingBox();
+    expect(label.x + label.width).toBeLessThanOrEqual(trigger.x);
+    expect(trigger.x + trigger.width).toBeLessThanOrEqual(width);
+    if (width > 560) {
+      const admin = await page.getByRole('navigation', { name: 'Main navigation' })
+        .getByRole('link', { name: 'Admin' }).boundingBox();
+      expect(admin.x + admin.width).toBeLessThanOrEqual(width);
+      expect(admin.x + admin.width <= label.x || admin.y >= Math.max(label.y + label.height, trigger.y + trigger.height),
+        `Navigation and Guide overlap at ${width}px`).toBe(true);
+    }
+  }
+
+  await page.keyboard.press('Enter');
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(guide).toBeFocused();
+  await signOut.click();
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  await expect(guide).toHaveCount(0);
+});
+
 app('mobile Crew cards keep the same layout as contact sharing and chat availability change', async ({ app, page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(`${app.origin}/crew`);
@@ -194,7 +247,7 @@ app('signed-in header stays visible and its logo opens Meetups', async ({ app, p
   await expect(page.getByRole('button', { name: 'Save profile' })).toBeVisible();
 
   const header = page.getByRole('banner');
-  for (const width of [1280, 390]) {
+  for (const width of [1280, 760, 561, 390]) {
     await page.setViewportSize({ width, height: 320 });
     await page.evaluate(() => window.scrollTo(0, 200));
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
@@ -397,7 +450,7 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
     await admin.setViewportSize({ width: 760, height: 900 });
     const navBox = await admin.locator('.primary-nav a').last().boundingBox();
     const taglineBox = await admin.locator('.tagline').boundingBox();
-    expect(navBox.x + navBox.width).toBeLessThanOrEqual(taglineBox.x);
+    expect(navBox.x + navBox.width <= taglineBox.x || navBox.y >= taglineBox.y + taglineBox.height).toBe(true);
     await admin.setViewportSize({ width: 1280, height: 720 });
     await expect(admin.getByText(version, { exact: true })).toBeVisible();
     const crewLink = admin.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Crew', exact: true });

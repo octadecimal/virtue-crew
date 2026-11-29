@@ -50,7 +50,7 @@
   }
 
   .topbar {
-    @apply sticky top-0 z-10 grid min-h-16 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-7 border-b border-border bg-background;
+    @apply sticky top-0 z-10 grid min-h-16 grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-7 border-b border-border bg-background;
   }
 
   .brand {
@@ -62,9 +62,19 @@
     @apply grid size-7 shrink-0 place-items-center rounded-full bg-secondary text-lg leading-none;
   }
 
+  .header-guide {
+    @apply flex min-w-0 items-center justify-end gap-1;
+  }
+
   .tagline {
-    @apply whitespace-nowrap leading-tight text-muted;
+    @apply min-w-0 text-right leading-tight text-muted;
     font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+
+  .guide-icon {
+    @apply grid size-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-secondary hover:text-foreground;
+    touch-action: manipulation;
   }
 
   .primary-nav {
@@ -471,6 +481,26 @@
   .dialog-actions {
     @apply mt-5 flex flex-wrap justify-end gap-2;
   }
+
+  .guide-dialog {
+    @apply fixed inset-0 m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-xl border border-border bg-card text-foreground shadow-xl;
+  }
+
+  .guide-dialog::backdrop {
+    @apply bg-black/70;
+  }
+
+  .guide-heading {
+    @apply sticky top-0 flex items-center justify-between gap-1 bg-card px-5 py-2;
+  }
+
+  .guide-sections {
+    @apply grid gap-3 px-5 pb-5 text-sm;
+  }
+
+  .guide-sections p {
+    @apply mt-1 text-muted;
+  }
 }
 
 @media (min-width: 760px) {
@@ -483,25 +513,28 @@
   }
 }
 
-@media (min-width: 561px) and (max-width: 950px) {
+@media (min-width: 561px) and (max-width: 1200px) {
+  :root:has(.topbar) {
+    scroll-padding-top: 6rem;
+  }
+
   .topbar {
-    @apply gap-3;
+    @apply grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0;
     padding-inline: 16px;
   }
 
   .primary-nav {
-    @apply gap-2;
+    @apply col-span-full row-start-2 min-h-10;
+  }
+
+  .header-guide {
+    @apply col-start-2 row-start-1;
   }
 }
 
-@media (min-width: 760px) and (max-width: 950px) {
-  .topbar {
-    grid-template-columns: auto auto minmax(0, 1fr);
-  }
-
-  .tagline {
-    white-space: normal;
-    text-align: right;
+@media (min-width: 760px) and (max-width: 1200px) {
+  :root:has(.topbar) {
+    scroll-padding-top: 9rem;
   }
 }
 
@@ -512,7 +545,7 @@
   }
 
   .topbar {
-    @apply min-h-[60px] grid-cols-[1fr_auto] gap-3;
+    @apply min-h-[60px] grid-cols-[auto_minmax(0,1fr)] gap-3;
   }
 
   .primary-nav {

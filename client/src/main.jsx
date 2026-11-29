@@ -1,5 +1,5 @@
 import { useHookstate } from '@hookstate/core';
-import { CalendarDays, Clock, Mail, Phone, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
+import { CalendarDays, CircleHelp, Clock, Mail, Phone, ShieldCheck, UserRound, UsersRound, X } from 'lucide-react';
 import { useCallback, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useOutletContext, useParams } from 'react-router-dom';
@@ -114,12 +114,58 @@ function Shell({ member, setMember, api }) {
       <header className="topbar shell-width">
         <Brand to="/" />
         <Navigation className="primary-nav" section={section} isAdmin={member.isAdmin} />
-        <span className="tagline">One day at a time, together.</span>
+        <div className="header-guide">
+          <span className="tagline">One day at a time, together.</span>
+          <Guide />
+        </div>
       </header>
       <main className="page shell-width" id="content" tabIndex={-1} ref={main}>
         <Outlet context={{ member, setMember, api, crew }} />
       </main>
       <Navigation className="mobile-tabbar" section={section} isAdmin={member.isAdmin} mobile />
+    </>
+  );
+}
+
+function Guide() {
+  const trigger = useRef(null);
+  const dialog = useRef(null);
+
+  return (
+    <>
+      <button type="button" className="guide-icon" aria-label="Guide" aria-haspopup="dialog" ref={trigger}
+        onClick={() => {
+          dialog.current.showModal();
+          dialog.current.scrollTop = 0;
+        }}>
+        <CircleHelp size={19} aria-hidden="true" />
+      </button>
+      <dialog className="guide-dialog" ref={dialog} aria-labelledby="guide-title" onClose={() => trigger.current?.focus()}>
+        <div className="guide-heading">
+          <h2 id="guide-title" className="text-lg">How Virtue Crew Works</h2>
+          <button type="button" className="guide-icon" aria-label="Close" onClick={() => dialog.current.close()}>
+            <X size={20} aria-hidden="true" />
+          </button>
+        </div>
+        <div className="guide-sections">
+          <section>
+            <h3>Save Your Free Time</h3>
+            <p>In My Free Time, save your usual weekly hours and add one-time windows. Use “Change one date” to adjust a single day of your weekly schedule. Times are shown in Pacific time.</p>
+          </section>
+          <section>
+            <h3>Find a Time Together</h3>
+            <p>Start a meetup with a date and duration. Suggestions show how many members are free for the full meetup and keep individual schedules private. Use “Try nearby dates” to search a wider date range when needed.</p>
+          </section>
+          <section>
+            <h3>Confirm the Plan</h3>
+            <p>The organizer picks a time and can add a location. Once the meetup is confirmed, members can add it to their calendars.</p>
+          </section>
+          <section>
+            <h3>Stay in Touch</h3>
+            <p>Crew shows the contact details members choose to share. In Profile, choose which details to share and whether to show your chat status.</p>
+          </section>
+        </div>
+      </dialog>
     </>
   );
 }
