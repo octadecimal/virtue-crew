@@ -41,12 +41,12 @@ export function Intro({ eyebrow, title, children, summary }) {
   );
 }
 
-export function Field({ label, optional, hint, ...props }) {
+export function Field({ label, optional, hint, as: Control = 'input', ...props }) {
   const id = useId();
   return (
     <label className="field">
       <span><span id={`${id}-label`}>{label}</span>{optional && <span className="optional">Optional</span>}</span>
-      <input {...props} aria-labelledby={`${id}-label`} aria-describedby={hint ? id : undefined} />
+      <Control {...props} aria-labelledby={`${id}-label`} aria-describedby={hint ? id : undefined} />
       {hint && <span id={id} className="hint">{hint}</span>}
     </label>
   );

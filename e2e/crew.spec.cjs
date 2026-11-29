@@ -172,6 +172,53 @@ app('profile email can be shared with Crew, hidden, and cleared', async ({ app, 
   await expect(email).toBeEmpty();
 });
 
+app('a Crew name opens a members-only page with their introduction and shared contact links', async ({ app, page }) => {
+  await page.goto(`${app.origin}/crew/1`);
+  await signIn(page, username);
+  await expect(page).toHaveURL(`${app.origin}/crew/1`);
+  await expect(page.getByRole('heading', { name: username, exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'About Me' })).toHaveCount(0);
+
+  await page.getByRole('link', { name: 'Profile', exact: true }).filter({ visible: true }).click();
+  const aboutMe = page.getByRole('textbox', { name: 'About Me', exact: true });
+  await expect(aboutMe).toHaveAccessibleDescription('A short introduction is encouraged but optional. Only crew members can see it.');
+  await expect(aboutMe).toBeEmpty();
+  await page.getByLabel('Display name').fill('Crew Member');
+  await page.getByRole('textbox', { name: 'Phone number', exact: true }).fill('415-555-0106');
+  await page.getByRole('textbox', { name: 'Email address', exact: true }).fill('crew.member@example.com');
+  const introduction = 'I enjoy trying new coffee shops.\n\nSee you at a meetup!';
+  await aboutMe.fill(introduction);
+  const save = page.getByRole('button', { name: 'Save profile' });
+  const saved = page.getByText('Profile saved.', { exact: true });
+  await save.click();
+  await expect(saved).toBeVisible();
+
+  await page.getByRole('link', { name: 'Crew', exact: true }).filter({ visible: true }).click();
+  await page.getByRole('link', { name: 'Crew Member', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Crew Member', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'About Me' })).toBeVisible();
+  const bio = page.getByText(introduction, { exact: true });
+  expect(await bio.textContent()).toBe(introduction);
+  await expect(bio).toHaveCSS('white-space', 'pre-wrap');
+  await expect(page.getByRole('link', { name: '415-555-0106' })).toHaveAttribute('href', 'tel:+14155550106');
+  await expect(page.getByRole('link', { name: 'crew.member@example.com' })).toHaveAttribute('href', 'mailto:crew.member@example.com');
+  await page.getByRole('link', { name: 'Back to Crew' }).click();
+  await expect(page).toHaveURL(`${app.origin}/crew`);
+
+  await page.getByRole('link', { name: 'Profile', exact: true }).filter({ visible: true }).click();
+  await expect(aboutMe).toHaveValue(introduction);
+  await aboutMe.clear();
+  await page.getByRole('switch', { name: 'Share my phone number' }).click();
+  await page.getByRole('switch', { name: 'Share my email address' }).click();
+  await save.click();
+  await expect(saved).toBeVisible();
+  await page.goto(`${app.origin}/crew/1`);
+  await expect(page.getByRole('heading', { name: 'Crew Member', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'About Me' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: '415-555-0106' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'crew.member@example.com' })).toHaveCount(0);
+});
+
 app('profile photos preview, persist across restart, and return to initials when removed', async ({ app, page, browser }) => {
   const guest = await browser.newPage();
   const profilePhoto = page.getByRole('group', { name: 'Profile photo' });

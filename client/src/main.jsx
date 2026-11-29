@@ -2,7 +2,7 @@ import { useHookstate } from '@hookstate/core';
 import { CalendarDays, Clock, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
 import { useCallback, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useOutletContext } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useOutletContext, useParams } from 'react-router-dom';
 import { Admin } from './admin.jsx';
 import { request, useResource } from './api.js';
 import { LinkLanding, SignIn } from './auth.jsx';
@@ -73,6 +73,7 @@ function App() {
         <Route path="/meetups/:id" element={<Meetup />} />
         <Route path="/free-time" element={<FreeTime />} />
         <Route path="/crew" element={<Crew />} />
+        <Route path="/crew/:id" element={<CrewMember />} />
         <Route path="/profile" element={<Profile />} />
         <Route path="/admin" element={<Navigate to="/admin/invites" replace />} />
         <Route path="/admin/invites" element={<Admin section="invites" />} />
@@ -138,6 +139,26 @@ function Navigation({ className, isAdmin, mobile, section }) {
 
 const memberCount = (count) => `${count} ${count === 1 ? 'member' : 'members'}`;
 
+function CrewContact({ person, showHiddenPhone }) {
+  return (
+    <>
+      {person.phone
+        ? <a className="phone-link text-link" href={`tel:+1${person.phone.replace(/-/g, '')}`}>{person.phone}</a>
+        : showHiddenPhone && <span className="phone-link text-muted">Phone hidden</span>}
+      {person.email && (
+        <a className="email-link text-link" href={`mailto:${encodeURIComponent(person.email).replace('%40', '@')}`}>
+          {person.email}
+        </a>
+      )}
+      {person.availableToChat && (
+        <div className="chat-status">
+          <span className="font-semibold text-success"><span className="dot" aria-hidden="true" />Available to chat</span>
+        </div>
+      )}
+    </>
+  );
+}
+
 function Crew() {
   const { member, crew } = useOutletContext();
   const { data, error, refresh } = crew;
@@ -152,7 +173,7 @@ function Crew() {
       <Intro eyebrow="Your people, within reach" title="Crew" summary="A familiar name when you feel like a chat." />
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
-      {data && (
+      {data && !error && (
         <>
           <div className="crew-summary">
             <div>
@@ -167,22 +188,11 @@ function Crew() {
                 <div className="member-heading">
                   <Avatar displayName={person.displayName} photoUrl={person.photoUrl} lazy />
                   <h2 className="break-words text-sm">
-                    {person.displayName}{person.id === member.id && <span className="hint ml-1.5 font-normal">You</span>}
+                    <Link className="text-link" to={`/crew/${person.id}`}>{person.displayName}</Link>
+                    {person.id === member.id && <span className="hint ml-1.5 font-normal">You</span>}
                   </h2>
                 </div>
-                {person.phone
-                  ? <a className="phone-link text-link" href={`tel:+1${person.phone.replace(/-/g, '')}`}>{person.phone}</a>
-                  : <span className="phone-link text-muted">Phone hidden</span>}
-                {person.email && (
-                  <a className="email-link text-link" href={`mailto:${encodeURIComponent(person.email).replace('%40', '@')}`}>
-                    {person.email}
-                  </a>
-                )}
-                {person.availableToChat && (
-                  <div className="chat-status">
-                    <span className="font-semibold text-success"><span className="dot" aria-hidden="true" />Available to chat</span>
-                  </div>
-                )}
+                <CrewContact person={person} showHiddenPhone />
               </li>
             ))}
           </ul>
@@ -191,6 +201,48 @@ function Crew() {
             <strong>Shared with our invited crew only.</strong>
             <p>Members choose which contact details to share and whether to show their chat availability.</p>
           </footer>
+        </>
+      )}
+    </>
+  );
+}
+
+function CrewMember() {
+  const { api } = useOutletContext();
+  const { id } = useParams();
+  const { data, error, refresh } = useResource(`/crew/${encodeURIComponent(id)}`, api);
+
+  useEffect(() => {
+    const timer = setInterval(refresh, 30_000);
+    return () => clearInterval(timer);
+  }, [refresh]);
+
+  return (
+    <>
+      <Link to="/crew" className="back-link"><span aria-hidden="true" className="mr-1">←</span>Back to Crew</Link>
+      {error && <>
+        <Intro title="Crew profile" />
+        <RequestError onRetry={refresh}>{error}</RequestError>
+      </>}
+      {!data && !error && <Loading />}
+      {data && !error && (
+        <>
+          <div className="member-heading mt-4">
+            <Avatar displayName={data.displayName} photoUrl={data.photoUrl} className="profile-avatar" />
+            <Intro title={data.displayName} />
+          </div>
+          {data.aboutMe && (
+            <section className="panel mt-4">
+              <h2>About Me</h2>
+              <p className="mt-2 whitespace-pre-wrap break-words">{data.aboutMe}</p>
+            </section>
+          )}
+          {(data.phone || data.email || data.availableToChat) && (
+            <section className="panel mt-4">
+              <h2>Contact</h2>
+              <CrewContact person={data} />
+            </section>
+          )}
         </>
       )}
     </>

@@ -171,3 +171,13 @@ export class MemberPhoto1760000000006 implements MigrationInterface {
     await db.query('DROP TABLE member_photos');
   }
 }
+
+export class MemberAboutMe1760000000007 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query("ALTER TABLE members ADD COLUMN about_me TEXT NOT NULL DEFAULT ''");
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE members DROP COLUMN about_me');
+  }
+}
