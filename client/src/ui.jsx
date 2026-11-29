@@ -41,13 +41,21 @@ export function Intro({ eyebrow, title, children, summary }) {
   );
 }
 
-export function Field({ label, optional, hint, ...props }) {
+export function Field({ label, optional, hint, error, ...props }) {
   const id = useId();
+  const invalid = error && props['aria-invalid'];
   return (
     <label className="field">
       <span><span id={`${id}-label`}>{label}</span>{optional && <span className="optional">Optional</span>}</span>
-      <input {...props} aria-labelledby={`${id}-label`} aria-describedby={hint ? id : undefined} />
-      {hint && <span id={id} className="hint">{hint}</span>}
+      <input {...props} aria-labelledby={`${id}-label`} aria-describedby={invalid || hint ? id : undefined} />
+      {error ? (
+        // Keep the next control under the pointer when a blur shows a validation message.
+        <span className="grid">
+          <span id={invalid ? undefined : id} className={`hint col-start-1 row-start-1 ${invalid ? 'invisible' : ''}`}>{hint}</span>
+          <span key={String(Boolean(invalid))} id={invalid ? id : undefined} role={invalid ? 'alert' : undefined}
+            className={`hint text-error col-start-1 row-start-1 ${invalid ? '' : 'invisible'}`}>{error}</span>
+        </span>
+      ) : hint && <span id={id} className="hint">{hint}</span>}
     </label>
   );
 }

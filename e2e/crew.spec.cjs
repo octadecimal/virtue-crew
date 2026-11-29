@@ -146,8 +146,9 @@ app('profile email can be shared with Crew, hidden, and cleared', async ({ app, 
   const domain = `${'a'.repeat(60)}.Example.COM`;
   const address = `Crew?tag#2%+meetup@${domain}`;
   await email.fill(address);
-  await save.click();
-  await expect(saved).toBeVisible();
+  expect(await (await page.request.get(`${app.origin}/api/me`)).json()).toMatchObject({ email: '' });
+  await email.blur();
+  await expect.poll(async () => (await (await page.request.get(`${app.origin}/api/me`)).json()).email).toBe(address);
   await page.goto(`${app.origin}/crew`);
   const link = page.getByRole('link', { name: address, exact: true });
   await expect(link).toHaveAttribute('href', `mailto:Crew%3Ftag%232%25%2Bmeetup@${domain}`);
@@ -156,7 +157,6 @@ app('profile email can be shared with Crew, hidden, and cleared', async ({ app, 
   await page.goto(`${app.origin}/profile`);
   await expect(email).toHaveValue(address);
   await shareEmail.click();
-  await save.click();
   await expect(saved).toBeVisible();
   await page.goto(`${app.origin}/crew`);
   await expect(page.getByText('1 member', { exact: true })).toBeVisible();
@@ -165,11 +165,67 @@ app('profile email can be shared with Crew, hidden, and cleared', async ({ app, 
   await page.goto(`${app.origin}/profile`);
   await expect(shareEmail).not.toBeChecked();
   await expect(email).toHaveValue(address);
+  await email.fill('invalid');
+  await shareEmail.click();
+  await expect(shareEmail).toBeChecked();
+  await expect(page.getByRole('alert').filter({ hasText: 'Enter a valid email address.' })).toBeVisible();
+  await expect(email).toHaveAttribute('aria-invalid', 'true');
+  expect(await (await page.request.get(`${app.origin}/api/me`)).json()).toMatchObject({ email: address, shareEmail: false });
   await email.clear();
-  await save.click();
+  await email.blur();
   await expect(saved).toBeVisible();
+  expect(await (await page.request.get(`${app.origin}/api/me`)).json()).toMatchObject({ email: '', shareEmail: true });
   await page.reload();
   await expect(email).toBeEmpty();
+});
+
+app('profile autosaves serialize, preserve drafts, and can be retried with Save profile', async ({ app, page }) => {
+  await page.goto(`${app.origin}/profile`);
+  await signIn(page, username);
+  const name = page.getByLabel('Display name', { exact: true });
+  const phone = page.getByLabel('Phone number', { exact: true });
+  const area = page.getByRole('checkbox', { name: 'Northwest' });
+  const me = async () => (await page.request.get(`${app.origin}/api/me`)).json();
+  const patches = [];
+  const firstSave = Promise.withResolvers();
+  await page.route('**/api/me', async route => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    const body = route.request().postDataJSON();
+    patches.push(body);
+    if (patches.length === 1) await firstSave.promise;
+    if (body.areas?.length) {
+      return route.fulfill({ status: 503, json: { message: 'Temporary save failure.' } });
+    }
+    await route.continue();
+  });
+
+  await name.fill('  First name  ');
+  await name.blur();
+  try {
+    await expect.poll(() => patches).toEqual([{ displayName: '  First name  ' }]);
+    await phone.fill('invalid');
+    await phone.blur();
+    await expect(phone).toHaveAttribute('aria-invalid', 'true');
+    await area.check();
+    await name.fill('Newer draft');
+    await expect(page.getByRole('button', { name: 'Save profile' })).toBeEnabled();
+    expect(patches).toHaveLength(1);
+  } finally {
+    firstSave.resolve();
+  }
+  await expect(page.getByRole('status').filter({ hasText: 'Temporary save failure.' })).toBeVisible();
+  await expect(name).toHaveValue('Newer draft');
+  await expect(area).toBeChecked();
+  expect(await me()).toMatchObject({ displayName: 'First name', phone: '', areas: [] });
+
+  await page.unroute('**/api/me');
+  await phone.fill('(415) 555-0106');
+  await phone.blur();
+  await expect(phone).toHaveValue('415-555-0106');
+  await expect(page.getByRole('status').filter({ hasText: 'Temporary save failure.' })).toBeVisible();
+  await page.getByRole('button', { name: 'Save profile' }).click();
+  await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
+  expect(await me()).toMatchObject({ displayName: 'Newer draft', phone: '415-555-0106', areas: ['Northwest'] });
 });
 
 app('profile photos preview, persist across restart, and return to initials when removed', async ({ app, page, browser }) => {
@@ -205,6 +261,9 @@ app('profile photos preview, persist across restart, and return to initials when
     });
     expect(edge[0]).toBeGreaterThan(200);
     expect(edge[1]).toBeLessThan(120);
+    await page.getByRole('checkbox', { name: 'Henderson' }).check();
+    await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
+    await expect(preview).toHaveAttribute('src', /^data:image\/jpeg;base64,/);
     expect(await (await page.request.get(`${app.origin}/api/me`)).json()).toMatchObject({ photoUrl: null });
     await save();
     const savedUrl = await preview.getAttribute('src');
@@ -220,6 +279,8 @@ app('profile photos preview, persist across restart, and return to initials when
     await expect(profilePhoto.getByRole('button', { name: 'Change photo' })).toBeVisible();
     await profilePhoto.getByRole('button', { name: 'Remove' }).click();
     await expect(profilePhoto.getByText('E', { exact: true })).toBeVisible();
+    await page.getByRole('checkbox', { name: 'Henderson' }).uncheck();
+    await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
     expect((await page.request.get(`${origin}${savedUrl}`)).status()).toBe(200);
     await save();
     await page.goto(`${origin}/crew`);
