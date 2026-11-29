@@ -186,6 +186,22 @@ app('profile photos preview, persist across restart, and return to initials when
   }
 });
 
+app('production responses disable caching', async ({ app, request }) => {
+  const root = await request.get(`${app.origin}/`);
+  expect(root.status()).toBe(200);
+  expect(root.headers()['cache-control']).toBe('no-store');
+  const html = await root.text();
+  const assets = [...html.matchAll(/(?:src|href)="([^"]+\.(?:js|css))"/g)].map(match => match[1]);
+  expect(assets.some(path => path.endsWith('.js'))).toBe(true);
+  expect(assets.some(path => path.endsWith('.css'))).toBe(true);
+
+  for (const path of ['/index.html', '/admin/developer', ...assets, '/api/health']) {
+    const response = await request.get(new URL(path, app.origin).href);
+    expect(response.status(), path).toBe(200);
+    expect(response.headers()['cache-control'], path).toBe('no-store');
+  }
+});
+
 app('an admin creates a user directly from Developer', async ({ app, browser }) => {
   const admin = await browser.newPage();
   const user = await browser.newPage();
