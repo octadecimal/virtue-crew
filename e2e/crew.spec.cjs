@@ -1236,6 +1236,43 @@ app('production responses disable caching', async ({ app, request }) => {
   }
 });
 
+app('Admin Changelog restores a deep link and renders release history for admins only', async ({ app, browser }) => {
+  const admin = await browser.newPage();
+  const member = await browser.newPage();
+  const url = `${app.origin}/admin/changelog`;
+  try {
+    await admin.setViewportSize({ width: 320, height: 800 });
+    await admin.goto(url);
+    await expect(admin).toHaveURL(new RegExp('/login\\?next='));
+    await signIn(admin, username);
+    await expect(admin).toHaveURL(url);
+    const tabs = admin.getByRole('navigation', { name: 'Admin sections' });
+    await expect(tabs.getByRole('link')).toHaveText(['Invites', 'Members', 'Users', 'Changelog', 'Developer']);
+    const changelogTab = tabs.getByRole('link', { name: 'Changelog' });
+    const developerTab = tabs.getByRole('link', { name: 'Developer' });
+    await expect(changelogTab).toHaveAttribute('aria-current', 'page');
+    const changelogBox = await changelogTab.boundingBox();
+    const developerBox = await developerTab.boundingBox();
+    expect(changelogBox.y).toBe(developerBox.y);
+    expect(changelogBox.x + changelogBox.width).toBeLessThan(developerBox.x);
+    const changelog = admin.getByRole('region', { name: 'Changelog' });
+    await expect(changelog.getByRole('heading', { level: 3 }).last()).toHaveText('v1.0.0');
+    await expect(changelog.getByText('chore: initialize repository', { exact: true })).toBeVisible();
+    await expect(changelog.locator('time').first()).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}$/);
+    await developerTab.click();
+    await changelogTab.click();
+    await expect(admin).toHaveURL(url);
+
+    await createViewer(admin, member, app.origin, 'changelog-member');
+    await member.goto(url);
+    await expect(member.getByRole('heading', { name: 'Admin access required' })).toBeVisible();
+    await expect(member.getByRole('region', { name: 'Changelog' })).toHaveCount(0);
+  } finally {
+    await admin.close();
+    await member.close();
+  }
+});
+
 app('an admin creates a user directly from Developer', async ({ app, browser }) => {
   const admin = await browser.newPage();
   const user = await browser.newPage();
