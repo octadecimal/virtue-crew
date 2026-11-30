@@ -89,7 +89,10 @@ export function RequestError({ children, onRetry }) {
   );
 }
 
-export function ConfirmAction({ children, title, description, fields, onConfirm, action, disabled, triggerLabel, variant = 'quiet' }) {
+export function ConfirmAction({
+  children, title, description, fields, onConfirm, action, disabled, triggerLabel, variant = 'quiet',
+  confirmLabel = title, confirmVariant,
+}) {
   return (
     <AlertDialog.Root>
       <AlertDialog.Trigger asChild>
@@ -103,7 +106,7 @@ export function ConfirmAction({ children, title, description, fields, onConfirm,
           {fields && <div className="mt-4">{fields}</div>}
           <div className="dialog-actions">
             <AlertDialog.Cancel asChild><Button variant="quiet">Cancel</Button></AlertDialog.Cancel>
-            <AlertDialog.Action asChild><Button onClick={onConfirm}>{title}</Button></AlertDialog.Action>
+            <AlertDialog.Action asChild><Button variant={confirmVariant} onClick={onConfirm}>{confirmLabel}</Button></AlertDialog.Action>
           </div>
         </AlertDialog.Content>
       </AlertDialog.Portal>

@@ -17,6 +17,7 @@ export function Chat() {
   const [updates] = useState(() => new EventTarget());
   const [connected, setConnected] = useState(false);
   const [verified, setVerified] = useState(false);
+  const [historyRevision, setHistoryRevision] = useState(null);
   const recheck = useRef(null);
   const chooser = useRef(null);
   const chatApi = useCallback(async (path, options) => {
@@ -57,6 +58,11 @@ export function Chat() {
     };
     const notify = () => {
       if (identityVerified) updates.dispatchEvent(new Event('change'));
+    };
+    const reviseHistory = revision => {
+      setHistoryRevision(revision);
+      refresh();
+      refreshCrew();
     };
     const suspend = () => {
       check?.abort();
@@ -106,6 +112,7 @@ export function Chat() {
     socket.on('disconnect', disconnect);
     socket.on('connect_error', connectError);
     socket.on('chat:changed', notify);
+    socket.on('chat:history-revision', reviseHistory);
     window.addEventListener('offline', suspend);
     window.addEventListener('online', online);
     window.addEventListener('storage', sessionChanged);
@@ -122,7 +129,7 @@ export function Chat() {
       window.removeEventListener('online', online);
       window.removeEventListener('storage', sessionChanged);
     };
-  }, [api, memberId, username, refresh, setMember, updates]);
+  }, [api, memberId, username, refresh, refreshCrew, setMember, updates]);
 
   return (
     <div className="chat-layout">
@@ -137,7 +144,7 @@ export function Chat() {
       </div>
       <div className="panel chat-surface">
         {!connected && <p className="hint" role="status">Reconnecting to chat…</p>}
-        <Outlet context={{ api: chatApi, photos, refreshCrew, updates, verified, viewerId: memberId }} />
+        <Outlet context={{ api: chatApi, photos, refreshCrew, historyRevision, updates, verified, viewerId: memberId }} />
       </div>
     </div>
   );
@@ -145,10 +152,10 @@ export function Chat() {
 
 export function ChatConversation() {
   const { memberId } = useParams();
-  const { api, photos, refreshCrew, updates, verified, viewerId } = useOutletContext();
+  const { api, photos, refreshCrew, historyRevision, updates, verified, viewerId } = useOutletContext();
   const path = memberId ? `/chat/dm/${encodeURIComponent(memberId)}/messages` : '/chat/crew/messages';
   return <ChatThread key={path} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
-    verified={verified} viewerId={viewerId} peerId={memberId} />;
+    historyRevision={historyRevision} verified={verified} viewerId={viewerId} peerId={memberId} />;
 }
 
 function useChatScroll(messages, hasOlder, visible) {
@@ -266,7 +273,7 @@ function useChatScroll(messages, hasOlder, visible) {
   return { history, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, jump, pause: () => followLatest(false) };
 }
 
-function ChatThread({ path, api, photos, refreshCrew, updates, verified, viewerId, peerId }) {
+function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, verified, viewerId, peerId }) {
   const [messages, setMessages] = useState(null);
   const [hasOlder, setHasOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -280,6 +287,7 @@ function ChatThread({ path, api, photos, refreshCrew, updates, verified, viewerI
   const controller = useRef(null);
   const attempt = useRef(null);
   const newestId = useRef(null);
+  const loadedRevision = useRef(historyRevision);
   const { history, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, jump, pause } =
     useChatScroll(messages, hasOlder, verified);
   const notify = useCallback(() => updates.dispatchEvent(new Event('change')), [updates]);
@@ -296,6 +304,14 @@ function ChatThread({ path, api, photos, refreshCrew, updates, verified, viewerI
 
   useEffect(() => {
     if (!verified) return;
+    if (loadedRevision.current !== historyRevision) {
+      loadedRevision.current = historyRevision;
+      newestId.current = null;
+      setMessages(null);
+      setHasOlder(false);
+      setSyncError('');
+      setOlderError('');
+    }
     const lifetime = new AbortController();
     controller.current = lifetime;
     const { signal } = lifetime;
@@ -340,7 +356,7 @@ function ChatThread({ path, api, photos, refreshCrew, updates, verified, viewerI
       lifetime.abort();
       updates.removeEventListener('change', sync);
     };
-  }, [api, makeUnavailable, path, updates, verified]);
+  }, [api, historyRevision, makeUnavailable, path, updates, verified]);
 
   async function loadOlder() {
     const { signal } = controller.current;

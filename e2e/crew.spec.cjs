@@ -1416,6 +1416,136 @@ app('a reactivated crew member can sign in with their existing admin access', as
   }
 });
 
+app('member actions evenly fill one row at phone and desktop widths', async ({ app, page }) => {
+  const origin = await app.configureRoot();
+  const login = name => page.request.post(`${origin}/api/auth/login`, { data: { username: name, password } });
+  await expect(await login(username)).toBeOK();
+  for (const name of ['layout-active', 'layout-inactive']) {
+    await expect(await page.request.post(`${origin}/api/admin/members`, {
+      data: { username: name, password, displayName: name },
+    })).toBeOK();
+  }
+  const members = await (await page.request.get(`${origin}/api/admin/members`)).json();
+  const inactiveId = members.find(member => member.username === 'layout-inactive').id;
+  await expect(await page.request.patch(`${origin}/api/admin/members/${inactiveId}`, { data: { active: false } })).toBeOK();
+
+  async function checkRow(name, count) {
+    const card = page.getByRole('listitem').filter({ hasText: '@' + name });
+    await expect(card.getByRole('button')).toHaveCount(count);
+    const { left, right, buttons } = await card.evaluate(node => {
+      const panel = node.getBoundingClientRect();
+      const styles = getComputedStyle(node);
+      const zoom = node.currentCSSZoom;
+      return {
+        left: panel.left + (parseFloat(styles.paddingLeft) + parseFloat(styles.borderLeftWidth)) * zoom,
+        right: panel.right - (parseFloat(styles.paddingRight) + parseFloat(styles.borderRightWidth)) * zoom,
+        buttons: Array.from(node.querySelectorAll('button'), button => ({
+          ...button.getBoundingClientRect().toJSON(),
+          fits: button.scrollWidth <= button.clientWidth,
+        })),
+      };
+    });
+    expect(buttons[0].left).toBeCloseTo(left, 0);
+    expect(buttons.at(-1).right).toBeCloseTo(right, 0);
+    for (const button of buttons) {
+      expect(button.top).toBeCloseTo(buttons[0].top);
+      expect(button.width).toBeCloseTo(buttons[0].width, 0);
+      expect(button.height).toBeGreaterThanOrEqual(44);
+      expect(button.fits).toBe(true);
+    }
+  }
+
+  for (const root of [false, true]) {
+    if (root) await expect(await login('dylanh')).toBeOK();
+    await page.goto(`${origin}/admin/members`);
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await checkRow('layout-active', root ? 4 : 3);
+      await checkRow('layout-inactive', root ? 2 : 1);
+      if (!root) await checkRow(username, 1);
+    }
+  }
+});
+
+app('only root can permanently delete a member after confirmation', async ({ app, page, browser }) => {
+  const origin = await app.configureRoot();
+  const ordinary = await browser.newPage();
+  const author = await browser.newContext();
+  const offlineViewer = await browser.newPage();
+  const memberRow = current => current.getByRole('listitem').filter({ hasText: '@alexr' });
+  const deleteAccount = row => row.getByRole('button', { name: 'Delete account…', exact: true });
+  try {
+    await ordinary.goto(`${origin}/admin/members`);
+    await signIn(ordinary, username);
+    await expect(ordinary.getByRole('heading', { name: 'Crew members' })).toBeVisible();
+    await expect(await ordinary.request.post(`${origin}/api/admin/members`, {
+      data: { username: 'alexr', password, displayName: 'Alex' },
+    })).toBeOK();
+    await ordinary.reload();
+    await expect(memberRow(ordinary)).toBeVisible();
+    await expect(deleteAccount(memberRow(ordinary))).toHaveCount(0);
+    await expect(await author.request.post(`${origin}/api/auth/login`, { data: { username: 'alexr', password } })).toBeOK();
+    const messages = `${origin}/api/chat/crew/messages`;
+    await expect(await author.request.post(messages, {
+      data: { body: 'Alex’s group message', clientId: 'alex-message' },
+    })).toBeOK();
+    await expect(await ordinary.request.post(messages, {
+      data: { body: 'Another group message', clientId: 'other-message' },
+    })).toBeOK();
+    await ordinary.goto(`${origin}/chat`);
+    const history = ordinary.getByRole('log');
+    await expect(history.getByText('Alex’s group message')).toBeVisible();
+    await expect(ordinary.getByText('Reconnecting to chat…')).toHaveCount(0);
+    const draft = ordinary.getByRole('textbox', { name: 'Message', exact: true });
+    await draft.fill('I am still writing');
+    await expect(await offlineViewer.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await offlineViewer.goto(`${origin}/chat`);
+    const offlineHistory = offlineViewer.getByRole('log');
+    await expect(offlineHistory.getByText('Alex’s group message')).toBeVisible();
+    await offlineViewer.context().setOffline(true);
+    await expect(offlineViewer.getByText('Reconnecting to chat…')).toBeVisible();
+
+    await page.goto(`${origin}/admin/members`);
+    await signIn(page, 'dylanh');
+    const alex = memberRow(page);
+    await expect(deleteAccount(page.getByRole('listitem').filter({ hasText: '@dylanh' }))).toHaveCount(0);
+    await alex.getByRole('button', { name: 'Generate reset link' }).click();
+    await expect(page.getByRole('region', { name: 'New password reset' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Password reset link #1' })).toBeVisible();
+
+    await deleteAccount(alex).click();
+    const dialog = page.getByRole('alertdialog', { name: 'Permanently delete @alexr?' });
+    await expect(dialog.getByText('Meetups Alex organized will also be deleted', { exact: false })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(alex).toBeVisible();
+    await expect(deleteAccount(alex)).toBeFocused();
+
+    await alex.getByRole('button', { name: 'Deactivate member' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Deactivate member' }).click();
+    await expect(alex.getByText('Deactivated', { exact: true })).toBeVisible();
+    await deleteAccount(alex).click();
+    await dialog.getByRole('button', { name: 'Permanently delete account' }).click();
+    await expect(page.getByText('Member account permanently deleted.')).toBeVisible();
+    await expect(alex).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'New password reset' })).toHaveCount(0);
+    await expect(page.getByText('Password reset link generated.')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Password reset link #1' })).toHaveCount(0);
+    await expect(history.getByText('Alex’s group message')).toHaveCount(0);
+    await expect(history.getByText('Another group message')).toBeVisible();
+    await expect(draft).toHaveText('I am still writing');
+    await offlineViewer.context().setOffline(false);
+    await expect(offlineViewer.getByText('Reconnecting to chat…')).toHaveCount(0);
+    await expect(offlineHistory.getByText('Another group message')).toBeVisible();
+    await expect(offlineHistory.getByText('Alex’s group message')).toHaveCount(0);
+    await page.getByRole('link', { name: 'Crew', exact: true }).click();
+    await expect(page.getByText('2 members', { exact: true })).toBeVisible();
+    await expect(page.getByText('Alex', { exact: true })).toHaveCount(0);
+  } finally {
+    await Promise.all([ordinary.close(), author.close(), offlineViewer.close()]);
+  }
+});
+
 app('developer reset is restricted to the configured operator', async ({ app, browser }) => {
   const ordinary = await browser.newPage();
   await ordinary.goto(`${app.origin}/admin/developer`);
