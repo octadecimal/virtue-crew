@@ -84,7 +84,7 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }) {
       <section aria-labelledby="weekly-title">
         <div className="section-heading"><h2 id="weekly-title">{inSetup ? "Your usual weekly schedule" : "Weekly hours"}</h2><span className="hint">Pacific time</span></div>
         <p className="hint mb-3">{inSetup
-          ? 'Add the times you’re usually free. They repeat every week. You can add more than one time on the same day, like Tuesday morning and Tuesday evening.'
+          ? 'Add the times you’re free each week, like weekday evenings and weekend mornings. You can add more than one time per day.'
           : 'Use the same hours on one or more days. ' + overnightExplanation}</p>
         <div className="grid gap-2">
           {weekly.map((row, index) => <WeeklyRow key={row.id.get()} row={row} index={index} today={today} inSetup={inSetup}
@@ -97,7 +97,9 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }) {
 
       <section className="border-t border-border pt-5" aria-labelledby="one-time-title">
         <div className="section-heading"><h2 id="one-time-title">{onSave ? "Just one day" : "One-time windows"}</h2><span className="hint">Pacific time</span></div>
-        <p className="hint mb-3">Add extra free time on specific dates.</p>
+        <p className="hint mb-3">{inSetup
+          ? 'Add as many dates and times as you like, such as this Saturday morning and next Wednesday evening. These times don’t repeat.'
+          : 'Add extra free time on specific dates.'}</p>
         <div className="grid gap-2">
           {windows.map((row, index) => <WindowRow key={row.id.get()} row={row} index={index} disabled={save.pending} inSetup={inSetup}
             remove={() => windows.set((current) => current.filter((item) => item.id !== row.id.get()))} />)}

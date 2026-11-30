@@ -918,8 +918,10 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(skip).toBeInViewport({ ratio: 1 });
   const weeklySchedule = page.getByRole('region', { name: 'Your usual weekly schedule' });
   await expect(weeklySchedule.getByRole('button', { name: 'Add weekly hours' })).toBeVisible();
-  await expect(weeklySchedule.getByText('Add the times you’re usually free. They repeat every week. You can add more than one time on the same day, like Tuesday morning and Tuesday evening.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Just one day' }).getByRole('button', { name: 'Add a one-time date' })).toBeVisible();
+  await expect(weeklySchedule.getByText('Add the times you’re free each week, like weekday evenings and weekend mornings. You can add more than one time per day.', { exact: true })).toBeVisible();
+  const datedHours = page.getByRole('region', { name: 'Just one day' });
+  await expect(datedHours.getByRole('button', { name: 'Add a one-time date' })).toBeVisible();
+  await expect(datedHours.getByText('Add as many dates and times as you like, such as this Saturday morning and next Wednesday evening. These times don’t repeat.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(heading).toHaveAccessibleDescription('Step 3 of 7');
   await expect(progress).toHaveAttribute('value', '3');
@@ -1658,17 +1660,26 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
     await evening.getByLabel('Start time').fill('18:00');
     await evening.getByLabel('End time').fill('19:00');
     const singleDay = user.getByRole('region', { name: 'Just one day' });
-    await singleDay.getByRole('button', { name: 'Add a one-time date' }).click();
-    await singleDay.getByLabel('From', { exact: true }).fill('13:00');
+    const addDate = singleDay.getByRole('button', { name: 'Add a one-time date' });
+    const [firstDate, secondDate] = [3, 7].map(days => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10));
+    await addDate.click();
+    const firstWindow = singleDay.getByRole('group', { name: 'Window 1', exact: true });
+    await firstWindow.getByLabel('Date', { exact: true }).fill(firstDate);
+    await firstWindow.getByLabel('From', { exact: true }).fill('13:00');
     const overnight = singleDay.getByText('An earlier end time continues into the next day.', { exact: true });
     const endDate = singleDay.getByLabel('End date', { exact: true });
     await expect(overnight).toHaveCount(0);
-    await singleDay.getByLabel('Until', { exact: true }).fill('12:00');
+    await firstWindow.getByLabel('Until', { exact: true }).fill('12:00');
     await expect(overnight).toBeVisible();
     await expect(endDate).toBeVisible();
-    await singleDay.getByLabel('Until', { exact: true }).fill('14:00');
+    await firstWindow.getByLabel('Until', { exact: true }).fill('14:00');
     await expect(overnight).toHaveCount(0);
     await expect(endDate).toHaveCount(0);
+    await addDate.click();
+    const secondWindow = singleDay.getByRole('group', { name: 'Window 2', exact: true });
+    await secondWindow.getByLabel('Date', { exact: true }).fill(secondDate);
+    await secondWindow.getByLabel('From', { exact: true }).fill('18:00');
+    await secondWindow.getByLabel('Until', { exact: true }).fill('19:00');
     await next.click();
     await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 5 of 7');
     const freeTime = await (await user.request.get(`${app.origin}/api/me/availability`)).json();
@@ -1676,7 +1687,13 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
       { days: [2], start: '09:00', end: '10:00', exceptions: [] },
       { days: [2], start: '18:00', end: '19:00', exceptions: [] },
     ]);
-    expect(freeTime.windows).toHaveLength(1);
+    const pacific = new Intl.DateTimeFormat('sv-SE', {
+      timeZone: 'America/Los_Angeles', dateStyle: 'short', timeStyle: 'short',
+    });
+    expect(freeTime.windows.map(({ start, end }) => [pacific.format(new Date(start)), pacific.format(new Date(end))])).toEqual([
+      [firstDate + ' 13:00', firstDate + ' 14:00'],
+      [secondDate + ' 18:00', secondDate + ' 19:00'],
+    ]);
     await user.getByRole('button', { name: 'Skip for now', exact: true }).click();
     await expect(user.getByRole('combobox', { name: 'Who can see my phone number?', exact: true })).toHaveValue('onlyMe');
     await expect(user.getByRole('combobox', { name: 'Who can see my email?', exact: true })).toHaveValue('onlyMe');
