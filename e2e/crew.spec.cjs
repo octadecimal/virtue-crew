@@ -994,6 +994,8 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await member.getByLabel('Display name').fill(displayName);
     await member.getByLabel('Phone number', { exact: true }).fill('(415) 555-0106');
     await member.getByRole('checkbox', { name: 'Northwest' }).check();
+    await member.getByRole('checkbox', { name: 'Summerlin' }).check();
+    await member.getByRole('checkbox', { name: 'Virtual' }).check();
     const sharing = member.getByRole('combobox', { name: 'Phone number audience', exact: true });
     await expect(sharing).toHaveValue('everyone');
     await member.getByRole('button', { name: 'Save profile' }).click();
@@ -1001,6 +1003,8 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(member.getByLabel('Phone number', { exact: true })).toHaveValue('415-555-0106');
     await member.reload();
     await expect(member.getByLabel('Phone number', { exact: true })).toHaveValue('415-555-0106');
+    await expect(member.getByRole('checkbox', { name: 'Summerlin' })).toBeChecked();
+    await expect(member.getByRole('checkbox', { name: 'Virtual' })).toBeChecked();
     await admin.goto(`${app.origin}/crew`);
     await expect(admin.getByRole('link', { name: '415-555-0106' })).toHaveAttribute('href', 'tel:+14155550106');
     await sharing.selectOption('onlyMe');
