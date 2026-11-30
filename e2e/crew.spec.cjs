@@ -1250,6 +1250,8 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(progress).toHaveAttribute('value', '4');
   await next.click();
   await expect(page.getByRole('checkbox', { name: 'Monday' })).toBeChecked();
+  await expect(weeklySchedule.getByRole('button', { name: 'Weekdays', exact: true })).toHaveCount(0);
+  await expect(weeklySchedule.getByRole('button', { name: 'Change one date', exact: true })).toHaveCount(0);
   await skip.click();
   await expect(page.getByRole('checkbox', { name: 'Virtual' })).toBeChecked();
   await page.getByRole('checkbox', { name: 'Virtual' }).uncheck();
@@ -2732,7 +2734,11 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     const weekly = admin.getByRole('group', { name: 'Weekly window 1', exact: true });
     const days = weekly.getByRole('group', { name: 'Days of week', exact: true });
     await expect(days.getByRole('checkbox', { name: 'Monday', exact: true })).toBeFocused();
-    await days.getByRole('button', { name: 'Weekdays', exact: true }).click();
+    await expect(weekly.getByRole('button', { name: 'Weekdays', exact: true })).toHaveCount(0);
+    for (const name of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']) {
+      await days.getByRole('checkbox', { name, exact: true }).check();
+    }
+    await expect(weekly.getByRole('button', { name: 'Change one date', exact: true })).toHaveCount(0);
     await weekly.getByLabel('Start time', { exact: true }).fill('12:00');
     await weekly.getByLabel('End time', { exact: true }).fill('14:00');
     await saveFreeTime(admin);
@@ -2771,6 +2777,9 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     expect(memberView.suggestions).toEqual([]);
     expect(memberView.rsvp).toBeNull();
 
+    await expect(await adminDevice.request.patch(`${app.origin}/api/me/availability`, {
+      data: { add: [], remove: [], weekly: [{ ...stored.weekly[0], exceptions: [{ date, start: null, end: null }] }] },
+    })).toBeOK();
     await admin.reload();
     await openFreeTime(admin);
     for (const name of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']) {
@@ -2778,10 +2787,8 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     }
     await expect(days.getByRole('checkbox', { name: 'Saturday', exact: true })).not.toBeChecked();
     await days.getByRole('checkbox', { name: 'Saturday', exact: true }).check();
-    await weekly.getByRole('button', { name: 'Change one date' }).click();
     const change = weekly.getByRole('group', { name: 'Date change 1' });
-    const defaultDate = await change.getByLabel('Date', { exact: true }).inputValue();
-    expect([1, 2, 3, 4, 5, 6]).toContain(new Date(`${defaultDate}T00:00:00Z`).getUTCDay());
+    await expect(change.getByLabel('Date', { exact: true })).toHaveValue(date);
     const sunday = new Date(future.getTime() + 4 * 86_400_000).toISOString().slice(0, 10);
     await change.getByLabel('Date', { exact: true }).fill(sunday);
     await admin.getByRole('button', { name: 'Save free time' }).click();
