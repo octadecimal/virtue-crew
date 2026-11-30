@@ -244,7 +244,7 @@
   }
 
   .chat-message {
-    @apply w-4/5 self-start rounded-xl rounded-bl-sm bg-secondary px-3 py-2;
+    @apply w-[90%] self-start rounded-xl rounded-bl-sm bg-secondary px-3 py-2;
     overflow-wrap: anywhere;
   }
 
@@ -790,6 +790,31 @@
   body {
     --shell-zoom: 1.5;
     zoom: var(--shell-zoom);
+  }
+
+  .chat-messages {
+    @apply gap-1;
+  }
+
+  .chat-message {
+    @apply px-2 py-1;
+    font-size: 10.5px;
+    line-height: 1.4;
+  }
+
+  .chat-sender {
+    @apply mb-0.5 gap-1;
+    font-size: 10px;
+    line-height: 1.2;
+  }
+
+  .chat-sender .avatar {
+    @apply size-[16px] text-[8px];
+  }
+
+  .chat-message time {
+    @apply mt-1;
+    font-size: 8.5px;
   }
 
   /* With desktop zoom, this renders a 45px square touch target. */
