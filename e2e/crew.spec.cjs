@@ -1414,15 +1414,15 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
 
     await member.goto(await invite.inputValue());
     await expect(member.getByText(version, { exact: true })).toHaveCount(0);
-    const nameField = member.getByLabel('Display name');
-    await expect(member.locator('form input').first()).toHaveAccessibleName('Display name');
-    await expect(nameField).toHaveAttribute('required', '');
-    await nameField.fill('  ' + displayName + '  ');
+    await expect(member.getByLabel('Display name')).toHaveCount(0);
+    await expect(member.locator('form input').first()).toHaveAccessibleName('Username');
     await member.getByLabel('Username').fill('e2e-member');
     await member.getByLabel('Password').fill(password);
     await member.getByRole('button', { name: 'Create account' }).click();
     await expect(member).toHaveURL(`${app.origin}/profile`);
-    await expect(nameField).toHaveValue(displayName);
+    const nameField = member.getByLabel('Display name');
+    await expect(nameField).toHaveValue('Crew member');
+    await nameField.fill(displayName);
     await member.getByLabel('Phone number', { exact: true }).fill('(415) 555-0106');
     await member.getByRole('checkbox', { name: 'Northwest' }).check();
     await member.getByRole('checkbox', { name: 'Summerlin' }).check();

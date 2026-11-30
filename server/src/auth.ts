@@ -270,18 +270,18 @@ export class Accounts {
     return { kind: link.kind };
   }
 
-  async claimLink(request: Request, token: unknown, secret: string, registration?: { login: string; displayName: string }) {
+  async claimLink(request: Request, token: unknown, secret: string, registration?: string) {
     const hash = linkHash(token);
     const kind = registration ? 'invite' : 'reset';
     await this.database.run(db => activeLink(db, hash, kind));
-    if (registration && isRootUsername(registration.login)) throw new ConflictException('That username is reserved.');
+    if (registration && isRootUsername(registration)) throw new ConflictException('That username is reserved.');
     const passwordHash = await this.passwordWork(() => hashPassword(secret));
 
     return this.database.run(db => db.transaction(async tx => {
       const link = await activeLink(tx, hash, kind);
       let memberId: number;
       if (registration) {
-        memberId = await insertMember(tx, registration.login, passwordHash, registration.displayName);
+        memberId = await insertMember(tx, registration, passwordHash, 'Crew member');
       } else {
         memberId = link.target_id!;
         await tx.query('UPDATE members SET password_hash = ?, seed_password = 0 WHERE id = ?', [passwordHash, memberId]);
@@ -339,10 +339,7 @@ export class AuthController {
   @HttpCode(204)
   async register(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() raw: unknown) {
     const body = object(raw);
-    const token = await this.accounts.claimLink(request, body.token, password(body.password), {
-      login: username(body.username),
-      displayName: displayName(body.displayName),
-    });
+    const token = await this.accounts.claimLink(request, body.token, password(body.password), username(body.username));
     response.cookie(cookieName, token, { ...cookieOptions(request), maxAge: sessionLifetime });
   }
 
