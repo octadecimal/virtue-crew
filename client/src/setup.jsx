@@ -58,7 +58,7 @@ const steps = [
       {
         title: 'Every week',
         Icon: Repeat,
-        description: 'Usually free on Tuesday evenings? Enter that time once.',
+        description: 'Free every Tuesday evening? Enter your hours once, and they’ll repeat every Tuesday.',
       },
       {
         title: 'Just one day',

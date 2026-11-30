@@ -892,7 +892,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(availabilityIntro.getByRole('link')).toHaveCount(0);
   await expect(availabilityIntro.getByRole('button')).toHaveCount(0);
   await expect(availabilityIntro.locator('[tabindex]')).toHaveCount(0);
-  await expect(availabilityIntro.getByText('Usually free on Tuesday evenings? Enter that time once.')).toBeVisible();
+  await expect(availabilityIntro.getByText('Free every Tuesday evening? Enter your hours once, and they’ll repeat every Tuesday.')).toBeVisible();
   const datedExample = availabilityIntro.getByText('Free this Saturday afternoon? Add it for that day only.');
   for (const viewport of [{ width: 320, height: 425 }, { width: 1200, height: 768 }]) {
     await page.setViewportSize(viewport);
