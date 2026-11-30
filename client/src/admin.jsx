@@ -380,6 +380,11 @@ function Members({ generate, generating, onDeleted }) {
     }, feedback);
   }
 
+  function scheduleSetup(person) {
+    action.run(() => api(`/admin/members/${person.id}/setup`, { method: 'POST' }),
+      `Setup will open for ${person.displayName} the next time they open the app.`);
+  }
+
   function remove(id) {
     action.run(async () => {
       await api(`/admin/members/${id}`, { method: 'DELETE' });
@@ -408,9 +413,14 @@ function Members({ generate, generating, onDeleted }) {
               </div>
               <p className="hint break-all">@{person.username}</p>
               {person.operatorManaged && <p className="hint">Account access is managed by the operator.</p>}
-              {!person.operatorManaged && (
+              {(person.active || !person.operatorManaged) && (
                 <div className="member-actions mt-3">
-                  {person.active ? (
+                  {person.active && (
+                    <Button variant="quiet" disabled={generating || action.pending} onClick={() => scheduleSetup(person)}>
+                      Show setup on next open
+                    </Button>
+                  )}
+                  {!person.operatorManaged && (person.active ? (
                     <>
                       <Button variant="quiet" disabled={generating || action.pending}
                         onClick={() => generate({ memberId: person.id })}>
@@ -439,8 +449,8 @@ function Members({ generate, generating, onDeleted }) {
                         onConfirm={() => update(person.id, { active: true }, 'Member reactivated.')}>
                       Reactivate member
                     </ConfirmAction>
-                  )}
-                  {canDelete && person.id !== member.id && (
+                  ))}
+                  {!person.operatorManaged && canDelete && person.id !== member.id && (
                     <ConfirmAction title={`Permanently delete @${person.username}?`} action={action}
                       variant="danger-quiet" confirmVariant="danger" confirmLabel="Permanently delete account" disabled={generating}
                       description={`This removes ${person.displayName}’s account, profile, group messages, direct conversations, availability, RSVPs, and access links. Meetups ${person.displayName} organized will also be deleted, including everyone’s responses. This cannot be undone.`}
