@@ -1120,6 +1120,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await open();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(heading).toBeFocused();
+  await expect(heading).toHaveCSS('outline-style', 'none');
   await expect(heading).toHaveAccessibleDescription('Step 1 of 9');
   await expect(progress).toBeVisible();
   await expect(progress).toHaveAttribute('max', '9');
@@ -1194,9 +1195,14 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(features.getByText('Plan or join an in-person or virtual meetup. Virtue Crew finds where members’ schedules overlap and suggests days and times when the most people can meet.', { exact: true })).toBeVisible();
   await next.press('Enter');
   await expect(heading).toHaveText('The Crew Code');
+  await expect(heading).toBeFocused();
+  await expect(heading).toHaveCSS('outline-style', 'none');
   await expect(heading).toHaveAccessibleDescription('Step 2 of 9');
   await expect(progress).toHaveAttribute('value', '2');
   const crewCode = page.getByRole('main', { name: 'The Crew Code' });
+  await heading.press('Tab');
+  await expect(crewCode).toBeFocused();
+  await expect(crewCode).toHaveCSS('outline-style', 'solid');
   await expect(crewCode.getByRole('heading', { level: 2 })).toHaveText([
     'Keep it in the crew.', 'Speak from experience.', 'Respect each other.',
     'Come as you are.', 'Protect the space.', 'Know our limits.',
