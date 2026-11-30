@@ -2533,7 +2533,7 @@ app('a reactivated crew member can sign in with their existing admin access', as
   }
 });
 
-app('member actions evenly fill one row at phone and desktop widths', async ({ app, page }) => {
+app('member actions evenly fill one row with the test notification below at phone and desktop widths', async ({ app, page }) => {
   const origin = await app.configureRoot();
   const login = name => page.request.post(`${origin}/api/auth/login`, { data: { username: name, password } });
   await expect(await login(username)).toBeOK();
@@ -2548,15 +2548,18 @@ app('member actions evenly fill one row at phone and desktop widths', async ({ a
 
   async function checkRow(name, count) {
     const card = page.getByRole('listitem').filter({ hasText: '@' + name });
-    await expect(card.getByRole('button')).toHaveCount(count);
-    const { left, right, buttons } = await card.evaluate(node => {
+    await expect(card.locator('.member-actions').getByRole('button')).toHaveCount(count);
+    const testButton = card.getByRole('button', { name: 'Send test notification', exact: true });
+    await expect(testButton).toBeVisible();
+    const { left, right, bottom, buttons } = await card.evaluate(node => {
       const panel = node.getBoundingClientRect();
       const styles = getComputedStyle(node);
       const zoom = node.currentCSSZoom;
       return {
         left: panel.left + (parseFloat(styles.paddingLeft) + parseFloat(styles.borderLeftWidth)) * zoom,
         right: panel.right - (parseFloat(styles.paddingRight) + parseFloat(styles.borderRightWidth)) * zoom,
-        buttons: Array.from(node.querySelectorAll('button'), button => ({
+        bottom: panel.bottom,
+        buttons: Array.from(node.querySelectorAll('.member-actions button'), button => ({
           ...button.getBoundingClientRect().toJSON(),
           fits: button.scrollWidth <= button.clientWidth,
         })),
@@ -2570,6 +2573,11 @@ app('member actions evenly fill one row at phone and desktop widths', async ({ a
       expect(button.height).toBeGreaterThanOrEqual(44);
       expect(button.fits).toBe(true);
     }
+    const notification = await testButton.evaluate(button => button.getBoundingClientRect().toJSON());
+    expect(notification.left).toBeGreaterThanOrEqual(left - 0.5);
+    expect(notification.right).toBeLessThanOrEqual(right + 0.5);
+    expect(notification.top).toBeGreaterThanOrEqual(Math.max(...buttons.map(button => button.bottom)));
+    expect(notification.bottom).toBeLessThanOrEqual(bottom);
   }
 
   for (const root of [false, true]) {
