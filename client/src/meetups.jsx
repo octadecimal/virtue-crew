@@ -2,6 +2,7 @@ import { useHookstate } from '@hookstate/core';
 import { ArrowRight, CalendarDays, ChevronRight, Plus, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
+import { meetupDescriptionMaxLength } from '../../server/src/meetup-limits.ts';
 import { AddToCalendar } from './add-to-calendar.jsx';
 import { useAction, useResource } from './api.js';
 import { dateRange, durationLabel, meetupDate, meetupHours, pacificInput, pacificTimestamp } from './time.js';
@@ -32,15 +33,34 @@ function useMeetupResource(id) {
 
 export function Meetups() {
   const { api, member, focusContent } = useOutletContext();
+  const { data, error, refresh, refreshing } = useResource('/me/availability', api);
+  const hasFreeTime = data && (data.weekly.length > 0 ||
+    data.windows.some((window) => Date.parse(window.end) > Date.now()));
+
+  return (
+    <>
+      {!member.displayName.trim() && <ProfileReminder key={member.id} memberId={member.id} onDismiss={focusContent} />}
+      <Intro eyebrow="Find time together" title="Meetups"
+        summary="See what’s coming up and find a time that works for the crew." />
+      {refreshing ? <Loading /> : error ? <RequestError onRetry={refresh}>{error}</RequestError> : hasFreeTime ? (
+        <MeetupList />
+      ) : (
+        <div className="panel">
+          <p className="mb-3">Add your free time to see meetups.</p>
+          <Link to="/free-time" className="button primary">Set up My Free Time</Link>
+        </div>
+      )}
+    </>
+  );
+}
+
+function MeetupList() {
   const resource = useMeetupResource();
   const { data, error, refresh } = resource;
 
   return (
     <>
-      <SetupReminder key={member.id} member={member} api={api} onDismiss={focusContent} />
-      <Intro eyebrow="Find time together" title="Meetups"
-        summary="See what’s coming up and find a time that works for the crew." />
-      <Link to="/meetups/new" className="button primary mb-5 flex w-full"><Plus size={16} aria-hidden="true" />New meetup</Link>
+      <Link to="/meetups/new" className="button primary mb-5 flex w-full"><Plus size={16} aria-hidden="true" />Organize a meetup</Link>
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
       {data && (data.length ? (
@@ -53,8 +73,8 @@ export function Meetups() {
   );
 }
 
-function SetupReminder({ member, api, onDismiss }) {
-  const dismissalKey = `setup-reminder-dismissed:${member.id}`;
+function ProfileReminder({ memberId, onDismiss }) {
+  const dismissalKey = `setup-reminder-dismissed:${memberId}`;
   const [dismissed, setDismissed] = useState(() => {
     try {
       return sessionStorage.getItem(dismissalKey) === 'true';
@@ -62,12 +82,7 @@ function SetupReminder({ member, api, onDismiss }) {
       return false;
     }
   });
-  const { data, error } = useResource('/me/availability', api);
-  const needsName = !member.displayName.trim();
-  const needsSchedule = data && !error &&
-    !data.weekly.length && !data.windows.some((window) => Date.parse(window.end) > Date.now());
-
-  if (dismissed || (!needsName && !needsSchedule)) return null;
+  if (dismissed) return null;
 
   return (
     <section className="setup-reminder" aria-labelledby="setup-reminder-title">
@@ -84,12 +99,9 @@ function SetupReminder({ member, api, onDismiss }) {
         <X size={19} aria-hidden="true" />
       </Button>
       <ul>
-        {needsName && <li><Link to="/profile">
+        <li><Link to="/profile">
           Add your display name in Profile <ArrowRight size={16} aria-hidden="true" />
-        </Link></li>}
-        {needsSchedule && <li><Link to="/free-time">
-          Add weekly hours or a one-time window in My Free Time <ArrowRight size={16} aria-hidden="true" />
-        </Link></li>}
+        </Link></li>
       </ul>
     </section>
   );
@@ -134,17 +146,17 @@ function MeetupRow({ meetup, resource }) {
 export function NewMeetup() {
   const { api } = useOutletContext();
   const today = pacificInput(Date.now()).date;
-  const form = useHookstate({ title: '', meetingSpot: '', date: today, durationMinutes: '60' });
+  const form = useHookstate({ title: '', description: '', meetingSpot: '', date: today, durationMinutes: '60' });
   const action = useAction();
   const navigate = useNavigate();
 
   function submit(event) {
     event.preventDefault();
     action.run(async () => {
-      const { title, meetingSpot, date, durationMinutes } = form.get({ noproxy: true });
+      const { title, description, meetingSpot, date, durationMinutes } = form.get({ noproxy: true });
       const { id } = await api('/meetups', {
         method: 'POST',
-        body: { title: title.trim(), meetingSpot: meetingSpot.trim() || null,
+        body: { title: title.trim(), description: description.trim() || null, meetingSpot: meetingSpot.trim() || null,
           startDate: date, endDate: date, durationMinutes: Number(durationMinutes) },
       });
       navigate(`/meetups/${id}`, { replace: true });
@@ -159,6 +171,8 @@ export function NewMeetup() {
       <form className="grid gap-4" onSubmit={submit}>
         <Field label="Title" name="title" required maxLength={120} value={form.title.get()}
           onChange={(event) => form.title.set(event.target.value)} />
+        <Field as="textarea" label="Description" name="description" optional rows={4} maxLength={meetupDescriptionMaxLength}
+          className="resize-y" value={form.description.get()} onChange={(event) => form.description.set(event.target.value)} />
         <Field label="Location" name="meetingSpot" optional maxLength={200} value={form.meetingSpot.get()}
           onChange={(event) => form.meetingSpot.set(event.target.value)} />
         <Field label="Date" name="date" type="date" required value={form.date.get()}
@@ -219,6 +233,7 @@ function MeetupPage({ id }) {
     {!meetup && !error && <Loading />}
     {meetup && <>
       <Intro eyebrow={confirmed ? 'Meetup confirmed' : 'Finding a time'} title={meetup.title}>
+        {meetup.description && <p className="mt-2 whitespace-pre-wrap break-words">{meetup.description}</p>}
         <div className="facts">
           <span className="fact">{dateRange(confirmedDate || meetup.startDate, confirmedDate || meetup.endDate)}</span>
           <span className="fact">{durationLabel(meetup.durationMinutes)} together</span>
