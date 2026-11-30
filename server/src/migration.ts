@@ -543,3 +543,24 @@ export class ChatJoinNotices1760000000017 implements MigrationInterface {
     await db.query('ALTER TABLE chat_messages DROP COLUMN kind');
   }
 }
+
+export class AdminActivity1760000000018 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    // Account IDs remain usable after deletion and member IDs are never reused.
+    await db.query(`CREATE TABLE admin_activity (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      created_at INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      account_id INTEGER NOT NULL,
+      actor_id INTEGER,
+      previous_name TEXT,
+      display_name TEXT,
+      reason TEXT
+    )`);
+    await db.query('CREATE INDEX admin_activity_order ON admin_activity(created_at DESC, id DESC)');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE admin_activity');
+  }
+}

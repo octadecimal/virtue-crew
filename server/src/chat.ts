@@ -7,6 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http';
 import { Server, type Socket } from 'socket.io';
 import type { EntityManager } from 'typeorm';
+import { recordActivity, removalReason } from './admin-activity';
 import { Accounts, sessionHash } from './auth';
 import { id, object, trimmed } from './input';
 import { queueNotification } from './notifications';
@@ -257,8 +258,9 @@ export class ChatController {
   }
 
   @Delete(['crew/messages/:messageId', 'dm/:memberId/messages/:messageId'])
-  remove(@Req() request: Request, @Param('messageId') messageId: string, @Param('memberId') memberId?: string) {
-    return this.changeMessage(request, messageId, memberId, 'delete');
+  remove(@Req() request: Request, @Param('messageId') messageId: string,
+    @Body() raw: unknown, @Param('memberId') memberId?: string) {
+    return this.changeMessage(request, messageId, memberId, 'delete', raw);
   }
 
   private async changeMessage(request: Request, messageId: string, memberId: string | undefined,
@@ -291,8 +293,12 @@ export class ChatController {
         return { thread, message: { ...message, body, editedAt: time }, changed: true };
       }
 
+      const reason = thread[0] === null && message.senderId !== member.id ? removalReason(raw) : undefined;
       await db.query(`UPDATE chat_messages SET body = '', deleted_at = ?, deleted_by_name = ?,
         original_body_hash = COALESCE(original_body_hash, ?) WHERE id = ?`, [time, member.display_name, originalBodyHash, message.id]);
+      if (reason) {
+        await recordActivity(db, { type: 'message_removed', accountId: message.senderId, actorId: member.id, reason });
+      }
       return { thread, message: { ...message, body: '', deletedAt: time, deletedByName: member.display_name }, changed: true };
     }, { transaction: true });
     if (changed) await this.notices.publishUpdate(thread, message);

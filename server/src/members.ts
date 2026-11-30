@@ -4,6 +4,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import type { EntityManager } from 'typeorm';
+import { moderationReason, recordActivity, removalReason, searchActivity } from './admin-activity';
 import { activeAvailability, availableMembers, parseWeekly, parseWindows, partitionWeeklyRules } from './availability';
 import { Accounts, type ContactAudience, type LinkKind, type Member } from './auth';
 import { ChatNotices } from './chat';
@@ -249,10 +250,14 @@ export class MemberController {
       };
       const changed: string[] = (Object.keys(next) as (keyof typeof next)[]).filter(field => next[field] !== member[field]);
       const untouched: string[] = JSON.parse(member.seed_fields);
+      let photoChanged = false;
       if (body.photo === null) {
-        await db.query('DELETE FROM member_photos WHERE member_id = ?', [member.id]);
+        const [photo] = await db.query('DELETE FROM member_photos WHERE member_id = ? RETURNING member_id', [member.id]);
+        photoChanged = Boolean(photo);
       } else if ('photo' in body) {
-        await storePhoto(db, member.id, await profilePhoto(body.photo));
+        const [previous] = await db.query<{ version: string }[]>('SELECT version FROM member_photos WHERE member_id = ?', [member.id]);
+        const version = await storePhoto(db, member.id, await profilePhoto(body.photo));
+        photoChanged = version !== previous?.version;
       }
       const [updated] = await db.query<Member[]>(`
         UPDATE members SET display_name = ?, phone = ?, email = ?, about_me = ?,
@@ -267,6 +272,11 @@ export class MemberController {
         setupStep, Number(setupAtCrewCode), body.setupStep === 0 ? 0 : member.setup_required, skippedFreeTime, setupNamePending,
         Number(changed.length > 0 || phoneSharing.grantsChanged || emailSharing.grantsChanged || 'photo' in body),
         JSON.stringify(untouched.filter(field => !changed.includes(field))), member.id]);
+      if (display !== member.display_name) {
+        await recordActivity(db, { type: 'name_changed', accountId: member.id,
+          previousName: member.display_name, displayName: display });
+      }
+      if (photoChanged) await recordActivity(db, { type: 'photo_changed', accountId: member.id });
       const joined = Boolean(member.setup_required) && body.setupStep === 0;
       if (joined) {
         await db.query(`
@@ -388,6 +398,12 @@ function linkStatus(link: Pick<LinkRecord, 'used_at' | 'revoked_at' | 'expires_a
 export class AdminController {
   constructor(private readonly accounts: Accounts, private readonly chatNotices: ChatNotices) {}
 
+  @Post('activity/search')
+  @HttpCode(200)
+  activity(@Req() request: Request, @Body() raw: unknown) {
+    return this.accounts.asMember(request, db => searchActivity(db, raw), { admin: true });
+  }
+
   @Get('changelog')
   changelog(@Req() request: Request) {
     return this.accounts.asMember(request, readChangelog, { admin: true });
@@ -424,10 +440,13 @@ export class AdminController {
       const [member] = await db.query<Member[]>('SELECT * FROM members WHERE id = ?', [id(memberId)]);
       if (!member) throw new NotFoundException('Member not found.');
       if (isOperatorManaged(member)) throw new ForbiddenException('Only the operator manages root admin access.');
-      if (Object.keys(body).length !== 1 || !('isAdmin' in body || 'active' in body)) {
+      const changingActive = 'active' in body;
+      if (changingActive ? Object.keys(body).some(field => field !== 'active' && field !== 'reason')
+        : Object.keys(body).length !== 1 || !('isAdmin' in body)) {
         throw new BadRequestException('Choose one change for this member.');
       }
-      const active = 'active' in body ? Number(flag(body.active, 'Active status')) : member.active;
+      const reason = changingActive ? moderationReason(body.reason) : undefined;
+      const active = changingActive ? Number(flag(body.active, 'Active status')) : member.active;
       const isAdmin = 'isAdmin' in body ? Number(flag(body.isAdmin, 'Administrator status')) : member.is_admin;
       if (actor.id === member.id && (!active || !isAdmin)) {
         throw new ForbiddenException('You cannot deactivate or remove administrator access from your own account.');
@@ -450,13 +469,19 @@ export class AdminController {
           WHERE target_id = ? AND expires_at > ? AND used_at IS NULL AND revoked_at IS NULL
         `, [now, member.id, now]);
       }
+      if (roleChanged) {
+        await recordActivity(db, { type: isAdmin ? 'admin_granted' : 'admin_revoked', accountId: member.id, actorId: actor.id });
+      }
+      if (active !== member.active) {
+        await recordActivity(db, { type: active ? 'reactivated' : 'deactivated', accountId: member.id, actorId: actor.id, reason });
+      }
       return adminMember(updated);
     }, { admin: true, transaction: true });
   }
 
   @Delete('members/:id')
   @HttpCode(204)
-  async deleteMember(@Req() request: Request, @Param('id') memberId: string) {
+  async deleteMember(@Req() request: Request, @Param('id') memberId: string, @Body() raw: unknown) {
     await this.accounts.asMember(request, async (db, actor) => {
       const targetId = id(memberId);
       const [member] = await db.query<Member[]>('SELECT * FROM members WHERE id = ?', [targetId]);
@@ -464,6 +489,7 @@ export class AdminController {
       if (actor.id === targetId || isOperatorManaged(member)) {
         throw new ForbiddenException('Operator-managed accounts cannot be deleted.');
       }
+      const reason = removalReason(raw);
 
       await db.query('DELETE FROM sessions WHERE member_id = ?', [targetId]);
       await db.query('DELETE FROM access_links WHERE ? IN (created_by, target_id, used_by)', [targetId]);
@@ -471,6 +497,7 @@ export class AdminController {
       await db.query('DELETE FROM meetup_rsvps WHERE member_id = ?', [targetId]);
       await removeOrganizedMeetups(db, targetId, actor.id);
       await db.query('DELETE FROM members WHERE id = ?', [targetId]);
+      await recordActivity(db, { type: 'deleted', accountId: targetId, actorId: actor.id, reason });
     }, { root: true, transaction: true });
     await this.chatNotices.publishMemberDeletion();
   }

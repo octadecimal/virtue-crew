@@ -1,7 +1,8 @@
-import type { OnApplicationShutdown } from '@nestjs/common';
+import type { OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import { mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { DataSource, type EntityManager } from 'typeorm';
+import { normalizeActivityName, pruneActivity } from './admin-activity';
 import {
   InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
   MemberLastLogin1760000000003, MemberProfileEdited1760000000004, MeetupSpot1760000000005,
@@ -12,11 +13,13 @@ import {
   InviteRecipient1760000000012, AdminRecordIdSequences1760000000013, MemberSetup1760000000013, MemberSetupName1760000000014,
   MemberSetupOnNextOpen1760000000015, ChatMessageActions1760000000015, PushNotifications1760000000015,
   MemberSetupCrewCode1760000000016, MemberNotificationSetup1760000000016, ChatJoinNotices1760000000017,
+  AdminActivity1760000000018,
 } from './migration';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
 
-export class Database implements OnApplicationShutdown {
+export class Database implements OnApplicationBootstrap, OnApplicationShutdown {
   private pending = Promise.resolve();
+  private activityCleanup?: NodeJS.Timeout;
 
   constructor(private readonly source: DataSource, readonly rootCredential?: RootCredential) {}
 
@@ -27,7 +30,15 @@ export class Database implements OnApplicationShutdown {
     return result;
   }
 
+  onApplicationBootstrap() {
+    this.activityCleanup = setInterval(() => {
+      void this.run(pruneActivity).catch(() => console.error('Admin activity cleanup failed.'));
+    }, 60 * 60 * 1000);
+    this.activityCleanup.unref();
+  }
+
   onApplicationShutdown() {
+    clearInterval(this.activityCleanup);
     return this.run(() => this.source.destroy());
   }
 }
@@ -39,6 +50,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
     type: 'better-sqlite3',
     database,
     enableWAL: true,
+    prepareDatabase: db => db.function('activity_name', { deterministic: true }, normalizeActivityName),
     migrations: [
       InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
       MemberLastLogin1760000000003, MemberProfileEdited1760000000004, MeetupSpot1760000000005,
@@ -51,12 +63,14 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       // Each recorded migration keeps its original name even when timestamps coincide.
       MemberSetupOnNextOpen1760000000015, ChatMessageActions1760000000015, PushNotifications1760000000015,
       MemberSetupCrewCode1760000000016, MemberNotificationSetup1760000000016, ChatJoinNotices1760000000017,
+      AdminActivity1760000000018,
     ],
     migrationsRun: true,
   });
   await source.initialize();
   try {
     if (rootCredential) await source.transaction(db => provisionRootAdmin(db, rootCredential.id));
+    await pruneActivity(source.manager);
     return new Database(source, rootCredential);
   } catch (error) {
     await source.destroy();

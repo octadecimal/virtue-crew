@@ -438,6 +438,8 @@ app('message actions preserve a draft and reconcile older messages after reconne
     await moderated.getByRole('button', { name: 'Delete message' }).click();
     const dialog = page.getByRole('alertdialog', { name: 'Delete message?' });
     await expect(dialog.getByText('Edited message', { exact: true })).toBeVisible();
+    const reason = dialog.getByRole('combobox', { name: 'Reason' });
+    await reason.selectOption('abuse');
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(moderated.getByRole('button', { name: 'Delete message' })).toBeFocused();
 
@@ -447,6 +449,8 @@ app('message actions preserve a draft and reconcile older messages after reconne
     await member.setOffline(true);
     await expect(memberPage.getByText('Reconnecting to chat…')).toBeVisible();
     await moderated.getByRole('button', { name: 'Delete message' }).click();
+    await expect(reason).toHaveValue('other');
+    await reason.selectOption('abuse');
     await dialog.getByRole('button', { name: 'Delete message' }).click();
     await member.setOffline(false);
     const removed = memberPage.getByRole('listitem').filter({ hasText: 'Message Deleted' });
@@ -461,6 +465,9 @@ app('message actions preserve a draft and reconcile older messages after reconne
     const response = await context.request.get(`${path}?from=${id}`);
     await expect(response).toBeOK();
     expect((await response.json())[0].body).toBe('');
+    await page.goto(`${origin}/admin/activity`);
+    const removal = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Crew Chat message removed' }) });
+    await expect(removal).toContainText('Abuse');
   } finally {
     await member.close();
   }
@@ -957,6 +964,9 @@ app('members can open the privacy policy from Profile or a direct link', async (
   await expect(main.getByRole('heading', { name: 'Privacy policy', level: 1 })).toBeVisible();
   await expect(main.getByRole('heading', { name: 'Community privacy', level: 2 })).toBeVisible();
   await expect(main.getByRole('heading', { name: 'Data privacy', level: 2 })).toBeVisible();
+  await expect(main.getByRole('heading', { name: 'Account activity log' })).toBeVisible();
+  await expect(main.getByText(/main reason we keep this log is to help prevent abuse.*reports impersonation/i)).toBeVisible();
+  await expect(main.getByText(/only crew administrators can review the last 90 days/i)).toBeVisible();
   await expect(main.getByRole('heading', { name: 'Privacy limitations', level: 2 })).toBeVisible();
   await main.getByRole('link', { name: 'Back to Profile' }).click();
   await expect(page).toHaveURL(`${app.origin}/profile`);
@@ -2076,6 +2086,55 @@ app('production responses disable caching', async ({ app, request }) => {
   }
 });
 
+app('admins can find account activity by a former display name', async ({ app, page, browser }) => {
+  const member = await browser.newPage();
+  const login = 'renamed-member';
+  const url = `${app.origin}/admin/activity`;
+  try {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto(url);
+    await expect(page).toHaveURL(`${app.origin}/login?next=%2Fadmin%2Factivity`);
+    await signIn(page, username);
+    await expect(page).toHaveURL(url);
+
+    await createViewer(page, member, app.origin, login, 'Former Crew Name');
+    const updated = await member.request.patch(`${app.origin}/api/me`, { data: { displayName: 'Current Crew Name' } });
+    await expect(updated).toBeOK();
+    const { id } = await updated.json();
+    await member.goto(url);
+    await expect(member.getByRole('heading', { name: 'Admin access required' })).toBeVisible();
+
+    const tabs = page.getByRole('navigation', { name: 'Admin sections' });
+    await tabs.getByRole('link', { name: 'Members', exact: true }).click();
+    const row = page.getByRole('listitem').filter({ hasText: `@${login}` });
+    await row.getByRole('button', { name: 'Deactivate member' }).click();
+    const dialog = page.getByRole('alertdialog');
+    await dialog.getByRole('combobox', { name: 'Reason' }).selectOption('abuse');
+    await dialog.getByRole('button', { name: 'Deactivate member' }).click();
+    await expect(row.getByText('Deactivated', { exact: true })).toBeVisible();
+
+    await tabs.getByRole('link', { name: 'Activity', exact: true }).click();
+    const log = page.getByRole('region', { name: 'Activity log' });
+    await log.getByRole('searchbox', { name: 'Display name' }).fill('Former Crew Name');
+    await log.getByRole('button', { name: 'Search', exact: true }).click();
+    const entries = log.getByRole('listitem');
+    await expect(entries.getByRole('heading')).toHaveText(['Account deactivated', 'Display name changed', 'Account registered']);
+    await expect(entries.nth(0)).toContainText('Abuse');
+    await expect(entries.nth(0)).toContainText('Admin account ID');
+    await expect(entries.nth(1)).toContainText('Former Crew Name');
+    await expect(entries.nth(1)).toContainText('Current Crew Name');
+    await expect(entries.nth(2)).toContainText('Former Crew Name');
+    await expect(entries.first().locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
+    await expect(entries.getByText(String(id), { exact: true })).toHaveCount(3);
+    await log.getByRole('searchbox', { name: 'Display name' }).fill('No Such Display Name');
+    await log.getByRole('button', { name: 'Search', exact: true }).click();
+    await expect(log.getByRole('status')).toHaveText('No activity matches this display name.');
+    await expect(entries).toHaveCount(0);
+  } finally {
+    await member.close();
+  }
+});
+
 app('Admin Changelog restores a deep link and renders release history for admins only', async ({ app, browser }) => {
   const admin = await browser.newPage();
   const member = await browser.newPage();
@@ -2088,7 +2147,7 @@ app('Admin Changelog restores a deep link and renders release history for admins
     await expect(admin).toHaveURL(url);
     const tabs = admin.getByRole('navigation', { name: 'Admin sections' });
     const links = tabs.getByRole('link');
-    await expect(links).toHaveText(['Invites', 'Members', 'Users', 'Changelog', 'Developer']);
+    await expect(links).toHaveText(['Invites', 'Members', 'Users', 'Activity', 'Changelog', 'Developer']);
     const changelogTab = tabs.getByRole('link', { name: 'Changelog' });
     const developerTab = tabs.getByRole('link', { name: 'Developer' });
     await expect(changelogTab).toHaveAttribute('aria-current', 'page');
@@ -3265,11 +3324,15 @@ app('creators and admins can edit and delete a meetup without preserving stale s
     await deletion.getByRole('button', { name: 'Cancel' }).click();
     await expect(page.getByRole('heading', { name: 'Weekend board games' })).toBeVisible();
     await page.getByRole('button', { name: 'Delete meetup' }).click();
+    await deletion.getByRole('combobox', { name: 'Reason' }).selectOption('account_request');
     await deletion.getByRole('button', { name: 'Delete meetup' }).click();
     await expect(page).toHaveURL(`${app.origin}/`);
     await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
     await expect(page.getByText('No meetups yet.', { exact: false })).toBeVisible();
     await expect(viewer.getByRole('alert')).toHaveText(/meetup.*found/i);
+    await page.goto(`${app.origin}/admin/activity`);
+    const removal = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Meetup removed' }) });
+    await expect(removal).toContainText('Account request');
     await expect(viewer.getByRole('heading', { name: 'Weekend board games' })).toHaveCount(0);
   } finally {
     await Promise.all([creator.close(), viewer.close()]);
