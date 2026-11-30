@@ -30,6 +30,8 @@ export function profileChanges(values, member) {
       || (sameAudience && body[memberIds].length === member[memberIds].length
         && body[memberIds].every((id) => member[memberIds].includes(id)))) {
       delete body[memberIds];
+    } else {
+      body[`${field}ExpectedMemberIds`] = member[memberIds];
     }
     if (sameAudience) delete body[audience];
   }

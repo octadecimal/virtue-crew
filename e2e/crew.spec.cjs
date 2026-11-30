@@ -913,6 +913,7 @@ app('crew profile controls share my selected contact details from the page and c
     await expect(emailToggle).toHaveCount(0);
     await phoneToggle.click();
     await expect(phoneToggle).toBeChecked();
+    await expect(phoneToggle).toBeFocused();
     await peer.goto(`${origin}/crew/1`);
     await expect(peer.getByRole('link', { name: phone })).toBeVisible();
     await expect(peer.getByRole('link', { name: email })).toHaveCount(0);
@@ -2062,10 +2063,42 @@ app('profile contact selections stay private until saved and apply independently
     await staleProfile.getByRole('button', { name: 'Done', exact: true }).click();
     await expect(staleProfile.getByText('Only you can see this until you select someone.')).toBeVisible();
     await staleProfile.getByRole('button', { name: 'Save profile' }).click();
-    await expect(staleProfile.getByText('Profile saved.', { exact: true })).toBeVisible();
+    const conflict = staleProfile.getByText('Your phone sharing list changed. Reload this page before saving.', { exact: true });
+    await expect(conflict).toBeVisible();
+    await maya.reload();
+    await expect(maya.getByRole('link', { name: phone })).toBeVisible();
+
+    const saveOwner = data => page.request.patch(`${app.origin}/api/me`, { data });
+    await expect(await saveOwner({ phoneAudience: 'onlyMe' })).toBeOK();
+    await staleProfile.reload();
+    await expect(stalePhoneAudience).toHaveValue('onlyMe');
+    const selected = await saveOwner({ phoneAudience: 'selected' });
+    await expect(selected).toBeOK();
+    const { id: ownerId } = await selected.json();
+    await expect(await page.request.put(`${app.origin}/api/me/contact-grants/${mayaId}/phone`, {
+      data: { ownerId, shared: false },
+    })).toBeOK();
+    await stalePhoneAudience.selectOption('selected');
+    await expect(staleProfile.getByRole('checkbox', { name: `${sameName} · Member #${mayaId}`, exact: true })).toBeChecked();
+    await staleProfile.getByRole('button', { name: 'Done', exact: true }).click();
+    await staleProfile.getByRole('button', { name: 'Save profile' }).click();
+    await expect(conflict).toBeVisible();
     await maya.reload();
     await expect(maya.getByRole('heading', { name: username })).toBeVisible();
     await expect(maya.getByRole('heading', { name: 'Contact' })).toHaveCount(0);
+
+    await expect(await saveOwner({ phoneAudience: 'onlyMe', setupStep: 6 })).toBeOK();
+    await staleProfile.goto(`${app.origin}/setup`);
+    const setupAudience = staleProfile.getByRole('combobox', { name: 'Who can see my phone number?', exact: true });
+    await expect(setupAudience).toHaveValue('onlyMe');
+    await expect(await saveOwner({ phoneAudience: 'selected', phoneMemberIds: [mayaId] })).toBeOK();
+    await setupAudience.selectOption('selected');
+    await staleProfile.getByRole('button', { name: 'Done', exact: true }).click();
+    await staleProfile.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(conflict).toBeVisible();
+    await expect(staleProfile.getByRole('heading', { name: 'Choose what you share' })).toBeVisible();
+    await maya.reload();
+    await expect(maya.getByRole('link', { name: phone })).toBeVisible();
   } finally {
     await staleProfile.close();
     await maya.close();

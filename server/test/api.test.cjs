@@ -1327,7 +1327,7 @@ test('crew profile contact toggles change only the signed-in owner’s grant for
   const toggle = (memberId, field, shared, cookie = owner, ownerId = 2) =>
     call(`/me/contact-grants/${memberId}/${field}`, { method: 'PUT', cookie, body: { shared, ownerId } });
 
-  assert.equal((await save({ phone, email, phoneAudience: 'selected', emailAudience: 'onlyMe' })).status, 200);
+  assert.equal((await save({ displayName: 'Toggle Owner', phone, email, phoneAudience: 'selected', emailAudience: 'onlyMe' })).status, 200);
   assert.deepEqual((await detail(3)).data.contactSharing, { phone: false });
   assert.equal(Object.hasOwn((await detail(2)).data, 'contactSharing'), false);
   assert.ok((await call('/crew', { cookie: owner })).data.every(person => !Object.hasOwn(person, 'contactSharing')));
@@ -1356,6 +1356,16 @@ test('crew profile contact toggles change only the signed-in owner’s grant for
   assert.equal((await detail(2, peer)).data.phone, null);
   assert.equal((await detail(2, peer)).data.email, email);
   assert.equal((await detail(2, admin)).data.phone, phone);
+
+  const stale = await save({ phoneMemberIds: [1, 3], phoneExpectedMemberIds: [1, 3], setupStep: 7 });
+  assert.equal(stale.status, 409);
+  const current = (await call('/me', { cookie: owner })).data;
+  assert.deepEqual(current.phoneMemberIds, [1]);
+  assert.notEqual(current.setupStep, 7);
+  const saved = await save({ phoneMemberIds: [3], phoneExpectedMemberIds: [1], setupStep: 7 });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.data.phoneMemberIds, [3]);
+  assert.equal(saved.data.setupStep, 7);
 });
 
 test('crew profiles show introductions and only currently shared details for active members', async t => {

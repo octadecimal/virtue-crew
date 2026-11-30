@@ -19,7 +19,8 @@ import { isoWindow, type Window } from './schedule';
 
 const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin', 'Virtual'];
 const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'phoneAudience', 'emailAudience',
-  'phoneMemberIds', 'emailMemberIds', 'shareChat', 'areas', 'photo', 'aboutMe', 'setupStep', 'setupAtCrewCode', 'setupSkippedFreeTime'];
+  'phoneMemberIds', 'emailMemberIds', 'phoneExpectedMemberIds', 'emailExpectedMemberIds',
+  'shareChat', 'areas', 'photo', 'aboutMe', 'setupStep', 'setupAtCrewCode', 'setupSkippedFreeTime'];
 const linkLifetime = 24 * 60 * 60 * 1000;
 const readChangelog = async () => require('./changelog.json');
 
@@ -35,11 +36,23 @@ async function contactGrants(db: EntityManager, ownerId: number) {
   return members;
 }
 
+function contactMemberIds(value: unknown) {
+  if (!Array.isArray(value) || value.some(id => !Number.isSafeInteger(id) || id < 1)) {
+    throw new BadRequestException('Choose crew members by ID.');
+  }
+  return [...new Set<number>(value)].sort((a, b) => a - b);
+}
+
+function sameContactGrants(left: number[], right: number[]) {
+  return left.length === right.length && left.every((id, index) => id === right[index]);
+}
+
 async function updateContactSharing(db: EntityManager, member: Member, body: Record<string, unknown>,
   field: ContactField, previousGrants: number[]) {
   const legacyKey = field === 'phone' ? 'sharePhone' : 'shareEmail';
   const audienceKey = `${field}Audience`;
   const grantsKey = `${field}MemberIds`;
+  const expectedKey = `${field}ExpectedMemberIds`;
   const previousAudience = member[`${field}_audience`];
   const legacy = legacyKey in body ? flag(body[legacyKey], `${field} sharing`) : undefined;
   let audience: ContactAudience = previousAudience;
@@ -56,27 +69,24 @@ async function updateContactSharing(db: EntityManager, member: Member, body: Rec
     audience = 'onlyMe';
   }
 
-  let grants = previousGrants;
-  if (grantsKey in body) {
-    const value = body[grantsKey];
-    if (!Array.isArray(value) || value.some(id => !Number.isSafeInteger(id) || id < 1)) {
-      throw new BadRequestException('Choose crew members by ID.');
-    }
-    if (value.length && audience !== 'selected') {
-      throw new BadRequestException('Choose Selected members to share with individual crew members.');
-    }
-    if (audience !== 'selected') return { audience, grantsChanged: false };
-    grants = [...new Set<number>(value)].sort((a, b) => a - b);
-    if (grants.length) {
-      const [{ count }] = await db.query<{ count: number }[]>(`
-        SELECT COUNT(*) AS count FROM json_each(?) ids JOIN members m ON m.id = ids.value
-        WHERE m.active = 1 AND m.id <> ?
-      `, [JSON.stringify(grants), member.id]);
-      if (count !== grants.length) throw new BadRequestException('Choose only active crew members other than yourself.');
-    }
+  if (expectedKey in body && !sameContactGrants(contactMemberIds(body[expectedKey]), previousGrants)) {
+    throw new ConflictException(`Your ${field} sharing list changed. Reload this page before saving.`);
+  }
+  if (!(grantsKey in body)) return { audience, grantsChanged: false };
+  const grants = contactMemberIds(body[grantsKey]);
+  if (audience !== 'selected') {
+    if (grants.length) throw new BadRequestException('Choose Selected members to share with individual crew members.');
+    return { audience, grantsChanged: false };
+  }
+  if (grants.length) {
+    const [{ count }] = await db.query<{ count: number }[]>(`
+      SELECT COUNT(*) AS count FROM json_each(?) ids JOIN members m ON m.id = ids.value
+      WHERE m.active = 1 AND m.id <> ?
+    `, [JSON.stringify(grants), member.id]);
+    if (count !== grants.length) throw new BadRequestException('Choose only active crew members other than yourself.');
   }
 
-  const grantsChanged = grants.length !== previousGrants.length || grants.some((id, index) => id !== previousGrants[index]);
+  const grantsChanged = !sameContactGrants(grants, previousGrants);
   if (grantsChanged) {
     await db.query('DELETE FROM member_contact_grants WHERE owner_id = ? AND field = ?', [member.id, field]);
     await db.query(`

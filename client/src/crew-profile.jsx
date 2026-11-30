@@ -72,7 +72,7 @@ function ContactSharing({ person, heading: Heading, api, viewerId, setMember, re
         const shared = person.contactSharing[field];
         if (shared === undefined) return null;
         return <Setting key={field} title={`Share my ${label} with ${person.displayName}`}
-          checked={shared} disabled={save.pending || refreshing}
+          checked={shared} busy={save.pending || refreshing}
           onCheckedChange={next => save.run(async () => {
             const updated = await api(`/me/contact-grants/${person.id}/${field}`, {
               method: 'PUT', body: { ownerId: viewerId, shared: next },
