@@ -15,6 +15,10 @@ export function trimmed(value: unknown, label: string, max: number, min = 1) {
   return result;
 }
 
+export function displayName(value: unknown) {
+  return trimmed(value, 'Display name', 80);
+}
+
 export function username(value: unknown) {
   const name = trimmed(value, 'Username', 32, 3);
   if (!/^[a-zA-Z0-9_-]+$/.test(name)) {
