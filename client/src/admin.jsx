@@ -6,7 +6,7 @@ import { useAction, useResource } from './api.js';
 import { pacificTimestamp } from './time.js';
 import { AppVersion, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
 
-const invitationMessage = 'You’re invited to join Virtue Crew! It’s a private, invite-only group for those of us in recovery who are at Virtue now or have spent time there. It’s a place to stay in touch, plan get-togethers, and keep showing up for each other. We’d love to have you!';
+const invitationMessage = 'You’re invited to join Virtue Crew! It’s a private, invite-only group for those of us in recovery who are at Virtue now or have spent time there.\n\nIt’s a place to stay in touch, plan get-togethers, and keep showing up for each other. We’d love to have you!';
 
 export function Admin({ section }) {
   const { member } = useOutletContext();

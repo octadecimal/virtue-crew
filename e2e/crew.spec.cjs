@@ -1347,7 +1347,7 @@ app('developer reset is restricted to the configured operator', async ({ app, br
 
 app('an admin can name an invite recipient and copy an invitation with or without the message', async ({ app, page, context }) => {
   const recipient = 'Maya Chen';
-  const message = 'You’re invited to join Virtue Crew! It’s a private, invite-only group for those of us in recovery who are at Virtue now or have spent time there. It’s a place to stay in touch, plan get-togethers, and keep showing up for each other. We’d love to have you!';
+  const message = 'You’re invited to join Virtue Crew! It’s a private, invite-only group for those of us in recovery who are at Virtue now or have spent time there.\n\nIt’s a place to stay in touch, plan get-togethers, and keep showing up for each other. We’d love to have you!';
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: app.origin });
   const readClipboard = () => page.evaluate(async () => (await navigator.clipboard.readText()).replace(/\r\n/g, '\n'));
   await page.goto(`${app.origin}/admin/invites`);
