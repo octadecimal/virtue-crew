@@ -894,6 +894,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(availabilityIntro.locator('[tabindex]')).toHaveCount(0);
   await expect(availabilityIntro.getByText('Free every Tuesday evening? Enter your hours once, and they’ll repeat every Tuesday.')).toBeVisible();
   const datedExample = availabilityIntro.getByText('Free this Saturday afternoon? Add it for that day only.');
+  const nextStepNote = page.getByText('On the next screen, you can add your free time or skip it for now. You can add or change your hours anytime in My Free Time.', { exact: true });
   for (const viewport of [{ width: 320, height: 425 }, { width: 1200, height: 768 }]) {
     await page.setViewportSize(viewport);
     await expect.poll(() => timeHeadings.evaluateAll(headings => {
@@ -902,6 +903,10 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
     })).toBe(true);
     await datedExample.scrollIntoViewIfNeeded();
     await expect(datedExample).toBeInViewport({ ratio: 1 });
+    await nextStepNote.scrollIntoViewIfNeeded();
+    await expect(nextStepNote).toBeInViewport({ ratio: 1 });
+    const panelBox = await availabilityIntro.boundingBox();
+    expect((await nextStepNote.boundingBox()).y).toBeGreaterThan(panelBox.y + panelBox.height);
     await expect(next).toBeInViewport();
   }
   await page.setViewportSize({ width: 320, height: 425 });
@@ -914,6 +919,8 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await next.click();
   await expect(heading).toHaveAccessibleDescription('Step 4 of 7');
   await expect(progress).toHaveAttribute('value', '4');
+  await expect(nextStepNote).toHaveCount(0);
+  await expect(skip).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole('region', { name: 'Every week' }).getByRole('button', { name: 'Add a time' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Just one day' }).getByRole('button', { name: 'Add a time' })).toBeVisible();
   await page.getByRole('button', { name: 'Back', exact: true }).click();

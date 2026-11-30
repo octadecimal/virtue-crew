@@ -53,6 +53,7 @@ const steps = [
   {
     title: 'How your free time works',
     summary: 'Your exact hours stay private. We use them to suggest meetup times, and you choose whether to go.',
+    followUp: 'On the next screen, you can add your free time or skip it for now. You can add or change your hours anytime in My Free Time.',
     featuresTitle: 'Two ways to add free time',
     features: [
       {
@@ -179,7 +180,7 @@ function SetupStep({ step, member, crew, api, save, advance, back }) {
     });
   }
 
-  const { summary, invitation, groupNorm, independence, featuresTitle, features } = steps[step - 1];
+  const { summary, invitation, groupNorm, independence, featuresTitle, features, followUp } = steps[step - 1];
   return (
     <>
       <main className="setup-wizard" aria-labelledby="setup-title" tabIndex={0}>
@@ -204,6 +205,7 @@ function SetupStep({ step, member, crew, api, save, advance, back }) {
             </div>
           </section>
         )}
+        {followUp && <p className="subtitle mt-4">{followUp}</p>}
         {independence && <p className="setup-footnote">{independence}</p>}
         {step === 4 ? (
           <>
