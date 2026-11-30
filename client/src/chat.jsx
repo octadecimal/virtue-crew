@@ -154,6 +154,8 @@ function useChatScroll(messages, hasOlder, visible) {
   const oldest = useRef(null);
   const anchor = useRef(null);
   const lastScroll = useRef(null);
+  const previousMessages = useRef(null);
+  const smoothTarget = useRef(null);
   const follow = useRef(true);
   const [following, setFollowing] = useState(true);
 
@@ -162,14 +164,21 @@ function useChatScroll(messages, hasOlder, visible) {
     setFollowing(value);
   }
 
-  const restorePosition = useCallback(node => {
+  const restorePosition = useCallback((node, smooth = false) => {
     const previous = lastScroll.current;
+    smoothTarget.current = null;
     if (anchor.current) {
       const { element, top } = anchor.current;
       node.scrollTop += element.offsetTop - top;
       anchor.current = null;
     } else if (follow.current) {
-      node.scrollTop = node.scrollHeight;
+      const bottom = node.scrollHeight - node.clientHeight;
+      if (smooth && bottom - node.scrollTop > 2 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        smoothTarget.current = bottom;
+        node.scrollTo({ top: bottom, behavior: 'smooth' });
+      } else {
+        node.scrollTop = node.scrollHeight;
+      }
     } else if (previous && previous.node !== node) {
       node.scrollTop = previous.top;
     }
@@ -177,13 +186,22 @@ function useChatScroll(messages, hasOlder, visible) {
   }, []);
 
   useLayoutEffect(() => {
-    if (history.current) restorePosition(history.current);
+    const node = history.current;
+    const previous = previousMessages.current;
+    const smooth = previous && messages?.length === previous.length + 1
+      && messages.at(-1).id !== previous.at(-1)?.id
+      && lastScroll.current?.node === node;
+    previousMessages.current = messages;
+    if (node) restorePosition(node, smooth);
   }, [messages, hasOlder, visible, restorePosition]);
 
   useLayoutEffect(() => {
     const node = history.current;
     if (!node) return;
-    const observer = new ResizeObserver(() => restorePosition(node));
+    const observer = new ResizeObserver(() => {
+      const previous = lastScroll.current;
+      if (node.scrollHeight !== previous?.height || node.clientHeight !== previous?.viewport) restorePosition(node);
+    });
     observer.observe(node);
     return () => observer.disconnect();
   }, [visible, restorePosition]);
@@ -196,8 +214,25 @@ function useChatScroll(messages, hasOlder, visible) {
       restorePosition(node);
     } else if (top !== previous.top) {
       lastScroll.current = { node, top, height, viewport };
-      followLatest(height - viewport - top <= 2);
+      if (smoothTarget.current === null) {
+        followLatest(height - viewport - top <= 2);
+      } else if (top < previous.top) {
+        interruptSmooth(node);
+      } else if (top >= smoothTarget.current - 2) {
+        smoothTarget.current = null;
+      }
     }
+  }
+
+  function interruptSmooth(node) {
+    if (smoothTarget.current === null) return;
+    smoothTarget.current = null;
+    node.scrollTo({ top: node.scrollTop, behavior: 'instant' });
+    followLatest(false);
+  }
+
+  function onWheel(event) {
+    if (event.deltaY < 0) interruptSmooth(event.currentTarget);
   }
 
   function rememberOldest() {
@@ -213,7 +248,9 @@ function useChatScroll(messages, hasOlder, visible) {
 
   function onHistoryKey(event) {
     const node = event.currentTarget;
-    if (event.target !== node || (event.key !== 'Home' && event.key !== 'End')) return;
+    if (event.target !== node) return;
+    if (event.key === 'ArrowUp' || event.key === 'PageUp') interruptSmooth(node);
+    if (event.key !== 'Home' && event.key !== 'End') return;
     event.preventDefault();
     if (event.key === 'End') {
       jump();
@@ -224,7 +261,7 @@ function useChatScroll(messages, hasOlder, visible) {
     }
   }
 
-  return { history, oldest, following, onScroll, onHistoryKey, rememberOldest, jump, pause: () => followLatest(false) };
+  return { history, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, jump, pause: () => followLatest(false) };
 }
 
 function ChatThread({ path, api, refreshCrew, updates, verified, viewerId }) {
@@ -240,7 +277,8 @@ function ChatThread({ path, api, refreshCrew, updates, verified, viewerId }) {
   const controller = useRef(null);
   const attempt = useRef(null);
   const newestId = useRef(null);
-  const { history, oldest, following, onScroll, onHistoryKey, rememberOldest, jump, pause } = useChatScroll(messages, hasOlder, verified);
+  const { history, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, jump, pause } =
+    useChatScroll(messages, hasOlder, verified);
   const notify = useCallback(() => updates.dispatchEvent(new Event('change')), [updates]);
   const makeUnavailable = useCallback(() => {
     controller.current.abort();
@@ -357,7 +395,8 @@ function ChatThread({ path, api, refreshCrew, updates, verified, viewerId }) {
     <>
       <div className="chat-timeline">
         <div ref={history} className="chat-history" role={messages ? 'log' : undefined}
-          aria-label={messages ? 'Message history' : undefined} tabIndex={0} onScroll={onScroll} onKeyDown={onHistoryKey}>
+          aria-label={messages ? 'Message history' : undefined} tabIndex={0}
+          onScroll={onScroll} onWheel={onWheel} onKeyDown={onHistoryKey}>
           {unavailable && <RequestError>This conversation is unavailable.</RequestError>}
           {!unavailable && syncError && <RequestError onRetry={notify}>{syncError}</RequestError>}
           {!unavailable && !messages && !syncError && <Loading />}

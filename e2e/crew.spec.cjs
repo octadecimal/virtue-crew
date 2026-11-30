@@ -141,6 +141,24 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
   const memberDevice = await browser.newContext({ viewport: { width: 320, height: 720 } });
   const admin = await adminDevice.newPage();
   const member = await memberDevice.newPage();
+  await member.addInitScript(() => {
+    window.chatSmoothScrolls = 0;
+    const scrollTo = Element.prototype.scrollTo;
+    Element.prototype.scrollTo = function (...args) {
+      const result = scrollTo.apply(this, args);
+      if (this.classList.contains('chat-history') && args[0]?.behavior === 'smooth') {
+        window.chatSmoothScrolls++;
+        if (window.interruptNextChatScroll) {
+          window.interruptNextChatScroll = false;
+          this.addEventListener('scroll', () => {
+            this.dispatchEvent(new WheelEvent('wheel', { deltaY: -400, bubbles: true }));
+          }, { once: true });
+        }
+      }
+      return result;
+    };
+  });
+  const smoothScrolls = () => member.evaluate(() => window.chatSmoothScrolls);
 
   async function send(page, body, nextLine) {
     const draft = page.getByRole('textbox', { name: 'Message', exact: true });
@@ -198,6 +216,7 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     const history = member.getByRole('log');
     await expect(history.getByText('Missed message 52', { exact: true })).toBeVisible();
     await expect(history.getByText(/^Missed message \d+$/)).toHaveCount(52);
+    expect(await smoothScrolls()).toBe(0);
     const firstMessage = history.getByText('Hello, crew! See you soon.', { exact: true });
     await expect(firstMessage).toHaveCount(1);
 
@@ -262,6 +281,23 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     await expect(jump).toBeVisible();
     await history.press('End');
     await expectFollowing();
+    expect(await smoothScrolls()).toBe(1);
+
+    await member.emulateMedia({ reducedMotion: 'reduce' });
+    await send(admin, 'Arrival with reduced motion');
+    await expect(history.getByText('Arrival with reduced motion', { exact: true })).toBeVisible();
+    await expectFollowing();
+    expect(await smoothScrolls()).toBe(1);
+
+    await member.emulateMedia({ reducedMotion: 'no-preference' });
+    await member.evaluate(() => { window.interruptNextChatScroll = true; });
+    await send(admin, 'Arrival interrupted by scrolling up');
+    await expect.poll(smoothScrolls).toBe(2);
+    await expect(jump).toBeVisible();
+    await expect.poll(() => history.evaluate(log => log.scrollHeight - log.clientHeight - log.scrollTop)).toBeGreaterThan(2);
+    await jump.click();
+    await expectFollowing();
+    expect(await smoothScrolls()).toBe(2);
 
     await admin.goto(`${app.origin}/crew/${peer.id}`);
     await admin.getByRole('link', { name: 'Message', exact: true }).click();
