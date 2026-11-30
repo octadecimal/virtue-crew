@@ -31,6 +31,9 @@ export interface Member {
   share_chat: number;
   areas: string;
   has_edited_profile: number;
+  setup_step: number;
+  setup_required: number;
+  setup_skipped_free_time: number;
   weekly_availability: string;
   is_admin: number;
   active: number;
@@ -73,8 +76,9 @@ function linkHash(token: unknown) {
 
 async function insertMember(db: EntityManager, login: string, hash: string, display: string) {
   const [member] = await db.query<{ id: number }[]>(`
-    INSERT INTO members(username, password_hash, display_name)
-    VALUES (?, ?, ?) ON CONFLICT(username) DO NOTHING RETURNING id
+    INSERT INTO members(username, password_hash, display_name, setup_step, setup_required,
+      phone_audience, share_phone, email_audience, share_email, share_chat)
+    VALUES (?, ?, ?, 1, 1, 'onlyMe', 0, 'onlyMe', 0, 0) ON CONFLICT(username) DO NOTHING RETURNING id
   `, [login, hash, display]);
   if (!member) throw new ConflictException('That username is already in use.');
   return member.id;

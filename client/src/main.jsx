@@ -1,19 +1,16 @@
 import { useHookstate } from '@hookstate/core';
-import { CalendarDays, CircleHelp, Clock, Mail, MessageCircle, Phone, ShieldCheck, UserRound, UsersRound, X } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { CalendarDays, Clock, Mail, MessageCircle, Phone, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
+import { useCallback, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useOutletContext, useParams } from 'react-router-dom';
 import { Admin } from './admin.jsx';
 import { request, useResource } from './api.js';
-import confirmIllustration from './assets/guide/confirm.webp';
-import findTimeIllustration from './assets/guide/find-time.webp';
-import freeTimeIllustration from './assets/guide/free-time.webp';
-import stayInTouchIllustration from './assets/guide/stay-in-touch.webp';
 import { LinkLanding, SignIn } from './auth.jsx';
 import { Chat, ChatConversation } from './chat.jsx';
 import { FreeTime } from './free-time.jsx';
 import { Meetup, Meetups, NewMeetup } from './meetups.jsx';
 import { Profile } from './profile.jsx';
+import { SetupWizard } from './setup.jsx';
 import { Avatar, Brand, Button, Intro, Loading, RequestError } from './ui.jsx';
 import './styles.css';
 
@@ -85,6 +82,7 @@ function App() {
           <Route path="dm/:memberId" element={<ChatConversation />} />
         </Route>
         <Route path="/profile" element={<Profile />} />
+        <Route path="/setup" element={<SetupWizard />} />
         <Route path="/admin" element={<Navigate to="/admin/invites" replace />} />
         <Route path="/admin/invites" element={<Admin section="invites" />} />
         <Route path="/admin/users" element={<Admin section="users" />} />
@@ -104,11 +102,12 @@ function Protected(props) {
   if (!props.member) {
     return <Navigate to={`/login?${new URLSearchParams({ next: pathname + search + hash })}`} replace />;
   }
+  if (pathname === '/' && props.member.setupRequired) return <Navigate to="/setup" replace />;
   return <Shell key={`${props.member.id}:${props.member.username}`} {...props} />;
 }
 
 function Shell({ member, setMember, api }) {
-  const { pathname } = useLocation();
+  const { pathname, state } = useLocation();
   const section = pathname.split('/')[1].toLowerCase() || 'meetups';
   const crew = useResource('/crew', api);
   const main = useRef(null);
@@ -134,93 +133,22 @@ function Shell({ member, setMember, api }) {
     };
   }, [section]);
 
+  const context = { member, setMember, api, crew, focusContent };
+  if (section === 'setup') return <Outlet context={context} />;
+
   return (
     <>
       <a href="#content" className="skip-link">Skip to content</a>
       <header className="topbar shell-width">
         <Brand to="/" />
         <Navigation className="primary-nav" section={section} isAdmin={member.isAdmin} />
-        <div className="header-guide">
-          <span className="tagline">One day at a time, together.</span>
-          <Guide />
-        </div>
+        <span className="tagline">One day at a time, together.</span>
       </header>
       <main className={`page shell-width${section === 'chat' ? ' chat-page' : ''}`} id="content" tabIndex={-1} ref={main}>
-        <Outlet context={{ member, setMember, api, crew, focusContent }} />
+        {state?.setupComplete && <p className="note mb-4" role="status">You’re all set.</p>}
+        <Outlet context={context} />
       </main>
       <Navigation className="mobile-tabbar" section={section} isAdmin={member.isAdmin} mobile />
-    </>
-  );
-}
-
-const guidePages = [
-  {
-    title: 'Save Your Free Time', illustration: freeTimeIllustration,
-    description: 'In My Free Time, save your usual weekly hours and add one-time windows. Use “Change one date” to adjust a single day of your weekly schedule. Times are shown in Pacific time.',
-  },
-  {
-    title: 'Find a Time Together', illustration: findTimeIllustration,
-    description: 'Start with a date and duration. Suggestions fit the organizer’s saved availability for the full meetup. The organizer can explore nearby dates and propose a time. Invitees can open the proposal in Meetups.',
-  },
-  {
-    title: 'Confirm the Plan', illustration: confirmIllustration,
-    description: 'Invitees reply Can make it, Maybe, or Can’t make it to the active proposal. The organizer can replace or confirm it, then members can add the confirmed meetup to their calendars.',
-  },
-  {
-    title: 'Stay in Touch', illustration: stayInTouchIllustration,
-    description: 'Crew shows the contact details members choose to share. In Profile, choose which details to share and whether to show when you’re available to call.',
-  },
-];
-
-function Guide() {
-  const [index, setIndex] = useState(0);
-  const trigger = useRef(null);
-  const dialog = useRef(null);
-  const content = useRef(null);
-  const heading = useRef(null);
-  const { title, illustration, description } = guidePages[index];
-  const lastPage = index === guidePages.length - 1;
-
-  useLayoutEffect(() => {
-    if (dialog.current.open) {
-      content.current.scrollTop = 0;
-      heading.current.focus({ preventScroll: true });
-    }
-  }, [index]);
-
-  return (
-    <>
-      <button type="button" className="guide-icon" aria-label="Guide" aria-haspopup="dialog" ref={trigger}
-        onClick={() => {
-          dialog.current.showModal();
-          content.current.scrollTop = 0;
-        }}>
-        <CircleHelp size={19} aria-hidden="true" />
-      </button>
-      <dialog className="guide-dialog" ref={dialog} aria-labelledby="guide-title" onClose={() => {
-        setIndex(0);
-        trigger.current?.focus();
-      }}>
-        <div className="guide-heading">
-          <h2 id="guide-title" className="text-lg">How Virtue Crew Works</h2>
-          <button type="button" className="guide-icon" aria-label="Close" onClick={() => dialog.current.close()}>
-            <X size={20} aria-hidden="true" />
-          </button>
-        </div>
-        <section className="guide-page" aria-labelledby="guide-page-title" tabIndex={0} ref={content}>
-          <h3 id="guide-page-title" aria-describedby="guide-progress" tabIndex={-1} ref={heading}>{title}</h3>
-          <img src={illustration} alt="" width={960} height={480} />
-          <p>{description}</p>
-        </section>
-        <div className="guide-controls">
-          <Button variant="quiet" disabled={index === 0} onClick={() => setIndex(index - 1)}>Back</Button>
-          <p id="guide-progress">Page {index + 1} of {guidePages.length}</p>
-          <Button onClick={() => {
-            if (lastPage) dialog.current.close();
-            else setIndex(index + 1);
-          }}>{lastPage ? 'Done' : 'Next'}</Button>
-        </div>
-      </dialog>
     </>
   );
 }

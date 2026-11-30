@@ -345,3 +345,17 @@ export class InviteRecipient1760000000012 implements MigrationInterface {
     await db.query('ALTER TABLE access_links DROP COLUMN recipient_name');
   }
 }
+
+export class MemberSetup1760000000013 implements MigrationInterface {
+  async up(db: QueryRunner): Promise<void> {
+    await db.query('ALTER TABLE members ADD COLUMN setup_required INTEGER NOT NULL DEFAULT 0 CHECK (setup_required IN (0, 1))');
+    await db.query('ALTER TABLE members ADD COLUMN setup_step INTEGER NOT NULL DEFAULT 0 CHECK (setup_step BETWEEN 0 AND 7)');
+    await db.query('ALTER TABLE members ADD COLUMN setup_skipped_free_time INTEGER NOT NULL DEFAULT 0 CHECK (setup_skipped_free_time IN (0, 1))');
+  }
+
+  async down(db: QueryRunner): Promise<void> {
+    await db.query('ALTER TABLE members DROP COLUMN setup_skipped_free_time');
+    await db.query('ALTER TABLE members DROP COLUMN setup_step');
+    await db.query('ALTER TABLE members DROP COLUMN setup_required');
+  }
+}

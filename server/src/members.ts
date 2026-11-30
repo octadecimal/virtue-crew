@@ -15,7 +15,7 @@ import { isoWindow, type Window } from './schedule';
 
 const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin', 'Virtual'];
 const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'phoneAudience', 'emailAudience',
-  'phoneMemberIds', 'emailMemberIds', 'shareChat', 'areas', 'photo', 'aboutMe'];
+  'phoneMemberIds', 'emailMemberIds', 'shareChat', 'areas', 'photo', 'aboutMe', 'setupStep', 'setupSkippedFreeTime'];
 const linkLifetime = 24 * 60 * 60 * 1000;
 
 type ContactField = 'phone' | 'email';
@@ -100,6 +100,9 @@ async function profile(db: EntityManager, member: Member) {
     areas: JSON.parse(member.areas) as string[],
     isAdmin: Boolean(member.is_admin),
     hasEditedProfile: Boolean(member.has_edited_profile),
+    setupStep: member.setup_step,
+    setupRequired: Boolean(member.setup_required),
+    setupSkippedFreeTime: Boolean(member.setup_skipped_free_time),
   };
 }
 
@@ -192,6 +195,17 @@ export class MemberController {
         throw new BadRequestException('Unknown profile field.');
       }
       const display = 'displayName' in body ? displayName(body.displayName) : member.display_name;
+      let setupStep = member.setup_step;
+      if ('setupStep' in body) {
+        const value = body.setupStep;
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 7) {
+          throw new BadRequestException('Choose a valid setup step.');
+        }
+        setupStep = value === 0 ? 0 : Math.max(setupStep, value);
+      }
+      if (body.setupStep === 0) displayName(display);
+      const skippedFreeTime = 'setupSkippedFreeTime' in body
+        ? Number(flag(body.setupSkippedFreeTime, 'Skip free time')) : member.setup_skipped_free_time;
       const phone = 'phone' in body ? phoneNumber(body.phone) : member.phone;
       const email = 'email' in body ? emailAddress(body.email) : member.email;
       const aboutMe = 'aboutMe' in body ? trimmed(body.aboutMe, 'About Me', aboutMeMaxLength, 0) : member.about_me;
@@ -214,11 +228,14 @@ export class MemberController {
       const [updated] = await db.query<Member[]>(`
         UPDATE members SET display_name = ?, phone = ?, email = ?, about_me = ?,
           phone_audience = ?, email_audience = ?, share_phone = ?, share_email = ?,
-          share_chat = ?, areas = ?, has_edited_profile = 1,
+          share_chat = ?, areas = ?, has_edited_profile = has_edited_profile OR ?,
+          setup_step = ?, setup_required = ?, setup_skipped_free_time = ?,
           seed_profile_edited = seed_profile_edited OR (is_seeded AND ?), seed_fields = ?
         WHERE id = ? RETURNING *
       `, [display, phone, email, aboutMe, phoneSharing.audience, emailSharing.audience,
         Number(phoneSharing.audience === 'everyone'), Number(emailSharing.audience === 'everyone'), shareChat, areas,
+        Number(body.setupStep === 0 || !('setupStep' in body) || 'displayName' in body),
+        setupStep, body.setupStep === 0 ? 0 : member.setup_required, skippedFreeTime,
         Number(changed.length > 0 || phoneSharing.grantsChanged || emailSharing.grantsChanged || 'photo' in body),
         JSON.stringify(untouched.filter(field => !changed.includes(field))), member.id]);
       return profile(db, updated);

@@ -439,16 +439,19 @@ test('invite claims are atomic and directory responses respect profile sharing',
     phone: '',
     email: '',
     aboutMe: '',
-    sharePhone: true,
-    shareEmail: true,
-    phoneAudience: 'everyone',
-    emailAudience: 'everyone',
+    sharePhone: false,
+    shareEmail: false,
+    phoneAudience: 'onlyMe',
+    emailAudience: 'onlyMe',
     phoneMemberIds: [],
     emailMemberIds: [],
-    shareChat: true,
+    shareChat: false,
     areas: [],
     isAdmin: false,
     hasEditedProfile: false,
+    setupStep: 1,
+    setupRequired: true,
+    setupSkippedFreeTime: false,
   });
   assert.equal((await call('/admin/members', { cookie: peer })).status, 403);
   assert.equal((await call('/links/' + token)).status, 404);
@@ -516,12 +519,15 @@ test('members control whether Crew can see their optional email', async t => {
   const email = 'Crew.Member+meetup@Example.COM';
 
   assert.equal((await read()).data.email, '');
-  assert.equal((await read()).data.shareEmail, true);
+  assert.equal((await read()).data.shareEmail, false);
   assert.equal((await directoryMember()).email, null);
   const saved = await save({ email: `  ${email}  `, phone: '415-555-0106' });
   assert.equal(saved.status, 200);
   assert.equal(saved.data.email, email);
   assert.equal((await read()).data.email, email);
+  assert.equal((await directoryMember()).email, null);
+  assert.equal((await directoryMember()).phone, null);
+  assert.equal((await save({ shareEmail: true, sharePhone: true })).status, 200);
   assert.equal((await directoryMember()).email, email);
   assert.equal((await call('/crew')).status, 401);
   assert.equal((await call('/me', { cookie: admin })).data.email, '');
@@ -579,7 +585,7 @@ test('the directory and crew profiles honor individual contact grants and revoca
     }
   };
 
-  assert.equal((await save({ phone, email })).status, 200);
+  assert.equal((await save({ phone, email, sharePhone: true, shareEmail: true })).status, 200);
   await checkCrew(admin, [phone, email]);
   const saved = await save({ phoneAudience: 'selected', phoneMemberIds: [3, 3], emailAudience: 'selected', emailMemberIds: [4] });
   assert.equal(saved.status, 200);
@@ -639,7 +645,7 @@ test('crew profiles show introductions and only currently shared details for act
   const phone = '415-555-0106';
   const email = 'Member+crew@Example.COM';
 
-  const saved = await save({ displayName: 'Crew Member', aboutMe: `\n${aboutMe}  `, phone, email, areas: ['Eastside'] });
+  const saved = await save({ displayName: 'Crew Member', aboutMe: `\n${aboutMe}  `, phone, email, sharePhone: true, shareEmail: true, areas: ['Eastside'] });
   assert.equal(saved.status, 200);
   assert.equal(saved.data.aboutMe, aboutMe);
   assert.equal((await call('/me', { cookie: peer })).data.aboutMe, aboutMe);
@@ -658,6 +664,8 @@ test('crew profiles show introductions and only currently shared details for act
   const start = new Date(Date.now() - 60_000).toISOString();
   const end = new Date(Date.now() + 60_000).toISOString();
   assert.equal((await call('/me/availability', { method: 'PUT', cookie: peer, body: { windows: [{ start, end }], weekly: [] } })).status, 204);
+  assert.equal((await read()).data.availableToChat, false);
+  assert.equal((await save({ shareChat: true })).status, 200);
   assert.equal((await read()).data.availableToChat, true);
   assert.equal((await save({ sharePhone: false, shareEmail: false, shareChat: false })).status, 200);
   assert.deepEqual((await read()).data, { ...profile.data, phone: null, email: null });
@@ -1447,6 +1455,8 @@ test('chat availability follows weekly overnight exceptions and only appears whi
   });
   assert.equal((await save([])).status, 204);
   const available = async () => (await call('/crew', { cookie: admin })).data.find(member => member.id === 2).availableToChat;
+  assert.equal(await available(), false);
+  assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { shareChat: true } })).status, 200);
   assert.equal(await available(), true);
   assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { shareChat: false } })).status, 200);
   assert.equal(await available(), false);

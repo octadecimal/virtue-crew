@@ -1,7 +1,7 @@
 import { useHookstate } from '@hookstate/core';
 import { Lock } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { Link, useLocation, useOutletContext } from 'react-router-dom';
 import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
 import { request, useAction } from './api.js';
 import { photoPrefix, photoTypes, preparePhoto } from './profile-photo.js';
@@ -11,14 +11,33 @@ const areas = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin', '
 const contactFields = ['phone', 'email'];
 const memberNames = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
 
-function profileForm({
+export function profileForm({
   displayName, phone, email, aboutMe, areas, phoneAudience, emailAudience, phoneMemberIds, emailMemberIds, shareChat,
 }) {
   return { displayName, phone, email, aboutMe, areas, phoneAudience, emailAudience, phoneMemberIds, emailMemberIds, shareChat };
 }
 
+export function profileChanges(values, member) {
+  const body = { ...values };
+  for (const field of contactFields) {
+    if (!(field in body)) continue;
+    const audience = `${field}Audience`;
+    const memberIds = `${field}MemberIds`;
+    const sameAudience = body[audience] === member[audience];
+    if (body[field] === member[field]) delete body[field];
+    if (body[audience] !== 'selected'
+      || (sameAudience && body[memberIds].length === member[memberIds].length
+        && body[memberIds].every((id) => member[memberIds].includes(id)))) {
+      delete body[memberIds];
+    }
+    if (sameAudience) delete body[audience];
+  }
+  return body;
+}
+
 export function Profile() {
   const { member, setMember, api, crew } = useOutletContext();
+  const { state } = useLocation();
   const form = useHookstate(profileForm(member));
   const save = useAction();
   const logout = useAction();
@@ -26,41 +45,14 @@ export function Profile() {
   const fileInput = useRef(null);
   const choosePhoto = useRef(null);
   const [draftPhoto, setDraftPhoto] = useState();
-  const [editingMembers, setEditingMembers] = useState(null);
-  const { refresh } = crew;
-  const otherMembers = (crew.data ?? []).filter((person) => person.id !== member.id);
-  const names = new Map();
-  for (const { displayName } of otherMembers) {
-    const key = displayName.toLowerCase();
-    names.set(key, (names.get(key) ?? 0) + 1);
-  }
-  const peers = otherMembers.map((person) => {
-    const ambiguousName = names.get(person.displayName.toLowerCase()) > 1;
-    const pickerName = ambiguousName ? `${person.displayName} · Member #${person.id}` : person.displayName;
-    return { ...person, ambiguousName, pickerName };
-  });
   const photoUrl = draftPhoto === undefined ? member.photoUrl : draftPhoto;
   const photoBusy = save.pending || logout.pending || photoAction.pending;
-
-  useEffect(() => { refresh(); }, [refresh]);
 
   function submit(event) {
     event.preventDefault();
     if (photoBusy) return;
     save.run(async () => {
-      const body = { ...form.get({ noproxy: true }) };
-      for (const field of contactFields) {
-        const audience = `${field}Audience`;
-        const memberIds = `${field}MemberIds`;
-        const sameAudience = body[audience] === member[audience];
-        if (body[field] === member[field]) delete body[field];
-        if (body[audience] !== 'selected'
-          || (sameAudience && body[memberIds].length === member[memberIds].length
-            && body[memberIds].every((id) => member[memberIds].includes(id)))) {
-          delete body[memberIds];
-        }
-        if (sameAudience) delete body[audience];
-      }
+      const body = profileChanges(form.get({ noproxy: true }), member);
       if (draftPhoto !== undefined) body.photo = draftPhoto?.slice(photoPrefix.length) ?? null;
       const updated = await api('/me', { method: 'PATCH', body });
       form.set(profileForm(updated));
@@ -87,6 +79,7 @@ export function Profile() {
           </div>
         </div>
       </Intro>
+      <Link to={{ pathname: '/setup', search: state?.setupSearch }} className="button quiet mb-5">Setup Wizard</Link>
       <form onSubmit={submit}>
         <div className="profile-fields">
           <div className="profile-photo col-span-full" role="group" aria-labelledby="profile-photo-label" aria-describedby="profile-photo-hint">
@@ -118,49 +111,13 @@ export function Profile() {
               hint="A first name or familiar nickname is enough." disabled={save.pending}
               value={form.displayName.get()} onChange={(event) => form.displayName.set(event.target.value)} />
           </div>
-          <Field label="Phone number" name="phone" type="tel" autoComplete="tel" optional maxLength={40}
-            hint="Choose who can see your phone number below." disabled={save.pending}
-            value={form.phone.get()} onChange={(event) => form.phone.set(event.target.value)} />
-          <Field label="Email address" name="email" type="email" autoComplete="email" optional maxLength={254}
-            hint="Choose who can see your email address below." disabled={save.pending}
-            value={form.email.get()} onChange={(event) => form.email.set(event.target.value)} />
-          <fieldset className="col-span-full" aria-describedby="area-help" disabled={save.pending}>
-            <legend className="text-xs font-semibold">Preferred meetup areas <span className="optional">Optional</span></legend>
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              {areas.map((area) => (
-                <label key={area} className="area-option">
-                  <input type="checkbox" checked={form.areas.get().includes(area)} onChange={(event) => {
-                    form.areas.set((selected) => event.target.checked
-                      ? [...selected, area]
-                      : selected.filter((item) => item !== area));
-                  }} />
-                  {area}
-                </label>
-              ))}
-            </div>
-            <p id="area-help" className="hint mt-1.5">Choose any areas you’d like to meet in, or leave all unchecked. Your preferences are private.</p>
-          </fieldset>
+          <ContactField field="phone" form={form} disabled={save.pending} hint="Choose who can see your phone number below." />
+          <ContactField field="email" form={form} disabled={save.pending} hint="Choose who can see your email address below." />
+          <MeetupAreas form={form} disabled={save.pending} />
         </div>
         <section className="mt-6" aria-labelledby="sharing-title">
           <h2 className="mb-3" id="sharing-title">What you share</h2>
-          {contactFields.map((field) => {
-            const audience = form[`${field}Audience`];
-            const memberIds = form[`${field}MemberIds`];
-            return (
-              <ContactSharing key={field} label={field === 'phone' ? 'Phone number' : 'Email address'}
-                value={form[field].get()} audience={audience.get()} memberIds={memberIds.get()}
-                crew={crew} peers={peers} disabled={save.pending}
-                editing={editingMembers === field} onEdit={(open) => setEditingMembers(open ? field : null)}
-                onChange={(value) => {
-                  audience.set(value);
-                  setEditingMembers(value === 'selected' ? field : null);
-                }}
-                onToggle={(id, checked) => memberIds.set((ids) => checked ? [...ids, id] : ids.filter((item) => item !== id))} />
-            );
-          })}
-          <Setting title="Show when I’m available to call"
-            description="Use my saved availability to show a badge in Crew. No need to enter hours again."
-            checked={form.shareChat.get()} onCheckedChange={(checked) => form.shareChat.set(checked)} disabled={save.pending} />
+          <SharingFields form={form} crew={crew} member={member} disabled={save.pending} />
         </section>
         <p className="note">Your exact free-time windows stay private. The badge lets the crew know when it’s a good time to call.</p>
         <div className="mt-6">
@@ -186,7 +143,81 @@ export function Profile() {
   );
 }
 
-function ContactSharing({ label, value, audience, memberIds, crew, peers, disabled, editing, onEdit, onChange, onToggle }) {
+const contactDetails = {
+  phone: { label: 'Phone number', type: 'tel', autoComplete: 'tel', maxLength: 40 },
+  email: { label: 'Email address', type: 'email', autoComplete: 'email', maxLength: 254 },
+};
+
+function ContactField({ field, form, disabled, hint }) {
+  return (
+    <Field {...contactDetails[field]} name={field} optional disabled={disabled} hint={hint}
+      value={form[field].get()} onChange={(event) => form[field].set(event.target.value)} />
+  );
+}
+
+export function MeetupAreas({ form, disabled }) {
+  return (
+    <fieldset className="col-span-full" aria-describedby="area-help" disabled={disabled}>
+      <legend className="text-xs font-semibold">Preferred meetup areas <span className="optional">Optional</span></legend>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        {areas.map((area) => (
+          <label key={area} className="area-option">
+            <input type="checkbox" checked={form.areas.get().includes(area)} onChange={(event) => {
+              form.areas.set((selected) => event.target.checked
+                ? [...selected, area]
+                : selected.filter((item) => item !== area));
+            }} />
+            {area}
+          </label>
+        ))}
+      </div>
+      <p id="area-help" className="hint mt-1.5">Choose any areas you’d like to meet in, or leave all unchecked. Your preferences are private.</p>
+    </fieldset>
+  );
+}
+
+export function SharingFields({ form, crew, member, disabled, withContactFields }) {
+  const [editingMembers, setEditingMembers] = useState(null);
+  const { refresh } = crew;
+  const otherMembers = (crew.data ?? []).filter((person) => person.id !== member.id);
+  const names = new Map();
+  for (const { displayName } of otherMembers) {
+    const key = displayName.toLowerCase();
+    names.set(key, (names.get(key) ?? 0) + 1);
+  }
+  const peers = otherMembers.map((person) => {
+    const ambiguousName = names.get(person.displayName.toLowerCase()) > 1;
+    const pickerName = ambiguousName ? `${person.displayName} · Member #${person.id}` : person.displayName;
+    return { ...person, ambiguousName, pickerName };
+  });
+  useEffect(() => { refresh(); }, [refresh]);
+
+  return (
+    <>
+      {contactFields.map((field) => {
+        const audience = form[`${field}Audience`];
+        const memberIds = form[`${field}MemberIds`];
+        return (
+          <ContactSharing key={field} label={contactDetails[field].label}
+            value={withContactFields ? '' : form[field].get()} audience={audience.get()} memberIds={memberIds.get()}
+            input={withContactFields && <ContactField field={field} form={form} disabled={disabled} />}
+            crew={crew} peers={peers} disabled={disabled}
+            editing={editingMembers === field} onEdit={(open) => setEditingMembers(open ? field : null)}
+            onChange={(value) => {
+              audience.set(value);
+              setEditingMembers(value === 'selected' ? field : null);
+            }}
+            onToggle={(id, checked) => memberIds.set((ids) => checked ? [...ids, id] : ids.filter((item) => item !== id))} />
+        );
+      })}
+      <Setting title="Show when I’m available to call"
+        description="Use my saved availability to show a badge in Crew. No need to enter hours again."
+        checked={form.shareChat.get()} onCheckedChange={(checked) => form.shareChat.set(checked)} disabled={disabled} />
+    </>
+  );
+}
+
+function ContactSharing({ label, value, input, audience, memberIds, crew, peers, disabled, editing, onEdit, onChange, onToggle }) {
   const id = useId();
   const editButton = useRef(null);
   const names = peers.filter((person) => memberIds.includes(person.id)).map((person) => person.pickerName);
@@ -196,9 +227,10 @@ function ContactSharing({ label, value, audience, memberIds, crew, peers, disabl
 
   return (
     <div className="border-t border-border py-4">
+      {input}
       <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
         <div className="min-w-0">
-          <label htmlFor={id} className="block text-xs font-semibold">{label}<span className="sr-only"> audience</span></label>
+          <label htmlFor={id} className="block text-xs font-semibold">{input ? <><span className="sr-only">{label} </span>Audience</> : <>{label}<span className="sr-only"> audience</span></>}</label>
           {value && <p className="hint mt-1 break-all">{value}</p>}
         </div>
         <select id={id} className="control !w-auto max-w-full" value={audience} disabled={disabled}
