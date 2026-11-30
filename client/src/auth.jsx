@@ -65,7 +65,7 @@ function Credentials({ kind, token, setMember, params }) {
       if (!login) body.token = token;
       await request(`/auth/${actionPath}`, { method: 'POST', body });
       const member = await request('/me');
-      setMember(member);
+      setMember(member, { signedIn: true });
       navigate(signInDestination(params, member), { replace: true });
     });
   }

@@ -138,8 +138,8 @@ async function createViewer(admin, viewer, origin, login, displayName = login) {
 async function skipOptionalSetup(page, startAt = 1) {
   const next = page.getByRole('button', { name: 'Continue', exact: true });
   const skip = page.getByRole('button', { name: 'Skip for now', exact: true });
-  for (let step = startAt; step <= 3; step++) await next.click();
-  for (let step = 4; step <= 6; step++) await skip.click();
+  for (let step = startAt; step <= 4; step++) await next.click();
+  for (let step = 5; step <= 7; step++) await skip.click();
   await page.getByRole('button', { name: 'Finish setup', exact: true }).click();
 }
 
@@ -893,14 +893,14 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await open();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(heading).toBeFocused();
-  await expect(heading).toHaveAccessibleDescription('Step 1 of 7');
+  await expect(heading).toHaveAccessibleDescription('Step 1 of 8');
   await expect(progress).toBeVisible();
-  await expect(progress).toHaveAttribute('max', '7');
+  await expect(progress).toHaveAttribute('max', '8');
   await expect(progress).toHaveAttribute('value', '1');
   await page.getByRole('link', { name: 'Close setup', exact: true }).click();
   await expect(resume).toBeVisible();
   await resume.click();
-  await expect(heading).toHaveAccessibleDescription('Step 1 of 7');
+  await expect(heading).toHaveAccessibleDescription('Step 1 of 8');
   const closeSetup = page.getByRole('link', { name: 'Close setup', exact: true });
   await expect(closeSetup).toBeVisible();
   await heading.press('Shift+Tab');
@@ -919,10 +919,13 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(features.getByRole('button')).toHaveCount(0);
   await expect(features.locator('[tabindex]')).toHaveCount(0);
   const welcomeMain = page.getByRole('main', { name: 'Welcome to Virtue Crew' });
-  const groupNorm = welcomeMain.getByText('Just like in a treatment group, what’s said in the crew stays in the crew.', { exact: true });
-  const independence = welcomeMain.getByText('Virtue Crew is independent. It is not affiliated with or endorsed by Virtue Recovery Center. No Virtue Recovery Center staff are members or have access to the site.', { exact: true });
-  await expect(groupNorm).toBeVisible();
-  await expect(independence).toHaveCount(1);
+  const welcome = welcomeMain.getByText('We’re glad you’re here. Virtue Crew is a community of people in recovery who share a connection to Virtue and are here to support one another.', { exact: true });
+  const groupNorm = welcomeMain.getByText('This is an invite-only space. Just like in a treatment group, we ask everyone to respect each other’s privacy and keep what’s shared within the crew.', { exact: true });
+  const invitation = welcomeMain.getByText('Share as much or as little as you like. When you’re ready, say hello.', { exact: true });
+  const divider = welcomeMain.getByRole('separator');
+  const independence = welcomeMain.getByText('Virtue Crew is independent and is not affiliated with or endorsed by Virtue Recovery Center. No Virtue Recovery Center staff are members or have access to the site.', { exact: true });
+  await expect(welcome).toHaveCount(1);
+  await expect(divider).toHaveCSS('border-top-width', '1px');
   for (const viewport of [{ width: 320, height: 425 }, { width: 1200, height: 768 }]) {
     await page.setViewportSize(viewport);
     await expect(closeSetup).toBeInViewport({ ratio: 1 });
@@ -941,11 +944,11 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
     await expect(groupNorm).toBeInViewport({ ratio: 1 });
     await independence.scrollIntoViewIfNeeded();
     await expect(independence).toBeInViewport({ ratio: 1 });
-    const normBox = await groupNorm.boundingBox();
-    const statementBox = await independence.boundingBox();
-    const overviewBox = await features.boundingBox();
-    expect(statementBox.y).toBeGreaterThan(normBox.y + normBox.height);
-    expect(statementBox.y + statementBox.height).toBeLessThan(overviewBox.y);
+    const intro = [welcome, groupNorm, invitation, divider, independence, features];
+    const boxes = await Promise.all(intro.map(element => element.boundingBox()));
+    for (let index = 1; index < boxes.length; index++) {
+      expect(boxes[index].y).toBeGreaterThan(boxes[index - 1].y + boxes[index - 1].height);
+    }
     for (const property of ['color', 'font-size', 'font-weight', 'text-align', 'margin-top']) {
       await expect(independence).toHaveCSS(property, await groupNorm.evaluate((paragraph, key) =>
         getComputedStyle(paragraph).getPropertyValue(key), property));
@@ -961,20 +964,36 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
     await expect(next).toBeInViewport();
   }
   await page.setViewportSize({ width: 320, height: 425 });
-  const welcome = page.getByText('We’re glad you’re here. Whether you’re at Virtue now or have spent time here before, we’re a crew of people in recovery who support each other and stay connected.', { exact: true });
-  const invitation = page.getByText('This is an invite-only space. You choose what you share. When you’re ready, say hello to the crew.', { exact: true });
-  await expect(welcome).toHaveCount(1);
   await expect(features.getByText('Plan or join an in-person or virtual meetup. Virtue Crew finds where members’ schedules overlap and suggests days and times when the most people can meet.', { exact: true })).toBeVisible();
-  const welcomeBox = await welcome.boundingBox();
-  expect((await invitation.boundingBox()).y).toBeGreaterThan(welcomeBox.y + welcomeBox.height);
   await next.press('Enter');
-  await expect(heading).toHaveAccessibleDescription('Step 2 of 7');
+  await expect(heading).toHaveText('The Crew Code');
+  await expect(heading).toHaveAccessibleDescription('Step 2 of 8');
+  await expect(progress).toHaveAttribute('value', '2');
+  const crewCode = page.getByRole('main', { name: 'The Crew Code' });
+  await expect(crewCode.getByRole('heading', { level: 2 })).toHaveText([
+    'Keep it in the crew.', 'Speak from experience.', 'Respect each other.',
+    'Come as you are.', 'Protect the space.', 'Know our limits.',
+  ]);
+  await expect(crewCode.getByText('This is our space. Let’s keep it a place where everyone feels comfortable, respected, and supported.', { exact: true })).toBeVisible();
+  await expect(crewCode.getByText('Respect each other’s privacy. Don’t share screenshots, conversations, or personal information outside the crew. While confidentiality is a shared expectation, it cannot be guaranteed. Be mindful of what you choose to share.', { exact: true })).toBeVisible();
+  const lastRule = crewCode.getByText('We’re peers, not professionals acting in a clinical capacity. The crew is not a substitute for treatment, medical advice, or emergency support.', { exact: true });
+  await lastRule.scrollIntoViewIfNeeded();
+  await expect(lastRule).toBeInViewport({ ratio: 1 });
+  await expect(next).toBeInViewport({ ratio: 1 });
+  await expect(skip).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(heading).toHaveText('Welcome to Virtue Crew');
+  await page.getByRole('link', { name: 'Close setup', exact: true }).click();
+  await resume.click();
+  await expect(heading).toHaveText('The Crew Code');
+  await next.click();
+  await expect(heading).toHaveAccessibleDescription('Step 3 of 8');
   const name = page.getByRole('textbox', { name: 'Display name' });
   await expect(name).toHaveValue(profile.displayName);
   await name.fill('Saved Name');
   await next.click();
-  await expect(heading).toHaveAccessibleDescription('Step 3 of 7');
-  await expect(progress).toHaveAttribute('value', '3');
+  await expect(heading).toHaveAccessibleDescription('Step 4 of 8');
+  await expect(progress).toHaveAttribute('value', '4');
   const availabilityIntro = page.getByRole('region', { name: 'Two ways to add free time' });
   await expect(availabilityIntro.getByRole('heading', { level: 2 })).toHaveText('Two ways to add free time');
   const timeHeadings = availabilityIntro.getByRole('heading', { level: 3 });
@@ -1004,11 +1023,11 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(page).toHaveURL(`${app.origin}/profile`);
   await expect(page.getByRole('textbox', { name: 'Display name' })).toHaveValue('Saved Name');
   await resume.click();
-  await expect(heading).toHaveAccessibleDescription('Step 3 of 7');
-  await expect(progress).toHaveAttribute('value', '3');
-  await next.click();
-  await expect(heading).toHaveAccessibleDescription('Step 4 of 7');
+  await expect(heading).toHaveAccessibleDescription('Step 4 of 8');
   await expect(progress).toHaveAttribute('value', '4');
+  await next.click();
+  await expect(heading).toHaveAccessibleDescription('Step 5 of 8');
+  await expect(progress).toHaveAttribute('value', '5');
   await expect(nextStepNote).toHaveCount(0);
   await expect(skip).toBeInViewport({ ratio: 1 });
   const weeklySchedule = page.getByRole('region', { name: 'Your usual weekly schedule' });
@@ -1018,8 +1037,8 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(datedHours.getByRole('button', { name: 'Add a one-time date' })).toBeVisible();
   await expect(datedHours.getByText('Add as many dates and times as you like, such as this Saturday morning and next Wednesday evening. These times don’t repeat.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(heading).toHaveAccessibleDescription('Step 3 of 7');
-  await expect(progress).toHaveAttribute('value', '3');
+  await expect(heading).toHaveAccessibleDescription('Step 4 of 8');
+  await expect(progress).toHaveAttribute('value', '4');
   await next.click();
   await expect(page.getByRole('checkbox', { name: 'Monday' })).toBeChecked();
   await skip.click();
@@ -1059,8 +1078,8 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   } finally {
     releasePatch.resolve();
   }
-  await expect(heading).toHaveAccessibleDescription('Step 7 of 7');
-  await expect(progress).toHaveAttribute('value', '7');
+  await expect(heading).toHaveAccessibleDescription('Step 8 of 8');
+  await expect(progress).toHaveAttribute('value', '8');
   await expect(page.getByText('Only crew members can see your bio. You can leave this blank for now. You can add or edit your bio anytime in your Profile Settings.')).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'About Me' })).toHaveValue('I like morning walks.');
   await expect(skip).toHaveCount(0);
@@ -1082,6 +1101,68 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
 });
 
+app('an admin can show setup on a completed member’s next app open or sign-in', async ({ app, page, browser }) => {
+  const member = await browser.newPage();
+  const { origin } = app;
+  const destination = `${origin}/crew?from=setup#crew`;
+  const login = 'setup-peer';
+  try {
+    await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await createViewer(page, member, origin, login, 'Setup Peer');
+    await expect(await member.request.patch(`${origin}/api/me`, {
+      data: { aboutMe: 'Saved bio', email: 'peer@example.com', emailAudience: 'everyone', areas: ['Virtual'] },
+    })).toBeOK();
+    await member.goto(destination);
+    await expect(member.getByRole('heading', { name: 'Crew', exact: true })).toBeVisible();
+
+    await page.goto(`${origin}/admin/members`);
+    const row = page.getByRole('listitem').filter({ hasText: '@' + login });
+    const schedule = row.getByRole('button', { name: 'Show setup on next open' });
+    const feedback = page.getByRole('status').filter({ hasText: 'Setup will open for Setup Peer the next time they open the app.' });
+    await expect(schedule).toBeVisible();
+    await schedule.click();
+    await expect(feedback).toBeVisible();
+    await expect(member.getByRole('heading', { name: 'Crew', exact: true })).toBeVisible();
+
+    await member.getByRole('link', { name: 'Profile', exact: true }).filter({ visible: true }).click();
+    await member.getByRole('button', { name: 'Save profile' }).click();
+    await expect(member.getByRole('status').filter({ hasText: 'Profile saved.' })).toBeVisible();
+    await expect(member).toHaveURL(`${origin}/profile`);
+    const heading = member.getByRole('heading', { level: 1 });
+    await member.goto(destination);
+    await expect(heading).toHaveText('Welcome to Virtue Crew');
+    await expect(heading).toHaveAccessibleDescription('Step 1 of 8');
+    const next = member.getByRole('button', { name: 'Continue', exact: true });
+    await next.click();
+    await next.click();
+    await expect(member.getByRole('textbox', { name: 'Display name' })).toHaveValue('Setup Peer');
+    await member.getByRole('link', { name: 'Close setup' }).click();
+    await expect(member).toHaveURL(`${origin}/profile`);
+    await member.reload();
+    const resume = member.getByRole('link', { name: 'Resume setup' });
+    await resume.click();
+    await expect(heading).toHaveAccessibleDescription('Step 3 of 8');
+    await skipOptionalSetup(member, 3);
+    await expect(member).toHaveURL(destination);
+    const saved = await (await member.request.get(`${origin}/api/me`)).json();
+    expect(saved).toMatchObject({ setupStep: 0, displayName: 'Setup Peer', aboutMe: 'Saved bio',
+      email: 'peer@example.com', emailAudience: 'everyone', areas: ['Virtual'] });
+    await member.reload();
+    await expect(member).toHaveURL(destination);
+    await expect(member.getByRole('heading', { name: 'Crew', exact: true })).toBeVisible();
+
+    await expect(await member.request.post(`${origin}/api/auth/logout`)).toBeOK();
+    await schedule.click();
+    await expect(feedback).toBeVisible();
+    await member.goto(destination);
+    await signIn(member, login);
+    await expect(heading).toHaveText('Welcome to Virtue Crew');
+    await expect(heading).toHaveAccessibleDescription('Step 1 of 8');
+  } finally {
+    await member.close();
+  }
+});
+
 app('the Setup Wizard pins progress and actions while long step content scrolls', async ({ app, page }) => {
   await expect(await page.request.post(app.origin + '/api/auth/login', { data: { username, password } })).toBeOK();
   await expect(await page.request.patch(app.origin + '/api/me', { data: { setupStep: 4 } })).toBeOK();
@@ -1094,7 +1175,7 @@ app('the Setup Wizard pins progress and actions while long step content scrolls'
     await page.setViewportSize(viewport);
     await page.goto(app.origin + '/setup');
     const heading = page.getByRole('heading', { name: 'Add your free time' });
-    const step = page.getByText('Step 4 of 7', { exact: true });
+    const step = page.getByText('Step 5 of 8', { exact: true });
     const progress = page.getByRole('progressbar', { name: 'Setup progress' });
     const back = page.getByRole('button', { name: 'Back', exact: true });
     const skip = page.getByRole('button', { name: 'Skip for now', exact: true });
@@ -1845,14 +1926,15 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
     };
     await user.goto(app.origin);
     await signInUser();
-    await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 1 of 7');
+    await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 1 of 8');
     const next = user.getByRole('button', { name: 'Continue', exact: true });
+    await next.click();
     await next.click();
     await expect(user.getByLabel('Display name')).toHaveValue('Direct Member');
     await next.click();
-    await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 3 of 7');
+    await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 4 of 8');
     await user.goto(app.origin);
-    await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 3 of 7');
+    await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 4 of 8');
     await next.click();
     const weeklySchedule = user.getByRole('region', { name: 'Your usual weekly schedule' });
     const addWeekly = weeklySchedule.getByRole('button', { name: 'Add weekly hours' });
@@ -1888,7 +1970,7 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
     await secondWindow.getByLabel('From', { exact: true }).fill('18:00');
     await secondWindow.getByLabel('Until', { exact: true }).fill('19:00');
     await next.click();
-    await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 5 of 7');
+    await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 6 of 8');
     const freeTime = await (await user.request.get(`${app.origin}/api/me/availability`)).json();
     expect(freeTime.weekly).toEqual([
       { days: [2], start: '09:00', end: '10:00', exceptions: [] },
@@ -1962,7 +2044,7 @@ app('a reactivated crew member can sign in with their existing admin access', as
     await expect(page.getByText('2 members', { exact: true })).toBeVisible();
     await user.goto(`${app.origin}/admin/members`);
     await signIn(user, login);
-    await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 1 of 7');
+    await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 1 of 8');
     await user.getByRole('link', { name: 'Close setup', exact: true }).click();
     await user.getByRole('link', { name: 'Resume setup', exact: true }).click();
     await skipOptionalSetup(user);
@@ -2016,9 +2098,10 @@ app('member actions evenly fill one row at phone and desktop widths', async ({ a
     await page.goto(`${origin}/admin/members`);
     for (const width of [320, 1280]) {
       await page.setViewportSize({ width, height: 800 });
-      await checkRow('layout-active', root ? 4 : 3);
+      await checkRow('layout-active', root ? 5 : 4);
       await checkRow('layout-inactive', root ? 2 : 1);
-      if (!root) await checkRow(username, 1);
+      if (root) await checkRow('dylanh', 1);
+      else await checkRow(username, 2);
     }
   }
 });
@@ -2253,27 +2336,29 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await member.getByRole('button', { name: 'Create account' }).click();
     const setupHeading = member.getByRole('heading', { level: 1 });
     const continueSetup = member.getByRole('button', { name: 'Continue', exact: true });
-    await expect(setupHeading).toHaveAccessibleDescription('Step 1 of 7');
+    await expect(setupHeading).toHaveAccessibleDescription('Step 1 of 8');
     await continueSetup.click();
-    await expect(setupHeading).toHaveAccessibleDescription('Step 2 of 7');
+    await expect(setupHeading).toHaveText('The Crew Code');
+    await continueSetup.click();
+    await expect(setupHeading).toHaveAccessibleDescription('Step 3 of 8');
     const nameField = member.getByLabel('Display name');
     await expect(nameField).toHaveAttribute('required', '');
     await expect(nameField).toHaveValue('');
     await expect(nameField).toHaveAccessibleDescription('This is the name the crew will see. A first name or nickname is fine.');
     await continueSetup.click();
-    await expect(setupHeading).toHaveAccessibleDescription('Step 2 of 7');
+    await expect(setupHeading).toHaveAccessibleDescription('Step 3 of 8');
     await expect(nameField).toBeFocused();
     await member.getByRole('link', { name: 'Close setup', exact: true }).click();
     await expect(nameField).toHaveValue('Crew member');
     await member.getByRole('button', { name: 'Save profile' }).click();
     await expect(member.getByText('Profile saved.', { exact: true })).toBeVisible();
     await member.getByRole('link', { name: 'Resume setup', exact: true }).click();
-    await expect(setupHeading).toHaveAccessibleDescription('Step 2 of 7');
+    await expect(setupHeading).toHaveAccessibleDescription('Step 3 of 8');
     await expect(nameField).toHaveValue('');
     await nameField.fill(displayName);
     await continueSetup.click();
-    await expect(setupHeading).toHaveAccessibleDescription('Step 3 of 7');
-    await skipOptionalSetup(member, 3);
+    await expect(setupHeading).toHaveAccessibleDescription('Step 4 of 8');
+    await skipOptionalSetup(member, 4);
     await expect(member.getByRole('heading', { name: 'Crew', exact: true })).toBeVisible();
     await member.getByRole('link', { name: 'Profile', exact: true }).click();
     await expect(member).toHaveURL(`${app.origin}/profile`);
