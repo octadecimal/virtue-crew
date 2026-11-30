@@ -2,6 +2,7 @@ import { useHookstate } from '@hookstate/core';
 import { ArrowRight, CalendarDays, ChevronRight, Plus, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
+import { meetupDescriptionMaxLength } from '../../server/src/meetup-limits.ts';
 import { AddToCalendar } from './add-to-calendar.jsx';
 import { useAction, useResource } from './api.js';
 import { dateRange, durationLabel, meetupDate, meetupHours, pacificInput, pacificTimestamp } from './time.js';
@@ -145,17 +146,17 @@ function MeetupRow({ meetup, resource }) {
 export function NewMeetup() {
   const { api } = useOutletContext();
   const today = pacificInput(Date.now()).date;
-  const form = useHookstate({ title: '', meetingSpot: '', date: today, durationMinutes: '60' });
+  const form = useHookstate({ title: '', description: '', meetingSpot: '', date: today, durationMinutes: '60' });
   const action = useAction();
   const navigate = useNavigate();
 
   function submit(event) {
     event.preventDefault();
     action.run(async () => {
-      const { title, meetingSpot, date, durationMinutes } = form.get({ noproxy: true });
+      const { title, description, meetingSpot, date, durationMinutes } = form.get({ noproxy: true });
       const { id } = await api('/meetups', {
         method: 'POST',
-        body: { title: title.trim(), meetingSpot: meetingSpot.trim() || null,
+        body: { title: title.trim(), description: description.trim() || null, meetingSpot: meetingSpot.trim() || null,
           startDate: date, endDate: date, durationMinutes: Number(durationMinutes) },
       });
       navigate(`/meetups/${id}`, { replace: true });
@@ -170,6 +171,8 @@ export function NewMeetup() {
       <form className="grid gap-4" onSubmit={submit}>
         <Field label="Title" name="title" required maxLength={120} value={form.title.get()}
           onChange={(event) => form.title.set(event.target.value)} />
+        <Field as="textarea" label="Description" name="description" optional rows={4} maxLength={meetupDescriptionMaxLength}
+          className="resize-y" value={form.description.get()} onChange={(event) => form.description.set(event.target.value)} />
         <Field label="Location" name="meetingSpot" optional maxLength={200} value={form.meetingSpot.get()}
           onChange={(event) => form.meetingSpot.set(event.target.value)} />
         <Field label="Date" name="date" type="date" required value={form.date.get()}
@@ -230,6 +233,7 @@ function MeetupPage({ id }) {
     {!meetup && !error && <Loading />}
     {meetup && <>
       <Intro eyebrow={confirmed ? 'Meetup confirmed' : 'Finding a time'} title={meetup.title}>
+        {meetup.description && <p className="mt-2 whitespace-pre-wrap break-words">{meetup.description}</p>}
         <div className="facts">
           <span className="fact">{dateRange(confirmedDate || meetup.startDate, confirmedDate || meetup.endDate)}</span>
           <span className="fact">{durationLabel(meetup.durationMinutes)} together</span>

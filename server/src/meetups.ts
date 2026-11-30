@@ -7,11 +7,13 @@ import type { EntityManager } from 'typeorm';
 import { activeAvailability, availableMembers, bestDailySuggestion, meetupSuggestions, proposalScheduleFits, suggestionDetails } from './availability';
 import { Accounts } from './auth';
 import { flag, id, object, trimmed } from './input';
+import { meetupDescriptionMaxLength } from './meetup-limits';
 import { dateBounds, day, minute, pacificTime, timestamp, utcDate, type Suggestion, type Window } from './schedule';
 
 interface Meetup {
   id: number;
   title: string;
+  description: string | null;
   start_date: string;
   end_date: string;
   duration_minutes: number;
@@ -169,6 +171,8 @@ export class MeetupController implements OnModuleDestroy {
     const meetup = await this.accounts.asMember(request, async (db, organizer) => {
       const body = object(raw);
       const title = trimmed(body.title, 'Title', 120);
+      const description = body.description == null
+        ? null : trimmed(body.description, 'Description', meetupDescriptionMaxLength, 0) || null;
       dateBounds(body.startDate, body.endDate);
       const duration = body.durationMinutes;
       if (typeof duration !== 'number' || !Number.isInteger(duration) || duration < 1 || duration > 1440) {
@@ -176,9 +180,9 @@ export class MeetupController implements OnModuleDestroy {
       }
       const meetingSpot = optionalMeetingSpot(body.meetingSpot);
       const [meetup] = await db.query<{ id: number }[]>(`
-        INSERT INTO meetups(title, start_date, end_date, duration_minutes, organizer_id, meeting_spot)
-        VALUES (?, ?, ?, ?, ?, ?) RETURNING id
-      `, [title, body.startDate, body.endDate, duration, organizer.id, meetingSpot]);
+        INSERT INTO meetups(title, description, start_date, end_date, duration_minutes, organizer_id, meeting_spot)
+        VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id
+      `, [title, description, body.startDate, body.endDate, duration, organizer.id, meetingSpot]);
       return meetup;
     });
     this.publishChange(meetup.id);
@@ -220,6 +224,7 @@ export class MeetupController implements OnModuleDestroy {
     const organizer = memberId === meetup.organizer_id;
     return {
       ...meetupSummary(meetup),
+      description: meetup.description,
       suggestions: organizer && meetup.confirmed_start === null
         ? await meetupSuggestions(schedules, bounds, memberId, meetup.duration_minutes * minute, Date.now())
         : [],
