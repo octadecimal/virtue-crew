@@ -253,7 +253,7 @@
   }
 
   .chat-message {
-    @apply w-fit max-w-[min(85%,40rem)] self-start rounded-xl rounded-bl-sm bg-secondary px-3 py-2;
+    @apply w-4/5 self-start rounded-xl rounded-bl-sm bg-secondary px-3 py-2;
     overflow-wrap: anywhere;
   }
 
@@ -276,7 +276,7 @@
   }
 
   .chat-jump {
-    @apply absolute bottom-2 right-3 z-[1] shadow-lg;
+    @apply absolute inset-x-0 bottom-2 z-[1] mx-auto w-fit shadow-lg;
   }
 
   .chat-composer {
