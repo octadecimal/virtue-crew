@@ -9,6 +9,15 @@ import type { EntityManager } from 'typeorm';
 import { Accounts } from './auth';
 import { id, object, trimmed } from './input';
 
+const accountChanged = { code: 'CHAT_ACCOUNT_CHANGED', message: 'Your signed-in account changed.' };
+
+function requireCurrentMember(request: Request, memberId: number) {
+  const expected = request.get('x-chat-member-id');
+  if (expected !== undefined && id(expected) !== memberId) {
+    throw new ConflictException({ statusCode: 409, ...accountChanged });
+  }
+}
+
 type Participants = [number, number] | [null, null];
 interface Message {
   id: number;
@@ -55,6 +64,11 @@ export class ChatNotices implements OnModuleDestroy {
     });
     io.use((socket, next) => {
       void this.accounts.asMember(socket.request, async (_db, member) => {
+        const expected = socket.handshake.auth?.memberId;
+        if (expected !== undefined && expected !== member.id) {
+          next(Object.assign(new Error(accountChanged.message), { data: { code: accountChanged.code } }));
+          return;
+        }
         socket.data.memberId = member.id;
         next();
       }).catch(() => next(new Error('Sign in to continue.')));
@@ -96,23 +110,27 @@ export class ChatController {
 
   @Get('threads')
   threads(@Req() request: Request) {
-    return this.accounts.asMember(request, (db, member) => db.query(`
-      WITH activity AS (
-        SELECT member_high AS peer_id, MAX(id) AS latest
-        FROM chat_messages WHERE member_low = ? GROUP BY member_high
-        UNION ALL
-        SELECT member_low, MAX(id)
-        FROM chat_messages WHERE member_high = ? GROUP BY member_low
-      )
-      SELECT m.id AS memberId, m.display_name AS displayName
-      FROM activity JOIN members m ON m.id = activity.peer_id
-      WHERE m.active = 1 ORDER BY activity.latest DESC
-    `, [member.id, member.id]));
+    return this.accounts.asMember(request, (db, member) => {
+      requireCurrentMember(request, member.id);
+      return db.query(`
+        WITH activity AS (
+          SELECT member_high AS peer_id, MAX(id) AS latest
+          FROM chat_messages WHERE member_low = ? GROUP BY member_high
+          UNION ALL
+          SELECT member_low, MAX(id)
+          FROM chat_messages WHERE member_high = ? GROUP BY member_low
+        )
+        SELECT m.id AS memberId, m.display_name AS displayName
+        FROM activity JOIN members m ON m.id = activity.peer_id
+        WHERE m.active = 1 ORDER BY activity.latest DESC
+      `, [member.id, member.id]);
+    });
   }
 
   @Get(['crew/messages', 'dm/:memberId/messages'])
   history(@Req() request: Request, @Param('memberId') memberId?: string, @Query() query?: Record<string, unknown>) {
     return this.accounts.asMember(request, async (db, member) => {
+      requireCurrentMember(request, member.id);
       const { before, after } = query ?? {};
       if (before !== undefined && after !== undefined) throw new BadRequestException('Choose one message cursor.');
       const cursor = before === undefined && after === '0' ? 0 : before ?? after;
@@ -129,6 +147,7 @@ export class ChatController {
   @Post(['crew/messages', 'dm/:memberId/messages'])
   async send(@Req() request: Request, @Body() raw: unknown, @Param('memberId') memberId?: string) {
     const { message, thread, inserted } = await this.accounts.asMember(request, async (db, member) => {
+      requireCurrentMember(request, member.id);
       const input = object(raw);
       if (Object.keys(input).some(field => !['body', 'clientId'].includes(field))) {
         throw new BadRequestException('Unknown message field.');

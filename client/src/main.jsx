@@ -104,7 +104,7 @@ function Protected(props) {
   if (!props.member) {
     return <Navigate to={`/login?${new URLSearchParams({ next: pathname + search + hash })}`} replace />;
   }
-  return <Shell key={props.member.id} {...props} />;
+  return <Shell key={`${props.member.id}:${props.member.username}`} {...props} />;
 }
 
 function Shell({ member, setMember, api }) {

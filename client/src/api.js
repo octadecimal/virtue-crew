@@ -1,6 +1,9 @@
 import { useHookstate } from '@hookstate/core';
 import { useEffect, useReducer, useState } from 'react';
 
+export const sessionChangeKey = 'virtue-crew:session-change';
+const sessionWrites = new Set(['/auth/login', '/auth/register', '/auth/reset', '/auth/logout', '/admin/database/reset']);
+
 export async function request(path, { body, headers, ...options } = {}) {
   const response = await fetch(`/api${path}`, {
     ...options,
@@ -10,7 +13,14 @@ export async function request(path, { body, headers, ...options } = {}) {
   const data = response.headers.get('content-type')?.includes('application/json') ? await response.json() : null;
   if (!response.ok) {
     const message = Array.isArray(data?.message) ? data.message.join(' ') : data?.message;
-    throw Object.assign(new Error(message || 'Something went wrong. Try again.'), { status: response.status });
+    throw Object.assign(new Error(message || 'Something went wrong. Try again.'), { status: response.status, code: data?.code });
+  }
+  if (options.method === 'POST' && sessionWrites.has(path)) {
+    try {
+      localStorage.setItem(sessionChangeKey, String(performance.timeOrigin + performance.now()));
+    } catch {
+      // Session requests also verify identity when cross-tab storage is unavailable.
+    }
   }
   return data;
 }

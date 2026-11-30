@@ -1773,10 +1773,11 @@ test('root can remove tracked demo data while preserving user data and its depen
 });
 const chatPath = '/api/chat/socket.io';
 
-function chatSocket(t, call, cookie, headers = {}, transport = 'websocket') {
+function chatSocket(t, call, cookie, headers = {}, transport = 'websocket', auth) {
   const socket = io(call.origin, {
     path: chatPath,
     transports: [transport],
+    auth,
     extraHeaders: { Cookie: cookie ?? '', ...headers },
     reconnection: false,
     autoConnect: false,
@@ -1869,8 +1870,19 @@ test('chat sockets authorize origin and sessions and only notify the conversatio
     assert.equal(rejected.connected, false);
   }
 
+  const stale = chatSocket(t, call, peer, { Origin: call.origin }, 'websocket', { memberId: 1 });
+  const staleOutcome = Promise.race([
+    receive(stale, 'connect_error').then(([error]) => ({ error })),
+    receive(stale, 'connect').then(() => ({ connected: true })),
+  ]);
+  stale.connect();
+  const { connected, error } = await staleOutcome;
+  assert.equal(connected, undefined);
+  assert.deepEqual(error.data, { code: 'CHAT_ACCOUNT_CHANGED' });
+  assert.equal(stale.connected, false);
+
   const sockets = [admin, peer, outsider].map((cookie, index) =>
-    chatSocket(t, call, cookie, { Origin: call.origin }, index === 2 ? 'polling' : 'websocket'));
+    chatSocket(t, call, cookie, { Origin: call.origin }, index === 2 ? 'polling' : 'websocket', { memberId: index + 1 }));
   const ready = sockets.map(socket => receive(socket, 'connect'));
   sockets.forEach(socket => socket.connect());
   await Promise.all(ready);
@@ -1939,4 +1951,35 @@ test('chat preserves referenced demo members on cleanup and clears messages on a
   const newRoot = (await loginRoot()).cookie;
   assert.deepEqual((await call(crew, { cookie: newRoot })).data, []);
   assert.deepEqual((await call('/chat/threads', { cookie: newRoot })).data, []);
+});
+
+test('chat requests from a stale tab cannot use a newly signed-in account', async t => {
+  const { call, admin } = await fixture(t);
+  const { cookie: peer } = await register(call, await invite(call, admin), 'peer');
+  const { data: { id: oldId } } = await call('/me', { cookie: admin });
+  const { data: { id: currentId } } = await call('/me', { cookie: peer });
+  const stale = { cookie: peer, headers: { 'X-Chat-Member-Id': String(oldId) } };
+  const current = { cookie: peer, headers: { 'X-Chat-Member-Id': String(currentId) } };
+  const crew = '/chat/crew/messages';
+  const dm = `/chat/dm/${oldId}/messages`;
+  const body = { body: 'Current account message', clientId: 'account-check' };
+
+  const sent = await call(dm, { ...current, method: 'POST', body });
+  assert.equal(sent.status, 201);
+  for (const route of ['/chat/threads', crew, dm]) {
+    const response = await call(route, stale);
+    assert.equal(response.status, 409);
+    assert.equal(response.data.code, 'CHAT_ACCOUNT_CHANGED');
+    assert.equal(JSON.stringify(response.data).includes(body.body), false);
+  }
+  for (const route of [crew, dm]) {
+    const response = await call(route, { ...stale, method: 'POST', body: { body: 'Stale write', clientId: 'stale' } });
+    assert.equal(response.status, 409);
+    assert.equal(response.data.code, 'CHAT_ACCOUNT_CHANGED');
+  }
+  assert.deepEqual((await call(dm, current)).data, [sent.data]);
+  assert.deepEqual((await call(crew, current)).data, []);
+  assert.deepEqual((await call('/chat/threads', current)).data, [{ memberId: oldId, displayName: 'crew-admin' }]);
+  assert.equal((await call(crew, { cookie: peer, headers: { 'X-Chat-Member-Id': 'bad' } })).status, 400);
+  assert.equal((await call(dm, { headers: current.headers })).status, 401);
 });

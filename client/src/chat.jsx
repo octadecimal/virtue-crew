@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useOutletContext, useParams } from 'react-router-dom';
 import { io } from 'socket.io-client';
-import { useResource } from './api.js';
+import { sessionChangeKey, useResource } from './api.js';
 import { pacificTimestamp } from './time.js';
 import { Button, Field, Intro, Loading, RequestError } from './ui.jsx';
 
@@ -9,57 +9,97 @@ const pageSize = 50;
 const maxMessageLength = 2000;
 
 export function Chat() {
-  const { api, member, setMember } = useOutletContext();
-  const { data: threads, error, refresh } = useResource('/chat/threads', api);
+  const { api, crew, member: { id: memberId, username }, setMember } = useOutletContext();
   const [updates] = useState(() => new EventTarget());
-  const [connected, setConnected] = useState(navigator.onLine);
+  const [connected, setConnected] = useState(false);
+  const [verified, setVerified] = useState(false);
+  const recheck = useRef(null);
+  const chatApi = useCallback(async (path, options) => {
+    try {
+      return await api(path, { ...options, headers: { 'X-Chat-Member-Id': String(memberId) } });
+    } catch (error) {
+      if (!options?.signal?.aborted && error.code === 'CHAT_ACCOUNT_CHANGED') recheck.current?.();
+      throw error;
+    }
+  }, [api, memberId]);
+  const { data: threads, error, refresh } = useResource(verified ? '/chat/threads' : null, chatApi);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    const socket = io({ path: '/api/chat/socket.io', autoConnect: false });
-    const notify = () => updates.dispatchEvent(new Event('change'));
-    const disconnected = () => setConnected(false);
-    const revalidateSession = async () => {
+    const socket = io({ path: '/api/chat/socket.io', autoConnect: false, auth: { memberId } });
+    let check;
+    let identityVerified = false;
+    const setIdentityVerified = value => {
+      identityVerified = value;
+      setVerified(value);
+    };
+    const notify = () => {
+      if (identityVerified) updates.dispatchEvent(new Event('change'));
+    };
+    const suspend = () => {
+      check?.abort();
+      check = undefined;
+      setIdentityVerified(false);
+      setConnected(false);
+    };
+    async function verify(reconnect = false) {
+      if (check || !navigator.onLine) return;
+      setIdentityVerified(false);
+      const verification = check = new AbortController();
+      const { signal } = verification;
       try {
         const current = await api('/me', { signal });
         if (signal.aborted) return;
-        if (current.id === member.id) socket.connect();
-        else setMember(current);
+        if (current.id !== memberId || current.username !== username) {
+          setMember(current);
+          return;
+        }
+        setIdentityVerified(true);
+        setConnected(socket.connected);
+        if (reconnect && !socket.active) socket.connect();
+        notify();
       } catch {
         // The authenticated API handles an expired session.
+      } finally {
+        if (check === verification) check = undefined;
       }
-    };
+    }
+    recheck.current = verify;
     const disconnect = reason => {
-      disconnected();
-      if (reason === 'io server disconnect') revalidateSession();
+      suspend();
+      if (reason === 'io server disconnect') verify(true);
     };
-    const connectedAgain = () => {
-      setConnected(navigator.onLine);
-      notify();
+    const connectError = () => {
+      setConnected(false);
+      if (!socket.active || !identityVerified) verify();
     };
-    const online = () => {
-      setConnected(socket.connected);
-      if (socket.active) notify();
-      else revalidateSession();
+    const connect = () => verify();
+    const online = () => verify(true);
+    const sessionChanged = event => {
+      if (event.key !== sessionChangeKey) return;
+      suspend();
+      window.location.reload();
     };
-    socket.on('connect', connectedAgain);
+    socket.on('connect', connect);
     socket.on('disconnect', disconnect);
-    socket.on('connect_error', disconnected);
+    socket.on('connect_error', connectError);
     socket.on('chat:changed', notify);
-    window.addEventListener('offline', disconnected);
+    window.addEventListener('offline', suspend);
     window.addEventListener('online', online);
+    window.addEventListener('storage', sessionChanged);
     updates.addEventListener('change', refresh);
     socket.connect();
+    verify();
     return () => {
-      controller.abort();
+      recheck.current = null;
+      check?.abort();
       socket.removeAllListeners();
       socket.disconnect();
       updates.removeEventListener('change', refresh);
-      window.removeEventListener('offline', disconnected);
+      window.removeEventListener('offline', suspend);
       window.removeEventListener('online', online);
+      window.removeEventListener('storage', sessionChanged);
     };
-  }, [api, member.id, refresh, setMember, updates]);
+  }, [api, memberId, username, refresh, setMember, updates]);
 
   return (
     <div className="chat-layout">
@@ -74,7 +114,7 @@ export function Chat() {
       </div>
       <div className="min-w-0">
         {!connected && <p className="hint mb-2" role="status">Reconnecting to chat…</p>}
-        <Outlet context={{ api, updates }} />
+        <Outlet context={{ api: chatApi, crew, updates, verified }} />
       </div>
     </div>
   );
@@ -82,14 +122,14 @@ export function Chat() {
 
 export function ChatConversation() {
   const { memberId } = useParams();
-  const { api, updates } = useOutletContext();
-  const participant = useResource(memberId ? `/crew/${encodeURIComponent(memberId)}` : null, api);
-  const title = memberId ? participant.data?.displayName ?? 'Direct message' : 'Crew Chat';
+  const { api, crew, updates, verified } = useOutletContext();
+  const participant = crew.data?.find(person => String(person.id) === memberId);
+  const title = memberId ? participant?.displayName ?? 'Direct message' : 'Crew Chat';
   const path = memberId ? `/chat/dm/${encodeURIComponent(memberId)}/messages` : '/chat/crew/messages';
-  return <ChatThread key={path} title={title} path={path} api={api} updates={updates} />;
+  return <ChatThread key={path} title={title} path={path} api={api} updates={updates} verified={verified} />;
 }
 
-function ChatThread({ title, path, api, updates }) {
+function ChatThread({ title, path, api, updates, verified }) {
   const [messages, setMessages] = useState(null);
   const [hasOlder, setHasOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -98,18 +138,31 @@ function ChatThread({ title, path, api, updates }) {
   const [sendError, setSendError] = useState('');
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
   const controller = useRef(null);
   const attempt = useRef(null);
+  const newestId = useRef(null);
   const history = useRef(null);
   const followLatest = useRef(true);
   const latestId = messages?.at(-1)?.id;
-  const notify = () => updates.dispatchEvent(new Event('change'));
+  const notify = useCallback(() => updates.dispatchEvent(new Event('change')), [updates]);
+  const makeUnavailable = useCallback(() => {
+    controller.current.abort();
+    newestId.current = null;
+    attempt.current = null;
+    setUnavailable(true);
+    setMessages(null);
+    setDraft('');
+    notify();
+  }, [notify]);
 
   useEffect(() => {
+    if (!verified) return;
     const lifetime = new AbortController();
     controller.current = lifetime;
     const { signal } = lifetime;
-    let newestId = null;
+    setLoadingOlder(false);
+    setSending(false);
     let pending = false;
     let requested = false;
 
@@ -121,19 +174,23 @@ function ChatThread({ title, path, api, updates }) {
       while (requested && !signal.aborted) {
         requested = false;
         try {
-          const page = await api(newestId === null ? path : `${path}?after=${newestId}`, { signal });
+          const cursor = newestId.current;
+          const page = await api(cursor === null ? path : `${path}?after=${cursor}`, { signal });
           if (signal.aborted) break;
-          if (newestId === null) {
+          if (cursor === null) {
             setMessages(page);
             setHasOlder(page.length === pageSize);
+            setUnavailable(false);
           } else if (page.length) {
             setMessages(previous => [...previous, ...page]);
             if (page.length === pageSize) requested = true;
           }
-          newestId = page.at(-1)?.id ?? newestId ?? 0;
+          newestId.current = page.at(-1)?.id ?? cursor ?? 0;
           setSyncError('');
         } catch (error) {
-          if (!signal.aborted) setSyncError(error.message);
+          if (signal.aborted) break;
+          if (error.status === 404) makeUnavailable();
+          else setSyncError(error.message);
         }
       }
       pending = false;
@@ -145,11 +202,11 @@ function ChatThread({ title, path, api, updates }) {
       lifetime.abort();
       updates.removeEventListener('change', sync);
     };
-  }, [api, path, updates]);
+  }, [api, makeUnavailable, path, updates, verified]);
 
   useLayoutEffect(() => {
     if (followLatest.current && history.current) history.current.scrollTop = history.current.scrollHeight;
-  }, [latestId]);
+  }, [latestId, verified]);
 
   async function loadOlder() {
     const { signal } = controller.current;
@@ -161,7 +218,10 @@ function ChatThread({ title, path, api, updates }) {
       setMessages(previous => [...page, ...previous]);
       setHasOlder(page.length === pageSize);
     } catch (error) {
-      if (!signal.aborted) setOlderError(error.message);
+      if (!signal.aborted) {
+        if (error.status === 404) makeUnavailable();
+        else setOlderError(error.message);
+      }
     } finally {
       if (!signal.aborted) setLoadingOlder(false);
     }
@@ -170,7 +230,7 @@ function ChatThread({ title, path, api, updates }) {
   async function send(event) {
     event.preventDefault();
     const body = draft.trim();
-    if (!body || sending) return;
+    if (!verified || !body || sending) return;
     const { signal } = controller.current;
     if (attempt.current?.body !== body) {
       const clientId = crypto.randomUUID?.() ?? Array.from(
@@ -188,11 +248,17 @@ function ChatThread({ title, path, api, updates }) {
       followLatest.current = true;
       notify();
     } catch (error) {
-      if (!signal.aborted) setSendError(error.message);
+      if (!signal.aborted) {
+        if (error.status === 404) makeUnavailable();
+        else setSendError(error.message);
+      }
     } finally {
       if (!signal.aborted) setSending(false);
     }
   }
+
+  if (!verified) return <Intro title="Chat" />;
+  if (unavailable) return <><Intro title={title} /><RequestError>This conversation is unavailable.</RequestError></>;
 
   return (
     <>

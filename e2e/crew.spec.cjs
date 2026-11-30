@@ -164,11 +164,9 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     await member.goto(app.origin);
     const memberNav = member.getByRole('navigation', { name: 'Main navigation' });
     await expect(memberNav.getByRole('link', { name: 'Admin', exact: true })).toHaveCount(0);
-    await Promise.all([
-      member.waitForResponse(`${app.origin}/api/chat/crew/messages?after=0`),
-      memberNav.getByRole('link', { name: 'Chat', exact: true }).click(),
-    ]);
+    await memberNav.getByRole('link', { name: 'Chat', exact: true }).click();
     await expect(member.getByText('No messages yet.', { exact: true })).toBeVisible();
+    await expect(member.getByRole('status').filter({ hasText: 'Reconnecting' })).toHaveCount(0);
     await send(admin, 'Hello, crew!');
     await expect(member.getByText('Hello, crew!', { exact: true })).toBeVisible();
     await expect(member.getByRole('log').getByText(author.displayName, { exact: true })).toBeVisible();
@@ -211,6 +209,94 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     await expect(history.getByText('Private reply', { exact: true })).toBeVisible();
   } finally {
     await Promise.all([adminDevice.close(), memberDevice.close()]);
+  }
+});
+
+app('a stale chat tab verifies shared account changes and clears the previous account’s conversation', async ({ app, context, browser }) => {
+  const device = await browser.newContext();
+  const page = await device.newPage();
+  const login = name => device.request.post(`${app.origin}/api/auth/login`, { data: { username: name, password } });
+  try {
+    await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    const admin = await (await context.request.get(`${app.origin}/api/me`)).json();
+    for (const [name, body] of [['first-chat-account', 'First account only'], ['second-chat-account', 'Second account only']]) {
+      await createViewer(context, device, app.origin, name);
+      const peer = await (await device.request.get(`${app.origin}/api/me`)).json();
+      await expect(await context.request.post(`${app.origin}/api/chat/dm/${peer.id}/messages`, {
+        data: { body, clientId: name },
+      })).toBeOK();
+    }
+    await expect(await login('first-chat-account')).toBeOK();
+    await page.goto(`${app.origin}/chat/dm/${admin.id}`);
+    const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+    const send = page.getByRole('button', { name: 'Send', exact: true });
+    await expect(page.getByText('First account only', { exact: true })).toBeVisible();
+    await draft.fill('Draft for the first account');
+
+    await expect(await login('second-chat-account')).toBeOK();
+    await send.click();
+    await expect(page.getByText('Second account only', { exact: true })).toBeVisible();
+    await expect(page.getByText('First account only', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Draft for the first account', { exact: true })).toHaveCount(0);
+    await expect(draft).toHaveValue('');
+    const messages = await (await device.request.get(`${app.origin}/api/chat/dm/${admin.id}/messages`)).json();
+    expect(messages.map(({ body }) => body)).toEqual(['Second account only']);
+
+    await draft.fill('Draft for the second account');
+    await device.setOffline(true);
+    await expect(page.getByRole('status').filter({ hasText: 'Reconnecting' })).toBeVisible();
+    await expect(send).toBeHidden();
+    await expect(await login('first-chat-account')).toBeOK();
+    await device.setOffline(false);
+    await expect(page.getByText('First account only', { exact: true })).toBeVisible();
+    await expect(page.getByText('Second account only', { exact: true })).toHaveCount(0);
+    await expect(draft).toHaveValue('');
+
+    await device.setOffline(true);
+    await expect(await device.request.post(`${app.origin}/api/auth/logout`)).toBeOK();
+    await device.setOffline(false);
+    await expect(page).toHaveURL(/\/login\?next=/);
+    await expect(page.getByText('First account only', { exact: true })).toHaveCount(0);
+
+    await signIn(page, 'first-chat-account');
+    await expect(page.getByText('First account only', { exact: true })).toBeVisible();
+    const otherTab = await device.newPage();
+    await otherTab.goto(`${app.origin}/profile`);
+    await otherTab.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(page).toHaveURL(/\/login\?next=/);
+    await expect(page.getByText('First account only', { exact: true })).toHaveCount(0);
+  } finally {
+    await device.close();
+  }
+});
+
+app('a DM becomes unavailable when its recipient is deactivated', async ({ app, page, context, browser }) => {
+  const device = await browser.newContext();
+  try {
+    await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await createViewer(context, device, app.origin, 'inactive-chat-peer');
+    const peer = await (await device.request.get(`${app.origin}/api/me`)).json();
+    const path = `${app.origin}/chat/dm/${peer.id}`;
+    await expect(await context.request.post(`${app.origin}/api/chat/dm/${peer.id}/messages`, {
+      data: { body: 'An existing private message', clientId: 'existing-private-message' },
+    })).toBeOK();
+    await page.goto(path);
+    await expect(page.getByText('An existing private message', { exact: true })).toBeVisible();
+    const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+    await draft.fill('Can you see this?');
+    await expect(await context.request.patch(`${app.origin}/api/admin/members/${peer.id}`, {
+      data: { active: false },
+    })).toBeOK();
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(page.getByRole('alert')).toHaveText('This conversation is unavailable.');
+    await expect(page.getByText('An existing private message', { exact: true })).toHaveCount(0);
+    await expect(draft).toHaveCount(0);
+    await expect(page.getByRole('navigation', { name: 'Conversations' }).getByRole('link', { name: peer.displayName, exact: true })).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole('alert')).toHaveText('This conversation is unavailable.');
+    await expect(draft).toHaveCount(0);
+  } finally {
+    await device.close();
   }
 });
 
