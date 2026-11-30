@@ -17,14 +17,34 @@ cd releases
 exec 9>.deploy.lock
 flock --timeout 60 9
 
-current=$(readlink current || true)
-if [[ -n $current && ! $current =~ $release_pattern ]]; then
-  echo 'Invalid current release pointer' >&2
-  exit 1
-fi
+read_release_pointer() {
+  local pointer=$1 target
+  if [[ ! -e $pointer && ! -L $pointer ]]; then return 0; fi
+  if ! IFS= read -r -d '' target < <(readlink -z -- "$pointer") ||
+     [[ ! $target =~ $release_pattern || ! -d $target || -L $target ]]; then
+    echo "Invalid $pointer release pointer" >&2
+    return 1
+  fi
+  printf '%s\n' "$target"
+}
+
 if [[ -z $release ]]; then
+  current=$(readlink current || true)
+  if [[ -n $current && ! $current =~ $release_pattern ]]; then
+    echo 'Invalid current release pointer' >&2
+    exit 1
+  fi
   release=$(readlink previous)
   [[ $release =~ $release_pattern && -d $release ]]
+else
+  current=$(read_release_pointer current)
+  previous=$(read_release_pointer previous)
+  for candidate in *; do
+    if [[ $candidate =~ $release_pattern && -d $candidate && ! -L $candidate &&
+          $candidate != "$current" && $candidate != "$previous" && $candidate != "$release" ]]; then
+      rm -rf -- "$candidate"
+    fi
+  done
 fi
 
 stage=$(mktemp -d .incoming.XXXXXXXX)
