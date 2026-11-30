@@ -1,11 +1,12 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useHookstate } from '@hookstate/core';
 import { NavLink, useOutletContext } from 'react-router-dom';
 import { ActivityLog } from './activity-log.jsx';
 import { useAction, useResource } from './api.js';
 import { ChangelogEntries } from './changelog.jsx';
 import { ConfirmModeration } from './moderation.jsx';
+import { revealNavigationLink } from './navigation.js';
 import { pacificTimestamp } from './time.js';
 import { AppVersion, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
 
@@ -13,21 +14,25 @@ const invitationMessage = 'You’re invited to join Virtue Crew! It’s a privat
 
 export function Admin({ section }) {
   const { member } = useOutletContext();
+  const tabs = useRef(null);
+  useLayoutEffect(() => {
+    const activeTab = tabs.current?.querySelector('[aria-current="page"]');
+    if (activeTab) revealNavigationLink(activeTab);
+  }, [section, member.isAdmin]);
   if (!member.isAdmin) {
     return <Intro title="Admin access required" summary="Only crew admins can manage access." />;
   }
   return (
     <>
       <Intro eyebrow="Crew management" title="Admin" summary="Manage access to your private crew." />
-      <nav className="subnav" aria-label="Admin sections">
+      <nav className="subnav" aria-label="Admin sections" ref={tabs}
+        onFocus={({ target }) => revealNavigationLink(target)}>
         <NavLink to="/admin/invites">Invites</NavLink>
         <NavLink to="/admin/members">Members</NavLink>
         <NavLink to="/admin/users">Users</NavLink>
         <NavLink to="/admin/activity">Activity</NavLink>
-        <div className="flex gap-x-5">
-          <NavLink to="/admin/changelog">Changelog</NavLink>
-          <NavLink to="/admin/developer">Developer</NavLink>
-        </div>
+        <NavLink to="/admin/changelog">Changelog</NavLink>
+        <NavLink to="/admin/developer">Developer</NavLink>
       </nav>
       {section === 'changelog' && <Changelog />}
       {section === 'developer' && <Developer />}
@@ -226,11 +231,12 @@ function Users() {
       {data && (data.length ? (
         <div className="overflow-x-auto mt-3">
           <table className="w-full text-left text-sm">
-            <thead><tr><th scope="col" className="p-2">Username</th><th scope="col" className="p-2">Last login</th><th scope="col" className="p-2">Role</th></tr></thead>
+            <thead><tr><th scope="col" className="p-2">Username</th><th scope="col" className="p-2">Last login</th><th scope="col" className="p-2">Role</th><th scope="col" className="p-2">Notifications</th></tr></thead>
             <tbody>{data.map(user => <tr key={user.id} className="border-t border-border">
               <th scope="row" className="p-2 break-all">{user.username}{!user.active && <span className="hint block">Deactivated</span>}</th>
               <td className="p-2">{user.lastLoginAt ? pacificTimestamp(user.lastLoginAt) : 'No sign-in recorded'}</td>
               <td className="p-2">{user.isAdmin ? 'Admin' : 'Member'}</td>
+              <td className="p-2">{user.notificationsEnabled ? 'Enabled' : 'Not enabled'}</td>
             </tr>)}</tbody>
           </table>
         </div>
@@ -370,9 +376,35 @@ function NewLink({ current, invite }) {
   );
 }
 
+function TestNotification({ person, disabled, refresh }) {
+  const { api } = useOutletContext();
+  const action = useAction();
+
+  function send() {
+    action.run(async () => {
+      try {
+        return await api(`/admin/members/${person.id}/test-notification`, { method: 'POST' });
+      } finally {
+        refresh();
+      }
+    }, ({ queued }) => queued
+      ? `Test notification for ${person.displayName} queued on ${queued} ${queued === 1 ? 'device' : 'devices'}.`
+      : `No eligible devices for ${person.displayName}.`);
+  }
+
+  return (
+    <div className="mt-2">
+      <Button variant="quiet" disabled={disabled || !person.notificationsEnabled || action.pending} onClick={send}>
+        Send test notification
+      </Button>
+      <Feedback action={action} className="empty:mt-0 empty:min-h-0" />
+    </div>
+  );
+}
+
 function Members({ generate, generating, onDeleted }) {
   const { api, member, crew } = useOutletContext();
-  const { data, error, refresh } = useResource('/admin/members', api);
+  const { data, error, refresh, refreshing } = useResource('/admin/members', api);
   const action = useAction();
   const canDelete = member.username.toLowerCase() === 'dylanh';
 
@@ -464,6 +496,7 @@ function Members({ generate, generating, onDeleted }) {
                   )}
                 </div>
               )}
+              <TestNotification person={person} refresh={refresh} disabled={refreshing || Boolean(error) || generating || action.pending} />
             </li>
           ))}
         </ul>

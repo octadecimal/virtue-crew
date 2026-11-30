@@ -2239,14 +2239,26 @@ app('Admin Changelog restores a deep link and renders release history for admins
     await signIn(admin, username);
     await expect(admin).toHaveURL(url);
     const tabs = admin.getByRole('navigation', { name: 'Admin sections' });
-    await expect(tabs.getByRole('link')).toHaveText(['Invites', 'Members', 'Users', 'Activity', 'Changelog', 'Developer']);
+    const links = tabs.getByRole('link');
+    await expect(links).toHaveText(['Invites', 'Members', 'Users', 'Activity', 'Changelog', 'Developer']);
     const changelogTab = tabs.getByRole('link', { name: 'Changelog' });
     const developerTab = tabs.getByRole('link', { name: 'Developer' });
+    async function expectDeveloperTabInView() {
+      await expect(developerTab).toBeInViewport();
+      await expect.poll(() => developerTab.evaluate(link => {
+        const tab = link.getBoundingClientRect();
+        const strip = link.parentElement.getBoundingClientRect();
+        return Math.max(strip.left - tab.left, tab.right - strip.right);
+      })).toBeLessThanOrEqual(1);
+    }
     await expect(changelogTab).toHaveAttribute('aria-current', 'page');
-    const changelogBox = await changelogTab.boundingBox();
-    const developerBox = await developerTab.boundingBox();
-    expect(changelogBox.y).toBe(developerBox.y);
-    expect(changelogBox.x + changelogBox.width).toBeLessThan(developerBox.x);
+    const rows = await links.evaluateAll(links => links.map(link => link.getBoundingClientRect().top));
+    expect(new Set(rows).size).toBe(1);
+    expect(await admin.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    await links.first().focus();
+    for (let index = 1; index < rows.length; index++) await admin.keyboard.press('Tab');
+    await expect(developerTab).toBeFocused();
+    await expectDeveloperTabInView();
     const changelog = admin.getByRole('region', { name: 'Changelog' });
     await expect(changelog.getByRole('heading', { level: 3 }).last()).toHaveText('v1.0.0');
     await expect(changelog.getByText('chore: initialize repository', { exact: true })).toBeVisible();
@@ -2254,6 +2266,12 @@ app('Admin Changelog restores a deep link and renders release history for admins
     await developerTab.click();
     await changelogTab.click();
     await expect(admin).toHaveURL(url);
+
+    await admin.goto(`${app.origin}/admin/developer`);
+    await expect(developerTab).toHaveAttribute('aria-current', 'page');
+    await expectDeveloperTabInView();
+    await expect(admin.getByRole('main')).toBeFocused();
+    expect(await admin.evaluate(() => window.scrollY)).toBe(0);
 
     await createViewer(admin, member, app.origin, 'changelog-member');
     await member.goto(url);
@@ -2287,12 +2305,18 @@ app('signed-in members can read and dismiss the header changelog on desktop and 
     for (const width of [561, 760, 1200, 1201, 1280]) {
       await admin.setViewportSize({ width, height: 425 });
       const tagline = await admin.getByText('One day at a time, together.', { exact: true }).boundingBox();
-      const lastLink = await admin.getByRole('navigation', { name: 'Main navigation' })
-        .getByRole('link', { name: 'Admin' }).boundingBox();
+      const nav = admin.getByRole('navigation', { name: 'Main navigation' });
+      const rows = await nav.getByRole('link').evaluateAll(links => links.map(link => link.getBoundingClientRect().top));
+      expect(new Set(rows).size, `Navigation wraps at ${width}px`).toBe(1);
+      const lastLink = nav.getByRole('link', { name: 'Admin' });
+      const navBox = await nav.boundingBox();
       expect(tagline.width).toBeGreaterThan(0);
-      expect(lastLink.x + lastLink.width).toBeLessThanOrEqual(width);
-      expect(lastLink.x + lastLink.width <= tagline.x || lastLink.y >= tagline.y + tagline.height,
+      expect(navBox.x + navBox.width).toBeLessThanOrEqual(width);
+      expect(navBox.x + navBox.width <= tagline.x || navBox.y >= tagline.y + tagline.height,
         `Navigation and tagline overlap at ${width}px`).toBe(true);
+      await nav.getByRole('link').first().focus();
+      await lastLink.focus();
+      await expect(lastLink, `Admin navigation link is clipped at ${width}px`).toBeInViewport({ ratio: 0.99 });
     }
   } finally {
     await admin.close();
@@ -2531,6 +2555,54 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
   }
 });
 
+app('an admin can check notification status and queue a test from a member card', async ({ app, page }) => {
+  const { origin } = app;
+  await page.goto(`${origin}/login`);
+  await signIn(page, username);
+  await expect(page.getByRole('link', { name: 'Virtue Crew' })).toBeVisible();
+  const list = `${origin}/api/admin/members`;
+  await expect(await page.request.post(list, { data: {
+    username: 'test-target', password, displayName: 'Test Target',
+  } })).toBeOK();
+  const members = await (await page.request.get(list)).json();
+  const target = members.find(member => member.username === 'test-target');
+  let enabled = true;
+  await page.route(list, route => route.fulfill({ json: members.map(member => ({
+    ...member, notificationsEnabled: member.id === target.id && enabled,
+  })) }));
+
+  await page.goto(`${origin}/admin/users`);
+  await expect(page.getByRole('columnheader', { name: 'Notifications' })).toBeVisible();
+  await expect(page.getByRole('row', { name: /test-target/ }).getByRole('cell', { name: 'Enabled', exact: true })).toBeVisible();
+  await expect(page.getByRole('row', { name: /e2e-admin/ }).getByRole('cell', { name: 'Not enabled', exact: true })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Members', exact: true }).click();
+  const card = name => page.getByRole('listitem').filter({ hasText: `@${name}` });
+  const send = name => card(name).getByRole('button', { name: 'Send test notification' });
+  await expect(send(username)).toBeDisabled();
+  const targetButton = send('test-target');
+  let requests = 0;
+  const waitForRelease = Promise.withResolvers();
+  await page.route(`${list}/${target.id}/test-notification`, async route => {
+    expect(route.request().method()).toBe('POST');
+    requests++;
+    if (requests === 1) await waitForRelease.promise;
+    await route.fulfill({ json: { queued: enabled ? 2 : 0 } });
+  });
+  await targetButton.click();
+  await expect(targetButton).toBeDisabled();
+  waitForRelease.resolve();
+  const status = card('test-target').getByRole('status');
+  await expect(status).toHaveText('Test notification for Test Target queued on 2 devices.');
+  await expect(targetButton).toBeEnabled();
+
+  enabled = false;
+  await targetButton.click();
+  await expect(status).toHaveText('No eligible devices for Test Target.');
+  await expect(targetButton).toBeDisabled();
+  expect(requests).toBe(2);
+});
+
 app('a reactivated crew member can sign in with their existing admin access', async ({ app, page, appBrowser: browser }) => {
   const login = 'returning-member';
   const user = await browser.newPage();
@@ -2578,7 +2650,7 @@ app('a reactivated crew member can sign in with their existing admin access', as
   }
 });
 
-app('member actions evenly fill one row at phone and desktop widths', async ({ app, page }) => {
+app('member actions evenly fill one row with the test notification below at phone and desktop widths', async ({ app, page }) => {
   const origin = await app.configureRoot();
   const login = name => page.request.post(`${origin}/api/auth/login`, { data: { username: name, password } });
   await expect(await login(username)).toBeOK();
@@ -2593,15 +2665,18 @@ app('member actions evenly fill one row at phone and desktop widths', async ({ a
 
   async function checkRow(name, count) {
     const card = page.getByRole('listitem').filter({ hasText: '@' + name });
-    await expect(card.getByRole('button')).toHaveCount(count);
-    const { left, right, buttons } = await card.evaluate(node => {
+    await expect(card.locator('.member-actions').getByRole('button')).toHaveCount(count);
+    const testButton = card.getByRole('button', { name: 'Send test notification', exact: true });
+    await expect(testButton).toBeVisible();
+    const { left, right, bottom, buttons } = await card.evaluate(node => {
       const panel = node.getBoundingClientRect();
       const styles = getComputedStyle(node);
       const zoom = node.currentCSSZoom;
       return {
         left: panel.left + (parseFloat(styles.paddingLeft) + parseFloat(styles.borderLeftWidth)) * zoom,
         right: panel.right - (parseFloat(styles.paddingRight) + parseFloat(styles.borderRightWidth)) * zoom,
-        buttons: Array.from(node.querySelectorAll('button'), button => ({
+        bottom: panel.bottom,
+        buttons: Array.from(node.querySelectorAll('.member-actions button'), button => ({
           ...button.getBoundingClientRect().toJSON(),
           fits: button.scrollWidth <= button.clientWidth,
         })),
@@ -2615,6 +2690,11 @@ app('member actions evenly fill one row at phone and desktop widths', async ({ a
       expect(button.height).toBeGreaterThanOrEqual(44);
       expect(button.fits).toBe(true);
     }
+    const notification = await testButton.evaluate(button => button.getBoundingClientRect().toJSON());
+    expect(notification.left).toBeGreaterThanOrEqual(left - 0.5);
+    expect(notification.right).toBeLessThanOrEqual(right + 0.5);
+    expect(notification.top).toBeGreaterThanOrEqual(Math.max(...buttons.map(button => button.bottom)));
+    expect(notification.bottom).toBeLessThanOrEqual(bottom);
   }
 
   for (const root of [false, true]) {

@@ -12,7 +12,7 @@ import { Chat, ChatConversation } from './chat.jsx';
 import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile.jsx';
 import { FreeTime } from './free-time.jsx';
 import { Meetup, Meetups, NewMeetup } from './meetups.jsx';
-import { setupRedirect } from './navigation.js';
+import { revealNavigationLink, setupRedirect } from './navigation.js';
 import { PrivacyPolicy } from './privacy-policy.jsx';
 import { Profile } from './profile.jsx';
 import { SetupWizard } from './setup.jsx';
@@ -179,7 +179,8 @@ function Shell({ member, setMember, api }) {
 
 function Navigation({ className, isAdmin, mobile, section }) {
   return (
-    <nav className={className} aria-label="Main navigation">
+    <nav className={className} aria-label="Main navigation"
+      onFocus={mobile ? undefined : ({ target }) => revealNavigationLink(target)}>
       {navigation.filter((item) => isAdmin || !item.adminOnly).map(({ path, section: itemSection, label, Icon }) => (
         <Link key={path} to={path} aria-current={section === itemSection ? 'page' : undefined}>
           {mobile && <Icon size={23} strokeWidth={1.8} aria-hidden="true" />}
