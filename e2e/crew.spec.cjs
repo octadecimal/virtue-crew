@@ -1423,6 +1423,10 @@ app('creators and admins can edit and delete a meetup without preserving stale s
     await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
     await createViewer(page, creator, app.origin, 'meetup-creator', 'Meetup Creator');
     await createViewer(page, viewer, app.origin, 'meetup-viewer', 'Meetup Viewer');
+    for (const account of [page, viewer]) {
+      await account.goto(`${app.origin}/free-time`);
+      await saveWindow(account, startDate, '15:00', '16:00');
+    }
 
     const created = await creator.request.post(`${app.origin}/api/meetups`, {
       data: { title, meetingSpot: 'The library', startDate, endDate, durationMinutes: 60 },
@@ -1516,7 +1520,7 @@ app('creators and admins can edit and delete a meetup without preserving stale s
     await deletion.getByRole('button', { name: 'Delete meetup' }).click();
     await expect(page).toHaveURL(`${app.origin}/`);
     await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: /Weekend board games/ })).toHaveCount(0);
+    await expect(page.getByText('No meetups yet.', { exact: false })).toBeVisible();
     await expect(viewer.getByRole('alert')).toHaveText(/meetup.*found/i);
     await expect(viewer.getByRole('heading', { name: 'Weekend board games' })).toHaveCount(0);
   } finally {
