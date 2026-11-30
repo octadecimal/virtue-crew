@@ -15,6 +15,8 @@ const steps = [
     title: 'Welcome to Virtue Crew',
     summary: 'We’re glad you’re here. Whether you’re at Virtue now or have spent time here before, we’re a crew of people in recovery who support each other.',
     invitation: 'This is an invite-only space. You choose what you share. When you’re ready, say hello to the crew.',
+    groupNorm: 'Just like in a treatment group, what’s said in the crew stays in the crew.',
+    independence: 'Virtue Crew is independent. It is not affiliated with or endorsed by Virtue Recovery Center. No Virtue Recovery Center staff are members or have access to the site.',
     features: [
       {
         title: 'Chat',
@@ -160,13 +162,14 @@ function SetupStep({ step, member, crew, api, save, advance, back }) {
     });
   }
 
-  const { summary, invitation, features, cards } = steps[step - 1];
+  const { summary, invitation, groupNorm, independence, features, cards } = steps[step - 1];
   return (
     <>
       <main className="setup-wizard" aria-labelledby="setup-title" tabIndex={0}>
         <div className="mb-5">
           <p className="subtitle">{summary}</p>
           {invitation && <p className="subtitle mt-3">{invitation}</p>}
+          {groupNorm && <p className="subtitle mt-3">{groupNorm}</p>}
         </div>
         {features && (
           <section className="panel" aria-labelledby="setup-features">
@@ -184,6 +187,7 @@ function SetupStep({ step, member, crew, api, save, advance, back }) {
             </div>
           </section>
         )}
+        {independence && <p className="note mt-4 text-sm">{independence}</p>}
         {cards && (
           <div className="grid gap-3 md:grid-cols-2">
             {cards.map(({ title, Icon, description }) => (

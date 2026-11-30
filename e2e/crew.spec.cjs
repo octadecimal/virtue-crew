@@ -799,14 +799,25 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(features.getByRole('link')).toHaveCount(0);
   await expect(features.getByRole('button')).toHaveCount(0);
   await expect(features.locator('[tabindex]')).toHaveCount(0);
+  const welcomeMain = page.getByRole('main', { name: 'Welcome to Virtue Crew' });
+  const groupNorm = welcomeMain.getByText('Just like in a treatment group, what’s said in the crew stays in the crew.', { exact: true });
+  const independence = welcomeMain.getByText('Virtue Crew is independent. It is not affiliated with or endorsed by Virtue Recovery Center. No Virtue Recovery Center staff are members or have access to the site.', { exact: true });
+  await expect(groupNorm).toBeVisible();
+  await expect(independence).toBeVisible();
   for (const viewport of [{ width: 320, height: 425 }, { width: 1200, height: 768 }]) {
     await page.setViewportSize(viewport);
     await expect.poll(() => featureHeadings.evaluateAll(headings => {
       const [first, second] = headings.map(heading => heading.getBoundingClientRect());
       return second.y > first.bottom && second.x === first.x;
     })).toBe(true);
+    await groupNorm.scrollIntoViewIfNeeded();
+    await expect(groupNorm).toBeInViewport({ ratio: 1 });
     await featureHeadings.last().scrollIntoViewIfNeeded();
     await expect(featureHeadings.last()).toBeInViewport();
+    await independence.scrollIntoViewIfNeeded();
+    await expect(independence).toBeInViewport({ ratio: 1 });
+    await expect(heading).toBeInViewport();
+    await expect(progress).toBeInViewport();
     await expect(next).toBeInViewport();
   }
   await page.setViewportSize({ width: 320, height: 425 });
