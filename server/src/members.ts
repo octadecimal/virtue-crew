@@ -308,6 +308,7 @@ export class MemberController {
 interface LinkRecord {
   id: number;
   kind: LinkKind;
+  recipient_name: string | null;
   createdBy: string;
   created_at: number;
   expires_at: number;
@@ -381,7 +382,7 @@ export class AdminController {
   links(@Req() request: Request) {
     return this.accounts.asMember(request, async db => {
       const links = await db.query<LinkRecord[]>(`
-        SELECT l.id, l.kind, l.created_at, l.expires_at, l.used_at, l.revoked_at,
+        SELECT l.id, l.kind, l.recipient_name, l.created_at, l.expires_at, l.used_at, l.revoked_at,
           creator.display_name AS createdBy, claimant.display_name AS usedBy
         FROM access_links l JOIN members creator ON creator.id = l.created_by
         LEFT JOIN members claimant ON claimant.id = l.used_by
@@ -391,6 +392,7 @@ export class AdminController {
       return links.map(link => ({
         id: link.id,
         kind: link.kind,
+        recipientName: link.recipient_name,
         createdBy: link.createdBy,
         createdAt: new Date(link.created_at).toISOString(),
         expiresAt: new Date(link.expires_at).toISOString(),
@@ -405,6 +407,7 @@ export class AdminController {
     return this.accounts.asMember(request, async (db, creator) => {
       const body = object(raw);
       if (body.kind !== 'invite' && body.kind !== 'reset') throw new BadRequestException('Invalid link type.');
+      const recipientName = body.kind === 'invite' ? trimmed(body.recipientName, 'Recipient name', 80) : null;
       let targetId = null;
       if (body.kind === 'reset') {
         targetId = id(body.memberId);
@@ -421,10 +424,10 @@ export class AdminController {
         `, [now, targetId, now]);
       }
       await db.query(`
-        INSERT INTO access_links(token_hash, kind, target_id, created_by, created_at, expires_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `, [tokenHash(token), body.kind, targetId, creator.id, now, now + linkLifetime]);
-      return { token };
+        INSERT INTO access_links(token_hash, kind, recipient_name, target_id, created_by, created_at, expires_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `, [tokenHash(token), body.kind, recipientName, targetId, creator.id, now, now + linkLifetime]);
+      return recipientName === null ? { token } : { token, recipientName };
     }, { admin: true, transaction: true });
   }
 
