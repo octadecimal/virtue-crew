@@ -683,6 +683,30 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(progress).toBeVisible();
   await expect(progress).toHaveAttribute('max', '7');
   await expect(progress).toHaveAttribute('value', '1');
+  async function checkIntroCards(stepTitle, firstTitle, secondTitle) {
+    const main = page.getByRole('main', { name: stepTitle });
+    const first = main.getByRole('heading', { name: firstTitle, level: 2 });
+    const second = main.getByRole('heading', { name: secondTitle, level: 2 });
+    await expect(first).toBeVisible();
+    await expect(second).toBeVisible();
+    expect((await second.boundingBox()).y).toBeGreaterThan((await first.boundingBox()).y);
+    await expect(main.getByRole('link')).toHaveCount(0);
+    await second.scrollIntoViewIfNeeded();
+    await expect(second).toBeInViewport();
+    await expect(next).toBeInViewport();
+
+    await page.setViewportSize({ width: 1200, height: 768 });
+    await expect.poll(() => main.getByRole('heading', { level: 2 }).evaluateAll(headings => {
+      const [left, right] = headings.map(heading => heading.getBoundingClientRect());
+      return right.x > left.right && Math.abs(right.y - left.y) < left.height;
+    })).toBe(true);
+    await page.setViewportSize({ width: 320, height: 425 });
+  }
+  await checkIntroCards('Welcome to Virtue Crew', 'Chat', 'Meetups');
+  const welcome = page.getByText('We’re glad you’re here. Whether you’re at Virtue now or have spent time here before, we’re a crew of people in recovery who support each other.', { exact: true });
+  const privacy = page.getByText('This is an invite-only space. You choose what you share, and we ask everyone to respect each other’s privacy.', { exact: true });
+  const welcomeBox = await welcome.boundingBox();
+  expect((await privacy.boundingBox()).y).toBeGreaterThan(welcomeBox.y + welcomeBox.height);
   await next.press('Enter');
   await expect(heading).toHaveAccessibleDescription('Step 2 of 7');
   const name = page.getByRole('textbox', { name: 'Display name' });
@@ -691,6 +715,9 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await next.click();
   await expect(heading).toHaveAccessibleDescription('Step 3 of 7');
   await expect(progress).toHaveAttribute('value', '3');
+  await checkIntroCards('How your free time works', 'Every week', 'Just one day');
+  await expect(page.getByText('Usually free on Tuesday evenings? Enter that time once.')).toBeVisible();
+  await expect(page.getByText('Free this Saturday afternoon? Add it for that day only.')).toBeVisible();
   await page.getByRole('link', { name: 'Close setup', exact: true }).click();
   await expect(page).toHaveURL(`${app.origin}/profile`);
   await expect(page.getByRole('textbox', { name: 'Display name' })).toHaveValue('Saved Name');
@@ -798,7 +825,7 @@ app('the Setup Wizard pins progress and actions while long step content scrolls'
     }
     await back.click();
     await expect(page.getByRole('heading', { name: 'How your free time works' })).toBeFocused();
-    await expect(page.getByText(/Tuesday evenings/)).toBeInViewport();
+    await expect(page.getByText('Your exact hours stay private. We use them to suggest meetup times, and you choose whether to go.')).toBeInViewport();
     if (viewport.width === 320) {
       await page.evaluate(() => {
         Object.defineProperty(window.visualViewport, 'height', { value: 260, configurable: true });

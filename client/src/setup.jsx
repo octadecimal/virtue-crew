@@ -1,4 +1,5 @@
 import { useHookstate } from '@hookstate/core';
+import { Calendar, CalendarDays, MessageCircle, Repeat } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
@@ -12,8 +13,20 @@ import { Brand, Button, Feedback, Field, Loading, RequestError } from './ui.jsx'
 const steps = [
   {
     title: 'Welcome to Virtue Crew',
-    summary: 'We’re a private, invite-only crew for people in recovery who are at Virtue now or have spent time there. This is a space to support each other. Please respect everyone’s privacy and treat each other with care.',
-    detail: 'Use Meetups to find time together and Chat to stay in touch. We’ll help you get set up now.',
+    summary: 'We’re glad you’re here. Whether you’re at Virtue now or have spent time here before, we’re a crew of people in recovery who support each other.',
+    privacy: 'This is an invite-only space. You choose what you share, and we ask everyone to respect each other’s privacy.',
+    cards: [
+      {
+        title: 'Chat',
+        Icon: MessageCircle,
+        description: 'Send a message to the whole crew or talk privately with one person.',
+      },
+      {
+        title: 'Meetups',
+        Icon: CalendarDays,
+        description: 'Plan a meetup. We use the crew’s free time to suggest days and times that work for the most people.',
+      },
+    ],
   },
   {
     title: 'What should the crew call you?',
@@ -21,8 +34,19 @@ const steps = [
   },
   {
     title: 'How your free time works',
-    summary: 'Add free time for every week, like Tuesday evenings, or for just one day. You can use either or both.',
-    detail: 'Virtue Crew uses your free time to suggest times for meetups. You decide whether to go.',
+    summary: 'Your exact hours stay private. We use them to suggest meetup times, and you choose whether to go.',
+    cards: [
+      {
+        title: 'Every week',
+        Icon: Repeat,
+        description: 'Usually free on Tuesday evenings? Enter that time once.',
+      },
+      {
+        title: 'Just one day',
+        Icon: Calendar,
+        description: 'Free this Saturday afternoon? Add it for that day only.',
+      },
+    ],
   },
   {
     title: 'Add your free time',
@@ -136,14 +160,27 @@ function SetupStep({ step, member, crew, api, save, advance, back }) {
     });
   }
 
-  const { summary, detail } = steps[step - 1];
+  const { summary, privacy, cards } = steps[step - 1];
   return (
     <>
       <main className="setup-wizard" aria-labelledby="setup-title" tabIndex={0}>
         <div className="mb-5">
           <p className="subtitle">{summary}</p>
-          {detail && <p className="note mt-4">{detail}</p>}
+          {privacy && <p className="subtitle mt-3">{privacy}</p>}
         </div>
+        {cards && (
+          <div className="grid gap-3 md:grid-cols-2">
+            {cards.map(({ title, Icon, description }) => (
+              <div key={title} className="panel">
+                <h2 className="flex items-center gap-2">
+                  <Icon size={18} className="shrink-0 text-primary" aria-hidden="true" />
+                  {title}
+                </h2>
+                <p className="mt-2 text-sm text-muted">{description}</p>
+              </div>
+            ))}
+          </div>
+        )}
         {step === 4 ? (
           <>
             {availability.error && <RequestError onRetry={availability.refresh}>{availability.error}</RequestError>}
