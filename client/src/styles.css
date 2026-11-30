@@ -738,6 +738,12 @@
     @apply max-w-none;
   }
 
+  .setup-footnote {
+    @apply mt-4 font-normal leading-normal;
+    color: #848484;
+    font-size: calc(11px / var(--shell-zoom, 1));
+  }
+
   .setup-footer {
     @apply border-t border-border py-2;
   }

@@ -24,14 +24,14 @@ const steps = [
         description: 'Staying connected is one of the most important parts of recovery. Virtue Crew helps us keep in touch and support each other in staying sober.',
       },
       {
+        title: 'Meetups',
+        Icon: CalendarDays,
+        description: 'Plan or join a meetup. Virtue Crew finds where members’ schedules overlap and suggests days and times when the most people can meet.',
+      },
+      {
         title: 'Chat',
         Icon: MessageCircle,
         description: 'Send a message to the whole crew or talk privately with one person.',
-      },
-      {
-        title: 'Meetups',
-        Icon: CalendarDays,
-        description: 'Plan a meetup. We use the crew’s free time to suggest days and times that work for the most people.',
       },
       {
         title: 'Reach Out',
@@ -197,7 +197,7 @@ function SetupStep({ step, member, crew, api, save, advance, back }) {
             </div>
           </section>
         )}
-        {independence && <p className="note mt-4 text-sm">{independence}</p>}
+        {independence && <p className="setup-footnote">{independence}</p>}
         {cards && (
           <div className="grid gap-3 md:grid-cols-2">
             {cards.map(({ title, Icon, description }) => (

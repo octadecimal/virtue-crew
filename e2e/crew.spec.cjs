@@ -795,7 +795,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   const features = page.getByRole('region', { name: 'What you can do with Virtue Crew' });
   await expect(features.getByRole('heading', { level: 2 })).toHaveText('What you can do with Virtue Crew');
   const featureHeadings = features.getByRole('heading', { level: 3 });
-  await expect(featureHeadings).toHaveText(['Stay Connected', 'Chat', 'Meetups', 'Reach Out']);
+  await expect(featureHeadings).toHaveText(['Stay Connected', 'Meetups', 'Chat', 'Reach Out']);
   const stayConnected = features.getByText('Staying connected is one of the most important parts of recovery. Virtue Crew helps us keep in touch and support each other in staying sober.', { exact: true });
   const reachOut = features.getByText('Need someone to talk to? Open Crew and look for the ‘Available to call’ badge. Members choose when to show it.', { exact: true });
   await expect(features.getByRole('link')).toHaveCount(0);
@@ -821,6 +821,25 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
     await expect(reachOut).toBeInViewport({ ratio: 1 });
     await independence.scrollIntoViewIfNeeded();
     await expect(independence).toBeInViewport({ ratio: 1 });
+    const noteStyle = await independence.evaluate(note => {
+      const style = getComputedStyle(note);
+      const bodyStyle = getComputedStyle(document.body);
+      const luminance = color => {
+        const [red, green, blue] = color.match(/\d+/g).slice(0, 3).map(value => Number(value) / 255)
+          .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+      };
+      return {
+        size: parseFloat(style.fontSize) * (Number(bodyStyle.zoom) || 1),
+        contrast: (luminance(style.color) + 0.05) / (luminance(bodyStyle.backgroundColor) + 0.05),
+      };
+    });
+    expect(noteStyle.size).toBeGreaterThanOrEqual(10.5);
+    expect(noteStyle.size).toBeLessThanOrEqual(11.05);
+    expect(noteStyle.contrast).toBeGreaterThanOrEqual(4.5);
+    expect(noteStyle.contrast).toBeLessThan(6);
+    await expect(independence).toHaveCSS('font-weight', '400');
+    await expect(independence).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(heading).toBeInViewport();
     await expect(progress).toBeInViewport();
     await expect(next).toBeInViewport();
@@ -828,6 +847,8 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await page.setViewportSize({ width: 320, height: 425 });
   const welcome = page.getByText('We’re glad you’re here. Whether you’re at Virtue now or have spent time here before, we’re a crew of people in recovery who support each other and stay connected.', { exact: true });
   const invitation = page.getByText('This is an invite-only space. You choose what you share. When you’re ready, say hello to the crew.', { exact: true });
+  await expect(welcome).toHaveCount(1);
+  await expect(features.getByText('Plan or join a meetup. Virtue Crew finds where members’ schedules overlap and suggests days and times when the most people can meet.', { exact: true })).toBeVisible();
   const welcomeBox = await welcome.boundingBox();
   expect((await invitation.boundingBox()).y).toBeGreaterThan(welcomeBox.y + welcomeBox.height);
   await next.press('Enter');
