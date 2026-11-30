@@ -965,6 +965,8 @@ app('members can open the privacy policy from Profile or a direct link', async (
   await expect(main.getByRole('heading', { name: 'Community privacy', level: 2 })).toBeVisible();
   await expect(main.getByRole('heading', { name: 'Data privacy', level: 2 })).toBeVisible();
   await expect(main.getByRole('heading', { name: 'Account activity log' })).toBeVisible();
+  await expect(main.getByText(/main reason we keep this log is to help prevent abuse.*reports impersonation/i)).toBeVisible();
+  await expect(main.getByText(/only crew administrators can review the last 90 days/i)).toBeVisible();
   await expect(main.getByRole('heading', { name: 'Privacy limitations', level: 2 })).toBeVisible();
   await main.getByRole('link', { name: 'Back to Profile' }).click();
   await expect(page).toHaveURL(`${app.origin}/profile`);
@@ -2111,7 +2113,7 @@ app('admins can find account activity by a former display name', async ({ app, p
     await dialog.getByRole('button', { name: 'Deactivate member' }).click();
     await expect(row.getByText('Deactivated', { exact: true })).toBeVisible();
 
-    await tabs.getByRole('link', { name: 'Activity log' }).click();
+    await tabs.getByRole('link', { name: 'Activity', exact: true }).click();
     const log = page.getByRole('region', { name: 'Activity log' });
     await log.getByRole('searchbox', { name: 'Display name' }).fill('Former Crew Name');
     await log.getByRole('button', { name: 'Search', exact: true }).click();
@@ -2144,7 +2146,7 @@ app('Admin Changelog restores a deep link and renders release history for admins
     await signIn(admin, username);
     await expect(admin).toHaveURL(url);
     const tabs = admin.getByRole('navigation', { name: 'Admin sections' });
-    await expect(tabs.getByRole('link')).toHaveText(['Invites', 'Members', 'Users', 'Activity log', 'Changelog', 'Developer']);
+    await expect(tabs.getByRole('link')).toHaveText(['Invites', 'Members', 'Users', 'Activity', 'Changelog', 'Developer']);
     const changelogTab = tabs.getByRole('link', { name: 'Changelog' });
     const developerTab = tabs.getByRole('link', { name: 'Developer' });
     await expect(changelogTab).toHaveAttribute('aria-current', 'page');

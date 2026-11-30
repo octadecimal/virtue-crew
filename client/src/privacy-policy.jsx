@@ -25,7 +25,8 @@ export function PrivacyPolicy() {
           </div>
           <div className="space-y-1">
             <h3>Account activity log</h3>
-            <p>Crew administrators can review the last 90 days of account activity and search by current or former display name. The log records account creation, display name and profile photo changes, changes to admin access and account status, and when an admin removes another member’s Crew Chat message or meetup.</p>
+            <p>The main reason we keep this log is to help prevent abuse. If someone reports impersonation, crew administrators can check which account used a display name, even if the name has since changed.</p>
+            <p>Only crew administrators can review the last 90 days of account activity and search by current or former display name. The log records account creation, display name and profile photo changes, changes to admin access and account status, and when an admin removes another member’s Crew Chat message or meetup.</p>
             <p>Entries contain the time, event type, and account ID. Account creation and name changes include the applicable display names. Admin actions include the admin’s account ID, and moderation actions can include a reason category. The log excludes message text, meetup details, photos, contact details, and sign-in or session data.</p>
           </div>
           <div className="space-y-1">

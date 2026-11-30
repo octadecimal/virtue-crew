@@ -23,7 +23,7 @@ export function Admin({ section }) {
         <NavLink to="/admin/invites">Invites</NavLink>
         <NavLink to="/admin/members">Members</NavLink>
         <NavLink to="/admin/users">Users</NavLink>
-        <NavLink to="/admin/activity">Activity log</NavLink>
+        <NavLink to="/admin/activity">Activity</NavLink>
         <div className="flex gap-x-5">
           <NavLink to="/admin/changelog">Changelog</NavLink>
           <NavLink to="/admin/developer">Developer</NavLink>
