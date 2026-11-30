@@ -7,7 +7,7 @@ import { request, useAction } from './api.js';
 import { photoPrefix, photoTypes, preparePhoto } from './profile-photo.js';
 import { Avatar, Button, Feedback, Field, Intro, Loading, RequestError, Setting } from './ui.jsx';
 
-const areas = ['Northwest', 'Southwest', 'Eastside', 'Henderson'];
+const areas = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin', 'Virtual'];
 const contactFields = ['phone', 'email'];
 const memberNames = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
 
@@ -203,7 +203,7 @@ function ContactSharing({ label, value, audience, memberIds, crew, peers, disabl
         </div>
         <select id={id} className="control !w-auto max-w-full" value={audience} disabled={disabled}
           onChange={(event) => onChange(event.target.value)}>
-          <option value="onlyMe">Only me</option>
+          <option value="onlyMe">Nobody</option>
           <option value="selected">Selected members</option>
           <option value="everyone">Everyone in Crew</option>
         </select>
