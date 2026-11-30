@@ -335,3 +335,13 @@ export class ChatMessages1760000000010 implements MigrationInterface {
     await db.query('DROP TABLE chat_messages');
   }
 }
+
+export class InviteRecipient1760000000012 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE access_links ADD COLUMN recipient_name TEXT');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE access_links DROP COLUMN recipient_name');
+  }
+}

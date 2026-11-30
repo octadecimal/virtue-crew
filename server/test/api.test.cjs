@@ -73,7 +73,7 @@ async function fixture(t) {
 }
 
 async function invite(call, admin) {
-  const response = await call('/admin/links', { method: 'POST', cookie: admin, body: { kind: 'invite' } });
+  const response = await call('/admin/links', { method: 'POST', cookie: admin, body: { kind: 'invite', recipientName: 'Invited crew member' } });
   assert.equal(response.status, 201);
   return response.data.token;
 }
@@ -394,6 +394,24 @@ test('a successful own profile save persists even when the submitted values matc
   assert.equal((await me(signedIn.cookie)).hasEditedProfile, true);
 });
 
+test('invite recipients are required, trimmed, and kept in admin history', async t => {
+  const { call, admin } = await fixture(t);
+  const create = recipientName => call('/admin/links', {
+    method: 'POST', cookie: admin, body: { kind: 'invite', recipientName },
+  });
+  for (const recipientName of [undefined, ' \t ', 'a'.repeat(81), 42]) {
+    const response = await create(recipientName);
+    assert.equal(response.status, 400);
+    assert.match(response.data.message, /^Recipient name/);
+  }
+
+  const response = await create('  Maya Chen  ');
+  assert.equal(response.status, 201);
+  assert.equal(response.data.recipientName, 'Maya Chen');
+  const history = await call('/admin/links', { cookie: admin });
+  assert.deepEqual(history.data.map(link => link.recipientName), ['Maya Chen']);
+});
+
 test('invite claims are atomic and directory responses respect profile sharing', async t => {
   const { call, admin, path } = await fixture(t);
   const token = await invite(call, admin);
@@ -437,6 +455,7 @@ test('invite claims are atomic and directory responses respect profile sharing',
   const { data: history } = await call('/admin/links', { cookie: admin });
   assert.equal(history[0].status, 'used');
   assert.equal(history[0].createdBy, adminCredentials.username);
+  assert.equal(history[0].recipientName, 'Invited crew member');
   assert.equal(history[0].usedBy, 'New Crew Member');
   assert.equal(Date.parse(history[0].expiresAt) - Date.parse(history[0].createdAt), 24 * 60 * 60 * 1000);
   assert.equal('token' in history[0], false);
@@ -1525,7 +1544,7 @@ test('suggestions compare late overlap with candidates that cross an expansion b
   ]);
 });
 
-test('upgrading preserves confirmed meetups and deduplicates a member’s legacy windows', async t => {
+test('upgrading preserves legacy invites and confirmed meetups and deduplicates availability', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-migration-'));
   const path = join(directory, 'test.sqlite');
   const legacy = new DataSource({
@@ -1533,10 +1552,15 @@ test('upgrading preserves confirmed meetups and deduplicates a member’s legacy
   });
   const startTime = '2027-01-05T19:00:00.000Z';
   const endTime = '2027-01-05T20:00:00.000Z';
+  const legacyToken = newToken();
   await legacy.initialize();
   try {
     await bootstrapAdmin(new Database(legacy), adminCredentials.username, adminCredentials.password);
     await legacy.manager.transaction(async db => {
+      const now = Date.now();
+      await db.query(`
+        INSERT INTO access_links(token_hash, kind, created_by, created_at, expires_at) VALUES (?, 'invite', 1, ?, ?)
+      `, [tokenHash(legacyToken), now, now + 86_400_000]);
       await db.query(`
         INSERT INTO meetups VALUES
           (1, 'Confirmed', '2027-01-05', '2027-01-05', 30, 1, ?),
@@ -1558,6 +1582,9 @@ test('upgrading preserves confirmed meetups and deduplicates a member’s legacy
     assert.equal((await migrated.run(db => db.query('SELECT last_login_at FROM members')))[0].last_login_at, null);
   } finally { await migrated.onApplicationShutdown(); }
   const { cookie } = await call('/auth/login', { method: 'POST', body: adminCredentials });
+  const { data: history } = await call('/admin/links', { cookie });
+  assert.equal(history[0].recipientName, null);
+  assert.deepEqual((await call('/links/' + legacyToken)).data, { kind: 'invite' });
   const { data: profile } = await call('/me', { cookie });
   assert.equal(profile.email, '');
   assert.equal(profile.photoUrl, null);

@@ -1345,22 +1345,31 @@ app('developer reset is restricted to the configured operator', async ({ app, br
   await cleanup.close();
 });
 
-app('an admin can copy an invitation with or without the message', async ({ app, page, context }) => {
+app('an admin can name an invite recipient and copy an invitation with or without the message', async ({ app, page, context }) => {
+  const recipient = 'Maya Chen';
   const message = 'You’re invited to join Virtue Crew! It’s a private, invite-only group for those of us in recovery who are at Virtue now or have spent time there. It’s a place to stay in touch, plan get-togethers, and keep showing up for each other. We’d love to have you!';
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: app.origin });
   const readClipboard = () => page.evaluate(async () => (await navigator.clipboard.readText()).replace(/\r\n/g, '\n'));
   await page.goto(`${app.origin}/admin/invites`);
   await signIn(page, username);
-  await page.getByRole('button', { name: 'Generate invite' }).click();
-
+  const name = page.getByRole('textbox', { name: 'Recipient name' });
+  const generate = page.getByRole('button', { name: 'Generate invite' });
   const invitation = page.getByRole('region', { name: 'New invitation' });
+  await expect(name).toHaveAttribute('required', '');
+  await name.fill('   ');
+  await generate.click();
+  await expect(page.getByText('No invitations yet.')).toBeVisible();
+  expect(await name.evaluate(input => input.validity.valid)).toBe(false);
+  await name.fill(`  ${recipient}  `);
+  await generate.click();
+
   const includeMessage = invitation.getByRole('checkbox', { name: 'Include invitation message' });
   const preview = invitation.getByRole('textbox');
   await expect(includeMessage).toBeChecked();
   const url = (await preview.inputValue()).split('\n').at(-1);
   expect(new URL(url).origin).toBe(app.origin);
   expect(new URL(url).pathname).toMatch(/^\/join\/[^/]+$/);
-  const fullInvite = `${message}\n\n${url}`;
+  const fullInvite = `Hey, ${recipient}!\n\n${message}\n\n${url}`;
   await expect(preview).toHaveValue(fullInvite);
   await invitation.getByRole('button', { name: 'Copy invitation' }).click();
   await expect.poll(readClipboard).toBe(fullInvite);
@@ -1372,6 +1381,9 @@ app('an admin can copy an invitation with or without the message', async ({ app,
 
   await includeMessage.check();
   await expect(preview).toHaveValue(fullInvite);
+  await page.reload();
+  const historyEntry = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: /^Invitation #/ }) });
+  await expect(historyEntry.getByText(recipient, { exact: true })).toBeVisible();
 });
 
 app('two devices coordinate a meetup and keep their data after replacement', async ({ app, browser }) => {
@@ -1394,6 +1406,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await admin.goto(`${app.origin}/admin/invites`);
     await signIn(admin, username);
     await expect(admin).toHaveURL(`${app.origin}/admin/invites`);
+    await admin.getByRole('textbox', { name: 'Recipient name' }).fill(displayName);
     await admin.getByRole('button', { name: 'Generate invite' }).click();
     await admin.getByRole('checkbox', { name: 'Include invitation message' }).uncheck();
     const invite = admin.getByLabel('New invitation link');

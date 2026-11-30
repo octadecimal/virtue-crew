@@ -222,19 +222,26 @@ function AdminSection({ section }) {
   const { api } = useOutletContext();
   const links = useResource('/admin/links', api);
   const generated = useHookstate(null);
+  const [recipientName, setRecipientName] = useState('');
   const action = useAction();
   const invites = section === 'invites';
   const kind = invites ? 'invite' : 'reset';
 
-  function generate(memberId) {
+  function generate(details) {
     action.run(async () => {
       const link = await api('/admin/links', {
         method: 'POST',
-        body: invites ? { kind } : { kind, memberId },
+        body: { kind, ...details },
       });
+      if (invites) setRecipientName('');
       generated.set(link);
       links.refresh();
     }, invites ? 'Invitation link generated.' : 'Password reset link generated.');
+  }
+
+  function submitInvite(event) {
+    event.preventDefault();
+    generate({ recipientName: recipientName.trim() });
   }
 
   function revoke(id) {
@@ -261,7 +268,12 @@ function AdminSection({ section }) {
               <h2>Invite one person</h2>
               <p className="hint mt-1 max-w-[42ch]">Send the link through any channel. They’ll choose a display name for the crew and a username and password to sign in.</p>
             </div>
-            <Button disabled={action.pending} onClick={() => generate()}>Generate invite</Button>
+            <form onSubmit={submitInvite} className="grid flex-1 gap-2">
+              <Field label="Recipient name" name="recipientName" required maxLength={80} pattern={'.*\\S.*'}
+                title="Enter a recipient name." value={recipientName} disabled={action.pending}
+                onChange={(event) => setRecipientName(event.target.value)} />
+              <Button type="submit" disabled={action.pending}>Generate invite</Button>
+            </form>
           </div>
         </>
       ) : <Members generate={generate} generating={action.pending} />}
@@ -283,6 +295,7 @@ function AdminSection({ section }) {
                 <span className={`status-badge ${record.status === 'active' ? 'status-active' : ''}`}>{record.status}</span>
               </div>
               <dl className="invite-meta">
+                {record.recipientName && <div><dt>Recipient</dt> <dd>{record.recipientName}</dd></div>}
                 <div><dt>Created by</dt> <dd>{record.createdBy}</dd></div>
                 <div><dt>Created</dt> <dd>{pacificTimestamp(record.createdAt)}</dd></div>
                 <div><dt>Expires</dt> <dd>{pacificTimestamp(record.expiresAt)}</dd></div>
@@ -309,6 +322,7 @@ function NewLink({ current, invite }) {
   const route = invite ? 'join' : 'reset';
   const url = new URL(`/${route}/${current.token}`, window.location.origin).href;
   const withMessage = invite && includeMessage;
+  const message = current.recipientName ? `Hey, ${current.recipientName}!\n\n${invitationMessage}` : invitationMessage;
   return (
     <section className="panel mt-4" aria-label={invite ? 'New invitation' : 'New password reset'}>
       <h2>{invite ? 'Your new invite link' : 'Your new password reset link'}</h2>
@@ -320,8 +334,8 @@ function NewLink({ current, invite }) {
         </label>
       )}
       <CopyLink label={withMessage ? 'Invitation message and link' : invite ? 'New invitation link' : 'New password reset link'}
-        url={url} message={withMessage ? invitationMessage : undefined} autoFocus
-        rows={invite ? (withMessage ? 8 : 1) : undefined} />
+        url={url} message={withMessage ? message : undefined} autoFocus
+        rows={invite ? (withMessage ? 10 : 1) : undefined} />
       <p className="hint mt-1">Send this single-use link only to the person it’s for.</p>
     </section>
   );
@@ -372,7 +386,7 @@ function Members({ generate, generating }) {
               )}
               {person.active && !person.operatorManaged && (
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <Button variant="quiet" disabled={generating || action.pending} onClick={() => generate(person.id)}>
+                  <Button variant="quiet" disabled={generating || action.pending} onClick={() => generate({ memberId: person.id })}>
                     Generate reset link
                   </Button>
                   {person.id !== member.id && (
