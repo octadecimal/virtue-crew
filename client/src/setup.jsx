@@ -14,8 +14,8 @@ const steps = [
   {
     title: 'Welcome to Virtue Crew',
     summary: 'We’re glad you’re here. Whether you’re at Virtue now or have spent time here before, we’re a crew of people in recovery who support each other.',
-    privacy: 'This is an invite-only space. You choose what you share, and we ask everyone to respect each other’s privacy.',
-    cards: [
+    invitation: 'This is an invite-only space. You choose what you share. When you’re ready, say hello to the crew.',
+    features: [
       {
         title: 'Chat',
         Icon: MessageCircle,
@@ -160,14 +160,30 @@ function SetupStep({ step, member, crew, api, save, advance, back }) {
     });
   }
 
-  const { summary, privacy, cards } = steps[step - 1];
+  const { summary, invitation, features, cards } = steps[step - 1];
   return (
     <>
       <main className="setup-wizard" aria-labelledby="setup-title" tabIndex={0}>
         <div className="mb-5">
           <p className="subtitle">{summary}</p>
-          {privacy && <p className="subtitle mt-3">{privacy}</p>}
+          {invitation && <p className="subtitle mt-3">{invitation}</p>}
         </div>
+        {features && (
+          <section className="panel" aria-labelledby="setup-features">
+            <h2 id="setup-features">What you can do with Virtue Crew</h2>
+            <div className="mt-3 divide-y divide-border">
+              {features.map(({ title, Icon, description }) => (
+                <div key={title} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
+                  <Icon size={18} className="mt-0.5 shrink-0 text-muted" aria-hidden="true" />
+                  <div>
+                    <h3>{title}</h3>
+                    <p className="mt-1 text-sm text-muted">{description}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
         {cards && (
           <div className="grid gap-3 md:grid-cols-2">
             {cards.map(({ title, Icon, description }) => (
