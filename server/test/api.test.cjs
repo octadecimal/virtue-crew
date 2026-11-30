@@ -478,7 +478,11 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
   const upgraded = await openDatabase(database);
   try {
     await upgraded.run(async db => {
-      assert.deepEqual(await snapshot(db), before);
+      const [legacyMembers, ...linkedRecords] = before;
+      const expectedMembers = legacyMembers.map(member => ({
+        ...member, setup_required: 0, setup_step: 0, setup_skipped_free_time: 0,
+      }));
+      assert.deepEqual(await snapshot(db), [expectedMembers, ...linkedRecords]);
       assert.deepEqual(await db.query('PRAGMA foreign_keys'), [{ foreign_keys: 1 }]);
       assert.deepEqual(await db.query('PRAGMA foreign_key_check'), []);
       await assert.rejects(db.query("INSERT INTO members(username, password_hash, display_name) VALUES ('alexr', '', 'Duplicate')"),
@@ -498,7 +502,9 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
   try {
     const sequences = () => rollback.query("SELECT * FROM sqlite_sequence WHERE name IN ('members', 'access_links') ORDER BY name");
     const beforeRollback = await sequences();
-    await rollback.undoLastMigration();
+    await rollback.undoLastMigration(); // MemberSetup
+    await rollback.undoLastMigration(); // AdminRecordIdSequences
+    assert.deepEqual(await sequences(), beforeRollback);
     await rollback.runMigrations();
     assert.deepEqual(await sequences(), beforeRollback);
   } finally {
