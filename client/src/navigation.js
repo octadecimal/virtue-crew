@@ -28,3 +28,11 @@ export function setupDestination(params, member) {
   if (destination && !/^\/(?:setup|meetups)\/?(?:[?#]|$)/i.test(destination)) return destination;
   return member.setupSkippedFreeTime ? '/crew' : '/';
 }
+
+export function revealNavigationLink(link) {
+  const nav = link.parentElement;
+  const left = link.offsetLeft;
+  const right = left + link.offsetWidth;
+  if (left < nav.scrollLeft) nav.scrollLeft = left;
+  else if (right > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = right - nav.clientWidth;
+}
