@@ -7,7 +7,7 @@ import { request, useAction } from './api.js';
 import { photoPrefix, photoTypes, preparePhoto } from './profile-photo.js';
 import { Avatar, Button, Feedback, Field, Intro, Loading, RequestError, Setting } from './ui.jsx';
 
-const areas = ['Northwest', 'Southwest', 'Eastside', 'Henderson'];
+const areas = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin', 'Virtual'];
 const contactFields = ['phone', 'email'];
 const memberNames = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
 
