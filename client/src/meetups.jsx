@@ -33,15 +33,34 @@ function useMeetupResource(id) {
 
 export function Meetups() {
   const { api, member, focusContent } = useOutletContext();
+  const { data, error, refresh, refreshing } = useResource('/me/availability', api);
+  const hasFreeTime = data && (data.weekly.length > 0 ||
+    data.windows.some((window) => Date.parse(window.end) > Date.now()));
+
+  return (
+    <>
+      {!member.displayName.trim() && <ProfileReminder key={member.id} memberId={member.id} onDismiss={focusContent} />}
+      <Intro eyebrow="Find time together" title="Meetups"
+        summary="See what’s coming up and find a time that works for the crew." />
+      {refreshing ? <Loading /> : error ? <RequestError onRetry={refresh}>{error}</RequestError> : hasFreeTime ? (
+        <MeetupList />
+      ) : (
+        <div className="panel">
+          <p className="mb-3">Add your free time to see meetups.</p>
+          <Link to="/free-time" className="button primary">Set up My Free Time</Link>
+        </div>
+      )}
+    </>
+  );
+}
+
+function MeetupList() {
   const resource = useMeetupResource();
   const { data, error, refresh } = resource;
 
   return (
     <>
-      <SetupReminder key={member.id} member={member} api={api} onDismiss={focusContent} />
-      <Intro eyebrow="Find time together" title="Meetups"
-        summary="See what’s coming up and find a time that works for the crew." />
-      <Link to="/meetups/new" className="button primary mb-5 flex w-full"><Plus size={16} aria-hidden="true" />New meetup</Link>
+      <Link to="/meetups/new" className="button primary mb-5 flex w-full"><Plus size={16} aria-hidden="true" />Organize a meetup</Link>
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
       {data && (data.length ? (
@@ -54,8 +73,8 @@ export function Meetups() {
   );
 }
 
-function SetupReminder({ member, api, onDismiss }) {
-  const dismissalKey = `setup-reminder-dismissed:${member.id}`;
+function ProfileReminder({ memberId, onDismiss }) {
+  const dismissalKey = `setup-reminder-dismissed:${memberId}`;
   const [dismissed, setDismissed] = useState(() => {
     try {
       return sessionStorage.getItem(dismissalKey) === 'true';
@@ -63,12 +82,7 @@ function SetupReminder({ member, api, onDismiss }) {
       return false;
     }
   });
-  const { data, error } = useResource('/me/availability', api);
-  const needsName = !member.displayName.trim();
-  const needsSchedule = data && !error &&
-    !data.weekly.length && !data.windows.some((window) => Date.parse(window.end) > Date.now());
-
-  if (dismissed || (!needsName && !needsSchedule)) return null;
+  if (dismissed) return null;
 
   return (
     <section className="setup-reminder" aria-labelledby="setup-reminder-title">
@@ -85,12 +99,9 @@ function SetupReminder({ member, api, onDismiss }) {
         <X size={19} aria-hidden="true" />
       </Button>
       <ul>
-        {needsName && <li><Link to="/profile">
+        <li><Link to="/profile">
           Add your display name in Profile <ArrowRight size={16} aria-hidden="true" />
-        </Link></li>}
-        {needsSchedule && <li><Link to="/free-time">
-          Add weekly hours or a one-time window in My Free Time <ArrowRight size={16} aria-hidden="true" />
-        </Link></li>}
+        </Link></li>
       </ul>
     </section>
   );

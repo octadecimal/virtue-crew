@@ -136,10 +136,12 @@ async function createViewer(admin, viewer, origin, login, displayName) {
 
 app.describe.configure({ timeout: 90_000 });
 
-app('the Meetups setup reminder tracks saved details and can be dismissed for this tab', async ({ app, page, context }) => {
+app('Meetups requires saved free time and the profile reminder can be dismissed for this tab', async ({ app, page, context }) => {
   const reminder = page.getByRole('region', { name: 'Finish setting up your account' });
   const name = reminder.getByRole('link', { name: 'Add your display name in Profile' });
-  const schedule = reminder.getByRole('link', { name: 'Add weekly hours or a one-time window in My Free Time' });
+  const schedule = page.getByRole('link', { name: 'Set up My Free Time', exact: true });
+  const organize = page.getByRole('link', { name: 'Organize a meetup', exact: true });
+  const meetup = page.getByRole('link', { name: /Schedule gate meetup/ });
   const meetups = page.getByRole('navigation').getByRole('link', { name: 'Meetups', exact: true });
   async function returnToMeetups() {
     await Promise.all([
@@ -150,13 +152,35 @@ app('the Meetups setup reminder tracks saved details and can be dismissed for th
   }
   await page.goto(`${app.origin}/meetups`);
   await expect(reminder).toHaveCount(0);
-  await page.route('**/api/me', async route => {
+  const blankProfile = async route => {
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...await response.json(), displayName: ' ' } });
-  }, { times: 1 });
+  };
+  await page.route('**/api/me', blankProfile, { times: 1 });
   await signIn(page, username);
   await expect(name).toBeVisible();
+  await expect(page.getByText('Add your free time to see meetups.', { exact: true })).toBeVisible();
   await expect(schedule).toBeVisible();
+  await expect(organize).toHaveCount(0);
+  await expect(page.getByText('No meetups yet.', { exact: false })).toHaveCount(0);
+  await expect(reminder.getByRole('link')).toHaveCount(1);
+
+  const otherTab = await context.newPage();
+  try {
+    await otherTab.route('**/api/me', blankProfile);
+    await otherTab.goto(`${app.origin}/meetups`);
+    const otherReminder = otherTab.getByRole('region', { name: 'Finish setting up your account' });
+    const otherSchedule = otherTab.getByRole('link', { name: 'Set up My Free Time', exact: true });
+    await otherReminder.getByRole('button', { name: 'Dismiss setup reminder' }).press('Enter');
+    await expect(otherReminder).toHaveCount(0);
+    await expect(otherTab.getByRole('main')).toBeFocused();
+    await expect(otherSchedule).toBeVisible();
+    await otherTab.reload();
+    await expect(otherSchedule).toBeVisible();
+    await expect(otherReminder).toHaveCount(0);
+  } finally {
+    await otherTab.close();
+  }
 
   await name.click();
   await expect(page).toHaveURL(`${app.origin}/profile`);
@@ -183,11 +207,23 @@ app('the Meetups setup reminder tracks saved details and can be dismissed for th
   await saveFreeTime(page);
   await returnToMeetups();
   await expect(reminder).toHaveCount(0);
+  await expect(organize).toBeVisible();
+  await expect(schedule).toHaveCount(0);
+  await organize.click();
+  await expect(page.getByRole('heading', { name: 'New meetup' })).toBeVisible();
+  await expect(reminder).toHaveCount(0);
+  await page.getByLabel('Title', { exact: true }).fill('Schedule gate meetup');
+  await page.getByRole('button', { name: 'Create meetup' }).click();
+  await expect(page.getByRole('heading', { name: 'Schedule gate meetup' })).toBeVisible();
+  await returnToMeetups();
+  await expect(meetup).toBeVisible();
   await page.getByRole('navigation').getByRole('link', { name: 'My Free Time', exact: true }).click();
   await window.getByRole('button', { name: 'Remove window 1' }).click();
   await saveFreeTime(page);
   await returnToMeetups();
   await expect(schedule).toBeVisible();
+  await expect(organize).toHaveCount(0);
+  await expect(meetup).toHaveCount(0);
 
   await schedule.click();
   await page.getByRole('button', { name: 'Add weekly window' }).click();
@@ -198,39 +234,19 @@ app('the Meetups setup reminder tracks saved details and can be dismissed for th
   await saveFreeTime(page);
   await returnToMeetups();
   await expect(reminder).toHaveCount(0);
+  await expect(organize).toBeVisible();
+  await expect(meetup).toBeVisible();
+  await expect(schedule).toHaveCount(0);
   await page.getByRole('navigation').getByRole('link', { name: 'My Free Time', exact: true }).click();
   await weekly.getByRole('button', { name: 'Remove weekly window 1' }).click();
   await saveFreeTime(page);
   await returnToMeetups();
   await expect(schedule).toBeVisible();
-
-  await page.getByRole('link', { name: 'New meetup', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'New meetup' })).toBeVisible();
-  await expect(reminder).toHaveCount(0);
-  await page.getByLabel('Title', { exact: true }).fill('Setup reminder meetup');
-  await page.getByRole('button', { name: 'Create meetup' }).click();
-  await expect(page.getByRole('heading', { name: 'Setup reminder meetup' })).toBeVisible();
-  await expect(reminder).toHaveCount(0);
-  await returnToMeetups();
-  await expect(schedule).toBeVisible();
-
-  await reminder.getByRole('button', { name: 'Dismiss setup reminder' }).press('Enter');
-  await expect(reminder).toHaveCount(0);
-  await expect(page.getByRole('main')).toBeFocused();
-  await page.reload();
-  await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
-  await expect(reminder).toHaveCount(0);
-
-  const otherTab = await context.newPage();
-  try {
-    await otherTab.goto(`${app.origin}/meetups`);
-    await expect(otherTab.getByRole('region', { name: 'Finish setting up your account' })).toBeVisible();
-  } finally {
-    await otherTab.close();
-  }
+  await expect(organize).toHaveCount(0);
+  await expect(meetup).toHaveCount(0);
 });
 
-app('the Meetups setup reminder waits for a successful schedule check', async ({ app, page }) => {
+app('Meetups waits for a successful schedule check', async ({ app, page }) => {
   const requested = Promise.withResolvers();
   const respond = Promise.withResolvers();
   await page.route('**/api/me/availability', async route => {
@@ -240,21 +256,26 @@ app('the Meetups setup reminder waits for a successful schedule check', async ({
   }, { times: 1 });
   await page.goto(`${app.origin}/meetups`);
   await signIn(page, username);
-  const reminder = page.getByRole('region', { name: 'Finish setting up your account' });
+  const schedule = page.getByRole('link', { name: 'Set up My Free Time', exact: true });
+  const organize = page.locator('main').getByRole('link', { name: /^(New meetup|Organize a meetup)$/ });
+  const emptyList = page.getByText('No meetups yet.', { exact: false });
   try {
     await requested.promise;
     await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
-    await expect(reminder).toHaveCount(0);
-    const failed = page.waitForResponse(response => response.url() === `${app.origin}/api/me/availability` && response.status() === 503);
+    await expect(page.getByRole('status')).toHaveText('Loading…');
+    await expect(schedule).toHaveCount(0);
+    await expect(organize).toHaveCount(0);
+    await expect(emptyList).toHaveCount(0);
     respond.resolve();
-    await failed;
+    await expect(page.getByRole('alert')).toHaveText('Free time is temporarily unavailable.');
   } finally {
     respond.resolve();
   }
-  await expect(reminder).toHaveCount(0);
-  await page.getByRole('navigation').getByRole('link', { name: 'Crew', exact: true }).click();
-  await page.getByRole('navigation').getByRole('link', { name: 'Meetups', exact: true }).click();
-  await expect(reminder.getByRole('link')).toHaveText('Add weekly hours or a one-time window in My Free Time');
+  await expect(schedule).toHaveCount(0);
+  await expect(organize).toHaveCount(0);
+  await expect(emptyList).toHaveCount(0);
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(schedule).toBeVisible();
 });
 
 app('the signed-in Guide works on small screens and with a keyboard', async ({ app, page }) => {
@@ -1033,6 +1054,16 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     expect(crew.find(person => person.displayName === displayName)).toMatchObject({ phone: null, availableToChat: false });
     expect(JSON.stringify(crew)).not.toContain('Northwest');
 
+    await member.getByRole('navigation').getByRole('link', { name: 'My Free Time', exact: true }).click();
+    const availabilityWrite = () => member.waitForRequest(request =>
+      request.url() === `${app.origin}/api/me/availability` && request.method() !== 'GET');
+    const firstWrite = availabilityWrite();
+    await saveWindow(member, date, '13:00', '14:30');
+    const firstRequest = await firstWrite;
+    expect(firstRequest.method()).toBe('PATCH');
+    const initialWindow = firstRequest.postDataJSON().add[0];
+    expect(firstRequest.postDataJSON()).toEqual({ add: [initialWindow], remove: [] });
+
     await member.getByRole('navigation').getByRole('link', { name: 'Meetups', exact: true }).click();
     await expect(member.getByText('No meetups yet.', { exact: false })).toBeVisible();
     await admin.goto(`${app.origin}/meetups/new`);
@@ -1080,15 +1111,6 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(member.getByRole('button', { name: 'Propose this time' })).toHaveCount(0);
     await expect(member.getByRole('button', { name: 'Can make it' })).toHaveCount(0);
     await openFreeTime(member);
-    const availabilityWrite = () => member.waitForRequest(request =>
-      request.url() === `${app.origin}/api/me/availability` && request.method() !== 'GET');
-    const firstWrite = availabilityWrite();
-    await saveWindow(member, date, '13:00', '14:30');
-    const firstRequest = await firstWrite;
-    expect(firstRequest.method()).toBe('PATCH');
-    const initialWindow = firstRequest.postDataJSON().add[0];
-    expect(firstRequest.postDataJSON()).toEqual({ add: [initialWindow], remove: [] });
-
     const nextWrite = availabilityWrite();
     await member.getByRole('group', { name: 'Window 1', exact: true }).getByLabel('Until', { exact: true }).fill('14:45');
     await saveFreeTime(member);
