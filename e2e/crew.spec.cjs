@@ -252,6 +252,9 @@ app('a stale chat tab verifies shared account changes and clears the previous ac
     await expect(page.getByText('Second account only', { exact: true })).toHaveCount(0);
     await expect(draft).toHaveValue('');
 
+    await page.evaluate(() => window.addEventListener('online', event => event.stopImmediatePropagation(), {
+      capture: true, once: true,
+    }));
     await device.setOffline(true);
     await expect(await device.request.post(`${app.origin}/api/auth/logout`)).toBeOK();
     await device.setOffline(false);
