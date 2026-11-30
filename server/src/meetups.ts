@@ -4,6 +4,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import type { EntityManager } from 'typeorm';
+import { recordActivity, removalReason } from './admin-activity';
 import { activeAvailability, availableMembers, bestDailySuggestion, meetupSuggestions, proposalScheduleFits, suggestionDetails } from './availability';
 import { Accounts, type Member } from './auth';
 import { flag, id, object, trimmed } from './input';
@@ -304,11 +305,15 @@ export class MeetupController implements OnModuleDestroy {
 
   @Delete(':id')
   @HttpCode(204)
-  async deleteMeetup(@Req() request: Request, @Param('id') meetupId: string) {
+  async deleteMeetup(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
     const deletedId = await this.accounts.asMember(request, async (db, member) => {
       const meetup = await findMeetup(db, meetupId);
       requireMeetupManager(meetup, member);
+      const reason = meetup.organizer_id === member.id ? undefined : removalReason(raw);
       await removeMeetup(db, meetup, member.id);
+      if (reason) {
+        await recordActivity(db, { type: 'meetup_removed', accountId: meetup.organizer_id, actorId: member.id, reason });
+      }
       return meetup.id;
     }, { transaction: true });
     this.publishChange(deletedId);

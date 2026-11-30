@@ -1,4 +1,4 @@
-const protectedPath = /^\/(?:meetups(?:\/(?:new|[0-9]+))?|free-time|crew(?:\/[1-9][0-9]*)?|chat(?:\/dm\/[1-9][0-9]*)?|profile|privacy|setup|admin(?:\/(?:invites|members|users|changelog|developer))?)?\/?$/i;
+const protectedPath = /^\/(?:meetups(?:\/(?:new|[0-9]+))?|free-time|crew(?:\/[1-9][0-9]*)?|chat(?:\/dm\/[1-9][0-9]*)?|profile|privacy|setup|admin(?:\/(?:invites|members|users|activity|changelog|developer))?)?\/?$/i;
 
 function protectedDestination(next) {
   if (!next || !next.startsWith('/') || next.startsWith('//') || /[\\\x00-\x1f]/.test(next)) return null;

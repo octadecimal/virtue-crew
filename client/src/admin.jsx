@@ -2,8 +2,10 @@ import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useState } from 'react';
 import { useHookstate } from '@hookstate/core';
 import { NavLink, useOutletContext } from 'react-router-dom';
+import { ActivityLog } from './activity-log.jsx';
 import { useAction, useResource } from './api.js';
 import { ChangelogEntries } from './changelog.jsx';
+import { ConfirmModeration } from './moderation.jsx';
 import { pacificTimestamp } from './time.js';
 import { AppVersion, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
 
@@ -21,6 +23,7 @@ export function Admin({ section }) {
         <NavLink to="/admin/invites">Invites</NavLink>
         <NavLink to="/admin/members">Members</NavLink>
         <NavLink to="/admin/users">Users</NavLink>
+        <NavLink to="/admin/activity">Activity log</NavLink>
         <div className="flex gap-x-5">
           <NavLink to="/admin/changelog">Changelog</NavLink>
           <NavLink to="/admin/developer">Developer</NavLink>
@@ -29,6 +32,7 @@ export function Admin({ section }) {
       {section === 'changelog' && <Changelog />}
       {section === 'developer' && <Developer />}
       {section === 'users' && <Users />}
+      {section === 'activity' && <ActivityLog />}
       {(section === 'invites' || section === 'members') && <AdminSection key={section} section={section} />}
       <AppVersion className="mt-6" />
     </>
@@ -385,9 +389,9 @@ function Members({ generate, generating, onDeleted }) {
       `Setup will open for ${person.displayName} the next time they open the app.`);
   }
 
-  function remove(id) {
+  function remove(id, reason) {
     action.run(async () => {
-      await api(`/admin/members/${id}`, { method: 'DELETE' });
+      await api(`/admin/members/${id}`, { method: 'DELETE', body: { reason } });
       refresh();
       crew.refresh();
       onDeleted(id);
@@ -434,29 +438,29 @@ function Members({ generate, generating, onDeleted }) {
                           onConfirm={() => update(person.id, { isAdmin: !person.isAdmin }, 'Member access updated.')}>
                           {person.isAdmin ? 'Remove admin access' : 'Grant admin access'}
                         </ConfirmAction>
-                        <ConfirmAction title="Deactivate member" action={action}
+                        <ConfirmModeration title="Deactivate member" action={action}
                           description={`${person.displayName} will lose access to Virtue Crew and their active sessions will end.`}
-                          onConfirm={() => update(person.id, { active: false }, 'Member deactivated.')}>
+                          onConfirm={reason => update(person.id, { active: false, reason }, 'Member deactivated.')}>
                           Deactivate member
-                        </ConfirmAction>
+                        </ConfirmModeration>
                       </>}
                     </>
                   ) : (
-                    <ConfirmAction title="Reactivate member" action={action}
+                    <ConfirmModeration title="Reactivate member" action={action}
                         description={person.isAdmin
                           ? `${person.displayName} will be able to sign in again with their existing admin access.`
                           : `${person.displayName} will be able to sign in to Virtue Crew again.`}
-                        onConfirm={() => update(person.id, { active: true }, 'Member reactivated.')}>
+                        onConfirm={reason => update(person.id, { active: true, reason }, 'Member reactivated.')}>
                       Reactivate member
-                    </ConfirmAction>
+                    </ConfirmModeration>
                   ))}
                   {!person.operatorManaged && canDelete && person.id !== member.id && (
-                    <ConfirmAction title={`Permanently delete @${person.username}?`} action={action}
+                    <ConfirmModeration title={`Permanently delete @${person.username}?`} action={action}
                       variant="danger-quiet" confirmVariant="danger" confirmLabel="Permanently delete account" disabled={generating}
                       description={`This removes ${person.displayName}’s account, profile, group messages, direct conversations, availability, RSVPs, and access links. Meetups ${person.displayName} organized will also be deleted, including everyone’s responses. This cannot be undone.`}
-                      onConfirm={() => remove(person.id)}>
+                      onConfirm={reason => remove(person.id, reason)}>
                       Delete account…
-                    </ConfirmAction>
+                    </ConfirmModeration>
                   )}
                 </div>
               )}

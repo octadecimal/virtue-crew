@@ -5,6 +5,7 @@ import {
 import type { Request, Response } from 'express';
 import type { IncomingMessage } from 'node:http';
 import type { EntityManager } from 'typeorm';
+import { recordActivity } from './admin-activity';
 import { hashPassword, newToken, tokenHash, tokenPattern, verifyPassword } from './credentials';
 import { Database } from './database';
 import { databaseScenarios, removeSeededData } from './database-scenarios';
@@ -77,13 +78,15 @@ function linkHash(token: unknown) {
   return tokenHash(token);
 }
 
-async function insertMember(db: EntityManager, login: string, hash: string, display: string, setupNamePending = false) {
+async function insertMember(db: EntityManager, login: string, hash: string, display: string,
+  setupNamePending = false, actorId?: number) {
   const [member] = await db.query<{ id: number }[]>(`
     INSERT INTO members(username, password_hash, display_name, setup_step, setup_required, setup_name_pending,
       phone_audience, share_phone, email_audience, share_email, share_chat)
     VALUES (?, ?, ?, 1, 1, ?, 'onlyMe', 0, 'onlyMe', 0, 0) ON CONFLICT(username) DO NOTHING RETURNING id
   `, [login, hash, display, Number(setupNamePending)]);
   if (!member) throw new ConflictException('That username is already in use.');
+  await recordActivity(db, { type: 'registered', accountId: member.id, actorId, displayName: display });
   return member.id;
 }
 
@@ -188,7 +191,8 @@ export class Accounts {
     const secret = password(body.password);
     const display = displayName(body.displayName);
     const hash = await this.passwordWork(() => hashPassword(secret));
-    await this.asMember(request, async db => { await insertMember(db, login, hash, display); }, { admin: true });
+    await this.asMember(request, (db, actor) => insertMember(db, login, hash, display, false, actor.id),
+      { admin: true, transaction: true });
     return { username: login };
   }
 
@@ -260,7 +264,7 @@ export class Accounts {
       return scenario.prepare(demoPassword);
     });
     await this.databaseTransaction(request, authorization, async (db, member) => {
-      for (const table of ['push_jobs', 'member_availability', 'meetups', 'chat_messages', 'access_links', 'sessions']) {
+      for (const table of ['push_jobs', 'member_availability', 'meetups', 'chat_messages', 'access_links', 'sessions', 'admin_activity']) {
         await db.query(`DELETE FROM ${table}`);
       }
       if (seed) {

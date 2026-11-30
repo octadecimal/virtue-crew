@@ -4,6 +4,7 @@ import { Ellipsis, Pencil, Trash2, X } from 'lucide-react';
 import { io } from 'socket.io-client';
 import { sessionChangeKey, useResource } from './api.js';
 import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile.jsx';
+import { ModerationReason } from './moderation.jsx';
 import { pacificTimestamp } from './time.js';
 import { Avatar, Button, Loading, RequestError } from './ui.jsx';
 
@@ -592,6 +593,7 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
               ) : (
                 <ChatMessage key={message.id} rowRef={index === 0 ? oldest : undefined}
                   message={message} photo={photos.get(message.senderId)} viewerId={viewerId} isAdmin={isAdmin}
+                  isCrewChat={!peerId}
                   onAuthor={setAuthor} mutate={mutate} onSheetOpen={dismissActionsHint}
                   edit={editingId === message.id ? edit : null} setEdit={setEdit} />
               ))}
@@ -619,11 +621,13 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
   );
 }
 
-function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, onAuthor, mutate, onSheetOpen, edit, setEdit }) {
+function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, onAuthor, mutate, onSheetOpen, edit, setEdit }) {
   const { id, senderId, displayName, createdAt, body, editedAt, deletedAt, deletedByName } = message;
   const owned = senderId === viewerId;
   const canEdit = owned && !deletedAt;
   const canDelete = (owned || isAdmin) && !deletedAt;
+  const recordReason = isCrewChat && !owned && isAdmin;
+  const reason = useRef(null);
   const [action, setAction] = useState(null);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
@@ -718,7 +722,8 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, onAuthor, muta
     setPending(true);
     setError('');
     try {
-      await mutate(id, editing ? 'PATCH' : 'DELETE', editing ? { body: trimmed } : undefined);
+      if (editing) await mutate(id, 'PATCH', { body: trimmed });
+      else await mutate(id, 'DELETE', recordReason ? { reason: reason.current.value } : undefined);
       dialog.current?.close();
       if (editing) setEdit(current => current?.id === id ? null : current);
       setAction(null);
@@ -795,6 +800,7 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, onAuthor, muta
               {body.length > 160 ? `${limitText(body, 160).trimEnd()}…` : body}
             </blockquote>
           )}
+          {!sheet && recordReason && <div className="mt-4"><ModerationReason inputRef={reason} /></div>}
           {error && <div className="text-error" role="alert">{error}</div>}
           <form className="dialog-actions" onSubmit={submit}>
             {sheet ? (
