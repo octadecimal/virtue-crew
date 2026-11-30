@@ -13,7 +13,7 @@ import { photoUrl, profilePhoto, storePhoto } from './profile-photo';
 import { isRootUsername } from './root-admin';
 import { isoWindow, type Window } from './schedule';
 
-const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson'];
+const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin', 'Virtual'];
 const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'phoneAudience', 'emailAudience',
   'phoneMemberIds', 'emailMemberIds', 'shareChat', 'areas', 'photo', 'aboutMe'];
 const linkLifetime = 24 * 60 * 60 * 1000;
