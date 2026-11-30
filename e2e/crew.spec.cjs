@@ -885,22 +885,26 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await next.click();
   await expect(heading).toHaveAccessibleDescription('Step 3 of 7');
   await expect(progress).toHaveAttribute('value', '3');
-  const availabilityIntro = page.getByRole('main', { name: 'How your free time works' });
-  const timeHeadings = availabilityIntro.getByRole('heading', { level: 2 });
+  const availabilityIntro = page.getByRole('region', { name: 'Two ways to add free time' });
+  await expect(availabilityIntro.getByRole('heading', { level: 2 })).toHaveText('Two ways to add free time');
+  const timeHeadings = availabilityIntro.getByRole('heading', { level: 3 });
   await expect(timeHeadings).toHaveText(['Every week', 'Just one day']);
-  expect((await timeHeadings.last().boundingBox()).y).toBeGreaterThan((await timeHeadings.first().boundingBox()).y);
   await expect(availabilityIntro.getByRole('link')).toHaveCount(0);
-  await timeHeadings.last().scrollIntoViewIfNeeded();
-  await expect(timeHeadings.last()).toBeInViewport();
-  await expect(next).toBeInViewport();
-  await page.setViewportSize({ width: 1200, height: 768 });
-  await expect.poll(() => timeHeadings.evaluateAll(headings => {
-    const [left, right] = headings.map(heading => heading.getBoundingClientRect());
-    return right.x > left.right && Math.abs(right.y - left.y) < left.height;
-  })).toBe(true);
+  await expect(availabilityIntro.getByRole('button')).toHaveCount(0);
+  await expect(availabilityIntro.locator('[tabindex]')).toHaveCount(0);
+  await expect(availabilityIntro.getByText('Usually free on Tuesday evenings? Enter that time once.')).toBeVisible();
+  const datedExample = availabilityIntro.getByText('Free this Saturday afternoon? Add it for that day only.');
+  for (const viewport of [{ width: 320, height: 425 }, { width: 1200, height: 768 }]) {
+    await page.setViewportSize(viewport);
+    await expect.poll(() => timeHeadings.evaluateAll(headings => {
+      const [first, second] = headings.map(heading => heading.getBoundingClientRect());
+      return second.y > first.bottom && second.x === first.x;
+    })).toBe(true);
+    await datedExample.scrollIntoViewIfNeeded();
+    await expect(datedExample).toBeInViewport({ ratio: 1 });
+    await expect(next).toBeInViewport();
+  }
   await page.setViewportSize({ width: 320, height: 425 });
-  await expect(page.getByText('Usually free on Tuesday evenings? Enter that time once.')).toBeVisible();
-  await expect(page.getByText('Free this Saturday afternoon? Add it for that day only.')).toBeVisible();
   await page.getByRole('link', { name: 'Close setup', exact: true }).click();
   await expect(page).toHaveURL(`${app.origin}/profile`);
   await expect(page.getByRole('textbox', { name: 'Display name' })).toHaveValue('Saved Name');
@@ -910,6 +914,8 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await next.click();
   await expect(heading).toHaveAccessibleDescription('Step 4 of 7');
   await expect(progress).toHaveAttribute('value', '4');
+  await expect(page.getByRole('region', { name: 'Every week' }).getByRole('button', { name: 'Add a time' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Just one day' }).getByRole('button', { name: 'Add a time' })).toBeVisible();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(heading).toHaveAccessibleDescription('Step 3 of 7');
   await expect(progress).toHaveAttribute('value', '3');

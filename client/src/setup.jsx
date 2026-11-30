@@ -17,6 +17,7 @@ const steps = [
     invitation: 'This is an invite-only space. You choose what you share. When you’re ready, say hello to the crew.',
     groupNorm: 'Just like in a treatment group, what’s said in the crew stays in the crew.',
     independence: 'Virtue Crew is independent. It is not affiliated with or endorsed by Virtue Recovery Center. No Virtue Recovery Center staff are members or have access to the site.',
+    featuresTitle: 'What you can do with Virtue Crew',
     features: [
       {
         title: 'Stay Connected',
@@ -52,7 +53,8 @@ const steps = [
   {
     title: 'How your free time works',
     summary: 'Your exact hours stay private. We use them to suggest meetup times, and you choose whether to go.',
-    cards: [
+    featuresTitle: 'Two ways to add free time',
+    features: [
       {
         title: 'Every week',
         Icon: Repeat,
@@ -177,7 +179,7 @@ function SetupStep({ step, member, crew, api, save, advance, back }) {
     });
   }
 
-  const { summary, invitation, groupNorm, independence, features, cards } = steps[step - 1];
+  const { summary, invitation, groupNorm, independence, featuresTitle, features } = steps[step - 1];
   return (
     <>
       <main className="setup-wizard" aria-labelledby="setup-title" tabIndex={0}>
@@ -188,7 +190,7 @@ function SetupStep({ step, member, crew, api, save, advance, back }) {
         </div>
         {features && (
           <section className="panel" aria-labelledby="setup-features">
-            <h2 id="setup-features">What you can do with Virtue Crew</h2>
+            <h2 id="setup-features">{featuresTitle}</h2>
             <div className="mt-3 divide-y divide-border">
               {features.map(({ title, Icon, description }) => (
                 <div key={title} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
@@ -203,19 +205,6 @@ function SetupStep({ step, member, crew, api, save, advance, back }) {
           </section>
         )}
         {independence && <p className="setup-footnote">{independence}</p>}
-        {cards && (
-          <div className="grid gap-3 md:grid-cols-2">
-            {cards.map(({ title, Icon, description }) => (
-              <div key={title} className="panel">
-                <h2 className="flex items-center gap-2">
-                  <Icon size={18} className="shrink-0 text-primary" aria-hidden="true" />
-                  {title}
-                </h2>
-                <p className="mt-2 text-sm text-muted">{description}</p>
-              </div>
-            ))}
-          </div>
-        )}
         {step === 4 ? (
           <>
             {availability.error && <RequestError onRetry={availability.refresh}>{availability.error}</RequestError>}
