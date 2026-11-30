@@ -104,6 +104,20 @@ test('only current admins can read the packaged changelog', async t => {
   assert.equal((await fetch(`${call.origin}/changelog.json`)).status, 404);
 });
 
+test('the member changelog requires an active session and serves the same release history', async t => {
+  const { call, admin } = await fixture(t);
+  const { cookie: peer } = await register(call, await invite(call, admin), 'release-reader');
+  assert.equal((await call('/changelog')).status, 401);
+
+  const { status, data, headers } = await call('/changelog', { cookie: peer });
+  assert.equal(status, 200);
+  assert.equal(headers.get('cache-control'), 'no-store');
+  assert.deepEqual(data, (await call('/admin/changelog', { cookie: admin })).data);
+
+  assert.equal((await call('/admin/members/2', { cookie: admin, method: 'PATCH', body: { active: false } })).status, 200);
+  assert.equal((await call('/changelog', { cookie: peer })).status, 401);
+});
+
 test('the root username is reserved even without operator provisioning', async t => {
   const db = await openDatabase(':memory:');
   try {

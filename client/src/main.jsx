@@ -10,6 +10,7 @@ import findTimeIllustration from './assets/guide/find-time.webp';
 import freeTimeIllustration from './assets/guide/free-time.webp';
 import stayInTouchIllustration from './assets/guide/stay-in-touch.webp';
 import { LinkLanding, SignIn } from './auth.jsx';
+import { HeaderChangelog } from './changelog.jsx';
 import { Chat, ChatConversation } from './chat.jsx';
 import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile.jsx';
 import { FreeTime } from './free-time.jsx';
@@ -140,7 +141,10 @@ function Shell({ member, setMember, api }) {
     <>
       <a href="#content" className="skip-link">Skip to content</a>
       <header className="topbar shell-width">
-        <Brand to="/" />
+        <div className="header-brand">
+          <Brand to="/" />
+          <HeaderChangelog api={api} />
+        </div>
         <Navigation className="primary-nav" section={section} isAdmin={member.isAdmin} />
         <div className="header-guide">
           <span className="tagline">One day at a time, together.</span>

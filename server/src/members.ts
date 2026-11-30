@@ -18,6 +18,7 @@ const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin
 const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'phoneAudience', 'emailAudience',
   'phoneMemberIds', 'emailMemberIds', 'shareChat', 'areas', 'photo', 'aboutMe'];
 const linkLifetime = 24 * 60 * 60 * 1000;
+const readChangelog = async () => require('./changelog.json');
 
 type ContactField = 'phone' | 'email';
 
@@ -282,6 +283,11 @@ export class MemberController {
     }, { transaction: true });
   }
 
+  @Get('changelog')
+  changelog(@Req() request: Request) {
+    return this.accounts.asMember(request, readChangelog);
+  }
+
   @Get('crew')
   crew(@Req() request: Request) {
     return this.accounts.asMember(request, (db, viewer) => crewMembers(db, viewer.id));
@@ -335,7 +341,7 @@ export class AdminController {
 
   @Get('changelog')
   changelog(@Req() request: Request) {
-    return this.accounts.asMember(request, async () => require('./changelog.json'), { admin: true });
+    return this.accounts.asMember(request, readChangelog, { admin: true });
   }
 
   @Post('members')

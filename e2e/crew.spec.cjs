@@ -1273,6 +1273,89 @@ app('Admin Changelog restores a deep link and renders release history for admins
   }
 });
 
+app('signed-in members can read and dismiss the header changelog on desktop and mobile', async ({ app, browser, page }) => {
+  const admin = await browser.newPage();
+  const url = `${app.origin}/crew`;
+  const trigger = page.getByRole('button', { name: /Open changelog/ });
+  await page.goto(url);
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  await expect(trigger).toHaveCount(0);
+  try {
+    await admin.goto(`${app.origin}/login`);
+    await signIn(admin, username);
+    await expect(admin.getByRole('link', { name: 'Virtue Crew' })).toBeVisible();
+    await createViewer(admin, page, app.origin, 'header-release-reader');
+  } finally {
+    await admin.close();
+  }
+  await page.goto(url);
+  const logo = page.getByRole('link', { name: 'Virtue Crew' });
+  const guide = page.getByRole('button', { name: 'Guide', exact: true });
+  await expect(trigger).toHaveText(version);
+  await expect(trigger).toHaveAccessibleName(`Open changelog, version ${version.slice(1)}`);
+  await expect(logo.getByRole('button')).toHaveCount(0);
+  for (const width of [320, 560, 561, 760, 1200, 1201, 1280]) {
+    await page.setViewportSize({ width, height: 425 });
+    const brandBox = await logo.boundingBox();
+    const versionBox = await trigger.boundingBox();
+    const guideBox = await guide.boundingBox();
+    expect(versionBox.x - brandBox.x - brandBox.width).toBeGreaterThanOrEqual(0);
+    expect(versionBox.x - brandBox.x - brandBox.width).toBeLessThan(12);
+    expect(versionBox.x + versionBox.width).toBeLessThan(guideBox.x);
+    expect(Math.abs(versionBox.y + versionBox.height / 2 - brandBox.y - brandBox.height / 2)).toBeLessThan(2);
+    expect(guideBox.x + guideBox.width).toBeLessThanOrEqual(width);
+  }
+
+  const dialog = page.getByRole('dialog', { name: 'Changelog' });
+  const heading = dialog.getByRole('heading', { name: 'Changelog', exact: true });
+  const close = dialog.getByRole('button', { name: 'Close changelog' });
+  const history = dialog.getByRole('region', { name: 'Release history' });
+  const releases = history.getByRole('heading', { level: 3 });
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 320 });
+    await trigger.press('Enter');
+    await expect(dialog).toBeVisible();
+    await expect(close).toBeFocused();
+    await expect(releases.first()).toBeInViewport();
+    const bounds = await dialog.boundingBox();
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.y).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(320);
+    await expect(releases.last()).toHaveText('v1.0.0');
+    const versions = await releases.allTextContents();
+    expect(versions.length).toBeGreaterThan(10);
+    expect(versions).toEqual([...versions].sort((a, b) => b.localeCompare(a, 'en', { numeric: true })));
+    await expect(history.locator('time').first()).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}$/);
+    await logo.evaluate(link => link.focus());
+    await expect(close).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(history).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(history.getByText('chore: initialize repository', { exact: true })).toBeInViewport();
+    await expect(heading).toBeInViewport();
+    await expect(close).toBeInViewport();
+    await expect(releases.first()).not.toBeInViewport();
+    if (width === 320) await page.keyboard.press('Escape');
+    else await close.click();
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await expect(page).toHaveURL(url);
+  }
+  await trigger.click();
+  await close.evaluate(button => {
+    const versionButton = document.querySelector('button[aria-label^="Open changelog"]');
+    const closed = new Promise(resolve => button.closest('dialog').addEventListener('close', resolve, { once: true }));
+    button.click();
+    versionButton.click();
+    return closed;
+  });
+  await expect(releases.first()).toBeInViewport();
+  await close.click();
+  await logo.click();
+  await expect(page).toHaveURL(`${app.origin}/`);
+});
+
 app('an admin creates a user directly from Developer', async ({ app, browser }) => {
   const admin = await browser.newPage();
   const user = await browser.newPage();
@@ -1293,9 +1376,9 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
     const taglineBox = await admin.locator('.tagline').boundingBox();
     expect(navBox.x + navBox.width <= taglineBox.x || navBox.y >= taglineBox.y + taglineBox.height).toBe(true);
     await admin.setViewportSize({ width: 1280, height: 720 });
-    await expect(admin.getByText(version, { exact: true })).toBeVisible();
     const crewLink = admin.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Crew', exact: true });
     const main = admin.getByRole('main');
+    await expect(main.getByText(version, { exact: true })).toBeVisible();
     await crewLink.click();
     await expect(main.getByText('1 member', { exact: true })).toBeVisible();
     await admin.goBack();
@@ -1325,7 +1408,7 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
     await expect(newUser).toContainText('Member');
     await expect(table.getByRole('row').filter({ hasText: username })).toContainText('Admin');
     await expect(admin).toHaveURL(`${app.origin}/admin/users`);
-    await expect(admin.getByText(version, { exact: true })).toBeVisible();
+    await expect(main.getByText(version, { exact: true })).toBeVisible();
     await tabs.getByRole('link', { name: 'Developer' }).click();
     await expect(admin).toHaveURL(`${app.origin}/admin/developer`);
     const signInUser = async () => {
