@@ -8,7 +8,8 @@ import { activeAvailability, availableMembers, bestDailySuggestion, meetupSugges
 import { Accounts, type Member } from './auth';
 import { flag, id, object, trimmed } from './input';
 import { meetupDescriptionMaxLength } from './meetup-limits';
-import { dateBounds, day, minute, pacificTime, timestamp, utcDate, type Suggestion, type Window } from './schedule';
+import { invalidateNotifications, queueNotification } from './notifications';
+import { dateBounds, day, formatMeetupTime, minute, pacificTime, timestamp, utcDate, type Suggestion, type Window } from './schedule';
 
 interface Meetup {
   id: number;
@@ -29,6 +30,54 @@ const meetupSelect = `
   SELECT m.*, organizer.display_name AS organizer_name
   FROM meetups m JOIN members organizer ON organizer.id = m.organizer_id
 `;
+
+type MeetupNotificationContext = Pick<Meetup, 'id' | 'title' | 'organizer_id' | 'proposal_version'>;
+type MeetupNotification = {
+  category: 'invitation' | 'proposal' | 'confirmed' | 'reminder';
+  audience: 'invited' | 'affected' | 'attending';
+  title: string;
+  body: string;
+  actorId?: number;
+  deliverAt?: number;
+  url?: string;
+};
+
+const meetupTag = (meetupId: number) => `meetup-${meetupId}`;
+
+async function notifyMeetup(db: EntityManager, meetup: MeetupNotificationContext, notice: MeetupNotification) {
+  const audience = {
+    invited: 'm.id <> ?',
+    affected: "(m.id = ? OR r.answer IS NOT 'no')",
+    attending: "(m.id = ? OR r.answer IN ('yes', 'maybe'))",
+  }[notice.audience];
+  const members = await db.query<{ id: number }[]>(`
+    SELECT m.id FROM members m LEFT JOIN meetup_rsvps r ON r.member_id = m.id
+      AND r.meetup_id = ? AND r.proposal_version = ?
+    WHERE m.active = 1 AND ${audience} AND m.id IS NOT ?
+  `, [meetup.id, meetup.proposal_version, meetup.organizer_id, notice.actorId ?? null]);
+  const payload = {
+    title: notice.title, body: notice.body, url: notice.url ?? `/meetups/${meetup.id}`, tag: meetupTag(meetup.id),
+  };
+  for (const member of members) await queueNotification(db, member.id, notice.category, payload, notice.deliverAt);
+}
+
+async function removeMeetup(
+  db: EntityManager, meetup: MeetupNotificationContext & Pick<Meetup, 'confirmed_start'>, actorId: number,
+) {
+  await invalidateNotifications(db, meetupTag(meetup.id), ['invitation', 'proposal', 'confirmed', 'rsvp', 'reminder']);
+  await notifyMeetup(db, meetup, {
+    category: 'confirmed', audience: meetup.confirmed_start === null ? 'invited' : 'affected', actorId,
+    title: 'Meetup canceled', body: `${meetup.title} was canceled.`, url: '/meetups',
+  });
+  await db.query('DELETE FROM meetups WHERE id = ?', [meetup.id]);
+}
+
+export async function removeOrganizedMeetups(db: EntityManager, organizerId: number, actorId: number) {
+  const meetups = await db.query<(MeetupNotificationContext & Pick<Meetup, 'confirmed_start'>)[]>(`
+    SELECT id, title, organizer_id, proposal_version, confirmed_start FROM meetups WHERE organizer_id = ?
+  `, [organizerId]);
+  for (const meetup of meetups) await removeMeetup(db, meetup, actorId);
+}
 
 function activeMembers(db: EntityManager) {
   return db.query<{ id: number; weekly_availability: string }[]>(
@@ -196,12 +245,16 @@ export class MeetupController implements OnModuleDestroy {
       dateBounds(body.startDate, body.endDate);
       const duration = meetupDuration(body.durationMinutes);
       const meetingSpot = optionalMeetingSpot(body.meetingSpot);
-      const [meetup] = await db.query<{ id: number }[]>(`
+      const [meetup] = await db.query<MeetupNotificationContext[]>(`
         INSERT INTO meetups(title, description, start_date, end_date, duration_minutes, organizer_id, meeting_spot)
-        VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id
+        VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id, title, organizer_id, proposal_version
       `, [title, description, body.startDate, body.endDate, duration, organizer.id, meetingSpot]);
-      return meetup;
-    });
+      await notifyMeetup(db, meetup, {
+        category: 'invitation', audience: 'invited', actorId: organizer.id,
+        title: 'New meetup invitation', body: `You’re invited to ${meetup.title}.`,
+      });
+      return { id: meetup.id };
+    }, { transaction: true });
     this.publishChange(meetup.id);
     return meetup;
   }
@@ -221,14 +274,29 @@ export class MeetupController implements OnModuleDestroy {
       const endDate = body.endDate === undefined ? meetup.end_date : body.endDate;
       const duration = body.durationMinutes === undefined ? meetup.duration_minutes : meetupDuration(body.durationMinutes);
       const scheduleChanged = startDate !== meetup.start_date || endDate !== meetup.end_date || duration !== meetup.duration_minutes;
-      if (!scheduleChanged && title === meetup.title && description === meetup.description && meetingSpot === meetup.meeting_spot) return;
+      const spotChanged = meetingSpot !== meetup.meeting_spot;
+      if (!scheduleChanged && title === meetup.title && description === meetup.description && !spotChanged) return;
 
       await db.query(`
         UPDATE meetups SET title = ?, description = ?, meeting_spot = ?, start_date = ?, end_date = ?, duration_minutes = ?, seed_edited = is_seeded
           ${scheduleChanged ? ', proposed_start = NULL, confirmed_start = NULL, proposal_version = proposal_version + 1, seed_confirmed = 0' : ''}
         WHERE id = ?
       `, [title, description, meetingSpot, startDate, endDate, duration, meetup.id]);
-      if (scheduleChanged) await db.query('DELETE FROM meetup_rsvps WHERE meetup_id = ?', [meetup.id]);
+      if (meetup.confirmed_start !== null && (scheduleChanged || spotChanged)) {
+        await invalidateNotifications(db, meetupTag(meetup.id), ['confirmed']);
+        const changes = [];
+        if (scheduleChanged) changes.push(`${title} is no longer confirmed for ${formatMeetupTime(meetup.confirmed_start)}.`);
+        if (spotChanged) changes.push(meetingSpot ? `The meeting spot for ${title} is now ${meetingSpot}.`
+          : `The meeting spot for ${title} was removed.`);
+        await notifyMeetup(db, meetup, {
+          category: 'confirmed', audience: 'affected', actorId: member.id,
+          title: scheduleChanged ? 'Meetup time changed' : 'Meeting spot changed', body: changes.join(' '),
+        });
+      }
+      if (scheduleChanged) {
+        await invalidateNotifications(db, meetupTag(meetup.id), ['proposal', 'rsvp', 'reminder']);
+        await db.query('DELETE FROM meetup_rsvps WHERE meetup_id = ?', [meetup.id]);
+      }
       return meetup.id;
     }, { transaction: true });
     if (updatedId !== undefined) this.publishChange(updatedId);
@@ -240,7 +308,7 @@ export class MeetupController implements OnModuleDestroy {
     const deletedId = await this.accounts.asMember(request, async (db, member) => {
       const meetup = await findMeetup(db, meetupId);
       requireMeetupManager(meetup, member);
-      await db.query('DELETE FROM meetups WHERE id = ?', [meetup.id]);
+      await removeMeetup(db, meetup, member.id);
       return meetup.id;
     }, { transaction: true });
     this.publishChange(deletedId);
@@ -338,6 +406,16 @@ export class MeetupController implements OnModuleDestroy {
         WHERE id = ? AND confirmed_start IS NULL AND proposed_start IS NOT NULL AND proposal_version = ? RETURNING id
       `, [spot, meetup.id, version]);
       if (!confirmed) throw new ConflictException('The proposed time changed. Refresh and try again.');
+      await invalidateNotifications(db, meetupTag(meetup.id), ['confirmed', 'proposal', 'rsvp', 'reminder']);
+      const time = formatMeetupTime(meetup.proposed_start);
+      await notifyMeetup(db, meetup, {
+        category: 'confirmed', audience: 'affected', actorId: member.id,
+        title: 'Meetup confirmed', body: `${meetup.title} is confirmed for ${time}${spot ? ` at ${spot}` : ''}.`,
+      });
+      await notifyMeetup(db, meetup, {
+        category: 'reminder', audience: 'attending', deliverAt: meetup.proposed_start - 60 * minute,
+        title: 'Meetup reminder', body: `${meetup.title} starts at ${time}.`,
+      });
       return confirmed;
     }, { transaction: true });
     this.publishChange(confirmed.id);
@@ -364,6 +442,13 @@ export class MeetupController implements OnModuleDestroy {
       `, [start, meetup.id, version]);
       if (!updated) throw new ConflictException('The proposed time changed. Refresh and try again.');
       await db.query('DELETE FROM meetup_rsvps WHERE meetup_id = ?', [meetup.id]);
+      await invalidateNotifications(db, meetupTag(meetup.id), ['proposal', 'rsvp']);
+      const time = formatMeetupTime(start);
+      await notifyMeetup(db, meetup, {
+        category: 'proposal', audience: 'invited', actorId: member.id, title: 'Meetup time proposed',
+        body: meetup.proposed_start === null ? `${meetup.title} is proposed for ${time}. Open Virtue Crew to vote.`
+          : `The proposed time for ${meetup.title} changed from ${formatMeetupTime(meetup.proposed_start)} to ${time}. Vote again.`,
+      });
     }, { transaction: true });
   }
 
@@ -379,18 +464,21 @@ export class MeetupController implements OnModuleDestroy {
       if (meetup.proposed_start === null || meetup.proposal_version !== version) {
         throw new ConflictException('The proposed time changed. Refresh and try again.');
       }
-      if (body.answer === null) {
-        await db.query('DELETE FROM meetup_rsvps WHERE meetup_id = ? AND member_id = ? AND proposal_version = ?',
-          [meetup.id, member.id, version]);
-        return;
-      }
-      if (!['yes', 'maybe', 'no'].includes(body.answer as string)) {
+      if (body.answer !== null && !['yes', 'maybe', 'no'].includes(body.answer as string)) {
         throw new BadRequestException('Answer must be yes, maybe, no, or null.');
       }
-      await db.query(`
+      const [changed] = body.answer === null ? await db.query<{ member_id: number }[]>(`
+        DELETE FROM meetup_rsvps WHERE meetup_id = ? AND member_id = ? AND proposal_version = ? RETURNING member_id
+      `, [meetup.id, member.id, version]) : await db.query<{ member_id: number }[]>(`
         INSERT INTO meetup_rsvps(meetup_id, proposal_version, member_id, answer) VALUES (?, ?, ?, ?)
         ON CONFLICT(meetup_id, member_id) DO UPDATE SET proposal_version = excluded.proposal_version, answer = excluded.answer
+          WHERE meetup_rsvps.proposal_version IS NOT excluded.proposal_version OR meetup_rsvps.answer IS NOT excluded.answer
+        RETURNING member_id
       `, [meetup.id, version, member.id, body.answer]);
+      if (changed) await queueNotification(db, meetup.organizer_id, 'rsvp', {
+        title: 'Meetup RSVP activity', body: `There are new or updated replies for ${meetup.title}.`,
+        url: `/meetups/${meetup.id}`, tag: meetupTag(meetup.id),
+      });
     }, { transaction: true });
   }
 }

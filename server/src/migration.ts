@@ -1,5 +1,6 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 import { rootUsername } from './root-admin';
+import { formatMeetupTime, minute } from './schedule';
 
 export class InitialSchema1760000000000 implements MigrationInterface {
   async up(db: QueryRunner) {
@@ -421,5 +422,94 @@ export class MemberSetupCrewCode1760000000016 implements MigrationInterface {
 
   async down(db: QueryRunner): Promise<void> {
     await db.query('ALTER TABLE members DROP COLUMN setup_at_crew_code');
+  }
+}
+
+export class PushNotifications1760000000015 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE push_identity (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      public_key TEXT NOT NULL,
+      private_key TEXT NOT NULL
+    )`);
+    await db.query(`CREATE TABLE push_subscriptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      endpoint TEXT NOT NULL UNIQUE,
+      member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      session_hash TEXT NOT NULL UNIQUE REFERENCES sessions(token_hash) ON DELETE CASCADE,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      categories TEXT NOT NULL,
+      expires_at INTEGER
+    )`);
+    await db.query('CREATE INDEX push_subscriptions_by_member ON push_subscriptions(member_id)');
+    await db.query(`CREATE TABLE push_jobs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      subscription_id INTEGER REFERENCES push_subscriptions(id) ON DELETE CASCADE,
+      member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      category TEXT NOT NULL,
+      tag TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      deliver_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      available_at INTEGER NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      version INTEGER NOT NULL DEFAULT 0,
+      CHECK (subscription_id IS NOT NULL OR category = 'reminder')
+    )`);
+    await db.query(`CREATE UNIQUE INDEX grouped_push_jobs ON push_jobs(subscription_id, category, tag)
+      WHERE category IN ('crew', 'rsvp', 'reminder') AND subscription_id IS NOT NULL`);
+    await db.query('CREATE UNIQUE INDEX scheduled_push_jobs ON push_jobs(member_id, category, tag) WHERE subscription_id IS NULL');
+    await db.query('CREATE INDEX push_jobs_by_subscription ON push_jobs(subscription_id)');
+    await db.query('CREATE INDEX push_jobs_due ON push_jobs(available_at)');
+    await db.query('CREATE INDEX push_jobs_by_tag ON push_jobs(tag, category)');
+
+    const reminders: { meetup_id: number; member_id: number; title: string; confirmed_start: number }[] = await db.query(`
+      WITH upcoming AS (
+        SELECT id, title, organizer_id, proposal_version, confirmed_start FROM meetups WHERE confirmed_start > ?
+      ), attendees AS (
+        SELECT id AS meetup_id, organizer_id AS member_id FROM upcoming
+        UNION
+        SELECT u.id, r.member_id FROM upcoming u JOIN meetup_rsvps r
+          ON r.meetup_id = u.id AND r.proposal_version = u.proposal_version WHERE r.answer IN ('yes', 'maybe')
+      )
+      SELECT a.meetup_id, a.member_id, u.title, u.confirmed_start FROM attendees a
+        JOIN upcoming u ON u.id = a.meetup_id JOIN members m ON m.id = a.member_id WHERE m.active = 1
+    `, [Date.now()]);
+    for (const reminder of reminders) {
+      const tag = `meetup-${reminder.meetup_id}`;
+      const at = reminder.confirmed_start - 60 * minute;
+      const payload = JSON.stringify({
+        title: 'Meetup reminder', body: `${reminder.title} starts at ${formatMeetupTime(reminder.confirmed_start)}.`,
+        url: `/meetups/${reminder.meetup_id}`, tag, memberId: reminder.member_id,
+      });
+      await db.query(`
+        INSERT INTO push_jobs(member_id, category, tag, payload, deliver_at, expires_at, available_at)
+        VALUES (?, 'reminder', ?, ?, ?, ?, ?)
+      `, [reminder.member_id, tag, payload, at, reminder.confirmed_start, at]);
+    }
+  }
+
+  async down(db: QueryRunner) {
+    for (const table of ['push_jobs', 'push_subscriptions', 'push_identity']) await db.query(`DROP TABLE ${table}`);
+  }
+}
+
+export class MemberNotificationSetup1760000000016 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await this.changeStepLimit(db, 8);
+  }
+
+  async down(db: QueryRunner) {
+    await this.changeStepLimit(db, 7);
+  }
+
+  private async changeStepLimit(db: QueryRunner, max: number) {
+    await db.query('CREATE TEMP TABLE setup_progress (id INTEGER PRIMARY KEY, step INTEGER NOT NULL)');
+    await db.query('INSERT INTO setup_progress SELECT id, MIN(setup_step, ?) FROM members WHERE setup_step > 0', [max]);
+    await db.query('ALTER TABLE members DROP COLUMN setup_step');
+    await db.query(`ALTER TABLE members ADD COLUMN setup_step INTEGER NOT NULL DEFAULT 0 CHECK (setup_step BETWEEN 0 AND ${max})`);
+    await db.query('UPDATE members SET setup_step = step FROM setup_progress WHERE members.id = setup_progress.id');
+    await db.query('DROP TABLE temp.setup_progress');
   }
 }

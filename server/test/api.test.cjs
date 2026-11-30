@@ -10,10 +10,12 @@ const { DataSource } = require('typeorm');
 const sharp = require('sharp');
 const { bootstrapAdmin } = require('../dist/admin.js');
 const { proposalScheduleFits } = require('../dist/availability.js');
+const { ChatNotices } = require('../dist/chat.js');
 const { hashPassword, newToken, tokenHash, verifyPassword } = require('../dist/credentials.js');
 const { Database, openDatabase } = require('../dist/database.js');
 const { removeSeededData } = require('../dist/database-scenarios.js');
 const { createApp } = require('../dist/main.js');
+const { Notifications } = require('../dist/notifications.js');
 const {
   InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
   MemberLastLogin1760000000003, MemberProfileEdited1760000000004, MemberEmail1760000000005,
@@ -23,13 +25,14 @@ const { day, minute, pacificTime } = require('../dist/schedule.js');
 const adminCredentials = { username: 'crew-admin', password: 'admin-test-password' };
 const peerPassword = 'peer-test-password';
 
-async function start(t, database, directory, verifierPath) {
+async function start(t, database, directory, verifierPath, pausePush = false) {
   const app = await createApp(database, verifierPath);
   t.after(async () => {
     await app.close();
     if (directory) await rm(directory, { recursive: true, force: true });
   });
   await app.listen(0, '127.0.0.1');
+  if (pausePush) await app.get(Notifications).onModuleDestroy();
   const origin = await app.getUrl();
   const call = async (path, { method = 'GET', cookie, body, headers = {}, signal } = {}) => {
     const response = await fetch(origin + '/api' + path, {
@@ -53,10 +56,11 @@ async function start(t, database, directory, verifierPath) {
     };
   };
   call.origin = origin;
+  call.chatNotices = app.get(ChatNotices);
   return call;
 }
 
-async function fixture(t) {
+async function fixture(t, { pausePush = false } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-api-'));
   const path = join(directory, 'test.sqlite');
   const db = await openDatabase(path);
@@ -65,7 +69,7 @@ async function fixture(t) {
   } finally {
     await db.onApplicationShutdown();
   }
-  const call = await start(t, path, directory);
+  const call = await start(t, path, directory, undefined, pausePush);
   const login = await call('/auth/login', { method: 'POST', body: adminCredentials });
   assert.equal(login.status, 204);
   assert.match(login.headers.get('set-cookie'), /HttpOnly; SameSite=Lax/i);
@@ -81,6 +85,155 @@ async function invite(call, admin) {
 async function register(call, token, username, displayName) {
   return call('/auth/register', { method: 'POST', body: { token, username, password: peerPassword, displayName } });
 }
+
+async function pushOutbox(path, cookies, categories) {
+  const query = async operation => {
+    const db = await openDatabase(path);
+    try {
+      return await db.run(operation);
+    } finally {
+      await db.onApplicationShutdown();
+    }
+  };
+  await query(async sql => {
+    for (const [index, cookie] of cookies.entries()) {
+      const session = tokenHash(cookie.split('=')[1]);
+      await sql.query(`
+        INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories)
+        SELECT ?, member_id, token_hash, 'test-key', 'test-auth', ? FROM sessions WHERE token_hash = ?
+      `, [`https://push.example.test/${index}`, JSON.stringify(categories), session]);
+    }
+  });
+  return async () => {
+    const rows = await query(sql => sql.query('SELECT member_id, category, payload, deliver_at FROM push_jobs ORDER BY member_id'));
+    return rows.map(row => ({ ...row, payload: JSON.parse(row.payload) }));
+  };
+}
+
+test('chat push addresses the DM recipient, groups a crew burst, and omits message text', async t => {
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const peer = (await register(call, await invite(call, admin), 'push-chat-peer')).cookie;
+  const other = (await register(call, await invite(call, admin), 'push-chat-other')).cookie;
+  const jobs = await pushOutbox(path, [admin, peer, other], ['direct', 'crew']);
+  const send = (path, clientId) => call(path, { method: 'POST', cookie: admin, body: { clientId, body: 'Private message text' } });
+
+  assert.equal((await send('/chat/dm/2/messages', 'test-dm')).status, 201);
+  assert.equal((await send('/chat/dm/2/messages', 'test-dm')).status, 201);
+  assert.deepEqual((await jobs()).map(row => [row.member_id, row.category, row.payload.url]), [[2, 'direct', '/chat/dm/1']]);
+
+  assert.equal((await send('/chat/crew/messages', 'test-crew-first')).status, 201);
+  assert.equal((await send('/chat/crew/messages', 'test-crew-second')).status, 201);
+  const outbox = await jobs();
+  assert.deepEqual(outbox.filter(row => row.category === 'crew').map(row => [row.member_id, row.payload.url]),
+    [[2, '/chat'], [3, '/chat']]);
+  assert.doesNotMatch(JSON.stringify(outbox), /Private message text/);
+});
+
+test('meetup push follows the invitation, votes, confirmation, and reminder lifecycle', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-31T18:00:00.000Z') });
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const yes = (await register(call, await invite(call, admin), 'push-meetup-yes')).cookie;
+  const no = (await register(call, await invite(call, admin), 'push-meetup-no')).cookie;
+  const silent = (await register(call, await invite(call, admin), 'push-meetup-silent')).cookie;
+  const jobs = await pushOutbox(path, [admin, yes, no, silent], ['invitation', 'proposal', 'rsvp', 'confirmed', 'reminder']);
+  const inCategory = async category => (await jobs()).filter(row => row.category === category);
+  const recipients = async category => (await inCategory(category)).map(row => row.member_id);
+  const write = (path, cookie, body, method = 'POST') => call(path, { method, cookie, body });
+  const dates = { startDate: '2026-11-01', endDate: '2026-11-01' };
+  const created = await write('/meetups', admin, { ...dates, title: 'Crew coffee', description: 'Private notes', durationMinutes: 60 });
+  assert.equal(created.status, 201);
+  const meetup = `/meetups/${created.data.id}`;
+  assert.deepEqual(await recipients('invitation'), [2, 3, 4]);
+
+  const first = '2026-11-01T19:00:00.000Z';
+  const second = '2026-11-01T20:00:00.000Z';
+  const windows = [{ start: first, end: '2026-11-01T22:00:00.000Z' }];
+  assert.equal((await write('/me/availability', admin, { windows, weekly: [] }, 'PUT')).status, 204);
+  const propose = (start, proposalVersion) => write(`${meetup}/proposal`, admin, { start, proposalVersion });
+  const vote = (cookie, answer, proposalVersion) => write(`${meetup}/rsvp`, cookie, { answer, proposalVersion });
+  const confirm = proposalVersion => write(`${meetup}/confirm`, admin, { proposalVersion, meetingSpot: 'Library lobby' });
+  assert.equal((await propose(first, 0)).status, 204);
+  assert.deepEqual(await recipients('proposal'), [2, 3, 4]);
+  assert.ok((await inCategory('proposal')).every(row => /Crew coffee.*11:00 AM/.test(row.payload.body)));
+  assert.equal((await vote(yes, 'maybe', 1)).status, 204);
+  assert.equal((await vote(no, 'no', 1)).status, 204);
+  assert.equal((await vote(yes, 'maybe', 1)).status, 204);
+  assert.deepEqual(await recipients('rsvp'), [1]);
+
+  assert.equal((await propose(second, 1)).status, 204);
+  assert.deepEqual(await recipients('proposal'), [2, 3, 4]);
+  assert.ok((await inCategory('proposal')).every(row => /vote again/i.test(row.payload.title + ' ' + row.payload.body)));
+  assert.equal((await vote(yes, 'yes', 2)).status, 204);
+  assert.equal((await vote(no, 'no', 2)).status, 204);
+  assert.equal((await confirm(2)).status, 204);
+  assert.deepEqual(await recipients('confirmed'), [2, 4]);
+  assert.ok((await inCategory('confirmed')).every(row => /Crew coffee.*12:00 PM.*Library lobby/.test(row.payload.body)));
+  assert.deepEqual((await inCategory('reminder')).map(row => [row.member_id, row.deliver_at, row.payload.url]),
+    [[1, Date.parse(second) - 3_600_000, meetup], [2, Date.parse(second) - 3_600_000, meetup]]);
+  assert.doesNotMatch(JSON.stringify(await jobs()), /Private notes/);
+
+  assert.equal((await write(meetup, admin, { meetingSpot: 'West entrance' }, 'PATCH')).status, 204);
+  assert.deepEqual(await recipients('confirmed'), [2, 4]);
+  assert.ok((await inCategory('confirmed')).every(row => /spot/i.test(row.payload.title) && /West entrance/.test(row.payload.body)));
+  assert.deepEqual(await recipients('reminder'), [1, 2]);
+
+  assert.equal((await write(meetup, admin, { durationMinutes: 30 }, 'PATCH')).status, 204);
+  assert.deepEqual(await recipients('reminder'), []);
+  assert.deepEqual(await recipients('confirmed'), [2, 4]);
+  assert.ok((await inCategory('confirmed')).every(row => /time/i.test(row.payload.title)));
+  assert.equal((await propose(first, 3)).status, 204);
+  assert.equal((await vote(yes, 'maybe', 4)).status, 204);
+  assert.equal((await confirm(4)).status, 204);
+  assert.deepEqual((await inCategory('reminder')).map(row => [row.member_id, row.deliver_at]),
+    [[1, Date.parse(first) - 3_600_000], [2, Date.parse(first) - 3_600_000]]);
+
+  assert.equal((await write(meetup, admin, undefined, 'DELETE')).status, 204);
+  assert.deepEqual(await recipients('reminder'), []);
+  assert.deepEqual(await recipients('confirmed'), [2, 3, 4]);
+  assert.ok((await inCategory('confirmed')).every(row => /canceled/i.test(row.payload.title) && row.payload.url === '/meetups'));
+});
+
+test('the push migration schedules reminders for existing future plans before any device opts in', async t => {
+  const now = new Date('2026-10-31T18:00:00.000Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-push-migration-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'test.sqlite');
+  const migrations = Object.values(require('../dist/migration.js'));
+  const old = await new DataSource({
+    type: 'better-sqlite3', database: path, migrationsRun: true,
+    migrations: migrations.filter(migration => Number(migration.name.slice(-13)) <= 1760000000014),
+  }).initialize();
+  const start = Date.parse('2026-11-01T20:00:00.000Z');
+  try {
+    for (const name of ['host', 'yes-guest', 'maybe-guest', 'no-guest', 'stale-guest']) {
+      await old.query('INSERT INTO members(username, password_hash, display_name) VALUES (?, ?, ?)', [name, 'test-hash', name]);
+    }
+    for (const confirmed of [start, now.getTime() - 1, null]) {
+      await old.query(`
+        INSERT INTO meetups(title, start_date, end_date, duration_minutes, organizer_id, confirmed_start, proposal_version)
+        VALUES ('Private meetup', '2026-11-01', '2026-11-01', 60, 1, ?, 2)
+      `, [confirmed]);
+    }
+    for (const [member, version, answer] of [[2, 2, 'yes'], [3, 2, 'maybe'], [4, 2, 'no'], [5, 1, 'yes']]) {
+      await old.query('INSERT INTO meetup_rsvps VALUES (1, ?, ?, ?)', [version, member, answer]);
+    }
+  } finally {
+    await old.destroy();
+  }
+
+  const upgraded = await openDatabase(path);
+  try {
+    const rows = await upgraded.run(sql => sql.query(`
+      SELECT subscription_id, member_id, category, deliver_at, expires_at, payload FROM push_jobs ORDER BY member_id
+    `));
+    assert.deepEqual(rows.map(row => [row.subscription_id, row.member_id, row.category, row.deliver_at, row.expires_at,
+      JSON.parse(row.payload).memberId, JSON.parse(row.payload).url]),
+    [1, 2, 3].map(member => [null, member, 'reminder', start - 3_600_000, start, member, '/meetups/1']));
+  } finally {
+    await upgraded.onApplicationShutdown();
+  }
+});
 
 test('only current admins can read the packaged changelog', async t => {
   const { call, admin } = await fixture(t);
@@ -392,6 +545,11 @@ test('only admins can schedule setup for an active member and only the member ca
   assert.equal((await start()).data.setupAtCrewCode, false);
   assert.equal((await me('PATCH', { setupStep: 5 })).status, 200);
   assert.equal((await start()).data.setupStep, 5);
+  const notifications = await me('PATCH', { setupStep: 8 });
+  assert.equal(notifications.status, 200);
+  assert.equal(notifications.data.setupAtCrewCode, false);
+  assert.equal((await start()).data.setupStep, 8);
+  assert.equal((await me('PATCH', { setupStep: 0 })).data.setupStep, 0);
 
   assert.equal((await call(`/admin/members/${id}`, { method: 'PATCH', cookie: admin, body: { active: false } })).status, 200);
   assert.equal((await schedule(admin)).status, 409);
@@ -716,6 +874,9 @@ test('registration ignores a legacy display name', async t => {
   assert.equal(chosen.status, 200);
   assert.equal(chosen.data.displayName, 'Crew member');
   assert.equal(chosen.data.setupNamePending, false);
+  assert.equal((await save({ setupStep: 9 })).status, 400);
+  assert.equal((await save({ setupStep: 8 })).data.setupStep, 8);
+  assert.equal((await save({ setupStep: 7 })).data.setupStep, 8);
   assert.equal((await save({ setupStep: 0 })).status, 200);
 
   assert.equal((await call('/admin/members', { method: 'POST', cookie: admin, body: {
@@ -2573,6 +2734,26 @@ test('chat sockets authorize origin and sessions and only notify the conversatio
   assert.deepEqual(await Promise.all(crewNotices), [[], []]);
   await disconnect;
   assert.deepEqual(otherNotices, [[]]);
+});
+
+test('focused direct-message suppression applies to the selected peer on one signed-in device', async t => {
+  const { call, admin } = await fixture(t);
+  const name = 'push-two-devices';
+  const { cookie: onFocus } = await register(call, await invite(call, admin), name);
+  const { cookie: away } = await call('/auth/login', { method: 'POST', body: { username: name, password: peerPassword } });
+  const socket = chatSocket(t, call, onFocus, { Origin: call.origin }, 'websocket', { memberId: 2 });
+  const ready = once(socket, 'connect', { signal: AbortSignal.timeout(3000) });
+  socket.connect();
+  await ready;
+
+  await socket.timeout(1000).emitWithAck('chat:focused-dm', 1);
+  const session = cookie => tokenHash(cookie.split('=')[1]);
+  const focused = (cookie, peer) => call.chatNotices.isDirectFocused(session(cookie), peer);
+  assert.equal(focused(onFocus, 1), true);
+  assert.equal(focused(onFocus, 9), false);
+  assert.equal(focused(away, 1), false);
+  await socket.timeout(1000).emitWithAck('chat:focused-dm', null);
+  assert.equal(focused(onFocus, 1), false);
 });
 
 test('chat preserves referenced demo members on cleanup and clears messages on a scenario reset', async t => {

@@ -62,10 +62,10 @@ export function Setting({ title, description, checked, onCheckedChange, disabled
     <div className="setting">
       <label htmlFor={id}>
         <strong id={`${id}-label`}>{title}</strong>
-        <span id={`${id}-help`}>{description}</span>
+        {description && <span id={`${id}-help`}>{description}</span>}
       </label>
       <Switch.Root id={id} checked={checked} disabled={disabled} onCheckedChange={onCheckedChange}
-        aria-labelledby={`${id}-label`} aria-describedby={`${id}-help`} className="switch">
+        aria-labelledby={`${id}-label`} aria-describedby={description ? `${id}-help` : undefined} className="switch">
         <Switch.Thumb className="switch-thumb" />
       </Switch.Root>
     </div>

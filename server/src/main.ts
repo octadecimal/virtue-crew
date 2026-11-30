@@ -11,6 +11,7 @@ import { ChatController, ChatNotices } from './chat';
 import { Database, openDatabase } from './database';
 import { AdminController, MemberController } from './members';
 import { MeetupController } from './meetups';
+import { NotificationController, Notifications } from './notifications';
 import { loadRootCredential } from './root-admin';
 
 @Controller('health')
@@ -25,8 +26,9 @@ class HealthController {
 }
 
 @Module({
-  controllers: [HealthController, AuthController, AdminController, MemberController, MeetupController, ChatController],
-  providers: [Accounts, ChatNotices],
+  controllers: [HealthController, AuthController, AdminController, MemberController, MeetupController, ChatController,
+    NotificationController],
+  providers: [Accounts, ChatNotices, Notifications],
 })
 class AppModule {}
 
@@ -81,7 +83,9 @@ export async function createApp(databasePath?: string, verifierPath?: string) {
       else response.sendFile('index.html', { root: client });
     });
   }
-  app.get(ChatNotices).attach(app.getHttpServer(), request => {
+  const chatNotices = app.get(ChatNotices);
+  app.get(Notifications).isDirectFocused = (hash, peerId) => chatNotices.isDirectFocused(hash, peerId);
+  chatNotices.attach(app.getHttpServer(), request => {
     const trust = server.get('trust proxy fn');
     const forwarded = request.headers['x-forwarded-proto'];
     const protocol = trust(request.socket.remoteAddress, 0) && typeof forwarded === 'string'
