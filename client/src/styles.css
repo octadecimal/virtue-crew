@@ -262,7 +262,7 @@
   }
 
   .chat-sender {
-    @apply mb-1 flex items-center gap-1.5 text-sm;
+    @apply mb-1 flex max-w-full items-center gap-1.5 rounded text-left text-sm hover:text-primary hover:underline;
   }
 
   .chat-sender .avatar {

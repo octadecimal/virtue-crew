@@ -1,4 +1,4 @@
-const protectedPath = /^\/(?:meetups(?:\/(?:new|[0-9]+))?|free-time|crew(?:\/[1-9][0-9]*)?|chat(?:\/dm\/[1-9][0-9]*)?|profile|admin(?:\/(?:invites|members|users|developer))?)?\/?$/i;
+const protectedPath = /^\/(?:meetups(?:\/(?:new|[0-9]+))?|free-time|crew(?:\/[1-9][0-9]*)?|chat(?:\/dm\/[1-9][0-9]*)?|profile|admin(?:\/(?:invites|members|users|changelog|developer))?)?\/?$/i;
 
 export function signInDestination(params, member) {
   const landing = member.hasEditedProfile ? '/' : '/profile';

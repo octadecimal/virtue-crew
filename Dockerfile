@@ -6,7 +6,8 @@ COPY server/package.json server/
 RUN npm ci
 COPY client/ client/
 COPY server/ server/
-RUN npm run build && npm ci --omit=dev --workspace server
+RUN npm --ignore-scripts run build --workspace server && npm run build --workspace client && npm ci --omit=dev --workspace server
+COPY changelog.json server/dist/changelog.json
 
 FROM node:24-bookworm-slim
 WORKDIR /app

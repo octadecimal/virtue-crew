@@ -82,6 +82,28 @@ async function register(call, token, username, displayName) {
   return call('/auth/register', { method: 'POST', body: { token, username, password: peerPassword, displayName } });
 }
 
+test('only current admins can read the packaged changelog', async t => {
+  const { call, admin } = await fixture(t);
+  const { cookie: peer } = await register(call, await invite(call, admin), 'changelog-reader');
+  const path = '/admin/changelog';
+
+  assert.equal((await call(path)).status, 401);
+  assert.equal((await call(path, { cookie: peer })).status, 403);
+  const { status, data, headers } = await call(path, { cookie: admin });
+  assert.equal(status, 200);
+  assert.equal(headers.get('cache-control'), 'no-store');
+  assert.deepEqual(data, require('../dist/changelog.json'));
+  assert.equal(data.at(-1).version, '1.0.0');
+  assert.ok(data.at(-1).changes.length > 1);
+
+  assert.equal((await call('/admin/members/2', { cookie: admin, method: 'PATCH', body: { isAdmin: true } })).status, 200);
+  assert.deepEqual((await call(path, { cookie: peer })).data, data);
+  assert.equal((await call('/admin/members/2', { cookie: admin, method: 'PATCH', body: { isAdmin: false } })).status, 200);
+  assert.equal((await call(path, { cookie: peer })).status, 403);
+
+  assert.equal((await fetch(`${call.origin}/changelog.json`)).status, 404);
+});
+
 test('the root username is reserved even without operator provisioning', async t => {
   const db = await openDatabase(':memory:');
   try {

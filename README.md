@@ -2,11 +2,11 @@
 
 Virtue Crew is an invite-only app for finding meetup times and staying in touch. In **My Free Time**, members save weekly hours and one-time windows. A weekly entry can cover several days, such as Monday through Friday from 5–9 pm. **Change one date** lets a member skip or replace a single occurrence. Suggested times fit the organizer’s saved availability for the full meetup and are ranked by how many crew members can attend. Organizers propose one time for invitees to reply to in Meetups, then confirm or replace it. Dates and times use Las Vegas time.
 
-Open **Chat** for the shared Crew Chat and your direct messages. Choose **Message** on a crew member profile to open a private conversation. Chat history is stored in SQLite. Socket.IO uses the existing app server and public hostname.
+Open **Chat** for the shared Crew Chat and your direct messages. Select a message author’s avatar or name to see their crew profile without leaving the conversation. Choose **Send Private Message** on a crew profile to open a private conversation. Chat history is stored in SQLite. Socket.IO uses the existing app server and public hostname.
 
 ## Run locally
 
-Install Node.js 24 and run the following from the repository root in PowerShell. The admin command prompts for a password and creates the first administrator in the local SQLite database. Choose the username you want to use in place of `crew-admin`, or use the operator-managed `dylanh` account described below.
+Install Node.js 24 and Git, then run the following from a full Git checkout in PowerShell. The build uses the checkout’s history to generate the admin changelog. The admin command prompts for a password and creates the first administrator in the local SQLite database. Choose the username you want to use in place of `crew-admin`, or use the operator-managed `dylanh` account described below.
 
 ```powershell
 npm ci
@@ -47,9 +47,10 @@ Use **Admin → Developer → Remove seeded data** to clear tracked demo data an
 
 ## Run with Docker
 
-Build one image for the app and API. Use a named volume for the SQLite database so the data survives container replacement. These commands publish the app on the host’s loopback address.
+Build one image for the app and API. Generate the changelog from the current checkout before each image build so the Docker context can exclude Git metadata. Use a named volume for the SQLite database so the data survives container replacement. These commands publish the app on the host’s loopback address.
 
 ```sh
+node scripts/app-version.cjs --changelog changelog.json
 docker build --tag virtue-crew .
 docker volume create virtue-crew-data
 docker run --detach --name virtue-crew --publish 127.0.0.1:8080:8080 --mount type=volume,source=virtue-crew-data,target=/data virtue-crew
@@ -79,6 +80,8 @@ See the [GCE deployment runbook](deploy/gce/README.md) for production setup and 
 CI starts at `1.0.0` on master commit `ae0e9c49896758733c343ac07ada6fa55264b86f`. Each first-parent integration after that commit bumps the version once. CI reads the newly integrated commits and applies the strongest change. An exclamation mark before the subject colon or a `BREAKING CHANGE` or `BREAKING-CHANGE` footer bumps the major version. A `feat` subject bumps the minor version. Other changes bump the patch version. Merge commit subjects are ignored. For a squash merge, the squashed commit message determines the bump.
 
 PR builds calculate from GitHub's test merge and append `-pr.<number>`. The eventual master version depends on the history and commit messages that land. CI embeds the version in the same artifact it tests and deploys. Local and Docker builds default to `1.0.0-dev` using the root package version. The sign-in page and each Admin section show the embedded version.
+
+**Admin → Changelog** lists the versions calculated from the build’s Git history, newest first. Each entry shows the integration’s commit date and every newly included non-merge commit subject. Version `1.0.0` includes the non-merge history through the baseline commit.
 
 ## UI Copy
 

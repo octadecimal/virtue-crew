@@ -333,6 +333,11 @@ function linkStatus(link: Pick<LinkRecord, 'used_at' | 'revoked_at' | 'expires_a
 export class AdminController {
   constructor(private readonly accounts: Accounts, private readonly chatNotices: ChatNotices) {}
 
+  @Get('changelog')
+  changelog(@Req() request: Request) {
+    return this.accounts.asMember(request, async () => require('./changelog.json'), { admin: true });
+  }
+
   @Post('members')
   createMember(@Req() request: Request, @Body() raw: unknown) {
     return this.accounts.createMember(request, raw);

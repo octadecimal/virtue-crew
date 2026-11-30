@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useHookstate } from '@hookstate/core';
 import { NavLink, useOutletContext } from 'react-router-dom';
 import { useAction, useResource } from './api.js';
-import { pacificTimestamp } from './time.js';
+import { dateRange, pacificTimestamp } from './time.js';
 import { AppVersion, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
 
 const invitationMessage = 'You’re invited to join Virtue Crew! It’s a private, invite-only group for those of us in recovery who are at Virtue now or have spent time there.\n\nIt’s a place to stay in touch, plan get-togethers, and keep showing up for each other. We’d love to have you!';
@@ -20,11 +20,44 @@ export function Admin({ section }) {
         <NavLink to="/admin/invites">Invites</NavLink>
         <NavLink to="/admin/members">Members</NavLink>
         <NavLink to="/admin/users">Users</NavLink>
-        <NavLink to="/admin/developer">Developer</NavLink>
+        <div className="flex gap-x-5">
+          <NavLink to="/admin/changelog">Changelog</NavLink>
+          <NavLink to="/admin/developer">Developer</NavLink>
+        </div>
       </nav>
-      {section === 'developer' ? <Developer /> : section === 'users' ? <Users /> : <AdminSection key={section} section={section} />}
+      {section === 'changelog' && <Changelog />}
+      {section === 'developer' && <Developer />}
+      {section === 'users' && <Users />}
+      {(section === 'invites' || section === 'members') && <AdminSection key={section} section={section} />}
       <AppVersion className="mt-6" />
     </>
+  );
+}
+
+function Changelog() {
+  const { api } = useOutletContext();
+  const { data, error, refresh } = useResource('/admin/changelog', api);
+  return (
+    <section aria-labelledby="changelog-heading">
+      <h2 id="changelog-heading">Changelog</h2>
+      {error && <RequestError onRetry={refresh}>{error}</RequestError>}
+      {!data && !error && <Loading />}
+      {data && (
+        <div className="mt-3 grid gap-2.5">
+          {data.map(({ version, date, changes }) => (
+            <article className="panel" key={version}>
+              <div className="section-heading">
+                <h3>v{version}</h3>
+                <time className="hint" dateTime={date}>{dateRange(date, date)}</time>
+              </div>
+              <ul className="mt-2 list-disc space-y-1 break-words pl-5 text-sm">
+                {changes.map((subject, index) => <li key={index}>{subject}</li>)}
+              </ul>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 

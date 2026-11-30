@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
 import { io } from 'socket.io-client';
 import { sessionChangeKey, useResource } from './api.js';
+import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile.jsx';
 import { pacificTimestamp } from './time.js';
 import { Avatar, Button, Loading, RequestError } from './ui.jsx';
 
@@ -154,7 +155,7 @@ export function ChatConversation() {
   const { api, photos, refreshCrew, historyRevision, updates, verified, viewerId } = useOutletContext();
   const path = memberId ? `/chat/dm/${encodeURIComponent(memberId)}/messages` : '/chat/crew/messages';
   return <ChatThread key={path} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
-    historyRevision={historyRevision} verified={verified} viewerId={viewerId} />;
+    historyRevision={historyRevision} verified={verified} viewerId={viewerId} peerId={memberId} />;
 }
 
 function useChatScroll(messages, hasOlder, visible) {
@@ -272,7 +273,7 @@ function useChatScroll(messages, hasOlder, visible) {
   return { history, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, jump, pause: () => followLatest(false) };
 }
 
-function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, verified, viewerId }) {
+function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, verified, viewerId, peerId }) {
   const [messages, setMessages] = useState(null);
   const [hasOlder, setHasOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -282,6 +283,7 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
+  const [author, setAuthor] = useState(null);
   const controller = useRef(null);
   const attempt = useRef(null);
   const newestId = useRef(null);
@@ -425,10 +427,11 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
             <ul className="chat-messages">
               {messages.map(({ id, senderId, displayName, createdAt, body }, index) => (
                 <li key={id} ref={index === 0 ? oldest : null} className={`chat-message${senderId === viewerId ? ' own-message' : ''}`}>
-                  <div className="chat-sender">
+                  <button type="button" className="chat-sender" aria-haspopup="dialog"
+                    onClick={event => setAuthor({ id: senderId, displayName, trigger: event.currentTarget })}>
                     <Avatar displayName={displayName} photoUrl={photos.get(senderId)} lazy />
                     <strong>{displayName}</strong>
-                  </div>
+                  </button>
                   <p className="whitespace-pre-wrap">{body}</p>
                   <time dateTime={new Date(createdAt).toISOString()}>{pacificTimestamp(createdAt, { showZone: false })}</time>
                 </li>
@@ -440,7 +443,54 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
         {messages && !following && <Button className="chat-jump" variant="quiet" onClick={jump}>Jump to bottom</Button>}
       </div>
       {messages && <ChatComposer draft={draft} setDraft={setDraft} send={send} sending={sending} error={sendError} />}
+      {author && <ChatAuthorProfile author={author} api={api} viewerId={viewerId} peerId={peerId}
+        onClose={() => {
+          setAuthor(null);
+          const trigger = author.trigger.isConnected ? author.trigger : history.current;
+          trigger?.focus({ preventScroll: true });
+        }} />}
     </>
+  );
+}
+
+function ChatAuthorProfile({ author, api, viewerId, peerId, onClose }) {
+  const dialog = useRef(null);
+  const title = useId();
+  const { data, error, errorStatus, refresh } = useCrewProfile(author.id, api);
+  const profile = error ? null : data;
+
+  useLayoutEffect(() => {
+    if (!dialog.current.open) dialog.current.showModal();
+  }, []);
+
+  return (
+    <dialog className="dialog overscroll-contain" ref={dialog} aria-labelledby={title} onClose={onClose}
+      onClick={event => {
+        if (event.target !== event.currentTarget) return;
+        const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) {
+          event.currentTarget.close();
+        }
+      }}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="member-heading min-h-11">
+          <Avatar displayName={profile?.displayName ?? author.displayName} photoUrl={profile?.photoUrl} className="profile-avatar" />
+          <h2 id={title} className="min-w-0 break-words text-lg">{profile?.displayName ?? author.displayName}</h2>
+        </div>
+        <Button variant="quiet" className="shrink-0" onClick={() => dialog.current.close()}>Close</Button>
+      </div>
+      {error && <RequestError onRetry={errorStatus === 404 ? undefined : refresh}>{error}</RequestError>}
+      {!data && !error && <Loading />}
+      {profile && (
+        <>
+          <PrivateMessage person={profile} viewerId={viewerId} onClick={event => {
+            if (String(profile.id) === peerId) event.preventDefault();
+            dialog.current.close();
+          }} />
+          <CrewProfileDetails person={profile} heading="h3" />
+        </>
+      )}
+    </dialog>
   );
 }
 

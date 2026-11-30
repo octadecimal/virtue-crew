@@ -134,6 +134,16 @@ async function createViewer(admin, viewer, origin, login, displayName = login) {
   })).toBeOK();
 }
 
+async function expectFullWidth(action) {
+  await expect(action).toBeVisible();
+  const unfilledWidth = await action.evaluate(link => {
+    const parent = link.parentElement;
+    const { paddingLeft, paddingRight } = getComputedStyle(parent);
+    return Math.abs(parent.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight) - link.offsetWidth);
+  });
+  expect(unfilledWidth).toBeLessThanOrEqual(1);
+}
+
 app.describe.configure({ timeout: 90_000 });
 
 app('chat delivers messages live, fills gaps after reconnect, and opens private threads from profiles', async ({ app, browser }) => {
@@ -300,7 +310,10 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     expect(await smoothScrolls()).toBe(2);
 
     await admin.goto(`${app.origin}/crew/${peer.id}`);
-    await admin.getByRole('link', { name: 'Message', exact: true }).click();
+    const profileAction = admin.getByRole('link', { name: /Private Message$/ });
+    await expectFullWidth(profileAction);
+    await expect(profileAction).toHaveAccessibleName('Send Private Message');
+    await profileAction.click();
     await expect(admin).toHaveURL(`${app.origin}/chat/dm/${peer.id}`);
     const newConversation = adminConversations.getByRole('link', { name: peer.displayName, exact: true });
     await expect(newConversation).toHaveAttribute('aria-current', 'page');
@@ -332,6 +345,102 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     await expect(history.getByText('Private reply', { exact: true })).toBeVisible();
   } finally {
     await Promise.all([adminDevice.close(), memberDevice.close()]);
+  }
+});
+
+app('chat authors open crew profiles in place and can start a private message', async ({ app, page, context, browser }) => {
+  const origin = app.origin;
+  const peer = await browser.newContext();
+  try {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await createViewer(context, peer, origin, 'profile-popup-peer', 'Jamie Crew');
+    const edited = await peer.request.patch(`${origin}/api/me`, {
+      data: {
+        aboutMe: 'See you at the meetup!',
+        phone: '415-555-0106', phoneAudience: 'onlyMe',
+        email: 'jamie@example.com', emailAudience: 'everyone',
+      },
+    });
+    await expect(edited).toBeOK();
+    const { id } = await edited.json();
+    await expect(await peer.request.post(`${origin}/api/chat/crew/messages`, {
+      data: { body: 'Hello from Jamie', clientId: 'jamie-crew' },
+    })).toBeOK();
+    await expect(await context.request.post(`${origin}/api/chat/crew/messages`, {
+      data: { body: 'Hello from me\n' + 'More chat history\n'.repeat(35), clientId: 'my-crew' },
+    })).toBeOK();
+
+    await page.goto(`${origin}/chat`);
+    const history = page.getByRole('log');
+    const editor = page.getByRole('textbox', { name: 'Message', exact: true });
+    const trigger = history.getByRole('button', { name: 'Jamie Crew', exact: true });
+    const popup = page.getByRole('dialog', { name: 'Jamie Crew', exact: true });
+    const close = popup.getByRole('button', { name: 'Close', exact: true });
+    const message = popup.getByRole('link', { name: /Private Message$/ });
+    await expect(history.getByText('Hello from Jamie')).toBeVisible();
+    await editor.fill('Keep my crew draft');
+    await history.press('Home');
+    const scrollTop = () => history.evaluate(log => log.scrollTop);
+    const readingPosition = await scrollTop();
+    await expect(trigger).toBeVisible();
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    await expect(popup).toBeVisible();
+    await expect(close).toBeFocused();
+    await expect(page).toHaveURL(`${origin}/chat`);
+    await expect(popup.getByRole('heading', { name: 'About Me' })).toBeVisible();
+    await expect(popup.getByText('See you at the meetup!')).toBeVisible();
+    await expect(popup.getByRole('heading', { name: 'Contact' })).toBeVisible();
+    await expect(popup.getByRole('link', { name: 'jamie@example.com' })).toHaveAttribute('href', 'mailto:jamie@example.com');
+    await expect(popup.getByText('415-555-0106')).toHaveCount(0);
+    await expectFullWidth(message);
+    await expect(message).toHaveAccessibleName('Send Private Message');
+    await page.keyboard.press('Escape');
+    await expect(popup).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await expect(editor).toHaveText('Keep my crew draft');
+    expect(await scrollTop()).toBe(readingPosition);
+
+    await trigger.locator('.avatar').click();
+    await expect(popup).toBeVisible();
+    await page.mouse.click(2, 2);
+    await expect(popup).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+
+    const own = history.getByRole('button', { name: username, exact: true });
+    await own.click();
+    const ownPopup = page.getByRole('dialog', { name: username, exact: true });
+    await expect(ownPopup).toBeVisible();
+    await expect(ownPopup.getByRole('link', { name: 'Send Private Message', exact: true })).toHaveCount(0);
+    await ownPopup.getByRole('button', { name: 'Close' }).click();
+    await expect(own).toBeFocused();
+
+    await trigger.getByText('Jamie Crew', { exact: true }).click();
+    await expect(message).toBeVisible();
+    await message.click();
+    await expect(page).toHaveURL(`${origin}/chat/dm/${id}`);
+    await expect(popup).toHaveCount(0);
+    const { id: adminId } = await (await context.request.get(`${origin}/api/me`)).json();
+    await expect(await peer.request.post(`${origin}/api/chat/dm/${adminId}/messages`, {
+      data: { body: 'Hello in private', clientId: 'jamie-dm' },
+    })).toBeOK();
+    await expect(history.getByText('Hello in private')).toBeVisible();
+    await editor.fill('Keep my private draft');
+    await trigger.click();
+    await message.click();
+    await expect(popup).toHaveCount(0);
+    await expect(page).toHaveURL(`${origin}/chat/dm/${id}`);
+    await expect(editor).toHaveText('Keep my private draft');
+    await expect(trigger).toBeFocused();
+
+    await expect(await context.request.patch(`${origin}/api/admin/members/${id}`, { data: { active: false } })).toBeOK();
+    await page.getByRole('link', { name: 'Crew Chat', exact: true }).click();
+    await trigger.click();
+    await expect(popup.getByRole('alert')).toHaveText('This crew profile is unavailable.');
+    await expect(message).toHaveCount(0);
+  } finally {
+    await peer.close();
   }
 });
 
@@ -1124,6 +1233,43 @@ app('production responses disable caching', async ({ app, request }) => {
     const response = await request.get(new URL(path, app.origin).href);
     expect(response.status(), path).toBe(200);
     expect(response.headers()['cache-control'], path).toBe('no-store');
+  }
+});
+
+app('Admin Changelog restores a deep link and renders release history for admins only', async ({ app, browser }) => {
+  const admin = await browser.newPage();
+  const member = await browser.newPage();
+  const url = `${app.origin}/admin/changelog`;
+  try {
+    await admin.setViewportSize({ width: 320, height: 800 });
+    await admin.goto(url);
+    await expect(admin).toHaveURL(new RegExp('/login\\?next='));
+    await signIn(admin, username);
+    await expect(admin).toHaveURL(url);
+    const tabs = admin.getByRole('navigation', { name: 'Admin sections' });
+    await expect(tabs.getByRole('link')).toHaveText(['Invites', 'Members', 'Users', 'Changelog', 'Developer']);
+    const changelogTab = tabs.getByRole('link', { name: 'Changelog' });
+    const developerTab = tabs.getByRole('link', { name: 'Developer' });
+    await expect(changelogTab).toHaveAttribute('aria-current', 'page');
+    const changelogBox = await changelogTab.boundingBox();
+    const developerBox = await developerTab.boundingBox();
+    expect(changelogBox.y).toBe(developerBox.y);
+    expect(changelogBox.x + changelogBox.width).toBeLessThan(developerBox.x);
+    const changelog = admin.getByRole('region', { name: 'Changelog' });
+    await expect(changelog.getByRole('heading', { level: 3 }).last()).toHaveText('v1.0.0');
+    await expect(changelog.getByText('chore: initialize repository', { exact: true })).toBeVisible();
+    await expect(changelog.locator('time').first()).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}$/);
+    await developerTab.click();
+    await changelogTab.click();
+    await expect(admin).toHaveURL(url);
+
+    await createViewer(admin, member, app.origin, 'changelog-member');
+    await member.goto(url);
+    await expect(member.getByRole('heading', { name: 'Admin access required' })).toBeVisible();
+    await expect(member.getByRole('region', { name: 'Changelog' })).toHaveCount(0);
+  } finally {
+    await admin.close();
+    await member.close();
   }
 });
 
