@@ -564,8 +564,28 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await sheetEdit.tap();
     const editor = log.getByRole('textbox', { name: 'Edit message' });
     await expect(editor).toBeFocused();
+    const topGap = () => editor.evaluate(input =>
+      Math.abs(input.closest('li').getBoundingClientRect().top - input.closest('[role=log]').getBoundingClientRect().top));
+    await expect.poll(topGap).toBeLessThanOrEqual(1);
+    const originalHeight = (await log.boundingBox()).height;
+    await touchPage.evaluate(() => {
+      Object.defineProperty(window.visualViewport, 'height', { value: 420, configurable: true });
+      window.visualViewport.dispatchEvent(new Event('resize'));
+    });
+    await expect.poll(async () => (await log.boundingBox()).height).toBeLessThan(originalHeight);
+    await expect.poll(topGap).toBeLessThanOrEqual(1);
+    await expect(editor).toBeInViewport();
+    await expect(editor).toBeFocused();
+    await touchPage.evaluate(() => {
+      delete window.visualViewport.height;
+      window.visualViewport.dispatchEvent(new Event('resize'));
+    });
+    await expect.poll(async () => (await log.boundingBox()).height).toBe(originalHeight);
+    await expect.poll(topGap).toBeLessThanOrEqual(1);
     await editor.fill('Edited in the DM');
     await log.getByRole('button', { name: 'Save' }).click();
+    await expect(editor).toHaveCount(0);
+    await expect.poll(() => log.evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
     await expect(page.getByRole('log').getByText('Edited in the DM', { exact: true })).toBeVisible();
     await page.getByRole('log').getByRole('button', { name: 'Message actions' }).press('Enter');
     const moderationSheet = page.getByRole('dialog', { name: 'Message actions' });
@@ -1153,10 +1173,10 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(features.getByRole('link')).toHaveCount(0);
   await expect(features.getByRole('button')).toHaveCount(0);
   await expect(features.locator('[tabindex]')).toHaveCount(0);
-  const welcomeMain = page.getByRole('main', { name: 'Welcome to Virtue Crew' });
-  const welcome = welcomeMain.getByText('We’re glad you’re here. Virtue Crew is a community of people in recovery who share a connection to Virtue and are here to support one another.', { exact: true });
-  const groupNorm = welcomeMain.getByText('This is an invite-only space. Just like in a treatment group, we ask everyone to respect each other’s privacy and keep what’s shared within the crew.', { exact: true });
-  const invitation = welcomeMain.getByText('Share as much or as little as you like. When you’re ready, say hello.', { exact: true });
+  const welcomeMain = page.getByRole('main', { name: 'Welcome to Virtue Crew.', exact: true });
+  const welcome = welcomeMain.getByText('We’re glad you’re here. Virtue Crew is a private, invite-only community for people in recovery who share a connection to Virtue.', { exact: true });
+  const connection = welcomeMain.getByText('Whether you’re here to chat, meet up, or simply stay connected, this is a place to find encouragement and support one another along the way.', { exact: true });
+  const invitation = welcomeMain.getByText('We encourage you to get involved, make new connections, and be part of the crew. There’s always room for you here.', { exact: true });
   const divider = welcomeMain.getByRole('separator');
   const independence = welcomeMain.getByText('Virtue Crew is independent and is not affiliated with or endorsed by Virtue Recovery Center. No Virtue Recovery Center staff are members or have access to the site.', { exact: true });
   await expect(welcome).toHaveCount(1);
@@ -1175,19 +1195,22 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
       return positions.every((row, index) => index === 0 ||
         (row.y > positions[index - 1].bottom && row.x === positions[0].x));
     })).toBe(true);
-    await groupNorm.scrollIntoViewIfNeeded();
-    await expect(groupNorm).toBeInViewport({ ratio: 1 });
+    await connection.scrollIntoViewIfNeeded();
+    await expect(connection).toBeInViewport({ ratio: 1 });
     await independence.scrollIntoViewIfNeeded();
     await expect(independence).toBeInViewport({ ratio: 1 });
-    const intro = [welcome, groupNorm, invitation, divider, independence, features];
+    const intro = [welcome, connection, invitation, divider, independence, features];
     const boxes = await Promise.all(intro.map(element => element.boundingBox()));
     for (let index = 1; index < boxes.length; index++) {
       expect(boxes[index].y).toBeGreaterThan(boxes[index - 1].y + boxes[index - 1].height);
     }
-    for (const property of ['color', 'font-size', 'font-weight', 'text-align', 'margin-top']) {
-      await expect(independence).toHaveCSS(property, await groupNorm.evaluate((paragraph, key) =>
+    for (const property of ['color', 'text-align', 'margin-top']) {
+      await expect(independence).toHaveCSS(property, await connection.evaluate((paragraph, key) =>
         getComputedStyle(paragraph).getPropertyValue(key), property));
     }
+    await expect(independence).toHaveCSS('font-size', await page.evaluate(() =>
+      `${parseFloat(getComputedStyle(document.documentElement).fontSize) * 0.8125}px`));
+    await expect(independence).toHaveCSS('font-weight', '700');
     await stayConnected.scrollIntoViewIfNeeded();
     await expect(stayConnected).toBeInViewport({ ratio: 1 });
     await reachOut.scrollIntoViewIfNeeded();
@@ -1222,7 +1245,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(next).toBeInViewport({ ratio: 1 });
   await expect(skip).toHaveCount(0);
   await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(heading).toHaveText('Welcome to Virtue Crew');
+  await expect(heading).toHaveText('Welcome to Virtue Crew.');
   await page.getByRole('link', { name: 'Close setup', exact: true }).click();
   await resume.click();
   await expect(heading).toHaveText('The Crew Code');
@@ -1382,7 +1405,7 @@ app('an admin can show setup on a completed member’s next app open or sign-in'
     await expect(member).toHaveURL(`${origin}/profile`);
     const heading = member.getByRole('heading', { level: 1 });
     await member.goto(destination);
-    await expect(heading).toHaveText('Welcome to Virtue Crew');
+    await expect(heading).toHaveText('Welcome to Virtue Crew.');
     await expect(heading).toHaveAccessibleDescription('Step 1 of 9');
     const next = member.getByRole('button', { name: 'Continue', exact: true });
     await next.click();
@@ -1408,7 +1431,7 @@ app('an admin can show setup on a completed member’s next app open or sign-in'
     await expect(feedback).toBeVisible();
     await member.goto(destination);
     await signIn(member, login);
-    await expect(heading).toHaveText('Welcome to Virtue Crew');
+    await expect(heading).toHaveText('Welcome to Virtue Crew.');
     await expect(heading).toHaveAccessibleDescription('Step 1 of 9');
   } finally {
     await member.close();

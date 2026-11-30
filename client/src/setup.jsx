@@ -15,10 +15,10 @@ const notificationsStepId = 8;
 const steps = [
   {
     id: 1,
-    title: 'Welcome to Virtue Crew',
-    summary: 'We’re glad you’re here. Virtue Crew is a community of people in recovery who share a connection to Virtue and are here to support one another.',
-    groupNorm: 'This is an invite-only space. Just like in a treatment group, we ask everyone to respect each other’s privacy and keep what’s shared within the crew.',
-    invitation: 'Share as much or as little as you like. When you’re ready, say hello.',
+    title: 'Welcome to Virtue Crew.',
+    summary: 'We’re glad you’re here. Virtue Crew is a private, invite-only community for people in recovery who share a connection to Virtue.',
+    connection: 'Whether you’re here to chat, meet up, or simply stay connected, this is a place to find encouragement and support one another along the way.',
+    invitation: 'We encourage you to get involved, make new connections, and be part of the crew. There’s always room for you here.',
     independence: 'Virtue Crew is independent and is not affiliated with or endorsed by Virtue Recovery Center. No Virtue Recovery Center staff are members or have access to the site.',
     featuresTitle: 'What you can do with Virtue Crew',
     features: [
@@ -207,7 +207,7 @@ export function SetupWizard() {
 }
 
 function SetupStep({ data, member, crew, api, save, advance, back, finished, notifications }) {
-  const { id: step, summary, groupNorm, invitation, independence, featuresTitle, features, followUp, rules } = data;
+  const { id: step, summary, connection, invitation, independence, featuresTitle, features, followUp, rules } = data;
   const [initial] = useState(() => profileForm(member));
   const form = useHookstate(() => profileForm({
     ...member, displayName: step === 2 && member.setupNamePending ? '' : member.displayName,
@@ -240,12 +240,12 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
       <main className="setup-wizard" aria-labelledby="setup-title" tabIndex={0}>
         <div className="mb-5">
           <p className="subtitle">{summary}</p>
-          {groupNorm && <p className="subtitle mt-3">{groupNorm}</p>}
+          {connection && <p className="subtitle mt-3">{connection}</p>}
           {invitation && <p className="subtitle mt-3">{invitation}</p>}
           {independence && (
             <>
               <hr className="my-4 border-border" />
-              <p className="subtitle mt-3">{independence}</p>
+              <p className="subtitle mt-3 text-[0.8125rem] font-bold leading-5">{independence}</p>
             </>
           )}
         </div>
