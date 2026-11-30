@@ -1183,10 +1183,14 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
     for (let index = 1; index < boxes.length; index++) {
       expect(boxes[index].y).toBeGreaterThan(boxes[index - 1].y + boxes[index - 1].height);
     }
-    for (const property of ['color', 'font-size', 'font-weight', 'text-align', 'margin-top']) {
+    for (const property of ['color', 'text-align', 'margin-top']) {
       await expect(independence).toHaveCSS(property, await groupNorm.evaluate((paragraph, key) =>
         getComputedStyle(paragraph).getPropertyValue(key), property));
     }
+    const groupNormFontSize = await groupNorm.evaluate(paragraph => parseFloat(getComputedStyle(paragraph).fontSize));
+    const independenceFontSize = await independence.evaluate(paragraph => parseFloat(getComputedStyle(paragraph).fontSize));
+    expect(independenceFontSize).toBeLessThan(groupNormFontSize);
+    await expect(independence).toHaveCSS('font-weight', '700');
     await stayConnected.scrollIntoViewIfNeeded();
     await expect(stayConnected).toBeInViewport({ ratio: 1 });
     await reachOut.scrollIntoViewIfNeeded();

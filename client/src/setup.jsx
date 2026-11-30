@@ -245,7 +245,7 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
           {independence && (
             <>
               <hr className="my-4 border-border" />
-              <p className="subtitle mt-3">{independence}</p>
+              <p className="subtitle mt-3 text-sm font-bold">{independence}</p>
             </>
           )}
         </div>
