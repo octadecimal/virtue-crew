@@ -1,7 +1,7 @@
 import { Mail, MessageCircle, Phone } from 'lucide-react';
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { useResource } from './api.js';
+import { useResource } from './api';
 
 export function useCrewProfile(id, api) {
   const resource = useResource(`/crew/${encodeURIComponent(id)}`, api);

@@ -1,9 +1,9 @@
 import { useCallback, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { useAction, useResource } from './api.js';
-import { moderationReasons } from './moderation.jsx';
-import { pacificTimestamp } from './time.js';
-import { Button, Field, Loading, RequestError } from './ui.jsx';
+import { useAction, useResource } from './api';
+import { moderationReasons } from './moderation';
+import { pacificTimestamp } from './time.ts';
+import { Button, Field, Loading, RequestError } from './ui';
 
 const eventTitles = {
   registered: 'Account registered',

@@ -3,10 +3,10 @@ import { Lock } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation, useOutletContext } from 'react-router-dom';
 import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
-import { request, useAction } from './api.js';
+import { request, useAction } from './api';
 import { clearDeviceNotifications, NotificationSettings, useNotifications } from './notifications.jsx';
-import { photoPrefix, photoTypes, preparePhoto } from './profile-photo.js';
-import { Avatar, Button, Feedback, Field, Intro, Loading, RequestError, Setting } from './ui.jsx';
+import { photoPrefix, photoTypes, preparePhoto } from './profile-photo.ts';
+import { Avatar, Button, Feedback, Field, Intro, Loading, RequestError, Setting } from './ui';
 
 const areas = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin', 'Virtual'];
 const contactFields = ['phone', 'email'];

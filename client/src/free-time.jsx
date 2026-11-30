@@ -2,10 +2,10 @@ import { useHookstate } from '@hookstate/core';
 import { Plus, X } from 'lucide-react';
 import { useId, useRef } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { useAction, useResource } from './api.js';
-import { availabilityEndDate, availabilityInput, availabilityWindow, selectedOccurrence } from './availability.js';
-import { pacificInput, pacificInstants } from './time.js';
-import { Button, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
+import { useAction, useResource } from './api';
+import { availabilityEndDate, availabilityInput, availabilityWindow, selectedOccurrence } from './availability.ts';
+import { pacificInput, pacificInstants } from './time.ts';
+import { Button, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
 const daysOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const displayDays = [1, 2, 3, 4, 5, 6, 0];

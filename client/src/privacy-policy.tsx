@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Intro } from './ui.jsx';
+import { Intro } from './ui';
 
 export function PrivacyPolicy() {
   return (

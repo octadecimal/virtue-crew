@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addDays, pacificInput, pacificInstants, pacificTimestamp } from '../src/time.js';
+import { addDays, pacificInput, pacificInstants, pacificTimestamp } from '../src/time.ts';
 
 test('Las Vegas wall times map to UTC regardless of the browser time zone', () => {
   assert.deepEqual(pacificInstants('2026-08-02', '09:17'), ['2026-08-02T16:17:00.000Z']);

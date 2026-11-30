@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { availabilityInput, availabilityWindow } from '../src/availability.js';
+import { availabilityInput, availabilityWindow } from '../src/availability.ts';
 
 test('date and time controls preserve a saved overnight or multi-day range', () => {
   for (const end of ['2026-12-07T10:00:00.000Z', '2026-12-09T07:00:00.000Z']) {

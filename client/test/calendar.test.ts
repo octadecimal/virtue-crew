@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { googleCalendarUrl, meetupCalendar } from '../src/calendar.js';
+import { googleCalendarUrl, meetupCalendar } from '../src/calendar.ts';
 
 const meetup = {
   title: 'Crew dinner',
@@ -33,7 +33,7 @@ test('exports one calendar event with UTC times, a stable UID, and the meetup li
   assert.ok(lines.includes('DESCRIPTION:https://crew.example/meetups/abc123'));
   assert.match(calendar, /\r\nDTSTAMP:\d{8}T\d{6}Z\r\n/);
 
-  const uid = (content) => content.match(/\r\nUID:([^\r\n]+)\r\n/)?.[1];
+  const uid = (content: string) => content.match(/\r\nUID:([^\r\n]+)\r\n/)?.[1];
   assert.ok(uid(calendar));
   assert.equal(uid(meetupCalendar({ ...meetup, title: 'Updated dinner' })), uid(calendar));
   assert.notEqual(uid(meetupCalendar({ ...meetup, url: 'https://crew.example/meetups/different' })), uid(calendar));

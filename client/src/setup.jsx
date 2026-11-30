@@ -3,13 +3,13 @@ import { Calendar, CalendarDays, Lock, MessageCircle, Phone, Repeat, UsersRound 
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
-import { useAction, useResource } from './api.js';
+import { useAction, useResource } from './api';
 import { FreeTimeEditor } from './free-time.jsx';
-import { setupDestination } from './navigation.js';
+import { setupDestination } from './navigation.ts';
 import { notificationSummary, NotificationSettings, useNotifications } from './notifications.jsx';
 import { MeetupAreas, profileChanges, profileForm, ProfilePhotoPicker, SharingFields } from './profile.jsx';
-import { photoPrefix } from './profile-photo.js';
-import { Brand, Button, Feedback, Field, Loading, RequestError } from './ui.jsx';
+import { photoPrefix } from './profile-photo.ts';
+import { Brand, Button, Feedback, Field, Loading, RequestError } from './ui';
 
 const notificationsStepId = 8;
 const steps = [

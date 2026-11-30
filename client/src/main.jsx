@@ -4,19 +4,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useMatch, useOutletContext, useParams } from 'react-router-dom';
 import { Admin } from './admin.jsx';
-import { request, useResource } from './api.js';
+import { request, useResource } from './api';
 import { LinkLanding, SignIn } from './auth.jsx';
-import { BetaNotice } from './beta-notice.jsx';
-import { HeaderChangelog } from './changelog.jsx';
+import { BetaNotice } from './beta-notice';
+import { HeaderChangelog } from './changelog';
 import { Chat, ChatConversation } from './chat.jsx';
 import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile.jsx';
 import { FreeTime } from './free-time.jsx';
 import { Meetup, Meetups, NewMeetup } from './meetups.jsx';
-import { revealNavigationLink, setupRedirect } from './navigation.js';
-import { PrivacyPolicy } from './privacy-policy.jsx';
+import { revealNavigationLink, setupRedirect } from './navigation.ts';
+import { PrivacyPolicy } from './privacy-policy';
 import { Profile } from './profile.jsx';
 import { SetupWizard } from './setup.jsx';
-import { Avatar, Brand, Button, Intro, Loading, RequestError } from './ui.jsx';
+import { Avatar, Brand, Button, Intro, Loading, RequestError } from './ui';
 import './styles.css';
 
 const navigation = [

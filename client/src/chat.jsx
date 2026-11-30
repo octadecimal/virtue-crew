@@ -2,11 +2,11 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
 import { Ellipsis, Pencil, Trash2, X } from 'lucide-react';
 import { io } from 'socket.io-client';
-import { sessionChangeKey, useResource } from './api.js';
+import { sessionChangeKey, useResource } from './api';
 import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile.jsx';
-import { ModerationReason } from './moderation.jsx';
-import { pacificTimestamp } from './time.js';
-import { Avatar, Button, Loading, RequestError } from './ui.jsx';
+import { ModerationReason } from './moderation';
+import { pacificTimestamp } from './time.ts';
+import { Avatar, Button, Loading, RequestError } from './ui';
 
 const pageSize = 50;
 const maxMessageLength = 2000;

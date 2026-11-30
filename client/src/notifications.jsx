@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
-import { useAction } from './api.js';
-import { Button, Feedback, Setting } from './ui.jsx';
+import { useAction } from './api';
+import { Button, Feedback, Setting } from './ui';
 
 const workerPath = '/notification-worker.js';
 export const notificationSummary = 'Want a heads-up when someone messages you, needs your RSVP, or a meetup is about to start? Choose what you’d like to hear about. You can change these anytime in Profile Settings.';

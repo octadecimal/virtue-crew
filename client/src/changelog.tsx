@@ -1,10 +1,12 @@
 import { X } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { useResource } from './api.js';
-import { dateRange } from './time.js';
-import { appVersion, Loading, RequestError } from './ui.jsx';
+import { useResource, type ResourceRequest } from './api';
+import { dateRange } from './time.ts';
+import { appVersion, Loading, RequestError } from './ui';
 
-export function ChangelogEntries({ path, api }) {
+type ChangelogData = { version: string; date: string; changes: string[] }[];
+
+export function ChangelogEntries({ path, api }: { path: string; api: ResourceRequest<ChangelogData> }) {
   const { data, error, refresh } = useResource(path, api);
   return (
     <>
@@ -29,18 +31,18 @@ export function ChangelogEntries({ path, api }) {
   );
 }
 
-export function HeaderChangelog({ api }) {
+export function HeaderChangelog({ api }: { api: ResourceRequest<ChangelogData> }) {
   const [open, setOpen] = useState(false);
-  const trigger = useRef(null);
-  const dialog = useRef(null);
-  const history = useRef(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const history = useRef<HTMLElement>(null);
 
   return (
     <>
       <button type="button" className="header-version" aria-label={`Open changelog, version ${appVersion}`}
         aria-haspopup="dialog" ref={trigger} onClick={() => {
-          dialog.current.showModal();
-          history.current.scrollTop = 0;
+          dialog.current?.showModal();
+          if (history.current) history.current.scrollTop = 0;
           setOpen(true);
         }}>
         v{appVersion}
@@ -53,7 +55,7 @@ export function HeaderChangelog({ api }) {
       }}>
         <div className="changelog-heading">
           <h2 id="header-changelog-title" className="text-lg">Changelog</h2>
-          <button type="button" className="changelog-close" aria-label="Close changelog" onClick={() => dialog.current.close()}>
+          <button type="button" className="changelog-close" aria-label="Close changelog" onClick={() => dialog.current?.close()}>
             <X size={20} aria-hidden="true" />
           </button>
         </div>

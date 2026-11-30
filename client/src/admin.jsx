@@ -3,12 +3,12 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { useHookstate } from '@hookstate/core';
 import { NavLink, useOutletContext } from 'react-router-dom';
 import { ActivityLog } from './activity-log.jsx';
-import { useAction, useResource } from './api.js';
-import { ChangelogEntries } from './changelog.jsx';
-import { ConfirmModeration } from './moderation.jsx';
-import { revealNavigationLink } from './navigation.js';
-import { pacificTimestamp } from './time.js';
-import { AppVersion, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
+import { useAction, useResource } from './api';
+import { ChangelogEntries } from './changelog';
+import { ConfirmModeration } from './moderation';
+import { revealNavigationLink } from './navigation.ts';
+import { pacificTimestamp } from './time.ts';
+import { AppVersion, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
 const invitationMessage = 'You’re invited to join Virtue Crew! It’s a private, invite-only group for those of us in recovery who are at Virtue now or have spent time there.\n\nIt’s a place to stay in touch, plan get-togethers, and keep showing up for each other. We’d love to have you!';
 

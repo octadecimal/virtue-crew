@@ -1,7 +1,7 @@
 import { CalendarPlus } from 'lucide-react';
-import { googleCalendarUrl, meetupCalendar } from './calendar.js';
+import { googleCalendarUrl, meetupCalendar, type CalendarEvent } from './calendar.ts';
 
-export function AddToCalendar({ title, start, end, meetingSpot, url }) {
+export function AddToCalendar({ title, start, end, meetingSpot, url }: CalendarEvent) {
   const calendar = meetupCalendar({ title, start, end, meetingSpot, url });
 
   return (

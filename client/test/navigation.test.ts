@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setupDestination, signInDestination } from '../src/navigation.js';
+import { setupDestination, signInDestination } from '../src/navigation.ts';
 
 const freshMember = { hasEditedProfile: false };
-const from = (path) => signInDestination(new URLSearchParams({ next: path }), freshMember);
+const from = (path: string) => signInDestination(new URLSearchParams({ next: path }), freshMember);
 
 test('sign-in restores local protected destinations with search and fragment', () => {
   assert.equal(from('/meetups/42?view=day#suggestions'), '/meetups/42?view=day#suggestions');

@@ -1,10 +1,15 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { Button } from './ui.jsx';
+import { Button } from './ui';
 
-export function BetaNotice({ member, onClose }) {
+type BetaNoticeProps = {
+  member: { id: number; username: string };
+  onClose: () => void;
+};
+
+export function BetaNotice({ member, onClose }: BetaNoticeProps) {
   const storageKey = `virtue-crew:beta-notice:${member.id}:${member.username}`;
-  const dialog = useRef(null);
+  const dialog = useRef<HTMLDialogElement>(null);
   const [optedOut] = useState(() => {
     try {
       return localStorage.getItem(storageKey) === '1';
@@ -19,7 +24,7 @@ export function BetaNotice({ member, onClose }) {
 
   if (optedOut) return null;
 
-  function rememberChoice(event) {
+  function rememberChoice(event: FormEvent<HTMLFormElement>) {
     if (!new FormData(event.currentTarget).has('skip')) return;
     try {
       localStorage.setItem(storageKey, '1');
@@ -34,7 +39,7 @@ export function BetaNotice({ member, onClose }) {
       <div id="beta-notice-copy" className="mt-2 space-y-3">
         <p>The app is ready to use but still in active development.</p>
         <p>If you run into an issue, spot a bug, or have general feedback or ideas for new features, please don’t hesitate to send{' '}
-          <Link to="/crew/feedback" className="text-link font-bold text-primary" onClick={() => dialog.current.close()}>Dylan</Link>{' '}
+          <Link to="/crew/feedback" className="text-link font-bold text-primary" onClick={() => dialog.current?.close()}>Dylan</Link>{' '}
           a private message.</p>
       </div>
       <form method="dialog" className="mt-5 flex items-center justify-between gap-3" onSubmit={rememberChoice}>

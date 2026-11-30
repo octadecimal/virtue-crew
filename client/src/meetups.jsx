@@ -3,11 +3,11 @@ import { ArrowRight, CalendarDays, ChevronRight, Pencil, Plus, Trash2, X } from 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { meetupDescriptionMaxLength } from '../../server/src/meetup-limits.ts';
-import { AddToCalendar } from './add-to-calendar.jsx';
-import { useAction, useResource } from './api.js';
-import { ConfirmModeration } from './moderation.jsx';
-import { dateRange, durationLabel, meetupDate, meetupHours, pacificInput, pacificTimestamp } from './time.js';
-import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
+import { AddToCalendar } from './add-to-calendar';
+import { useAction, useResource } from './api';
+import { ConfirmModeration } from './moderation';
+import { dateRange, durationLabel, meetupDate, meetupHours, pacificInput, pacificTimestamp } from './time.ts';
+import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
 function useMeetupResource(id) {
   const { api, member } = useOutletContext();

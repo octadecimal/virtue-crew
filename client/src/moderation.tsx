@@ -1,5 +1,5 @@
-import { useRef } from 'react';
-import { ConfirmAction } from './ui.jsx';
+import { useRef, type Ref } from 'react';
+import { ConfirmAction, type ConfirmActionProps } from './ui';
 
 export const moderationReasons = {
   other: 'Other',
@@ -8,7 +8,7 @@ export const moderationReasons = {
   account_request: 'Account request',
 };
 
-export function ModerationReason({ inputRef }) {
+export function ModerationReason({ inputRef }: { inputRef: Ref<HTMLSelectElement> }) {
   return (
     <label className="field">
       <span>Reason</span>
@@ -19,8 +19,13 @@ export function ModerationReason({ inputRef }) {
   );
 }
 
-export function ConfirmModeration({ recordReason = true, onConfirm, ...props }) {
-  const reason = useRef(null);
+type ConfirmModerationProps = Omit<ConfirmActionProps, 'fields' | 'onConfirm'> & {
+  recordReason?: boolean;
+  onConfirm: (reason?: string) => void;
+};
+
+export function ConfirmModeration({ recordReason = true, onConfirm, ...props }: ConfirmModerationProps) {
+  const reason = useRef<HTMLSelectElement>(null);
   return <ConfirmAction {...props} fields={recordReason && <ModerationReason inputRef={reason} />}
     onConfirm={() => onConfirm(reason.current?.value)} />;
 }

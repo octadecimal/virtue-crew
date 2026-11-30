@@ -1,27 +1,31 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as Switch from '@radix-ui/react-switch';
-import { forwardRef, useEffect, useId, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { forwardRef, useEffect, useId, useState, type ComponentPropsWithoutRef, type FocusEvent, type ReactNode } from 'react';
+import { Link, type To } from 'react-router-dom';
 import { version } from '../../package.json';
-import { useAction } from './api.js';
+import { useAction } from './api';
 
 export const appVersion = import.meta.env.VITE_APP_VERSION || `${version}-dev`;
 
-export function Brand({ to }) {
-  const Element = to ? Link : 'div';
-  return <Element to={to} className="brand"><span className="brand-mark" aria-hidden="true">✳</span>Virtue Crew</Element>;
+export function Brand({ to }: { to?: To }) {
+  const name = <><span className="brand-mark" aria-hidden="true">✳</span>Virtue Crew</>;
+  return to ? <Link to={to} className="brand">{name}</Link> : <div className="brand">{name}</div>;
 }
 
-export function AppVersion({ className }) {
+export function AppVersion({ className }: { className?: string }) {
   return <p className={`text-xs text-muted ${className}`}>v{appVersion}</p>;
 }
 
-export const Button = forwardRef(function Button({ variant, className = '', type = 'button', ...props }, ref) {
+type ButtonProps = ComponentPropsWithoutRef<'button'> & { variant?: string };
+
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button({ variant, className = '', type = 'button', ...props }, ref) {
   return <button ref={ref} type={type} className={`button ${variant || 'primary'} ${className}`} {...props} />;
 });
 
-export function Avatar({ displayName, photoUrl, className = '', lazy = false }) {
-  const [failedUrl, setFailedUrl] = useState(null);
+type AvatarProps = { displayName: string; photoUrl?: string | null; className?: string; lazy?: boolean };
+
+export function Avatar({ displayName, photoUrl, className = '', lazy = false }: AvatarProps) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
   return (
     <span className={`avatar ${className}`} aria-hidden="true">
       {photoUrl && photoUrl !== failedUrl
@@ -31,7 +35,9 @@ export function Avatar({ displayName, photoUrl, className = '', lazy = false }) 
   );
 }
 
-export function Intro({ eyebrow, title, children, summary }) {
+type IntroProps = { eyebrow?: ReactNode; title: string; children?: ReactNode; summary?: ReactNode };
+
+export function Intro({ eyebrow, title, children, summary }: IntroProps) {
   useEffect(() => {
     document.title = `${title} · Virtue Crew`;
   }, [title]);
@@ -45,18 +51,34 @@ export function Intro({ eyebrow, title, children, summary }) {
   );
 }
 
-export function Field({ label, optional, hint, as: Control = 'input', ...props }) {
+type FieldProps = { label: ReactNode; optional?: boolean; hint?: ReactNode } & (
+  ({ as?: 'input' } & ComponentPropsWithoutRef<'input'>) |
+  ({ as: 'textarea' } & ComponentPropsWithoutRef<'textarea'>)
+);
+
+export function Field({ label, optional, hint, ...control }: FieldProps) {
   const id = useId();
+  const description = { 'aria-labelledby': `${id}-label`, 'aria-describedby': hint ? id : undefined };
+  let input;
+  if (control.as === 'textarea') {
+    const { as, ...props } = control;
+    input = <textarea {...props} {...description} />;
+  } else {
+    const { as, ...props } = control;
+    input = <input {...props} {...description} />;
+  }
   return (
     <label className="field">
       <span><span id={`${id}-label`}>{label}</span>{optional && <span className="optional">Optional</span>}</span>
-      <Control {...props} aria-labelledby={`${id}-label`} aria-describedby={hint ? id : undefined} />
+      {input}
       {hint && <span id={id} className="hint">{hint}</span>}
     </label>
   );
 }
 
-export function Setting({ title, description, checked, onCheckedChange, disabled }) {
+type SettingProps = { title: ReactNode; description?: ReactNode; checked: boolean; onCheckedChange: (checked: boolean) => void; disabled?: boolean };
+
+export function Setting({ title, description, checked, onCheckedChange, disabled }: SettingProps) {
   const id = useId();
   return (
     <div className="setting">
@@ -72,7 +94,9 @@ export function Setting({ title, description, checked, onCheckedChange, disabled
   );
 }
 
-export function Feedback({ action, className = '' }) {
+type ActionFeedback = { pending: boolean; feedback: string; error: string };
+
+export function Feedback({ action, className = '' }: { action: ActionFeedback; className?: string }) {
   return <p className={`feedback ${action.error ? 'text-error' : ''} ${className}`} role="status">
     {action.error || action.feedback || (action.pending ? 'Working…' : '')}
   </p>;
@@ -82,7 +106,7 @@ export function Loading() {
   return <p className="mt-6 text-muted" role="status">Loading…</p>;
 }
 
-export function RequestError({ children, onRetry }) {
+export function RequestError({ children, onRetry }: { children: ReactNode; onRetry?: () => void }) {
   return (
     <div className="panel mt-5">
       <p className="text-error" role="alert">{children}</p>
@@ -91,10 +115,24 @@ export function RequestError({ children, onRetry }) {
   );
 }
 
+export type ConfirmActionProps = {
+  children: ReactNode;
+  title: string;
+  description: ReactNode;
+  fields?: ReactNode;
+  onConfirm: () => void;
+  action: Pick<ActionFeedback, 'pending'>;
+  disabled?: boolean;
+  triggerLabel?: string;
+  variant?: string;
+  confirmLabel?: string;
+  confirmVariant?: string;
+};
+
 export function ConfirmAction({
   children, title, description, fields, onConfirm, action, disabled, triggerLabel, variant = 'quiet',
   confirmLabel = title, confirmVariant,
-}) {
+}: ConfirmActionProps) {
   return (
     <AlertDialog.Root>
       <AlertDialog.Trigger asChild>
@@ -116,7 +154,9 @@ export function ConfirmAction({
   );
 }
 
-export function CopyLink({ label, url, message, autoFocus, rows }) {
+type CopyLinkProps = { label: string; url: string; message?: string; autoFocus?: boolean; rows?: number };
+
+export function CopyLink({ label, url, message, autoFocus, rows }: CopyLinkProps) {
   const action = useAction();
   const id = useId();
   const Control = rows ? 'textarea' : 'input';
@@ -128,7 +168,7 @@ export function CopyLink({ label, url, message, autoFocus, rows }) {
       <div className={rows ? 'copy-row min-[561px]:items-start' : 'copy-row'}>
         <Control className="control" id={id} value={value} rows={rows} wrap={rows === 1 ? 'off' : undefined}
           readOnly spellCheck={false} autoFocus={autoFocus}
-          onFocus={(event) => event.target.select()} />
+          onFocus={(event: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => event.target.select()} />
         <Button variant="quiet" disabled={action.pending} onClick={() => action.run(async () => {
           if (navigator.clipboard?.writeText) {
             try {
@@ -138,7 +178,8 @@ export function CopyLink({ label, url, message, autoFocus, rows }) {
               // Older or embedded browsers can require a selected field.
             }
           }
-          document.getElementById(id).select();
+          const field = document.getElementById(id);
+          if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.select();
           if (!document.execCommand('copy')) throw new Error(`Select the ${copyItem.toLowerCase()} and copy it manually.`);
         }, `${copyItem} copied.`)}>Copy {copyItem.toLowerCase()}</Button>
       </div>

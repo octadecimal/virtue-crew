@@ -15,7 +15,7 @@ const clock = new Intl.DateTimeFormat('en-US', {
 const clockWithZone = new Intl.DateTimeFormat('en-US', {
   timeZone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
 });
-const timestampOptions = {
+const timestampOptions: Intl.DateTimeFormatOptions = {
   timeZone, month: 'short', day: 'numeric', year: 'numeric',
   hour: 'numeric', minute: '2-digit',
 };
@@ -23,24 +23,24 @@ const timestamp = new Intl.DateTimeFormat('en-US', timestampOptions);
 const timestampWithZone = new Intl.DateTimeFormat('en-US', { ...timestampOptions, timeZoneName: 'short' });
 
 const dayMs = 86_400_000;
-const midnight = (date) => new Date(`${date}T00:00:00Z`);
+const midnight = (date: string) => new Date(`${date}T00:00:00Z`);
 
-export function addDays(date, days) {
+export function addDays(date: string, days: number) {
   return new Date(+midnight(date) + days * dayMs).toISOString().split('T')[0];
 }
 
-function wallTime(instant) {
+function wallTime(instant: string | number | Date) {
   const parts = Object.fromEntries(forInputs.formatToParts(new Date(instant))
-    .map(({ type, value }) => [type, value]));
+    .map(({ type, value }) => [type, value] as const));
   return `${parts.year.padStart(4, '0')}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
 }
 
-export function pacificInput(instant) {
+export function pacificInput(instant: string | number | Date) {
   const [date, time] = wallTime(instant).split('T');
   return { date, time: time.slice(0, 5) };
 }
 
-export function pacificInstants(date, time) {
+export function pacificInstants(date: string, time: string) {
   const wall = `${date}T${time}:00`;
   const utc = Date.parse(`${wall}Z`);
   if (!Number.isFinite(utc)) return [];
@@ -56,15 +56,15 @@ export function pacificInstants(date, time) {
     .map((instant) => new Date(instant).toISOString());
 }
 
-export function dateRange(start, end) {
+export function dateRange(start: string, end: string) {
   return calendar.formatRange(midnight(start), midnight(end));
 }
 
-export function meetupDate(instant) {
+export function meetupDate(instant: string | number | Date) {
   return weekday.format(new Date(instant));
 }
 
-export function meetupHours(start, end) {
+export function meetupHours(start: string, end: string) {
   const first = pacificInput(start);
   const last = pacificInput(end);
   const showZone = pacificInstants(first.date, first.time).length > 1
@@ -76,11 +76,11 @@ export function meetupHours(start, end) {
   return clock.formatRange(new Date(start), new Date(end));
 }
 
-export function pacificTimestamp(instant, { showZone = true } = {}) {
+export function pacificTimestamp(instant: string | number | Date, { showZone = true } = {}) {
   return (showZone ? timestampWithZone : timestamp).format(new Date(instant));
 }
 
-export function durationLabel(minutes) {
+export function durationLabel(minutes: number) {
   const hours = Math.floor(minutes / 60);
   const remainder = minutes % 60;
   return [hours && `${hours} ${hours === 1 ? 'hour' : 'hours'}`, remainder && `${remainder} min`]

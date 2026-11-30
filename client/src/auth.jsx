@@ -1,8 +1,8 @@
 import { useHookstate } from '@hookstate/core';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { request, useAction, useResource } from './api.js';
-import { signInDestination } from './navigation.js';
-import { AppVersion, Brand, Button, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
+import { request, useAction, useResource } from './api';
+import { signInDestination } from './navigation.ts';
+import { AppVersion, Brand, Button, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
 export function SignIn({ member, setMember }) {
   const [params] = useSearchParams();

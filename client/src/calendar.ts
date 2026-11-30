@@ -1,10 +1,18 @@
 const encoder = new TextEncoder();
 
-function utc(value) {
+export interface CalendarEvent {
+  title: string;
+  start: string | number | Date;
+  end: string | number | Date;
+  meetingSpot?: string | null;
+  url: string;
+}
+
+function utc(value: string | number | Date) {
   return new Date(value).toISOString().replace(/[-:]|\.\d{3}/g, '');
 }
 
-function escapeText(value) {
+function escapeText(value: string) {
   return value
     .replace(/[\uD800-\uDFFF]/gu, '\uFFFD')
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')
@@ -12,7 +20,7 @@ function escapeText(value) {
     .replace(/\r\n|\r|\n/g, '\\n');
 }
 
-function fold(line) {
+function fold(line: string) {
   let folded = '';
   let width = 0;
   for (const character of line) {
@@ -27,7 +35,7 @@ function fold(line) {
   return folded;
 }
 
-export function googleCalendarUrl({ title, start, end, meetingSpot, url }) {
+export function googleCalendarUrl({ title, start, end, meetingSpot, url }: CalendarEvent) {
   const params = new URLSearchParams({
     action: 'TEMPLATE', text: title, dates: `${utc(start)}/${utc(end)}`,
     location: meetingSpot || '', details: url,
@@ -35,7 +43,7 @@ export function googleCalendarUrl({ title, start, end, meetingSpot, url }) {
   return `https://calendar.google.com/calendar/r/eventedit?${params}`;
 }
 
-export function meetupCalendar({ title, start, end, meetingSpot, url }) {
+export function meetupCalendar({ title, start, end, meetingSpot, url }: CalendarEvent) {
   const meetupUrl = new URL(url).href;
   return [
     'BEGIN:VCALENDAR',
