@@ -6,7 +6,7 @@ import { meetupDescriptionMaxLength } from '../../server/src/meetup-limits.ts';
 import { AddToCalendar } from './add-to-calendar.jsx';
 import { useAction, useResource } from './api.js';
 import { dateRange, durationLabel, meetupDate, meetupHours, pacificInput, pacificTimestamp } from './time.js';
-import { Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
+import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
 
 function useMeetupResource(id) {
   const { api, member } = useOutletContext();
@@ -248,7 +248,7 @@ function MeetupPage({ id }) {
               api={api} onPropose={proposeTime} onConfirm={confirmTime} />
           : <InviteeMeetup meetup={meetup} resource={resource} />}
       <footer className="footer">
-        <strong>Only invited crew members can open a shared meetup link.</strong>
+        <strong>Only invited crew members can open this meetup.</strong>
         {!confirmed && <p className="mt-1">Exact saved hours stay private.</p>}
       </footer>
     </>}
@@ -257,16 +257,9 @@ function MeetupPage({ id }) {
 
 function OrganizerMeetup({ path, meetup, action, choosingReplacement, api, onPropose, onConfirm }) {
   const meetingSpot = useHookstate(meetup.meetingSpot ?? '');
-  const url = new URL(path, window.location.origin).href;
   const showChooser = !meetup.proposedStart || choosingReplacement.get();
   const suggestions = meetup.suggestions.filter(suggestion => suggestion.start !== meetup.proposedStart);
   return <>
-    <section className="panel mb-5">
-      <h2>Share Meetup</h2>
-      <p className="hint mt-1">{meetup.proposedStart ? 'Share the proposed time so your crew can reply.'
-        : 'Share the meetup so your crew can add their free time. They can reply once you propose a time.'}</p>
-      <CopyLink label="Meetup link" url={url} buttonLabel="Share meetup" variant="primary" />
-    </section>
     {meetup.proposedStart && <section className="panel best-suggestion mb-5" aria-labelledby="proposal-title">
       <p className="eyebrow">Proposed time</p>
       <ProposedTime meetup={meetup} />
@@ -423,8 +416,6 @@ function ConfirmedMeetup({ path, meetup, start, meetingSpot }) {
       <p className="subtitle mt-1">{meetupHours(start, end)} Pacific</p>
       {meetingSpot && <p className="mt-3 break-words">{meetingSpot}</p>}
       <div className="mt-4"><AddToCalendar title={meetup.title} start={start} end={end} meetingSpot={meetingSpot} url={url} /></div>
-      <p className="hint mt-4">Share the meetup link through any channel.</p>
-      <CopyLink label="Meetup link" url={url} />
     </section>
   );
 }

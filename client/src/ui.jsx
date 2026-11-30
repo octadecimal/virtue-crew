@@ -111,7 +111,7 @@ export function ConfirmAction({ children, title, description, fields, onConfirm,
   );
 }
 
-export function CopyLink({ label, url, message, autoFocus, rows, buttonLabel, variant = 'quiet' }) {
+export function CopyLink({ label, url, message, autoFocus, rows }) {
   const action = useAction();
   const id = useId();
   const Control = rows ? 'textarea' : 'input';
@@ -124,7 +124,7 @@ export function CopyLink({ label, url, message, autoFocus, rows, buttonLabel, va
         <Control className="control" id={id} value={value} rows={rows} wrap={rows === 1 ? 'off' : undefined}
           readOnly spellCheck={false} autoFocus={autoFocus}
           onFocus={(event) => event.target.select()} />
-        <Button variant={variant} disabled={action.pending} onClick={() => action.run(async () => {
+        <Button variant="quiet" disabled={action.pending} onClick={() => action.run(async () => {
           if (navigator.clipboard?.writeText) {
             try {
               await navigator.clipboard.writeText(value);
@@ -135,7 +135,7 @@ export function CopyLink({ label, url, message, autoFocus, rows, buttonLabel, va
           }
           document.getElementById(id).select();
           if (!document.execCommand('copy')) throw new Error(`Select the ${copyItem.toLowerCase()} and copy it manually.`);
-        }, `${copyItem} copied.`)}>{buttonLabel ?? `Copy ${copyItem.toLowerCase()}`}</Button>
+        }, `${copyItem} copied.`)}>Copy {copyItem.toLowerCase()}</Button>
       </div>
       <Feedback action={action} />
     </>
