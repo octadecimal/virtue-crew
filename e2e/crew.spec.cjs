@@ -2462,6 +2462,54 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
   }
 });
 
+app('an admin can check notification status and queue a test from a member card', async ({ app, page }) => {
+  const { origin } = app;
+  await page.goto(`${origin}/login`);
+  await signIn(page, username);
+  await expect(page.getByRole('link', { name: 'Virtue Crew' })).toBeVisible();
+  const list = `${origin}/api/admin/members`;
+  await expect(await page.request.post(list, { data: {
+    username: 'test-target', password, displayName: 'Test Target',
+  } })).toBeOK();
+  const members = await (await page.request.get(list)).json();
+  const target = members.find(member => member.username === 'test-target');
+  let enabled = true;
+  await page.route(list, route => route.fulfill({ json: members.map(member => ({
+    ...member, notificationsEnabled: member.id === target.id && enabled,
+  })) }));
+
+  await page.goto(`${origin}/admin/users`);
+  await expect(page.getByRole('columnheader', { name: 'Notifications' })).toBeVisible();
+  await expect(page.getByRole('row', { name: /test-target/ }).getByRole('cell', { name: 'Enabled', exact: true })).toBeVisible();
+  await expect(page.getByRole('row', { name: /e2e-admin/ }).getByRole('cell', { name: 'Not enabled', exact: true })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Members', exact: true }).click();
+  const card = name => page.getByRole('listitem').filter({ hasText: `@${name}` });
+  const send = name => card(name).getByRole('button', { name: 'Send test notification' });
+  await expect(send(username)).toBeDisabled();
+  const targetButton = send('test-target');
+  let requests = 0;
+  const waitForRelease = Promise.withResolvers();
+  await page.route(`${list}/${target.id}/test-notification`, async route => {
+    expect(route.request().method()).toBe('POST');
+    requests++;
+    if (requests === 1) await waitForRelease.promise;
+    await route.fulfill({ json: { queued: enabled ? 2 : 0 } });
+  });
+  await targetButton.click();
+  await expect(targetButton).toBeDisabled();
+  waitForRelease.resolve();
+  const status = card('test-target').getByRole('status');
+  await expect(status).toHaveText('Test notification for Test Target queued on 2 devices.');
+  await expect(targetButton).toBeEnabled();
+
+  enabled = false;
+  await targetButton.click();
+  await expect(status).toHaveText('No eligible devices for Test Target.');
+  await expect(targetButton).toBeDisabled();
+  expect(requests).toBe(2);
+});
+
 app('a reactivated crew member can sign in with their existing admin access', async ({ app, page, browser }) => {
   const login = 'returning-member';
   const user = await browser.newPage();
@@ -2509,7 +2557,7 @@ app('a reactivated crew member can sign in with their existing admin access', as
   }
 });
 
-app('member actions evenly fill one row at phone and desktop widths', async ({ app, page }) => {
+app('member actions evenly fill one row with the test notification below at phone and desktop widths', async ({ app, page }) => {
   const origin = await app.configureRoot();
   const login = name => page.request.post(`${origin}/api/auth/login`, { data: { username: name, password } });
   await expect(await login(username)).toBeOK();
@@ -2524,15 +2572,18 @@ app('member actions evenly fill one row at phone and desktop widths', async ({ a
 
   async function checkRow(name, count) {
     const card = page.getByRole('listitem').filter({ hasText: '@' + name });
-    await expect(card.getByRole('button')).toHaveCount(count);
-    const { left, right, buttons } = await card.evaluate(node => {
+    await expect(card.locator('.member-actions').getByRole('button')).toHaveCount(count);
+    const testButton = card.getByRole('button', { name: 'Send test notification', exact: true });
+    await expect(testButton).toBeVisible();
+    const { left, right, bottom, buttons } = await card.evaluate(node => {
       const panel = node.getBoundingClientRect();
       const styles = getComputedStyle(node);
       const zoom = node.currentCSSZoom;
       return {
         left: panel.left + (parseFloat(styles.paddingLeft) + parseFloat(styles.borderLeftWidth)) * zoom,
         right: panel.right - (parseFloat(styles.paddingRight) + parseFloat(styles.borderRightWidth)) * zoom,
-        buttons: Array.from(node.querySelectorAll('button'), button => ({
+        bottom: panel.bottom,
+        buttons: Array.from(node.querySelectorAll('.member-actions button'), button => ({
           ...button.getBoundingClientRect().toJSON(),
           fits: button.scrollWidth <= button.clientWidth,
         })),
@@ -2546,6 +2597,11 @@ app('member actions evenly fill one row at phone and desktop widths', async ({ a
       expect(button.height).toBeGreaterThanOrEqual(44);
       expect(button.fits).toBe(true);
     }
+    const notification = await testButton.evaluate(button => button.getBoundingClientRect().toJSON());
+    expect(notification.left).toBeGreaterThanOrEqual(left - 0.5);
+    expect(notification.right).toBeLessThanOrEqual(right + 0.5);
+    expect(notification.top).toBeGreaterThanOrEqual(Math.max(...buttons.map(button => button.bottom)));
+    expect(notification.bottom).toBeLessThanOrEqual(bottom);
   }
 
   for (const root of [false, true]) {

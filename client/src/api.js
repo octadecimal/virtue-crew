@@ -61,8 +61,8 @@ export function useAction() {
       if (state.pending.get()) return;
       state.set({ pending: true, feedback: '', message: '' });
       try {
-        await work();
-        state.set({ pending: false, feedback, message: '' });
+        const result = await work();
+        state.set({ pending: false, feedback: typeof feedback === 'function' ? feedback(result) : feedback, message: '' });
       } catch (error) {
         state.set({ pending: false, feedback: '', message: error.message });
       }

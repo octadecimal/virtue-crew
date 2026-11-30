@@ -3,7 +3,7 @@ import {
   type OnApplicationBootstrap, type OnModuleDestroy,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { createHash, ECDH } from 'node:crypto';
+import { createHash, ECDH, randomUUID } from 'node:crypto';
 import type { EntityManager } from 'typeorm';
 import { generateRequestDetails, generateVAPIDKeys, type VapidKeys } from 'web-push';
 import { Accounts, sessionHash } from './auth';
@@ -13,6 +13,7 @@ import { rootUsername } from './root-admin';
 
 const categories = ['direct', 'crew', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder'] as const;
 export type NotificationCategory = typeof categories[number];
+type JobCategory = NotificationCategory | 'test';
 export interface NotificationPayload {
   title: string;
   body: string;
@@ -31,6 +32,10 @@ const activeDevice = `m.active = 1 AND s.expires_at > ?
   AND (p.expires_at IS NULL OR p.expires_at > ?)`;
 const deviceJoins = `FROM push_subscriptions p JOIN sessions s ON s.token_hash = p.session_hash AND s.member_id = p.member_id
   JOIN members m ON m.id = p.member_id`;
+const eligibleDevice = `${activeDevice} AND (m.username <> ? OR m.root_credential_id = ?)`;
+const optedIn = `EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value IN (${categories.map(category => `'${category}'`).join(', ')}))`;
+const eligibleJob = `${eligibleDevice} AND (CASE WHEN j.category = 'test' THEN ${optedIn}
+  ELSE EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = j.category) END)`;
 
 function endpoint(value: unknown) {
   if (typeof value === 'string' && value.length <= 4096) {
@@ -75,7 +80,7 @@ function subscription(raw: unknown) {
 
 interface JobContent {
   member_id: number;
-  category: NotificationCategory;
+  category: JobCategory;
   tag: string;
   payload: string;
   deliver_at: number;
@@ -169,6 +174,32 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
 
   constructor(private readonly database: Database) {}
 
+  private deviceParams(now: number) {
+    return [now, now, rootUsername, this.database.rootCredential?.id ?? null];
+  }
+
+  async enabledMembers(db: EntityManager) {
+    const rows = await db.query<{ member_id: number }[]>(`
+      SELECT DISTINCT p.member_id ${deviceJoins} WHERE ${eligibleDevice} AND ${optedIn}
+    `, this.deviceParams(Date.now()));
+    return new Set(rows.map(row => row.member_id));
+  }
+
+  async queueTest(db: EntityManager, memberId: number) {
+    const now = Date.now();
+    const tag = `test-${randomUUID()}`;
+    const payload = JSON.stringify({
+      title: 'Test notification', body: 'This is a test from a Virtue Crew admin.', url: '/chat', tag, memberId,
+    });
+    const jobs = await db.query<{ id: number }[]>(`
+      INSERT INTO push_jobs(subscription_id, member_id, category, tag, payload, deliver_at, expires_at, available_at)
+      SELECT p.id, p.member_id, 'test', ?, ?, ?, ?, ?
+      ${deviceJoins} WHERE p.member_id = ? AND ${eligibleDevice} AND ${optedIn}
+      RETURNING id
+    `, [tag, payload, now, now + hour, now, memberId, ...this.deviceParams(now)]);
+    return { queued: jobs.length };
+  }
+
   keys() {
     this.keyPair ??= this.database.run(async db => {
       type Identity = { public_key: string; private_key: string };
@@ -207,9 +238,8 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
     await this.database.run(db => db.transaction(async tx => {
       const now = Date.now();
       await tx.query(`DELETE FROM push_subscriptions WHERE NOT EXISTS (
-        SELECT 1 ${deviceJoins} WHERE p.id = push_subscriptions.id AND ${activeDevice}
-          AND (m.username <> ? OR m.root_credential_id = ?)
-      )`, [now, now, rootUsername, this.database.rootCredential?.id ?? null]);
+        SELECT 1 ${deviceJoins} WHERE p.id = push_subscriptions.id AND ${eligibleDevice}
+      )`, this.deviceParams(now));
       await tx.query('DELETE FROM push_jobs WHERE expires_at <= ? OR (attempts >= ? AND available_at <= ?)',
         [now, maxAttempts, now]);
       const reminders = await tx.query<(JobContent & { id: number })[]>(`
@@ -239,11 +269,9 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
       const [job] = await tx.query<Delivery[]>(`
         SELECT j.*, p.endpoint, p.p256dh, p.auth, p.session_hash
         ${deviceJoins} JOIN push_jobs j ON j.subscription_id = p.id
-        WHERE j.available_at <= ? AND j.expires_at > ? AND ${activeDevice}
-          AND (m.username <> ? OR m.root_credential_id = ?)
-          AND EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = j.category)
+        WHERE j.available_at <= ? AND j.expires_at > ? AND ${eligibleJob}
         ORDER BY j.available_at, j.id LIMIT 1
-      `, [now, now, now, now, rootUsername, this.database.rootCredential?.id ?? null]);
+      `, [now, now, ...this.deviceParams(now)]);
       if (job) {
         await tx.query('UPDATE push_jobs SET available_at = ?, attempts = attempts + 1, version = version + 1 WHERE id = ?',
           [now + leaseDuration, job.id]);
@@ -260,9 +288,10 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
     const match = [job.id, job.version];
     const keys = await this.keys();
     // Claiming and loading the first key may yield to sign-out or a preference change.
-    const [current] = await this.database.run(db => db.query<{ id: number }[]>(
-      'SELECT id FROM push_jobs WHERE id = ? AND version = ?', match,
-    ));
+    const [current] = await this.database.run(db => db.query<{ id: number }[]>(`
+      SELECT j.id ${deviceJoins} JOIN push_jobs j ON j.subscription_id = p.id
+      WHERE j.id = ? AND j.version = ? AND ${eligibleJob}
+    `, [...match, ...this.deviceParams(Date.now())]));
     if (!current || this.stopping) return;
     if (sender && this.isDirectFocused(job.session_hash, Number(sender[1]))) {
       await this.database.run(db => db.query('DELETE FROM push_jobs WHERE id = ? AND version = ?', match));
@@ -381,7 +410,7 @@ export class NotificationController {
         ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth,
           categories = excluded.categories, expires_at = excluded.expires_at RETURNING id
       `, [incoming.endpoint, member.id, hash, incoming.p256dh, incoming.auth, JSON.stringify(selected), incoming.expiresAt]);
-      await db.query('DELETE FROM push_jobs WHERE subscription_id = ? AND category NOT IN (SELECT value FROM json_each(?))',
+      await db.query("DELETE FROM push_jobs WHERE subscription_id = ? AND category <> 'test' AND category NOT IN (SELECT value FROM json_each(?))",
         [saved.id, JSON.stringify(selected)]);
       return { categories: selected };
     }, { transaction: true });

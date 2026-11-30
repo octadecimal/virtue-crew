@@ -107,6 +107,93 @@ test('the same Web Push key survives a server restart', async t => {
   assert.equal(await keyAfterStart(), await keyAfterStart());
 });
 
+test('admins see opted-in members and can queue a test for just the selected member’s eligible devices', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  const now = Date.now();
+  const app = await createApp(':memory:');
+  t.after(() => app.close());
+  const db = app.get(Database);
+  const worker = app.get(Notifications);
+  t.mock.method(worker, 'onApplicationBootstrap', () => {});
+  const [admin, target, other] = await seed(db, [1, 2, 3, 4, 5, 6]);
+  const secondSession = newToken();
+  const devices = [
+    { name: 'multiple-categories', member: 2, session: target, categories: ['crew', 'direct'] },
+    { name: 'only-reminders', member: 2, session: secondSession, categories: ['reminder'] },
+    { name: 'other-member', member: 3, session: other, categories: ['direct'] },
+    { name: 'expired-session', member: 2, sessionExpires: now, categories: ['direct'] },
+    { name: 'expired-subscription', member: 2, expires: now, categories: ['direct'] },
+    { name: 'opted-out', member: 4, categories: [] },
+    { name: 'inactive', member: 5, categories: ['direct'] },
+    { name: 'old-root', member: 6, categories: ['direct'] },
+  ].map(device => ({ ...device, push: subscription(device.name) }));
+  await db.run(async tx => {
+    await tx.query('UPDATE members SET is_admin = 1 WHERE id = 1');
+    await tx.query('UPDATE members SET active = 0 WHERE id = 5');
+    await tx.query("UPDATE members SET username = 'dylanh', root_credential_id = 'old-credential', is_admin = 1 WHERE id = 6");
+    for (const device of devices) {
+      const hash = tokenHash(device.session ?? newToken());
+      await tx.query('INSERT OR IGNORE INTO sessions VALUES (?, ?, ?)', [hash, device.member, device.sessionExpires ?? now + 3_600_000]);
+      await tx.query('INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [device.push.endpoint, device.member, hash, device.push.keys.p256dh, device.push.keys.auth,
+          JSON.stringify(device.categories), device.expires ?? null]);
+    }
+  });
+  await app.listen(0, '127.0.0.1');
+  const origin = await app.getUrl();
+  const fetchLocal = globalThis.fetch;
+  const deliveries = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.ok(init.body.length > 100);
+    deliveries.push(url);
+    return new Response(null, { status: 201 });
+  });
+  const request = (route, token, method = 'GET', body) => fetchLocal(`${origin}/api/${route}`, {
+    method,
+    headers: { Origin: origin, 'Content-Type': 'application/json', Cookie: `virtue_session=${token}`, 'X-Notification-Member-Id': '2' },
+    body: JSON.stringify(body),
+  });
+  const send = (target, token = admin) => request(`admin/members/${target}/test-notification`, token, 'POST');
+  const memberStatus = async () => Object.fromEntries((await (await request('admin/members', admin)).json())
+    .map(member => [member.id, member.notificationsEnabled]));
+
+  assert.equal((await send(2, 'invalid')).status, 401);
+  assert.equal((await send(2, other)).status, 403);
+  assert.equal((await send('invalid')).status, 400);
+  assert.equal((await send(99)).status, 404);
+  assert.deepEqual(await memberStatus(), { 1: false, 2: true, 3: true, 4: false, 5: false, 6: false });
+  for (const member of [1, 4, 5, 6]) {
+    assert.deepEqual(await (await send(member)).json(), { queued: 0 });
+  }
+  const sent = await send(2);
+  assert.equal(sent.status, 200);
+  assert.deepEqual(await sent.json(), { queued: 2 });
+  const jobs = await db.run(tx => tx.query('SELECT member_id, available_at, payload FROM push_jobs'));
+  assert.deepEqual(jobs.map(job => job.member_id), [2, 2]);
+  for (const job of jobs) {
+    assert.equal(job.available_at, now);
+    const payload = JSON.parse(job.payload);
+    assert.match(payload.title, /test notification/i);
+    assert.equal(payload.memberId, 2);
+    assert.equal(payload.url, '/chat');
+  }
+
+  const disable = (token, subscription, category) => request('notifications/preferences', token, 'POST',
+    { subscription, category, enabled: false });
+  assert.equal((await disable(target, devices[0].push, 'crew')).status, 200);
+  await worker.deliverPending();
+  assert.deepEqual(deliveries.toSorted(), devices.slice(0, 2).map(device => device.push.endpoint).toSorted());
+  assert.deepEqual(await db.run(tx => tx.query('SELECT id FROM push_jobs')), []);
+
+  assert.deepEqual(await (await send(2)).json(), { queued: 2 });
+  assert.equal((await disable(target, devices[0].push, 'direct')).status, 200);
+  assert.equal((await disable(secondSession, devices[1].push, 'reminder')).status, 200);
+  await worker.deliverPending();
+  assert.equal(deliveries.length, 2);
+  assert.equal((await memberStatus())[2], false);
+  assert.deepEqual(await (await send(2)).json(), { queued: 0 });
+});
+
 test('upgrading either branch preserves setup progress, sessions and existing push keys', async t => {
   const {
     MemberSetupOnNextOpen1760000000015, MemberSetupCrewCode1760000000016,
