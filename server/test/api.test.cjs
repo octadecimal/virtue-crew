@@ -387,6 +387,9 @@ test('only admins can schedule setup for an active member and only the member ca
   assert.equal(data.setupOnNextOpen, false);
   assert.equal(data.setupStep, 1);
   assert.equal(data.aboutMe, 'Still here');
+  assert.equal((await me('PATCH', { setupStep: 1, setupAtCrewCode: true })).data.setupAtCrewCode, true);
+  assert.equal((await schedule(admin)).status, 204);
+  assert.equal((await start()).data.setupAtCrewCode, false);
   assert.equal((await me('PATCH', { setupStep: 5 })).status, 200);
   assert.equal((await start()).data.setupStep, 5);
 
@@ -529,7 +532,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
       const [legacyMembers, ...linkedRecords] = before;
       const expectedMembers = legacyMembers.map(member => ({
         ...member, setup_required: 0, setup_step: 0, setup_skipped_free_time: 0, setup_name_pending: 0,
-        setup_on_next_open: 0,
+        setup_on_next_open: 0, setup_at_crew_code: 0,
       }));
       assert.deepEqual(await snapshot(db), [expectedMembers, ...linkedRecords]);
       assert.deepEqual(await db.query('PRAGMA foreign_keys'), [{ foreign_keys: 1 }]);
@@ -551,6 +554,8 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
   try {
     const sequences = () => rollback.query("SELECT * FROM sqlite_sequence WHERE name IN ('members', 'access_links') ORDER BY name");
     const beforeRollback = await sequences();
+    await rollback.undoLastMigration(); // MemberSetupCrewCode
+    await rollback.undoLastMigration(); // MemberSetupOnNextOpen
     await rollback.undoLastMigration(); // MemberSetupName
     await rollback.undoLastMigration(); // MemberSetup
     await rollback.undoLastMigration(); // AdminRecordIdSequences
@@ -697,6 +702,13 @@ test('registration ignores a legacy display name', async t => {
   assert.equal(member.setupNamePending, true);
   const save = body => call('/me', { method: 'PATCH', cookie: response.cookie, body });
   assert.equal((await save({ aboutMe: 'Still choosing a name' })).data.setupNamePending, true);
+  assert.equal((await save({ setupStep: 1, setupAtCrewCode: 'yes' })).status, 400);
+  const crewCode = await save({ setupStep: 1, setupAtCrewCode: true });
+  assert.equal(crewCode.status, 200);
+  assert.equal(crewCode.data.setupStep, 1);
+  assert.equal(crewCode.data.setupAtCrewCode, true);
+  assert.equal(crewCode.data.setupNamePending, true);
+  assert.equal((await save({ setupStep: 2 })).data.setupAtCrewCode, false);
   for (const setupStep of [3, 0]) {
     assert.equal((await save({ setupStep })).status, 400);
   }
@@ -743,6 +755,7 @@ test('invite claims are atomic and directory responses respect profile sharing',
     isAdmin: false,
     hasEditedProfile: false,
     setupStep: 1,
+    setupAtCrewCode: false,
     setupRequired: true,
     setupOnNextOpen: false,
     setupSkippedFreeTime: false,

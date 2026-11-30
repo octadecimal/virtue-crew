@@ -32,6 +32,7 @@ export interface Member {
   areas: string;
   has_edited_profile: number;
   setup_step: number;
+  setup_at_crew_code: number;
   setup_required: number;
   setup_on_next_open: number;
   setup_name_pending: number;
