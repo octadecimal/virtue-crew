@@ -1024,6 +1024,66 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
 });
 
+app('an admin can show setup on a completed member’s next app open or sign-in', async ({ app, page, browser }) => {
+  const member = await browser.newPage();
+  const { origin } = app;
+  const destination = `${origin}/crew?from=setup#crew`;
+  const login = 'setup-peer';
+  try {
+    await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await createViewer(page, member, origin, login, 'Setup Peer');
+    await expect(await member.request.patch(`${origin}/api/me`, {
+      data: { aboutMe: 'Saved bio', email: 'peer@example.com', emailAudience: 'everyone', areas: ['Virtual'] },
+    })).toBeOK();
+    await member.goto(destination);
+    await expect(member.getByRole('heading', { name: 'Crew', exact: true })).toBeVisible();
+
+    await page.goto(`${origin}/admin/members`);
+    const row = page.getByRole('listitem').filter({ hasText: '@' + login });
+    const schedule = row.getByRole('button', { name: 'Show setup on next open' });
+    const feedback = page.getByRole('status').filter({ hasText: 'Setup will open for Setup Peer the next time they open the app.' });
+    await expect(schedule).toBeVisible();
+    await schedule.click();
+    await expect(feedback).toBeVisible();
+    await expect(member.getByRole('heading', { name: 'Crew', exact: true })).toBeVisible();
+
+    await member.getByRole('link', { name: 'Profile', exact: true }).filter({ visible: true }).click();
+    await member.getByRole('button', { name: 'Save profile' }).click();
+    await expect(member.getByRole('status').filter({ hasText: 'Profile saved.' })).toBeVisible();
+    await expect(member).toHaveURL(`${origin}/profile`);
+    const heading = member.getByRole('heading', { level: 1 });
+    await member.goto(destination);
+    await expect(heading).toHaveText('Welcome to Virtue Crew');
+    await expect(heading).toHaveAccessibleDescription('Step 1 of 7');
+    await member.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(member.getByRole('textbox', { name: 'Display name' })).toHaveValue('Setup Peer');
+    await member.getByRole('link', { name: 'Close setup' }).click();
+    await expect(member).toHaveURL(`${origin}/profile`);
+    await member.reload();
+    const resume = member.getByRole('link', { name: 'Resume setup' });
+    await resume.click();
+    await expect(heading).toHaveAccessibleDescription('Step 2 of 7');
+    await skipOptionalSetup(member, 2);
+    await expect(member).toHaveURL(destination);
+    const saved = await (await member.request.get(`${origin}/api/me`)).json();
+    expect(saved).toMatchObject({ setupStep: 0, displayName: 'Setup Peer', aboutMe: 'Saved bio',
+      email: 'peer@example.com', emailAudience: 'everyone', areas: ['Virtual'] });
+    await member.reload();
+    await expect(member).toHaveURL(destination);
+    await expect(member.getByRole('heading', { name: 'Crew', exact: true })).toBeVisible();
+
+    await expect(await member.request.post(`${origin}/api/auth/logout`)).toBeOK();
+    await schedule.click();
+    await expect(feedback).toBeVisible();
+    await member.goto(destination);
+    await signIn(member, login);
+    await expect(heading).toHaveText('Welcome to Virtue Crew');
+    await expect(heading).toHaveAccessibleDescription('Step 1 of 7');
+  } finally {
+    await member.close();
+  }
+});
+
 app('the Setup Wizard pins progress and actions while long step content scrolls', async ({ app, page }) => {
   await expect(await page.request.post(app.origin + '/api/auth/login', { data: { username, password } })).toBeOK();
   await expect(await page.request.patch(app.origin + '/api/me', { data: { setupStep: 4 } })).toBeOK();
@@ -1958,9 +2018,10 @@ app('member actions evenly fill one row at phone and desktop widths', async ({ a
     await page.goto(`${origin}/admin/members`);
     for (const width of [320, 1280]) {
       await page.setViewportSize({ width, height: 800 });
-      await checkRow('layout-active', root ? 4 : 3);
+      await checkRow('layout-active', root ? 5 : 4);
       await checkRow('layout-inactive', root ? 2 : 1);
-      if (!root) await checkRow(username, 1);
+      if (root) await checkRow('dylanh', 1);
+      else await checkRow(username, 2);
     }
   }
 });
