@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
 import { io } from 'socket.io-client';
 import { sessionChangeKey, useResource } from './api.js';
 import { pacificTimestamp } from './time.js';
-import { Button, Loading, RequestError } from './ui.jsx';
+import { Avatar, Button, Loading, RequestError } from './ui.jsx';
 
 const pageSize = 50;
 const maxMessageLength = 2000;
@@ -11,7 +11,8 @@ const maxMessageLength = 2000;
 export function Chat() {
   const { api, crew, member: { id: memberId, username }, setMember } = useOutletContext();
   const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
-  const { refresh: refreshCrew } = crew;
+  const { data: crewMembers, refresh: refreshCrew } = crew;
+  const photos = useMemo(() => new Map(crewMembers?.map(({ id, photoUrl }) => [id, photoUrl])), [crewMembers]);
   const [updates] = useState(() => new EventTarget());
   const [connected, setConnected] = useState(false);
   const [verified, setVerified] = useState(false);
@@ -27,7 +28,7 @@ export function Chat() {
   }, [api, memberId]);
   const { data: threads, error, refresh } = useResource(verified ? '/chat/threads' : null, chatApi);
   const existingThread = threads?.find(thread => String(thread.memberId) === peerId);
-  const peer = verified && peerId !== String(memberId) && crew.data?.find(person => String(person.id) === peerId);
+  const peer = verified && peerId !== String(memberId) && crewMembers?.find(person => String(person.id) === peerId);
   const conversations = [...(threads ?? [])];
   if (peer && !existingThread) conversations.push({ memberId: peer.id, displayName: peer.displayName });
   const hasPeerLink = Boolean(peer || existingThread);
@@ -135,7 +136,7 @@ export function Chat() {
       </div>
       <div className="panel chat-surface">
         {!connected && <p className="hint" role="status">Reconnecting to chat…</p>}
-        <Outlet context={{ api: chatApi, refreshCrew, updates, verified, viewerId: memberId }} />
+        <Outlet context={{ api: chatApi, photos, refreshCrew, updates, verified, viewerId: memberId }} />
       </div>
     </div>
   );
@@ -143,9 +144,9 @@ export function Chat() {
 
 export function ChatConversation() {
   const { memberId } = useParams();
-  const { api, refreshCrew, updates, verified, viewerId } = useOutletContext();
+  const { api, photos, refreshCrew, updates, verified, viewerId } = useOutletContext();
   const path = memberId ? `/chat/dm/${encodeURIComponent(memberId)}/messages` : '/chat/crew/messages';
-  return <ChatThread key={path} path={path} api={api} refreshCrew={refreshCrew} updates={updates}
+  return <ChatThread key={path} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
     verified={verified} viewerId={viewerId} />;
 }
 
@@ -264,7 +265,7 @@ function useChatScroll(messages, hasOlder, visible) {
   return { history, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, jump, pause: () => followLatest(false) };
 }
 
-function ChatThread({ path, api, refreshCrew, updates, verified, viewerId }) {
+function ChatThread({ path, api, photos, refreshCrew, updates, verified, viewerId }) {
   const [messages, setMessages] = useState(null);
   const [hasOlder, setHasOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -408,11 +409,12 @@ function ChatThread({ path, api, refreshCrew, updates, verified, viewerId }) {
             <ul className="chat-messages">
               {messages.map(({ id, senderId, displayName, createdAt, body }, index) => (
                 <li key={id} ref={index === 0 ? oldest : null} className={`chat-message${senderId === viewerId ? ' own-message' : ''}`}>
-                  <div className="chat-message-meta">
+                  <div className="chat-sender">
+                    <Avatar displayName={displayName} photoUrl={photos.get(senderId)} lazy />
                     <strong>{displayName}</strong>
-                    <time dateTime={new Date(createdAt).toISOString()}>{pacificTimestamp(createdAt)}</time>
                   </div>
                   <p className="whitespace-pre-wrap">{body}</p>
+                  <time dateTime={new Date(createdAt).toISOString()}>{pacificTimestamp(createdAt)}</time>
                 </li>
               ))}
             </ul>

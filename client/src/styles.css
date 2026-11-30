@@ -261,16 +261,18 @@
     @apply self-end rounded-bl-xl rounded-br-sm bg-primary/15;
   }
 
-  .chat-message-meta {
-    @apply mb-1 flex flex-wrap items-baseline gap-x-3 text-xs;
+  .chat-sender {
+    @apply mb-1 flex items-center gap-1.5 text-sm;
   }
 
-  .chat-message-meta > * {
-    @apply min-w-0;
+  .chat-sender .avatar {
+    @apply size-[18px] bg-card text-[9px];
   }
 
-  .chat-message-meta time {
-    @apply text-muted;
+  .chat-message time {
+    @apply mt-1 block text-muted;
+    font-size: 0.7rem;
+    line-height: 1.2;
   }
 
   .chat-jump {
