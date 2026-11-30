@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
-import { Ellipsis, Pencil, Trash2 } from 'lucide-react';
+import { Ellipsis, Pencil, Trash2, X } from 'lucide-react';
 import { io } from 'socket.io-client';
 import { sessionChangeKey, useResource } from './api.js';
 import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile.jsx';
@@ -684,7 +684,11 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, onAuthor, muta
 
   const stamp = deletedAt ?? editedAt ?? createdAt;
   const sheet = active === 'sheet';
-  const cancel = <Button ref={back} variant="quiet" disabled={pending} onClick={close}>Cancel</Button>;
+  const cancel = (
+    <Button ref={back} variant="quiet" disabled={pending} onClick={close}>
+      {sheet && <X aria-hidden="true" />}Cancel
+    </Button>
+  );
   return (
     <li ref={rowRef} className={`chat-message${owned ? ' own-message' : ''}${canDelete ? ' chat-message-actionable' : ''}${sheet ? ' chat-message-selected' : ''}`}
       onPointerDown={startHold} onPointerMove={moveHold} onPointerUp={stopHold} onPointerCancel={stopHold}
@@ -743,8 +747,14 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, onAuthor, muta
           <form className="dialog-actions" onSubmit={submit}>
             {sheet ? (
               <>
-                {canEdit && <Button variant="quiet" onClick={() => open('edit')}>Edit</Button>}
-                <Button variant="danger-quiet" onClick={() => open('delete')}>Delete</Button>
+                {canEdit && (
+                  <Button variant="quiet" onClick={() => open('edit')}>
+                    <Pencil aria-hidden="true" />Edit
+                  </Button>
+                )}
+                <Button variant="danger-quiet" onClick={() => open('delete')}>
+                  <Trash2 aria-hidden="true" />Delete
+                </Button>
                 {cancel}
               </>
             ) : (

@@ -458,19 +458,42 @@ app('message actions preserve a draft and reconcile older messages after reconne
   }
 });
 
-app('touch swipes leave DMs alone and a long press opens the message action sheet', async ({ app, browser, context, page }) => {
-  const mobile = await browser.newContext({ viewport: { width: 390, height: 660 }, hasTouch: true, isMobile: true });
+app('touch swipes leave DMs alone and a long press opens the message action sheet', async ({ app, browser }) => {
+  const phone = { viewport: { width: 320, height: 660 }, hasTouch: true, isMobile: true };
+  const mobile = await browser.newContext(phone);
+  const moderator = await browser.newContext(phone);
   const { origin } = app;
+
+  async function expectActionRow(sheet, labels) {
+    const buttons = sheet.getByRole('button');
+    await expect(buttons).toHaveText(labels);
+    const boxes = await Promise.all(labels.map(label => sheet.getByRole('button', { name: label, exact: true }).boundingBox()));
+    const first = boxes[0];
+    const last = boxes.at(-1);
+    const content = await sheet.getByRole('heading').boundingBox();
+    expect(first.x).toBeCloseTo(content.x, 0);
+    expect(last.x + last.width).toBeCloseTo(content.x + content.width, 0);
+    for (let index = 0; index < boxes.length; index++) {
+      const box = boxes[index];
+      expect(box.y).toBeCloseTo(first.y, 0);
+      expect(box.width).toBeCloseTo(first.width, 0);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      await expect(buttons.nth(index).locator('svg[aria-hidden="true"]')).toBeVisible();
+    }
+  }
+
   try {
-    await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
-    await createViewer(context, mobile, origin, 'touch-chat-actions', 'Morgan');
-    const admin = await (await context.request.get(`${origin}/api/me`)).json();
+    await expect(await moderator.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await createViewer(moderator, mobile, origin, 'touch-chat-actions', 'Morgan');
+    const admin = await (await moderator.request.get(`${origin}/api/me`)).json();
     const member = await (await mobile.request.get(`${origin}/api/me`)).json();
     const path = `${origin}/api/chat/dm/${admin.id}/messages`;
     await expect(await mobile.request.post(path, {
       data: { body: 'A direct message\n' + 'Swipe past this line\n'.repeat(40), clientId: 'direct' },
     })).toBeOK();
     const touchPage = await mobile.newPage();
+    const page = await moderator.newPage();
     await touchPage.goto(`${origin}/chat/dm/${admin.id}`);
     await expect(touchPage.getByText('Press and hold a message for actions.')).toBeVisible();
     await expect(touchPage.getByText('Reconnecting to chat…')).toHaveCount(0);
@@ -506,11 +529,8 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await touch('touchEnd');
     const sheet = touchPage.getByRole('dialog', { name: 'Message actions' });
     await expect(sheet.getByText(/A direct message/)).toBeVisible();
+    await expectActionRow(sheet, ['Edit', 'Delete', 'Cancel']);
     const sheetEdit = sheet.getByRole('button', { name: 'Edit', exact: true });
-    const editBox = await sheetEdit.boundingBox();
-    const deleteBox = await sheet.getByRole('button', { name: 'Delete', exact: true }).boundingBox();
-    expect(editBox.height).toBeGreaterThanOrEqual(44);
-    expect(deleteBox.y).toBeGreaterThanOrEqual(editBox.y + editBox.height);
     const sheetBox = await sheet.boundingBox();
     expect(sheetBox.y + sheetBox.height).toBeCloseTo(660, 0);
     await sheetEdit.tap();
@@ -519,11 +539,13 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await editor.fill('Edited in the DM');
     await log.getByRole('button', { name: 'Save' }).click();
     await expect(page.getByRole('log').getByText('Edited in the DM', { exact: true })).toBeVisible();
+    await page.getByRole('log').getByRole('button', { name: 'Message actions' }).press('Enter');
+    await expectActionRow(page.getByRole('dialog', { name: 'Message actions' }), ['Delete', 'Cancel']);
     await touchPage.reload();
     await expect(touchPage.getByRole('log').getByText('Edited in the DM', { exact: true })).toBeVisible();
     await expect(touchPage.getByText('Press and hold a message for actions.')).toHaveCount(0);
   } finally {
-    await mobile.close();
+    await Promise.all([mobile.close(), moderator.close()]);
   }
 });
 

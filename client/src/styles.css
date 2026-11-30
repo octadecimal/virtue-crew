@@ -324,11 +324,15 @@
   }
 
   dialog.chat-action-sheet .dialog-actions {
-    @apply grid;
+    @apply grid grid-flow-col auto-cols-fr;
   }
 
   dialog.chat-action-sheet .dialog-actions .button {
-    @apply min-h-[44px];
+    @apply min-h-[44px] gap-1.5 px-2;
+  }
+
+  dialog.chat-action-sheet .dialog-actions svg {
+    @apply size-[16px] shrink-0;
   }
 
   @media (hover: none), (pointer: coarse) {
