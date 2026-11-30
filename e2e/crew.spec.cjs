@@ -991,6 +991,35 @@ app('developer reset is restricted to the configured operator', async ({ app, br
   await cleanup.close();
 });
 
+app('an admin can copy an invitation with or without the message', async ({ app, page, context }) => {
+  const message = 'You’re invited to join Virtue Crew! It’s a private, invite-only group for those of us in recovery who are at Virtue now or have spent time there. It’s a place to stay in touch, plan get-togethers, and keep showing up for each other. We’d love to have you!';
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: app.origin });
+  const readClipboard = () => page.evaluate(async () => (await navigator.clipboard.readText()).replace(/\r\n/g, '\n'));
+  await page.goto(`${app.origin}/admin/invites`);
+  await signIn(page, username);
+  await page.getByRole('button', { name: 'Generate invite' }).click();
+
+  const invitation = page.getByRole('region', { name: 'New invitation' });
+  const includeMessage = invitation.getByRole('checkbox', { name: 'Include invitation message' });
+  const preview = invitation.getByRole('textbox');
+  await expect(includeMessage).toBeChecked();
+  const url = (await preview.inputValue()).split('\n').at(-1);
+  expect(new URL(url).origin).toBe(app.origin);
+  expect(new URL(url).pathname).toMatch(/^\/join\/[^/]+$/);
+  const fullInvite = `${message}\n\n${url}`;
+  await expect(preview).toHaveValue(fullInvite);
+  await invitation.getByRole('button', { name: 'Copy invitation' }).click();
+  await expect.poll(readClipboard).toBe(fullInvite);
+
+  await includeMessage.uncheck();
+  await expect(preview).toHaveValue(url);
+  await invitation.getByRole('button', { name: 'Copy link' }).click();
+  await expect.poll(readClipboard).toBe(url);
+
+  await includeMessage.check();
+  await expect(preview).toHaveValue(fullInvite);
+});
+
 app('two devices coordinate a meetup and keep their data after replacement', async ({ app, browser }) => {
   const adminDevice = await browser.newContext();
   const memberOptions = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
@@ -1012,6 +1041,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await signIn(admin, username);
     await expect(admin).toHaveURL(`${app.origin}/admin/invites`);
     await admin.getByRole('button', { name: 'Generate invite' }).click();
+    await admin.getByRole('checkbox', { name: 'Include invitation message' }).uncheck();
     const invite = admin.getByLabel('New invitation link');
     await expect(invite).toHaveValue(/\/join\//);
 
