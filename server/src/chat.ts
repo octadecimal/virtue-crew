@@ -7,8 +7,9 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http';
 import { Server, type Socket } from 'socket.io';
 import type { EntityManager } from 'typeorm';
-import { Accounts } from './auth';
+import { Accounts, sessionHash } from './auth';
 import { id, object, trimmed } from './input';
+import { queueNotification } from './notifications';
 
 const accountChanged = { code: 'CHAT_ACCOUNT_CHANGED', message: 'Your signed-in account changed.' };
 
@@ -76,7 +77,16 @@ export class ChatNotices implements OnModuleDestroy {
         next();
       }).catch(() => next(new Error('Sign in to continue.')));
     });
-    io.on('connection', socket => socket.emit('chat:history-revision', this.historyRevision));
+    io.on('connection', socket => {
+      socket.data.sessionHash = sessionHash(socket.request);
+      socket.on('chat:focused-dm', (peerId: unknown, acknowledge?: unknown) => {
+        if (peerId === null || (typeof peerId === 'number' && Number.isSafeInteger(peerId) && peerId > 0 && peerId !== socket.data.memberId)) {
+          socket.data.focusedPeer = peerId;
+        }
+        if (typeof acknowledge === 'function') acknowledge();
+      });
+      socket.emit('chat:history-revision', this.historyRevision);
+    });
     this.heartbeat = setInterval(() => {
       for (const socket of io.sockets.sockets.values()) void this.check(socket);
     }, 25_000);
@@ -112,6 +122,13 @@ export class ChatNotices implements OnModuleDestroy {
 
   publish(thread: Participants) {
     return this.notify(thread, ['chat:changed']);
+  }
+
+  isDirectFocused(hash: string, peerId: number) {
+    for (const socket of this.io?.sockets.sockets.values() ?? []) {
+      if (socket.data.sessionHash === hash && socket.data.focusedPeer === peerId) return true;
+    }
+    return false;
   }
 
   publishMemberDeletion() {
@@ -190,6 +207,20 @@ export class ChatController {
         VALUES (?, ?, ?, ?, ?, ?)
         RETURNING id, sender_id AS senderId, ? AS displayName, body, created_at AS createdAt
       `, [member.id, clientId, ...thread, body, Date.now(), member.display_name]);
+      if (thread[0] === null) {
+        const recipients = await db.query<{ id: number }[]>('SELECT id FROM members WHERE active = 1 AND id <> ?', [member.id]);
+        for (const recipient of recipients) {
+          await queueNotification(db, recipient.id, 'crew', {
+            title: 'New Crew chat activity', body: 'Open Crew chat to catch up.', url: '/chat', tag: 'crew-chat',
+          });
+        }
+      } else {
+        const recipient = thread[0] === member.id ? thread[1] : thread[0];
+        await queueNotification(db, recipient, 'direct', {
+          title: 'New direct message', body: 'Open Virtue Crew to see your message.',
+          url: `/chat/dm/${member.id}`, tag: `direct-${message.id}`,
+        });
+      }
       return { message, thread, inserted: true };
     }, { transaction: true });
     if (inserted) await this.notices.publish(thread);

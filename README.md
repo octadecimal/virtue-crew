@@ -4,6 +4,8 @@ Virtue Crew is an invite-only app for finding meetup times and staying in touch.
 
 Open **Chat** for the shared Crew Chat and your direct messages. Select a message author’s avatar or name to see their crew profile without leaving the conversation. Choose **Send Private Message** on a crew profile to open a private conversation. Chat history is stored in SQLite. Socket.IO uses the existing app server and public hostname.
 
+Use **My Profile → Notifications** to choose which updates this browser receives. Each device needs its own opt-in. Signing out or resetting a password removes the affected device registrations. A device also stops receiving notifications when its sign-in expires.
+
 ## Run locally
 
 Install Node.js 24 and Git, then run the following from a full Git checkout in PowerShell. The build uses the checkout’s history to generate the admin changelog. The admin command prompts for a password and creates the first administrator in the local SQLite database. Choose the username you want to use in place of `crew-admin`, or use the operator-managed `dylanh` account described below.
@@ -60,6 +62,12 @@ docker exec --interactive --tty virtue-crew node server/dist/admin.js crew-admin
 The container listens on `PORT` (default `8080`) and stores the database at `DB_PATH` (default `/data/virtue-crew.sqlite`). Mount a writable persistent volume at the database directory. Reuse that volume on replacement. The health endpoint is `GET /api/health`.
 
 For remote access, place the container behind an HTTPS reverse proxy. With one trusted proxy directly in front of the app, set `TRUST_PROXY=1`, preserve the public `Host` header, and have the proxy set `X-Forwarded-Proto` and `X-Forwarded-For`. Restrict direct access to the container port to that proxy.
+
+### Web Push
+
+Browser notifications require HTTPS or a local loopback address. On iPhone and iPad, open Virtue Crew from its Home Screen icon to enable notifications.
+
+The server generates its Web Push VAPID signing keys on first use and stores them with device registrations in SQLite. Keep the database and its backups private and persistent across releases so browsers can keep their registrations. The server needs outbound HTTPS to the push services used by its browsers. Set `WEB_PUSH_SUBJECT` to your installation’s public HTTPS URL or a `mailto:` contact when hosting a separate installation.
 
 ## Verify
 
