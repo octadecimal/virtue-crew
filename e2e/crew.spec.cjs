@@ -1416,6 +1416,57 @@ app('a reactivated crew member can sign in with their existing admin access', as
   }
 });
 
+app('member actions evenly fill one row at phone and desktop widths', async ({ app, page }) => {
+  const origin = await app.configureRoot();
+  const login = name => page.request.post(`${origin}/api/auth/login`, { data: { username: name, password } });
+  await expect(await login(username)).toBeOK();
+  for (const name of ['layout-active', 'layout-inactive']) {
+    await expect(await page.request.post(`${origin}/api/admin/members`, {
+      data: { username: name, password, displayName: name },
+    })).toBeOK();
+  }
+  const members = await (await page.request.get(`${origin}/api/admin/members`)).json();
+  const inactiveId = members.find(member => member.username === 'layout-inactive').id;
+  await expect(await page.request.patch(`${origin}/api/admin/members/${inactiveId}`, { data: { active: false } })).toBeOK();
+
+  async function checkRow(name, count) {
+    const card = page.getByRole('listitem').filter({ hasText: '@' + name });
+    await expect(card.getByRole('button')).toHaveCount(count);
+    const { left, right, buttons } = await card.evaluate(node => {
+      const panel = node.getBoundingClientRect();
+      const styles = getComputedStyle(node);
+      const zoom = node.currentCSSZoom;
+      return {
+        left: panel.left + (parseFloat(styles.paddingLeft) + parseFloat(styles.borderLeftWidth)) * zoom,
+        right: panel.right - (parseFloat(styles.paddingRight) + parseFloat(styles.borderRightWidth)) * zoom,
+        buttons: Array.from(node.querySelectorAll('button'), button => ({
+          ...button.getBoundingClientRect().toJSON(),
+          fits: button.scrollWidth <= button.clientWidth,
+        })),
+      };
+    });
+    expect(buttons[0].left).toBeCloseTo(left, 0);
+    expect(buttons.at(-1).right).toBeCloseTo(right, 0);
+    for (const button of buttons) {
+      expect(button.top).toBeCloseTo(buttons[0].top);
+      expect(button.width).toBeCloseTo(buttons[0].width, 0);
+      expect(button.height).toBeGreaterThanOrEqual(44);
+      expect(button.fits).toBe(true);
+    }
+  }
+
+  for (const root of [false, true]) {
+    if (root) await expect(await login('dylanh')).toBeOK();
+    await page.goto(`${origin}/admin/members`);
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await checkRow('layout-active', root ? 4 : 3);
+      await checkRow('layout-inactive', root ? 2 : 1);
+      if (!root) await checkRow(username, 1);
+    }
+  }
+});
+
 app('only root can permanently delete a member after confirmation', async ({ app, page, browser }) => {
   const origin = await app.configureRoot();
   const ordinary = await browser.newPage();

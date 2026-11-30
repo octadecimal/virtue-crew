@@ -425,7 +425,7 @@ function Members({ generate, generating, onDeleted }) {
               <p className="hint break-all">@{person.username}</p>
               {person.operatorManaged && <p className="hint">Account access is managed by the operator.</p>}
               {!person.operatorManaged && (
-                <div className="mt-3 flex flex-wrap gap-2">
+                <div className="member-actions mt-3">
                   {person.active ? (
                     <>
                       <Button variant="quiet" disabled={generating || action.pending}

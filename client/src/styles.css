@@ -332,6 +332,14 @@
     @apply cursor-not-allowed opacity-60;
   }
 
+  .member-actions {
+    @apply grid auto-cols-fr grid-flow-col gap-2;
+  }
+
+  .member-actions > .button {
+    overflow-wrap: anywhere;
+  }
+
   .primary {
     @apply bg-primary text-primary-foreground enabled:hover:bg-ring;
   }
@@ -860,6 +868,14 @@
 
   .panel {
     @apply p-3.5;
+  }
+
+  .member-actions {
+    @apply gap-1.5;
+  }
+
+  .member-actions > .button {
+    @apply px-1;
   }
 
   .chat-layout {
