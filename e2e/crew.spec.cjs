@@ -136,6 +136,84 @@ async function createViewer(admin, viewer, origin, login) {
 
 app.describe.configure({ timeout: 90_000 });
 
+app('chat delivers messages live, fills gaps after reconnect, and opens private threads from profiles', async ({ app, browser }) => {
+  const adminDevice = await browser.newContext({ viewport: { width: 320, height: 720 } });
+  const memberDevice = await browser.newContext({ viewport: { width: 320, height: 720 } });
+  const admin = await adminDevice.newPage();
+  const member = await memberDevice.newPage();
+
+  async function send(page, body) {
+    await page.getByRole('textbox', { name: 'Message', exact: true }).fill(body);
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue('');
+    await expect(page.getByText(body, { exact: true })).toBeVisible();
+  }
+
+  try {
+    await admin.goto(app.origin);
+    await signIn(admin, username);
+    const adminNav = admin.getByRole('navigation', { name: 'Main navigation' });
+    await expect(adminNav.getByRole('link', { name: 'Chat', exact: true })).toBeVisible();
+    await expect(adminNav.getByRole('link', { name: 'Admin', exact: true })).toBeVisible();
+    expect(await adminNav.evaluate(nav => nav.scrollWidth)).toBe(320);
+    await adminNav.getByRole('link', { name: 'Chat', exact: true }).click();
+    await expect(admin.getByRole('heading', { name: 'Crew Chat', exact: true })).toBeVisible();
+    await createViewer(adminDevice, memberDevice, app.origin, 'e2e-chat-member');
+    const peer = await (await memberDevice.request.get(`${app.origin}/api/me`)).json();
+    const author = await (await adminDevice.request.get(`${app.origin}/api/me`)).json();
+    await member.goto(app.origin);
+    const memberNav = member.getByRole('navigation', { name: 'Main navigation' });
+    await expect(memberNav.getByRole('link', { name: 'Admin', exact: true })).toHaveCount(0);
+    await Promise.all([
+      member.waitForResponse(`${app.origin}/api/chat/crew/messages?after=0`),
+      memberNav.getByRole('link', { name: 'Chat', exact: true }).click(),
+    ]);
+    await expect(member.getByText('No messages yet.', { exact: true })).toBeVisible();
+    await send(admin, 'Hello, crew!');
+    await expect(member.getByText('Hello, crew!', { exact: true })).toBeVisible();
+    await expect(member.getByRole('log').getByText(author.displayName, { exact: true })).toBeVisible();
+
+    await memberDevice.setOffline(true);
+    await expect(member.getByRole('status').filter({ hasText: 'Reconnecting' })).toBeVisible();
+    for (let index = 1; index <= 52; index++) {
+      await expect(await adminDevice.request.post(`${app.origin}/api/chat/crew/messages`, {
+        data: { body: `Missed message ${index}`, clientId: `missed-${index}` },
+      })).toBeOK();
+    }
+    await expect(member.getByText('Missed message 52', { exact: true })).toHaveCount(0);
+    await memberDevice.setOffline(false);
+    const history = member.getByRole('log');
+    await expect(history.getByText('Missed message 52', { exact: true })).toBeVisible();
+    await expect(history.getByText(/^Missed message \d+$/)).toHaveCount(52);
+    await expect(history.getByText('Hello, crew!', { exact: true })).toHaveCount(1);
+    await member.reload();
+    await expect(history.getByText('Missed message 52', { exact: true })).toBeVisible();
+    await expect(history.getByText('Hello, crew!', { exact: true })).toHaveCount(0);
+    await member.getByRole('button', { name: 'Load older messages' }).click();
+    await expect(history.getByText('Hello, crew!', { exact: true })).toHaveCount(1);
+
+    await admin.goto(`${app.origin}/crew/${peer.id}`);
+    await admin.getByRole('link', { name: 'Message', exact: true }).click();
+    await expect(admin).toHaveURL(`${app.origin}/chat/dm/${peer.id}`);
+    await expect(admin.getByRole('heading', { name: peer.displayName, exact: true })).toBeVisible();
+    await send(admin, 'A private hello');
+    const conversations = member.getByRole('navigation', { name: 'Conversations' });
+    await expect(history.getByText('A private hello', { exact: true })).toHaveCount(0);
+    await conversations.getByRole('link', { name: author.displayName, exact: true }).click();
+    await expect(history.getByText('A private hello', { exact: true })).toBeVisible();
+    await expect(history.getByText('Hello, crew!', { exact: true })).toHaveCount(0);
+    await send(member, 'Private reply');
+    await expect(admin.getByRole('log').getByText('Private reply', { exact: true })).toBeVisible();
+    await memberDevice.clearCookies();
+    await member.reload();
+    await signIn(member, 'e2e-chat-member');
+    await expect(member).toHaveURL(`${app.origin}/chat/dm/${author.id}`);
+    await expect(history.getByText('Private reply', { exact: true })).toBeVisible();
+  } finally {
+    await Promise.all([adminDevice.close(), memberDevice.close()]);
+  }
+});
+
 app('the Meetups setup reminder tracks saved details and can be dismissed for this tab', async ({ app, page, context }) => {
   const reminder = page.getByRole('region', { name: 'Finish setting up your account' });
   const name = reminder.getByRole('link', { name: 'Add your display name in Profile' });

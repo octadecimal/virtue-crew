@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const { io } = require('socket.io-client');
 const { execFileSync } = require('node:child_process');
 const { mkdtemp, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
@@ -28,7 +30,7 @@ async function start(t, database, directory, verifierPath) {
   });
   await app.listen(0, '127.0.0.1');
   const origin = await app.getUrl();
-  return async (path, { method = 'GET', cookie, body, headers = {}, signal } = {}) => {
+  const call = async (path, { method = 'GET', cookie, body, headers = {}, signal } = {}) => {
     const response = await fetch(origin + '/api' + path, {
       method,
       signal,
@@ -49,6 +51,8 @@ async function start(t, database, directory, verifierPath) {
       headers: response.headers,
     };
   };
+  call.origin = origin;
+  return call;
 }
 
 async function fixture(t) {
@@ -1766,4 +1770,173 @@ test('root can remove tracked demo data while preserving user data and its depen
     assert.equal(replies.canMakeIt, 1);
     assert.equal(replies.maybe, 1);
   });
+});
+const chatPath = '/api/chat/socket.io';
+
+function chatSocket(t, call, cookie, headers = {}, transport = 'websocket') {
+  const socket = io(call.origin, {
+    path: chatPath,
+    transports: [transport],
+    extraHeaders: { Cookie: cookie ?? '', ...headers },
+    reconnection: false,
+    autoConnect: false,
+  });
+  t.after(() => socket.disconnect());
+  return socket;
+}
+
+test('chat persists, retries safely, pages in order, and keeps DMs private', async t => {
+  const { call, admin, path } = await fixture(t);
+  const { cookie: peer } = await register(call, await invite(call, admin), 'peer');
+  const { cookie: outsider } = await register(call, await invite(call, admin), 'outsider');
+  const crew = '/chat/crew/messages';
+  const dm = memberId => `/chat/dm/${memberId}/messages`;
+  const send = (target, cookie, body, clientId) => call(target, { method: 'POST', cookie, body: { body, clientId } });
+
+  assert.equal((await call(crew)).status, 401);
+  assert.deepEqual((await call('/chat/threads', { cookie: peer })).data, []);
+  assert.equal((await send(crew, admin, ' \n ', 'x')).status, 400);
+  assert.equal((await send(crew, admin, 'x'.repeat(2001), 'x')).status, 400);
+  assert.equal((await send(crew, admin, 'Hello', 'bad id')).status, 400);
+  assert.equal((await call(crew + '?before=1&after=1', { cookie: admin })).status, 400);
+  assert.equal((await call(crew + '?after=-1', { cookie: admin })).status, 400);
+  assert.equal((await send(dm(1), admin, 'Self', 'self')).status, 404);
+  assert.equal((await call(dm(99), { cookie: admin })).status, 404);
+
+  const privateSend = await send(dm(2), admin, ' Private \n message ', 'private');
+  assert.equal(privateSend.status, 201);
+  assert.deepEqual(privateSend.data, {
+    id: 1, senderId: 1, displayName: 'crew-admin', body: 'Private \n message', createdAt: privateSend.data.createdAt,
+  });
+  assert.equal(Number.isSafeInteger(privateSend.data.createdAt), true);
+  assert.deepEqual((await send(dm(2), admin, 'Private \n message', 'private')).data, privateSend.data);
+  assert.equal((await send(dm(2), admin, 'Changed content', 'private')).status, 409);
+  assert.equal((await send(crew, admin, 'Private \n message', 'private')).status, 409);
+  assert.deepEqual((await call(dm(1), { cookie: peer })).data, [privateSend.data]);
+  assert.deepEqual((await call(dm(1), { cookie: outsider })).data, []);
+  assert.deepEqual((await call(dm(2), { cookie: outsider })).data, []);
+  assert.deepEqual((await call(crew, { cookie: outsider })).data, []);
+
+  for (let index = 1; index <= 52; index++) {
+    const response = await send(crew, peer, `Message ${index}`, `crew-${index}`);
+    assert.equal(response.status, 201);
+  }
+  const latest = (await call(crew, { cookie: outsider })).data;
+  assert.deepEqual(latest.map(message => message.id), Array.from({ length: 50 }, (_, index) => index + 4));
+  assert.deepEqual((await call(crew + '?before=4', { cookie: admin })).data.map(message => message.body), ['Message 1', 'Message 2']);
+  assert.deepEqual((await call(crew + '?after=3', { cookie: admin })).data, latest);
+  assert.deepEqual((await call(crew + '?after=2', { cookie: admin })).data.map(message => message.id),
+    Array.from({ length: 50 }, (_, index) => index + 3));
+
+  assert.deepEqual((await call(crew + '?after=0', { cookie: admin })).data.map(message => message.id),
+    Array.from({ length: 50 }, (_, index) => index + 2));
+  assert.deepEqual((await call('/chat/threads', { cookie: peer })).data, [{ memberId: 1, displayName: 'crew-admin' }]);
+  assert.deepEqual((await call('/chat/threads', { cookie: outsider })).data, []);
+  assert.equal((await send(dm(1), outsider, 'Newer chat', 'newest')).status, 201);
+  assert.deepEqual((await call('/chat/threads', { cookie: admin })).data, [
+    { memberId: 3, displayName: 'outsider' }, { memberId: 2, displayName: 'peer' },
+  ]);
+
+  await t.test('retains history through a server reopen', async sub => {
+    const reopened = await start(sub, path);
+    assert.deepEqual((await reopened(dm(1), { cookie: peer })).data, [privateSend.data]);
+  });
+  assert.equal((await call('/admin/members/2', { method: 'PATCH', cookie: admin, body: { active: false } })).status, 200);
+  assert.equal((await call(dm(2), { cookie: admin })).status, 404);
+  assert.equal((await send(dm(2), admin, 'Unavailable', 'unavailable')).status, 404);
+  assert.equal((await call(crew, { cookie: peer })).status, 401);
+  assert.deepEqual((await call('/chat/threads', { cookie: admin })).data, [{ memberId: 3, displayName: 'outsider' }]);
+});
+
+test('chat sockets authorize origin and sessions and only notify the conversation participants', async t => {
+  const { call, admin } = await fixture(t);
+  const { cookie: peer } = await register(call, await invite(call, admin), 'peer');
+  const { cookie: outsider } = await register(call, await invite(call, admin), 'outsider');
+
+  const unauthenticated = await fetch(call.origin + chatPath + '/?EIO=4&transport=polling');
+  assert.equal(unauthenticated.status, 403);
+
+  function receive(socket, event) {
+    const signal = AbortSignal.timeout(3000);
+    return once(socket, event, { signal });
+  }
+  for (const [cookie, headers] of [[null, {}], [admin, { Origin: 'https://away.example' }],
+    [admin, { 'Sec-Fetch-Site': 'same-site' }]]) {
+    const rejected = chatSocket(t, call, cookie, headers);
+    const failure = receive(rejected, 'connect_error');
+    rejected.connect();
+    await failure;
+    assert.equal(rejected.connected, false);
+  }
+
+  const sockets = [admin, peer, outsider].map((cookie, index) =>
+    chatSocket(t, call, cookie, { Origin: call.origin }, index === 2 ? 'polling' : 'websocket'));
+  const ready = sockets.map(socket => receive(socket, 'connect'));
+  sockets.forEach(socket => socket.connect());
+  await Promise.all(ready);
+  const [sender, recipient, other] = sockets;
+  const otherNotices = [];
+  other.on('chat:changed', (...args) => otherNotices.push(args));
+  const privateNotices = [sender, recipient].map(socket => receive(socket, 'chat:changed'));
+  const send = (path, clientId) => call(path, { method: 'POST', cookie: admin, body: { body: 'Hello', clientId } });
+  const duplicateRequests = await Promise.all([
+    send('/chat/dm/2/messages', 'dm'),
+    send('/chat/dm/2/messages', 'dm'),
+  ]);
+  assert.deepEqual(duplicateRequests.map(response => response.status), [201, 201]);
+  assert.deepEqual(duplicateRequests[0].data, duplicateRequests[1].data);
+  assert.deepEqual(await Promise.all(privateNotices), [[], []]);
+
+  const disconnect = receive(recipient, 'disconnect');
+  assert.equal((await call('/auth/logout', { method: 'POST', cookie: peer })).status, 204);
+  const crewNotices = [sender, other].map(socket => receive(socket, 'chat:changed'));
+  assert.equal((await send('/chat/crew/messages', 'crew')).status, 201);
+  assert.deepEqual(await Promise.all(crewNotices), [[], []]);
+  await disconnect;
+  assert.deepEqual(otherNotices, [[]]);
+});
+
+test('chat preserves referenced demo members on cleanup and clears messages on a scenario reset', async t => {
+  const password = 'test';
+  const { call, admin, path } = await rootFixture(t, password);
+  const loginRoot = () => call('/auth/login', { method: 'POST', body: { username: 'dylanh', password } });
+  const root = (await loginRoot()).cookie;
+  const credentials = { username: 'demo-chat', password: peerPassword };
+  assert.equal((await call('/admin/members', { method: 'POST', cookie: admin, body: credentials })).status, 201);
+  const { cookie: demo } = await call('/auth/login', { method: 'POST', body: credentials });
+  const { data: { id: demoId } } = await call('/me', { cookie: demo });
+  const db = await openDatabase(path);
+  try {
+    await db.run(sql => sql.query('UPDATE members SET is_seeded = 1 WHERE id = ?', [demoId]));
+  } finally { await db.onApplicationShutdown(); }
+
+  const dm = `/chat/dm/${demoId}/messages`;
+  const crew = '/chat/crew/messages';
+  for (const target of [dm, crew]) {
+    assert.equal((await call(target, {
+      method: 'POST', cookie: root, body: { body: 'Preserve through cleanup', clientId: target === dm ? 'dm' : 'crew' },
+    })).status, 201);
+  }
+  const cleaned = await call('/admin/database/remove-seeded', { method: 'POST', cookie: root, body: { currentPassword: password } });
+  assert.equal(cleaned.status, 200);
+  assert.deepEqual(cleaned.data.retained.members, [{ username: 'demo-chat', reasons: ['messages'], needsPasswordReset: false }]);
+  assert.equal((await call(dm, { cookie: root })).data[0].body, 'Preserve through cleanup');
+  assert.equal((await call(crew, { cookie: root })).data[0].body, 'Preserve through cleanup');
+
+  const previousDemoScenarios = process.env.DEMO_SCENARIOS;
+  const previousNodeEnv = process.env.NODE_ENV;
+  process.env.DEMO_SCENARIOS = '1';
+  process.env.NODE_ENV = 'test';
+  t.after(() => {
+    if (previousDemoScenarios === undefined) delete process.env.DEMO_SCENARIOS;
+    else process.env.DEMO_SCENARIOS = previousDemoScenarios;
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+  });
+  assert.equal((await call('/admin/database/reset', {
+    method: 'POST', cookie: root, body: { currentPassword: password, scenario: 'crew-demo' },
+  })).status, 204);
+  const newRoot = (await loginRoot()).cookie;
+  assert.deepEqual((await call(crew, { cookie: newRoot })).data, []);
+  assert.deepEqual((await call('/chat/threads', { cookie: newRoot })).data, []);
 });

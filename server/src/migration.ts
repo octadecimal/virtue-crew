@@ -253,3 +253,29 @@ export class MemberContactAudiences1760000000009 implements MigrationInterface {
     await db.query('ALTER TABLE members DROP COLUMN phone_audience');
   }
 }
+
+export class ChatMessages1760000000010 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE chat_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sender_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      client_id TEXT NOT NULL,
+      member_low INTEGER REFERENCES members(id) ON DELETE CASCADE,
+      member_high INTEGER REFERENCES members(id) ON DELETE CASCADE,
+      body TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      UNIQUE (sender_id, client_id),
+      CHECK (
+        (member_low IS NULL AND member_high IS NULL) OR
+        (member_low IS NOT NULL AND member_high IS NOT NULL AND member_low < member_high
+          AND sender_id IN (member_low, member_high))
+      )
+    )`);
+    await db.query('CREATE INDEX messages_by_conversation ON chat_messages(member_low, member_high, id)');
+    await db.query('CREATE INDEX messages_by_peer ON chat_messages(member_high, member_low, id)');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE chat_messages');
+  }
+}

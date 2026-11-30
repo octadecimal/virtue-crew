@@ -19,6 +19,7 @@ export function useResource(path, api = request) {
   const [result, setResult] = useState({ path, data: null, error: '', revision: -1 });
   const [revision, refresh] = useReducer((value) => value + 1, 0);
   useEffect(() => {
+    if (!path) return;
     const controller = new AbortController();
     api(path, { signal: controller.signal })
       .then((data) => {
