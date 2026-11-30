@@ -81,7 +81,7 @@ function Credentials({ kind, token, setMember, params }) {
         {kind !== 'reset' && <Field label="Username" name="username" autoComplete="username"
           autoCapitalize="none" spellCheck={false} required minLength={3} maxLength={32}
           pattern={'[A-Za-z0-9_\\-]{3,32}'}
-          hint={login ? undefined : 'Use 3–32 letters, numbers, dashes, or underscores.'}
+          hint={login ? undefined : 'Your username is private to you and crew admins. Use 3–32 letters, numbers, dashes, or underscores.'}
           value={form.username.get()} onChange={(event) => form.username.set(event.target.value)} />}
         <Field label="Password" name="password" type="password"
           autoComplete={login ? 'current-password' : 'new-password'} required minLength={login ? 1 : 8} maxLength={128}
