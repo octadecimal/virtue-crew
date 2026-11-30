@@ -134,7 +134,7 @@ function Shell({ member, setMember, api }) {
   }, [section]);
 
   const context = { member, setMember, api, crew, focusContent };
-  if (section === 'setup') return <Outlet context={context} />;
+  if (/^\/setup\/?$/i.test(pathname)) return <Outlet context={context} />;
 
   return (
     <>

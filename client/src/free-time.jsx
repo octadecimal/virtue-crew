@@ -18,6 +18,7 @@ let nextRow = 0;
 export function FreeTime() {
   const { api } = useOutletContext();
   const { data, error, refresh } = useResource('/me/availability', api);
+  const save = useAction();
 
   return (
     <>
@@ -25,19 +26,18 @@ export function FreeTime() {
         summary="Set the hours you’re usually free and add extra windows for specific dates. Meetups use your saved hours to find times that work for the crew." />
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
-      {data && <FreeTimeEditor data={data} api={api} />}
+      {data && <FreeTimeEditor data={data} api={api} save={save} />}
     </>
   );
 }
 
-export function FreeTimeEditor({ data, api, onSave, actions }) {
+export function FreeTimeEditor({ data, api, save, onSave, actions }) {
   const windows = useHookstate(() => data.windows.map((window) => ({ ...availabilityInput(window), id: ++nextRow })));
   const weekly = useHookstate(() => data.weekly.map((rule) => ({
     ...rule, id: ++nextRow, exceptions: rule.exceptions.map((change) => ({ ...change, id: ++nextRow })),
   })));
   const saved = useRef(null);
   if (!saved.current) saved.current = { windows: windowsByTime(data.windows), weekly: weeklySignature(data.weekly) };
-  const save = useAction();
   const today = pacificInput(Date.now()).date;
 
   function submit(event) {
@@ -73,7 +73,7 @@ export function FreeTimeEditor({ data, api, onSave, actions }) {
         saved.current = current;
       }
       await onSave?.(rules.length > 0 || dates.some(({ end }) => Date.parse(end) > Date.now()));
-    }, 'Free time saved.');
+    }, onSave ? '' : 'Free time saved.');
   }
 
   return (
@@ -103,7 +103,7 @@ export function FreeTimeEditor({ data, api, onSave, actions }) {
       </section>
 
       <div>
-        {actions ? actions(save.pending) : (
+        {actions ? actions() : (
           <div className="form-actions mt-0">
             <Button type="submit" disabled={save.pending}>Save free time</Button>
             <p className="hint">Your exact hours stay private. The crew sees suggested times.</p>

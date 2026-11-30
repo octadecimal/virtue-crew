@@ -647,7 +647,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await signIn(page, username);
   await expect(page.getByRole('heading', { name: 'Your profile', exact: true })).toBeVisible();
   const profile = await (await page.request.patch(`${app.origin}/api/me`, {
-    data: { displayName: 'Original Name', emailAudience: 'onlyMe', areas: ['Virtual'], aboutMe: 'I like morning walks.' },
+    data: { displayName: 'Original Name', emailAudience: 'onlyMe', shareChat: true, areas: ['Virtual'], aboutMe: 'I like morning walks.' },
   })).json();
   const peer = await (await page.request.post(`${app.origin}/api/admin/members`, {
     data: { username: 'wizard-peer', password, displayName: 'Wizard Peer' },
@@ -667,8 +667,15 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   const progress = page.getByRole('progressbar', { name: 'Setup progress' });
   const next = page.getByRole('button', { name: 'Continue', exact: true });
   const skip = page.getByRole('button', { name: 'Skip for now', exact: true });
-  const open = () => page.getByRole('link', { name: 'Setup Wizard', exact: true }).click();
-  await expect(page.getByRole('link', { name: 'Setup Wizard', exact: true })).toBeVisible();
+  const rerun = page.getByRole('link', { name: 'Rerun Setup Wizard', exact: true });
+  const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
+  const open = () => rerun.click();
+  await expect(rerun).toBeVisible();
+  const signOutBox = await signOut.boundingBox();
+  const rerunBox = await rerun.boundingBox();
+  expect(rerunBox.y).toBe(signOutBox.y);
+  expect(rerunBox.x).toBeGreaterThan(signOutBox.x + signOutBox.width);
+  expect(rerunBox.x + rerunBox.width).toBeLessThanOrEqual(320);
   await open();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(heading).toBeFocused();
@@ -705,7 +712,23 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(page.getByRole('combobox', { name: 'Phone number audience' })).toHaveValue('selected');
   await expect(page.getByText('Shared with Wizard Peer')).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Email address audience' })).toHaveValue('onlyMe');
-  await next.click();
+  await expect(page.getByRole('switch', { name: 'Show when I’m available to call' })).toBeChecked();
+  await expect(await page.request.patch(`${app.origin}/api/me`, { data: { shareChat: false } })).toBeOK();
+
+  const patchStarted = Promise.withResolvers();
+  const releasePatch = Promise.withResolvers();
+  await page.route('**/api/me', async route => {
+    patchStarted.resolve();
+    await releasePatch.promise;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await next.click();
+    await patchStarted.promise;
+    await expect(page.getByText('Close setup', { exact: true })).toBeDisabled();
+  } finally {
+    releasePatch.resolve();
+  }
   await expect(heading).toHaveAccessibleDescription('Step 7 of 7');
   await expect(progress).toHaveAttribute('value', '7');
   await expect(page.getByText('Only crew members can see your bio. You can leave this blank for now. You can add or edit your bio anytime in your Profile Settings.')).toBeVisible();
@@ -717,10 +740,14 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
 
   const saved = await (await page.request.get(`${app.origin}/api/me`)).json();
   expect(saved).toMatchObject({
-    displayName: 'Saved Name', areas: ['Virtual'], aboutMe: 'I like morning walks.', phoneMemberIds: [peerId],
+    displayName: 'Saved Name', areas: ['Virtual'], aboutMe: 'I like morning walks.', phoneMemberIds: [peerId], shareChat: false,
   });
   const availability = await (await page.request.get(`${app.origin}/api/me/availability`)).json();
   expect(availability.weekly).toEqual([{ days: [1], start: '11:00', end: '12:00', exceptions: [] }]);
+
+  await page.goto(`${app.origin}/setup/foo`);
+  await expect(page.getByRole('main').getByRole('heading', { name: 'Page unavailable' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
 });
 
 app('mobile Crew cards fit shared contact details and call availability without hidden rows', async ({ app, page, browser }) => {
@@ -1284,7 +1311,7 @@ app('a reactivated crew member can sign in with their existing admin access', as
     await signIn(user, login);
     await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 1 of 7');
     await user.getByRole('link', { name: 'Close setup', exact: true }).click();
-    await user.getByRole('link', { name: 'Setup Wizard', exact: true }).click();
+    await user.getByRole('link', { name: 'Rerun Setup Wizard', exact: true }).click();
     await skipOptionalSetup(user);
     await expect(user.getByRole('heading', { name: 'Crew members' })).toBeVisible();
   } finally {

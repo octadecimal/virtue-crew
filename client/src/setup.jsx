@@ -51,6 +51,7 @@ export function SetupWizard() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [step, setStep] = useState(member.setupStep || 1);
+  const save = useAction();
   const heading = useRef(null);
   const title = steps[step - 1].title;
 
@@ -62,10 +63,11 @@ export function SetupWizard() {
 
   async function advance(values = {}, skippedFreeTime) {
     const finished = step === steps.length;
-    const body = { ...profileChanges(values, member), setupStep: finished ? 0 : step + 1 };
+    const body = { ...values, setupStep: finished ? 0 : step + 1 };
     if (skippedFreeTime !== undefined) body.setupSkippedFreeTime = skippedFreeTime;
 
     const updated = await api('/me', { method: 'PATCH', body });
+    if (!heading.current) return;
     setMember(updated);
     if (finished) navigate(setupDestination(params, updated), { replace: true, state: { setupComplete: true } });
     else setStep(step + 1);
@@ -75,8 +77,10 @@ export function SetupWizard() {
     <div className="shell-width setup-shell">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-3">
         <Brand />
-        <Link to="/profile" state={params.has('next') ? { setupSearch: params.toString() } : undefined}
-          className="button quiet">Close setup</Link>
+        {save.pending ? <Button variant="quiet" disabled>Close setup</Button> : (
+          <Link to="/profile" state={params.has('next') ? { setupSearch: params.toString() } : undefined}
+            className="button quiet">Close setup</Link>
+        )}
       </header>
       <main className="setup-wizard">
         <div className="mb-5">
@@ -86,20 +90,23 @@ export function SetupWizard() {
           <p className="subtitle">{steps[step - 1].summary}</p>
           {steps[step - 1].detail && <p className="note mt-4">{steps[step - 1].detail}</p>}
         </div>
-        <SetupStep key={step} step={step} member={member} crew={crew} api={api}
-          advance={advance} back={() => setStep(step - 1)} />
+        <SetupStep key={step} step={step} member={member} crew={crew} api={api} save={save}
+          advance={advance} back={() => {
+            save.clear();
+            setStep(step - 1);
+          }} />
       </main>
     </div>
   );
 }
 
-function SetupStep({ step, member, crew, api, advance, back }) {
+function SetupStep({ step, member, crew, api, save, advance, back }) {
+  const [initial] = useState(() => profileForm(member));
   const form = useHookstate(() => profileForm(member));
-  const save = useAction();
   const availability = useResource(step === 4 ? '/me/availability' : null, api);
 
-  function actions(editorPending = false, ready = true) {
-    const pending = save.pending || editorPending;
+  function actions(ready = true) {
+    const pending = save.pending;
     return (
       <div className="setup-actions">
         <Button variant="quiet" disabled={pending || step === 1} onClick={back}>Back</Button>
@@ -118,10 +125,9 @@ function SetupStep({ step, member, crew, api, advance, back }) {
         {availability.error && <RequestError onRetry={availability.refresh}>{availability.error}</RequestError>}
         {!availability.data && !availability.error && <Loading />}
         {availability.data ? (
-          <FreeTimeEditor data={availability.data} api={api}
+          <FreeTimeEditor data={availability.data} api={api} save={save}
             onSave={(hasFreeTime) => advance({}, !hasFreeTime)} actions={actions} />
-        ) : actions(false, false)}
-        <Feedback action={save} />
+        ) : <>{actions(false)}<Feedback action={save} /></>}
       </>
     );
   }
@@ -131,7 +137,14 @@ function SetupStep({ step, member, crew, api, advance, back }) {
       event.preventDefault();
       save.run(() => {
         const values = Object.fromEntries((fieldsForStep[step] ?? []).map((key) => [key, form[key].get({ noproxy: true })]));
-        return advance(values);
+        const changes = profileChanges(values, initial);
+        for (const key of ['shareChat', 'aboutMe']) {
+          if (changes[key] === initial[key]) delete changes[key];
+        }
+        if (changes.areas?.length === initial.areas.length && changes.areas.every((area) => initial.areas.includes(area))) {
+          delete changes.areas;
+        }
+        return advance(changes);
       });
     }}>
       {step === 2 && <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80}

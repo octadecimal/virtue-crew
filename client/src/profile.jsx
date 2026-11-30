@@ -79,7 +79,6 @@ export function Profile() {
           </div>
         </div>
       </Intro>
-      <Link to={{ pathname: '/setup', search: state?.setupSearch }} className="button quiet mb-5">Setup Wizard</Link>
       <form onSubmit={submit}>
         <div className="profile-fields">
           <div className="profile-photo col-span-full" role="group" aria-labelledby="profile-photo-label" aria-describedby="profile-photo-hint">
@@ -131,12 +130,17 @@ export function Profile() {
         </div>
       </form>
       <footer className="footer">
-        <Button variant="quiet" disabled={photoBusy} onClick={() => logout.run(async () => {
-          await request('/auth/logout', { method: 'POST' }).catch((error) => {
-            if (error.status !== 401) throw error;
-          });
-          window.location.replace('/login');
-        })}>Sign out</Button>
+        <div className="flex flex-wrap items-start gap-2">
+          <Button variant="quiet" disabled={photoBusy} onClick={() => logout.run(async () => {
+            await request('/auth/logout', { method: 'POST' }).catch((error) => {
+              if (error.status !== 401) throw error;
+            });
+            window.location.replace('/login');
+          })}>Sign out</Button>
+          <Link to={{ pathname: '/setup', search: state?.setupSearch }} className="button quiet ml-auto">
+            Rerun Setup Wizard
+          </Link>
+        </div>
         <Feedback action={logout} />
       </footer>
     </div>
