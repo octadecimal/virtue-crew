@@ -82,8 +82,10 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }) {
   return (
     <form id={formId} className="grid gap-5" onSubmit={submit}>
       <section aria-labelledby="weekly-title">
-        <div className="section-heading"><h2 id="weekly-title">{onSave ? "Every week" : "Weekly hours"}</h2><span className="hint">Pacific time</span></div>
-        <p className="hint mb-3">Use the same hours on one or more days.{!inSetup && ' ' + overnightExplanation}</p>
+        <div className="section-heading"><h2 id="weekly-title">{inSetup ? "Your usual weekly schedule" : "Weekly hours"}</h2><span className="hint">Pacific time</span></div>
+        <p className="hint mb-3">{inSetup
+          ? 'Add the times you’re usually free. They repeat every week. You can add more than one time on the same day, like Tuesday morning and Tuesday evening.'
+          : 'Use the same hours on one or more days. ' + overnightExplanation}</p>
         <div className="grid gap-2">
           {weekly.map((row, index) => <WeeklyRow key={row.id.get()} row={row} index={index} today={today} inSetup={inSetup}
             disabled={save.pending} remove={() => weekly.set((current) => current.filter((item) => item.id !== row.id.get()))} />)}

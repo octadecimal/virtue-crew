@@ -916,7 +916,9 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(progress).toHaveAttribute('value', '4');
   await expect(nextStepNote).toHaveCount(0);
   await expect(skip).toBeInViewport({ ratio: 1 });
-  await expect(page.getByRole('region', { name: 'Every week' }).getByRole('button', { name: 'Add weekly hours' })).toBeVisible();
+  const weeklySchedule = page.getByRole('region', { name: 'Your usual weekly schedule' });
+  await expect(weeklySchedule.getByRole('button', { name: 'Add weekly hours' })).toBeVisible();
+  await expect(weeklySchedule.getByText('Add the times you’re usually free. They repeat every week. You can add more than one time on the same day, like Tuesday morning and Tuesday evening.', { exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Just one day' }).getByRole('button', { name: 'Add a one-time date' })).toBeVisible();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(heading).toHaveAccessibleDescription('Step 3 of 7');
@@ -1643,10 +1645,18 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
     await user.goto(app.origin);
     await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 3 of 7');
     await next.click();
-    await user.getByRole('region', { name: 'Every week' }).getByRole('button', { name: 'Add weekly hours' }).click();
-    await user.getByRole('checkbox', { name: 'Monday' }).check();
-    await user.getByLabel('Start time').fill('11:00');
-    await user.getByLabel('End time').fill('12:00');
+    const weeklySchedule = user.getByRole('region', { name: 'Your usual weekly schedule' });
+    const addWeekly = weeklySchedule.getByRole('button', { name: 'Add weekly hours' });
+    await addWeekly.click();
+    const morning = weeklySchedule.getByRole('group', { name: 'Weekly window 1' });
+    await morning.getByRole('checkbox', { name: 'Tuesday' }).check();
+    await morning.getByLabel('Start time').fill('09:00');
+    await morning.getByLabel('End time').fill('10:00');
+    await addWeekly.click();
+    const evening = weeklySchedule.getByRole('group', { name: 'Weekly window 2' });
+    await evening.getByRole('checkbox', { name: 'Tuesday' }).check();
+    await evening.getByLabel('Start time').fill('18:00');
+    await evening.getByLabel('End time').fill('19:00');
     const singleDay = user.getByRole('region', { name: 'Just one day' });
     await singleDay.getByRole('button', { name: 'Add a one-time date' }).click();
     await singleDay.getByLabel('From', { exact: true }).fill('13:00');
@@ -1662,7 +1672,10 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
     await next.click();
     await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 5 of 7');
     const freeTime = await (await user.request.get(`${app.origin}/api/me/availability`)).json();
-    expect(freeTime.weekly).toHaveLength(1);
+    expect(freeTime.weekly).toEqual([
+      { days: [2], start: '09:00', end: '10:00', exceptions: [] },
+      { days: [2], start: '18:00', end: '19:00', exceptions: [] },
+    ]);
     expect(freeTime.windows).toHaveLength(1);
     await user.getByRole('button', { name: 'Skip for now', exact: true }).click();
     await expect(user.getByRole('combobox', { name: 'Who can see my phone number?', exact: true })).toHaveValue('onlyMe');
