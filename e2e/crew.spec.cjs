@@ -355,7 +355,7 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
   }
 });
 
-app('desktop chat fits short bubbles to their content and wraps long messages', async ({ app, page, context }) => {
+app('desktop chat keeps short and long bubbles at 80% width with compact text', async ({ app, page, context }) => {
   await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   const shortMessage = 'See you soon.';
   const longMessage = 'x'.repeat(200);
@@ -375,7 +375,7 @@ app('desktop chat fits short bubbles to their content and wraps long messages', 
   expect(await bodySize()).toBe(14);
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  expect(await widthRatio(shortBubble)).toBeLessThan(0.5);
+  expect(await widthRatio(shortBubble)).toBeCloseTo(0.8, 2);
   const desktopBodySize = await bodySize();
   expect(desktopBodySize).toBeGreaterThanOrEqual(15);
   expect(desktopBodySize).toBeLessThanOrEqual(16);
