@@ -1295,11 +1295,15 @@ test('the directory and crew profiles honor individual contact grants and revoca
   assert.equal((await save({ phoneMemberIds: [] })).status, 200);
   await checkCrew(phoneViewer, [null, null]);
   assert.equal((await save({ emailAudience: 'onlyMe' })).status, 200);
-  assert.deepEqual((await read()).data.emailMemberIds, []);
+  assert.deepEqual((await read()).data.emailMemberIds, [4]);
   await checkCrew(emailViewer, [null, null]);
   await checkCrew(owner, [phone, email]);
   assert.equal((await save({ shareEmail: true })).data.emailAudience, 'everyone');
   await checkCrew(admin, [null, email]);
+  assert.equal((await save({ emailAudience: 'selected' })).status, 200);
+  await checkCrew(emailViewer, [null, email]);
+  await checkCrew(admin, [null, null]);
+  assert.equal((await save({ shareEmail: true })).status, 200);
 
   assert.equal((await save({ phoneMemberIds: [3] })).status, 200);
   assert.equal((await call('/admin/members/3', { method: 'PATCH', cookie: admin, body: { active: false } })).status, 200);
@@ -1310,6 +1314,48 @@ test('the directory and crew profiles honor individual contact grants and revoca
   const relogin = await call('/auth/login', { method: 'POST', body: { username: 'phone-viewer', password: peerPassword } });
   assert.equal(relogin.status, 204);
   await checkCrew(relogin.cookie, [null, email]);
+});
+
+test('crew profile contact toggles change only the signed-in owner’s grant for that member and field', async t => {
+  const { call, admin } = await fixture(t);
+  const { cookie: owner } = await register(call, await invite(call, admin), 'toggle-owner');
+  const { cookie: peer } = await register(call, await invite(call, admin), 'toggle-peer');
+  const phone = '415-555-0106';
+  const email = 'share@example.com';
+  const save = body => call('/me', { method: 'PATCH', cookie: owner, body });
+  const detail = (memberId, cookie = owner) => call(`/crew/${memberId}`, { cookie });
+  const toggle = (memberId, field, shared, cookie = owner, ownerId = 2) =>
+    call(`/me/contact-grants/${memberId}/${field}`, { method: 'PUT', cookie, body: { shared, ownerId } });
+
+  assert.equal((await save({ phone, email, phoneAudience: 'selected', emailAudience: 'onlyMe' })).status, 200);
+  assert.deepEqual((await detail(3)).data.contactSharing, { phone: false });
+  assert.equal(Object.hasOwn((await detail(2)).data, 'contactSharing'), false);
+  assert.ok((await call('/crew', { cookie: owner })).data.every(person => !Object.hasOwn(person, 'contactSharing')));
+  assert.equal((await toggle(3, 'phone', true, null)).status, 401);
+  assert.equal((await toggle(3, 'phone', true, peer)).status, 409);
+  assert.equal((await toggle(2, 'phone', true)).status, 400);
+  assert.equal((await toggle(99, 'phone', true)).status, 404);
+  assert.equal((await toggle(3, 'address', true)).status, 400);
+  assert.equal((await toggle(3, 'phone', 'true')).status, 400);
+  assert.equal((await toggle(3, 'email', true)).status, 409);
+
+  assert.equal((await save({ emailAudience: 'selected', emailMemberIds: [3] })).status, 200);
+  const granted = await Promise.all([toggle(1, 'phone', true), toggle(3, 'phone', true)]);
+  assert.ok(granted.every(result => result.status === 200));
+  assert.deepEqual((await toggle(3, 'phone', true)).data.phoneMemberIds, [1, 3]);
+  assert.deepEqual((await detail(3)).data.contactSharing, { phone: true, email: true });
+  const peerView = (await detail(2, peer)).data;
+  assert.deepEqual([peerView.phone, peerView.email, peerView.contactSharing], [phone, email, undefined]);
+
+  for (let i = 0; i < 2; i++) {
+    const revoked = await toggle(3, 'phone', false);
+    assert.equal(revoked.status, 200);
+    assert.deepEqual(revoked.data.phoneMemberIds, [1]);
+    assert.deepEqual(revoked.data.emailMemberIds, [3]);
+  }
+  assert.equal((await detail(2, peer)).data.phone, null);
+  assert.equal((await detail(2, peer)).data.email, email);
+  assert.equal((await detail(2, admin)).data.phone, phone);
 });
 
 test('crew profiles show introductions and only currently shared details for active members', async t => {

@@ -40,6 +40,7 @@ export function Profile() {
   const { member, setMember, api, crew } = useOutletContext();
   const { state } = useLocation();
   const form = useHookstate(profileForm(member));
+  const [initial, setInitial] = useState(() => profileForm(member));
   const save = useAction();
   const logout = useAction();
   const notifications = useNotifications(api, member.id);
@@ -52,11 +53,12 @@ export function Profile() {
     event.preventDefault();
     if (photoBusy) return;
     save.run(async () => {
-      const body = profileChanges(form.get({ noproxy: true }), member);
+      const body = profileChanges(form.get({ noproxy: true }), initial);
       if (member.setupNamePending && !nameEdited) delete body.displayName;
       if (draftPhoto !== undefined) body.photo = draftPhoto?.slice(photoPrefix.length) ?? null;
       const updated = await api('/me', { method: 'PATCH', body });
       form.set(profileForm(updated));
+      setInitial(profileForm(updated));
       setMember(updated);
       setDraftPhoto(undefined);
       setNameEdited(false);
