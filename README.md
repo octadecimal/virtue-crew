@@ -1,6 +1,6 @@
 # Virtue Crew
 
-Virtue Crew is an invite-only app for finding meetup times and staying in touch. In **My Free Time**, members save weekly hours and one-time windows. A weekly entry can cover several days, such as Monday through Friday from 5–9 pm. **Change one date** lets a member skip or replace a single occurrence. Suggested times fit the organizer’s saved availability for the full meetup and are ranked by how many crew members can attend. Organizers propose one time for invitees to reply to in Meetups, then confirm or replace it. Dates and times use Las Vegas time.
+Virtue Crew is an invite-only app for finding meetup times and staying in touch. In **My Free Time**, members save weekly hours and one-time windows. A weekly entry can cover several days, such as Monday through Friday from 5–9 pm. Suggested times fit the organizer’s saved availability for the full meetup and are ranked by how many crew members can attend. Organizers propose one time for invitees to reply to in Meetups, then confirm or replace it. Dates and times use Las Vegas time.
 
 Open **Chat** for the shared Crew Chat and your direct messages. Select a message author’s avatar or name to see their crew profile without leaving the conversation. Choose **Send Private Message** on a crew profile to open a private conversation. Chat history is stored in SQLite. Socket.IO uses the existing app server and public hostname.
 
