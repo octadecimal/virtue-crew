@@ -70,7 +70,7 @@ export function Chat() {
     };
     const connectError = () => {
       setConnected(false);
-      if (!socket.active || !identityVerified) verify();
+      verify();
     };
     const connect = () => verify();
     const online = () => verify(true);

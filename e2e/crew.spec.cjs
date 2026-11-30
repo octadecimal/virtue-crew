@@ -273,6 +273,25 @@ app('a stale chat tab verifies shared account changes and clears the previous ac
   }
 });
 
+app('chat rechecks a revoked session while the socket transport remains unavailable', async ({ app, page }) => {
+  const origin = app.origin;
+  await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
+  await expect(await page.request.post(origin + '/api/chat/crew/messages', {
+    data: { body: 'Previously authorized history', clientId: 'transport-outage' },
+  })).toBeOK();
+  let attempts = 0;
+  await page.route('**/api/chat/socket.io/**', route => {
+    attempts++;
+    return route.abort('connectionfailed');
+  });
+  await page.goto(origin + '/chat');
+  await expect.poll(() => attempts).toBeGreaterThan(1);
+  await expect(page.getByText('Previously authorized history')).toBeVisible();
+  await expect(await page.request.post(origin + '/api/auth/logout')).toBeOK();
+  await expect(page).toHaveURL(/\/login\?next=/, { timeout: 12_000 });
+  await expect(page.getByText('Previously authorized history')).toHaveCount(0);
+});
+
 app('a DM becomes unavailable when its recipient is deactivated', async ({ app, page, context, browser }) => {
   const device = await browser.newContext();
   try {
