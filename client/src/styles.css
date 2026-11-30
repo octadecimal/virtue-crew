@@ -270,6 +270,11 @@
     @apply self-end rounded-bl-xl rounded-br-sm bg-primary/15;
   }
 
+  .chat-join-notice {
+    @apply max-w-[90%] self-center rounded-full bg-secondary px-3 py-1 text-center text-xs text-muted;
+    overflow-wrap: anywhere;
+  }
+
   .chat-sender {
     @apply mb-1 flex max-w-full items-center gap-1.5 rounded text-left text-sm hover:text-primary hover:underline;
   }

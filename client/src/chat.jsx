@@ -303,7 +303,7 @@ function useChatScroll(messages, hasOlder, visible) {
   const rememberViewport = useCallback((force = false) => {
     const node = history.current;
     if (!node || anchor.current || (!force && follow.current)) return;
-    const element = Array.from(node.querySelectorAll('.chat-message'))
+    const element = Array.from(node.querySelectorAll('.chat-messages > li'))
       .find(row => row.offsetTop + row.offsetHeight > node.scrollTop);
     if (element) anchor.current = { element, top: element.offsetTop };
   }, []);
@@ -572,7 +572,11 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
           {messages && olderError && <p className="mt-2 text-error" role="alert">{olderError}</p>}
           {messages?.length > 0 && (
             <ul className="chat-messages">
-              {messages.map((message, index) => (
+              {messages.map((message, index) => message.kind === 'member-joined' ? (
+                <li key={message.id} ref={index === 0 ? oldest : null} className="chat-join-notice">
+                  {message.displayName} joined the crew.
+                </li>
+              ) : (
                 <ChatMessage key={message.id} rowRef={index === 0 ? oldest : undefined}
                   message={message} photo={photos.get(message.senderId)} viewerId={viewerId} isAdmin={isAdmin}
                   onAuthor={setAuthor} mutate={mutate} onSheetOpen={dismissActionsHint}
@@ -584,7 +588,8 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
         </div>
         {messages && !following && <Button className="chat-jump" variant="quiet" onClick={jump}>Jump to bottom</Button>}
       </div>
-      {showActionsHint && messages?.some(message => !message.deletedAt && (isAdmin || message.senderId === viewerId)) && (
+      {showActionsHint && messages?.some(message => message.kind !== 'member-joined' && !message.deletedAt
+        && (isAdmin || message.senderId === viewerId)) && (
         <div className="chat-action-hint">
           <span>Press and hold a message for actions.</span>
           <button type="button" className="underline" onClick={dismissActionsHint}>Got it</button>

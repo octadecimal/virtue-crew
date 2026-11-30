@@ -190,7 +190,7 @@ async function crewMembers(db: EntityManager, viewerId: number, memberId?: numbe
 
 @Controller()
 export class MemberController {
-  constructor(private readonly accounts: Accounts) {}
+  constructor(private readonly accounts: Accounts, private readonly chatNotices: ChatNotices) {}
 
   @Get('me')
   me(@Req() request: Request) {
@@ -211,8 +211,8 @@ export class MemberController {
   }
 
   @Patch('me')
-  updateMe(@Req() request: Request, @Body() raw: unknown) {
-    return this.accounts.asMember(request, async (db, member) => {
+  async updateMe(@Req() request: Request, @Body() raw: unknown) {
+    const { updatedProfile, joined } = await this.accounts.asMember(request, async (db, member) => {
       const body = object(raw);
       if (Object.keys(body).some(field => !profileFields.includes(field))) {
         throw new BadRequestException('Unknown profile field.');
@@ -267,8 +267,17 @@ export class MemberController {
         setupStep, Number(setupAtCrewCode), body.setupStep === 0 ? 0 : member.setup_required, skippedFreeTime, setupNamePending,
         Number(changed.length > 0 || phoneSharing.grantsChanged || emailSharing.grantsChanged || 'photo' in body),
         JSON.stringify(untouched.filter(field => !changed.includes(field))), member.id]);
-      return profile(db, updated);
+      const joined = Boolean(member.setup_required) && body.setupStep === 0;
+      if (joined) {
+        await db.query(`
+          INSERT INTO chat_messages(sender_id, client_id, body, created_at, kind)
+          VALUES (?, '', '', ?, 'member-joined')
+        `, [member.id, Date.now()]);
+      }
+      return { updatedProfile: await profile(db, updated), joined };
     }, { transaction: true });
+    if (joined) await this.chatNotices.publish([null, null]);
+    return updatedProfile;
   }
 
   @Get('me/availability')

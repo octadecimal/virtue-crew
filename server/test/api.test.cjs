@@ -704,7 +704,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
         setup_on_next_open: 0, setup_at_crew_code: 0,
       }));
       const expectedMessages = legacyMessages.map(message => ({
-        ...message, edited_at: null, deleted_at: null, deleted_by_name: null, original_body_hash: null,
+        ...message, edited_at: null, deleted_at: null, deleted_by_name: null, original_body_hash: null, kind: 'message',
       }));
       assert.deepEqual(await snapshot(db), [expectedMembers, ...linkedRecords, expectedMessages]);
       assert.deepEqual(await db.query('PRAGMA foreign_keys'), [{ foreign_keys: 1 }]);
@@ -726,14 +726,9 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
   try {
     const sequences = () => rollback.query("SELECT * FROM sqlite_sequence WHERE name IN ('members', 'access_links') ORDER BY name");
     const beforeRollback = await sequences();
-    await rollback.undoLastMigration(); // MemberNotificationSetup
-    await rollback.undoLastMigration(); // MemberSetupCrewCode
-    await rollback.undoLastMigration(); // PushNotifications
-    await rollback.undoLastMigration(); // ChatMessageActions
-    await rollback.undoLastMigration(); // MemberSetupOnNextOpen
-    await rollback.undoLastMigration(); // MemberSetupName
-    await rollback.undoLastMigration(); // MemberSetup
-    await rollback.undoLastMigration(); // AdminRecordIdSequences
+    const [{ count }] = await rollback.query('SELECT COUNT(*) AS count FROM migrations WHERE timestamp >= ?', [1760000000013]);
+    for (let index = 0; index < count; index++) await rollback.undoLastMigration();
+    assert.deepEqual(await rollback.query('SELECT * FROM chat_messages'), before.at(-1));
     assert.deepEqual(await sequences(), beforeRollback);
     await rollback.runMigrations();
     assert.deepEqual(await sequences(), beforeRollback);
@@ -750,9 +745,11 @@ test('upgrading chat and released databases applies only their missing migration
   const push = 'PushNotifications1760000000015';
   const crewCode = 'MemberSetupCrewCode1760000000016';
   const notificationSetup = 'MemberNotificationSetup1760000000016';
-  const recent = [setup, chat, push, crewCode, notificationSetup];
+  const joinNotices = 'ChatJoinNotices1760000000017';
+  const released = [setup, chat, push, crewCode, notificationSetup];
+  const recent = [...released, joinNotices];
   const migrations = Object.values(require('../dist/migration.js'));
-  for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup]]) {
+  for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup], released]) {
     const missing = recent.filter(name => !applied.includes(name));
     const database = join(directory, applied.length + '-' + applied.at(-1) + '.sqlite');
     const branch = await new DataSource({
@@ -781,9 +778,9 @@ test('upgrading chat and released databases applies only their missing migration
         }]);
         assert.deepEqual(await db.query('SELECT public_key FROM push_identity'),
           applied.includes(push) ? [{ public_key: 'saved-public-key' }] : []);
-        assert.deepEqual(await db.query('SELECT body, deleted_at, deleted_by_name FROM chat_messages'), [applied.includes(chat)
-          ? { body: '', deleted_at: 2, deleted_by_name: 'Member' }
-          : { body: 'Message', deleted_at: null, deleted_by_name: null }]);
+        assert.deepEqual(await db.query('SELECT body, deleted_at, deleted_by_name, kind FROM chat_messages'), [applied.includes(chat)
+          ? { body: '', deleted_at: 2, deleted_by_name: 'Member', kind: 'message' }
+          : { body: 'Message', deleted_at: null, deleted_by_name: null, kind: 'message' }]);
       });
     } finally {
       await upgraded.onApplicationShutdown();
@@ -2679,6 +2676,65 @@ function chatSocket(t, call, cookie, headers = {}, transport = 'websocket', auth
   t.after(() => socket.disconnect());
   return socket;
 }
+
+test('joining adds one live crew chat notice using the member’s public name', async t => {
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const crew = '/chat/crew/messages';
+  const history = async (target = crew) => (await call(target, { cookie: admin })).data;
+  const jobs = await pushOutbox(path, [admin], ['crew', 'direct']);
+  const token = await invite(call, admin);
+  assert.deepEqual(await history(), []);
+
+  const [joined, retry] = await Promise.all([
+    register(call, token, 'private-login'),
+    register(call, token, 'private-login'),
+  ]).then(results => results.sort((a, b) => a.status - b.status));
+  assert.equal(joined.status, 204);
+  assert.equal(retry.status, 404);
+  const update = (cookie, body) => call('/me', { method: 'PATCH', cookie, body });
+  assert.equal((await update(joined.cookie, { setupStep: 0 })).status, 400);
+  assert.equal((await update(joined.cookie, { displayName: 'Avery' })).status, 200);
+  const credentials = { username: 'another-private-login', password: peerPassword };
+  assert.equal((await call('/admin/members', {
+    method: 'POST', cookie: admin, body: { ...credentials, displayName: 'Sam' },
+  })).status, 201);
+  const { cookie: added } = await call('/auth/login', { method: 'POST', body: credentials });
+  assert.equal((await update(admin, { setupStep: 0 })).status, 200);
+  assert.deepEqual(await history(), []);
+
+  const socket = chatSocket(t, call, admin, { Origin: call.origin });
+  const ready = once(socket, 'connect', { signal: AbortSignal.timeout(3000) });
+  socket.connect();
+  await ready;
+  assert.deepEqual((await Promise.all([
+    update(joined.cookie, { setupStep: 0 }), update(joined.cookie, { setupStep: 0 }),
+  ])).map(response => response.status), [200, 200]);
+  const [inviteNotice] = await history();
+  assert.deepEqual(await history(), [{
+    id: inviteNotice?.id, kind: 'member-joined', displayName: 'Avery', createdAt: inviteNotice?.createdAt,
+  }]);
+  const changed = once(socket, 'chat:changed', { signal: AbortSignal.timeout(3000) });
+  assert.equal((await update(added, { setupStep: 0 })).status, 200);
+  await changed;
+  const [adminNotice] = await history(`${crew}?after=${inviteNotice.id}`);
+  assert.deepEqual(await history(), [inviteNotice, {
+    id: adminNotice?.id, kind: 'member-joined', displayName: 'Sam', createdAt: adminNotice?.createdAt,
+  }]);
+  assert.ok(adminNotice.id > inviteNotice.id);
+  const noticePath = `${crew}/${inviteNotice.id}`;
+  for (const cookie of [joined.cookie, admin]) {
+    assert.equal((await call(noticePath, { method: 'DELETE', cookie })).status, 404);
+    assert.equal((await call(noticePath, { method: 'PATCH', cookie, body: { body: 'Edited notice' } })).status, 404);
+  }
+
+  assert.equal((await update(added, { setupStep: 1 })).status, 200);
+  assert.equal((await update(added, { setupStep: 0 })).status, 200);
+  assert.deepEqual(await history(`${crew}?before=${adminNotice.id}`), [inviteNotice]);
+  assert.deepEqual(await history(`${crew}?from=${inviteNotice.id}`), [inviteNotice, adminNotice]);
+  assert.deepEqual(await history('/chat/dm/2/messages'), []);
+  assert.deepEqual(await history('/chat/threads'), []);
+  assert.deepEqual(await jobs(), []);
+});
 
 test('chat persists, retries safely, pages in order, and keeps DMs private', async t => {
   const { call, admin, path } = await fixture(t);

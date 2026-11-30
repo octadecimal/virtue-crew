@@ -36,10 +36,7 @@ interface Message {
 
 const messageFields = `c.id, c.sender_id AS senderId, c.body, c.created_at AS createdAt,
   c.edited_at AS editedAt, c.deleted_at AS deletedAt, c.deleted_by_name AS deletedByName`;
-const messageSelect = `
-  SELECT ${messageFields}, m.display_name AS displayName
-  FROM chat_messages c JOIN members m ON m.id = c.sender_id
-`;
+const messageFrom = 'FROM chat_messages c JOIN members m ON m.id = c.sender_id';
 
 function bodyHash(body: string) {
   return createHash('sha256').update(body).digest('hex');
@@ -186,12 +183,16 @@ export class ChatController {
       const forward = after !== undefined || from !== undefined;
       const comparison = from !== undefined ? '>=' : forward ? '>' : '<';
       const thread = await participants(db, member.id, memberId);
-      const messages = await db.query<Message[]>(messageSelect + `
+      const messages = await db.query<(Message & { kind: 'message' | 'member-joined' })[]>(`
+        SELECT c.kind, ${messageFields}, m.display_name AS displayName ${messageFrom}
         WHERE c.member_low IS ? AND c.member_high IS ?
         ${cursor === undefined ? '' : `AND c.id ${comparison} ?`}
         ORDER BY c.id ${forward ? 'ASC' : 'DESC'} LIMIT 50
       `, cursor === undefined ? thread : [...thread, after === '0' ? 0 : id(cursor)]);
-      return forward ? messages : messages.reverse();
+      if (!forward) messages.reverse();
+      return messages.map(({ kind, ...message }) => kind === 'member-joined'
+        ? { kind, id: message.id, displayName: message.displayName, createdAt: message.createdAt }
+        : message);
     });
   }
 
@@ -265,8 +266,9 @@ export class ChatController {
     const { thread, message, changed } = await this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
       const thread = await participants(db, member.id, memberId);
-      const [message] = await db.query<Message[]>(messageSelect + `
-        WHERE c.id = ? AND c.member_low IS ? AND c.member_high IS ?
+      const [message] = await db.query<Message[]>(`
+        SELECT ${messageFields}, m.display_name AS displayName ${messageFrom}
+        WHERE c.id = ? AND c.member_low IS ? AND c.member_high IS ? AND c.kind = 'message'
       `, [id(messageId), ...thread]);
       if (!message) throw new NotFoundException('Message not found.');
       if (message.senderId !== member.id && (action === 'edit' || !member.is_admin)) {
