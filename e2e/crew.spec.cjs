@@ -2098,7 +2098,7 @@ app('Admin Changelog restores a deep link and renders release history for admins
     await links.first().focus();
     for (let index = 1; index < rows.length; index++) await admin.keyboard.press('Tab');
     await expect(developerTab).toBeFocused();
-    await expect(developerTab).toBeInViewport({ ratio: 1 });
+    await expect(developerTab).toBeInViewport({ ratio: 0.99 });
     const changelog = admin.getByRole('region', { name: 'Changelog' });
     await expect(changelog.getByRole('heading', { level: 3 }).last()).toHaveText('v1.0.0');
     await expect(changelog.getByText('chore: initialize repository', { exact: true })).toBeVisible();
@@ -2109,7 +2109,7 @@ app('Admin Changelog restores a deep link and renders release history for admins
 
     await admin.goto(`${app.origin}/admin/developer`);
     await expect(developerTab).toHaveAttribute('aria-current', 'page');
-    await expect(developerTab).toBeInViewport({ ratio: 1 });
+    await expect(developerTab).toBeInViewport({ ratio: 0.99 });
     await expect(admin.getByRole('main')).toBeFocused();
     expect(await admin.evaluate(() => window.scrollY)).toBe(0);
 

@@ -83,7 +83,7 @@
   }
 
   .primary-nav {
-    @apply relative flex h-full items-stretch gap-x-5 overflow-x-auto overflow-y-hidden;
+    @apply relative flex h-full items-stretch gap-x-[0.9375rem] overflow-x-auto overflow-y-hidden;
   }
 
   .primary-nav a {
@@ -770,7 +770,7 @@
   }
 
   .subnav {
-    @apply relative mb-4 flex gap-x-5 overflow-x-auto overflow-y-hidden border-b border-border;
+    @apply relative mb-4 flex gap-x-[0.9375rem] overflow-x-auto overflow-y-hidden border-b border-border;
   }
 
   .subnav a {
