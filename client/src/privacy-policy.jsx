@@ -34,7 +34,7 @@ export function PrivacyPolicy() {
           </div>
           <div className="space-y-1">
             <h3>Chat</h3>
-            <p>The app stores messages with the sender and time. Crew Chat history is visible to signed-in members. Direct message history is available to the two people in the conversation while both accounts are active. Chat updates appear in the app while it’s open.</p>
+            <p>The app stores messages with the sender and time. Crew Chat history is visible to signed-in members. Direct message history is available to the two people in the conversation while both accounts are active. You can edit or delete your own messages. Deleting a message clears its text and leaves a notice showing who deleted it.</p>
           </div>
           <div className="space-y-1">
             <h3>Browser notifications</h3>
