@@ -1187,7 +1187,8 @@ test('upgrading meetup management keeps descriptions, meetup IDs, and replies wh
   const legacy = await new DataSource({
     type: 'better-sqlite3', database: path, migrationsRun: true,
     migrations: Object.values(require('../dist/migration.js'))
-      .filter(migration => Number(migration.name.slice(-13)) <= 1760000000010),
+      .filter(migration => Number(migration.name.slice(-13)) <= 1760000000010
+        && migration.name !== 'ChatMessages1760000000010'),
   }).initialize();
   try {
     await legacy.query("INSERT INTO members(id, username, password_hash, display_name) VALUES (1, 'first', '', 'First'), (2, 'second', '', 'Second')");
@@ -1206,6 +1207,7 @@ test('upgrading meetup management keeps descriptions, meetup IDs, and replies wh
       assert.deepEqual(await sql.query('PRAGMA foreign_key_check'), []);
       assert.deepEqual(await sql.query('SELECT id, title, is_seeded, proposal_version, description FROM meetups'),
         [{ id: 41, title: 'Original', is_seeded: 1, proposal_version: 3, description: 'Bring a mug.' }]);
+      assert.deepEqual(await sql.query('SELECT id FROM chat_messages'), []);
       assert.deepEqual(await sql.query('SELECT * FROM meetup_rsvps'),
         [{ meetup_id: 41, proposal_version: 3, member_id: 2, answer: 'yes' }]);
       await sql.query('DELETE FROM meetups WHERE id = 41');
@@ -1254,6 +1256,10 @@ test('upgrading a meetup management preview preserves editing provenance and the
   const preview = await openDatabase(path);
   try {
     await preview.run(async db => {
+      await db.query(`
+        INSERT INTO chat_messages(sender_id, client_id, body, created_at)
+        VALUES (1, 'preview-message', 'Still here after upgrading', 1798819200000)
+      `);
       await db.query('ALTER TABLE meetups DROP COLUMN description');
       await db.query('DELETE FROM migrations WHERE name = ?', ['MeetupDescription1760000000010']);
       await db.query('UPDATE migrations SET name = ?, timestamp = ? WHERE name = ?',
@@ -1278,8 +1284,14 @@ test('upgrading a meetup management preview preserves editing provenance and the
         VALUES ('New', '2027-01-02', '2027-01-02', 60, 1) RETURNING id
       `);
       assert.ok(next.id > 43);
-      assert.deepEqual(await db.query('SELECT name FROM migrations WHERE timestamp >= ? ORDER BY timestamp', [1760000000010]),
-        [{ name: 'MeetupDescription1760000000010' }, { name: 'MeetupManagement1760000000011' }]);
+      assert.deepEqual(await db.query('SELECT sender_id, body FROM chat_messages'),
+        [{ sender_id: 1, body: 'Still here after upgrading' }]);
+      assert.deepEqual(await db.query(`
+        SELECT name FROM migrations WHERE timestamp BETWEEN ? AND ? ORDER BY timestamp, name
+      `, [1760000000010, 1760000000011]), [
+        { name: 'ChatMessages1760000000010' }, { name: 'MeetupDescription1760000000010' },
+        { name: 'MeetupManagement1760000000011' },
+      ]);
     });
   } finally {
     await upgraded.onApplicationShutdown();
