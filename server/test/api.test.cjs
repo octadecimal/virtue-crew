@@ -843,6 +843,38 @@ test('Pacific availability finds distinct full-duration suggestions and confirms
   assert.equal((await call('/meetups', { cookie: guest })).data[0].confirmedStart, chosen);
 });
 
+test('meetup descriptions are optional plain text and persist for crew members', async t => {
+  const { call, admin, path } = await fixture(t);
+  const { cookie: peer } = await register(call, await invite(call, admin), 'description-peer');
+  const create = description => call('/meetups', {
+    method: 'POST', cookie: admin,
+    body: { title: 'Crew coffee', startDate: '2027-01-05', endDate: '2027-01-05', durationMinutes: 60, description },
+  });
+  const read = id => call(`/meetups/${id}`, { cookie: peer });
+  const description = 'Bring a mug.\n\nMeet by the <b>patio</b>.';
+  const created = await create(`\n ${description}  `);
+  assert.equal(created.status, 201);
+  const detail = await read(created.data.id);
+  assert.equal(detail.status, 200);
+  assert.equal(detail.data.description, description);
+
+  const reopened = await openDatabase(path);
+  try {
+    const [saved] = await reopened.run(db => db.query('SELECT description FROM meetups WHERE id = ?', [created.data.id]));
+    assert.equal(saved.description, description);
+  } finally {
+    await reopened.onApplicationShutdown();
+  }
+
+  for (const blank of [undefined, null, '', ' \n\t ']) {
+    const result = await create(blank);
+    assert.equal(result.status, 201);
+    assert.equal((await read(result.data.id)).data.description, null);
+  }
+  for (const invalid of [15, {}, 'x'.repeat(2001)]) assert.equal((await create(invalid)).status, 400);
+  assert.equal((await create('x'.repeat(2000))).status, 201);
+});
+
 test('meetup change streams require an active session and only send meetup IDs', async t => {
   const { call, admin } = await fixture(t);
   const peer = (await register(call, await invite(call, admin), 'stream-peer')).cookie;
@@ -1260,6 +1292,8 @@ test('upgrading preserves confirmed meetups and deduplicates a member’s legacy
   const confirmed = (await call('/meetups/1', { cookie })).data;
   assert.equal(confirmed.confirmedStart, startTime);
   assert.equal(confirmed.meetingSpot, null);
+  assert.equal(confirmed.description, null);
+  assert.equal((await call('/meetups/2', { cookie })).data.description, null);
 });
 
 test('upgrading the earlier Developer preview preserves login history and recognizes customized profiles', async t => {
