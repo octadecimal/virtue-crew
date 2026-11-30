@@ -563,7 +563,7 @@
 
   .switch {
     @apply inline-flex h-[26px] w-[43px] shrink-0 cursor-pointer items-center rounded-full border border-input bg-secondary pl-[3px] transition-colors
-      data-[state=checked]:border-primary data-[state=checked]:bg-primary disabled:cursor-not-allowed;
+      data-[state=checked]:border-primary data-[state=checked]:bg-primary disabled:cursor-not-allowed aria-disabled:cursor-not-allowed;
   }
 
   .switch-thumb {

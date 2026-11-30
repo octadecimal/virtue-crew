@@ -1,7 +1,10 @@
 import { Mail, MessageCircle, Phone } from 'lucide-react';
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { useResource } from './api.js';
+import { useAction, useResource } from './api.js';
+import { Feedback, Setting } from './ui.jsx';
+
+const contactLabels = { phone: 'phone number', email: 'email address' };
 
 export function useCrewProfile(id, api) {
   const resource = useResource(`/crew/${encodeURIComponent(id)}`, api);
@@ -37,7 +40,7 @@ export function CrewContact({ person, directory }) {
   );
 }
 
-export function CrewProfileDetails({ person, heading: Heading = 'h2' }) {
+export function CrewProfileDetails({ person, heading: Heading = 'h2', api, viewerId, setMember, refresh, refreshing }) {
   return (
     <>
       {person.aboutMe && (
@@ -52,7 +55,34 @@ export function CrewProfileDetails({ person, heading: Heading = 'h2' }) {
           <CrewContact person={person} />
         </section>
       )}
+      {person.contactSharing && person.id !== viewerId && (
+        <ContactSharing key={person.id} person={person} heading={Heading} api={api} viewerId={viewerId}
+          setMember={setMember} refresh={refresh} refreshing={refreshing} />
+      )}
     </>
+  );
+}
+
+function ContactSharing({ person, heading: Heading, api, viewerId, setMember, refresh, refreshing }) {
+  const save = useAction();
+  return (
+    <section className="panel mt-4">
+      <Heading className="font-semibold">What I Share</Heading>
+      {Object.entries(contactLabels).map(([field, label]) => {
+        const shared = person.contactSharing[field];
+        if (shared === undefined) return null;
+        return <Setting key={field} title={`Share my ${label} with ${person.displayName}`}
+          checked={shared} busy={save.pending || refreshing}
+          onCheckedChange={next => save.run(async () => {
+            const updated = await api(`/me/contact-grants/${person.id}/${field}`, {
+              method: 'PUT', body: { ownerId: viewerId, shared: next },
+            });
+            setMember(updated);
+            refresh();
+          })} />;
+      })}
+      {(save.pending || save.error) && <Feedback action={save} />}
+    </section>
   );
 }
 

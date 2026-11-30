@@ -189,7 +189,7 @@ export function Chat() {
       <div className="panel chat-surface">
         {!connected && <p className="hint" role="status">Reconnecting to chat…</p>}
         <Outlet context={{ api: chatApi, photos, refreshCrew, historyRevision, updates, verified, viewerId: memberId,
-          isAdmin, showActionsHint, dismissActionsHint }} />
+          isAdmin, setMember, showActionsHint, dismissActionsHint }} />
       </div>
     </div>
   );
@@ -846,7 +846,8 @@ function ChatLoading() {
 function ChatAuthorProfile({ author, api, viewerId, peerId, onClose }) {
   const dialog = useRef(null);
   const title = useId();
-  const { data, error, errorStatus, refresh } = useCrewProfile(author.id, api);
+  const { setMember } = useOutletContext();
+  const { data, error, errorStatus, refresh, refreshing } = useCrewProfile(author.id, api);
   const profile = error ? null : data;
 
   useLayoutEffect(() => {
@@ -877,7 +878,8 @@ function ChatAuthorProfile({ author, api, viewerId, peerId, onClose }) {
             if (String(profile.id) === peerId) event.preventDefault();
             dialog.current.close();
           }} />
-          <CrewProfileDetails person={profile} heading="h3" />
+          <CrewProfileDetails person={profile} heading="h3" api={api} viewerId={viewerId} setMember={setMember}
+            refresh={refresh} refreshing={refreshing} />
         </>
       )}
     </dialog>
