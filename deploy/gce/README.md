@@ -128,7 +128,7 @@ On first provisioning, run `sudo systemctl edit virtue-crew.service` and add thi
 Environment=ROOT_ADMIN_VERIFIER_FILE=/etc/virtue-crew/root-admin.verifier
 ```
 
-Run `sudo systemctl restart virtue-crew.service` and check `curl --fail http://127.0.0.1:3081/api/health`. Sign in as `dylanh` and verify a reload keeps the session. Startup provisions the account on empty or populated SQLite databases. A restart with the same verifier preserves its identity and sessions. To rotate, repeat the verifier replacement and restart with a new password, then verify the old password and existing root sessions are rejected. Keep the verifier out of Git, deployment artifacts, and logs. Use `sudo journalctl -u virtue-crew.service` to inspect startup errors.
+Run `sudo systemctl restart virtue-crew.service` and check `curl --fail http://127.0.0.1:3081/api/health`. Sign in with the root admin username defined in [the root admin module](../../server/src/root-admin.ts) and verify a reload keeps the session. Startup provisions the account on empty or populated SQLite databases. A restart with the same verifier preserves its identity and sessions. To rotate, repeat the verifier replacement and restart with a new password, then verify the old password and existing root sessions are rejected. Keep the verifier out of Git, deployment artifacts, and logs. Use `sudo journalctl -u virtue-crew.service` to inspect startup errors.
 
 After provisioning, use root-admin-capable releases for rollback so the operator credential remains available. Root sign-in is unavailable when the verifier setting is removed. If you later re-enable it, generate a fresh verifier to invalidate any previous root sessions.
 
@@ -138,7 +138,7 @@ Production releases include **Admin → Developer → Load Crew demo** for the c
 
 ### Recover a legacy username collision
 
-If a regular account already uses `dylanh` in any casing, provisioning stops with an error. Stop the app and take a SQLite-consistent backup. Confirm the existing row is the legacy account (`root_credential_id IS NULL`) and rename it to an unused username through SQLite, preserving its member ID and related records. Restart with the verifier configured, then confirm the legacy member can use their new username and the operator can sign in as `dylanh`. Only perform this rename after confirming who owns the legacy account. If ownership is unknown, resolve the account with the operator before restoring its access.
+If a regular account already uses the reserved root admin username in any casing, provisioning stops with an error. Stop the app and take a SQLite-consistent backup. Confirm the existing row is the legacy account (`root_credential_id IS NULL`) and rename it to an unused username through SQLite, preserving its member ID and related records. Restart with the verifier configured, then confirm the legacy member can use their new username and the operator can sign in as the root admin. Only perform this rename after confirming who owns the legacy account. If ownership is unknown, resolve the account with the operator before restoring its access.
 
 ### Release recovery
 
