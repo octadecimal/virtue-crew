@@ -1,11 +1,11 @@
 import {
-  BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get,
-  HttpCode, NotFoundException, Param, Post, Req, Res, ServiceUnavailableException, type OnModuleDestroy,
+  BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get,
+  HttpCode, NotFoundException, Param, Patch, Post, Req, Res, ServiceUnavailableException, type OnModuleDestroy,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import type { EntityManager } from 'typeorm';
 import { activeAvailability, availableMembers, bestDailySuggestion, meetupSuggestions, proposalScheduleFits, suggestionDetails } from './availability';
-import { Accounts } from './auth';
+import { Accounts, type Member } from './auth';
 import { flag, id, object, trimmed } from './input';
 import { dateBounds, day, minute, pacificTime, timestamp, utcDate, type Suggestion, type Window } from './schedule';
 
@@ -64,6 +64,19 @@ async function findMeetup(db: EntityManager, meetupId: string) {
 
 function requirePending(meetup: Meetup) {
   if (meetup.confirmed_start !== null) throw new ConflictException('This meetup is already confirmed.');
+}
+
+function requireMeetupManager(meetup: Meetup, member: Member) {
+  if (!member.is_admin && meetup.organizer_id !== member.id) {
+    throw new ForbiddenException('Only the organizer or an administrator can manage this meetup.');
+  }
+}
+
+function meetupDuration(value: unknown) {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 1440) {
+    throw new BadRequestException('Duration must be 1â€“1440 whole minutes.');
+  }
+  return value;
 }
 
 function optionalMeetingSpot(value: unknown) {
@@ -170,10 +183,7 @@ export class MeetupController implements OnModuleDestroy {
       const body = object(raw);
       const title = trimmed(body.title, 'Title', 120);
       dateBounds(body.startDate, body.endDate);
-      const duration = body.durationMinutes;
-      if (typeof duration !== 'number' || !Number.isInteger(duration) || duration < 1 || duration > 1440) {
-        throw new BadRequestException('Duration must be 1–1440 whole minutes.');
-      }
+      const duration = meetupDuration(body.durationMinutes);
       const meetingSpot = optionalMeetingSpot(body.meetingSpot);
       const [meetup] = await db.query<{ id: number }[]>(`
         INSERT INTO meetups(title, start_date, end_date, duration_minutes, organizer_id, meeting_spot)
@@ -183,6 +193,45 @@ export class MeetupController implements OnModuleDestroy {
     });
     this.publishChange(meetup.id);
     return meetup;
+  }
+
+  @Patch(':id')
+  @HttpCode(204)
+  async editMeetup(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
+    const updatedId = await this.accounts.asMember(request, async (db, member) => {
+      const meetup = await findMeetup(db, meetupId);
+      requireMeetupManager(meetup, member);
+      const body = object(raw);
+      const title = body.title === undefined ? meetup.title : trimmed(body.title, 'Title', 120);
+      const meetingSpot = body.meetingSpot === undefined ? meetup.meeting_spot : optionalMeetingSpot(body.meetingSpot);
+      if (body.startDate !== undefined || body.endDate !== undefined) dateBounds(body.startDate, body.endDate);
+      const startDate = body.startDate === undefined ? meetup.start_date : body.startDate;
+      const endDate = body.endDate === undefined ? meetup.end_date : body.endDate;
+      const duration = body.durationMinutes === undefined ? meetup.duration_minutes : meetupDuration(body.durationMinutes);
+      const scheduleChanged = startDate !== meetup.start_date || endDate !== meetup.end_date || duration !== meetup.duration_minutes;
+      if (!scheduleChanged && title === meetup.title && meetingSpot === meetup.meeting_spot) return;
+
+      await db.query(`
+        UPDATE meetups SET title = ?, meeting_spot = ?, start_date = ?, end_date = ?, duration_minutes = ?, seed_edited = is_seeded
+          ${scheduleChanged ? ', proposed_start = NULL, confirmed_start = NULL, proposal_version = proposal_version + 1, seed_confirmed = 0' : ''}
+        WHERE id = ?
+      `, [title, meetingSpot, startDate, endDate, duration, meetup.id]);
+      if (scheduleChanged) await db.query('DELETE FROM meetup_rsvps WHERE meetup_id = ?', [meetup.id]);
+      return meetup.id;
+    }, { transaction: true });
+    if (updatedId !== undefined) this.publishChange(updatedId);
+  }
+
+  @Delete(':id')
+  @HttpCode(204)
+  async deleteMeetup(@Req() request: Request, @Param('id') meetupId: string) {
+    const deletedId = await this.accounts.asMember(request, async (db, member) => {
+      const meetup = await findMeetup(db, meetupId);
+      requireMeetupManager(meetup, member);
+      await db.query('DELETE FROM meetups WHERE id = ?', [meetup.id]);
+      return meetup.id;
+    }, { transaction: true });
+    this.publishChange(deletedId);
   }
 
   @Get(':id')

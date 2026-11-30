@@ -10,6 +10,7 @@ const { bootstrapAdmin } = require('../dist/admin.js');
 const { proposalScheduleFits } = require('../dist/availability.js');
 const { hashPassword, newToken, tokenHash, verifyPassword } = require('../dist/credentials.js');
 const { Database, openDatabase } = require('../dist/database.js');
+const { removeSeededData } = require('../dist/database-scenarios.js');
 const { createApp } = require('../dist/main.js');
 const {
   InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
@@ -861,6 +862,11 @@ test('meetup change streams require an active session and only send meetup IDs',
     const created = await create('Private meetup title');
     assert.equal(created.status, 201);
     assert.deepEqual(await reader.read(), { value: `data: ${created.data.id}\n\n`, done: false });
+    const path = `/meetups/${created.data.id}`;
+    assert.equal((await call(path, { method: 'PATCH', cookie: admin, body: { title: 'Edited' } })).status, 204);
+    assert.deepEqual(await reader.read(), { value: `data: ${created.data.id}\n\n`, done: false });
+    assert.equal((await call(path, { method: 'DELETE', cookie: admin })).status, 204);
+    assert.deepEqual(await reader.read(), { value: `data: ${created.data.id}\n\n`, done: false });
     assert.equal((await call('/auth/logout', { method: 'POST', cookie: peer })).status, 204);
     assert.equal((await create('Do not notify revoked sessions')).status, 201);
     assert.equal((await reader.read()).done, true);
@@ -972,6 +978,149 @@ test('meetup proposals collect fresh editable RSVPs and reject stale or unauthor
   assert.equal((await confirm(admin, 2)).status, 204);
   assert.equal((await respond(yes, null, 2)).status, 409);
   assert.equal((await call(path, { cookie: maybe })).data.confirmedStart, replaced.proposedStart);
+});
+
+test('organizers and admins can edit and delete meetups, with scheduling edits clearing responses', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-31T18:00:00.000Z') });
+  const { call, admin, path: databasePath } = await fixture(t);
+  const organizer = (await register(call, await invite(call, admin), 'meetup-organizer')).cookie;
+  const guest = (await register(call, await invite(call, admin), 'meetup-guest')).cookie;
+  const dates = { startDate: '2026-11-01', endDate: '2026-11-02' };
+  const create = async title => {
+    const result = await call('/meetups', {
+      method: 'POST', cookie: organizer, body: { title, ...dates, durationMinutes: 60, meetingSpot: 'Library' },
+    });
+    assert.equal(result.status, 201);
+    return result.data.id;
+  };
+  const eventId = await create('Planning');
+  const path = `/meetups/${eventId}`;
+  const edit = (cookie, body) => call(path, { method: 'PATCH', cookie, body });
+  const remove = (cookie, id = eventId) => call(`/meetups/${id}`, { method: 'DELETE', cookie });
+  const details = async () => (await call(path, { cookie: guest })).data;
+  const post = (action, cookie, body) => call(`${path}/${action}`, { method: 'POST', cookie, body });
+  const start = '2026-11-01T19:00:00.000Z';
+  const windows = [{ start, end: '2026-11-01T21:00:00.000Z' }];
+  assert.equal((await call('/me/availability', { method: 'PUT', cookie: organizer, body: { windows, weekly: [] } })).status, 204);
+  assert.equal((await edit(guest, { title: 'Unauthorized' })).status, 403);
+  assert.equal((await remove(guest)).status, 403);
+  assert.equal((await edit(undefined, { title: 'Unauthorized' })).status, 401);
+  assert.equal((await remove(undefined)).status, 401);
+
+  for (const invalid of [{ title: ' ' }, { meetingSpot: false }, { meetingSpot: 'x'.repeat(201) },
+    { startDate: dates.startDate }, { endDate: dates.endDate }, { ...dates, endDate: '2026-10-31' },
+    { ...dates, startDate: null }, { durationMinutes: null }, { durationMinutes: 1441 }, { durationMinutes: 1.5 }]) {
+    assert.equal((await edit(organizer, { title: 'Invalid update', ...invalid })).status, 400);
+  }
+  assert.equal((await details()).title, 'Planning');
+
+  const proposeAndReply = async version => {
+    assert.equal((await post('proposal', organizer, { start, proposalVersion: version })).status, 204);
+    assert.equal((await post('rsvp', guest, { answer: 'yes', proposalVersion: version + 1 })).status, 204);
+  };
+  const expectSchedule = async (proposedStart, confirmedStart, proposalVersion, rsvp) => {
+    const actual = await details();
+    assert.deepEqual([actual.proposedStart, actual.confirmedStart, actual.proposalVersion, actual.rsvp],
+      [proposedStart, confirmedStart, proposalVersion, rsvp]);
+  };
+  await proposeAndReply(0);
+  assert.equal((await edit(organizer, { title: '  Revised planning  ', ...dates, durationMinutes: 60 })).status, 204);
+  assert.equal((await details()).title, 'Revised planning');
+  await expectSchedule(start, null, 1, 'yes');
+
+  assert.equal((await edit(admin, { ...dates, endDate: '2026-11-03' })).status, 204);
+  assert.equal((await details()).endDate, '2026-11-03');
+  await expectSchedule(null, null, 2, null);
+  assert.equal((await post('rsvp', guest, { answer: 'yes', proposalVersion: 1 })).status, 409);
+
+  await proposeAndReply(2);
+  assert.equal((await post('confirm', organizer, { proposalVersion: 3 })).status, 204);
+  assert.equal((await edit(admin, { meetingSpot: null })).status, 204);
+  assert.equal((await details()).meetingSpot, null);
+  await expectSchedule(start, start, 3, 'yes');
+
+  assert.equal((await edit(organizer, { durationMinutes: 90 })).status, 204);
+  assert.equal((await details()).durationMinutes, 90);
+  await expectSchedule(null, null, 4, null);
+  const db = await openDatabase(databasePath);
+  try {
+    const responses = () => db.run(sql => sql.query('SELECT answer FROM meetup_rsvps WHERE meetup_id = ?', [eventId]));
+    assert.deepEqual(await responses(), []);
+    await proposeAndReply(4);
+    assert.deepEqual(await responses(), [{ answer: 'yes' }]);
+    assert.equal((await remove(admin)).status, 204);
+    assert.deepEqual(await responses(), []);
+  } finally {
+    await db.onApplicationShutdown();
+  }
+  assert.equal((await call(path, { cookie: organizer })).status, 404);
+  assert.equal((await edit(admin, { title: 'Deleted' })).status, 404);
+  const nextId = await create('Organizer can delete');
+  assert.ok(nextId > eventId, 'a deleted meetup URL must not identify a new meetup');
+  assert.equal((await call(path, { cookie: organizer })).status, 404);
+  assert.equal((await remove(organizer, nextId)).status, 204);
+});
+
+test('demo cleanup preserves actual meetup edits and leaves no-op demo edits removable', async t => {
+  const { call, admin, path } = await fixture(t);
+  const db = await openDatabase(path);
+  try {
+    const events = await db.run(sql => sql.query(`
+      INSERT INTO meetups(title, start_date, end_date, duration_minutes, organizer_id, is_seeded)
+      VALUES ('Edited', '2027-01-01', '2027-01-01', 60, 1, 1),
+             ('Untouched', '2027-01-01', '2027-01-01', 60, 1, 1) RETURNING id
+    `));
+    const edit = (index, body) => call(`/meetups/${events[index].id}`, { method: 'PATCH', cookie: admin, body });
+    assert.equal((await edit(0, { durationMinutes: 90 })).status, 204);
+    assert.equal((await edit(1, { title: ' Untouched ' })).status, 204);
+    const result = await db.run(sql => sql.transaction(removeSeededData));
+    assert.equal(result.removed.meetups, 1);
+    assert.deepEqual(result.retained.meetups, [{ id: events[0].id, title: 'Edited', reason: 'edited after loading' }]);
+    assert.equal((await call(`/meetups/${events[0].id}`, { cookie: admin })).data.durationMinutes, 90);
+    assert.equal((await call(`/meetups/${events[1].id}`, { cookie: admin })).status, 404);
+  } finally {
+    await db.onApplicationShutdown();
+  }
+});
+
+test('upgrading meetup management keeps old meetup IDs and their replies while preventing ID reuse', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-meetup-upgrade-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'test.sqlite');
+  const legacy = await new DataSource({
+    type: 'better-sqlite3', database: path, migrationsRun: true,
+    migrations: Object.values(require('../dist/migration.js'))
+      .filter(migration => Number(migration.name.slice(-13)) <= 1760000000009),
+  }).initialize();
+  try {
+    await legacy.query("INSERT INTO members(id, username, password_hash, display_name) VALUES (1, 'first', '', 'First'), (2, 'second', '', 'Second')");
+    await legacy.query(`
+      INSERT INTO meetups(id, title, start_date, end_date, duration_minutes, organizer_id, proposed_start, proposal_version, is_seeded)
+      VALUES (41, 'Original', '2027-01-01', '2027-01-01', 60, 1, 1798819200000, 3, 1)
+    `);
+    await legacy.query("INSERT INTO meetup_rsvps VALUES (41, 3, 2, 'yes')");
+  } finally {
+    await legacy.destroy();
+  }
+  const db = await openDatabase(path);
+  try {
+    await db.run(async sql => {
+      assert.deepEqual(await sql.query('PRAGMA foreign_key_check'), []);
+      assert.deepEqual(await sql.query('SELECT id, title, is_seeded, proposal_version FROM meetups'),
+        [{ id: 41, title: 'Original', is_seeded: 1, proposal_version: 3 }]);
+      assert.deepEqual(await sql.query('SELECT * FROM meetup_rsvps'),
+        [{ meetup_id: 41, proposal_version: 3, member_id: 2, answer: 'yes' }]);
+      await sql.query('DELETE FROM meetups WHERE id = 41');
+      assert.deepEqual(await sql.query('SELECT * FROM meetup_rsvps'), []);
+      const [next] = await sql.query(`
+        INSERT INTO meetups(title, start_date, end_date, duration_minutes, organizer_id)
+        VALUES ('New', '2027-01-02', '2027-01-02', 60, 1) RETURNING id
+      `);
+      assert.ok(next.id > 41);
+    });
+  } finally {
+    await db.onApplicationShutdown();
+  }
 });
 
 test('nearby meetup suggestions rank distinct Pacific days and only show aggregates to the organizer', async t => {

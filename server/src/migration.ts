@@ -253,3 +253,37 @@ export class MemberContactAudiences1760000000009 implements MigrationInterface {
     await db.query('ALTER TABLE members DROP COLUMN phone_audience');
   }
 }
+
+export class MeetupManagement1760000000010 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await this.rebuild(db, true);
+  }
+
+  async down(db: QueryRunner) {
+    await this.rebuild(db, false);
+  }
+
+  private async rebuild(db: QueryRunner, management: boolean) {
+    // The migration runner pauses foreign keys. Copy before dropping so RSVP references keep their target.
+    await db.query(`CREATE TABLE meetups_replacement (
+      id INTEGER PRIMARY KEY ${management ? 'AUTOINCREMENT' : ''},
+      title TEXT NOT NULL,
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      duration_minutes INTEGER NOT NULL,
+      organizer_id INTEGER NOT NULL REFERENCES members(id),
+      confirmed_start INTEGER,
+      meeting_spot TEXT,
+      proposed_start INTEGER,
+      proposal_version INTEGER NOT NULL DEFAULT 0,
+      is_seeded INTEGER NOT NULL DEFAULT 0,
+      seed_confirmed INTEGER NOT NULL DEFAULT 0
+      ${management ? ', seed_edited INTEGER NOT NULL DEFAULT 0' : ''}
+    )`);
+    const columns = 'id, title, start_date, end_date, duration_minutes, organizer_id, confirmed_start, meeting_spot, ' +
+      'proposed_start, proposal_version, is_seeded, seed_confirmed';
+    await db.query(`INSERT INTO meetups_replacement (${columns}) SELECT ${columns} FROM meetups`);
+    await db.query('DROP TABLE meetups');
+    await db.query('ALTER TABLE meetups_replacement RENAME TO meetups');
+  }
+}
