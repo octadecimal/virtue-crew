@@ -732,7 +732,7 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, onAuthor, muta
       </time>
       {(sheet || active === 'delete') && (
         <dialog ref={dialog} className={`dialog chat-action-dialog${sheet ? ' chat-action-sheet' : ''}`}
-          role={sheet ? 'dialog' : 'alertdialog'} aria-labelledby={heading} aria-describedby={excerpt}
+          role={sheet ? 'dialog' : 'alertdialog'} aria-labelledby={heading} aria-describedby={sheet ? undefined : excerpt}
           onCancel={event => { event.preventDefault(); close(); }}
           onClick={event => {
             if (event.target !== dialog.current) return;
@@ -740,9 +740,11 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, onAuthor, muta
             if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) close();
           }}>
           <h2 id={heading}>{sheet ? 'Message actions' : 'Delete message?'}</h2>
-          <blockquote id={excerpt} className="chat-message-excerpt" dir="auto">
-            {body.length > 160 ? `${limitText(body, 160).trimEnd()}…` : body}
-          </blockquote>
+          {!sheet && (
+            <blockquote id={excerpt} className="chat-message-excerpt" dir="auto">
+              {body.length > 160 ? `${limitText(body, 160).trimEnd()}…` : body}
+            </blockquote>
+          )}
           {error && <div className="text-error" role="alert">{error}</div>}
           <form className="dialog-actions" onSubmit={submit}>
             {sheet ? (
@@ -752,7 +754,11 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, onAuthor, muta
                     <Pencil aria-hidden="true" />Edit
                   </Button>
                 )}
-                <Button variant="danger-quiet" onClick={() => open('delete')}>
+                <Button variant="danger-quiet" onClick={event => {
+                  // The confirmation can replace this button during the click.
+                  event.preventDefault();
+                  open('delete');
+                }}>
                   <Trash2 aria-hidden="true" />Delete
                 </Button>
                 {cancel}

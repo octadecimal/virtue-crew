@@ -528,7 +528,9 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await touchPage.clock.fastForward(600);
     await touch('touchEnd');
     const sheet = touchPage.getByRole('dialog', { name: 'Message actions' });
-    await expect(sheet.getByText(/A direct message/)).toBeVisible();
+    await expect(sheet).toBeVisible();
+    await expect(sheet.getByText(/A direct message/)).toHaveCount(0);
+    await expect(sheet).not.toHaveAttribute('aria-describedby');
     await expectActionRow(sheet, ['Edit', 'Delete', 'Cancel']);
     const sheetEdit = sheet.getByRole('button', { name: 'Edit', exact: true });
     const sheetBox = await sheet.boundingBox();
@@ -540,7 +542,16 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await log.getByRole('button', { name: 'Save' }).click();
     await expect(page.getByRole('log').getByText('Edited in the DM', { exact: true })).toBeVisible();
     await page.getByRole('log').getByRole('button', { name: 'Message actions' }).press('Enter');
-    await expectActionRow(page.getByRole('dialog', { name: 'Message actions' }), ['Delete', 'Cancel']);
+    const moderationSheet = page.getByRole('dialog', { name: 'Message actions' });
+    await expectActionRow(moderationSheet, ['Delete', 'Cancel']);
+    await expect(moderationSheet.getByText('Edited in the DM', { exact: true })).toHaveCount(0);
+    await moderationSheet.getByRole('button', { name: 'Delete', exact: true }).tap();
+    const confirmation = page.getByRole('alertdialog', { name: 'Delete message?' });
+    await expect(confirmation.getByText('Edited in the DM', { exact: true })).toBeVisible();
+    await expect(confirmation).toHaveAccessibleDescription('Edited in the DM');
+    await confirmation.getByRole('button', { name: 'Cancel' }).tap({ timeout: 5000 });
+    await expect(confirmation).toHaveCount(0);
+    await expect(page.getByRole('log').getByText('Edited in the DM', { exact: true })).toBeVisible();
     await touchPage.reload();
     await expect(touchPage.getByRole('log').getByText('Edited in the DM', { exact: true })).toBeVisible();
     await expect(touchPage.getByText('Press and hold a message for actions.')).toHaveCount(0);
