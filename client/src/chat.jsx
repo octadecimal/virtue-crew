@@ -28,6 +28,8 @@ export function Chat() {
     }
   });
   const recheck = useRef(null);
+  const focusedPeer = useRef(peerId);
+  const updateFocus = useRef(null);
   const chooser = useRef(null);
   function dismissActionsHint() {
     setShowActionsHint(false);
@@ -61,6 +63,11 @@ export function Chat() {
     chooser.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [peerId, hasPeerLink]);
 
+  useLayoutEffect(() => {
+    focusedPeer.current = peerId;
+    updateFocus.current?.();
+  }, [peerId]);
+
   useEffect(() => {
     if (verified && peerId && !existingThread && !peer) refreshCrew();
   }, [verified, peerId, existingThread, peer, refreshCrew]);
@@ -69,9 +76,16 @@ export function Chat() {
     const socket = io({ path: '/api/chat/socket.io', autoConnect: false, auth: { memberId } });
     let check;
     let identityVerified = false;
+    const reportFocus = () => {
+      if (!socket.connected) return;
+      const active = identityVerified && document.visibilityState === 'visible' && document.hasFocus();
+      socket.emit('chat:focused-dm', (active && Number(focusedPeer.current)) || null);
+    };
+    updateFocus.current = reportFocus;
     const setIdentityVerified = value => {
       identityVerified = value;
       setVerified(value);
+      reportFocus();
     };
     const notify = () => {
       if (identityVerified) updates.dispatchEvent(new Event('change'));
@@ -138,11 +152,15 @@ export function Chat() {
     window.addEventListener('offline', suspend);
     window.addEventListener('online', online);
     window.addEventListener('storage', sessionChanged);
+    window.addEventListener('focus', reportFocus);
+    window.addEventListener('blur', reportFocus);
+    document.addEventListener('visibilitychange', reportFocus);
     updates.addEventListener('change', refresh);
     socket.connect();
     verify();
     return () => {
       recheck.current = null;
+      updateFocus.current = null;
       check?.abort();
       socket.removeAllListeners();
       socket.disconnect();
@@ -150,6 +168,9 @@ export function Chat() {
       window.removeEventListener('offline', suspend);
       window.removeEventListener('online', online);
       window.removeEventListener('storage', sessionChanged);
+      window.removeEventListener('focus', reportFocus);
+      window.removeEventListener('blur', reportFocus);
+      document.removeEventListener('visibilitychange', reportFocus);
     };
   }, [api, memberId, username, refresh, refreshCrew, setMember, updates]);
 

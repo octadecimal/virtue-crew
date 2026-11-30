@@ -6,10 +6,12 @@ import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
 import { useAction, useResource } from './api.js';
 import { FreeTimeEditor } from './free-time.jsx';
 import { setupDestination } from './navigation.js';
+import { notificationSummary, NotificationSettings, useNotifications } from './notifications.jsx';
 import { MeetupAreas, profileChanges, profileForm, ProfilePhotoPicker, SharingFields } from './profile.jsx';
 import { photoPrefix } from './profile-photo.js';
 import { Brand, Button, Feedback, Field, Loading, RequestError } from './ui.jsx';
 
+const notificationsStepId = 8;
 const steps = [
   {
     id: 1,
@@ -104,6 +106,7 @@ const steps = [
     title: 'Tell the crew a little about you',
     summary: 'Only crew members can see your bio. You can leave this blank for now. You can add or edit your bio anytime in your Profile Settings.',
   },
+  { id: notificationsStepId, title: 'Notifications', summary: notificationSummary },
 ];
 
 const sharingKeys = [
@@ -125,6 +128,8 @@ export function SetupWizard() {
   const shell = useRef(null);
   const heading = useRef(null);
   const step = steps[stepIndex];
+  const notifications = useNotifications(api, member.id, step.id === notificationsStepId);
+  const closeDisabled = save.pending || member.setupOnNextOpen || notifications.action.pending;
   const { title } = step;
   const nextStep = steps[stepIndex + 1];
 
@@ -183,7 +188,7 @@ export function SetupWizard() {
       <header className="setup-header">
         <div className="flex items-center justify-between gap-2">
           <Brand />
-          {save.pending || member.setupOnNextOpen ? <Button variant="setup-close" disabled>Close setup</Button> : (
+          {closeDisabled ? <Button variant="setup-close" disabled>Close setup</Button> : (
             <Link to="/profile" state={params.has('next') ? { setupSearch: params.toString() } : undefined}
               className="button setup-close">Close setup</Link>
           )}
@@ -192,7 +197,7 @@ export function SetupWizard() {
         <h1 id="setup-title" ref={heading} tabIndex={-1} aria-describedby="setup-step-count">{title}</h1>
         <progress className="setup-progress" aria-label="Setup progress" value={stepIndex + 1} max={steps.length} />
       </header>
-      <SetupStep key={step.id} data={step} member={member} crew={crew} api={api} save={save}
+      <SetupStep key={step.id} data={step} member={member} crew={crew} api={api} save={save} notifications={notifications}
         advance={advance} finished={!nextStep} back={() => {
           save.clear();
           setStepIndex(stepIndex - 1);
@@ -201,7 +206,7 @@ export function SetupWizard() {
   );
 }
 
-function SetupStep({ data, member, crew, api, save, advance, back, finished }) {
+function SetupStep({ data, member, crew, api, save, advance, back, finished, notifications }) {
   const { id: step, summary, groupNorm, invitation, independence, featuresTitle, features, followUp, rules } = data;
   const [initial] = useState(() => profileForm(member));
   const form = useHookstate(() => profileForm({
@@ -211,7 +216,7 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished }) {
 
   const photoAction = useAction();
   const [draftPhoto, setDraftPhoto] = useState();
-  const pending = save.pending || photoAction.pending;
+  const pending = save.pending || photoAction.pending || notifications.action.pending;
 
   function submit(event) {
     event.preventDefault();
@@ -301,6 +306,7 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished }) {
                 </ProfilePhotoPicker>
               </>
             )}
+            {step === notificationsStepId && <NotificationSettings notifications={notifications} disabled={pending} />}
           </form>
         )}
       </main>

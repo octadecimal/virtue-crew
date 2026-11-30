@@ -3,10 +3,19 @@ import { BadRequestException } from '@nestjs/common';
 export const minute = 60_000;
 const hour = 60 * minute;
 export const day = 24 * hour;
+const pacificZone = 'America/Los_Angeles';
 const pacificOffset = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/Los_Angeles',
+  timeZone: pacificZone,
   timeZoneName: 'longOffset',
 });
+const meetupTime = new Intl.DateTimeFormat('en-US', {
+  timeZone: pacificZone, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+});
+
+export function formatMeetupTime(instant: number) {
+  return meetupTime.format(instant);
+}
+
 export function utcDate(value: unknown) {
   if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
     const instant = new Date(value + 'T00:00:00.000Z');

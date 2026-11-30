@@ -9,6 +9,7 @@ import { Accounts, type ContactAudience, type LinkKind, type Member } from './au
 import { ChatNotices } from './chat';
 import { newToken, tokenHash } from './credentials';
 import { displayName, flag, id, object, trimmed } from './input';
+import { removeOrganizedMeetups } from './meetups';
 import { aboutMeMaxLength } from './profile-limits';
 import { photoUrl, profilePhoto, storePhoto } from './profile-photo';
 import { isRootUsername } from './root-admin';
@@ -220,7 +221,7 @@ export class MemberController {
       let setupStep = member.setup_step;
       if ('setupStep' in body) {
         const value = body.setupStep;
-        if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 7) {
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 8) {
           throw new BadRequestException('Choose a valid setup step.');
         }
         setupStep = value === 0 ? 0 : Math.max(setupStep, value);
@@ -459,7 +460,7 @@ export class AdminController {
       await db.query('DELETE FROM access_links WHERE ? IN (created_by, target_id, used_by)', [targetId]);
       await db.query('DELETE FROM member_availability WHERE member_id = ?', [targetId]);
       await db.query('DELETE FROM meetup_rsvps WHERE member_id = ?', [targetId]);
-      await db.query('DELETE FROM meetups WHERE organizer_id = ?', [targetId]);
+      await removeOrganizedMeetups(db, targetId, actor.id);
       await db.query('DELETE FROM members WHERE id = ?', [targetId]);
     }, { root: true, transaction: true });
     await this.chatNotices.publishMemberDeletion();

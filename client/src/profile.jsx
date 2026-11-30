@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation, useOutletContext } from 'react-router-dom';
 import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
 import { request, useAction } from './api.js';
+import { clearDeviceNotifications, NotificationSettings, useNotifications } from './notifications.jsx';
 import { photoPrefix, photoTypes, preparePhoto } from './profile-photo.js';
 import { Avatar, Button, Feedback, Field, Intro, Loading, RequestError, Setting } from './ui.jsx';
 
@@ -41,6 +42,7 @@ export function Profile() {
   const form = useHookstate(profileForm(member));
   const save = useAction();
   const logout = useAction();
+  const notifications = useNotifications(api, member.id);
   const photoAction = useAction();
   const [draftPhoto, setDraftPhoto] = useState();
   const [nameEdited, setNameEdited] = useState(false);
@@ -110,12 +112,14 @@ export function Profile() {
           <Feedback action={save} />
         </div>
       </form>
+      <NotificationSettings notifications={notifications} title disabled={logout.pending} />
       <footer className="footer">
         <div className="flex flex-wrap items-start gap-2">
-          <Button variant="quiet" disabled={photoBusy} onClick={() => logout.run(async () => {
+          <Button variant="quiet" disabled={photoBusy || notifications.action.pending} onClick={() => logout.run(async () => {
             await request('/auth/logout', { method: 'POST' }).catch((error) => {
               if (error.status !== 401) throw error;
             });
+            await clearDeviceNotifications().catch(() => {});
             window.location.replace('/login');
           })}>Sign out</Button>
           <Link to={{ pathname: '/setup', search: state?.setupSearch }} className="button quiet ml-auto">
