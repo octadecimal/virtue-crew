@@ -4,7 +4,7 @@ import { useId, useRef } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { useAction, useResource } from './api.js';
 import { availabilityEndDate, availabilityInput, availabilityWindow, selectedOccurrence } from './availability.js';
-import { addDays, pacificInput, pacificInstants } from './time.js';
+import { pacificInput, pacificInstants } from './time.js';
 import { Button, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
 
 const daysOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -87,7 +87,7 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }) {
           ? 'Add the times you’re free each week, like weekday evenings and weekend mornings. You can add more than one time per day.'
           : 'Use the same hours on one or more days. ' + overnightExplanation}</p>
         <div className="grid gap-2">
-          {weekly.map((row, index) => <WeeklyRow key={row.id.get()} row={row} index={index} today={today} inSetup={inSetup}
+          {weekly.map((row, index) => <WeeklyRow key={row.id.get()} row={row} index={index} inSetup={inSetup}
             disabled={save.pending} remove={() => weekly.set((current) => current.filter((item) => item.id !== row.id.get()))} />)}
         </div>
         <Button variant="plain" disabled={save.pending} onClick={() => weekly.set((current) => [
@@ -131,18 +131,8 @@ function Select({ label, children, ...props }) {
   );
 }
 
-function WeeklyRow({ row, index, today, disabled, remove, inSetup }) {
+function WeeklyRow({ row, index, disabled, remove, inSetup }) {
   const { days, start, end, focus } = row.get({ noproxy: true });
-
-  function addDateChange() {
-    row.exceptions.set((current) => {
-      let date = today;
-      while (!days.includes(weekdayOf(date)) || current.some((change) => change.date === date)) {
-        date = addDays(date, 1);
-      }
-      return [...current, { id: ++nextRow, date, start: null, end: null, focus: true }];
-    });
-  }
 
   return (
     <fieldset className="panel weekly-row" disabled={disabled} aria-label={`Weekly window ${index + 1}`}>
@@ -170,23 +160,22 @@ function WeeklyRow({ row, index, today, disabled, remove, inSetup }) {
           hint={inSetup && isEarlierTime(start, end) ? overnightExplanation : undefined}
           onChange={(event) => row.end.set(event.target.value)} />
       </div>
-      <div className="col-span-full grid gap-2 border-t border-border pt-1">
+      {row.exceptions.length > 0 && <div className="col-span-full grid gap-2 border-t border-border pt-1">
         {row.exceptions.map((change, index) => (
           <DateChange key={change.id.get()} change={change} index={index} inSetup={inSetup}
             remove={() => row.exceptions.set((current) => current.filter((item) => item.id !== change.id.get()))} />
         ))}
-        <Button className="justify-self-start" variant="plain" disabled={!days.length} onClick={addDateChange}>Change one date</Button>
-      </div>
+      </div>}
     </fieldset>
   );
 }
 
 function DateChange({ change, index, remove, inSetup }) {
-  const { date, start, end, focus } = change.get({ noproxy: true });
+  const { date, start, end } = change.get({ noproxy: true });
   const replace = start !== null;
   return (
     <fieldset className="date-change" aria-label={`Date change ${index + 1}`}>
-      <Field label="Date" type="date" required value={date} autoFocus={focus}
+      <Field label="Date" type="date" required value={date}
         onChange={(event) => change.date.set(event.target.value)} />
       <Select label="Change" value={replace ? 'replace' : 'skip'}
         onChange={(event) => {
