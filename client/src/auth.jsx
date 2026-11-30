@@ -39,12 +39,14 @@ const copy = {
     summary: 'Welcome to the crew! Choose a name to share and a username and password to sign in.',
     button: 'Create account',
     action: 'register',
+    passwordHint: 'Use at least 8 characters. Forget it later? No sweat. Ask a crew admin for a reset link.',
   },
   reset: {
     title: 'Reset your password',
     summary: 'Choose a new password for your Virtue Crew account.',
     button: 'Reset password',
     action: 'reset',
+    passwordHint: 'Use at least 8 characters.',
   },
 };
 
@@ -52,7 +54,7 @@ function Credentials({ kind, token, setMember, params }) {
   const form = useHookstate({ displayName: '', username: '', password: '' });
   const action = useAction();
   const navigate = useNavigate();
-  const { title, summary, button, action: actionPath } = copy[kind];
+  const { title, summary, button, action: actionPath, passwordHint } = copy[kind];
   const login = kind === 'login';
   const invite = kind === 'invite';
 
@@ -85,7 +87,7 @@ function Credentials({ kind, token, setMember, params }) {
           value={form.username.get()} onChange={(event) => form.username.set(event.target.value)} />}
         <Field label="Password" name="password" type="password"
           autoComplete={login ? 'current-password' : 'new-password'} required minLength={login ? 1 : 8} maxLength={128}
-          hint={login ? undefined : 'Use at least 8 characters.'}
+          hint={passwordHint}
           value={form.password.get()} onChange={(event) => form.password.set(event.target.value)} />
         <Button type="submit" disabled={action.pending}>{button}</Button>
       </form>
