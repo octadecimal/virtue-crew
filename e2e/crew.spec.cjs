@@ -1418,6 +1418,132 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
   }
 });
 
+app('creators and admins can edit and delete a meetup without preserving stale scheduling state', async ({ app, page, browser }) => {
+  const creator = await browser.newPage();
+  const viewer = await browser.newPage();
+  const title = 'Weekend games';
+  const description = 'Bring a game to share.';
+  const startDate = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+  const endDate = new Date(Date.now() + 8 * 86_400_000).toISOString().slice(0, 10);
+  try {
+    await page.goto(`${app.origin}/meetups`);
+    await signIn(page, username);
+    await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
+    await createViewer(page, creator, app.origin, 'meetup-creator', 'Meetup Creator');
+    await createViewer(page, viewer, app.origin, 'meetup-viewer', 'Meetup Viewer');
+    for (const account of [page, viewer]) {
+      await account.goto(`${app.origin}/free-time`);
+      await saveWindow(account, startDate, '15:00', '16:00');
+    }
+
+    const created = await creator.request.post(`${app.origin}/api/meetups`, {
+      data: { title, description, meetingSpot: 'The library', startDate, endDate, durationMinutes: 60 },
+    });
+    await expect(created).toBeOK();
+    const { id } = await created.json();
+    const path = `/meetups/${id}`;
+    const detail = `${app.origin}${path}`;
+    const api = `${app.origin}/api${path}`;
+    await creator.goto(detail);
+    await expect(creator.getByRole('heading', { name: title })).toBeVisible();
+    const creatorEdit = creator.getByRole('button', { name: 'Edit meetup' });
+    await expect(creatorEdit).toBeVisible();
+    await creatorEdit.click();
+    const edit = creator.getByRole('dialog', { name: 'Edit meetup' });
+    await expect(edit.getByLabel('Title')).toHaveValue(title);
+    await expect(edit.getByLabel('Description')).toHaveValue(description);
+    await expect(edit.getByLabel('Location')).toHaveValue('The library');
+    await expect(edit.getByLabel('Date')).toHaveValue(startDate);
+    await expect(edit.getByLabel('Duration (minutes)')).toHaveValue('60');
+    await edit.getByLabel('Title').fill('Weekend board games');
+    await edit.getByLabel('Description').fill('  Bring your favorite board game.  ');
+    await edit.getByRole('button', { name: 'Save changes' }).click();
+    await expect(creator.getByRole('heading', { name: 'Weekend board games' })).toBeVisible();
+    const editedDescription = creator.getByText('Bring your favorite board game.', { exact: true });
+    await expect(editedDescription).toBeVisible();
+    expect(await (await creator.request.get(api)).json()).toMatchObject({
+      startDate, endDate, description: 'Bring your favorite board game.',
+    });
+
+    await viewer.goto(detail);
+    await expect(viewer.getByRole('heading', { name: 'Weekend board games' })).toBeVisible();
+    const managementButtons = viewer.getByRole('button', { name: /^(Edit|Delete) meetup$/ });
+    await expect(managementButtons).toHaveCount(0);
+    const { id: viewerId } = await (await viewer.request.get(`${app.origin}/api/me`)).json();
+    for (const isAdmin of [true, false]) {
+      await expect(await page.request.patch(`${app.origin}/api/admin/members/${viewerId}`, { data: { isAdmin } })).toBeOK();
+      await viewer.getByRole('main').getByRole('link', { name: /Meetups/ }).click();
+      await viewer.getByRole('link', { name: /Weekend board games/ }).click();
+      await expect(viewer.getByRole('heading', { name: 'Weekend board games' })).toBeVisible();
+      await expect(managementButtons).toHaveCount(isAdmin ? 2 : 0);
+    }
+    await openFreeTime(creator);
+    await saveWindow(creator, startDate, '13:00', '14:00');
+    await creator.goto(detail);
+    await creator.getByRole('region', { name: 'Time together, found' })
+      .getByRole('button', { name: 'Propose this time' }).click();
+    const confirm = creator.getByRole('button', { name: 'Confirm this time' });
+    await expect(confirm).toBeVisible();
+    await viewer.reload();
+    const reply = viewer.getByRole('button', { name: 'Can make it' });
+    await reply.click();
+    await expect(reply).toHaveAttribute('aria-pressed', 'true');
+    await confirm.click();
+    const confirmation = creator.getByRole('alertdialog');
+    await expect(confirmation.getByLabel('Location')).toHaveValue('The library');
+    await creator.route(`${api}/confirm`, async route => {
+      // Let the admin change the location after the creator submits confirmation.
+      await expect(await page.request.patch(api, { data: { meetingSpot: 'Library north doors' } })).toBeOK();
+      await route.continue();
+    }, { times: 1 });
+    await confirmation.getByRole('button', { name: 'Confirm this time' }).click();
+    const calendar = creator.getByRole('link', { name: 'Add to Google Calendar' });
+    await expect(calendar).toBeVisible();
+    expect(await (await page.request.get(api)).json()).toMatchObject({ meetingSpot: 'Library north doors' });
+
+    // Another member's edit must also clear the creator's locally confirmed view.
+    await page.goto(detail);
+    await page.getByRole('button', { name: 'Edit meetup' }).click();
+    const adminEdit = page.getByRole('dialog', { name: 'Edit meetup' });
+    await adminEdit.getByLabel('Description').clear();
+    await adminEdit.getByLabel('Location').fill('The park');
+    await adminEdit.getByRole('button', { name: 'Save changes' }).click();
+    await expect(creator.getByText('The park', { exact: true })).toBeVisible();
+    await expect(editedDescription).toHaveCount(0);
+    await expect(calendar).toBeVisible();
+
+    await page.getByRole('button', { name: 'Edit meetup' }).click();
+    await adminEdit.getByLabel('Date').fill(endDate);
+    await expect(adminEdit.getByText(/clear.*confirmation.*proposal.*RSVP/i)).toBeVisible();
+    await adminEdit.getByRole('button', { name: 'Cancel' }).click();
+    await expect(adminEdit).toBeHidden();
+    await expect(page.getByRole('link', { name: 'Add to Google Calendar' })).toBeVisible();
+    await page.getByRole('button', { name: 'Edit meetup' }).click();
+    await expect(adminEdit.getByLabel('Date')).toHaveValue(startDate);
+    await adminEdit.getByLabel('Date').fill(endDate);
+    await adminEdit.getByRole('button', { name: 'Save changes' }).click();
+    await expect(calendar).toHaveCount(0);
+    await expect(viewer.getByText(/hasn’t proposed a time yet/)).toBeVisible();
+    const updated = await (await page.request.get(api)).json();
+    expect(updated).toMatchObject({ startDate: endDate, endDate, confirmedStart: null, proposedStart: null, meetingSpot: 'The park' });
+
+    await page.getByRole('button', { name: 'Delete meetup' }).click();
+    const deletion = page.getByRole('alertdialog', { name: 'Delete meetup' });
+    await expect(deletion.getByText(/Weekend board games/)).toBeVisible();
+    await deletion.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('heading', { name: 'Weekend board games' })).toBeVisible();
+    await page.getByRole('button', { name: 'Delete meetup' }).click();
+    await deletion.getByRole('button', { name: 'Delete meetup' }).click();
+    await expect(page).toHaveURL(`${app.origin}/`);
+    await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
+    await expect(page.getByText('No meetups yet.', { exact: false })).toBeVisible();
+    await expect(viewer.getByRole('alert')).toHaveText(/meetup.*found/i);
+    await expect(viewer.getByRole('heading', { name: 'Weekend board games' })).toHaveCount(0);
+  } finally {
+    await Promise.all([creator.close(), viewer.close()]);
+  }
+});
+
 app('nearby dates load with the organizer’s time chooser and can be proposed', async ({ app, page }) => {
   const title = 'A nearby meetup';
   const requested = new Date(Date.now() + 7 * 86_400_000);

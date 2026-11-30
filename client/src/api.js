@@ -26,14 +26,17 @@ export function useResource(path, api = request) {
       })
       .catch((error) => {
         if (!controller.signal.aborted) {
-          setResult((previous) => ({ path, data: previous.path === path ? previous.data : null, error: error.message, revision }));
+          setResult((previous) => ({
+            path, data: previous.path === path ? previous.data : null,
+            error: error.message, errorStatus: error.status, revision,
+          }));
         }
       });
     return () => controller.abort();
   }, [path, api, revision]);
 
   const current = result.path === path ? result : { data: null, error: '' };
-  return { data: current.data, error: current.error, refresh, refreshing: current.revision !== revision };
+  return { data: current.data, error: current.error, errorStatus: current.errorStatus, refresh, refreshing: current.revision !== revision };
 }
 
 export function useAction() {
