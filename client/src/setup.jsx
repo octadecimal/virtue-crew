@@ -1,0 +1,268 @@
+import { useHookstate } from '@hookstate/core';
+import { Calendar, CalendarDays, Lock, MessageCircle, Phone, Repeat, UsersRound } from 'lucide-react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
+import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
+import { useAction, useResource } from './api.js';
+import { FreeTimeEditor } from './free-time.jsx';
+import { setupDestination } from './navigation.js';
+import { MeetupAreas, profileChanges, profileForm, ProfilePhotoPicker, SharingFields } from './profile.jsx';
+import { photoPrefix } from './profile-photo.js';
+import { Brand, Button, Feedback, Field, Loading, RequestError } from './ui.jsx';
+
+const steps = [
+  {
+    title: 'Welcome to Virtue Crew',
+    summary: 'We’re glad you’re here. Whether you’re at Virtue now or have spent time here before, we’re a crew of people in recovery who support each other and stay connected.',
+    invitation: 'This is an invite-only space. You choose what you share. When you’re ready, say hello to the crew.',
+    groupNorm: 'Just like in a treatment group, what’s said in the crew stays in the crew.',
+    independence: 'Virtue Crew is independent. It is not affiliated with or endorsed by Virtue Recovery Center. No Virtue Recovery Center staff are members or have access to the site.',
+    featuresTitle: 'What you can do with Virtue Crew',
+    features: [
+      {
+        title: 'Stay Connected',
+        Icon: UsersRound,
+        description: 'Staying connected is one of the most important parts of recovery. Virtue Crew helps us keep in touch and support each other in staying sober.',
+      },
+      {
+        title: 'Meetups',
+        Icon: CalendarDays,
+        description: 'Plan or join an in-person or virtual meetup. Virtue Crew finds where members’ schedules overlap and suggests days and times when the most people can meet.',
+      },
+      {
+        title: 'Chat',
+        Icon: MessageCircle,
+        description: 'Send a message to the whole crew or talk privately with one person.',
+      },
+      {
+        title: 'Reach Out',
+        Icon: Phone,
+        description: 'Need someone to talk to? Open Crew and look for the ‘Available to call’ badge. Members choose when to show it.',
+      },
+      {
+        title: 'Privacy',
+        Icon: Lock,
+        description: 'You choose how much to share. Keep your phone number and email private, or share them with selected members or the whole crew.',
+      },
+    ],
+  },
+  {
+    title: 'What should the crew call you?',
+    summary: 'You can change your display name anytime in your Profile Settings.',
+  },
+  {
+    title: 'How your free time works',
+    summary: 'Your exact hours stay private. We use them to suggest meetup times, and you choose whether to go.',
+    followUp: 'On the next screen, you can add your free time or skip it for now. You can add or change your hours anytime in My Free Time.',
+    featuresTitle: 'Two ways to add free time',
+    features: [
+      {
+        title: 'Every week',
+        Icon: Repeat,
+        description: 'Free every Tuesday evening? Enter your hours once, and they’ll repeat every Tuesday.',
+      },
+      {
+        title: 'Just one day',
+        Icon: Calendar,
+        description: 'Free this Saturday afternoon? Add it for that day only.',
+      },
+    ],
+  },
+  {
+    title: 'Add your free time',
+    summary: 'Times are shown in Pacific time. Your exact hours stay private. You can update your availability anytime in My Free Time.',
+  },
+  {
+    title: 'Where would you like to meet?',
+    summary: 'Choose any areas that work for you, including Virtual. Your choices are private and you can change them anytime in your Profile Settings.',
+  },
+  {
+    title: 'Choose what you share',
+    summary: 'Your phone number and email are optional. You choose who can see each one. You can change these choices anytime in your Profile Settings.',
+  },
+  {
+    title: 'Tell the crew a little about you',
+    summary: 'Only crew members can see your bio. You can leave this blank for now. You can add or edit your bio anytime in your Profile Settings.',
+  },
+];
+
+const sharingKeys = [
+  'phone', 'email', 'phoneAudience', 'emailAudience', 'phoneMemberIds', 'emailMemberIds', 'shareChat',
+];
+const setupFormId = 'setup-step-form';
+const fieldsForStep = { 2: ['displayName'], 5: ['areas'], 6: sharingKeys, 7: ['aboutMe'] };
+
+export function SetupWizard() {
+  const { member, setMember, api, crew } = useOutletContext();
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const [step, setStep] = useState(member.setupStep || 1);
+  const save = useAction();
+  const shell = useRef(null);
+  const heading = useRef(null);
+  const title = steps[step - 1].title;
+
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const frame = shell.current;
+    const resize = () => frame.style.setProperty('--setup-viewport-height',
+      viewport.scale === 1 ? viewport.height + 'px' : '100dvh');
+    resize();
+    viewport.addEventListener('resize', resize);
+    return () => viewport.removeEventListener('resize', resize);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (member.setupStep) return;
+    save.run(async () => {
+      const updated = await api('/me', { method: 'PATCH', body: { setupStep: 1 } });
+      if (heading.current) setMember(updated);
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    document.title = title + ' · Virtue Crew';
+    heading.current.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }, [title]);
+
+  async function advance(values = {}, skippedFreeTime) {
+    const finished = step === steps.length;
+    const body = { ...values, setupStep: finished ? 0 : step + 1 };
+    if (skippedFreeTime !== undefined) body.setupSkippedFreeTime = skippedFreeTime;
+
+    const updated = await api('/me', { method: 'PATCH', body });
+    if (!heading.current) return;
+    setMember(updated);
+    if (finished) navigate(setupDestination(params, updated), { replace: true, state: { setupComplete: true } });
+    else setStep(step + 1);
+  }
+
+  return (
+    <div className="shell-width setup-shell" ref={shell}>
+      <header className="setup-header">
+        <div className="flex items-center justify-between gap-2">
+          <Brand />
+          {save.pending ? <Button variant="setup-close" disabled>Close setup</Button> : (
+            <Link to="/profile" state={params.has('next') ? { setupSearch: params.toString() } : undefined}
+              className="button setup-close">Close setup</Link>
+          )}
+        </div>
+        <p className="eyebrow mt-1" id="setup-step-count">Step {step} of {steps.length}</p>
+        <h1 id="setup-title" ref={heading} tabIndex={-1} aria-describedby="setup-step-count">{title}</h1>
+        <progress className="setup-progress" aria-label="Setup progress" value={step} max={steps.length} />
+      </header>
+      <SetupStep key={step} step={step} member={member} crew={crew} api={api} save={save}
+        advance={advance} back={() => {
+          save.clear();
+          setStep(step - 1);
+        }} />
+    </div>
+  );
+}
+
+function SetupStep({ step, member, crew, api, save, advance, back }) {
+  const [initial] = useState(() => profileForm(member));
+  const form = useHookstate(() => profileForm({
+    ...member, displayName: step === 2 && member.setupNamePending ? '' : member.displayName,
+  }));
+  const availability = useResource(step === 4 ? '/me/availability' : null, api);
+
+  const photoAction = useAction();
+  const [draftPhoto, setDraftPhoto] = useState();
+  const pending = save.pending || photoAction.pending;
+
+  function submit(event) {
+    event.preventDefault();
+    if (pending) return;
+    save.run(() => {
+      const values = Object.fromEntries((fieldsForStep[step] ?? []).map((key) => [key, form[key].get({ noproxy: true })]));
+      const changes = profileChanges(values, initial);
+      for (const key of ['shareChat', 'aboutMe']) {
+        if (changes[key] === initial[key]) delete changes[key];
+      }
+      if (changes.areas?.length === initial.areas.length && changes.areas.every((area) => initial.areas.includes(area))) {
+        delete changes.areas;
+      }
+      if (draftPhoto !== undefined) changes.photo = draftPhoto?.slice(photoPrefix.length) ?? null;
+      return advance(changes);
+    });
+  }
+
+  const { summary, invitation, groupNorm, independence, featuresTitle, features, followUp } = steps[step - 1];
+  return (
+    <>
+      <main className="setup-wizard" aria-labelledby="setup-title" tabIndex={0}>
+        <div className="mb-5">
+          <p className="subtitle">{summary}</p>
+          {invitation && <p className="subtitle mt-3">{invitation}</p>}
+          {groupNorm && <p className="subtitle mt-3">{groupNorm}</p>}
+          {independence && <p className="subtitle mt-3">{independence}</p>}
+        </div>
+        {features && (
+          <section className="panel" aria-labelledby="setup-features">
+            <h2 id="setup-features">{featuresTitle}</h2>
+            <div className="mt-3 divide-y divide-border">
+              {features.map(({ title, Icon, description }) => (
+                <div key={title} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
+                  <Icon size={18} className="mt-0.5 shrink-0 text-muted" aria-hidden="true" />
+                  <div>
+                    <h3>{title}</h3>
+                    <p className="mt-1 text-sm text-muted">{description}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+        {followUp && <p className="subtitle mt-4">{followUp}</p>}
+        {step === 4 ? (
+          <>
+            {availability.error && <RequestError onRetry={availability.refresh}>{availability.error}</RequestError>}
+            {!availability.data && !availability.error && <Loading />}
+            {availability.data && (
+              <FreeTimeEditor data={availability.data} api={api} save={save} formId={setupFormId}
+                onSave={(hasFreeTime) => advance({}, !hasFreeTime)} />
+            )}
+          </>
+        ) : (
+          <form id={setupFormId} className="grid gap-4" onSubmit={submit}>
+            {step === 2 && <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80}
+              hint="This is the name the crew will see. A first name or nickname is fine."
+              value={form.displayName.get()} disabled={pending} onChange={(event) => form.displayName.set(event.target.value)} />}
+            {step === 5 && <MeetupAreas form={form} disabled={pending} />}
+            {step === 6 && <SharingFields form={form} crew={crew} member={member} disabled={pending} withContactFields />}
+            {step === 7 && (
+              <>
+                <Field as="textarea" label="About Me" name="aboutMe" optional rows={4} maxLength={aboutMeMaxLength}
+                  hint="For example, “I like morning walks and I’m always up for coffee.”" className="resize-y"
+                  value={form.aboutMe.get()} disabled={pending} onChange={(event) => form.aboutMe.set(event.target.value)} />
+                <ProfilePhotoPicker displayName={member.displayName} savedPhoto={member.photoUrl}
+                  draftPhoto={draftPhoto} setDraftPhoto={setDraftPhoto} photoAction={photoAction} disabled={pending}>
+                  <p className="mt-2 text-xs text-muted">
+                    A photo helps the crew put a face to your name and makes introductions feel more personal. It’s encouraged and completely optional.
+                    If you don’t have a photo, we’ll show your initials. You can add or change your photo anytime in your Profile Settings.
+                  </p>
+                </ProfilePhotoPicker>
+              </>
+            )}
+          </form>
+        )}
+      </main>
+      <footer className="setup-footer">
+        <Feedback action={save} />
+        <div className="setup-actions">
+          <Button variant="quiet" disabled={pending || step === 1} onClick={back}>Back</Button>
+          <div className="ml-auto flex flex-wrap justify-end gap-2">
+            {step >= 4 && step < steps.length && <Button variant="quiet" disabled={pending}
+              onClick={() => save.run(() => advance({}, step === 4 ? true : undefined))}>Skip for now</Button>}
+            <Button type="submit" form={setupFormId} disabled={pending || (step === 4 && !availability.data)}>
+              {step === steps.length ? 'Finish setup' : 'Continue'}
+            </Button>
+          </div>
+        </div>
+      </footer>
+    </>
+  );
+}

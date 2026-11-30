@@ -372,3 +372,33 @@ export class AdminRecordIdSequences1760000000013 implements MigrationInterface {
     // Earlier releases support this schema. Keep the sequence so deleted IDs stay retired on rollback.
   }
 }
+
+export class MemberSetup1760000000013 implements MigrationInterface {
+  async up(db: QueryRunner): Promise<void> {
+    await db.query('ALTER TABLE members ADD COLUMN setup_required INTEGER NOT NULL DEFAULT 0 CHECK (setup_required IN (0, 1))');
+    await db.query('ALTER TABLE members ADD COLUMN setup_step INTEGER NOT NULL DEFAULT 0 CHECK (setup_step BETWEEN 0 AND 7)');
+    await db.query('ALTER TABLE members ADD COLUMN setup_skipped_free_time INTEGER NOT NULL DEFAULT 0 CHECK (setup_skipped_free_time IN (0, 1))');
+  }
+
+  async down(db: QueryRunner): Promise<void> {
+    await db.query('ALTER TABLE members DROP COLUMN setup_skipped_free_time');
+    await db.query('ALTER TABLE members DROP COLUMN setup_step');
+    await db.query('ALTER TABLE members DROP COLUMN setup_required');
+  }
+}
+
+export class MemberSetupName1760000000014 implements MigrationInterface {
+  async up(db: QueryRunner): Promise<void> {
+    await db.query('ALTER TABLE members ADD COLUMN setup_name_pending INTEGER NOT NULL DEFAULT 0 CHECK (setup_name_pending IN (0, 1))');
+    await db.query(`
+      UPDATE members SET setup_name_pending = 1
+      WHERE setup_required = 1 AND setup_step IN (1, 2)
+        AND has_edited_profile = 0 AND display_name = 'Crew member'
+        AND EXISTS (SELECT 1 FROM access_links WHERE kind = 'invite' AND used_by = members.id)
+    `);
+  }
+
+  async down(db: QueryRunner): Promise<void> {
+    await db.query('ALTER TABLE members DROP COLUMN setup_name_pending');
+  }
+}

@@ -53,7 +53,7 @@ export function HeaderChangelog({ api }) {
       }}>
         <div className="changelog-heading">
           <h2 id="header-changelog-title" className="text-lg">Changelog</h2>
-          <button type="button" className="guide-icon" aria-label="Close changelog" onClick={() => dialog.current.close()}>
+          <button type="button" className="changelog-close" aria-label="Close changelog" onClick={() => dialog.current.close()}>
             <X size={20} aria-hidden="true" />
           </button>
         </div>

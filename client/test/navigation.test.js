@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { signInDestination } from '../src/navigation.js';
+import { setupDestination, signInDestination } from '../src/navigation.js';
 
 const freshMember = { hasEditedProfile: false };
 const from = (path) => signInDestination(new URLSearchParams({ next: path }), freshMember);
@@ -26,4 +26,16 @@ test('sign-in falls back to the member’s landing page for external references 
   }
   assert.equal(signInDestination(new URLSearchParams(), freshMember), '/profile');
   assert.equal(signInDestination(new URLSearchParams(), { hasEditedProfile: true }), '/');
+});
+
+test('onboarding preserves a signed-in destination and uses a free-time fallback', () => {
+  const member = { setupRequired: true, setupSkippedFreeTime: true };
+  const next = '/meetups/42?view=day#suggestions';
+  const pending = signInDestination(new URLSearchParams({ next }), member);
+  const url = new URL(pending, 'https://virtue-crew.invalid');
+  assert.equal(url.pathname, '/setup');
+  assert.equal(setupDestination(url.searchParams, member), next);
+  assert.equal(signInDestination(new URLSearchParams({ next: pending }), member), pending);
+  assert.equal(setupDestination(new URLSearchParams({ next: '//outside.example/crew' }), member), '/crew');
+  assert.equal(setupDestination(new URLSearchParams(), { setupSkippedFreeTime: false }), '/');
 });
