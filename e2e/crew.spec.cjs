@@ -1332,6 +1332,7 @@ app('only root can permanently delete a member after confirmation', async ({ app
     await expect(page.getByText('Member account permanently deleted.')).toBeVisible();
     await expect(alex).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'New password reset' })).toHaveCount(0);
+    await expect(page.getByText('Password reset link generated.')).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Password reset link #1' })).toHaveCount(0);
     await expect(history.getByText('Alex’s group message')).toHaveCount(0);
     await expect(history.getByText('Another group message')).toBeVisible();

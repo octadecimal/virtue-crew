@@ -253,7 +253,10 @@ function AdminSection({ section }) {
   }
 
   function refreshAfterDeletion(id) {
-    if (generated.get()?.memberId === id) generated.set(null);
+    if (generated.get()?.memberId === id) {
+      generated.set(null);
+      action.clear();
+    }
     links.refresh();
   }
 
