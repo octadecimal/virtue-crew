@@ -1055,6 +1055,8 @@ app('members can open the privacy policy from Profile or a direct link', async (
   await expect(page).toHaveURL(`${app.origin}/privacy`);
   const main = page.getByRole('main');
   await expect(main.getByRole('heading', { name: 'Privacy policy', level: 1 })).toBeVisible();
+  await expect(main.getByText(/free and open source under the MIT License/i)).toBeVisible();
+  await expect(main.getByRole('link', { name: 'review the source code on GitHub' })).toHaveAttribute('href', 'https://github.com/octadecimal/virtue-crew');
   await expect(main.getByRole('heading', { name: 'Community privacy', level: 2 })).toBeVisible();
   await expect(main.getByRole('heading', { name: 'Data privacy', level: 2 })).toBeVisible();
   await expect(main.getByRole('heading', { name: 'Account activity log' })).toBeVisible();

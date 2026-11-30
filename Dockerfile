@@ -16,6 +16,7 @@ ENV NODE_ENV=production \
     PORT=8080 \
     DB_PATH=/data/virtue-crew.sqlite
 RUN install -d -o node -g node /data
+COPY LICENSE ./
 COPY --from=build /app/node_modules/ node_modules/
 COPY --from=build /app/server/package.json server/package.json
 COPY --from=build /app/server/dist/ server/dist/

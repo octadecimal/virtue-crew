@@ -6,8 +6,9 @@ export function PrivacyPolicy() {
     <article className="max-w-2xl">
       <Link to="/profile" className="back-link"><span aria-hidden="true" className="mr-1">←</span>Back to Profile</Link>
       <Intro title="Privacy policy"
-        summary="Crew members can see that you’re part of Virtue Crew. Even seeing your name here can tell someone something personal about your recovery. We ask everyone to treat that knowledge with care." />
+        summary="Crew members can see that you’re part of Virtue Crew. Please ask before sharing another member’s participation or anything they share here." />
       <div className="space-y-6">
+        <p>Virtue Crew is free and open source under the MIT License. You can <a className="text-link" href="https://github.com/octadecimal/virtue-crew">review the source code on GitHub</a>. Contributions are welcome.</p>
         <section className="space-y-2">
           <h2>Community privacy</h2>
           <p>What’s said in the crew stays in the crew. That goes for who’s here, too. Before you tell anyone outside the crew that you saw a member here or at a meetup, ask that member’s permission.</p>
