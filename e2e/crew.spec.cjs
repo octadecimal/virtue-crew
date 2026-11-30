@@ -483,6 +483,17 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     }
   }
 
+  async function messagePoint(log) {
+    return log.getByText(/A direct message/).evaluate(body => {
+      const message = body.getBoundingClientRect();
+      const viewport = body.closest('.chat-history').getBoundingClientRect();
+      const x = (message.left + message.right) / 2;
+      const y = (Math.max(viewport.top, message.top) + Math.min(viewport.bottom, message.bottom)) / 2;
+      if (document.elementFromPoint(x, y) !== body) throw new Error('Touch point is outside the message body');
+      return { x, y };
+    });
+  }
+
   try {
     await expect(await moderator.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
     await createViewer(moderator, mobile, origin, 'touch-chat-actions', 'Morgan');
@@ -492,42 +503,49 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await expect(await mobile.request.post(path, {
       data: { body: 'A direct message\n' + 'Swipe past this line\n'.repeat(40), clientId: 'direct' },
     })).toBeOK();
-    const touchPage = await mobile.newPage();
     const page = await moderator.newPage();
-    await touchPage.goto(`${origin}/chat/dm/${admin.id}`);
-    await expect(touchPage.getByText('Press and hold a message for actions.')).toBeVisible();
-    await expect(touchPage.getByText('Reconnecting to chat…')).toHaveCount(0);
     await page.goto(`${origin}/chat/dm/${member.id}`);
     await expect(page.getByText(/A direct message/)).toBeVisible();
     await expect(page.getByText('Reconnecting to chat…')).toHaveCount(0);
-    await touchPage.clock.install();
 
-    const session = await mobile.newCDPSession(touchPage);
-    const log = touchPage.getByRole('log');
-    const more = log.getByRole('button', { name: 'Message actions' });
+    const swipePage = await mobile.newPage();
+    await swipePage.goto(`${origin}/chat/dm/${admin.id}`);
+    await expect(swipePage.getByText('Reconnecting to chat…')).toHaveCount(0);
+    const swipeLog = swipePage.getByRole('log');
+    const more = swipeLog.getByRole('button', { name: 'Message actions' });
     expect((await more.boundingBox()).width).toBeLessThanOrEqual(1);
-    await log.focus();
-    await touchPage.keyboard.press('Tab');
-    await touchPage.keyboard.press('Tab');
+    await swipeLog.focus();
+    await swipePage.keyboard.press('Tab');
+    await swipePage.keyboard.press('Tab');
     await expect(more).toBeFocused();
     expect((await more.boundingBox()).width).toBeGreaterThanOrEqual(44);
-    await log.focus();
-    const point = async () => {
-      const box = await log.boundingBox();
-      return { x: box.x + box.width * 0.65, y: box.y + box.height * 0.55 };
-    };
-    const touch = (type, ...touchPoints) => session.send('Input.dispatchTouchEvent', { type, touchPoints });
-    const swipe = await point();
-    await touch('touchStart', swipe);
-    await touch('touchMove', { x: swipe.x, y: swipe.y + 90 });
-    await touchPage.clock.fastForward(600);
-    await touch('touchEnd');
-    await expect(touchPage.getByRole('dialog', { name: 'Message actions' })).toHaveCount(0);
+    await swipeLog.press('Home');
+    const scrollTop = () => swipeLog.evaluate(node => node.scrollTop);
+    await expect.poll(scrollTop).toBe(0);
+    const swipeSession = await mobile.newCDPSession(swipePage);
+    const swipe = await messagePoint(swipeLog);
+    await swipeSession.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [swipe] });
+    await swipeSession.send('Input.dispatchTouchEvent', {
+      type: 'touchMove', touchPoints: [{ x: swipe.x, y: swipe.y - 90 }],
+    });
+    await expect.poll(scrollTop).toBeGreaterThan(0);
+    const swipeSheet = swipePage.getByRole('dialog', { name: 'Message actions' });
+    await expect(swipeSheet.waitFor({ state: 'visible', timeout: 650 })).rejects.toThrow(/Timeout 650ms exceeded/);
+    await swipeSession.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(swipeSheet).toHaveCount(0);
+    await swipePage.close();
 
-    await touch('touchStart', await point());
-    await touchPage.clock.fastForward(600);
-    await touch('touchEnd');
+    // Use a fresh page so compositor momentum from the swipe cannot affect the hold.
+    const touchPage = await mobile.newPage();
+    await touchPage.goto(`${origin}/chat/dm/${admin.id}`);
+    await expect(touchPage.getByText('Press and hold a message for actions.')).toBeVisible();
+    await expect(touchPage.getByText('Reconnecting to chat…')).toHaveCount(0);
+    const log = touchPage.getByRole('log');
+    const holdSession = await mobile.newCDPSession(touchPage);
     const sheet = touchPage.getByRole('dialog', { name: 'Message actions' });
+    await holdSession.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [await messagePoint(log)] });
+    await expect(sheet).toBeVisible();
+    await holdSession.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await expect(sheet).toBeVisible();
     await expect(sheet.getByText(/A direct message/)).toHaveCount(0);
     await expect(sheet).not.toHaveAttribute('aria-describedby');
@@ -545,6 +563,9 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     const moderationSheet = page.getByRole('dialog', { name: 'Message actions' });
     await expectActionRow(moderationSheet, ['Delete', 'Cancel']);
     await expect(moderationSheet.getByText('Edited in the DM', { exact: true })).toHaveCount(0);
+    await page.touchscreen.tap(10, 10);
+    await expect(moderationSheet).toHaveCount(0);
+    await page.getByRole('log').getByRole('button', { name: 'Message actions' }).press('Enter');
     await moderationSheet.getByRole('button', { name: 'Delete', exact: true }).tap();
     const confirmation = page.getByRole('alertdialog', { name: 'Delete message?' });
     await expect(confirmation.getByText('Edited in the DM', { exact: true })).toBeVisible();

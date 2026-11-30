@@ -597,6 +597,7 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, onAuthor, muta
   const back = useRef(null);
   const trigger = useRef(null);
   const gesture = useRef(null);
+  const backdropPressed = useRef(false);
   const heading = useId();
   const excerpt = useId();
 
@@ -625,6 +626,7 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, onAuthor, muta
 
   function open(mode, element) {
     trigger.current = element ?? trigger.current;
+    backdropPressed.current = false;
     setError('');
     if (mode === 'sheet') onSheetOpen();
     if (mode === 'edit') {
@@ -654,6 +656,12 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, onAuthor, muta
     const start = gesture.current;
     if (start?.pointerId === event.pointerId
       && Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) > 10) stopHold();
+  }
+
+  function isBackdrop({ currentTarget, target, clientX, clientY }) {
+    if (target !== currentTarget) return false;
+    const { left, right, top, bottom } = currentTarget.getBoundingClientRect();
+    return clientX < left || clientX > right || clientY < top || clientY > bottom;
   }
 
   function close() {
@@ -734,10 +742,13 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, onAuthor, muta
         <dialog ref={dialog} className={`dialog chat-action-dialog${sheet ? ' chat-action-sheet' : ''}`}
           role={sheet ? 'dialog' : 'alertdialog'} aria-labelledby={heading} aria-describedby={sheet ? undefined : excerpt}
           onCancel={event => { event.preventDefault(); close(); }}
+          onPointerDown={event => { backdropPressed.current = isBackdrop(event); }}
+          onPointerCancel={() => { backdropPressed.current = false; }}
           onClick={event => {
-            if (event.target !== dialog.current) return;
-            const { left, right, top, bottom } = dialog.current.getBoundingClientRect();
-            if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) close();
+            // Releasing the long press can send a click to the newly opened backdrop.
+            const clickedBackdrop = backdropPressed.current && isBackdrop(event);
+            backdropPressed.current = false;
+            if (clickedBackdrop) close();
           }}>
           <h2 id={heading}>{sheet ? 'Message actions' : 'Delete message?'}</h2>
           {!sheet && (
