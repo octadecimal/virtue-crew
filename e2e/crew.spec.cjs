@@ -564,8 +564,28 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await sheetEdit.tap();
     const editor = log.getByRole('textbox', { name: 'Edit message' });
     await expect(editor).toBeFocused();
+    const topGap = () => editor.evaluate(input =>
+      Math.abs(input.closest('li').getBoundingClientRect().top - input.closest('[role=log]').getBoundingClientRect().top));
+    await expect.poll(topGap).toBeLessThanOrEqual(1);
+    const originalHeight = (await log.boundingBox()).height;
+    await touchPage.evaluate(() => {
+      Object.defineProperty(window.visualViewport, 'height', { value: 420, configurable: true });
+      window.visualViewport.dispatchEvent(new Event('resize'));
+    });
+    await expect.poll(async () => (await log.boundingBox()).height).toBeLessThan(originalHeight);
+    await expect.poll(topGap).toBeLessThanOrEqual(1);
+    await expect(editor).toBeInViewport();
+    await expect(editor).toBeFocused();
+    await touchPage.evaluate(() => {
+      delete window.visualViewport.height;
+      window.visualViewport.dispatchEvent(new Event('resize'));
+    });
+    await expect.poll(async () => (await log.boundingBox()).height).toBe(originalHeight);
+    await expect.poll(topGap).toBeLessThanOrEqual(1);
     await editor.fill('Edited in the DM');
     await log.getByRole('button', { name: 'Save' }).click();
+    await expect(editor).toHaveCount(0);
+    await expect.poll(() => log.evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
     await expect(page.getByRole('log').getByText('Edited in the DM', { exact: true })).toBeVisible();
     await page.getByRole('log').getByRole('button', { name: 'Message actions' }).press('Enter');
     const moderationSheet = page.getByRole('dialog', { name: 'Message actions' });
