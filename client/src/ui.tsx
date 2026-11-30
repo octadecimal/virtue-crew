@@ -76,9 +76,12 @@ export function Field({ label, optional, hint, ...control }: FieldProps) {
   );
 }
 
-type SettingProps = { title: ReactNode; description?: ReactNode; checked: boolean; onCheckedChange: (checked: boolean) => void; disabled?: boolean };
+type SettingProps = {
+  title: ReactNode; description?: ReactNode; checked: boolean;
+  onCheckedChange: (checked: boolean) => void; disabled?: boolean; busy?: boolean;
+};
 
-export function Setting({ title, description, checked, onCheckedChange, disabled }: SettingProps) {
+export function Setting({ title, description, checked, onCheckedChange, disabled, busy }: SettingProps) {
   const id = useId();
   return (
     <div className="setting">
@@ -86,7 +89,8 @@ export function Setting({ title, description, checked, onCheckedChange, disabled
         <strong id={`${id}-label`}>{title}</strong>
         {description && <span id={`${id}-help`}>{description}</span>}
       </label>
-      <Switch.Root id={id} checked={checked} disabled={disabled} onCheckedChange={onCheckedChange}
+      <Switch.Root id={id} checked={checked} disabled={disabled} aria-disabled={busy || undefined}
+        onCheckedChange={busy ? undefined : onCheckedChange}
         aria-labelledby={`${id}-label`} aria-describedby={description ? `${id}-help` : undefined} className="switch">
         <Switch.Thumb className="switch-thumb" />
       </Switch.Root>

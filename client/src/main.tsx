@@ -246,9 +246,9 @@ function Crew() {
 }
 
 function CrewMember() {
-  const { api, member } = useOutletContext<AppContext>();
+  const { api, member, setMember } = useOutletContext<AppContext>();
   const { id } = useParams();
-  const { data, error, refresh } = useCrewProfile(id, api);
+  const { data, error, refresh, refreshing } = useCrewProfile(id, api);
 
   return (
     <>
@@ -265,7 +265,8 @@ function CrewMember() {
             <Intro title={data.displayName} />
           </div>
           <PrivateMessage person={data} viewerId={member.id} />
-          <CrewProfileDetails person={data} />
+          <CrewProfileDetails person={data} api={api} viewerId={member.id} setMember={setMember}
+            refresh={refresh} refreshing={refreshing} />
         </>
       )}
     </>

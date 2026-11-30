@@ -1,11 +1,21 @@
 import { Mail, MessageCircle, Phone } from 'lucide-react';
 import { useEffect } from 'react';
 import { Link, type LinkProps } from 'react-router-dom';
-import { useResource, type ApiRequest } from './api';
-import type { CrewMember } from './app-types';
+import { requireJson, useAction, useResource } from './api';
+import type { ApiRequest } from './api';
+import type { CrewMember, Member, SetMember } from './app-types';
+import { Feedback, Setting } from './ui';
+
+const contactLabels = [['phone', 'phone number'], ['email', 'email address']] as const;
+type ContactGrants = Partial<Record<typeof contactLabels[number][0], boolean>>;
+type CrewProfile = CrewMember & { contactSharing?: ContactGrants };
+type CrewProfileDetailsProps = {
+  person: CrewProfile; heading?: 'h2' | 'h3'; api: ApiRequest; viewerId: number;
+  setMember: SetMember; refresh: () => void; refreshing: boolean;
+};
 
 export function useCrewProfile(id: string | number | undefined, api: ApiRequest) {
-  const resource = useResource<CrewMember>(`/crew/${encodeURIComponent(String(id))}`, api);
+  const resource = useResource<CrewProfile>(`/crew/${encodeURIComponent(String(id))}`, api);
   const { refresh } = resource;
   useEffect(() => {
     const timer = setInterval(refresh, 30_000);
@@ -38,7 +48,7 @@ export function CrewContact({ person, directory }: { person: CrewMember; directo
   );
 }
 
-export function CrewProfileDetails({ person, heading: Heading = 'h2' }: { person: CrewMember; heading?: 'h2' | 'h3' }) {
+export function CrewProfileDetails({ person, heading: Heading = 'h2', api, viewerId, setMember, refresh, refreshing }: CrewProfileDetailsProps) {
   return (
     <>
       {person.aboutMe && (
@@ -53,7 +63,36 @@ export function CrewProfileDetails({ person, heading: Heading = 'h2' }: { person
           <CrewContact person={person} />
         </section>
       )}
+      {person.contactSharing && person.id !== viewerId && (
+        <ContactSharing key={person.id} person={person} contactSharing={person.contactSharing} heading={Heading} api={api} viewerId={viewerId}
+          setMember={setMember} refresh={refresh} refreshing={refreshing} />
+      )}
     </>
+  );
+}
+
+function ContactSharing({ person, contactSharing, heading: Heading, api, viewerId, setMember, refresh, refreshing }: CrewProfileDetailsProps & {
+  contactSharing: ContactGrants; heading: NonNullable<CrewProfileDetailsProps['heading']>;
+}) {
+  const save = useAction();
+  return (
+    <section className="panel mt-4">
+      <Heading className="font-semibold">What I Share</Heading>
+      {contactLabels.map(([field, label]) => {
+        const shared = contactSharing[field];
+        if (shared === undefined) return null;
+        return <Setting key={field} title={`Share my ${label} with ${person.displayName}`}
+          checked={shared} busy={save.pending || refreshing}
+          onCheckedChange={next => save.run(async () => {
+            const updated = requireJson(await api<Member>(`/me/contact-grants/${person.id}/${field}`, {
+              method: 'PUT', body: { ownerId: viewerId, shared: next },
+            }));
+            setMember(updated);
+            refresh();
+          })} />;
+      })}
+      {(save.pending || save.error) && <Feedback action={save} />}
+    </section>
   );
 }
 

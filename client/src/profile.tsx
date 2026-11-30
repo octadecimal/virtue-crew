@@ -16,7 +16,11 @@ const memberNames = new Intl.ListFormat('en', { style: 'long', type: 'conjunctio
 type ContactFieldName = typeof contactFields[number];
 type ProfileValues = Pick<Member, 'displayName' | 'phone' | 'email' | 'aboutMe' | 'areas' | 'phoneAudience' | 'emailAudience'
   | 'phoneMemberIds' | 'emailMemberIds' | 'shareChat'>;
-export type ProfileChanges = { [Key in keyof ProfileValues]?: Immutable<ProfileValues[Key]> } & { photo?: string | null };
+export type ProfileChanges = { [Key in keyof ProfileValues]?: Immutable<ProfileValues[Key]> } & {
+  photo?: string | null;
+  phoneExpectedMemberIds?: readonly number[];
+  emailExpectedMemberIds?: readonly number[];
+};
 type ProfileForm = State<ProfileValues>;
 type DraftPhoto = string | null | undefined;
 
@@ -39,6 +43,8 @@ export function profileChanges(values: ProfileChanges, member: ProfileValues): P
       || (sameAudience && ids?.length === member[memberIds].length
         && ids.every((id) => member[memberIds].includes(id)))) {
       delete body[memberIds];
+    } else {
+      body[`${field}ExpectedMemberIds`] = member[memberIds];
     }
     if (sameAudience) delete body[audience];
   }
@@ -49,6 +55,7 @@ export function Profile() {
   const { member, setMember, api, crew } = useOutletContext<AppContext>();
   const { state } = useLocation();
   const form = useHookstate(profileForm(member));
+  const [initial, setInitial] = useState(() => profileForm(member));
   const save = useAction();
   const logout = useAction();
   const notifications = useNotifications(api, member.id);
@@ -61,11 +68,12 @@ export function Profile() {
     event.preventDefault();
     if (photoBusy) return;
     save.run(async () => {
-      const body = profileChanges(form.get({ noproxy: true }), member);
+      const body = profileChanges(form.get({ noproxy: true }), initial);
       if (member.setupNamePending && !nameEdited) delete body.displayName;
       if (draftPhoto !== undefined) body.photo = draftPhoto?.slice(photoPrefix.length) ?? null;
       const updated = requireJson(await api<Member>('/me', { method: 'PATCH', body }));
       form.set(profileForm(updated));
+      setInitial(profileForm(updated));
       setMember(updated);
       setDraftPhoto(undefined);
       setNameEdited(false);

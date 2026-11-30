@@ -19,11 +19,13 @@ import { isoWindow, type Window } from './schedule';
 
 const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin', 'Virtual'];
 const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'phoneAudience', 'emailAudience',
-  'phoneMemberIds', 'emailMemberIds', 'shareChat', 'areas', 'photo', 'aboutMe', 'setupStep', 'setupAtCrewCode', 'setupSkippedFreeTime'];
+  'phoneMemberIds', 'emailMemberIds', 'phoneExpectedMemberIds', 'emailExpectedMemberIds',
+  'shareChat', 'areas', 'photo', 'aboutMe', 'setupStep', 'setupAtCrewCode', 'setupSkippedFreeTime'];
 const linkLifetime = 24 * 60 * 60 * 1000;
 const readChangelog = async () => require('./changelog.json');
 
 type ContactField = 'phone' | 'email';
+const contactFields = ['phone', 'email'] as const;
 
 async function contactGrants(db: EntityManager, ownerId: number) {
   const grants = await db.query<{ field: ContactField; member_id: number }[]>(`
@@ -34,11 +36,23 @@ async function contactGrants(db: EntityManager, ownerId: number) {
   return members;
 }
 
+function contactMemberIds(value: unknown) {
+  if (!Array.isArray(value) || value.some(id => !Number.isSafeInteger(id) || id < 1)) {
+    throw new BadRequestException('Choose crew members by ID.');
+  }
+  return [...new Set<number>(value)].sort((a, b) => a - b);
+}
+
+function sameContactGrants(left: number[], right: number[]) {
+  return left.length === right.length && left.every((id, index) => id === right[index]);
+}
+
 async function updateContactSharing(db: EntityManager, member: Member, body: Record<string, unknown>,
   field: ContactField, previousGrants: number[]) {
   const legacyKey = field === 'phone' ? 'sharePhone' : 'shareEmail';
   const audienceKey = `${field}Audience`;
   const grantsKey = `${field}MemberIds`;
+  const expectedKey = `${field}ExpectedMemberIds`;
   const previousAudience = member[`${field}_audience`];
   const legacy = legacyKey in body ? flag(body[legacyKey], `${field} sharing`) : undefined;
   let audience: ContactAudience = previousAudience;
@@ -55,26 +69,24 @@ async function updateContactSharing(db: EntityManager, member: Member, body: Rec
     audience = 'onlyMe';
   }
 
-  let grants = audience === 'selected' ? previousGrants : [];
-  if (grantsKey in body) {
-    const value = body[grantsKey];
-    if (!Array.isArray(value) || value.some(id => !Number.isSafeInteger(id) || id < 1)) {
-      throw new BadRequestException('Choose crew members by ID.');
-    }
-    if (value.length && audience !== 'selected') {
-      throw new BadRequestException('Choose Selected members to share with individual crew members.');
-    }
-    grants = [...new Set<number>(value)].sort((a, b) => a - b);
-    if (grants.length) {
-      const [{ count }] = await db.query<{ count: number }[]>(`
-        SELECT COUNT(*) AS count FROM json_each(?) ids JOIN members m ON m.id = ids.value
-        WHERE m.active = 1 AND m.id <> ?
-      `, [JSON.stringify(grants), member.id]);
-      if (count !== grants.length) throw new BadRequestException('Choose only active crew members other than yourself.');
-    }
+  if (expectedKey in body && !sameContactGrants(contactMemberIds(body[expectedKey]), previousGrants)) {
+    throw new ConflictException(`Your ${field} sharing list changed. Reload this page before saving.`);
+  }
+  if (!(grantsKey in body)) return { audience, grantsChanged: false };
+  const grants = contactMemberIds(body[grantsKey]);
+  if (audience !== 'selected') {
+    if (grants.length) throw new BadRequestException('Choose Selected members to share with individual crew members.');
+    return { audience, grantsChanged: false };
+  }
+  if (grants.length) {
+    const [{ count }] = await db.query<{ count: number }[]>(`
+      SELECT COUNT(*) AS count FROM json_each(?) ids JOIN members m ON m.id = ids.value
+      WHERE m.active = 1 AND m.id <> ?
+    `, [JSON.stringify(grants), member.id]);
+    if (count !== grants.length) throw new BadRequestException('Choose only active crew members other than yourself.');
   }
 
-  const grantsChanged = grants.length !== previousGrants.length || grants.some((id, index) => id !== previousGrants[index]);
+  const grantsChanged = !sameContactGrants(grants, previousGrants);
   if (grantsChanged) {
     await db.query('DELETE FROM member_contact_grants WHERE owner_id = ? AND field = ?', [member.id, field]);
     await db.query(`
@@ -303,6 +315,36 @@ export class MemberController {
     });
   }
 
+  @Put('me/contact-grants/:memberId/:field')
+  setContactGrant(@Req() request: Request, @Param('memberId') memberId: string,
+    @Param('field') field: string, @Body() raw: unknown) {
+    return this.accounts.asMember(request, async (db, owner) => {
+      const body = object(raw);
+      const peerId = id(memberId);
+      if (id(body.ownerId) !== owner.id) throw new ConflictException('Your signed-in account changed. Reload to continue.');
+      if (field !== 'phone' && field !== 'email') throw new BadRequestException('Choose phone or email sharing.');
+      if (peerId === owner.id) throw new BadRequestException('Choose another crew member.');
+      const shared = flag(body.shared, 'Contact sharing');
+      const [peer] = await db.query('SELECT id FROM members WHERE id = ? AND active = 1', [peerId]);
+      if (!peer) throw new NotFoundException('This crew profile is unavailable.');
+      if (owner[`${field}_audience`] !== 'selected') {
+        throw new ConflictException('Choose Selected members in your profile to share with individual crew members.');
+      }
+      const [changed] = await db.query<{ member_id: number }[]>(shared ? `
+        INSERT INTO member_contact_grants(owner_id, field, member_id) VALUES (?, ?, ?)
+        ON CONFLICT(owner_id, field, member_id) DO NOTHING RETURNING member_id
+      ` : `
+        DELETE FROM member_contact_grants WHERE owner_id = ? AND field = ? AND member_id = ? RETURNING member_id
+      `, [owner.id, field, peerId]);
+      if (!changed) return profile(db, owner);
+      const [updated] = await db.query<Member[]>(`
+        UPDATE members SET has_edited_profile = 1, seed_profile_edited = seed_profile_edited OR is_seeded
+        WHERE id = ? RETURNING *
+      `, [owner.id]);
+      return profile(db, updated);
+    }, { transaction: true });
+  }
+
   @Put('me/availability')
   @HttpCode(204)
   saveAvailability(@Req() request: Request, @Body() raw: unknown) {
@@ -361,7 +403,15 @@ export class MemberController {
       const target = memberId.toLowerCase() === 'feedback' ? rootUsername : id(memberId);
       const [member] = await crewMembers(db, viewer.id, target);
       if (!member) throw new NotFoundException('This crew profile is unavailable.');
-      return member;
+      const fields = contactFields.filter(field => viewer[`${field}_audience`] === 'selected');
+      if (member.id === viewer.id || !fields.length) return member;
+      const grants = await db.query<{ field: ContactField }[]>(`
+        SELECT field FROM member_contact_grants WHERE owner_id = ? AND member_id = ?
+      `, [viewer.id, member.id]);
+      return {
+        ...member,
+        contactSharing: Object.fromEntries(fields.map(field => [field, grants.some(grant => grant.field === field)])),
+      };
     });
   }
 

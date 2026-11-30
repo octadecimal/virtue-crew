@@ -4,7 +4,7 @@ import { NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-ro
 import { Ellipsis, Pencil, Trash2, X } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
 import { requestError, requireJson, sessionChangeKey, useResource, type ApiRequest, type RequestOptions } from './api';
-import type { AppContext, Member } from './app-types';
+import type { AppContext, Member, SetMember } from './app-types';
 import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
 import { ModerationReason } from './moderation';
 import { pacificTimestamp } from './time.ts';
@@ -48,6 +48,7 @@ type ChatContext = {
   verified: boolean;
   viewerId: number;
   isAdmin: boolean;
+  setMember: SetMember;
   showActionsHint: boolean;
   dismissActionsHint: () => void;
 };
@@ -236,7 +237,7 @@ export function Chat() {
       <div className="panel chat-surface">
         {!connected && <p className="hint" role="status">Reconnecting to chat…</p>}
         <Outlet context={{ api: chatApi, photos, refreshCrew, historyRevision, updates, verified, viewerId: memberId,
-          isAdmin, showActionsHint, dismissActionsHint } satisfies ChatContext} />
+          isAdmin, setMember, showActionsHint, dismissActionsHint } satisfies ChatContext} />
       </div>
     </div>
   );
@@ -397,7 +398,7 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
 }
 
 function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, verified, viewerId, peerId, isAdmin,
-  showActionsHint, dismissActionsHint }: ChatContext & { path: string; peerId?: string }) {
+  showActionsHint, dismissActionsHint }: Omit<ChatContext, 'setMember'> & { path: string; peerId?: string }) {
   const [messages, setMessages] = useState<ChatRow[] | null>(null);
   const [hasOlder, setHasOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -920,7 +921,8 @@ function ChatAuthorProfile({ author, api, viewerId, peerId, onClose }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
-  const { data, error, errorStatus, refresh } = useCrewProfile(author.id, api);
+  const { setMember } = useOutletContext<ChatContext>();
+  const { data, error, errorStatus, refresh, refreshing } = useCrewProfile(author.id, api);
   const profile = error ? null : data;
 
   useLayoutEffect(() => {
@@ -951,7 +953,8 @@ function ChatAuthorProfile({ author, api, viewerId, peerId, onClose }: {
             if (String(profile.id) === peerId) event.preventDefault();
             dialog.current?.close();
           }} />
-          <CrewProfileDetails person={profile} heading="h3" />
+          <CrewProfileDetails person={profile} heading="h3" api={api} viewerId={viewerId} setMember={setMember}
+            refresh={refresh} refreshing={refreshing} />
         </>
       )}
     </dialog>
