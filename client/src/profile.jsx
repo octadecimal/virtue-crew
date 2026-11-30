@@ -76,6 +76,9 @@ export function Profile() {
             <p className="mt-2 text-xs text-muted">
               If you share call availability, members see you’re open to calls for help or a chat only during your saved free time.
             </p>
+            <p className="mt-2">
+              <Link className="text-link" to="/privacy">Read the privacy policy</Link>
+            </p>
           </div>
         </div>
       </Intro>

@@ -712,6 +712,24 @@ app('a DM becomes unavailable when its recipient is deactivated', async ({ app, 
   }
 });
 
+app('members can open the privacy policy from Profile or a direct link', async ({ app, page }) => {
+  await page.goto(`${app.origin}/privacy`);
+  await expect(page).toHaveURL(`${app.origin}/login?next=%2Fprivacy`);
+  await signIn(page, username);
+  await expect(page).toHaveURL(`${app.origin}/privacy`);
+  const main = page.getByRole('main');
+  await expect(main.getByRole('heading', { name: 'Privacy policy', level: 1 })).toBeVisible();
+  await expect(main.getByRole('heading', { name: 'Community privacy', level: 2 })).toBeVisible();
+  await expect(main.getByRole('heading', { name: 'Data privacy', level: 2 })).toBeVisible();
+  await expect(main.getByRole('heading', { name: 'Privacy limitations', level: 2 })).toBeVisible();
+  await main.getByRole('link', { name: 'Back to Profile' }).click();
+  await expect(page).toHaveURL(`${app.origin}/profile`);
+  await expect(main.getByRole('heading', { name: 'Your profile', level: 1 })).toBeVisible();
+  await main.getByRole('link', { name: 'Read the privacy policy' }).click();
+  await expect(page).toHaveURL(`${app.origin}/privacy`);
+  await expect(main.getByRole('heading', { name: 'Privacy policy', level: 1 })).toBeVisible();
+});
+
 app('Meetups requires saved free time and the profile reminder can be dismissed for this tab', async ({ app, page, context }) => {
   const reminder = page.getByRole('region', { name: 'Finish setting up your account' });
   const name = reminder.getByRole('link', { name: 'Add your display name in Profile' });
