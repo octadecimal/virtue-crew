@@ -937,6 +937,10 @@
     @apply truncate;
   }
 
+  .crew-member .email-link > span {
+    line-height: 20px;
+  }
+
   .crew-member > .chat-status {
     @apply col-start-2 row-start-1 whitespace-nowrap;
     font-size: 12px;
