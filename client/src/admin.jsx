@@ -1,9 +1,10 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useHookstate } from '@hookstate/core';
 import { NavLink, useOutletContext } from 'react-router-dom';
 import { useAction, useResource } from './api.js';
 import { ChangelogEntries } from './changelog.jsx';
+import { revealNavigationLink } from './navigation.js';
 import { pacificTimestamp } from './time.js';
 import { AppVersion, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
 
@@ -11,20 +12,24 @@ const invitationMessage = 'You’re invited to join Virtue Crew! It’s a privat
 
 export function Admin({ section }) {
   const { member } = useOutletContext();
+  const tabs = useRef(null);
+  useLayoutEffect(() => {
+    const activeTab = tabs.current?.querySelector('[aria-current="page"]');
+    if (activeTab) revealNavigationLink(activeTab);
+  }, [section, member.isAdmin]);
   if (!member.isAdmin) {
     return <Intro title="Admin access required" summary="Only crew admins can manage access." />;
   }
   return (
     <>
       <Intro eyebrow="Crew management" title="Admin" summary="Manage access to your private crew." />
-      <nav className="subnav" aria-label="Admin sections">
+      <nav className="subnav" aria-label="Admin sections" ref={tabs}
+        onFocus={({ target }) => revealNavigationLink(target)}>
         <NavLink to="/admin/invites">Invites</NavLink>
         <NavLink to="/admin/members">Members</NavLink>
         <NavLink to="/admin/users">Users</NavLink>
-        <div className="flex gap-x-5">
-          <NavLink to="/admin/changelog">Changelog</NavLink>
-          <NavLink to="/admin/developer">Developer</NavLink>
-        </div>
+        <NavLink to="/admin/changelog">Changelog</NavLink>
+        <NavLink to="/admin/developer">Developer</NavLink>
       </nav>
       {section === 'changelog' && <Changelog />}
       {section === 'developer' && <Developer />}
