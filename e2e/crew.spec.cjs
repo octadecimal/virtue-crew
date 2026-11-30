@@ -134,6 +134,16 @@ async function createViewer(admin, viewer, origin, login, displayName = login) {
   })).toBeOK();
 }
 
+async function expectFullWidth(action) {
+  await expect(action).toBeVisible();
+  const unfilledWidth = await action.evaluate(link => {
+    const parent = link.parentElement;
+    const { paddingLeft, paddingRight } = getComputedStyle(parent);
+    return Math.abs(parent.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight) - link.offsetWidth);
+  });
+  expect(unfilledWidth).toBeLessThanOrEqual(1);
+}
+
 app.describe.configure({ timeout: 90_000 });
 
 app('chat delivers messages live, fills gaps after reconnect, and opens private threads from profiles', async ({ app, browser }) => {
@@ -300,7 +310,10 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     expect(await smoothScrolls()).toBe(2);
 
     await admin.goto(`${app.origin}/crew/${peer.id}`);
-    await admin.getByRole('link', { name: 'Private Message', exact: true }).click();
+    const profileAction = admin.getByRole('link', { name: /Private Message$/ });
+    await expectFullWidth(profileAction);
+    await expect(profileAction).toHaveAccessibleName('Send Private Message');
+    await profileAction.click();
     await expect(admin).toHaveURL(`${app.origin}/chat/dm/${peer.id}`);
     const newConversation = adminConversations.getByRole('link', { name: peer.displayName, exact: true });
     await expect(newConversation).toHaveAttribute('aria-current', 'page');
@@ -364,7 +377,7 @@ app('chat authors open crew profiles in place and can start a private message', 
     const trigger = history.getByRole('button', { name: 'Jamie Crew', exact: true });
     const popup = page.getByRole('dialog', { name: 'Jamie Crew', exact: true });
     const close = popup.getByRole('button', { name: 'Close', exact: true });
-    const message = popup.getByRole('link', { name: 'Private Message', exact: true });
+    const message = popup.getByRole('link', { name: /Private Message$/ });
     await expect(history.getByText('Hello from Jamie')).toBeVisible();
     await editor.fill('Keep my crew draft');
     await history.press('Home');
@@ -381,6 +394,8 @@ app('chat authors open crew profiles in place and can start a private message', 
     await expect(popup.getByRole('heading', { name: 'Contact' })).toBeVisible();
     await expect(popup.getByRole('link', { name: 'jamie@example.com' })).toHaveAttribute('href', 'mailto:jamie@example.com');
     await expect(popup.getByText('415-555-0106')).toHaveCount(0);
+    await expectFullWidth(message);
+    await expect(message).toHaveAccessibleName('Send Private Message');
     await page.keyboard.press('Escape');
     await expect(popup).toHaveCount(0);
     await expect(trigger).toBeFocused();
@@ -397,7 +412,7 @@ app('chat authors open crew profiles in place and can start a private message', 
     await own.click();
     const ownPopup = page.getByRole('dialog', { name: username, exact: true });
     await expect(ownPopup).toBeVisible();
-    await expect(ownPopup.getByRole('link', { name: 'Private Message' })).toHaveCount(0);
+    await expect(ownPopup.getByRole('link', { name: 'Send Private Message', exact: true })).toHaveCount(0);
     await ownPopup.getByRole('button', { name: 'Close' }).click();
     await expect(own).toBeFocused();
 

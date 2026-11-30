@@ -58,7 +58,7 @@ export function CrewProfileDetails({ person, heading: Heading = 'h2' }) {
 
 export function PrivateMessage({ person, viewerId, onClick }) {
   if (person.id === viewerId) return null;
-  return <Link to={`/chat/dm/${person.id}`} className="button primary mt-4" onClick={onClick}>
-    <MessageCircle size={16} aria-hidden="true" />Private Message
+  return <Link to={`/chat/dm/${person.id}`} className="button primary mt-4 w-full" onClick={onClick}>
+    <MessageCircle size={16} aria-hidden="true" />Send Private Message
   </Link>;
 }
