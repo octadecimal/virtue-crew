@@ -48,7 +48,7 @@ const steps = [
   },
   {
     title: 'What should the crew call you?',
-    summary: 'A first name or nickname is enough. You can change it anytime in your Profile Settings.',
+    summary: 'You can change your display name anytime in your Profile Settings.',
   },
   {
     title: 'How your free time works',
@@ -78,7 +78,7 @@ const steps = [
   },
   {
     title: 'Choose what you share',
-    summary: 'Share as little as you’re comfortable with. Choose who can see your phone number and email address separately. You can change these choices anytime in your Profile Settings.',
+    summary: 'Your phone number and email are optional. You choose who can see each one. You can change these choices anytime in your Profile Settings.',
   },
   {
     title: 'Tell the crew a little about you',
@@ -111,6 +111,14 @@ export function SetupWizard() {
     resize();
     viewport.addEventListener('resize', resize);
     return () => viewport.removeEventListener('resize', resize);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (member.setupStep) return;
+    save.run(async () => {
+      const updated = await api('/me', { method: 'PATCH', body: { setupStep: 1 } });
+      if (heading.current) setMember(updated);
+    });
   }, []);
 
   useLayoutEffect(() => {
@@ -156,7 +164,9 @@ export function SetupWizard() {
 
 function SetupStep({ step, member, crew, api, save, advance, back }) {
   const [initial] = useState(() => profileForm(member));
-  const form = useHookstate(() => profileForm(member));
+  const form = useHookstate(() => profileForm({
+    ...member, displayName: step === 2 && member.setupNamePending ? '' : member.displayName,
+  }));
   const availability = useResource(step === 4 ? '/me/availability' : null, api);
 
   const photoAction = useAction();
@@ -219,6 +229,7 @@ function SetupStep({ step, member, crew, api, save, advance, back }) {
         ) : (
           <form id={setupFormId} className="grid gap-4" onSubmit={submit}>
             {step === 2 && <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80}
+              hint="This is the name the crew will see. A first name or nickname is fine."
               value={form.displayName.get()} disabled={pending} onChange={(event) => form.displayName.set(event.target.value)} />}
             {step === 5 && <MeetupAreas form={form} disabled={pending} />}
             {step === 6 && <SharingFields form={form} crew={crew} member={member} disabled={pending} withContactFields />}
@@ -244,7 +255,7 @@ function SetupStep({ step, member, crew, api, save, advance, back }) {
         <div className="setup-actions">
           <Button variant="quiet" disabled={pending || step === 1} onClick={back}>Back</Button>
           <div className="ml-auto flex flex-wrap justify-end gap-2">
-            {step >= 4 && <Button variant="quiet" disabled={pending}
+            {step >= 4 && step < steps.length && <Button variant="quiet" disabled={pending}
               onClick={() => save.run(() => advance({}, step === 4 ? true : undefined))}>Skip for now</Button>}
             <Button type="submit" form={setupFormId} disabled={pending || (step === 4 && !availability.data)}>
               {step === steps.length ? 'Finish setup' : 'Continue'}

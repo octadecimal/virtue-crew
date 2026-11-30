@@ -43,6 +43,7 @@ export function Profile() {
   const logout = useAction();
   const photoAction = useAction();
   const [draftPhoto, setDraftPhoto] = useState();
+  const [nameEdited, setNameEdited] = useState(false);
   const photoBusy = save.pending || logout.pending || photoAction.pending;
 
   function submit(event) {
@@ -50,11 +51,13 @@ export function Profile() {
     if (photoBusy) return;
     save.run(async () => {
       const body = profileChanges(form.get({ noproxy: true }), member);
+      if (member.setupNamePending && !nameEdited) delete body.displayName;
       if (draftPhoto !== undefined) body.photo = draftPhoto?.slice(photoPrefix.length) ?? null;
       const updated = await api('/me', { method: 'PATCH', body });
       form.set(profileForm(updated));
       setMember(updated);
       setDraftPhoto(undefined);
+      setNameEdited(false);
       crew.refresh();
     }, 'Profile saved.');
   }
@@ -83,7 +86,10 @@ export function Profile() {
           <div className="col-span-full">
             <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80}
               hint="A first name or familiar nickname is enough." disabled={save.pending}
-              value={form.displayName.get()} onChange={(event) => form.displayName.set(event.target.value)} />
+              value={form.displayName.get()} onChange={(event) => {
+                form.displayName.set(event.target.value);
+                setNameEdited(true);
+              }} />
           </div>
           <ContactField field="phone" form={form} disabled={save.pending} hint="Choose who can see your phone number below." />
           <ContactField field="email" form={form} disabled={save.pending} hint="Choose who can see your email address below." />
@@ -113,7 +119,7 @@ export function Profile() {
             window.location.replace('/login');
           })}>Sign out</Button>
           <Link to={{ pathname: '/setup', search: state?.setupSearch }} className="button quiet ml-auto">
-            Rerun Setup Wizard
+            {member.setupStep ? 'Resume setup' : 'Rerun Setup Wizard'}
           </Link>
         </div>
         <Feedback action={logout} />
@@ -161,6 +167,11 @@ export function ProfilePhotoPicker({ displayName, savedPhoto, draftPhoto, setDra
 const contactDetails = {
   phone: { label: 'Phone number', type: 'tel', autoComplete: 'tel', maxLength: 40 },
   email: { label: 'Email address', type: 'email', autoComplete: 'email', maxLength: 254 },
+};
+
+const audienceLabels = {
+  phone: 'Who can see my phone number?',
+  email: 'Who can see my email?',
 };
 
 function ContactField({ field, form, disabled, hint }) {
@@ -214,6 +225,7 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
         const memberIds = form[`${field}MemberIds`];
         return (
           <ContactSharing key={field} label={contactDetails[field].label}
+            audienceLabel={withContactFields ? audienceLabels[field] : undefined}
             value={withContactFields ? '' : form[field].get()} audience={audience.get()} memberIds={memberIds.get()}
             input={withContactFields && <ContactField field={field} form={form} disabled={disabled} />}
             crew={crew} peers={peers} disabled={disabled}
@@ -232,7 +244,7 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
   );
 }
 
-function ContactSharing({ label, value, input, audience, memberIds, crew, peers, disabled, editing, onEdit, onChange, onToggle }) {
+function ContactSharing({ label, audienceLabel, value, input, audience, memberIds, crew, peers, disabled, editing, onEdit, onChange, onToggle }) {
   const id = useId();
   const editButton = useRef(null);
   const names = peers.filter((person) => memberIds.includes(person.id)).map((person) => person.pickerName);
@@ -245,7 +257,7 @@ function ContactSharing({ label, value, input, audience, memberIds, crew, peers,
       {input}
       <div className={`flex flex-wrap items-center justify-between gap-x-5 gap-y-2${input ? ' mt-3' : ''}`}>
         <div className="min-w-0">
-          <label htmlFor={id} className="block text-xs font-semibold">{input ? <><span className="sr-only">{label} </span>Audience</> : <>{label}<span className="sr-only"> audience</span></>}</label>
+          <label htmlFor={id} className="block text-xs font-semibold">{audienceLabel ?? <>{label}<span className="sr-only"> audience</span></>}</label>
           {value && <p className="hint mt-1 break-all">{value}</p>}
         </div>
         <select id={id} className="control !w-auto max-w-full" value={audience} disabled={disabled}

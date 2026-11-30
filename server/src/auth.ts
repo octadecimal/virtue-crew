@@ -33,6 +33,7 @@ export interface Member {
   has_edited_profile: number;
   setup_step: number;
   setup_required: number;
+  setup_name_pending: number;
   setup_skipped_free_time: number;
   weekly_availability: string;
   is_admin: number;
@@ -74,12 +75,12 @@ function linkHash(token: unknown) {
   return tokenHash(token);
 }
 
-async function insertMember(db: EntityManager, login: string, hash: string, display: string) {
+async function insertMember(db: EntityManager, login: string, hash: string, display: string, setupNamePending = false) {
   const [member] = await db.query<{ id: number }[]>(`
-    INSERT INTO members(username, password_hash, display_name, setup_step, setup_required,
+    INSERT INTO members(username, password_hash, display_name, setup_step, setup_required, setup_name_pending,
       phone_audience, share_phone, email_audience, share_email, share_chat)
-    VALUES (?, ?, ?, 1, 1, 'onlyMe', 0, 'onlyMe', 0, 0) ON CONFLICT(username) DO NOTHING RETURNING id
-  `, [login, hash, display]);
+    VALUES (?, ?, ?, 1, 1, ?, 'onlyMe', 0, 'onlyMe', 0, 0) ON CONFLICT(username) DO NOTHING RETURNING id
+  `, [login, hash, display, Number(setupNamePending)]);
   if (!member) throw new ConflictException('That username is already in use.');
   return member.id;
 }
@@ -292,7 +293,7 @@ export class Accounts {
       const link = await activeLink(tx, hash, kind);
       let memberId: number;
       if (registration) {
-        memberId = await insertMember(tx, registration, passwordHash, 'Crew member');
+        memberId = await insertMember(tx, registration, passwordHash, 'Crew member', true);
       } else {
         memberId = link.target_id!;
         await tx.query('UPDATE members SET password_hash = ?, seed_password = 0 WHERE id = ?', [passwordHash, memberId]);

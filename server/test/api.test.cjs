@@ -480,7 +480,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
     await upgraded.run(async db => {
       const [legacyMembers, ...linkedRecords] = before;
       const expectedMembers = legacyMembers.map(member => ({
-        ...member, setup_required: 0, setup_step: 0, setup_skipped_free_time: 0,
+        ...member, setup_required: 0, setup_step: 0, setup_skipped_free_time: 0, setup_name_pending: 0,
       }));
       assert.deepEqual(await snapshot(db), [expectedMembers, ...linkedRecords]);
       assert.deepEqual(await db.query('PRAGMA foreign_keys'), [{ foreign_keys: 1 }]);
@@ -502,6 +502,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
   try {
     const sequences = () => rollback.query("SELECT * FROM sqlite_sequence WHERE name IN ('members', 'access_links') ORDER BY name");
     const beforeRollback = await sequences();
+    await rollback.undoLastMigration(); // MemberSetupName
     await rollback.undoLastMigration(); // MemberSetup
     await rollback.undoLastMigration(); // AdminRecordIdSequences
     assert.deepEqual(await sequences(), beforeRollback);
@@ -509,6 +510,43 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
     assert.deepEqual(await sequences(), beforeRollback);
   } finally {
     await rollback.destroy();
+  }
+});
+
+test('upgrading setup name state marks only unfinished invite placeholders', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-setup-name-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const database = join(directory, 'test.sqlite');
+  const migrations = Object.values(require('../dist/migration.js'));
+  const legacy = await new DataSource({
+    type: 'better-sqlite3',
+    database,
+    migrationsRun: true,
+    migrations: migrations.filter(migration => Number(migration.name.slice(-13)) <= 1760000000013),
+  }).initialize();
+  try {
+    await legacy.query(`
+      INSERT INTO members(id, username, password_hash, display_name, setup_required, setup_step, has_edited_profile)
+      VALUES (1, 'admin-provided', '', 'Crew member', 1, 2, 0),
+        (2, 'pending-invite', '', 'Crew member', 1, 2, 0),
+        (3, 'chosen-fallback', '', 'Crew member', 1, 2, 1),
+        (4, 'advanced-invite', '', 'Crew member', 1, 3, 0)
+    `);
+    await legacy.query(`
+      INSERT INTO access_links(token_hash, kind, created_by, created_at, expires_at, used_at, used_by)
+      VALUES ('invite-two', 'invite', 1, 1, 100, 2, 2),
+        ('invite-three', 'invite', 1, 1, 100, 2, 3),
+        ('invite-four', 'invite', 1, 1, 100, 2, 4)
+    `);
+  } finally {
+    await legacy.destroy();
+  }
+  const upgraded = await openDatabase(database);
+  try {
+    const members = await upgraded.run(db => db.query('SELECT setup_name_pending FROM members ORDER BY id'));
+    assert.deepEqual(members.map(member => member.setup_name_pending), [0, 1, 0, 0]);
+  } finally {
+    await upgraded.onApplicationShutdown();
   }
 });
 
@@ -607,6 +645,23 @@ test('registration ignores a legacy display name', async t => {
   const { data: member } = await call('/me', { cookie: response.cookie });
   assert.equal(member.displayName, 'Crew member');
   assert.equal(member.hasEditedProfile, false);
+  assert.equal(member.setupNamePending, true);
+  const save = body => call('/me', { method: 'PATCH', cookie: response.cookie, body });
+  assert.equal((await save({ aboutMe: 'Still choosing a name' })).data.setupNamePending, true);
+  for (const setupStep of [3, 0]) {
+    assert.equal((await save({ setupStep })).status, 400);
+  }
+  const chosen = await save({ displayName: 'Crew member', setupStep: 3 });
+  assert.equal(chosen.status, 200);
+  assert.equal(chosen.data.displayName, 'Crew member');
+  assert.equal(chosen.data.setupNamePending, false);
+  assert.equal((await save({ setupStep: 0 })).status, 200);
+
+  assert.equal((await call('/admin/members', { method: 'POST', cookie: admin, body: {
+    username: 'admin-named', password: peerPassword, displayName: 'Crew member',
+  } })).status, 201);
+  const created = await call('/auth/login', { method: 'POST', body: { username: 'admin-named', password: peerPassword } });
+  assert.equal((await call('/me', { cookie: created.cookie })).data.setupNamePending, false);
 });
 
 test('invite claims are atomic and directory responses respect profile sharing', async t => {
@@ -641,6 +696,7 @@ test('invite claims are atomic and directory responses respect profile sharing',
     setupStep: 1,
     setupRequired: true,
     setupSkippedFreeTime: false,
+    setupNamePending: true,
   });
   assert.equal((await call('/admin/members', { cookie: peer })).status, 403);
   assert.equal((await call('/links/' + token)).status, 404);

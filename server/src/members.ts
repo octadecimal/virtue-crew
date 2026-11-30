@@ -103,6 +103,7 @@ async function profile(db: EntityManager, member: Member) {
     hasEditedProfile: Boolean(member.has_edited_profile),
     setupStep: member.setup_step,
     setupRequired: Boolean(member.setup_required),
+    setupNamePending: Boolean(member.setup_name_pending),
     setupSkippedFreeTime: Boolean(member.setup_skipped_free_time),
   };
 }
@@ -208,6 +209,10 @@ export class MemberController {
         }
         setupStep = value === 0 ? 0 : Math.max(setupStep, value);
       }
+      const setupNamePending = 'displayName' in body ? 0 : member.setup_name_pending;
+      if (setupNamePending && (body.setupStep === 0 || ('setupStep' in body && setupStep > 2))) {
+        throw new BadRequestException('Choose a display name to continue setup.');
+      }
       if (body.setupStep === 0) displayName(display);
       const skippedFreeTime = 'setupSkippedFreeTime' in body
         ? Number(flag(body.setupSkippedFreeTime, 'Skip free time')) : member.setup_skipped_free_time;
@@ -234,13 +239,13 @@ export class MemberController {
         UPDATE members SET display_name = ?, phone = ?, email = ?, about_me = ?,
           phone_audience = ?, email_audience = ?, share_phone = ?, share_email = ?,
           share_chat = ?, areas = ?, has_edited_profile = has_edited_profile OR ?,
-          setup_step = ?, setup_required = ?, setup_skipped_free_time = ?,
+          setup_step = ?, setup_required = ?, setup_skipped_free_time = ?, setup_name_pending = ?,
           seed_profile_edited = seed_profile_edited OR (is_seeded AND ?), seed_fields = ?
         WHERE id = ? RETURNING *
       `, [display, phone, email, aboutMe, phoneSharing.audience, emailSharing.audience,
         Number(phoneSharing.audience === 'everyone'), Number(emailSharing.audience === 'everyone'), shareChat, areas,
         Number(body.setupStep === 0 || !('setupStep' in body) || 'displayName' in body),
-        setupStep, body.setupStep === 0 ? 0 : member.setup_required, skippedFreeTime,
+        setupStep, body.setupStep === 0 ? 0 : member.setup_required, skippedFreeTime, setupNamePending,
         Number(changed.length > 0 || phoneSharing.grantsChanged || emailSharing.grantsChanged || 'photo' in body),
         JSON.stringify(untouched.filter(field => !changed.includes(field))), member.id]);
       return profile(db, updated);

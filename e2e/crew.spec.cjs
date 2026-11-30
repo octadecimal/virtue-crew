@@ -786,6 +786,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   const next = page.getByRole('button', { name: 'Continue', exact: true });
   const skip = page.getByRole('button', { name: 'Skip for now', exact: true });
   const rerun = page.getByRole('link', { name: 'Rerun Setup Wizard', exact: true });
+  const resume = page.getByRole('link', { name: 'Resume setup', exact: true });
   const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
   const open = () => rerun.click();
   await expect(rerun).toBeVisible();
@@ -801,7 +802,12 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(progress).toBeVisible();
   await expect(progress).toHaveAttribute('max', '7');
   await expect(progress).toHaveAttribute('value', '1');
+  await page.getByRole('link', { name: 'Close setup', exact: true }).click();
+  await expect(resume).toBeVisible();
+  await resume.click();
+  await expect(heading).toHaveAccessibleDescription('Step 1 of 7');
   const closeSetup = page.getByRole('link', { name: 'Close setup', exact: true });
+  await expect(closeSetup).toBeVisible();
   await heading.press('Shift+Tab');
   // WebKit can omit links from its default tab sequence, depending on platform preferences.
   if (browserName === 'webkit') await closeSetup.focus();
@@ -913,7 +919,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await page.getByRole('link', { name: 'Close setup', exact: true }).click();
   await expect(page).toHaveURL(`${app.origin}/profile`);
   await expect(page.getByRole('textbox', { name: 'Display name' })).toHaveValue('Saved Name');
-  await open();
+  await resume.click();
   await expect(heading).toHaveAccessibleDescription('Step 3 of 7');
   await expect(progress).toHaveAttribute('value', '3');
   await next.click();
@@ -921,8 +927,8 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(progress).toHaveAttribute('value', '4');
   await expect(nextStepNote).toHaveCount(0);
   await expect(skip).toBeInViewport({ ratio: 1 });
-  await expect(page.getByRole('region', { name: 'Every week' }).getByRole('button', { name: 'Add a time' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Just one day' }).getByRole('button', { name: 'Add a time' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Every week' }).getByRole('button', { name: 'Add weekly hours' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Just one day' }).getByRole('button', { name: 'Add a one-time date' })).toBeVisible();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(heading).toHaveAccessibleDescription('Step 3 of 7');
   await expect(progress).toHaveAttribute('value', '3');
@@ -932,14 +938,15 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(page.getByRole('checkbox', { name: 'Virtual' })).toBeChecked();
   await page.getByRole('checkbox', { name: 'Virtual' }).uncheck();
   await skip.click();
-  await expect(page.getByRole('combobox', { name: 'Phone number audience' })).toHaveValue('selected');
+  await expect(page.getByText('Your phone number and email are optional. You choose who can see each one. You can change these choices anytime in your Profile Settings.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Who can see my phone number?', exact: true })).toHaveValue('selected');
   await expect(page.getByText('Shared with Wizard Peer')).toBeVisible();
-  await expect(page.getByRole('combobox', { name: 'Email address audience' })).toHaveValue('onlyMe');
+  await expect(page.getByRole('combobox', { name: 'Who can see my email?', exact: true })).toHaveValue('onlyMe');
   for (const width of [320, 1200]) {
     await page.setViewportSize({ width, height: 425 });
-    for (const name of ['Phone number', 'Email address']) {
+    for (const [name, question] of [['Phone number', 'Who can see my phone number?'], ['Email address', 'Who can see my email?']]) {
       const field = await page.getByRole('textbox', { name, exact: true }).boundingBox();
-      const audience = await page.getByRole('combobox', { name: name + ' audience' }).boundingBox();
+      const audience = await page.getByRole('combobox', { name: question, exact: true }).boundingBox();
       expect(audience.y - (field.y + field.height), name + ' gap at ' + width + 'px').toBeGreaterThanOrEqual(10);
     }
   }
@@ -968,14 +975,16 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(progress).toHaveAttribute('value', '7');
   await expect(page.getByText('Only crew members can see your bio. You can leave this blank for now. You can add or edit your bio anytime in your Profile Settings.')).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'About Me' })).toHaveValue('I like morning walks.');
-  await page.getByRole('textbox', { name: 'About Me' }).fill('Discard this draft');
-  await skip.click();
+  await expect(skip).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Back', exact: true })).toBeVisible();
+  await page.getByRole('textbox', { name: 'About Me' }).fill('Saved bio draft');
+  await page.getByRole('button', { name: 'Finish setup', exact: true }).click();
   await expect(page).toHaveURL(`${app.origin}/crew`);
   await expect(page.getByRole('status').filter({ hasText: 'You’re all set.' })).toBeVisible();
 
   const saved = await (await page.request.get(`${app.origin}/api/me`)).json();
   expect(saved).toMatchObject({
-    displayName: 'Saved Name', areas: ['Virtual'], aboutMe: 'I like morning walks.', phoneMemberIds: [peerId], shareChat: false,
+    displayName: 'Saved Name', areas: ['Virtual'], aboutMe: 'Saved bio draft', phoneMemberIds: [peerId], shareChat: false,
   });
   const availability = await (await page.request.get(`${app.origin}/api/me/availability`)).json();
   expect(availability.weekly).toEqual([{ days: [1], start: '11:00', end: '12:00', exceptions: [] }]);
@@ -1009,7 +1018,7 @@ app('the Setup Wizard pins progress and actions while long step content scrolls'
       await expect(element).toBeInViewport({ ratio: 1 });
       initialBoxes.push(await element.boundingBox());
     }
-    const last = page.getByRole('region', { name: 'Just one day' }).getByRole('button', { name: 'Add a time' });
+    const last = page.getByRole('region', { name: 'Just one day' }).getByRole('button', { name: 'Add a one-time date' });
     await expect(last).not.toBeInViewport();
     await last.scrollIntoViewIfNeeded();
     await expect(last).toBeInViewport({ ratio: 1 });
@@ -1018,7 +1027,13 @@ app('the Setup Wizard pins progress and actions while long step content scrolls'
       expect(await element.boundingBox()).toEqual(initialBoxes[index]);
     }
     if (viewport.width === 320) {
-      await page.getByRole('group', { name: 'Weekly window 5' }).getByLabel('End time').fill('10:00');
+      const lastWeekly = page.getByRole('group', { name: 'Weekly window 5' });
+      const overnight = page.getByText('An earlier end time continues into the next day.', { exact: true });
+      await expect(overnight).toHaveCount(0);
+      await lastWeekly.getByLabel('End time').fill('09:00');
+      await expect(overnight).toBeVisible();
+      await lastWeekly.getByLabel('End time').fill('10:00');
+      await expect(overnight).toHaveCount(0);
       await next.click();
       await expect(page.getByText('Weekly window 5 needs different start and end times.')).toBeInViewport();
     }
@@ -1077,11 +1092,13 @@ app('the Setup Wizard preloads a profile photo and saves only finished photo cha
   await input.setInputFiles(replacement);
   await expect(preview).toHaveAttribute('src', /^data:image[/]jpeg;base64,/);
   await expect.poll(() => preview.evaluate(img => [img.naturalWidth, img.naturalHeight])).toEqual([160, 160]);
-  await page.getByRole('button', { name: 'Skip for now' }).click();
-  await expect(page).toHaveURL(app.origin + '/crew');
+  await expect(page.getByRole('button', { name: 'Skip for now' })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Close setup', exact: true }).click();
+  await expect(page).toHaveURL(app.origin + '/profile');
   expect(await profile()).toMatchObject({ photoUrl: original.photoUrl, aboutMe: 'Original bio' });
 
-  await openBio();
+  await page.getByRole('link', { name: 'Resume setup', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Tell the crew a little about you' })).toBeFocused();
   await input.setInputFiles(replacement);
   await expect(preview).toHaveAttribute('src', /^data:image[/]jpeg;base64,/);
   await bio.fill('Updated bio');
@@ -1109,6 +1126,10 @@ app('the Setup Wizard preloads a profile photo and saves only finished photo cha
 
   await openBio();
   await expect(photo.getByText('E', { exact: true })).toBeVisible();
+  await bio.fill('');
+  await finish.click();
+  await expect(page).toHaveURL(app.origin + '/crew');
+  expect(await profile()).toMatchObject({ photoUrl: null, aboutMe: '' });
 });
 
 app('mobile Crew cards fit shared contact details and call availability without hidden rows', async ({ app, page, browser }) => {
@@ -1633,22 +1654,30 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
     await user.goto(app.origin);
     await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 3 of 7');
     await next.click();
-    await user.getByRole('region', { name: 'Every week' }).getByRole('button', { name: 'Add a time' }).click();
+    await user.getByRole('region', { name: 'Every week' }).getByRole('button', { name: 'Add weekly hours' }).click();
     await user.getByRole('checkbox', { name: 'Monday' }).check();
     await user.getByLabel('Start time').fill('11:00');
     await user.getByLabel('End time').fill('12:00');
     const singleDay = user.getByRole('region', { name: 'Just one day' });
-    await singleDay.getByRole('button', { name: 'Add a time' }).click();
+    await singleDay.getByRole('button', { name: 'Add a one-time date' }).click();
     await singleDay.getByLabel('From', { exact: true }).fill('13:00');
+    const overnight = singleDay.getByText('An earlier end time continues into the next day.', { exact: true });
+    const endDate = singleDay.getByLabel('End date', { exact: true });
+    await expect(overnight).toHaveCount(0);
+    await singleDay.getByLabel('Until', { exact: true }).fill('12:00');
+    await expect(overnight).toBeVisible();
+    await expect(endDate).toBeVisible();
     await singleDay.getByLabel('Until', { exact: true }).fill('14:00');
+    await expect(overnight).toHaveCount(0);
+    await expect(endDate).toHaveCount(0);
     await next.click();
     await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 5 of 7');
     const freeTime = await (await user.request.get(`${app.origin}/api/me/availability`)).json();
     expect(freeTime.weekly).toHaveLength(1);
     expect(freeTime.windows).toHaveLength(1);
     await user.getByRole('button', { name: 'Skip for now', exact: true }).click();
-    await expect(user.getByRole('combobox', { name: 'Phone number audience' })).toHaveValue('onlyMe');
-    await expect(user.getByRole('combobox', { name: 'Email address audience' })).toHaveValue('onlyMe');
+    await expect(user.getByRole('combobox', { name: 'Who can see my phone number?', exact: true })).toHaveValue('onlyMe');
+    await expect(user.getByRole('combobox', { name: 'Who can see my email?', exact: true })).toHaveValue('onlyMe');
     await expect(user.getByRole('switch', { name: 'Show when I’m available to call' })).not.toBeChecked();
     await user.getByRole('button', { name: 'Skip for now', exact: true }).click();
     await user.getByRole('button', { name: 'Finish setup', exact: true }).click();
@@ -1709,7 +1738,7 @@ app('a reactivated crew member can sign in with their existing admin access', as
     await signIn(user, login);
     await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 1 of 7');
     await user.getByRole('link', { name: 'Close setup', exact: true }).click();
-    await user.getByRole('link', { name: 'Rerun Setup Wizard', exact: true }).click();
+    await user.getByRole('link', { name: 'Resume setup', exact: true }).click();
     await skipOptionalSetup(user);
     await expect(user.getByRole('heading', { name: 'Crew members' })).toBeVisible();
   } finally {
@@ -2003,7 +2032,18 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(setupHeading).toHaveAccessibleDescription('Step 2 of 7');
     const nameField = member.getByLabel('Display name');
     await expect(nameField).toHaveAttribute('required', '');
+    await expect(nameField).toHaveValue('');
+    await expect(nameField).toHaveAccessibleDescription('This is the name the crew will see. A first name or nickname is fine.');
+    await continueSetup.click();
+    await expect(setupHeading).toHaveAccessibleDescription('Step 2 of 7');
+    await expect(nameField).toBeFocused();
+    await member.getByRole('link', { name: 'Close setup', exact: true }).click();
     await expect(nameField).toHaveValue('Crew member');
+    await member.getByRole('button', { name: 'Save profile' }).click();
+    await expect(member.getByText('Profile saved.', { exact: true })).toBeVisible();
+    await member.getByRole('link', { name: 'Resume setup', exact: true }).click();
+    await expect(setupHeading).toHaveAccessibleDescription('Step 2 of 7');
+    await expect(nameField).toHaveValue('');
     await nameField.fill(displayName);
     await continueSetup.click();
     await expect(setupHeading).toHaveAccessibleDescription('Step 3 of 7');
@@ -2012,6 +2052,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await member.getByRole('link', { name: 'Profile', exact: true }).click();
     await expect(member).toHaveURL(`${app.origin}/profile`);
     await expect(nameField).toHaveValue(displayName);
+    await expect(member.getByRole('link', { name: 'Rerun Setup Wizard', exact: true })).toBeVisible();
     await member.getByLabel('Phone number', { exact: true }).fill('(415) 555-0106');
     await member.getByRole('checkbox', { name: 'Northwest' }).check();
     await member.getByRole('checkbox', { name: 'Summerlin' }).check();
