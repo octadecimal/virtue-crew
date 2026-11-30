@@ -25,7 +25,7 @@ async function localPort() {
   return port;
 }
 
-const app = test.extend({
+const withApp = test.extend({
   app: async ({}, use) => {
     const name = `virtue-crew-e2e-${randomUUID()}`;
     const directory = image ? null : await mkdtemp(join(tmpdir(), 'virtue-crew-e2e-'));
@@ -100,6 +100,36 @@ const app = test.extend({
   },
 });
 
+async function dismissBetaNotice(context) {
+  await context.addInitScript(() => {
+    // Other scenarios start with the notice acknowledged so it cannot intercept their actions.
+    new MutationObserver(() => {
+      document.querySelector('dialog[open][aria-labelledby="beta-notice-title"] button[type="submit"]')?.click();
+    }).observe(document, { subtree: true, attributes: true, attributeFilter: ['open'] });
+  });
+}
+
+const app = withApp.extend({
+  context: async ({ context }, use) => {
+    await dismissBetaNotice(context);
+    await use(context);
+  },
+  appBrowser: async ({ browser }, use) => {
+    await use({
+      async newContext(options) {
+        const context = await browser.newContext(options);
+        await dismissBetaNotice(context);
+        return context;
+      },
+      async newPage(options) {
+        const page = await browser.newPage(options);
+        await dismissBetaNotice(page.context());
+        return page;
+      },
+    });
+  },
+});
+
 async function saveWindow(page, date, start, end) {
   await page.getByRole('button', { name: 'Add a window' }).click();
   const window = page.getByRole('group', { name: 'Window 1', exact: true });
@@ -154,9 +184,72 @@ async function expectFullWidth(action) {
   expect(unfilledWidth).toBeLessThanOrEqual(1);
 }
 
-app.describe.configure({ timeout: 90_000 });
+withApp.describe.configure({ timeout: 90_000 });
 
-app('chat delivers messages live, fills gaps after reconnect, and opens private threads from profiles', async ({ app, browser }) => {
+withApp('the beta notice opens after setup, links to Dylan, and remembers only the current member’s opt-out', async ({ app, page }) => {
+  const origin = await app.configureRoot();
+  const login = name => page.request.post(`${origin}/api/auth/login`, { data: { username: name, password } });
+  const patchProfile = data => page.request.patch(`${origin}/api/me`, { data });
+  const notice = page.getByRole('dialog', { name: 'Virtue Crew is in beta' });
+  const optOut = notice.getByRole('checkbox', { name: 'Don’t show again' });
+  const ok = notice.getByRole('button', { name: 'OK', exact: true });
+  const dylanLink = notice.getByRole('link', { name: 'Dylan', exact: true });
+
+  await page.goto(`${origin}/login`);
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  await expect(notice).toBeHidden();
+  await expect(await login('dylanh')).toBeOK();
+  const dylan = await (await patchProfile({ displayName: 'Dylan Crew', aboutMe: 'Feedback goes here.' })).json();
+  await expect(await page.request.post(`${origin}/api/admin/members/${dylan.id}/setup`)).toBeOK();
+  await page.goto(`${origin}/profile`);
+  await expect(page).toHaveURL(`${origin}/setup?next=%2Fprofile`);
+  const closeSetup = page.getByRole('link', { name: 'Close setup' });
+  await expect(closeSetup).toBeVisible();
+  await expect(notice).toBeHidden();
+  await closeSetup.click();
+  await expect(notice).toBeVisible();
+  await ok.click();
+  await expect(notice).toBeHidden();
+
+  await expect(await login(username)).toBeOK();
+  await expect(await patchProfile({ displayName: 'Dylan Crew', setupStep: 8 })).toBeOK();
+  await page.goto(`${origin}/SeTuP///?next=%2Fcrew#setup`);
+  const finish = page.getByRole('button', { name: 'Finish setup' });
+  await expect(finish).toBeVisible();
+  await expect(notice).toBeHidden();
+  await finish.click();
+  await expect(page).toHaveURL(`${origin}/crew`);
+  await expect(notice).toBeVisible();
+  const linkStyle = await dylanLink.evaluate(link => ({
+    color: getComputedStyle(link).color,
+    paragraphColor: getComputedStyle(link.parentElement).color,
+    weight: getComputedStyle(link).fontWeight,
+  }));
+  expect(linkStyle.color).not.toBe(linkStyle.paragraphColor);
+  expect(Number(linkStyle.weight)).toBeGreaterThanOrEqual(700);
+  await optOut.check();
+  await dylanLink.click();
+  await expect(notice).toBeHidden();
+  await expect(page.getByText('Feedback goes here.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Send Private Message' })).toHaveAttribute('href', `/chat/dm/${dylan.id}`);
+  await page.getByRole('link', { name: 'Back to Crew' }).click();
+  await expect(notice).toBeHidden();
+
+  await page.reload();
+  await expect(notice).toBeVisible();
+  await expect(optOut).not.toBeChecked();
+  await optOut.check();
+  await ok.click();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Crew', exact: true })).toBeVisible();
+  await expect(notice).toBeHidden();
+
+  await expect(await login('dylanh')).toBeOK();
+  await page.reload();
+  await expect(notice).toBeVisible();
+});
+
+app('chat delivers messages live, fills gaps after reconnect, and opens private threads from profiles', async ({ app, appBrowser: browser }) => {
   const adminDevice = await browser.newContext({ viewport: { width: 320, height: 720 } });
   const memberDevice = await browser.newContext({ viewport: { width: 320, height: 720 } });
   const admin = await adminDevice.newPage();
@@ -379,7 +472,7 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
   }
 });
 
-app('message actions preserve a draft and reconcile older messages after reconnect', async ({ app, page, context, browser }) => {
+app('message actions preserve a draft and reconcile older messages after reconnect', async ({ app, page, context, appBrowser: browser }) => {
   const { origin } = app;
   const member = await browser.newContext();
   try {
@@ -473,7 +566,7 @@ app('message actions preserve a draft and reconcile older messages after reconne
   }
 });
 
-app('touch swipes leave DMs alone and a long press opens the message action sheet', async ({ app, browser }) => {
+app('touch swipes leave DMs alone and a long press opens the message action sheet', async ({ app, appBrowser: browser }) => {
   const phone = { viewport: { width: 320, height: 660 }, hasTouch: true, isMobile: true };
   const mobile = await browser.newContext(phone);
   const moderator = await browser.newContext(phone);
@@ -616,7 +709,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
   }
 });
 
-app('chat waits one second before showing the loading status on each switch', async ({ app, page, context, browser }) => {
+app('chat waits one second before showing the loading status on each switch', async ({ app, page, context, appBrowser: browser }) => {
   const { origin } = app;
   const peerContext = await browser.newContext();
   const releasePrivate = Promise.withResolvers();
@@ -704,7 +797,7 @@ app('chat uses 90% bubble width on mobile and desktop with compact desktop text'
   expect(await longBubble.locator('p').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
 });
 
-app('chat authors open crew profiles in place and can start a private message', async ({ app, page, context, browser }) => {
+app('chat authors open crew profiles in place and can start a private message', async ({ app, page, context, appBrowser: browser }) => {
   const origin = app.origin;
   const peer = await browser.newContext();
   try {
@@ -843,7 +936,7 @@ app('the chat composer keeps plain-text edits through a retry and sends a messag
   await expect.poll(() => history.evaluate(log => log.scrollWidth - log.clientWidth)).toBeLessThanOrEqual(1);
 });
 
-app('a stale chat tab verifies shared account changes and clears the previous account’s conversation', async ({ app, context, browser }) => {
+app('a stale chat tab verifies shared account changes and clears the previous account’s conversation', async ({ app, context, appBrowser: browser }) => {
   const device = await browser.newContext();
   const page = await device.newPage();
   const login = name => device.request.post(`${app.origin}/api/auth/login`, { data: { username: name, password } });
@@ -924,7 +1017,7 @@ app('chat rechecks a revoked session while the socket transport remains unavaila
   await expect(page.getByText('Previously authorized history')).toHaveCount(0);
 });
 
-app('a DM becomes unavailable when its recipient is deactivated', async ({ app, page, context, browser }) => {
+app('a DM becomes unavailable when its recipient is deactivated', async ({ app, page, context, appBrowser: browser }) => {
   const device = await browser.newContext();
   try {
     await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
@@ -1386,7 +1479,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
 });
 
-app('an admin can show setup on a completed member’s next app open or sign-in', async ({ app, page, browser }) => {
+app('an admin can show setup on a completed member’s next app open or sign-in', async ({ app, page, appBrowser: browser }) => {
   const member = await browser.newPage();
   const { origin } = app;
   const destination = `${origin}/crew?from=setup#crew`;
@@ -1591,7 +1684,7 @@ app('the Setup Wizard preloads a profile photo and saves changes when the bio st
   expect(await profile()).toMatchObject({ photoUrl: null, aboutMe: '' });
 });
 
-app('mobile Crew cards fit shared contact details and call availability without hidden rows', async ({ app, page, browser }) => {
+app('mobile Crew cards fit shared contact details and call availability without hidden rows', async ({ app, page, appBrowser: browser }) => {
   await page.goto(`${app.origin}/crew`);
   await signIn(page, username);
   await expect(page.getByRole('heading', { name: 'Crew', exact: true })).toBeVisible();
@@ -1807,7 +1900,7 @@ app('profile save stays fixed without covering profile controls', async ({ app, 
   expect((await box(signOut)).bottom).toBeLessThanOrEqual(mobileAfter.y);
 });
 
-app('profile contact selections stay private until saved and apply independently to Crew viewers', async ({ app, page, browser }) => {
+app('profile contact selections stay private until saved and apply independently to Crew viewers', async ({ app, page, appBrowser: browser }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(`${app.origin}/profile`);
   await signIn(page, username);
@@ -1911,7 +2004,7 @@ app('profile contact selections stay private until saved and apply independently
   }
 });
 
-app('profile email can be shared with Crew, hidden, and cleared', async ({ app, page, browser }) => {
+app('profile email can be shared with Crew, hidden, and cleared', async ({ app, page, appBrowser: browser }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(`${app.origin}/profile`);
   await signIn(page, username);
@@ -2003,7 +2096,7 @@ app('a Crew name opens a members-only page with their introduction and shared co
   await expect(page.getByRole('heading', { name: 'About Me' })).toHaveCount(0);
 });
 
-app('profile photos preview, persist across restart, and return to initials when removed', async ({ app, browser }) => {
+app('profile photos preview, persist across restart, and return to initials when removed', async ({ app, appBrowser: browser }) => {
   let device = await browser.newContext();
   const guest = await browser.newContext();
   try {
@@ -2086,7 +2179,7 @@ app('production responses disable caching', async ({ app, request }) => {
   }
 });
 
-app('admins can find account activity by a former display name', async ({ app, page, browser }) => {
+app('admins can find account activity by a former display name', async ({ app, page, appBrowser: browser }) => {
   const member = await browser.newPage();
   const login = 'renamed-member';
   const url = `${app.origin}/admin/activity`;
@@ -2135,7 +2228,7 @@ app('admins can find account activity by a former display name', async ({ app, p
   }
 });
 
-app('Admin Changelog restores a deep link and renders release history for admins only', async ({ app, browser }) => {
+app('Admin Changelog restores a deep link and renders release history for admins only', async ({ app, appBrowser: browser }) => {
   const admin = await browser.newPage();
   const member = await browser.newPage();
   const url = `${app.origin}/admin/changelog`;
@@ -2190,7 +2283,7 @@ app('Admin Changelog restores a deep link and renders release history for admins
   }
 });
 
-app('signed-in members can read and dismiss the header changelog on desktop and mobile', async ({ app, browser, page }) => {
+app('signed-in members can read and dismiss the header changelog on desktop and mobile', async ({ app, appBrowser: browser, page }) => {
   const admin = await browser.newPage();
   const url = `${app.origin}/crew`;
   const trigger = page.getByRole('button', { name: /Open changelog/ });
@@ -2308,7 +2401,7 @@ app('signed-in members can read and dismiss the header changelog on desktop and 
   await expect(page).toHaveURL(`${app.origin}/`);
 });
 
-app('an admin creates a user directly from Developer', async ({ app, browser }) => {
+app('an admin creates a user directly from Developer', async ({ app, appBrowser: browser }) => {
   const admin = await browser.newPage();
   const user = await browser.newPage();
   try {
@@ -2510,7 +2603,7 @@ app('an admin can check notification status and queue a test from a member card'
   expect(requests).toBe(2);
 });
 
-app('a reactivated crew member can sign in with their existing admin access', async ({ app, page, browser }) => {
+app('a reactivated crew member can sign in with their existing admin access', async ({ app, page, appBrowser: browser }) => {
   const login = 'returning-member';
   const user = await browser.newPage();
   try {
@@ -2617,7 +2710,7 @@ app('member actions evenly fill one row with the test notification below at phon
   }
 });
 
-app('only root can permanently delete a member after confirmation', async ({ app, page, browser }) => {
+app('only root can permanently delete a member after confirmation', async ({ app, page, appBrowser: browser }) => {
   const origin = await app.configureRoot();
   const ordinary = await browser.newPage();
   const author = await browser.newContext();
@@ -2696,7 +2789,7 @@ app('only root can permanently delete a member after confirmation', async ({ app
   }
 });
 
-app('developer reset is restricted to the configured operator', async ({ app, browser }) => {
+app('developer reset is restricted to the configured operator', async ({ app, appBrowser: browser }) => {
   const ordinary = await browser.newPage();
   await ordinary.goto(`${app.origin}/admin/developer`);
   await signIn(ordinary, username);
@@ -2812,7 +2905,7 @@ app('an admin can name an invite recipient and copy an invitation with or withou
   await expect(historyEntry.getByText(recipient, { exact: true })).toBeVisible();
 });
 
-app('two devices coordinate a meetup and keep their data after replacement', async ({ app, browser }) => {
+app('two devices coordinate a meetup and keep their data after replacement', async ({ app, appBrowser: browser }) => {
   const adminDevice = await browser.newContext();
   const memberOptions = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
   let memberDevice = await browser.newContext(memberOptions);
@@ -3273,7 +3366,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
   }
 });
 
-app('creators and admins can edit and delete a meetup without preserving stale scheduling state', async ({ app, page, browser }) => {
+app('creators and admins can edit and delete a meetup without preserving stale scheduling state', async ({ app, page, appBrowser: browser }) => {
   const creator = await browser.newPage();
   const viewer = await browser.newPage();
   const title = 'Weekend games';
