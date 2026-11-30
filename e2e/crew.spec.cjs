@@ -2150,6 +2150,14 @@ app('Admin Changelog restores a deep link and renders release history for admins
     await expect(links).toHaveText(['Invites', 'Members', 'Users', 'Activity', 'Changelog', 'Developer']);
     const changelogTab = tabs.getByRole('link', { name: 'Changelog' });
     const developerTab = tabs.getByRole('link', { name: 'Developer' });
+    async function expectDeveloperTabInView() {
+      await expect(developerTab).toBeInViewport();
+      await expect.poll(() => developerTab.evaluate(link => {
+        const tab = link.getBoundingClientRect();
+        const strip = link.parentElement.getBoundingClientRect();
+        return Math.max(strip.left - tab.left, tab.right - strip.right);
+      })).toBeLessThanOrEqual(1);
+    }
     await expect(changelogTab).toHaveAttribute('aria-current', 'page');
     const rows = await links.evaluateAll(links => links.map(link => link.getBoundingClientRect().top));
     expect(new Set(rows).size).toBe(1);
@@ -2157,7 +2165,7 @@ app('Admin Changelog restores a deep link and renders release history for admins
     await links.first().focus();
     for (let index = 1; index < rows.length; index++) await admin.keyboard.press('Tab');
     await expect(developerTab).toBeFocused();
-    await expect(developerTab).toBeInViewport({ ratio: 0.99 });
+    await expectDeveloperTabInView();
     const changelog = admin.getByRole('region', { name: 'Changelog' });
     await expect(changelog.getByRole('heading', { level: 3 }).last()).toHaveText('v1.0.0');
     await expect(changelog.getByText('chore: initialize repository', { exact: true })).toBeVisible();
@@ -2168,7 +2176,7 @@ app('Admin Changelog restores a deep link and renders release history for admins
 
     await admin.goto(`${app.origin}/admin/developer`);
     await expect(developerTab).toHaveAttribute('aria-current', 'page');
-    await expect(developerTab).toBeInViewport({ ratio: 0.99 });
+    await expectDeveloperTabInView();
     await expect(admin.getByRole('main')).toBeFocused();
     expect(await admin.evaluate(() => window.scrollY)).toBe(0);
 
