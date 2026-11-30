@@ -713,6 +713,15 @@
     font-size: clamp(22px, 4vw, 29px);
   }
 
+  .setup-close {
+    @apply min-w-[44px] border-0 bg-transparent px-2 py-1 font-normal text-muted underline-offset-4;
+    font-size: calc(10.5px / var(--shell-zoom, 1));
+  }
+
+  .setup-close:not(:disabled):hover {
+    @apply text-foreground underline;
+  }
+
   .setup-wizard {
     @apply min-h-0 overflow-y-auto overscroll-contain px-1 py-3;
     scroll-padding-block: 0.75rem;
@@ -739,7 +748,7 @@
   }
 
   .setup-footnote {
-    @apply mt-4 font-normal leading-normal;
+    @apply mt-4 text-center font-normal leading-normal;
     color: #848484;
     font-size: calc(11px / var(--shell-zoom, 1));
   }

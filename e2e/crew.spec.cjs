@@ -253,16 +253,25 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     const editor = member.getByRole('textbox', { name: 'Message', exact: true });
     for (const viewport of [{ width: 320, height: 520 }, { width: 1280, height: 800 }, { width: 900, height: 400 }]) {
       await member.setViewportSize(viewport);
-      await expect.poll(() => history.evaluate(timeline => ({
-        historyScrolls: timeline.scrollHeight > timeline.clientHeight,
-        pageFits: document.scrollingElement.scrollWidth <= innerWidth && document.scrollingElement.scrollHeight <= innerHeight,
-      }))).toEqual({ historyScrolls: true, pageFits: true });
-      const editorBefore = await editor.boundingBox();
-      const bottom = viewport.width <= 560 ? (await memberNav.boundingBox()).y : viewport.height;
-      expect(bottom - editorBefore.y - editorBefore.height).toBeGreaterThanOrEqual(0);
-      expect(bottom - editorBefore.y - editorBefore.height).toBeLessThan(44);
-      await history.evaluate(timeline => { timeline.scrollTop = 0; });
-      expect(await editor.boundingBox()).toEqual(editorBefore);
+      await expect(async () => {
+        expect(await history.evaluate(timeline => ({
+          historyScrolls: timeline.scrollHeight > timeline.clientHeight,
+          pageFits: document.scrollingElement.scrollWidth <= innerWidth && document.scrollingElement.scrollHeight <= innerHeight,
+        }), undefined, { timeout: 500 })).toEqual({ historyScrolls: true, pageFits: true });
+        const editorBefore = await editor.boundingBox({ timeout: 500 });
+        expect(editorBefore).not.toBeNull();
+        let bottom = viewport.height;
+        if (viewport.width <= 560) {
+          const navBox = await memberNav.boundingBox({ timeout: 500 });
+          expect(navBox).not.toBeNull();
+          bottom = navBox.y;
+        }
+        const gap = bottom - editorBefore.y - editorBefore.height;
+        expect(gap).toBeGreaterThanOrEqual(0);
+        expect(gap).toBeLessThan(44);
+        await history.evaluate(timeline => { timeline.scrollTop = 0; }, undefined, { timeout: 500 });
+        expect(await editor.boundingBox({ timeout: 500 })).toEqual(editorBefore);
+      }).toPass({ timeout: 5_000 });
     }
     await member.setViewportSize({ width: 320, height: 720 });
     await member.reload();
@@ -792,12 +801,17 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(progress).toBeVisible();
   await expect(progress).toHaveAttribute('max', '7');
   await expect(progress).toHaveAttribute('value', '1');
+  const closeSetup = page.getByRole('link', { name: 'Close setup', exact: true });
+  await heading.press('Shift+Tab');
+  await expect(closeSetup).toBeFocused();
+  await expect(closeSetup).toHaveCSS('outline-style', 'solid');
   const features = page.getByRole('region', { name: 'What you can do with Virtue Crew' });
   await expect(features.getByRole('heading', { level: 2 })).toHaveText('What you can do with Virtue Crew');
   const featureHeadings = features.getByRole('heading', { level: 3 });
-  await expect(featureHeadings).toHaveText(['Stay Connected', 'Meetups', 'Chat', 'Reach Out']);
+  await expect(featureHeadings).toHaveText(['Stay Connected', 'Meetups', 'Chat', 'Reach Out', 'Privacy']);
   const stayConnected = features.getByText('Staying connected is one of the most important parts of recovery. Virtue Crew helps us keep in touch and support each other in staying sober.', { exact: true });
   const reachOut = features.getByText('Need someone to talk to? Open Crew and look for the ‘Available to call’ badge. Members choose when to show it.', { exact: true });
+  const privacy = features.getByText('You choose how much to share. Keep your phone number and email private, or share them with selected members or the whole crew.', { exact: true });
   await expect(features.getByRole('link')).toHaveCount(0);
   await expect(features.getByRole('button')).toHaveCount(0);
   await expect(features.locator('[tabindex]')).toHaveCount(0);
@@ -808,6 +822,13 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(independence).toBeVisible();
   for (const viewport of [{ width: 320, height: 425 }, { width: 1200, height: 768 }]) {
     await page.setViewportSize(viewport);
+    await expect(closeSetup).toBeInViewport({ ratio: 1 });
+    await expect(closeSetup).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(closeSetup).toHaveCSS('border-top-width', '0px');
+    await expect(closeSetup).toHaveCSS('font-weight', '400');
+    const closeBox = await closeSetup.boundingBox();
+    expect(closeBox.width).toBeGreaterThanOrEqual(44);
+    expect(closeBox.height).toBeGreaterThanOrEqual(44);
     await expect.poll(() => featureHeadings.evaluateAll(headings => {
       const positions = headings.map(heading => heading.getBoundingClientRect());
       return positions.every((row, index) => index === 0 ||
@@ -819,6 +840,8 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
     await expect(stayConnected).toBeInViewport({ ratio: 1 });
     await reachOut.scrollIntoViewIfNeeded();
     await expect(reachOut).toBeInViewport({ ratio: 1 });
+    await privacy.scrollIntoViewIfNeeded();
+    await expect(privacy).toBeInViewport({ ratio: 1 });
     await independence.scrollIntoViewIfNeeded();
     await expect(independence).toBeInViewport({ ratio: 1 });
     const noteStyle = await independence.evaluate(note => {
@@ -838,6 +861,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
     expect(noteStyle.size).toBeLessThanOrEqual(11.05);
     expect(noteStyle.contrast).toBeGreaterThanOrEqual(4.5);
     expect(noteStyle.contrast).toBeLessThan(6);
+    await expect(independence).toHaveCSS('text-align', 'center');
     await expect(independence).toHaveCSS('font-weight', '400');
     await expect(independence).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(heading).toBeInViewport();
@@ -848,7 +872,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   const welcome = page.getByText('We’re glad you’re here. Whether you’re at Virtue now or have spent time here before, we’re a crew of people in recovery who support each other and stay connected.', { exact: true });
   const invitation = page.getByText('This is an invite-only space. You choose what you share. When you’re ready, say hello to the crew.', { exact: true });
   await expect(welcome).toHaveCount(1);
-  await expect(features.getByText('Plan or join a meetup. Virtue Crew finds where members’ schedules overlap and suggests days and times when the most people can meet.', { exact: true })).toBeVisible();
+  await expect(features.getByText('Plan or join an in-person or virtual meetup. Virtue Crew finds where members’ schedules overlap and suggests days and times when the most people can meet.', { exact: true })).toBeVisible();
   const welcomeBox = await welcome.boundingBox();
   expect((await invitation.boundingBox()).y).toBeGreaterThan(welcomeBox.y + welcomeBox.height);
   await next.press('Enter');
@@ -918,7 +942,10 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   try {
     await next.click();
     await patchStarted.promise;
-    await expect(page.getByText('Close setup', { exact: true })).toBeDisabled();
+    const pendingClose = page.getByRole('button', { name: 'Close setup', exact: true });
+    await expect(pendingClose).toBeDisabled();
+    await expect(pendingClose).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(pendingClose).toHaveCSS('border-top-width', '0px');
   } finally {
     releasePatch.resolve();
   }

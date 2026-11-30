@@ -1,5 +1,5 @@
 import { useHookstate } from '@hookstate/core';
-import { Calendar, CalendarDays, MessageCircle, Phone, Repeat, UsersRound } from 'lucide-react';
+import { Calendar, CalendarDays, Lock, MessageCircle, Phone, Repeat, UsersRound } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
@@ -26,7 +26,7 @@ const steps = [
       {
         title: 'Meetups',
         Icon: CalendarDays,
-        description: 'Plan or join a meetup. Virtue Crew finds where members’ schedules overlap and suggests days and times when the most people can meet.',
+        description: 'Plan or join an in-person or virtual meetup. Virtue Crew finds where members’ schedules overlap and suggests days and times when the most people can meet.',
       },
       {
         title: 'Chat',
@@ -37,6 +37,11 @@ const steps = [
         title: 'Reach Out',
         Icon: Phone,
         description: 'Need someone to talk to? Open Crew and look for the ‘Available to call’ badge. Members choose when to show it.',
+      },
+      {
+        title: 'Privacy',
+        Icon: Lock,
+        description: 'You choose how much to share. Keep your phone number and email private, or share them with selected members or the whole crew.',
       },
     ],
   },
@@ -128,9 +133,9 @@ export function SetupWizard() {
       <header className="setup-header">
         <div className="flex items-center justify-between gap-2">
           <Brand />
-          {save.pending ? <Button variant="quiet" disabled>Close setup</Button> : (
+          {save.pending ? <Button variant="setup-close" disabled>Close setup</Button> : (
             <Link to="/profile" state={params.has('next') ? { setupSearch: params.toString() } : undefined}
-              className="button quiet">Close setup</Link>
+              className="button setup-close">Close setup</Link>
           )}
         </div>
         <p className="eyebrow mt-1" id="setup-step-count">Step {step} of {steps.length}</p>
