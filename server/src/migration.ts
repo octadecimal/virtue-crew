@@ -254,17 +254,38 @@ export class MemberContactAudiences1760000000009 implements MigrationInterface {
   }
 }
 
-export class MeetupManagement1760000000010 implements MigrationInterface {
+export class MeetupDescription1760000000010 implements MigrationInterface {
   async up(db: QueryRunner) {
+    await db.query('ALTER TABLE meetups ADD COLUMN description TEXT');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE meetups DROP COLUMN description');
+  }
+}
+
+export class MeetupManagement1760000000011 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    // Preview databases already have the management schema and its ID sequence.
+    const [preview] = await db.query('DELETE FROM migrations WHERE name = ? RETURNING id', ['MeetupManagement1760000000010']);
+    if (preview) return;
     await this.rebuild(db, true);
   }
 
   async down(db: QueryRunner) {
+    // TypeORM's revert starts a transaction before pausing foreign keys, so preserve rows dropped by the cascade.
+    await db.query('CREATE TEMP TABLE meetup_rsvp_backup AS SELECT * FROM meetup_rsvps');
     await this.rebuild(db, false);
+    await db.query(`
+      INSERT INTO meetup_rsvps(meetup_id, proposal_version, member_id, answer)
+      SELECT meetup_id, proposal_version, member_id, answer FROM temp.meetup_rsvp_backup WHERE true
+      ON CONFLICT(meetup_id, member_id) DO NOTHING
+    `);
+    await db.query('DROP TABLE temp.meetup_rsvp_backup');
   }
 
   private async rebuild(db: QueryRunner, management: boolean) {
-    // The migration runner pauses foreign keys. Copy before dropping so RSVP references keep their target.
+    // Copy before dropping so the RSVP foreign key keeps its original table name.
     await db.query(`CREATE TABLE meetups_replacement (
       id INTEGER PRIMARY KEY ${management ? 'AUTOINCREMENT' : ''},
       title TEXT NOT NULL,
@@ -277,11 +298,12 @@ export class MeetupManagement1760000000010 implements MigrationInterface {
       proposed_start INTEGER,
       proposal_version INTEGER NOT NULL DEFAULT 0,
       is_seeded INTEGER NOT NULL DEFAULT 0,
-      seed_confirmed INTEGER NOT NULL DEFAULT 0
+      seed_confirmed INTEGER NOT NULL DEFAULT 0,
+      description TEXT
       ${management ? ', seed_edited INTEGER NOT NULL DEFAULT 0' : ''}
     )`);
     const columns = 'id, title, start_date, end_date, duration_minutes, organizer_id, confirmed_start, meeting_spot, ' +
-      'proposed_start, proposal_version, is_seeded, seed_confirmed';
+      'proposed_start, proposal_version, is_seeded, seed_confirmed, description';
     await db.query(`INSERT INTO meetups_replacement (${columns}) SELECT ${columns} FROM meetups`);
     await db.query('DROP TABLE meetups');
     await db.query('ALTER TABLE meetups_replacement RENAME TO meetups');

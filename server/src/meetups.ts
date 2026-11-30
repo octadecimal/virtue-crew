@@ -7,11 +7,13 @@ import type { EntityManager } from 'typeorm';
 import { activeAvailability, availableMembers, bestDailySuggestion, meetupSuggestions, proposalScheduleFits, suggestionDetails } from './availability';
 import { Accounts, type Member } from './auth';
 import { flag, id, object, trimmed } from './input';
+import { meetupDescriptionMaxLength } from './meetup-limits';
 import { dateBounds, day, minute, pacificTime, timestamp, utcDate, type Suggestion, type Window } from './schedule';
 
 interface Meetup {
   id: number;
   title: string;
+  description: string | null;
   start_date: string;
   end_date: string;
   duration_minutes: number;
@@ -85,6 +87,10 @@ function meetupDuration(value: unknown) {
 
 function optionalMeetingSpot(value: unknown) {
   return value == null ? null : trimmed(value, 'Meeting spot', 200, 0) || null;
+}
+
+function optionalDescription(value: unknown) {
+  return value == null ? null : trimmed(value, 'Description', meetupDescriptionMaxLength, 0) || null;
 }
 
 function within(window: Window, bounds: Window) {
@@ -186,13 +192,14 @@ export class MeetupController implements OnModuleDestroy {
     const meetup = await this.accounts.asMember(request, async (db, organizer) => {
       const body = object(raw);
       const title = trimmed(body.title, 'Title', 120);
+      const description = optionalDescription(body.description);
       dateBounds(body.startDate, body.endDate);
       const duration = meetupDuration(body.durationMinutes);
       const meetingSpot = optionalMeetingSpot(body.meetingSpot);
       const [meetup] = await db.query<{ id: number }[]>(`
-        INSERT INTO meetups(title, start_date, end_date, duration_minutes, organizer_id, meeting_spot)
-        VALUES (?, ?, ?, ?, ?, ?) RETURNING id
-      `, [title, body.startDate, body.endDate, duration, organizer.id, meetingSpot]);
+        INSERT INTO meetups(title, description, start_date, end_date, duration_minutes, organizer_id, meeting_spot)
+        VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id
+      `, [title, description, body.startDate, body.endDate, duration, organizer.id, meetingSpot]);
       return meetup;
     });
     this.publishChange(meetup.id);
@@ -207,19 +214,20 @@ export class MeetupController implements OnModuleDestroy {
       requireMeetupManager(meetup, member);
       const body = object(raw);
       const title = body.title === undefined ? meetup.title : trimmed(body.title, 'Title', 120);
+      const description = body.description === undefined ? meetup.description : optionalDescription(body.description);
       const meetingSpot = body.meetingSpot === undefined ? meetup.meeting_spot : optionalMeetingSpot(body.meetingSpot);
       if (body.startDate !== undefined || body.endDate !== undefined) dateBounds(body.startDate, body.endDate);
       const startDate = body.startDate === undefined ? meetup.start_date : body.startDate;
       const endDate = body.endDate === undefined ? meetup.end_date : body.endDate;
       const duration = body.durationMinutes === undefined ? meetup.duration_minutes : meetupDuration(body.durationMinutes);
       const scheduleChanged = startDate !== meetup.start_date || endDate !== meetup.end_date || duration !== meetup.duration_minutes;
-      if (!scheduleChanged && title === meetup.title && meetingSpot === meetup.meeting_spot) return;
+      if (!scheduleChanged && title === meetup.title && description === meetup.description && meetingSpot === meetup.meeting_spot) return;
 
       await db.query(`
-        UPDATE meetups SET title = ?, meeting_spot = ?, start_date = ?, end_date = ?, duration_minutes = ?, seed_edited = is_seeded
+        UPDATE meetups SET title = ?, description = ?, meeting_spot = ?, start_date = ?, end_date = ?, duration_minutes = ?, seed_edited = is_seeded
           ${scheduleChanged ? ', proposed_start = NULL, confirmed_start = NULL, proposal_version = proposal_version + 1, seed_confirmed = 0' : ''}
         WHERE id = ?
-      `, [title, meetingSpot, startDate, endDate, duration, meetup.id]);
+      `, [title, description, meetingSpot, startDate, endDate, duration, meetup.id]);
       if (scheduleChanged) await db.query('DELETE FROM meetup_rsvps WHERE meetup_id = ?', [meetup.id]);
       return meetup.id;
     }, { transaction: true });
@@ -274,6 +282,7 @@ export class MeetupController implements OnModuleDestroy {
     return {
       ...meetupSummary(meetup),
       canManage,
+      description: meetup.description,
       suggestions: organizer && meetup.confirmed_start === null
         ? await meetupSuggestions(schedules, bounds, memberId, meetup.duration_minutes * minute, Date.now())
         : [],

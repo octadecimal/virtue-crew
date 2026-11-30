@@ -870,6 +870,38 @@ test('Pacific availability finds distinct full-duration suggestions and confirms
   assert.equal((await call('/meetups', { cookie: guest })).data[0].confirmedStart, chosen);
 });
 
+test('meetup descriptions are optional plain text and persist for crew members', async t => {
+  const { call, admin, path } = await fixture(t);
+  const { cookie: peer } = await register(call, await invite(call, admin), 'description-peer');
+  const create = description => call('/meetups', {
+    method: 'POST', cookie: admin,
+    body: { title: 'Crew coffee', startDate: '2027-01-05', endDate: '2027-01-05', durationMinutes: 60, description },
+  });
+  const read = id => call(`/meetups/${id}`, { cookie: peer });
+  const description = 'Bring a mug.\n\nMeet by the <b>patio</b>.';
+  const created = await create(`\n ${description}  `);
+  assert.equal(created.status, 201);
+  const detail = await read(created.data.id);
+  assert.equal(detail.status, 200);
+  assert.equal(detail.data.description, description);
+
+  const reopened = await openDatabase(path);
+  try {
+    const [saved] = await reopened.run(db => db.query('SELECT description FROM meetups WHERE id = ?', [created.data.id]));
+    assert.equal(saved.description, description);
+  } finally {
+    await reopened.onApplicationShutdown();
+  }
+
+  for (const blank of [undefined, null, '', ' \n\t ']) {
+    const result = await create(blank);
+    assert.equal(result.status, 201);
+    assert.equal((await read(result.data.id)).data.description, null);
+  }
+  for (const invalid of [15, {}, 'x'.repeat(2001)]) assert.equal((await create(invalid)).status, 400);
+  assert.equal((await create('x'.repeat(2000))).status, 201);
+});
+
 test('meetup change streams require an active session and only send meetup IDs', async t => {
   const { call, admin } = await fixture(t);
   const peer = (await register(call, await invite(call, admin), 'stream-peer')).cookie;
@@ -1061,8 +1093,17 @@ test('organizers and admins can edit and delete meetups, with scheduling edits c
 
   await proposeAndReply(2);
   assert.equal((await post('confirm', organizer, { proposalVersion: 3 })).status, 204);
+  const description = 'Bring a mug.\n\nMeet by the <b>patio</b>.';
+  for (const invalid of [15, {}, 'x'.repeat(2001)]) {
+    assert.equal((await edit(admin, { description: invalid })).status, 400);
+  }
+  assert.equal((await edit(admin, { description: `\n ${description}  ` })).status, 204);
+  assert.equal((await details()).description, description);
   assert.equal((await edit(admin, { meetingSpot: null })).status, 204);
   assert.equal((await details()).meetingSpot, null);
+  assert.equal((await details()).description, description);
+  assert.equal((await edit(admin, { description: null })).status, 204);
+  assert.equal((await details()).description, null);
   await expectSchedule(start, start, 3, 'yes');
 
   assert.equal((await edit(organizer, { durationMinutes: 90 })).status, 204);
@@ -1135,20 +1176,21 @@ test('demo cleanup preserves actual meetup edits and leaves no-op demo edits rem
   }
 });
 
-test('upgrading meetup management keeps old meetup IDs and their replies while preventing ID reuse', async t => {
+test('upgrading meetup management keeps descriptions, meetup IDs, and replies while preventing ID reuse', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-meetup-upgrade-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const path = join(directory, 'test.sqlite');
   const legacy = await new DataSource({
     type: 'better-sqlite3', database: path, migrationsRun: true,
     migrations: Object.values(require('../dist/migration.js'))
-      .filter(migration => Number(migration.name.slice(-13)) <= 1760000000009),
+      .filter(migration => Number(migration.name.slice(-13)) <= 1760000000010),
   }).initialize();
   try {
     await legacy.query("INSERT INTO members(id, username, password_hash, display_name) VALUES (1, 'first', '', 'First'), (2, 'second', '', 'Second')");
     await legacy.query(`
-      INSERT INTO meetups(id, title, start_date, end_date, duration_minutes, organizer_id, proposed_start, proposal_version, is_seeded)
-      VALUES (41, 'Original', '2027-01-01', '2027-01-01', 60, 1, 1798819200000, 3, 1)
+      INSERT INTO meetups(id, title, start_date, end_date, duration_minutes, organizer_id, proposed_start,
+        proposal_version, is_seeded, description)
+      VALUES (41, 'Original', '2027-01-01', '2027-01-01', 60, 1, 1798819200000, 3, 1, 'Bring a mug.')
     `);
     await legacy.query("INSERT INTO meetup_rsvps VALUES (41, 3, 2, 'yes')");
   } finally {
@@ -1158,8 +1200,8 @@ test('upgrading meetup management keeps old meetup IDs and their replies while p
   try {
     await db.run(async sql => {
       assert.deepEqual(await sql.query('PRAGMA foreign_key_check'), []);
-      assert.deepEqual(await sql.query('SELECT id, title, is_seeded, proposal_version FROM meetups'),
-        [{ id: 41, title: 'Original', is_seeded: 1, proposal_version: 3 }]);
+      assert.deepEqual(await sql.query('SELECT id, title, is_seeded, proposal_version, description FROM meetups'),
+        [{ id: 41, title: 'Original', is_seeded: 1, proposal_version: 3, description: 'Bring a mug.' }]);
       assert.deepEqual(await sql.query('SELECT * FROM meetup_rsvps'),
         [{ meetup_id: 41, proposal_version: 3, member_id: 2, answer: 'yes' }]);
       await sql.query('DELETE FROM meetups WHERE id = 41');
@@ -1172,6 +1214,71 @@ test('upgrading meetup management keeps old meetup IDs and their replies while p
     });
   } finally {
     await db.onApplicationShutdown();
+  }
+});
+
+test('reverting meetup management preserves previously saved descriptions and replies', async t => {
+  for (const foreignKeys of ['ON', 'OFF']) {
+    await t.test(`with foreign keys ${foreignKeys}`, async () => {
+      const source = await new DataSource({
+        type: 'better-sqlite3', database: ':memory:', migrationsRun: true,
+        migrations: Object.values(require('../dist/migration.js'))
+          .filter(migration => Number(migration.name.slice(-13)) <= 1760000000011),
+      }).initialize();
+      try {
+        await source.query("INSERT INTO members(id, username, password_hash, display_name) VALUES (1, 'first', '', 'First'), (2, 'second', '', 'Second')");
+        await source.query(`
+          INSERT INTO meetups(id, title, start_date, end_date, duration_minutes, organizer_id, description)
+          VALUES (41, 'Original', '2027-01-01', '2027-01-01', 60, 1, 'Bring a mug.')
+        `);
+        await source.query("INSERT INTO meetup_rsvps VALUES (41, 0, 2, 'yes')");
+        await source.query(`PRAGMA foreign_keys = ${foreignKeys}`);
+        await source.undoLastMigration();
+        assert.deepEqual(await source.query('SELECT id, description FROM meetups'), [{ id: 41, description: 'Bring a mug.' }]);
+        assert.deepEqual(await source.query('SELECT * FROM meetup_rsvps'),
+          [{ meetup_id: 41, proposal_version: 0, member_id: 2, answer: 'yes' }]);
+        assert.deepEqual(await source.query('PRAGMA foreign_key_check'), []);
+      } finally {
+        await source.destroy();
+      }
+    });
+  }
+});
+
+test('upgrading a meetup management preview preserves editing provenance and the last assigned ID', async t => {
+  const { path } = await fixture(t);
+  const preview = await openDatabase(path);
+  try {
+    await preview.run(async db => {
+      await db.query('ALTER TABLE meetups DROP COLUMN description');
+      await db.query('DELETE FROM migrations WHERE name = ?', ['MeetupDescription1760000000010']);
+      await db.query('UPDATE migrations SET name = ?, timestamp = ? WHERE name = ?',
+        ['MeetupManagement1760000000010', 1760000000010, 'MeetupManagement1760000000011']);
+      await db.query(`
+        INSERT INTO meetups(id, title, start_date, end_date, duration_minutes, organizer_id, is_seeded, seed_edited)
+        VALUES (41, 'Edited', '2027-01-01', '2027-01-01', 60, 1, 1, 1),
+               (43, 'Deleted', '2027-01-01', '2027-01-01', 60, 1, 0, 0)
+      `);
+      await db.query('DELETE FROM meetups WHERE id = 43');
+    });
+  } finally {
+    await preview.onApplicationShutdown();
+  }
+  const upgraded = await openDatabase(path);
+  try {
+    await upgraded.run(async db => {
+      assert.deepEqual(await db.query('SELECT id, description, seed_edited FROM meetups'),
+        [{ id: 41, description: null, seed_edited: 1 }]);
+      const [next] = await db.query(`
+        INSERT INTO meetups(title, start_date, end_date, duration_minutes, organizer_id)
+        VALUES ('New', '2027-01-02', '2027-01-02', 60, 1) RETURNING id
+      `);
+      assert.ok(next.id > 43);
+      assert.deepEqual(await db.query('SELECT name FROM migrations WHERE timestamp >= ? ORDER BY timestamp', [1760000000010]),
+        [{ name: 'MeetupDescription1760000000010' }, { name: 'MeetupManagement1760000000011' }]);
+    });
+  } finally {
+    await upgraded.onApplicationShutdown();
   }
 });
 
@@ -1461,6 +1568,8 @@ test('upgrading preserves confirmed meetups and deduplicates a member’s legacy
   const confirmed = (await call('/meetups/1', { cookie })).data;
   assert.equal(confirmed.confirmedStart, startTime);
   assert.equal(confirmed.meetingSpot, null);
+  assert.equal(confirmed.description, null);
+  assert.equal((await call('/meetups/2', { cookie })).data.description, null);
 });
 
 test('upgrading the earlier Developer preview preserves login history and recognizes customized profiles', async t => {
