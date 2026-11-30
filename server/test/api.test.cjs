@@ -1061,6 +1061,32 @@ test('organizers and admins can edit and delete meetups, with scheduling edits c
   assert.equal((await remove(organizer, nextId)).status, 204);
 });
 
+test('meetup detail reflects current management permissions after a role change in the same session', async t => {
+  const { call, admin } = await fixture(t);
+  const organizer = (await register(call, await invite(call, admin), 'role-organizer')).cookie;
+  const guest = (await register(call, await invite(call, admin), 'role-guest')).cookie;
+  const { data: guestAccount } = await call('/me', { cookie: guest });
+  const created = await call('/meetups', {
+    method: 'POST', cookie: organizer,
+    body: { title: 'Planning', startDate: '2027-01-01', endDate: '2027-01-01', durationMinutes: 60 },
+  });
+  assert.equal(created.status, 201);
+  const path = `/meetups/${created.data.id}`;
+  const canManage = async cookie => {
+    const detail = await call(path, { cookie });
+    assert.equal(detail.status, 200);
+    return detail.data.canManage;
+  };
+  assert.equal(await canManage(organizer), true);
+  assert.equal(await canManage(admin), true);
+  for (const isAdmin of [false, true, false]) {
+    const changed = await call(`/admin/members/${guestAccount.id}`, { method: 'PATCH', cookie: admin, body: { isAdmin } });
+    assert.equal(changed.status, 200);
+    assert.equal(await canManage(guest), isAdmin);
+    assert.equal((await call(path, { method: 'PATCH', cookie: guest, body: { title: 'Planning' } })).status, isAdmin ? 204 : 403);
+  }
+});
+
 test('demo cleanup preserves actual meetup edits and leaves no-op demo edits removable', async t => {
   const { call, admin, path } = await fixture(t);
   const db = await openDatabase(path);

@@ -1410,7 +1410,16 @@ app('creators and admins can edit and delete a meetup without preserving stale s
 
     await viewer.goto(detail);
     await expect(viewer.getByRole('heading', { name: 'Weekend board games' })).toBeVisible();
-    await expect(viewer.getByRole('button', { name: /^(Edit|Delete) meetup$/ })).toHaveCount(0);
+    const managementButtons = viewer.getByRole('button', { name: /^(Edit|Delete) meetup$/ });
+    await expect(managementButtons).toHaveCount(0);
+    const { id: viewerId } = await (await viewer.request.get(`${app.origin}/api/me`)).json();
+    for (const isAdmin of [true, false]) {
+      await expect(await page.request.patch(`${app.origin}/api/admin/members/${viewerId}`, { data: { isAdmin } })).toBeOK();
+      await viewer.getByRole('main').getByRole('link', { name: /Meetups/ }).click();
+      await viewer.getByRole('link', { name: /Weekend board games/ }).click();
+      await expect(viewer.getByRole('heading', { name: 'Weekend board games' })).toBeVisible();
+      await expect(managementButtons).toHaveCount(isAdmin ? 2 : 0);
+    }
     await openFreeTime(creator);
     await saveWindow(creator, startDate, '13:00', '14:00');
     await creator.goto(detail);
@@ -1423,9 +1432,17 @@ app('creators and admins can edit and delete a meetup without preserving stale s
     await reply.click();
     await expect(reply).toHaveAttribute('aria-pressed', 'true');
     await confirm.click();
-    await creator.getByRole('alertdialog').getByRole('button', { name: 'Confirm this time' }).click();
+    const confirmation = creator.getByRole('alertdialog');
+    await expect(confirmation.getByLabel('Location')).toHaveValue('The library');
+    await creator.route(`${api}/confirm`, async route => {
+      // Let the admin change the location after the creator submits confirmation.
+      await expect(await page.request.patch(api, { data: { meetingSpot: 'Library north doors' } })).toBeOK();
+      await route.continue();
+    }, { times: 1 });
+    await confirmation.getByRole('button', { name: 'Confirm this time' }).click();
     const calendar = creator.getByRole('link', { name: 'Add to Google Calendar' });
     await expect(calendar).toBeVisible();
+    expect(await (await page.request.get(api)).json()).toMatchObject({ meetingSpot: 'Library north doors' });
 
     // Another member's edit must also clear the creator's locally confirmed view.
     await page.goto(detail);

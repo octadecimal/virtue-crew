@@ -66,8 +66,12 @@ function requirePending(meetup: Meetup) {
   if (meetup.confirmed_start !== null) throw new ConflictException('This meetup is already confirmed.');
 }
 
+function canManageMeetup(meetup: Meetup, member: Member) {
+  return Boolean(member.is_admin) || meetup.organizer_id === member.id;
+}
+
 function requireMeetupManager(meetup: Meetup, member: Member) {
-  if (!member.is_admin && meetup.organizer_id !== member.id) {
+  if (!canManageMeetup(meetup, member)) {
     throw new ForbiddenException('Only the organizer or an administrator can manage this meetup.');
   }
 }
@@ -236,7 +240,7 @@ export class MeetupController implements OnModuleDestroy {
 
   @Get(':id')
   async meetup(@Req() request: Request, @Param('id') meetupId: string) {
-    const { meetup, bounds, schedules, memberId, total, rsvp, tally, proposalFitsSchedule } = await this.accounts.asMember(request, async (db, member) => {
+    const { meetup, bounds, schedules, memberId, canManage, total, rsvp, tally, proposalFitsSchedule } = await this.accounts.asMember(request, async (db, member) => {
       const meetup = await findMeetup(db, meetupId);
       const members = await activeMembers(db);
       const bounds = dateBounds(meetup.start_date, meetup.end_date);
@@ -262,13 +266,14 @@ export class MeetupController implements OnModuleDestroy {
       }
       const fits = await proposalScheduleFits(db, member, inviteeProposal(meetup, member.id));
       return {
-        meetup, bounds, schedules, memberId: member.id, total: members.length,
+        meetup, bounds, schedules, memberId: member.id, canManage: canManageMeetup(meetup, member), total: members.length,
         rsvp: saved?.answer ?? null, tally, proposalFitsSchedule: fits.get(meetup.id) ?? null,
       };
     });
     const organizer = memberId === meetup.organizer_id;
     return {
       ...meetupSummary(meetup),
+      canManage,
       suggestions: organizer && meetup.confirmed_start === null
         ? await meetupSuggestions(schedules, bounds, memberId, meetup.duration_minutes * minute, Date.now())
         : [],

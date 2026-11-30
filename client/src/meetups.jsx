@@ -219,7 +219,7 @@ function MeetupPage({ id }) {
   return <>
     <div className="meetup-toolbar">
       <Link to="/" className="back-link">← Meetups</Link>
-      {meetup && (isOrganizer || member.isAdmin) && <MeetupActions api={api} meetup={meetup} resource={resource} />}
+      {meetup?.canManage && <MeetupActions api={api} meetup={meetup} resource={resource} />}
     </div>
     {error && <RequestError onRetry={refresh}>{error}</RequestError>}
     {!meetup && !error && <Loading />}
@@ -352,7 +352,11 @@ function OrganizerMeetup({ path, meetup, action, choosingReplacement, api, onPro
         <div><dt>Awaiting reply</dt><dd>{meetup.rsvpTally.awaitingReply}</dd></div>
       </dl>
       <div className="mt-4"><ConfirmAction title="Confirm this time" action={action}
-        onConfirm={() => onConfirm(meetingSpot.get().trim() || null)}
+        onConfirm={() => {
+          const spot = meetingSpot.get().trim() || null;
+          const originalSpot = meetup.meetingSpot?.trim() || null;
+          onConfirm(spot === originalSpot ? undefined : spot);
+        }}
         fields={<Field label="Location" name="meetingSpot" optional maxLength={200} value={meetingSpot.get()}
           onChange={(event) => meetingSpot.set(event.target.value)} />}
         description="Confirm the proposed time for the crew? You can confirm with any reply tally.">
