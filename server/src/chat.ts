@@ -31,7 +31,7 @@ interface Message {
 }
 
 const messageSelect = `
-  SELECT c.id, c.sender_id AS senderId, m.display_name AS displayName, c.body, c.created_at AS createdAt
+  SELECT c.id, c.kind, c.sender_id AS senderId, m.display_name AS displayName, c.body, c.created_at AS createdAt
   FROM chat_messages c JOIN members m ON m.id = c.sender_id
 `;
 
@@ -168,12 +168,15 @@ export class ChatController {
       if (before !== undefined && after !== undefined) throw new BadRequestException('Choose one message cursor.');
       const cursor = before === undefined && after === '0' ? 0 : before ?? after;
       const thread = await participants(db, member.id, memberId);
-      const messages = await db.query<Message[]>(messageSelect + `
+      const messages = await db.query<(Message & { kind: 'message' | 'member-joined' })[]>(messageSelect + `
         WHERE c.member_low IS ? AND c.member_high IS ?
         ${cursor === undefined ? '' : after === undefined ? 'AND c.id < ?' : 'AND c.id > ?'}
         ORDER BY c.id ${after === undefined ? 'DESC' : 'ASC'} LIMIT 50
       `, cursor === undefined ? thread : [...thread, cursor === 0 ? 0 : id(cursor)]);
-      return after === undefined ? messages.reverse() : messages;
+      if (after === undefined) messages.reverse();
+      return messages.map(({ kind, ...message }) => kind === 'member-joined'
+        ? { kind, id: message.id, displayName: message.displayName, createdAt: message.createdAt }
+        : message);
     });
   }
 

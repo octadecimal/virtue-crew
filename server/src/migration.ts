@@ -513,3 +513,17 @@ export class MemberNotificationSetup1760000000016 implements MigrationInterface 
     await db.query('DROP TABLE temp.setup_progress');
   }
 }
+
+export class ChatJoinNotices1760000000017 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`ALTER TABLE chat_messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'message' CHECK (
+      kind = 'message' OR (kind = 'member-joined' AND member_low IS NULL AND member_high IS NULL
+        AND client_id = '' AND body = '')
+    )`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query("DELETE FROM chat_messages WHERE kind = 'member-joined'");
+    await db.query('ALTER TABLE chat_messages DROP COLUMN kind');
+  }
+}

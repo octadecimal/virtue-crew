@@ -692,7 +692,8 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
         ...member, setup_required: 0, setup_step: 0, setup_skipped_free_time: 0, setup_name_pending: 0,
         setup_on_next_open: 0, setup_at_crew_code: 0,
       }));
-      assert.deepEqual(await snapshot(db), [expectedMembers, ...linkedRecords]);
+      const expectedMessages = linkedRecords.pop().map(message => ({ ...message, kind: 'message' }));
+      assert.deepEqual(await snapshot(db), [expectedMembers, ...linkedRecords, expectedMessages]);
       assert.deepEqual(await db.query('PRAGMA foreign_keys'), [{ foreign_keys: 1 }]);
       assert.deepEqual(await db.query('PRAGMA foreign_key_check'), []);
       await assert.rejects(db.query("INSERT INTO members(username, password_hash, display_name) VALUES ('alexr', '', 'Duplicate')"),
@@ -712,11 +713,9 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
   try {
     const sequences = () => rollback.query("SELECT * FROM sqlite_sequence WHERE name IN ('members', 'access_links') ORDER BY name");
     const beforeRollback = await sequences();
-    await rollback.undoLastMigration(); // MemberSetupCrewCode
-    await rollback.undoLastMigration(); // MemberSetupOnNextOpen
-    await rollback.undoLastMigration(); // MemberSetupName
-    await rollback.undoLastMigration(); // MemberSetup
-    await rollback.undoLastMigration(); // AdminRecordIdSequences
+    const [{ count }] = await rollback.query('SELECT COUNT(*) AS count FROM migrations WHERE timestamp >= ?', [1760000000013]);
+    for (let index = 0; index < count; index++) await rollback.undoLastMigration();
+    assert.deepEqual(await rollback.query('SELECT * FROM chat_messages'), before.at(-1));
     assert.deepEqual(await sequences(), beforeRollback);
     await rollback.runMigrations();
     assert.deepEqual(await sequences(), beforeRollback);
@@ -2613,6 +2612,60 @@ function chatSocket(t, call, cookie, headers = {}, transport = 'websocket', auth
   t.after(() => socket.disconnect());
   return socket;
 }
+
+test('joining adds one live crew chat notice using the member’s public name', async t => {
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const crew = '/chat/crew/messages';
+  const history = async (target = crew) => (await call(target, { cookie: admin })).data;
+  const jobs = await pushOutbox(path, [admin], ['crew', 'direct']);
+  const token = await invite(call, admin);
+  assert.deepEqual(await history(), []);
+
+  const [joined, retry] = await Promise.all([
+    register(call, token, 'private-login'),
+    register(call, token, 'private-login'),
+  ]).then(results => results.sort((a, b) => a.status - b.status));
+  assert.equal(joined.status, 204);
+  assert.equal(retry.status, 404);
+  const update = (cookie, body) => call('/me', { method: 'PATCH', cookie, body });
+  assert.equal((await update(joined.cookie, { setupStep: 0 })).status, 400);
+  assert.equal((await update(joined.cookie, { displayName: 'Avery' })).status, 200);
+  const credentials = { username: 'another-private-login', password: peerPassword };
+  assert.equal((await call('/admin/members', {
+    method: 'POST', cookie: admin, body: { ...credentials, displayName: 'Sam' },
+  })).status, 201);
+  const { cookie: added } = await call('/auth/login', { method: 'POST', body: credentials });
+  assert.equal((await update(admin, { setupStep: 0 })).status, 200);
+  assert.deepEqual(await history(), []);
+
+  const socket = chatSocket(t, call, admin, { Origin: call.origin });
+  const ready = once(socket, 'connect', { signal: AbortSignal.timeout(3000) });
+  socket.connect();
+  await ready;
+  assert.deepEqual((await Promise.all([
+    update(joined.cookie, { setupStep: 0 }), update(joined.cookie, { setupStep: 0 }),
+  ])).map(response => response.status), [200, 200]);
+  const [inviteNotice] = await history();
+  assert.deepEqual(await history(), [{
+    id: inviteNotice?.id, kind: 'member-joined', displayName: 'Avery', createdAt: inviteNotice?.createdAt,
+  }]);
+  const changed = once(socket, 'chat:changed', { signal: AbortSignal.timeout(3000) });
+  assert.equal((await update(added, { setupStep: 0 })).status, 200);
+  await changed;
+  const [adminNotice] = await history(`${crew}?after=${inviteNotice.id}`);
+  assert.deepEqual(await history(), [inviteNotice, {
+    id: adminNotice?.id, kind: 'member-joined', displayName: 'Sam', createdAt: adminNotice?.createdAt,
+  }]);
+  assert.ok(adminNotice.id > inviteNotice.id);
+
+  assert.equal((await update(added, { setupStep: 1 })).status, 200);
+  assert.equal((await update(added, { setupStep: 0 })).status, 200);
+  assert.deepEqual(await history(`${crew}?before=${adminNotice.id}`), [inviteNotice]);
+  assert.equal((await history()).length, 2);
+  assert.deepEqual(await history('/chat/dm/2/messages'), []);
+  assert.deepEqual(await history('/chat/threads'), []);
+  assert.deepEqual(await jobs(), []);
+});
 
 test('chat persists, retries safely, pages in order, and keeps DMs private', async t => {
   const { call, admin, path } = await fixture(t);

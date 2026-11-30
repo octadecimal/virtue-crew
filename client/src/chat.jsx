@@ -446,7 +446,11 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
           {messages && olderError && <p className="mt-2 text-error" role="alert">{olderError}</p>}
           {messages?.length > 0 && (
             <ul className="chat-messages">
-              {messages.map(({ id, senderId, displayName, createdAt, body }, index) => (
+              {messages.map(({ id, kind, senderId, displayName, createdAt, body }, index) => kind === 'member-joined' ? (
+                <li key={id} ref={index === 0 ? oldest : null} className="chat-join-notice">
+                  {displayName} joined the crew.
+                </li>
+              ) : (
                 <li key={id} ref={index === 0 ? oldest : null} className={`chat-message${senderId === viewerId ? ' own-message' : ''}`}>
                   <button type="button" className="chat-sender" aria-haspopup="dialog"
                     onClick={event => setAuthor({ id: senderId, displayName, trigger: event.currentTarget })}>
