@@ -36,7 +36,7 @@ const copy = {
   },
   invite: {
     title: 'Create your account',
-    summary: 'Your invite is ready. Choose a username and password to sign in from any device.',
+    summary: 'Welcome to the crew! Choose a name to share and a username and password to sign in.',
     button: 'Create account',
     action: 'register',
   },
@@ -49,16 +49,18 @@ const copy = {
 };
 
 function Credentials({ kind, token, setMember, params }) {
-  const form = useHookstate({ username: '', password: '' });
+  const form = useHookstate({ displayName: '', username: '', password: '' });
   const action = useAction();
   const navigate = useNavigate();
   const { title, summary, button, action: actionPath } = copy[kind];
   const login = kind === 'login';
+  const invite = kind === 'invite';
 
   function submit(event) {
     event.preventDefault();
     action.run(async () => {
       const body = { password: form.password.get() };
+      if (invite) body.displayName = form.displayName.get().trim();
       if (kind !== 'reset') body.username = form.username.get().trim();
       if (!login) body.token = token;
       await request(`/auth/${actionPath}`, { method: 'POST', body });
@@ -73,6 +75,9 @@ function Credentials({ kind, token, setMember, params }) {
       <Brand />
       <Intro title={title} summary={summary} />
       <form className="grid gap-4" onSubmit={submit}>
+        {invite && <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80}
+          hint="What should your crew call you? A first name or nickname works great."
+          value={form.displayName.get()} onChange={(event) => form.displayName.set(event.target.value)} />}
         {kind !== 'reset' && <Field label="Username" name="username" autoComplete="username"
           autoCapitalize="none" spellCheck={false} required minLength={3} maxLength={32}
           pattern={'[A-Za-z0-9_\\-]{3,32}'}

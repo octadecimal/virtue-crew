@@ -7,7 +7,7 @@ import type { EntityManager } from 'typeorm';
 import { hashPassword, newToken, tokenHash, tokenPattern, verifyPassword } from './credentials';
 import { Database } from './database';
 import { databaseScenarios, removeSeededData } from './database-scenarios';
-import { object, password, username } from './input';
+import { displayName, object, password, username } from './input';
 import { isRootUsername, provisionRootAdmin, rootUsername } from './root-admin';
 
 const cookieName = 'virtue_session';
@@ -70,11 +70,11 @@ function linkHash(token: unknown) {
   return tokenHash(token);
 }
 
-async function insertMember(db: EntityManager, login: string, hash: string) {
+async function insertMember(db: EntityManager, login: string, hash: string, display: string) {
   const [member] = await db.query<{ id: number }[]>(`
     INSERT INTO members(username, password_hash, display_name)
     VALUES (?, ?, ?) ON CONFLICT(username) DO NOTHING RETURNING id
-  `, [login, hash, login]);
+  `, [login, hash, display]);
   if (!member) throw new ConflictException('That username is already in use.');
   return member.id;
 }
@@ -169,14 +169,15 @@ export class Accounts {
   async createMember(request: Request, raw: unknown) {
     await this.asMember(request, async () => undefined, { admin: true });
     const body = object(raw);
-    if (Object.keys(body).some(field => !['username', 'password'].includes(field))) {
+    if (Object.keys(body).some(field => !['username', 'password', 'displayName'].includes(field))) {
       throw new BadRequestException('Unknown member field.');
     }
     const login = username(body.username);
     if (isRootUsername(login)) throw new ConflictException('That username is reserved.');
     const secret = password(body.password);
+    const display = displayName(body.displayName);
     const hash = await this.passwordWork(() => hashPassword(secret));
-    await this.asMember(request, async db => { await insertMember(db, login, hash); }, { admin: true });
+    await this.asMember(request, async db => { await insertMember(db, login, hash, display); }, { admin: true });
     return { username: login };
   }
 
@@ -268,18 +269,18 @@ export class Accounts {
     return { kind: link.kind };
   }
 
-  async claimLink(request: Request, token: unknown, secret: string, login?: string) {
+  async claimLink(request: Request, token: unknown, secret: string, registration?: { login: string; displayName: string }) {
     const hash = linkHash(token);
-    const kind = login === undefined ? 'reset' : 'invite';
+    const kind = registration ? 'invite' : 'reset';
     await this.database.run(db => activeLink(db, hash, kind));
-    if (login !== undefined && isRootUsername(login)) throw new ConflictException('That username is reserved.');
+    if (registration && isRootUsername(registration.login)) throw new ConflictException('That username is reserved.');
     const passwordHash = await this.passwordWork(() => hashPassword(secret));
 
     return this.database.run(db => db.transaction(async tx => {
       const link = await activeLink(tx, hash, kind);
       let memberId: number;
-      if (login !== undefined) {
-        memberId = await insertMember(tx, login, passwordHash);
+      if (registration) {
+        memberId = await insertMember(tx, registration.login, passwordHash, registration.displayName);
       } else {
         memberId = link.target_id!;
         await tx.query('UPDATE members SET password_hash = ?, seed_password = 0 WHERE id = ?', [passwordHash, memberId]);
@@ -337,7 +338,10 @@ export class AuthController {
   @HttpCode(204)
   async register(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() raw: unknown) {
     const body = object(raw);
-    const token = await this.accounts.claimLink(request, body.token, password(body.password), username(body.username));
+    const token = await this.accounts.claimLink(request, body.token, password(body.password), {
+      login: username(body.username),
+      displayName: displayName(body.displayName),
+    });
     response.cookie(cookieName, token, { ...cookieOptions(request), maxAge: sessionLifetime });
   }
 
