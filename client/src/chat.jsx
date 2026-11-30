@@ -209,7 +209,7 @@ function newerMessage(previous, incoming) {
     ? previous : incoming;
 }
 
-function useChatScroll(messages, hasOlder, visible) {
+function useChatScroll(messages, hasOlder, visible, editingId) {
   const history = useRef(null);
   const oldest = useRef(null);
   const anchor = useRef(null);
@@ -218,16 +218,28 @@ function useChatScroll(messages, hasOlder, visible) {
   const smoothTarget = useRef(null);
   const follow = useRef(true);
   const [following, setFollowing] = useState(true);
+  const touchEditId = editingId !== undefined && matchMedia('(hover: none), (pointer: coarse)').matches
+    ? editingId : undefined;
 
   function followLatest(value) {
     follow.current = value;
     setFollowing(value);
   }
 
-  const restorePosition = useCallback((node, smooth = false) => {
+  const restorePosition = useCallback((node, { smooth = false, alignEdit = true } = {}) => {
     const previous = lastScroll.current;
     smoothTarget.current = null;
-    if (anchor.current) {
+    const editingRow = alignEdit && touchEditId !== undefined
+      && node.querySelector('.chat-message:has(> .chat-message-edit)');
+    if (editingRow) {
+      const list = editingRow.parentElement;
+      const top = editingRow.offsetTop;
+      // Give even the newest bubble enough room to reach the top of the history.
+      const space = Math.max(0, node.clientHeight - (list.offsetTop + list.offsetHeight - top));
+      node.style.setProperty('--chat-edit-space', `${space}px`);
+      node.scrollTop = top;
+      anchor.current = null;
+    } else if (anchor.current) {
       const { element, top } = anchor.current;
       if (element.isConnected) node.scrollTop += element.offsetTop - top;
       anchor.current = null;
@@ -243,7 +255,7 @@ function useChatScroll(messages, hasOlder, visible) {
       node.scrollTop = previous.top;
     }
     lastScroll.current = { node, top: node.scrollTop, height: node.scrollHeight, viewport: node.clientHeight };
-  }, []);
+  }, [touchEditId]);
 
   useLayoutEffect(() => {
     const node = history.current;
@@ -252,7 +264,7 @@ function useChatScroll(messages, hasOlder, visible) {
       && messages.at(-1).id !== previous.at(-1)?.id
       && lastScroll.current?.node === node;
     previousMessages.current = messages;
-    if (node) restorePosition(node, smooth);
+    if (node) restorePosition(node, { smooth });
   }, [messages, hasOlder, visible, restorePosition]);
 
   useLayoutEffect(() => {
@@ -274,6 +286,7 @@ function useChatScroll(messages, hasOlder, visible) {
       restorePosition(node);
     } else if (top !== previous.top) {
       lastScroll.current = { node, top, height, viewport };
+      if (touchEditId !== undefined) return;
       if (smoothTarget.current === null) {
         followLatest(height - viewport - top <= 2);
       } else if (top < previous.top) {
@@ -310,7 +323,7 @@ function useChatScroll(messages, hasOlder, visible) {
 
   function jump() {
     followLatest(true);
-    restorePosition(history.current);
+    restorePosition(history.current, { alignEdit: false });
     history.current.focus({ preventScroll: true });
   }
 
@@ -325,7 +338,7 @@ function useChatScroll(messages, hasOlder, visible) {
     } else {
       followLatest(node.scrollHeight <= node.clientHeight);
       node.scrollTop = 0;
-      restorePosition(node);
+      restorePosition(node, { alignEdit: false });
     }
   }
 
@@ -352,10 +365,10 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
   const oldestId = useRef(null);
   const inFlightReads = useRef(new Set());
   const loadedRevision = useRef(historyRevision);
-  const { history, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, pause } =
-    useChatScroll(messages, hasOlder, verified);
-  const notify = useCallback(() => updates.dispatchEvent(new Event('change')), [updates]);
   const editingId = edit?.id;
+  const { history, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, pause } =
+    useChatScroll(messages, hasOlder, verified, editingId);
+  const notify = useCallback(() => updates.dispatchEvent(new Event('change')), [updates]);
 
   useEffect(() => {
     if (editingId === undefined || !messages) return;
