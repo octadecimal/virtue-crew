@@ -6,6 +6,7 @@ import type { Request } from 'express';
 import type { EntityManager } from 'typeorm';
 import { activeAvailability, availableMembers, parseWeekly, parseWindows, partitionWeeklyRules } from './availability';
 import { Accounts, type ContactAudience, type LinkKind, type Member } from './auth';
+import { ChatNotices } from './chat';
 import { newToken, tokenHash } from './credentials';
 import { displayName, flag, id, object, trimmed } from './input';
 import { aboutMeMaxLength } from './profile-limits';
@@ -114,8 +115,12 @@ function adminMember(member: Member) {
     isAdmin: Boolean(member.is_admin),
     active: Boolean(member.active),
     lastLoginAt: member.last_login_at === null ? null : new Date(member.last_login_at).toISOString(),
-    operatorManaged: isRootUsername(member.username),
+    operatorManaged: isOperatorManaged(member),
   };
+}
+
+function isOperatorManaged(member: Member) {
+  return isRootUsername(member.username) || member.root_credential_id !== null;
 }
 
 function displayPhone(phone: string) {
@@ -343,7 +348,7 @@ function linkStatus(link: Pick<LinkRecord, 'used_at' | 'revoked_at' | 'expires_a
 
 @Controller('admin')
 export class AdminController {
-  constructor(private readonly accounts: Accounts) {}
+  constructor(private readonly accounts: Accounts, private readonly chatNotices: ChatNotices) {}
 
   @Get('changelog')
   changelog(@Req() request: Request) {
@@ -369,7 +374,7 @@ export class AdminController {
       const body = object(raw);
       const [member] = await db.query<Member[]>('SELECT * FROM members WHERE id = ?', [id(memberId)]);
       if (!member) throw new NotFoundException('Member not found.');
-      if (isRootUsername(member.username)) throw new ForbiddenException('Only the operator manages root admin access.');
+      if (isOperatorManaged(member)) throw new ForbiddenException('Only the operator manages root admin access.');
       if (Object.keys(body).length !== 1 || !('isAdmin' in body || 'active' in body)) {
         throw new BadRequestException('Choose one change for this member.');
       }
@@ -398,6 +403,27 @@ export class AdminController {
       }
       return adminMember(updated);
     }, { admin: true, transaction: true });
+  }
+
+  @Delete('members/:id')
+  @HttpCode(204)
+  async deleteMember(@Req() request: Request, @Param('id') memberId: string) {
+    await this.accounts.asMember(request, async (db, actor) => {
+      const targetId = id(memberId);
+      const [member] = await db.query<Member[]>('SELECT * FROM members WHERE id = ?', [targetId]);
+      if (!member) throw new NotFoundException('Member not found.');
+      if (actor.id === targetId || isOperatorManaged(member)) {
+        throw new ForbiddenException('Operator-managed accounts cannot be deleted.');
+      }
+
+      await db.query('DELETE FROM sessions WHERE member_id = ?', [targetId]);
+      await db.query('DELETE FROM access_links WHERE ? IN (created_by, target_id, used_by)', [targetId]);
+      await db.query('DELETE FROM member_availability WHERE member_id = ?', [targetId]);
+      await db.query('DELETE FROM meetup_rsvps WHERE member_id = ?', [targetId]);
+      await db.query('DELETE FROM meetups WHERE organizer_id = ?', [targetId]);
+      await db.query('DELETE FROM members WHERE id = ?', [targetId]);
+    }, { root: true, transaction: true });
+    await this.chatNotices.publishMemberDeletion();
   }
 
   @Get('links')

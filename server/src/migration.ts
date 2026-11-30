@@ -346,6 +346,33 @@ export class InviteRecipient1760000000012 implements MigrationInterface {
   }
 }
 
+export class AdminRecordIdSequences1760000000013 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    for (const table of ['members', 'access_links']) {
+      const [{ sql }] = await db.manager.query<{ sql: string }[]>(
+        "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?", [table],
+      );
+      // Reuse the migrated schema so existing constraints, defaults and column order survive the copy.
+      const declaration = /^CREATE TABLE (?:"\w+"|\w+)\s*\(\s*id INTEGER PRIMARY KEY(\s+AUTOINCREMENT)?\b/i.exec(sql);
+      if (!declaration) throw new Error(`Cannot migrate the ID sequence: unexpected ${table} schema.`);
+      if (declaration[1]) continue;
+      const schemaObjects = await db.manager.query<{ sql: string }[]>(`
+        SELECT sql FROM sqlite_schema WHERE tbl_name = ? AND type IN ('index', 'trigger') AND sql IS NOT NULL
+      `, [table]);
+      await db.query(sql.replace(declaration[0], `CREATE TABLE ${table}_replacement (id INTEGER PRIMARY KEY AUTOINCREMENT`));
+      await db.query(`INSERT INTO ${table}_replacement SELECT * FROM ${table}`);
+      await db.query(`DROP TABLE ${table}`);
+      await db.query(`ALTER TABLE ${table}_replacement RENAME TO ${table}`);
+      for (const { sql } of schemaObjects) await db.query(sql);
+    }
+    if ((await db.query('PRAGMA foreign_key_check')).length) throw new Error('ID sequence migration violated a foreign key.');
+  }
+
+  async down() {
+    // Earlier releases support this schema. Keep the sequence so deleted IDs stay retired on rollback.
+  }
+}
+
 export class MemberSetup1760000000013 implements MigrationInterface {
   async up(db: QueryRunner): Promise<void> {
     await db.query('ALTER TABLE members ADD COLUMN setup_required INTEGER NOT NULL DEFAULT 0 CHECK (setup_required IN (0, 1))');

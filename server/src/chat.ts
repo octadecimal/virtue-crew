@@ -3,6 +3,7 @@ import {
   NotFoundException, type OnModuleDestroy, Param, Post, Query, Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http';
 import { Server, type Socket } from 'socket.io';
 import type { EntityManager } from 'typeorm';
@@ -19,6 +20,7 @@ function requireCurrentMember(request: Request, memberId: number) {
 }
 
 type Participants = [number, number] | [null, null];
+type ChatNotice = ['chat:changed'] | ['chat:history-revision', string];
 interface Message {
   id: number;
   senderId: number;
@@ -46,6 +48,7 @@ export class ChatNotices implements OnModuleDestroy {
   // shortcut: notices reach this server process only, add shared delivery if the app runs multiple replicas.
   private io?: Server;
   private heartbeat?: NodeJS.Timeout;
+  private historyRevision = randomUUID();
 
   constructor(private readonly accounts: Accounts) {}
 
@@ -73,6 +76,7 @@ export class ChatNotices implements OnModuleDestroy {
         next();
       }).catch(() => next(new Error('Sign in to continue.')));
     });
+    io.on('connection', socket => socket.emit('chat:history-revision', this.historyRevision));
     this.heartbeat = setInterval(() => {
       for (const socket of io.sockets.sockets.values()) void this.check(socket);
     }, 25_000);
@@ -85,22 +89,34 @@ export class ChatNotices implements OnModuleDestroy {
     this.io?.engine.close();
   }
 
-  private async check(socket: Socket, notify = false) {
+  private async check(socket: Socket, notice?: ChatNotice) {
     try {
       await this.accounts.asMember(socket.request, async (_db, member) => {
         if (member.id !== socket.data.memberId) socket.disconnect(true);
-        else if (notify && socket.connected) socket.emit('chat:changed');
+        else if (notice && socket.connected) {
+          const [event, ...args] = notice;
+          socket.emit(event, ...args);
+        }
       });
     } catch {
       socket.disconnect(true);
     }
   }
 
-  async publish(thread: Participants) {
+  private async notify(thread: Participants, notice: ChatNotice) {
     const sockets = this.io?.sockets.sockets.values() ?? [];
     await Promise.all(Array.from(sockets, socket =>
-      thread[0] === null || thread.includes(socket.data.memberId) ? this.check(socket, true) : undefined,
+      thread[0] === null || thread.includes(socket.data.memberId) ? this.check(socket, notice) : undefined,
     ));
+  }
+
+  publish(thread: Participants) {
+    return this.notify(thread, ['chat:changed']);
+  }
+
+  publishMemberDeletion() {
+    this.historyRevision = randomUUID();
+    return this.notify([null, null], ['chat:history-revision', this.historyRevision]);
   }
 }
 
