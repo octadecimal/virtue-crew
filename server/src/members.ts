@@ -11,6 +11,7 @@ import { ChatNotices } from './chat';
 import { newToken, tokenHash } from './credentials';
 import { displayName, flag, id, object, trimmed } from './input';
 import { removeOrganizedMeetups } from './meetups';
+import { Notifications } from './notifications';
 import { aboutMeMaxLength } from './profile-limits';
 import { photoUrl, profilePhoto, storePhoto } from './profile-photo';
 import { isRootUsername } from './root-admin';
@@ -396,7 +397,8 @@ function linkStatus(link: Pick<LinkRecord, 'used_at' | 'revoked_at' | 'expires_a
 
 @Controller('admin')
 export class AdminController {
-  constructor(private readonly accounts: Accounts, private readonly chatNotices: ChatNotices) {}
+  constructor(private readonly accounts: Accounts, private readonly chatNotices: ChatNotices,
+    private readonly notifications: Notifications) {}
 
   @Post('activity/search')
   @HttpCode(200)
@@ -418,8 +420,19 @@ export class AdminController {
   members(@Req() request: Request) {
     return this.accounts.asMember(request, async db => {
       const members = await db.query<Member[]>('SELECT * FROM members ORDER BY username COLLATE NOCASE');
-      return members.map(adminMember);
+      const enabled = await this.notifications.enabledMembers(db);
+      return members.map(member => ({ ...adminMember(member), notificationsEnabled: enabled.has(member.id) }));
     }, { admin: true });
+  }
+
+  @Post('members/:id/test-notification')
+  @HttpCode(200)
+  testNotification(@Req() request: Request, @Param('id') memberId: string) {
+    return this.accounts.asMember(request, async db => {
+      const [member] = await db.query<{ id: number }[]>('SELECT id FROM members WHERE id = ?', [id(memberId)]);
+      if (!member) throw new NotFoundException('Member not found.');
+      return this.notifications.queueTest(db, member.id);
+    }, { admin: true, transaction: true });
   }
 
   @Post('members/:id/setup')
