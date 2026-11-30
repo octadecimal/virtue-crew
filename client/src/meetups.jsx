@@ -5,6 +5,7 @@ import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom
 import { meetupDescriptionMaxLength } from '../../server/src/meetup-limits.ts';
 import { AddToCalendar } from './add-to-calendar.jsx';
 import { useAction, useResource } from './api.js';
+import { ConfirmModeration } from './moderation.jsx';
 import { dateRange, durationLabel, meetupDate, meetupHours, pacificInput, pacificTimestamp } from './time.js';
 import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
 
@@ -234,7 +235,7 @@ function MeetupPage({ id }) {
   return <>
     <div className="meetup-toolbar">
       <Link to="/" className="back-link">← Meetups</Link>
-      {meetup?.canManage && <MeetupActions api={api} meetup={meetup} resource={resource} />}
+      {meetup?.canManage && <MeetupActions api={api} meetup={meetup} resource={resource} isOrganizer={isOrganizer} />}
     </div>
     {error && <RequestError onRetry={refresh}>{error}</RequestError>}
     {!meetup && !error && <Loading />}
@@ -263,7 +264,7 @@ function MeetupPage({ id }) {
   </>;
 }
 
-function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, error } }) {
+function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, error }, isOrganizer }) {
   const [editing, setEditing] = useState(false);
   const editButton = useRef(null);
   const navigate = useNavigate();
@@ -281,14 +282,14 @@ function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, err
       setEditing(false);
       editButton.current?.focus();
     }} />}
-    <ConfirmAction title="Delete meetup" variant="quiet icon text-error" triggerLabel="Delete meetup"
+    <ConfirmModeration title="Delete meetup" variant="quiet icon text-error" triggerLabel="Delete meetup" recordReason={!isOrganizer}
       description={`Permanently delete “${meetup.title}” and its RSVPs?`} action={deletion} disabled={disabled}
-      onConfirm={() => deletion.run(async () => {
-        await api(path, { method: 'DELETE' });
+      onConfirm={reason => deletion.run(async () => {
+        await api(path, { method: 'DELETE', body: reason ? { reason } : undefined });
         navigate('/', { replace: true });
       })}>
       <Trash2 size={16} aria-hidden="true" />
-    </ConfirmAction>
+    </ConfirmModeration>
     {deletion.error && <Feedback action={deletion} className="min-w-0 break-words" />}
   </div>;
 }

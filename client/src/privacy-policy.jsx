@@ -24,6 +24,12 @@ export function PrivacyPolicy() {
             <p>We store your username and a password hash. A session cookie keeps you signed in. We temporarily count sign-in attempts by IP address to limit repeated attempts. Administrators can see your username, display name, account status, and last sign-in time.</p>
           </div>
           <div className="space-y-1">
+            <h3>Account activity log</h3>
+            <p>The main reason we keep this log is to help prevent abuse. If someone reports impersonation, crew administrators can check which account used a display name, even if the name has since changed.</p>
+            <p>Only crew administrators can review the last 90 days of account activity and search by current or former display name. The log records account creation, display name and profile photo changes, changes to admin access and account status, and when an admin removes another member’s Crew Chat message or meetup.</p>
+            <p>Entries contain the time, event type, and account ID. Account creation and name changes include the applicable display names. Admin actions include the admin’s account ID, and moderation actions can include a reason category. The log excludes message text, meetup details, photos, contact details, and sign-in or session data.</p>
+          </div>
+          <div className="space-y-1">
             <h3>Your profile</h3>
             <p>Crew members can see your display name, profile photo, and About Me. When you first finish setup, the app automatically announces your display name in Crew Chat. You can’t delete that notice from chat.</p>
             <p>Your phone number and email address are optional. You can keep either one private, share it with selected members, or share it with the whole crew. You choose the audience for each one separately.</p>
@@ -52,6 +58,7 @@ export function PrivacyPolicy() {
             <h3>Deactivation and deletion</h3>
             <p>Contact a crew administrator if you have a privacy concern or want to close or delete your account. Deactivation signs you out, blocks sign-in, and hides your profile from the crew. Your data stays in the app, and your Crew Chat messages can still be seen.</p>
             <p>The crew’s operator can permanently delete an account. This removes its profile, availability, RSVPs, access links tied to the account, Crew Chat messages, and direct conversations from the live database. It also removes meetups the member organized and the RSVPs for those meetups. Earlier backups may still contain copies of deleted data.</p>
+            <p>Recent activity log entries, including display names they already recorded and the deletion itself, remain until each entry’s 90-day retention period ends.</p>
           </div>
         </section>
         <section className="space-y-2">

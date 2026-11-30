@@ -267,6 +267,146 @@ test('only current admins can read the packaged changelog', async t => {
   assert.equal((await fetch(`${call.origin}/changelog.json`)).status, 404);
 });
 
+test('admin activity records only committed account and moderation changes with minimal fields', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-01T20:00:00Z') });
+  const { call, admin, path } = await rootFixture(t);
+  const root = (await call('/auth/login', {
+    method: 'POST', body: { username: 'dylanh', password: 'root-test-password' },
+  })).cookie;
+  const activity = (body, cookie = admin) => call('/admin/activity/search', { method: 'POST', cookie, body });
+  assert.equal((await activity({}, null)).status, 401);
+  assert.deepEqual((await activity()).data, { events: [], nextCursor: null });
+
+  const token = await invite(call, admin);
+  const { status, cookie: peer } = await register(call, token, 'private-login');
+  assert.equal(status, 204);
+  assert.equal((await register(call, token, 'second-claim')).status, 404);
+  assert.equal((await activity({}, peer)).status, 403);
+  const { id: peerId } = (await call('/me', { cookie: peer })).data;
+  const { id: rootId } = (await call('/me', { cookie: root })).data;
+  const created = { username: 'admin-created', password: peerPassword, displayName: 'New Crew Member' };
+  assert.equal((await call('/admin/members', { method: 'POST', cookie: admin, body: created })).status, 201);
+  assert.equal((await call('/admin/members', { method: 'POST', cookie: admin, body: created })).status, 409);
+  const createdId = (await call('/admin/members', { cookie: admin })).data.find(member => member.username === created.username).id;
+
+  const profile = body => call('/me', { method: 'PATCH', cookie: peer, body });
+  const change = body => call(`/admin/members/${peerId}`, { method: 'PATCH', cookie: admin, body });
+  const photo = (await sharp({ create: { width: 160, height: 160, channels: 3, background: 'red' } })
+    .jpeg().toBuffer()).toString('base64');
+  assert.equal((await profile({ photo: null })).status, 200);
+  assert.equal((await profile({ displayName: 'Élodie 100%', photo, email: 'private@example.com',
+    phone: '415-555-0106', aboutMe: 'Personal introduction' })).status, 200);
+  assert.equal((await profile({ photo, displayName: 'Élodie 100%' })).status, 200);
+  assert.equal((await profile({ photo: 'invalid', displayName: 'Never saved' })).status, 400);
+  assert.equal((await profile({ displayName: 'Maya_V2', photo: null })).status, 200);
+  assert.equal((await change({ isAdmin: true })).status, 200);
+  assert.equal((await activity({}, peer)).status, 200);
+  assert.equal((await change({ isAdmin: true })).status, 200);
+  assert.equal((await change({ isAdmin: false })).status, 200);
+  assert.equal((await activity({}, peer)).status, 403);
+  assert.equal((await change({ active: false, reason: 'private notes' })).status, 400);
+
+  const createMessage = (path, cookie, clientId) => call(path, { method: 'POST', cookie,
+    body: { clientId, body: 'Private source text' } });
+  const crew = await createMessage('/chat/crew/messages', peer, 'activity-crew');
+  const dm = await createMessage('/chat/dm/1/messages', peer, 'activity-dm');
+  const own = await createMessage('/chat/crew/messages', admin, 'activity-own');
+  assert.deepEqual([crew.status, dm.status, own.status], [201, 201, 201]);
+  const message = `/chat/crew/messages/${crew.data.id}`;
+  assert.equal((await call(message, { method: 'DELETE', cookie: admin, body: { reason: 'abuse' } })).status, 200);
+  assert.equal((await call(message, { method: 'DELETE', cookie: admin, body: { reason: 'abuse' } })).status, 200);
+  assert.equal((await call(`/chat/dm/${peerId}/messages/${dm.data.id}`, { method: 'DELETE', cookie: admin })).status, 200);
+  assert.equal((await call(`/chat/crew/messages/${own.data.id}`, { method: 'DELETE', cookie: admin })).status, 200);
+  const meetup = await call('/meetups', { method: 'POST', cookie: peer, body: { title: 'Private meetup title',
+    description: 'Private meetup description', startDate: '2026-11-02', endDate: '2026-11-02', durationMinutes: 60 } });
+  assert.equal(meetup.status, 201);
+  assert.equal((await call(`/meetups/${meetup.data.id}`, { method: 'DELETE', cookie: admin,
+    body: { reason: 'impersonation' } })).status, 204);
+
+  const db = await openDatabase(path);
+  try {
+    await db.run(sql => sql.query(`CREATE TRIGGER block_activity BEFORE INSERT ON admin_activity
+      WHEN NEW.type = 'name_changed' BEGIN SELECT RAISE(ABORT, 'test failure'); END`));
+    assert.equal((await profile({ displayName: 'Rolled back' })).status, 500);
+    assert.equal((await call('/me', { cookie: peer })).data.displayName, 'Maya_V2');
+  } finally {
+    await db.onApplicationShutdown();
+  }
+
+  assert.equal((await change({ active: false, reason: 'abuse' })).status, 200);
+  assert.equal((await change({ active: false })).status, 200);
+  assert.equal((await change({ active: true })).status, 200);
+  const beforeDeletion = await activity({ name: ' maya_v2 ' });
+  assert.equal(beforeDeletion.status, 200);
+  assert.equal((await activity({ name: '_' })).data.events.length, beforeDeletion.data.events.length);
+  const endpoint = `/admin/members/${peerId}`;
+  assert.equal((await call(endpoint, { method: 'DELETE', cookie: admin })).status, 403);
+  assert.equal((await call(endpoint, { method: 'DELETE', cookie: root, body: { reason: 'account_request' } })).status, 204);
+  assert.equal((await call(endpoint, { method: 'DELETE', cookie: root })).status, 404);
+
+  const response = await activity();
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(response.data.nextCursor, null);
+  const { events } = response.data;
+  assert.ok(events.every((event, index) => event.createdAt === new Date().toISOString() &&
+    Number.isSafeInteger(event.id) && (index === 0 || event.id < events[index - 1].id)));
+  assert.deepEqual(events.map(({ id, createdAt, ...event }) => event), [
+    { type: 'deleted', accountId: peerId, actorId: rootId, reason: 'account_request' },
+    { type: 'reactivated', accountId: peerId, actorId: 1, reason: 'other' },
+    { type: 'deactivated', accountId: peerId, actorId: 1, reason: 'abuse' },
+    { type: 'meetup_removed', accountId: peerId, actorId: 1, reason: 'impersonation' },
+    { type: 'message_removed', accountId: peerId, actorId: 1, reason: 'abuse' },
+    { type: 'admin_revoked', accountId: peerId, actorId: 1 },
+    { type: 'admin_granted', accountId: peerId, actorId: 1 },
+    { type: 'photo_changed', accountId: peerId },
+    { type: 'name_changed', accountId: peerId, previousName: 'Élodie 100%', displayName: 'Maya_V2' },
+    { type: 'photo_changed', accountId: peerId },
+    { type: 'name_changed', accountId: peerId, previousName: 'Crew member', displayName: 'Élodie 100%' },
+    { type: 'registered', accountId: createdId, actorId: 1, displayName: 'New Crew Member' },
+    { type: 'registered', accountId: peerId, displayName: 'Crew member' },
+  ]);
+  const search = await activity({ name: 'E\u0301LODIE 100%' });
+  assert.deepEqual(search.data.events, events.filter(event => event.accountId === peerId));
+  assert.deepEqual((await activity({ name: 'private-login' })).data.events, []);
+  assert.deepEqual((await activity({ name: '%' })).data.events, search.data.events);
+  assert.equal((await activity({ name: ['e', 'm'] })).status, 400);
+  assert.equal((await activity({ before: 'invalid' })).status, 400);
+});
+
+test('admin activity paginates equal timestamps and expires entries after 90 days', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-11-01T20:00:00Z') });
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const activity = (body, cookie = admin) => call('/admin/activity/search', { method: 'POST', cookie, body });
+  const { cookie } = await register(call, await invite(call, admin), 'activity-pagination');
+  assert.equal((await activity()).status, 200);
+  for (let index = 0; index < 55; index++) {
+    assert.equal((await call('/me', { method: 'PATCH', cookie, body: { displayName: `Activity ${index}` } })).status, 200);
+  }
+  const first = (await activity({ name: 'Activity 0' })).data;
+  assert.ok(first.nextCursor);
+  const second = (await activity({ name: 'Activity 0', before: first.nextCursor })).data;
+  assert.equal(second.nextCursor, null);
+  const events = [...first.events, ...second.events];
+  assert.deepEqual(events.map(event => event.displayName),
+    [...Array.from({ length: 55 }, (_, index) => `Activity ${54 - index}`), 'Crew member']);
+
+  const db = await new DataSource({ type: 'better-sqlite3', database: path }).initialize();
+  try {
+    await db.query('UPDATE admin_activity SET created_at = ?', [Date.now() - 90 * 24 * 60 * 60 * 1000 + 1]);
+    assert.equal((await activity()).data.events[0].id, events[0].id);
+    t.mock.timers.tick(1);
+    assert.deepEqual((await activity()).data, { events: [], nextCursor: null });
+    assert.equal((await call('/me', { method: 'PATCH', cookie, body: { displayName: 'Fresh name' } })).status, 200);
+    t.mock.timers.tick(60 * 60 * 1000);
+    const fresh = (await activity()).data.events;
+    assert.deepEqual(fresh.map(event => event.displayName), ['Fresh name']);
+    assert.deepEqual(await db.query('SELECT id FROM admin_activity'), [{ id: fresh[0].id }]);
+  } finally {
+    await db.destroy();
+  }
+});
+
 test('the member changelog requires an active session and serves the same release history', async t => {
   const { call, admin } = await fixture(t);
   const { cookie: peer } = await register(call, await invite(call, admin), 'release-reader');
@@ -746,10 +886,12 @@ test('upgrading chat and released databases applies only their missing migration
   const crewCode = 'MemberSetupCrewCode1760000000016';
   const notificationSetup = 'MemberNotificationSetup1760000000016';
   const joinNotices = 'ChatJoinNotices1760000000017';
+  const activity = 'AdminActivity1760000000018';
   const released = [setup, chat, push, crewCode, notificationSetup];
-  const recent = [...released, joinNotices];
+  const recent = [...released, joinNotices, activity];
   const migrations = Object.values(require('../dist/migration.js'));
-  for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup], released]) {
+  for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
+    released, [...released, joinNotices]]) {
     const missing = recent.filter(name => !applied.includes(name));
     const database = join(directory, applied.length + '-' + applied.at(-1) + '.sqlite');
     const branch = await new DataSource({
@@ -781,6 +923,7 @@ test('upgrading chat and released databases applies only their missing migration
         assert.deepEqual(await db.query('SELECT body, deleted_at, deleted_by_name, kind FROM chat_messages'), [applied.includes(chat)
           ? { body: '', deleted_at: 2, deleted_by_name: 'Member', kind: 'message' }
           : { body: 'Message', deleted_at: null, deleted_by_name: null, kind: 'message' }]);
+        assert.deepEqual(await db.query('SELECT id FROM admin_activity'), []);
       });
     } finally {
       await upgraded.onApplicationShutdown();
