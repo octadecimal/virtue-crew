@@ -964,6 +964,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(progress).toHaveAttribute('value', '3');
   await next.click();
   await expect(page.getByRole('checkbox', { name: 'Monday' })).toBeChecked();
+  await expect(weeklySchedule.getByRole('button', { name: 'Weekdays', exact: true })).toHaveCount(0);
   await expect(weeklySchedule.getByRole('button', { name: 'Change one date', exact: true })).toHaveCount(0);
   await skip.click();
   await expect(page.getByRole('checkbox', { name: 'Virtual' })).toBeChecked();
@@ -2282,7 +2283,10 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     const weekly = admin.getByRole('group', { name: 'Weekly window 1', exact: true });
     const days = weekly.getByRole('group', { name: 'Days of week', exact: true });
     await expect(days.getByRole('checkbox', { name: 'Monday', exact: true })).toBeFocused();
-    await days.getByRole('button', { name: 'Weekdays', exact: true }).click();
+    await expect(weekly.getByRole('button', { name: 'Weekdays', exact: true })).toHaveCount(0);
+    for (const name of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']) {
+      await days.getByRole('checkbox', { name, exact: true }).check();
+    }
     await expect(weekly.getByRole('button', { name: 'Change one date', exact: true })).toHaveCount(0);
     await weekly.getByLabel('Start time', { exact: true }).fill('12:00');
     await weekly.getByLabel('End time', { exact: true }).fill('14:00');

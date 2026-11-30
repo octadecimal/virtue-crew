@@ -8,8 +8,7 @@ import { pacificInput, pacificInstants } from './time.js';
 import { Button, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
 
 const daysOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const weekdays = [1, 2, 3, 4, 5];
-const displayDays = [...weekdays, 6, 0];
+const displayDays = [1, 2, 3, 4, 5, 6, 0];
 const overnightExplanation = 'An earlier end time continues into the next day.';
 const isEarlierTime = (start, end) => Boolean(start && end && end < start);
 const weekdayOf = (date) => new Date(`${date}T00:00:00Z`).getUTCDay();
@@ -149,7 +148,6 @@ function WeeklyRow({ row, index, disabled, remove, inSetup }) {
             </label>
           ))}
         </div>
-        <Button variant="plain" onClick={() => row.days.set(weekdays)}>Weekdays</Button>
       </fieldset>
       <Button variant="icon" onClick={remove} aria-label={`Remove weekly window ${index + 1}`}>
         <X size={19} aria-hidden="true" />
