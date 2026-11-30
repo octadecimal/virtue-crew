@@ -50,7 +50,7 @@
   }
 
   .topbar {
-    @apply sticky top-0 z-10 grid min-h-16 grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-7 border-b border-border bg-background;
+    @apply sticky top-0 z-10 grid min-h-16 grid-cols-[auto_minmax(0,max-content)_minmax(8rem,1fr)] items-center gap-x-4 border-b border-border bg-background;
   }
 
   .brand {
@@ -88,7 +88,11 @@
   }
 
   .primary-nav {
-    @apply flex h-full items-stretch gap-5;
+    @apply flex h-full flex-wrap items-stretch gap-x-5;
+  }
+
+  .primary-nav a {
+    @apply min-h-8;
   }
 
   .primary-nav a, .subnav a {
