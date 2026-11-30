@@ -2438,6 +2438,54 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
   }
 });
 
+app('an admin can check notification status and queue a test from a member card', async ({ app, page }) => {
+  const { origin } = app;
+  await page.goto(`${origin}/login`);
+  await signIn(page, username);
+  await expect(page.getByRole('link', { name: 'Virtue Crew' })).toBeVisible();
+  const list = `${origin}/api/admin/members`;
+  await expect(await page.request.post(list, { data: {
+    username: 'test-target', password, displayName: 'Test Target',
+  } })).toBeOK();
+  const members = await (await page.request.get(list)).json();
+  const target = members.find(member => member.username === 'test-target');
+  let enabled = true;
+  await page.route(list, route => route.fulfill({ json: members.map(member => ({
+    ...member, notificationsEnabled: member.id === target.id && enabled,
+  })) }));
+
+  await page.goto(`${origin}/admin/users`);
+  await expect(page.getByRole('columnheader', { name: 'Notifications' })).toBeVisible();
+  await expect(page.getByRole('row', { name: /test-target/ }).getByRole('cell', { name: 'Enabled', exact: true })).toBeVisible();
+  await expect(page.getByRole('row', { name: /e2e-admin/ }).getByRole('cell', { name: 'Not enabled', exact: true })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Members', exact: true }).click();
+  const card = name => page.getByRole('listitem').filter({ hasText: `@${name}` });
+  const send = name => card(name).getByRole('button', { name: 'Send test notification' });
+  await expect(send(username)).toBeDisabled();
+  const targetButton = send('test-target');
+  let requests = 0;
+  const waitForRelease = Promise.withResolvers();
+  await page.route(`${list}/${target.id}/test-notification`, async route => {
+    expect(route.request().method()).toBe('POST');
+    requests++;
+    if (requests === 1) await waitForRelease.promise;
+    await route.fulfill({ json: { queued: enabled ? 2 : 0 } });
+  });
+  await targetButton.click();
+  await expect(targetButton).toBeDisabled();
+  waitForRelease.resolve();
+  const status = card('test-target').getByRole('status');
+  await expect(status).toHaveText('Test notification for Test Target queued on 2 devices.');
+  await expect(targetButton).toBeEnabled();
+
+  enabled = false;
+  await targetButton.click();
+  await expect(status).toHaveText('No eligible devices for Test Target.');
+  await expect(targetButton).toBeDisabled();
+  expect(requests).toBe(2);
+});
+
 app('a reactivated crew member can sign in with their existing admin access', async ({ app, page, browser }) => {
   const login = 'returning-member';
   const user = await browser.newPage();
