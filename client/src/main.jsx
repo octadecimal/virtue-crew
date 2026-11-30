@@ -6,6 +6,7 @@ import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useO
 import { Admin } from './admin.jsx';
 import { request, useResource } from './api.js';
 import { LinkLanding, SignIn } from './auth.jsx';
+import { HeaderChangelog } from './changelog.jsx';
 import { Chat, ChatConversation } from './chat.jsx';
 import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile.jsx';
 import { FreeTime } from './free-time.jsx';
@@ -142,7 +143,10 @@ function Shell({ member, setMember, api }) {
     <>
       <a href="#content" className="skip-link">Skip to content</a>
       <header className="topbar shell-width">
-        <Brand to="/" />
+        <div className="header-brand">
+          <Brand to="/" />
+          <HeaderChangelog api={api} />
+        </div>
         <Navigation className="primary-nav" section={section} isAdmin={member.isAdmin} />
         <span className="tagline">One day at a time, together.</span>
       </header>

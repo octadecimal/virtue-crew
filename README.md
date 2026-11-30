@@ -81,7 +81,7 @@ CI starts at `1.0.0` on master commit `ae0e9c49896758733c343ac07ada6fa55264b86f`
 
 PR builds calculate from GitHub's test merge and append `-pr.<number>`. The eventual master version depends on the history and commit messages that land. CI embeds the version in the same artifact it tests and deploys. Local and Docker builds default to `1.0.0-dev` using the root package version. The sign-in page and each Admin section show the embedded version.
 
-**Admin → Changelog** lists the versions calculated from the build’s Git history, newest first. Each entry shows the integration’s commit date and every newly included non-merge commit subject. Version `1.0.0` includes the non-merge history through the baseline commit.
+Signed-in members can select the version beside the Virtue Crew logo to open the changelog. The same history appears under **Admin → Changelog**. Releases appear newest first, with the integration’s commit date and every newly included non-merge commit subject. Version `1.0.0` includes the non-merge history through the baseline commit.
 
 ## UI Copy
 

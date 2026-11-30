@@ -5,13 +5,15 @@ import { Link } from 'react-router-dom';
 import { version } from '../../package.json';
 import { useAction } from './api.js';
 
+export const appVersion = import.meta.env.VITE_APP_VERSION || `${version}-dev`;
+
 export function Brand({ to }) {
   const Element = to ? Link : 'div';
   return <Element to={to} className="brand"><span className="brand-mark" aria-hidden="true">✳</span>Virtue Crew</Element>;
 }
 
 export function AppVersion({ className }) {
-  return <p className={`text-xs text-muted ${className}`}>v{import.meta.env.VITE_APP_VERSION || `${version}-dev`}</p>;
+  return <p className={`text-xs text-muted ${className}`}>v{appVersion}</p>;
 }
 
 export const Button = forwardRef(function Button({ variant, className = '', type = 'button', ...props }, ref) {

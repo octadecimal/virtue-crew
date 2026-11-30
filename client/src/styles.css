@@ -50,7 +50,7 @@
   }
 
   .topbar {
-    @apply sticky top-0 z-10 grid min-h-16 grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-7 border-b border-border bg-background;
+    @apply sticky top-0 z-10 grid min-h-16 grid-cols-[auto_minmax(0,max-content)_minmax(8rem,1fr)] items-center gap-x-4 border-b border-border bg-background;
   }
 
   .brand {
@@ -62,6 +62,16 @@
     @apply grid size-7 shrink-0 place-items-center rounded-full bg-secondary text-lg leading-none;
   }
 
+  .header-brand {
+    @apply flex items-center gap-1;
+  }
+
+  .header-version {
+    @apply min-h-8 whitespace-nowrap px-1 hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline;
+    color: #898989;
+    font-size: calc(10px / var(--shell-zoom, 1));
+  }
+
   .tagline {
     @apply min-w-0 text-right leading-tight text-muted;
     font-size: 11px;
@@ -69,7 +79,11 @@
   }
 
   .primary-nav {
-    @apply flex h-full items-stretch gap-5;
+    @apply flex h-full flex-wrap items-stretch gap-x-5;
+  }
+
+  .primary-nav a {
+    @apply min-h-8;
   }
 
   .primary-nav a, .subnav a {
@@ -778,6 +792,45 @@
   .setup-actions {
     @apply flex flex-wrap items-center gap-2;
   }
+
+  .changelog-dialog {
+    @apply fixed inset-0 m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-md overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-xl;
+    max-width: calc(360px / var(--shell-zoom, 1));
+    max-height: calc(min(72dvh, 600px) / var(--shell-zoom, 1));
+  }
+
+  .changelog-dialog[open] {
+    @apply grid grid-rows-[auto_minmax(0,1fr)];
+  }
+
+  .changelog-dialog::backdrop {
+    @apply bg-black/70;
+  }
+
+  .changelog-heading {
+    @apply flex items-center justify-between gap-1 px-5 py-1;
+  }
+
+  .changelog-close {
+    @apply grid size-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-secondary hover:text-foreground;
+    touch-action: manipulation;
+  }
+
+  .changelog-history {
+    @apply overflow-y-auto overscroll-contain px-5 pb-3 focus-visible:outline-offset-[-3px];
+  }
+
+  .changelog-entries {
+    @apply mt-3 grid gap-2.5;
+  }
+
+  .changelog-history .changelog-entries {
+    @apply mt-0 gap-0;
+  }
+
+  .changelog-history .panel {
+    @apply rounded-none border-0 border-t bg-transparent px-0 py-3 shadow-none;
+  }
 }
 
 @media (pointer: fine) and (not (any-pointer: coarse)) {
@@ -790,6 +843,13 @@
   body {
     --shell-zoom: 1.5;
     zoom: var(--shell-zoom);
+  }
+
+  .changelog-dialog {
+    width: calc(88vw / var(--shell-zoom));
+    height: calc(86dvh / var(--shell-zoom));
+    max-width: none;
+    max-height: none;
   }
 
   .chat-messages {
