@@ -1094,7 +1094,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await admin.goto(`${app.origin}${path}`);
     const selectedDates = admin.getByRole('region', { name: 'Time together, found' });
     await expect(selectedDates.getByRole('button', { name: 'Propose this time' })).toHaveCount(2);
-    await expect(admin.getByRole('button', { name: 'Share meetup' })).toBeVisible();
+    await expect(admin.getByRole('button', { name: 'Share meetup', exact: true })).toHaveCount(0);
 
     await member.goto(`${app.origin}/`);
     const meetupLink = member.getByRole('link', { name: new RegExp(meetup) });
@@ -1358,7 +1358,8 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(reconnectingList.getByRole('heading', { name: 'Finding a time', exact: true })).toBeVisible();
     resumeStream.resolve();
     await expect(reconnectingList.getByRole('heading', { name: 'Confirmed', exact: true })).toBeVisible();
-    await expect(admin.getByLabel('Meetup link')).toHaveValue(`${app.origin}${path}`);
+    await expect(admin.getByRole('link', { name: 'Add to Google Calendar', exact: true })).toBeVisible();
+    await expect(admin.getByLabel('Meetup link')).toHaveCount(0);
     await expect(admin.getByText('Coffee shop patio', { exact: true })).toBeVisible();
     const googleCalendar = new URL(await admin.getByRole('link', { name: 'Add to Google Calendar', exact: true }).getAttribute('href'));
     expect(googleCalendar.origin + googleCalendar.pathname).toBe('https://calendar.google.com/calendar/r/eventedit');
@@ -1458,11 +1459,11 @@ app('nearby dates load with the organizer’s time chooser and can be proposed',
   await expect(location).toHaveValue('Library lobby');
   await location.clear();
   await confirmation.getByRole('button', { name: 'Confirm this time', exact: true }).click();
-  await expect(page.getByLabel('Meetup link')).toHaveValue(`${app.origin}${path}`);
   const nearbyHeading = new Intl.DateTimeFormat('en-US', {
     timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric',
   }).format(new Date(`${nearby}T00:00:00Z`));
   await expect(page.getByRole('heading', { name: nearbyHeading, exact: true })).toBeVisible();
+  await expect(page.getByLabel('Meetup link')).toHaveCount(0);
   await expect(results).toHaveCount(0);
   const saved = await (await page.request.get(`${app.origin}/api${path}`)).json();
   expect(saved).toMatchObject({ startDate: date, endDate: date, meetingSpot: null });

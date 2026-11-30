@@ -139,7 +139,7 @@ const guidePages = [
   },
   {
     title: 'Find a Time Together', illustration: findTimeIllustration,
-    description: 'Start with a date and duration. Suggestions fit the organizer’s saved availability for the full meetup. The organizer can explore nearby dates, propose a time, and share it for replies.',
+    description: 'Start with a date and duration. Suggestions fit the organizer’s saved availability for the full meetup. The organizer can explore nearby dates and propose a time. Invitees can open the proposal in Meetups.',
   },
   {
     title: 'Confirm the Plan', illustration: confirmIllustration,
