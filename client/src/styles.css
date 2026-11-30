@@ -156,8 +156,20 @@
     @apply mt-4 inline-flex text-xs font-semibold text-muted hover:text-primary;
   }
 
-  .back-link + .intro {
+  .back-link + .intro, .meetup-toolbar + .intro {
     @apply pt-4;
+  }
+
+  .meetup-toolbar {
+    @apply flex items-center gap-2 pt-4;
+  }
+
+  .meetup-toolbar .back-link {
+    @apply mt-0 shrink-0;
+  }
+
+  .meetup-toolbar .button.icon {
+    @apply min-h-[44px] w-11 shrink-0;
   }
 
   .eyebrow {
@@ -677,6 +689,14 @@
 
   .dialog {
     @apply fixed left-1/2 top-1/2 z-30 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-card p-5 shadow-xl;
+  }
+
+  dialog.dialog {
+    @apply inset-0 m-auto max-h-[calc(100%-2rem)] translate-x-0 translate-y-0 overflow-y-auto text-foreground;
+  }
+
+  dialog.dialog::backdrop {
+    @apply bg-black/70;
   }
 
   .dialog-actions {

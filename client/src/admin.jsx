@@ -6,6 +6,8 @@ import { useAction, useResource } from './api.js';
 import { pacificTimestamp } from './time.js';
 import { AppVersion, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
 
+const invitationMessage = 'You’re invited to join Virtue Crew! It’s a private, invite-only group for those of us in recovery who are at Virtue now or have spent time there. It’s a place to stay in touch, plan get-togethers, and keep showing up for each other. We’d love to have you!';
+
 export function Admin({ section }) {
   const { member } = useOutletContext();
   if (!member.isAdmin) {
@@ -303,13 +305,23 @@ function AdminSection({ section }) {
 }
 
 function NewLink({ current, invite }) {
+  const [includeMessage, setIncludeMessage] = useState(true);
   const route = invite ? 'join' : 'reset';
+  const url = new URL(`/${route}/${current.token}`, window.location.origin).href;
+  const withMessage = invite && includeMessage;
   return (
     <section className="panel mt-4" aria-label={invite ? 'New invitation' : 'New password reset'}>
       <h2>{invite ? 'Your new invite link' : 'Your new password reset link'}</h2>
       <p className="hint mt-2">Expires after 24 hours. Copy the link before you leave this page.</p>
-      <CopyLink label={invite ? 'New invitation link' : 'New password reset link'} autoFocus
-        url={new URL(`/${route}/${current.token}`, window.location.origin).href} />
+      {invite && (
+        <label className="mt-3 inline-flex min-h-10 cursor-pointer items-center gap-2 text-sm font-semibold">
+          <input type="checkbox" checked={includeMessage} onChange={(event) => setIncludeMessage(event.target.checked)} />
+          Include invitation message
+        </label>
+      )}
+      <CopyLink label={withMessage ? 'Invitation message and link' : invite ? 'New invitation link' : 'New password reset link'}
+        url={url} message={withMessage ? invitationMessage : undefined} autoFocus
+        rows={invite ? (withMessage ? 8 : 1) : undefined} />
       <p className="hint mt-1">Send this single-use link only to the person it’s for.</p>
     </section>
   );

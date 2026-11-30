@@ -1,12 +1,12 @@
 import { useHookstate } from '@hookstate/core';
-import { ArrowRight, CalendarDays, ChevronRight, Plus, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ArrowRight, CalendarDays, ChevronRight, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { meetupDescriptionMaxLength } from '../../server/src/meetup-limits.ts';
 import { AddToCalendar } from './add-to-calendar.jsx';
 import { useAction, useResource } from './api.js';
 import { dateRange, durationLabel, meetupDate, meetupHours, pacificInput, pacificTimestamp } from './time.js';
-import { Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
+import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
 
 function useMeetupResource(id) {
   const { api, member } = useOutletContext();
@@ -169,17 +169,7 @@ export function NewMeetup() {
       <Intro eyebrow="Make a plan" title="New meetup"
         summary="Choose a date and a duration. Suggestions use the crew’s saved free time." />
       <form className="grid gap-4" onSubmit={submit}>
-        <Field label="Title" name="title" required maxLength={120} value={form.title.get()}
-          onChange={(event) => form.title.set(event.target.value)} />
-        <Field as="textarea" label="Description" name="description" optional rows={4} maxLength={meetupDescriptionMaxLength}
-          className="resize-y" value={form.description.get()} onChange={(event) => form.description.set(event.target.value)} />
-        <Field label="Location" name="meetingSpot" optional maxLength={200} value={form.meetingSpot.get()}
-          onChange={(event) => form.meetingSpot.set(event.target.value)} />
-        <Field label="Date" name="date" type="date" required value={form.date.get()}
-          onChange={(event) => form.date.set(event.target.value)} />
-        <Field label="Duration (minutes)" name="durationMinutes" type="number" required min={1} max={1440} step={1}
-          value={form.durationMinutes.get()} onChange={(event) => form.durationMinutes.set(event.target.value)}
-          hint="Dates and times are shown in Pacific time." />
+        <MeetupFields form={form} />
         <div className="form-actions mt-0">
           <Button type="submit" disabled={action.pending}>Create meetup</Button>
           <Feedback action={action} />
@@ -187,6 +177,23 @@ export function NewMeetup() {
       </form>
     </>
   );
+}
+
+function MeetupFields({ form, disabled }) {
+  return <>
+    <Field label="Title" name="title" required maxLength={120} disabled={disabled} value={form.title.get()}
+      onChange={(event) => form.title.set(event.target.value)} />
+    <Field as="textarea" label="Description" name="description" optional rows={4} maxLength={meetupDescriptionMaxLength}
+      className="resize-y" disabled={disabled} value={form.description.get()}
+      onChange={(event) => form.description.set(event.target.value)} />
+    <Field label="Location" name="meetingSpot" optional maxLength={200} disabled={disabled} value={form.meetingSpot.get()}
+      onChange={(event) => form.meetingSpot.set(event.target.value)} />
+    <Field label="Date" name="date" type="date" required disabled={disabled} value={form.date.get()}
+      onChange={(event) => form.date.set(event.target.value)} />
+    <Field label="Duration (minutes)" name="durationMinutes" type="number" required min={1} max={1440} step={1}
+      disabled={disabled} value={form.durationMinutes.get()} onChange={(event) => form.durationMinutes.set(event.target.value)}
+      hint="Dates and times are shown in Pacific time." />
+  </>;
 }
 
 export function Meetup() {
@@ -197,14 +204,12 @@ export function Meetup() {
 function MeetupPage({ id }) {
   const { api, member } = useOutletContext();
   const resource = useMeetupResource(id);
-  const { path, data: meetup, error, refresh } = resource;
-  const savedConfirmation = useHookstate(null);
+  const { path, data, error, errorStatus, refresh } = resource;
+  const meetup = errorStatus === 404 ? null : data;
   const choosingReplacement = useHookstate(false);
   const update = useAction();
-  const confirmed = (meetup?.confirmedStart && {
-    start: meetup.confirmedStart, meetingSpot: meetup.meetingSpot,
-  }) || savedConfirmation.get({ noproxy: true });
-  const confirmedDate = confirmed && pacificInput(confirmed.start).date;
+  const confirmed = meetup?.confirmedStart;
+  const confirmedDate = confirmed && pacificInput(confirmed).date;
   const isOrganizer = member.id === meetup?.organizerId;
 
   function proposeTime(start, nearby = false) {
@@ -222,13 +227,15 @@ function MeetupPage({ id }) {
       await api(`${path}/confirm`, {
         method: 'POST', body: { proposalVersion: meetup.proposalVersion, meetingSpot },
       });
-      savedConfirmation.set({ start: meetup.proposedStart, meetingSpot });
       refresh();
     });
   }
 
   return <>
-    <Link to="/" className="back-link">← Meetups</Link>
+    <div className="meetup-toolbar">
+      <Link to="/" className="back-link">← Meetups</Link>
+      {meetup?.canManage && <MeetupActions api={api} meetup={meetup} resource={resource} />}
+    </div>
     {error && <RequestError onRetry={refresh}>{error}</RequestError>}
     {!meetup && !error && <Loading />}
     {meetup && <>
@@ -242,31 +249,111 @@ function MeetupPage({ id }) {
         {!confirmed && meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
       </Intro>
       {!confirmed && <Link to="/free-time" className="button quiet mb-5">My Free Time</Link>}
-      {confirmed ? <ConfirmedMeetup path={path} meetup={meetup} {...confirmed} />
+      {confirmed ? <ConfirmedMeetup path={path} meetup={meetup} start={confirmed} meetingSpot={meetup.meetingSpot} />
         : isOrganizer
-          ? <OrganizerMeetup path={path} meetup={meetup} action={update} choosingReplacement={choosingReplacement}
+          ? <OrganizerMeetup key={JSON.stringify([meetup.startDate, meetup.endDate, meetup.durationMinutes, meetup.meetingSpot])}
+              path={path} meetup={meetup} action={update} choosingReplacement={choosingReplacement}
               api={api} onPropose={proposeTime} onConfirm={confirmTime} />
           : <InviteeMeetup meetup={meetup} resource={resource} />}
       <footer className="footer">
-        <strong>Only invited crew members can open a shared meetup link.</strong>
+        <strong>Only invited crew members can open this meetup.</strong>
         {!confirmed && <p className="mt-1">Exact saved hours stay private.</p>}
       </footer>
     </>}
   </>;
 }
 
+function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, error } }) {
+  const [editing, setEditing] = useState(false);
+  const editButton = useRef(null);
+  const navigate = useNavigate();
+  const deletion = useAction();
+  const disabled = refreshing || Boolean(error);
+
+  return <div className="ml-auto flex min-w-0 items-center gap-1">
+    <Button variant="quiet icon" aria-label="Edit meetup" aria-haspopup="dialog" ref={editButton}
+      aria-disabled={disabled || deletion.pending} onClick={() => {
+        if (!disabled && !deletion.pending) setEditing(true);
+      }}>
+      <Pencil size={16} aria-hidden="true" />
+    </Button>
+    {editing && <EditMeetup api={api} meetup={meetup} path={path} refresh={refresh} onClose={() => {
+      setEditing(false);
+      editButton.current?.focus();
+    }} />}
+    <ConfirmAction title="Delete meetup" variant="quiet icon text-error" triggerLabel="Delete meetup"
+      description={`Permanently delete “${meetup.title}” and its RSVPs?`} action={deletion} disabled={disabled}
+      onConfirm={() => deletion.run(async () => {
+        await api(path, { method: 'DELETE' });
+        navigate('/', { replace: true });
+      })}>
+      <Trash2 size={16} aria-hidden="true" />
+    </ConfirmAction>
+    {deletion.error && <Feedback action={deletion} className="min-w-0 break-words" />}
+  </div>;
+}
+
+function EditMeetup({ api, meetup, path, refresh, onClose }) {
+  const [original] = useState(() => ({
+    title: meetup.title, description: meetup.description, meetingSpot: meetup.meetingSpot,
+    date: meetup.startDate, durationMinutes: meetup.durationMinutes,
+  }));
+  const form = useHookstate({
+    ...original, description: original.description ?? '', meetingSpot: original.meetingSpot ?? '',
+    durationMinutes: String(original.durationMinutes),
+  });
+  const action = useAction();
+  const dialog = useRef(null);
+  const dateChanged = form.date.get() !== original.date;
+  const durationChanged = Number(form.durationMinutes.get()) !== original.durationMinutes;
+  const changesSchedule = dateChanged || durationChanged;
+
+  useLayoutEffect(() => {
+    if (!dialog.current.open) dialog.current.showModal();
+  }, []);
+
+  function submit(event) {
+    event.preventDefault();
+    action.run(async () => {
+      const values = form.get({ noproxy: true });
+      const title = values.title.trim();
+      const description = values.description.trim() || null;
+      const meetingSpot = values.meetingSpot.trim() || null;
+      const body = {
+        ...(title !== original.title && { title }),
+        ...(description !== original.description && { description }),
+        ...(meetingSpot !== original.meetingSpot && { meetingSpot }),
+        ...(dateChanged && { startDate: values.date, endDate: values.date }),
+        ...(durationChanged && { durationMinutes: Number(values.durationMinutes) }),
+      };
+      if (Object.keys(body).length) await api(path, { method: 'PATCH', body });
+      dialog.current?.close();
+      refresh();
+    });
+  }
+
+  return <dialog className="dialog" ref={dialog} aria-labelledby="edit-meetup-title" onClose={onClose}
+    onCancel={(event) => { if (action.pending) event.preventDefault(); }}>
+    <h2 id="edit-meetup-title">Edit meetup</h2>
+    <form className="mt-4 grid gap-4" onSubmit={submit}>
+      <MeetupFields form={form} disabled={action.pending} />
+      {changesSchedule && <p className="note" role="status">
+        Changing the date or duration will clear any confirmation, proposal, and RSVPs.
+      </p>}
+      <div className="dialog-actions mt-0">
+        <Button variant="quiet" disabled={action.pending} onClick={() => dialog.current.close()}>Cancel</Button>
+        <Button type="submit" disabled={action.pending}>Save changes</Button>
+      </div>
+      {(action.error || action.pending) && <Feedback action={action} />}
+    </form>
+  </dialog>;
+}
+
 function OrganizerMeetup({ path, meetup, action, choosingReplacement, api, onPropose, onConfirm }) {
   const meetingSpot = useHookstate(meetup.meetingSpot ?? '');
-  const url = new URL(path, window.location.origin).href;
   const showChooser = !meetup.proposedStart || choosingReplacement.get();
   const suggestions = meetup.suggestions.filter(suggestion => suggestion.start !== meetup.proposedStart);
   return <>
-    <section className="panel mb-5">
-      <h2>Share Meetup</h2>
-      <p className="hint mt-1">{meetup.proposedStart ? 'Share the proposed time so your crew can reply.'
-        : 'Share the meetup so your crew can add their free time. They can reply once you propose a time.'}</p>
-      <CopyLink label="Meetup link" url={url} buttonLabel="Share meetup" variant="primary" />
-    </section>
     {meetup.proposedStart && <section className="panel best-suggestion mb-5" aria-labelledby="proposal-title">
       <p className="eyebrow">Proposed time</p>
       <ProposedTime meetup={meetup} />
@@ -278,7 +365,11 @@ function OrganizerMeetup({ path, meetup, action, choosingReplacement, api, onPro
         <div><dt>Awaiting reply</dt><dd>{meetup.rsvpTally.awaitingReply}</dd></div>
       </dl>
       <div className="mt-4"><ConfirmAction title="Confirm this time" action={action}
-        onConfirm={() => onConfirm(meetingSpot.get().trim() || null)}
+        onConfirm={() => {
+          const spot = meetingSpot.get().trim() || null;
+          const originalSpot = meetup.meetingSpot?.trim() || null;
+          onConfirm(spot === originalSpot ? undefined : spot);
+        }}
         fields={<Field label="Location" name="meetingSpot" optional maxLength={200} value={meetingSpot.get()}
           onChange={(event) => meetingSpot.set(event.target.value)} />}
         description="Confirm the proposed time for the crew? You can confirm with any reply tally.">
@@ -423,8 +514,6 @@ function ConfirmedMeetup({ path, meetup, start, meetingSpot }) {
       <p className="subtitle mt-1">{meetupHours(start, end)} Pacific</p>
       {meetingSpot && <p className="mt-3 break-words">{meetingSpot}</p>}
       <div className="mt-4"><AddToCalendar title={meetup.title} start={start} end={end} meetingSpot={meetingSpot} url={url} /></div>
-      <p className="hint mt-4">Share the meetup link through any channel.</p>
-      <CopyLink label="Meetup link" url={url} />
     </section>
   );
 }
