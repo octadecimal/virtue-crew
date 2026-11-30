@@ -845,6 +845,13 @@
     zoom: var(--shell-zoom);
   }
 
+  .changelog-dialog {
+    width: calc(88vw / var(--shell-zoom));
+    height: calc(86dvh / var(--shell-zoom));
+    max-width: none;
+    max-height: none;
+  }
+
   .chat-messages {
     @apply gap-1;
   }

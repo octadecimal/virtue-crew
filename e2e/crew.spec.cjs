@@ -1658,8 +1658,13 @@ app('signed-in members can read and dismiss the header changelog on desktop and 
   const close = dialog.getByRole('button', { name: 'Close changelog' });
   const history = dialog.getByRole('region', { name: 'Release history' });
   const releases = history.getByRole('heading', { level: 3 });
-  for (const width of [320, 1280]) {
-    await page.setViewportSize({ width, height: 320 });
+  for (const { width, height } of [
+    { width: 320, height: 320 },
+    { width: 760, height: 640 },
+    { width: 1280, height: 320 },
+    { width: 1440, height: 900 },
+  ]) {
+    await page.setViewportSize({ width, height });
     await trigger.press('Enter');
     await expect(dialog).toBeVisible();
     await expect(close).toBeFocused();
@@ -1669,7 +1674,13 @@ app('signed-in members can read and dismiss the header changelog on desktop and 
     expect(bounds.x).toBeGreaterThanOrEqual(0);
     expect(bounds.y).toBeGreaterThanOrEqual(0);
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
-    expect(bounds.y + bounds.height).toBeLessThanOrEqual(320);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(height);
+    if (width >= 760) {
+      expect(bounds.width).toBeCloseTo(width * 0.88, 0);
+      expect(bounds.height).toBeCloseTo(height * 0.86, 0);
+      expect(bounds.x + bounds.width / 2).toBeCloseTo(width / 2, 0);
+      expect(bounds.y + bounds.height / 2).toBeCloseTo(height / 2, 0);
+    }
     await expect(releases.last()).toHaveText('v1.0.0');
     const versions = await releases.allTextContents();
     expect(versions.length).toBeGreaterThan(10);
