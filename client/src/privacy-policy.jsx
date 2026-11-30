@@ -6,11 +6,11 @@ export function PrivacyPolicy() {
     <article className="max-w-2xl">
       <Link to="/profile" className="back-link"><span aria-hidden="true" className="mr-1">←</span>Back to Profile</Link>
       <Intro title="Privacy policy"
-        summary="You get to decide who knows you’re part of Virtue Crew. Even seeing your name here can tell someone something personal about your recovery. We ask everyone to treat that knowledge with care." />
+        summary="Crew members can see that you’re part of Virtue Crew. Even seeing your name here can tell someone something personal about your recovery. We ask everyone to treat that knowledge with care." />
       <div className="space-y-6">
         <section className="space-y-2">
           <h2>Community privacy</h2>
-          <p>What’s said in the crew stays in the crew. That goes for who’s here, too. Please don’t tell someone you saw a member here or at a meetup unless that member says it’s okay.</p>
+          <p>What’s said in the crew stays in the crew. That goes for who’s here, too. Before you tell anyone outside the crew that you saw a member here or at a meetup, ask that member’s permission.</p>
           <p>Your own story is yours to share. Before repeating someone else’s words, forwarding a message, sharing a screenshot, or passing along a phone number, ask the person first. That care applies just as much in a one-on-one conversation as it does in Crew Chat.</p>
         </section>
         <section className="space-y-4">
@@ -25,16 +25,18 @@ export function PrivacyPolicy() {
           </div>
           <div className="space-y-1">
             <h3>Your profile</h3>
-            <p>Crew members can see your display name, profile photo, and About Me. Your phone number and email address are optional. You can keep either one private, share it with selected members, or share it with the whole crew. You choose the audience for each one separately.</p>
+            <p>Crew members can see your display name, profile photo, and About Me. When you first finish setup, the app automatically announces your display name in Crew Chat. You can’t delete that notice from chat.</p>
+            <p>Your phone number and email address are optional. You can keep either one private, share it with selected members, or share it with the whole crew. You choose the audience for each one separately.</p>
           </div>
           <div className="space-y-1">
             <h3>Free time and meetups</h3>
-            <p>Your exact free-time windows and preferred meetup areas stay private. We use overlapping free time to suggest meetup times to the organizer. If you turn on call availability, other members see an Available to call badge during your saved free time.</p>
+            <p>Other members can’t view your saved schedule or preferred meetup areas. For each meetup, members can see how many people have free time in its date range. We use overlapping free time to suggest times to the organizer, who can see how many people are free at each one. In a small crew, those counts may reveal when someone is free. If you turn on call availability, other members see an Available to call badge during your saved free time.</p>
             <p>Crew members can see meetup details, including the organizer’s display name and any meeting spot. You can see your own RSVP. The organizer can see the totals for each response without a list of who answered what.</p>
           </div>
           <div className="space-y-1">
             <h3>Chat</h3>
-            <p>The app stores messages with the sender and time. Crew Chat history is visible to signed-in members. Direct message history is available to the two people in the conversation while both accounts are active. You can edit or delete your own messages. Deleting a message clears its text and leaves a notice showing who deleted it.</p>
+            <p>The app stores messages with the sender and time. Crew Chat history is visible to signed-in members. Direct message history is available to the two people in the conversation while both accounts are active. You can edit or delete your own messages.</p>
+            <p>Administrators can delete another member’s message in Crew Chat or in a direct conversation they’re part of. Deleting a message clears its text and leaves a notice showing who deleted it. If an administrator deletes someone else’s Crew Chat message, the administrator’s name can stay on that notice after their account is deleted.</p>
           </div>
           <div className="space-y-1">
             <h3>Browser notifications</h3>
@@ -49,7 +51,7 @@ export function PrivacyPolicy() {
           <div className="space-y-1">
             <h3>Deactivation and deletion</h3>
             <p>Contact a crew administrator if you have a privacy concern or want to close or delete your account. Deactivation signs you out, blocks sign-in, and hides your profile from the crew. Your data stays in the app, and your Crew Chat messages can still be seen.</p>
-            <p>The crew’s operator can permanently delete an account. This removes its profile, availability, RSVPs, access links tied to the account, Crew Chat messages, and direct conversations. It also removes meetups the member organized and the RSVPs for those meetups.</p>
+            <p>The crew’s operator can permanently delete an account. This removes its profile, availability, RSVPs, access links tied to the account, Crew Chat messages, and direct conversations from the live database. It also removes meetups the member organized and the RSVPs for those meetups. Earlier backups may still contain copies of deleted data.</p>
           </div>
         </section>
         <section className="space-y-2">
