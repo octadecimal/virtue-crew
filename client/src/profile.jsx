@@ -42,10 +42,7 @@ export function Profile() {
   const save = useAction();
   const logout = useAction();
   const photoAction = useAction();
-  const fileInput = useRef(null);
-  const choosePhoto = useRef(null);
   const [draftPhoto, setDraftPhoto] = useState();
-  const photoUrl = draftPhoto === undefined ? member.photoUrl : draftPhoto;
   const photoBusy = save.pending || logout.pending || photoAction.pending;
 
   function submit(event) {
@@ -81,30 +78,8 @@ export function Profile() {
       </Intro>
       <form onSubmit={submit}>
         <div className="profile-fields">
-          <div className="profile-photo col-span-full" role="group" aria-labelledby="profile-photo-label" aria-describedby="profile-photo-hint">
-            <Avatar className="profile-avatar" displayName={form.displayName.get()} photoUrl={photoUrl} />
-            <div>
-              <strong id="profile-photo-label" className="text-xs">Profile photo</strong>
-              <div className="profile-photo-actions">
-                <input ref={fileInput} type="file" accept={photoTypes} hidden disabled={photoBusy}
-                  onChange={(event) => {
-                    const file = event.target.files[0];
-                    event.target.value = '';
-                    if (file) photoAction.run(async () => setDraftPhoto(await preparePhoto(file)));
-                  }} />
-                <Button ref={choosePhoto} variant="quiet" disabled={photoBusy} onClick={() => fileInput.current.click()}>
-                  {photoUrl ? 'Change photo' : 'Choose photo'}
-                </Button>
-                {photoUrl && <Button variant="quiet" disabled={photoBusy} onClick={() => {
-                  photoAction.clear();
-                  setDraftPhoto(null);
-                  choosePhoto.current.focus();
-                }}>Remove</Button>}
-              </div>
-              <p className="hint mt-1.5" id="profile-photo-hint">Only crew members can see your photo.</p>
-              {(photoAction.pending || photoAction.error) && <Feedback action={photoAction} />}
-            </div>
-          </div>
+          <ProfilePhotoPicker displayName={form.displayName.get()} savedPhoto={member.photoUrl}
+            draftPhoto={draftPhoto} setDraftPhoto={setDraftPhoto} photoAction={photoAction} disabled={photoBusy} />
           <div className="col-span-full">
             <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80}
               hint="A first name or familiar nickname is enough." disabled={save.pending}
@@ -143,6 +118,42 @@ export function Profile() {
         </div>
         <Feedback action={logout} />
       </footer>
+    </div>
+  );
+}
+
+export function ProfilePhotoPicker({ displayName, savedPhoto, draftPhoto, setDraftPhoto, photoAction, disabled, children }) {
+  const fileInput = useRef(null);
+  const choosePhoto = useRef(null);
+  const labelId = useId();
+  const hintId = useId();
+  const photoUrl = draftPhoto === undefined ? savedPhoto : draftPhoto;
+
+  return (
+    <div className="profile-photo col-span-full" role="group" aria-labelledby={labelId} aria-describedby={hintId}>
+      <Avatar className="profile-avatar" displayName={displayName} photoUrl={photoUrl} />
+      <div>
+        <strong id={labelId} className="text-xs">Profile photo</strong>
+        <div className="profile-photo-actions">
+          <input ref={fileInput} type="file" accept={photoTypes} hidden disabled={disabled}
+            onChange={(event) => {
+              const file = event.target.files[0];
+              event.target.value = '';
+              if (file) photoAction.run(async () => setDraftPhoto(await preparePhoto(file)));
+            }} />
+          <Button ref={choosePhoto} variant="quiet" disabled={disabled} onClick={() => fileInput.current.click()}>
+            {photoUrl ? 'Change photo' : 'Choose photo'}
+          </Button>
+          {photoUrl && <Button variant="quiet" disabled={disabled} onClick={() => {
+            photoAction.clear();
+            setDraftPhoto(null);
+            choosePhoto.current.focus();
+          }}>Remove</Button>}
+        </div>
+        <p className="hint mt-1.5" id={hintId}>Only crew members can see your photo.</p>
+        {children}
+        {(photoAction.pending || photoAction.error) && <Feedback action={photoAction} />}
+      </div>
     </div>
   );
 }

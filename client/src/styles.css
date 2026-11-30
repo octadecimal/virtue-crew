@@ -697,15 +697,29 @@
   }
 
   .setup-shell {
-    @apply max-w-[640px];
+    @apply grid max-w-[640px] grid-rows-[auto_minmax(0,1fr)_auto];
+    height: calc(min(100dvh, var(--setup-viewport-height, 100dvh)) / var(--shell-zoom, 1));
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: max(24px, env(safe-area-inset-left));
+    padding-right: max(24px, env(safe-area-inset-right));
+  }
+
+  .setup-header {
+    @apply border-b border-border pb-3 pt-1;
+  }
+
+  .setup-header h1 {
+    font-size: clamp(22px, 4vw, 29px);
   }
 
   .setup-wizard {
-    @apply py-8;
+    @apply min-h-0 overflow-y-auto overscroll-contain px-1 py-3;
+    scroll-padding-block: 0.75rem;
   }
 
   .setup-progress {
-    @apply mb-5 block h-2 w-full overflow-hidden rounded-full bg-secondary accent-primary;
+    @apply mt-2 block h-2 w-full overflow-hidden rounded-full bg-secondary accent-primary;
   }
 
   .setup-progress::-webkit-progress-bar {
@@ -724,8 +738,20 @@
     @apply max-w-none;
   }
 
+  .setup-footer {
+    @apply border-t border-border py-2;
+  }
+
+  .setup-footer .feedback {
+    @apply mb-2 mt-0 max-h-[20dvh] overflow-y-auto;
+  }
+
+  .setup-footer .feedback:empty {
+    @apply mb-0 min-h-0;
+  }
+
   .setup-actions {
-    @apply mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4;
+    @apply flex flex-wrap items-center gap-2;
   }
 }
 

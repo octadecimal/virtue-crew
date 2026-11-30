@@ -31,7 +31,7 @@ export function FreeTime() {
   );
 }
 
-export function FreeTimeEditor({ data, api, save, onSave, actions }) {
+export function FreeTimeEditor({ data, api, save, onSave, formId }) {
   const windows = useHookstate(() => data.windows.map((window) => ({ ...availabilityInput(window), id: ++nextRow })));
   const weekly = useHookstate(() => data.weekly.map((rule) => ({
     ...rule, id: ++nextRow, exceptions: rule.exceptions.map((change) => ({ ...change, id: ++nextRow })),
@@ -77,9 +77,9 @@ export function FreeTimeEditor({ data, api, save, onSave, actions }) {
   }
 
   return (
-    <form className="grid gap-5" onSubmit={submit}>
+    <form id={formId} className="grid gap-5" onSubmit={submit}>
       <section aria-labelledby="weekly-title">
-        <div className="section-heading"><h2 id="weekly-title">{actions ? "Every week" : "Weekly hours"}</h2><span className="hint">Pacific time</span></div>
+        <div className="section-heading"><h2 id="weekly-title">{onSave ? "Every week" : "Weekly hours"}</h2><span className="hint">Pacific time</span></div>
         <p className="hint mb-3">Use the same hours on one or more days. An earlier end time continues into the next day.</p>
         <div className="grid gap-2">
           {weekly.map((row, index) => <WeeklyRow key={row.id.get()} row={row} index={index} today={today}
@@ -87,11 +87,11 @@ export function FreeTimeEditor({ data, api, save, onSave, actions }) {
         </div>
         <Button variant="plain" disabled={save.pending} onClick={() => weekly.set((current) => [
           ...current, { id: ++nextRow, days: [], start: '', end: '', exceptions: [], focus: true },
-        ])}><Plus size={15} aria-hidden="true" />{actions ? "Add a time" : "Add weekly window"}</Button>
+        ])}><Plus size={15} aria-hidden="true" />{onSave ? "Add a time" : "Add weekly window"}</Button>
       </section>
 
       <section className="border-t border-border pt-5" aria-labelledby="one-time-title">
-        <div className="section-heading"><h2 id="one-time-title">{actions ? "Just one day" : "One-time windows"}</h2><span className="hint">Pacific time</span></div>
+        <div className="section-heading"><h2 id="one-time-title">{onSave ? "Just one day" : "One-time windows"}</h2><span className="hint">Pacific time</span></div>
         <p className="hint mb-3">Add extra free time on specific dates.</p>
         <div className="grid gap-2">
           {windows.map((row, index) => <WindowRow key={row.id.get()} row={row} index={index} disabled={save.pending}
@@ -99,18 +99,18 @@ export function FreeTimeEditor({ data, api, save, onSave, actions }) {
         </div>
         <Button variant="plain" disabled={save.pending} onClick={() => windows.set((current) => [
           ...current, { id: ++nextRow, date: today, endDate: '', start: '', end: '', startInstant: '', endInstant: '', focus: true },
-        ])}><Plus size={15} aria-hidden="true" />{actions ? "Add a time" : "Add a window"}</Button>
+        ])}><Plus size={15} aria-hidden="true" />{onSave ? "Add a time" : "Add a window"}</Button>
       </section>
 
-      <div>
-        {actions ? actions() : (
+      {!onSave && (
+        <div>
           <div className="form-actions mt-0">
             <Button type="submit" disabled={save.pending}>Save free time</Button>
             <p className="hint">Your exact hours stay private. The crew sees suggested times.</p>
           </div>
-        )}
-        <Feedback action={save} />
-      </div>
+          <Feedback action={save} />
+        </div>
+      )}
     </form>
   );
 }

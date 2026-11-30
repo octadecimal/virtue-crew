@@ -750,6 +750,132 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
 });
 
+app('the Setup Wizard pins progress and actions while long step content scrolls', async ({ app, page }) => {
+  await expect(await page.request.post(app.origin + '/api/auth/login', { data: { username, password } })).toBeOK();
+  await expect(await page.request.patch(app.origin + '/api/me', { data: { setupStep: 4 } })).toBeOK();
+  const weekly = Array.from({ length: 5 }, (_, index) => ({
+    days: [index + 1], start: '10:00', end: '11:00', exceptions: [],
+  }));
+  await expect(await page.request.put(app.origin + '/api/me/availability', { data: { weekly, windows: [] } })).toBeOK();
+
+  for (const viewport of [{ width: 320, height: 425 }, { width: 1200, height: 768 }, { width: 667, height: 300 }]) {
+    await page.setViewportSize(viewport);
+    await page.goto(app.origin + '/setup');
+    const heading = page.getByRole('heading', { name: 'Add your free time' });
+    const step = page.getByText('Step 4 of 7', { exact: true });
+    const progress = page.getByRole('progressbar', { name: 'Setup progress' });
+    const back = page.getByRole('button', { name: 'Back', exact: true });
+    const skip = page.getByRole('button', { name: 'Skip for now', exact: true });
+    const next = page.getByRole('button', { name: 'Continue', exact: true });
+    const pinned = [heading, step, progress, back, skip, next];
+    await expect(heading).toBeFocused();
+    const initialBoxes = [];
+    for (const element of pinned) {
+      await expect(element).toBeInViewport({ ratio: 1 });
+      initialBoxes.push(await element.boundingBox());
+    }
+    const last = page.getByRole('region', { name: 'Just one day' }).getByRole('button', { name: 'Add a time' });
+    await expect(last).not.toBeInViewport();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    for (const [index, element] of pinned.entries()) {
+      await expect(element).toBeInViewport({ ratio: 1 });
+      expect(await element.boundingBox()).toEqual(initialBoxes[index]);
+    }
+    if (viewport.width === 320) {
+      await page.getByRole('group', { name: 'Weekly window 5' }).getByLabel('End time').fill('10:00');
+      await next.click();
+      await expect(page.getByText('Weekly window 5 needs different start and end times.')).toBeInViewport();
+    }
+    await back.click();
+    await expect(page.getByRole('heading', { name: 'How your free time works' })).toBeFocused();
+    await expect(page.getByText(/Tuesday evenings/)).toBeInViewport();
+    if (viewport.width === 320) {
+      await page.evaluate(() => {
+        Object.defineProperty(window.visualViewport, 'height', { value: 260, configurable: true });
+        window.visualViewport.dispatchEvent(new Event('resize'));
+      });
+      await expect.poll(async () => {
+        const { y, height } = await next.boundingBox();
+        return y + height;
+      }).toBeLessThanOrEqual(260);
+    }
+  }
+});
+
+app('the Setup Wizard preloads a profile photo and saves only finished photo changes', async ({ app, page }) => {
+  await expect(await page.request.post(app.origin + '/api/auth/login', { data: { username, password } })).toBeOK();
+  const [jpeg, png] = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 160;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#008888';
+    ctx.fillRect(0, 0, 160, 160);
+    const existing = canvas.toDataURL('image/jpeg').split(',')[1];
+    canvas.width = 320;
+    canvas.height = 200;
+    ctx.fillStyle = '#dd8855';
+    ctx.fillRect(0, 0, 320, 200);
+    return [existing, canvas.toDataURL().split(',')[1]];
+  });
+  const profile = () => page.request.get(app.origin + '/api/me').then(response => response.json());
+  await expect(await page.request.patch(app.origin + '/api/me', {
+    data: { photo: jpeg, aboutMe: 'Original bio', setupSkippedFreeTime: true },
+  })).toBeOK();
+  const original = await profile();
+  const photo = page.getByRole('group', { name: 'Profile photo' });
+  const preview = photo.locator('img');
+  const bio = page.getByRole('textbox', { name: 'About Me' });
+  const finish = page.getByRole('button', { name: 'Finish setup', exact: true });
+  async function openBio() {
+    await expect(await page.request.patch(app.origin + '/api/me', { data: { setupStep: 7 } })).toBeOK();
+    await page.goto(app.origin + '/setup');
+  }
+  await openBio();
+  await expect(photo.getByText('Only crew members can see your photo.')).toBeVisible();
+  await expect(preview).toHaveAttribute('src', original.photoUrl);
+  await expect(photo.getByText(/If you don’t have a photo, we’ll show your initials/)).toBeVisible();
+  const input = photo.locator('input[type=file]');
+  await input.setInputFiles({ name: 'plain.txt', mimeType: 'text/plain', buffer: Buffer.from('text') });
+  await expect(photo.getByText(/Choose a JPEG, PNG, WebP, or AVIF/)).toBeVisible();
+  const replacement = { name: 'replacement.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') };
+  await input.setInputFiles(replacement);
+  await expect(preview).toHaveAttribute('src', /^data:image[/]jpeg;base64,/);
+  await expect.poll(() => preview.evaluate(img => [img.naturalWidth, img.naturalHeight])).toEqual([160, 160]);
+  await page.getByRole('button', { name: 'Skip for now' }).click();
+  await expect(page).toHaveURL(app.origin + '/crew');
+  expect(await profile()).toMatchObject({ photoUrl: original.photoUrl, aboutMe: 'Original bio' });
+
+  await openBio();
+  await input.setInputFiles(replacement);
+  await expect(preview).toHaveAttribute('src', /^data:image[/]jpeg;base64,/);
+  await bio.fill('Updated bio');
+  await finish.click();
+  await expect(page).toHaveURL(app.origin + '/crew');
+  const updated = await profile();
+  expect(updated.photoUrl).toMatch(/^[/]api[/]crew[/]/);
+  expect(updated.photoUrl).not.toBe(original.photoUrl);
+  expect(updated.aboutMe).toBe('Updated bio');
+
+  await openBio();
+  await expect(preview).toHaveAttribute('src', updated.photoUrl);
+  const finishRequest = page.waitForRequest(request => request.url().endsWith('/api/me') && request.method() === 'PATCH');
+  await finish.click();
+  expect((await finishRequest).postDataJSON()).toEqual({ setupStep: 0 });
+  await expect(page).toHaveURL(app.origin + '/crew');
+  expect((await profile()).photoUrl).toBe(updated.photoUrl);
+
+  await openBio();
+  await photo.getByRole('button', { name: 'Remove' }).click();
+  await expect(preview).toHaveCount(0);
+  await finish.click();
+  await expect(page).toHaveURL(app.origin + '/crew');
+  expect(await profile()).toMatchObject({ photoUrl: null, aboutMe: 'Updated bio' });
+
+  await openBio();
+  await expect(photo.getByText('E', { exact: true })).toBeVisible();
+});
+
 app('mobile Crew cards fit shared contact details and call availability without hidden rows', async ({ app, page, browser }) => {
   await page.goto(`${app.origin}/crew`);
   await signIn(page, username);
