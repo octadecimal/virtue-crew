@@ -6,6 +6,7 @@ import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
 import { useAction, useResource } from './api.js';
 import { FreeTimeEditor } from './free-time.jsx';
 import { setupDestination } from './navigation.js';
+import { notificationSummary, NotificationSettings, useNotifications } from './notifications.jsx';
 import { MeetupAreas, profileChanges, profileForm, ProfilePhotoPicker, SharingFields } from './profile.jsx';
 import { photoPrefix } from './profile-photo.js';
 import { Brand, Button, Feedback, Field, Loading, RequestError } from './ui.jsx';
@@ -84,6 +85,7 @@ const steps = [
     title: 'Tell the crew a little about you',
     summary: 'Only crew members can see your bio. You can leave this blank for now. You can add or edit your bio anytime in your Profile Settings.',
   },
+  { title: 'Notifications', summary: notificationSummary },
 ];
 
 const sharingKeys = [
@@ -97,6 +99,7 @@ export function SetupWizard() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [step, setStep] = useState(member.setupStep || 1);
+  const notifications = useNotifications(api, member.id, step === steps.length);
   const save = useAction();
   const shell = useRef(null);
   const heading = useRef(null);
@@ -144,7 +147,7 @@ export function SetupWizard() {
       <header className="setup-header">
         <div className="flex items-center justify-between gap-2">
           <Brand />
-          {save.pending ? <Button variant="setup-close" disabled>Close setup</Button> : (
+          {save.pending || notifications.action.pending ? <Button variant="setup-close" disabled>Close setup</Button> : (
             <Link to="/profile" state={params.has('next') ? { setupSearch: params.toString() } : undefined}
               className="button setup-close">Close setup</Link>
           )}
@@ -153,7 +156,7 @@ export function SetupWizard() {
         <h1 id="setup-title" ref={heading} tabIndex={-1} aria-describedby="setup-step-count">{title}</h1>
         <progress className="setup-progress" aria-label="Setup progress" value={step} max={steps.length} />
       </header>
-      <SetupStep key={step} step={step} member={member} crew={crew} api={api} save={save}
+      <SetupStep key={step} step={step} member={member} crew={crew} api={api} save={save} notifications={notifications}
         advance={advance} back={() => {
           save.clear();
           setStep(step - 1);
@@ -162,7 +165,7 @@ export function SetupWizard() {
   );
 }
 
-function SetupStep({ step, member, crew, api, save, advance, back }) {
+function SetupStep({ step, member, crew, api, save, advance, back, notifications }) {
   const [initial] = useState(() => profileForm(member));
   const form = useHookstate(() => profileForm({
     ...member, displayName: step === 2 && member.setupNamePending ? '' : member.displayName,
@@ -171,7 +174,7 @@ function SetupStep({ step, member, crew, api, save, advance, back }) {
 
   const photoAction = useAction();
   const [draftPhoto, setDraftPhoto] = useState();
-  const pending = save.pending || photoAction.pending;
+  const pending = save.pending || photoAction.pending || notifications.action.pending;
 
   function submit(event) {
     event.preventDefault();
@@ -247,6 +250,7 @@ function SetupStep({ step, member, crew, api, save, advance, back }) {
                 </ProfilePhotoPicker>
               </>
             )}
+            {step === steps.length && <NotificationSettings notifications={notifications} disabled={pending} />}
           </form>
         )}
       </main>
@@ -255,7 +259,7 @@ function SetupStep({ step, member, crew, api, save, advance, back }) {
         <div className="setup-actions">
           <Button variant="quiet" disabled={pending || step === 1} onClick={back}>Back</Button>
           <div className="ml-auto flex flex-wrap justify-end gap-2">
-            {step >= 4 && step < steps.length && <Button variant="quiet" disabled={pending}
+            {step >= 4 && step < 7 && <Button variant="quiet" disabled={pending}
               onClick={() => save.run(() => advance({}, step === 4 ? true : undefined))}>Skip for now</Button>}
             <Button type="submit" form={setupFormId} disabled={pending || (step === 4 && !availability.data)}>
               {step === steps.length ? 'Finish setup' : 'Continue'}

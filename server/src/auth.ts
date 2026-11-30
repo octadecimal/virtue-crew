@@ -51,7 +51,7 @@ interface ActiveLink {
   target_id: number | null;
 }
 
-function sessionHash(request: Pick<IncomingMessage, 'headers'>) {
+export function sessionHash(request: Pick<IncomingMessage, 'headers'>) {
   const parts = request.headers.cookie?.split(';') ?? [];
   const token = parts.find(part => part.trimStart().startsWith(cookieName + '='))?.trim().slice(cookieName.length + 1);
   return token && tokenPattern.test(token) ? tokenHash(token) : null;
@@ -258,7 +258,7 @@ export class Accounts {
       return scenario.prepare(demoPassword);
     });
     await this.databaseTransaction(request, authorization, async (db, member) => {
-      for (const table of ['member_availability', 'meetups', 'chat_messages', 'access_links', 'sessions']) {
+      for (const table of ['push_jobs', 'member_availability', 'meetups', 'chat_messages', 'access_links', 'sessions']) {
         await db.query(`DELETE FROM ${table}`);
       }
       if (seed) {
