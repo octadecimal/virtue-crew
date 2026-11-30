@@ -1399,8 +1399,8 @@ app('creators and admins can edit and delete a meetup without preserving stale s
     await page.goto(`${app.origin}/meetups`);
     await signIn(page, username);
     await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
-    await createViewer(page, creator, app.origin, 'meetup-creator');
-    await createViewer(page, viewer, app.origin, 'meetup-viewer');
+    await createViewer(page, creator, app.origin, 'meetup-creator', 'Meetup Creator');
+    await createViewer(page, viewer, app.origin, 'meetup-viewer', 'Meetup Viewer');
 
     const created = await creator.request.post(`${app.origin}/api/meetups`, {
       data: { title, meetingSpot: 'The library', startDate, endDate, durationMinutes: 60 },
