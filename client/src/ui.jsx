@@ -89,11 +89,11 @@ export function RequestError({ children, onRetry }) {
   );
 }
 
-export function ConfirmAction({ children, title, description, fields, onConfirm, action, variant = 'quiet' }) {
+export function ConfirmAction({ children, title, description, fields, onConfirm, action, disabled, triggerLabel, variant = 'quiet' }) {
   return (
     <AlertDialog.Root>
       <AlertDialog.Trigger asChild>
-        <Button variant={variant} disabled={action.pending}>{children}</Button>
+        <Button variant={variant} disabled={disabled || action.pending} aria-label={triggerLabel}>{children}</Button>
       </AlertDialog.Trigger>
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="dialog-overlay" />

@@ -128,10 +128,11 @@ export function databaseScenarios() {
 
 export async function removeSeededData(db: EntityManager) {
   const meetups = await db.query<{ id: number }[]>(
-    'DELETE FROM meetups WHERE is_seeded = 1 AND seed_confirmed = 0 AND proposed_start IS NULL RETURNING id',
+    'DELETE FROM meetups WHERE is_seeded = 1 AND seed_edited = 0 AND seed_confirmed = 0 AND proposed_start IS NULL RETURNING id',
   );
   const retainedMeetups = await db.query<{ id: number; title: string; reason: string }[]>(`
-    SELECT id, title, CASE WHEN seed_confirmed = 1 THEN 'confirmed after loading' ELSE 'time proposed after loading' END AS reason
+    SELECT id, title, CASE WHEN seed_edited = 1 THEN 'edited after loading'
+      WHEN seed_confirmed = 1 THEN 'confirmed after loading' ELSE 'time proposed after loading' END AS reason
     FROM meetups WHERE is_seeded = 1 ORDER BY id
   `);
   const windows = await db.query('DELETE FROM member_availability WHERE is_seeded = 1 RETURNING member_id');
