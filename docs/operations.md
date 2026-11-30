@@ -16,7 +16,7 @@ Invited members register with a username and password. They appear as “Crew me
 
 ### Provision or rotate the local root admin
 
-Build the app and configure `HOST`, `PORT`, and `DB_PATH` as shown in the local setup instructions. You can skip the `crew-admin` bootstrap when you provision `dylanh`. With the app stopped, run the following in PowerShell. Use a long, unique password from a password manager. The CLI prompts without echo and writes a password verifier. Keep the file in your private user directory, outside the checkout and the database directory.
+Build the app and configure `HOST`, `PORT`, and `DB_PATH` as shown in the local setup instructions. You can skip the `crew-admin` bootstrap when you provision the root admin. With the app stopped, run the following in PowerShell. Use a long, unique password from a password manager. The CLI prompts without echo and writes a password verifier. Keep the file in your private user directory, outside the checkout and the database directory.
 
 ```powershell
 $rootAdminDir = Join-Path $env:LOCALAPPDATA 'VirtueCrew'
@@ -29,15 +29,15 @@ Move-Item -LiteralPath $next -Destination $env:ROOT_ADMIN_VERIFIER_FILE -Force -
 npm start
 ```
 
-Start the app with the same `ROOT_ADMIN_VERIFIER_FILE` path in future shells. Sign in as `dylanh` with the password you entered. The account is created on startup, including when SQLite has existing members or is recreated. A restart with the same verifier preserves root sessions. To rotate, stop the app and repeat the verifier generation and restart with a new password. Startup revokes existing root sessions when it sees the new verifier. Keep a protected backup of the verifier alongside your recovery materials.
+Start the app with the same `ROOT_ADMIN_VERIFIER_FILE` path in future shells. Sign in with the password you entered and the username defined by `rootUsername` in [the root admin module](../server/src/root-admin.ts). The account is created on startup, including when SQLite has existing members or is recreated. A restart with the same verifier preserves root sessions. To rotate, stop the app and repeat the verifier generation and restart with a new password. Startup revokes existing root sessions when it sees the new verifier. Keep a protected backup of the verifier alongside your recovery materials.
 
-`dylanh` is reserved regardless of case. If startup reports a legacy account with that username, back up SQLite and use the [collision recovery procedure](../deploy/gce/README.md#recover-a-legacy-username-collision) before starting again.
+The root admin username is reserved regardless of case. If startup reports a legacy account with that username, back up SQLite and use the [collision recovery procedure](../deploy/gce/README.md#recover-a-legacy-username-collision) before starting again.
 
 ### Load the demo crew
 
-Point `DB_PATH` at a disposable local SQLite database and set `$env:DEMO_SCENARIOS = '1'` before starting the app outside production. Sign in as `dylanh` and select **Admin → Developer → Load Crew demo**. Loading the scenario keeps the operator account and profile, clears all availability, meetups, chat messages, links and sessions, and replaces all other members with demo accounts. Sign back in as `dylanh` or select a demo account from `demo01` through `demo19` with password `test`. The fixture includes an inactive account, `demo20`, and dates its meetups relative to the next Monday in Las Vegas.
+Point `DB_PATH` at a disposable local SQLite database and set `$env:DEMO_SCENARIOS = '1'` before starting the app outside production. Sign in as the root admin and select **Admin → Developer → Load Crew demo**. Loading the scenario keeps the operator account and profile, clears all availability, meetups, chat messages, links and sessions, and replaces all other members with demo accounts. Sign back in as the root admin or select a demo account from `demo01` through `demo19` with password `test`. The fixture includes an inactive account, `demo20`, and dates its meetups relative to the next Monday in Las Vegas.
 
-Use **Admin → Developer → Remove seeded data** to clear tracked demo data and stay signed in as `dylanh`. The result lists demo accounts and meetups retained because of later crew activity. Retained accounts that used the demo password need a reset link from **Admin → Members**. Older demo loads lack tracking. Use **Reset database** for those only if all crew data can be deleted.
+Use **Admin → Developer → Remove seeded data** to clear tracked demo data and stay signed in as the root admin. The result lists demo accounts and meetups retained because of later crew activity. Retained accounts that used the demo password need a reset link from **Admin → Members**. Older demo loads lack tracking. Use **Reset database** for those only if all crew data can be deleted.
 
 ## Run with Docker
 
