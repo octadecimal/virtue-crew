@@ -111,27 +111,31 @@ export function ConfirmAction({ children, title, description, fields, onConfirm,
   );
 }
 
-export function CopyLink({ label, url, autoFocus, buttonLabel = 'Copy link', variant = 'quiet' }) {
+export function CopyLink({ label, url, message, autoFocus, rows, buttonLabel, variant = 'quiet' }) {
   const action = useAction();
   const id = useId();
+  const Control = rows ? 'textarea' : 'input';
+  const value = message ? `${message}\n\n${url}` : url;
+  const copyItem = message ? 'Invitation' : 'Link';
   return (
     <>
       <label htmlFor={id} className="sr-only">{label}</label>
-      <div className="copy-row">
-        <input className="control" id={id} value={url} readOnly spellCheck={false} autoFocus={autoFocus}
+      <div className={rows ? 'copy-row min-[561px]:items-start' : 'copy-row'}>
+        <Control className="control" id={id} value={value} rows={rows} wrap={rows === 1 ? 'off' : undefined}
+          readOnly spellCheck={false} autoFocus={autoFocus}
           onFocus={(event) => event.target.select()} />
         <Button variant={variant} disabled={action.pending} onClick={() => action.run(async () => {
           if (navigator.clipboard?.writeText) {
             try {
-              await navigator.clipboard.writeText(url);
+              await navigator.clipboard.writeText(value);
               return;
             } catch {
               // Older or embedded browsers can require a selected field.
             }
           }
           document.getElementById(id).select();
-          if (!document.execCommand('copy')) throw new Error('Select the link and copy it manually.');
-        }, 'Link copied.')}>{buttonLabel}</Button>
+          if (!document.execCommand('copy')) throw new Error(`Select the ${copyItem.toLowerCase()} and copy it manually.`);
+        }, `${copyItem} copied.`)}>{buttonLabel ?? `Copy ${copyItem.toLowerCase()}`}</Button>
       </div>
       <Feedback action={action} />
     </>
