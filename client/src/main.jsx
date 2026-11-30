@@ -119,6 +119,21 @@ function Shell({ member, setMember, api }) {
     window.scrollTo(0, 0);
   }, [pathname]);
 
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const shell = main.current?.parentElement;
+    if (section !== 'chat' || !viewport || !shell) return;
+    const resize = () => {
+      shell.style.setProperty('--chat-viewport-height', viewport.scale === 1 ? `${viewport.height}px` : '100dvh');
+    };
+    resize();
+    viewport.addEventListener('resize', resize);
+    return () => {
+      viewport.removeEventListener('resize', resize);
+      shell.style.removeProperty('--chat-viewport-height');
+    };
+  }, [section]);
+
   return (
     <>
       <a href="#content" className="skip-link">Skip to content</a>
@@ -130,7 +145,7 @@ function Shell({ member, setMember, api }) {
           <Guide />
         </div>
       </header>
-      <main className="page shell-width" id="content" tabIndex={-1} ref={main}>
+      <main className={`page shell-width${section === 'chat' ? ' chat-page' : ''}`} id="content" tabIndex={-1} ref={main}>
         <Outlet context={{ member, setMember, api, crew, focusContent }} />
       </main>
       <Navigation className="mobile-tabbar" section={section} isAdmin={member.isAdmin} mobile />

@@ -1,19 +1,22 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { NavLink, Outlet, useOutletContext, useParams } from 'react-router-dom';
+import { NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
 import { io } from 'socket.io-client';
 import { sessionChangeKey, useResource } from './api.js';
 import { pacificTimestamp } from './time.js';
-import { Button, Intro, Loading, RequestError } from './ui.jsx';
+import { Button, Loading, RequestError } from './ui.jsx';
 
 const pageSize = 50;
 const maxMessageLength = 2000;
 
 export function Chat() {
   const { api, crew, member: { id: memberId, username }, setMember } = useOutletContext();
+  const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
+  const { refresh: refreshCrew } = crew;
   const [updates] = useState(() => new EventTarget());
   const [connected, setConnected] = useState(false);
   const [verified, setVerified] = useState(false);
   const recheck = useRef(null);
+  const chooser = useRef(null);
   const chatApi = useCallback(async (path, options) => {
     try {
       return await api(path, { ...options, headers: { 'X-Chat-Member-Id': String(memberId) } });
@@ -23,6 +26,24 @@ export function Chat() {
     }
   }, [api, memberId]);
   const { data: threads, error, refresh } = useResource(verified ? '/chat/threads' : null, chatApi);
+  const existingThread = threads?.find(thread => String(thread.memberId) === peerId);
+  const peer = verified && peerId !== String(memberId) && crew.data?.find(person => String(person.id) === peerId);
+  const conversations = [...(threads ?? [])];
+  if (peer && !existingThread) conversations.push({ memberId: peer.id, displayName: peer.displayName });
+  const hasPeerLink = Boolean(peer || existingThread);
+  const title = !verified ? 'Chat' : peerId ? existingThread?.displayName ?? peer?.displayName ?? 'Direct message' : 'Crew Chat';
+
+  useEffect(() => {
+    document.title = `${title} · Virtue Crew`;
+  }, [title]);
+
+  useLayoutEffect(() => {
+    chooser.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [peerId, hasPeerLink]);
+
+  useEffect(() => {
+    if (verified && peerId && !existingThread && !peer) refreshCrew();
+  }, [verified, peerId, existingThread, peer, refreshCrew]);
 
   useEffect(() => {
     const socket = io({ path: '/api/chat/socket.io', autoConnect: false, auth: { memberId } });
@@ -103,18 +124,18 @@ export function Chat() {
 
   return (
     <div className="chat-layout">
-      <div>
-        <nav className="chat-conversations" aria-label="Conversations">
-          <NavLink to="/chat" end>Crew Chat</NavLink>
-          {threads?.map(({ memberId, displayName }) => (
-            <NavLink key={memberId} to={`/chat/dm/${memberId}`}>{displayName}</NavLink>
+      <div className="chat-sidebar">
+        <nav className="chat-conversations" aria-label="Conversations" ref={chooser}>
+          <NavLink to="/chat" end><span>Crew Chat</span></NavLink>
+          {conversations.map(({ memberId, displayName }) => (
+            <NavLink key={memberId} to={`/chat/dm/${memberId}`} title={displayName}><span>{displayName}</span></NavLink>
           ))}
         </nav>
         {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       </div>
-      <div className="min-w-0">
-        {!connected && <p className="hint mb-2" role="status">Reconnecting to chat…</p>}
-        <Outlet context={{ api: chatApi, crew, updates, verified }} />
+      <div className="panel chat-surface">
+        {!connected && <p className="hint" role="status">Reconnecting to chat…</p>}
+        <Outlet context={{ api: chatApi, refreshCrew, updates, verified, viewerId: memberId }} />
       </div>
     </div>
   );
@@ -122,14 +143,91 @@ export function Chat() {
 
 export function ChatConversation() {
   const { memberId } = useParams();
-  const { api, crew, updates, verified } = useOutletContext();
-  const participant = crew.data?.find(person => String(person.id) === memberId);
-  const title = memberId ? participant?.displayName ?? 'Direct message' : 'Crew Chat';
+  const { api, refreshCrew, updates, verified, viewerId } = useOutletContext();
   const path = memberId ? `/chat/dm/${encodeURIComponent(memberId)}/messages` : '/chat/crew/messages';
-  return <ChatThread key={path} title={title} path={path} api={api} updates={updates} verified={verified} />;
+  return <ChatThread key={path} path={path} api={api} refreshCrew={refreshCrew} updates={updates}
+    verified={verified} viewerId={viewerId} />;
 }
 
-function ChatThread({ title, path, api, updates, verified }) {
+function useChatScroll(messages, hasOlder, visible) {
+  const history = useRef(null);
+  const oldest = useRef(null);
+  const anchor = useRef(null);
+  const lastScroll = useRef(null);
+  const follow = useRef(true);
+  const [following, setFollowing] = useState(true);
+
+  function followLatest(value) {
+    follow.current = value;
+    setFollowing(value);
+  }
+
+  const restorePosition = useCallback(node => {
+    const previous = lastScroll.current;
+    if (anchor.current) {
+      const { element, top } = anchor.current;
+      node.scrollTop += element.offsetTop - top;
+      anchor.current = null;
+    } else if (follow.current) {
+      node.scrollTop = node.scrollHeight;
+    } else if (previous && previous.node !== node) {
+      node.scrollTop = previous.top;
+    }
+    lastScroll.current = { node, top: node.scrollTop, height: node.scrollHeight, viewport: node.clientHeight };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (history.current) restorePosition(history.current);
+  }, [messages, hasOlder, visible, restorePosition]);
+
+  useLayoutEffect(() => {
+    const node = history.current;
+    if (!node) return;
+    const observer = new ResizeObserver(() => restorePosition(node));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [visible, restorePosition]);
+
+  function onScroll({ currentTarget: node }) {
+    const { scrollTop: top, scrollHeight: height, clientHeight: viewport } = node;
+    const previous = lastScroll.current;
+    // A reflow or a scroll we just restored is not a change in reading intent.
+    if (!previous || height !== previous.height || viewport !== previous.viewport) {
+      restorePosition(node);
+    } else if (top !== previous.top) {
+      lastScroll.current = { node, top, height, viewport };
+      followLatest(height - viewport - top <= 2);
+    }
+  }
+
+  function rememberOldest() {
+    const element = oldest.current;
+    if (!follow.current && element) anchor.current = { element, top: element.offsetTop };
+  }
+
+  function jump() {
+    followLatest(true);
+    restorePosition(history.current);
+    history.current.focus({ preventScroll: true });
+  }
+
+  function onHistoryKey(event) {
+    const node = event.currentTarget;
+    if (event.target !== node || (event.key !== 'Home' && event.key !== 'End')) return;
+    event.preventDefault();
+    if (event.key === 'End') {
+      jump();
+    } else {
+      followLatest(node.scrollHeight <= node.clientHeight);
+      node.scrollTop = 0;
+      restorePosition(node);
+    }
+  }
+
+  return { history, oldest, following, onScroll, onHistoryKey, rememberOldest, jump, pause: () => followLatest(false) };
+}
+
+function ChatThread({ path, api, refreshCrew, updates, verified, viewerId }) {
   const [messages, setMessages] = useState(null);
   const [hasOlder, setHasOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -142,9 +240,7 @@ function ChatThread({ title, path, api, updates, verified }) {
   const controller = useRef(null);
   const attempt = useRef(null);
   const newestId = useRef(null);
-  const history = useRef(null);
-  const followLatest = useRef(true);
-  const latestId = messages?.at(-1)?.id;
+  const { history, oldest, following, onScroll, onHistoryKey, rememberOldest, jump, pause } = useChatScroll(messages, hasOlder, verified);
   const notify = useCallback(() => updates.dispatchEvent(new Event('change')), [updates]);
   const makeUnavailable = useCallback(() => {
     controller.current.abort();
@@ -153,8 +249,9 @@ function ChatThread({ title, path, api, updates, verified }) {
     setUnavailable(true);
     setMessages(null);
     setDraft('');
+    refreshCrew();
     notify();
-  }, [notify]);
+  }, [refreshCrew, notify]);
 
   useEffect(() => {
     if (!verified) return;
@@ -204,17 +301,15 @@ function ChatThread({ title, path, api, updates, verified }) {
     };
   }, [api, makeUnavailable, path, updates, verified]);
 
-  useLayoutEffect(() => {
-    if (followLatest.current && history.current) history.current.scrollTop = history.current.scrollHeight;
-  }, [latestId, verified]);
-
   async function loadOlder() {
     const { signal } = controller.current;
+    pause();
     setLoadingOlder(true);
     setOlderError('');
     try {
       const page = await api(`${path}?before=${messages[0].id}`, { signal });
       if (signal.aborted) return;
+      rememberOldest();
       setMessages(previous => [...page, ...previous]);
       setHasOlder(page.length === pageSize);
     } catch (error) {
@@ -245,7 +340,6 @@ function ChatThread({ title, path, api, updates, verified }) {
       if (signal.aborted) return;
       attempt.current = null;
       setDraft('');
-      followLatest.current = true;
       notify();
     } catch (error) {
       if (!signal.aborted) {
@@ -257,42 +351,38 @@ function ChatThread({ title, path, api, updates, verified }) {
     }
   }
 
-  if (!verified) return <Intro title="Chat" />;
-  if (unavailable) return <><Intro title={title} /><RequestError>This conversation is unavailable.</RequestError></>;
+  if (!verified) return null;
 
   return (
     <>
-      <Intro title={title} />
-      {syncError && <RequestError onRetry={notify}>{syncError}</RequestError>}
-      {!messages && !syncError && <Loading />}
-      {messages && (
-        <div className="panel">
-          {hasOlder && <Button variant="quiet" disabled={loadingOlder} onClick={loadOlder}>
+      <div className="chat-timeline">
+        <div ref={history} className="chat-history" role={messages ? 'log' : undefined}
+          aria-label={messages ? 'Message history' : undefined} tabIndex={0} onScroll={onScroll} onKeyDown={onHistoryKey}>
+          {unavailable && <RequestError>This conversation is unavailable.</RequestError>}
+          {!unavailable && syncError && <RequestError onRetry={notify}>{syncError}</RequestError>}
+          {!unavailable && !messages && !syncError && <Loading />}
+          {messages && hasOlder && <Button variant="quiet" disabled={loadingOlder} onClick={loadOlder}>
             {loadingOlder ? 'Loading…' : 'Load older messages'}
           </Button>}
-          {olderError && <p className="mt-2 text-error" role="alert">{olderError}</p>}
-          <div ref={history} className="chat-history" role="log" aria-label="Message history" tabIndex={0}
-            onScroll={event => {
-              const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
-              followLatest.current = scrollHeight - scrollTop - clientHeight < 32;
-            }}>
-            {messages.length ? (
-              <ul className="divide-y divide-border">
-                {messages.map(({ id, displayName, createdAt, body }) => (
-                  <li key={id} className="chat-message">
-                    <div className="chat-message-meta">
-                      <strong>{displayName}</strong>
-                      <time dateTime={new Date(createdAt).toISOString()}>{pacificTimestamp(createdAt)}</time>
-                    </div>
-                    <p className="whitespace-pre-wrap">{body}</p>
-                  </li>
-                ))}
-              </ul>
-            ) : <p className="py-3 text-muted">No messages yet.</p>}
-          </div>
-          <ChatComposer draft={draft} setDraft={setDraft} send={send} sending={sending} error={sendError} />
+          {messages && olderError && <p className="mt-2 text-error" role="alert">{olderError}</p>}
+          {messages?.length > 0 && (
+            <ul className="chat-messages">
+              {messages.map(({ id, senderId, displayName, createdAt, body }, index) => (
+                <li key={id} ref={index === 0 ? oldest : null} className={`chat-message${senderId === viewerId ? ' own-message' : ''}`}>
+                  <div className="chat-message-meta">
+                    <strong>{displayName}</strong>
+                    <time dateTime={new Date(createdAt).toISOString()}>{pacificTimestamp(createdAt)}</time>
+                  </div>
+                  <p className="whitespace-pre-wrap">{body}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+          {messages?.length === 0 && <p className="py-3 text-muted">No messages yet.</p>}
         </div>
-      )}
+        {messages && !following && <Button className="chat-jump" variant="quiet" onClick={jump}>Jump to bottom</Button>}
+      </div>
+      {messages && <ChatComposer draft={draft} setDraft={setDraft} send={send} sending={sending} error={sendError} />}
     </>
   );
 }

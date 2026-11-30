@@ -183,46 +183,90 @@
     @apply min-w-0 rounded-xl border border-border bg-card p-4;
   }
 
-  .chat-layout {
-    @apply mt-5 grid grid-cols-[minmax(0,1fr)_minmax(0,3fr)] items-start gap-4;
+  #root:has(> .chat-page) {
+    @apply grid grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden;
+    height: calc(min(100dvh, var(--chat-viewport-height, 100dvh)) / var(--shell-zoom, 1));
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 
-  .chat-layout .intro {
-    @apply pt-0;
+  .chat-page {
+    @apply min-h-0 py-2;
+  }
+
+  .chat-layout {
+    @apply grid h-full grid-cols-[minmax(0,1fr)_minmax(0,3fr)] gap-3;
+  }
+
+  .chat-sidebar {
+    @apply flex min-h-0 min-w-0 flex-col gap-2;
   }
 
   .chat-conversations {
-    @apply grid min-w-0 gap-1 rounded-xl border border-border bg-card p-2;
+    @apply flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overscroll-contain rounded-xl border border-border bg-card p-2;
   }
 
   .chat-conversations a {
-    @apply flex min-h-[44px] items-center rounded-lg px-3 text-sm font-semibold text-muted hover:bg-secondary hover:text-foreground;
+    @apply flex min-h-[44px] shrink-0 items-center rounded-lg px-3 text-sm font-semibold text-muted hover:bg-secondary hover:text-foreground;
     overflow-wrap: anywhere;
+  }
+
+  .chat-conversations a:focus-visible {
+    @apply -outline-offset-2;
   }
 
   .chat-conversations a[aria-current] {
     @apply bg-secondary text-primary;
   }
 
+  .chat-sidebar .panel {
+    @apply mt-0 max-h-[25dvh] overflow-auto;
+  }
+
+  .chat-surface {
+    @apply flex min-h-0 flex-col gap-2 overflow-hidden p-3;
+  }
+
+  .chat-timeline {
+    @apply relative flex min-h-0 flex-1 flex-col;
+  }
+
   .chat-history {
-    @apply my-2 max-h-[45dvh] min-h-[120px] overflow-auto overscroll-contain px-1;
+    @apply relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-1;
+    overflow-anchor: none;
+  }
+
+  .chat-messages {
+    @apply flex flex-col gap-2 py-1;
   }
 
   .chat-message {
-    @apply py-3;
+    @apply w-fit max-w-[min(85%,40rem)] self-start rounded-xl rounded-bl-sm bg-secondary px-3 py-2;
     overflow-wrap: anywhere;
+  }
+
+  .chat-message.own-message {
+    @apply self-end rounded-bl-xl rounded-br-sm bg-primary/15;
   }
 
   .chat-message-meta {
     @apply mb-1 flex flex-wrap items-baseline gap-x-3 text-xs;
   }
 
+  .chat-message-meta > * {
+    @apply min-w-0;
+  }
+
   .chat-message-meta time {
     @apply text-muted;
   }
 
+  .chat-jump {
+    @apply absolute bottom-2 right-3 z-[1] shadow-lg;
+  }
+
   .chat-composer {
-    @apply grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 border-t border-border pt-3;
+    @apply grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2 border-t border-border pt-2;
   }
 
   .chat-editor {
@@ -688,7 +732,8 @@
 
 @media (min-width: 760px) {
   body {
-    zoom: 1.5;
+    --shell-zoom: 1.5;
+    zoom: var(--shell-zoom);
   }
 
   /* With desktop zoom, this renders a 45px square touch target. */
@@ -767,6 +812,18 @@
     padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
   }
 
+  .chat-page {
+    padding-bottom: 8px;
+  }
+
+  .chat-page + .mobile-tabbar {
+    position: static;
+  }
+
+  #root:has(> .chat-page) {
+    padding-bottom: 0;
+  }
+
   .intro {
     @apply pt-5;
   }
@@ -776,19 +833,19 @@
   }
 
   .chat-layout {
-    @apply grid-cols-[minmax(0,1fr)];
+    @apply grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-2;
   }
 
   .chat-conversations {
-    @apply flex overflow-x-auto;
+    @apply flex-row overflow-x-auto overflow-y-hidden p-1;
   }
 
   .chat-conversations a {
-    @apply max-w-[70%] shrink-0;
+    @apply max-w-[70%];
   }
 
-  .chat-conversations a:focus-visible {
-    @apply -outline-offset-2;
+  .chat-conversations a span {
+    @apply truncate;
   }
 
   .profile-fields, .crew-directory, .invite-meta {
