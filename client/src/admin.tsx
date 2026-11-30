@@ -1,9 +1,10 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useHookstate } from '@hookstate/core';
 import { NavLink, useOutletContext } from 'react-router-dom';
-import { ActivityLog } from './activity-log.jsx';
-import { useAction, useResource } from './api';
+import { ActivityLog } from './activity-log';
+import { requireJson, useAction, useResource } from './api';
+import type { AppContext } from './app-types';
 import { ChangelogEntries } from './changelog';
 import { ConfirmModeration } from './moderation';
 import { revealNavigationLink } from './navigation.ts';
@@ -12,11 +13,45 @@ import { AppVersion, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Lo
 
 const invitationMessage = 'You’re invited to join Virtue Crew! It’s a private, invite-only group for those of us in recovery who are at Virtue now or have spent time there.\n\nIt’s a place to stay in touch, plan get-togethers, and keep showing up for each other. We’d love to have you!';
 
-export function Admin({ section }) {
-  const { member } = useOutletContext();
-  const tabs = useRef(null);
+type LinkSection = 'invites' | 'members';
+type AdminSectionName = LinkSection | 'users' | 'activity' | 'changelog' | 'developer';
+type LinkDetails = { recipientName: string; memberId?: never } | { memberId: number; recipientName?: never };
+type CreatedLink = { token: string; recipientName?: string };
+type GeneratedLink = CreatedLink & { memberId: number | null };
+type LinkRecord = {
+  id: number;
+  kind: 'invite' | 'reset';
+  recipientName: string | null;
+  createdBy: string;
+  createdAt: string;
+  expiresAt: string;
+  status: 'active' | 'expired' | 'revoked' | 'used';
+  usedBy: string | null;
+};
+type AdminMember = {
+  id: number;
+  username: string;
+  displayName: string;
+  isAdmin: boolean;
+  active: boolean;
+  lastLoginAt: string | null;
+  operatorManaged: boolean;
+  notificationsEnabled: boolean;
+};
+type DatabaseScenario = { id: string; title: string; requiresDemoPassword: boolean };
+type CleanupSummary = {
+  removed: { members: number; meetups: number; windows: number; photos: number };
+  retained: {
+    members: { username: string; reasons: string[]; needsPasswordReset: boolean }[];
+    meetups: { id: number; title: string; reason: string }[];
+  };
+};
+
+export function Admin({ section }: { section: AdminSectionName }) {
+  const { member } = useOutletContext<AppContext>();
+  const tabs = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    const activeTab = tabs.current?.querySelector('[aria-current="page"]');
+    const activeTab = tabs.current?.querySelector<HTMLAnchorElement>('[aria-current="page"]');
     if (activeTab) revealNavigationLink(activeTab);
   }, [section, member.isAdmin]);
   if (!member.isAdmin) {
@@ -26,7 +61,7 @@ export function Admin({ section }) {
     <>
       <Intro eyebrow="Crew management" title="Admin" summary="Manage access to your private crew." />
       <nav className="subnav" aria-label="Admin sections" ref={tabs}
-        onFocus={({ target }) => revealNavigationLink(target)}>
+        onFocus={({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
         <NavLink to="/admin/invites">Invites</NavLink>
         <NavLink to="/admin/members">Members</NavLink>
         <NavLink to="/admin/users">Users</NavLink>
@@ -45,7 +80,7 @@ export function Admin({ section }) {
 }
 
 function Changelog() {
-  const { api } = useOutletContext();
+  const { api } = useOutletContext<AppContext>();
   return (
     <section aria-labelledby="changelog-heading">
       <h2 id="changelog-heading">Changelog</h2>
@@ -55,8 +90,8 @@ function Changelog() {
 }
 
 function Developer() {
-  const { member } = useOutletContext();
-  const [cleanup, setCleanup] = useState(null);
+  const { member } = useOutletContext<AppContext>();
+  const [cleanup, setCleanup] = useState<CleanupSummary | null>(null);
   const canManageDatabase = member.username.toLowerCase() === 'dylanh';
 
   return (
@@ -77,20 +112,19 @@ function Developer() {
 }
 
 function DatabaseScenarios() {
-  const { api } = useOutletContext();
-  const { data, error, refresh } = useResource('/admin/database/scenarios', api);
+  const { api } = useOutletContext<AppContext>();
+  const { data, error, refresh } = useResource<DatabaseScenario[]>('/admin/database/scenarios', api);
   if (error) return <RequestError onRetry={refresh}>{error}</RequestError>;
   return data?.map(scenario => <DatabaseAction key={scenario.id} scenario={scenario} />);
 }
 
-function CleanupResult({ result }) {
-  const removed = result?.removed;
+function CleanupResult({ result }: { result: CleanupSummary | null }) {
   return (
     <div className="feedback" role="status">
       {result && (
         <>
-          <p>{Object.values(removed).some(Boolean)
-            ? `Removed ${removed.members} members and ${removed.meetups} meetups, plus ${removed.windows} dated windows and ${removed.photos} profile photos.`
+          <p>{Object.values(result.removed).some(Boolean)
+            ? `Removed ${result.removed.members} members and ${result.removed.meetups} meetups, plus ${result.removed.windows} dated windows and ${result.removed.photos} profile photos.`
             : 'No tracked demo data removed.'}</p>
           {(result.retained.members.length > 0 || result.retained.meetups.length > 0) && (
             <ul className="list-disc pl-5">
@@ -111,8 +145,8 @@ function CleanupResult({ result }) {
   );
 }
 
-function DatabaseAction({ disabled, scenario, onCleanup }) {
-  const { api, setMember, crew } = useOutletContext();
+function DatabaseAction({ disabled, scenario, onCleanup }: { disabled?: boolean; scenario?: DatabaseScenario; onCleanup?: (result: CleanupSummary) => void }) {
+  const { api, setMember, crew } = useOutletContext<AppContext>();
   const [open, setOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [demoPassword, setDemoPassword] = useState('');
@@ -124,7 +158,7 @@ function DatabaseAction({ disabled, scenario, onCleanup }) {
       ? `This permanently deletes all members except dylanh, clears all availability, meetups, chat history, links and sessions, and loads ${scenario.title}. Sign back in as dylanh or as a demo member.`
       : 'This permanently deletes all crew data and sessions. Sign back in as dylanh with your current password.';
 
-  function changeOpen(next) {
+  function changeOpen(next: boolean) {
     if (action.pending) return;
     setOpen(next);
     if (!next) {
@@ -134,14 +168,14 @@ function DatabaseAction({ disabled, scenario, onCleanup }) {
     }
   }
 
-  function submit(event) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     action.run(async () => {
       if (onCleanup) {
-        const result = await api('/admin/database/remove-seeded', {
+        const result = requireJson(await api<CleanupSummary>('/admin/database/remove-seeded', {
           method: 'POST',
           body: { currentPassword },
-        });
+        }));
         onCleanup(result);
         crew.refresh();
         setCurrentPassword('');
@@ -183,13 +217,13 @@ function DatabaseAction({ disabled, scenario, onCleanup }) {
 }
 
 function CreateUser() {
-  const { api, crew } = useOutletContext();
+  const { api, crew } = useOutletContext<AppContext>();
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const action = useAction();
 
-  function create(event) {
+  function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const login = username.trim();
     action.run(async () => {
@@ -221,8 +255,8 @@ function CreateUser() {
 }
 
 function Users() {
-  const { api } = useOutletContext();
-  const { data, error, refresh } = useResource('/admin/members', api);
+  const { api } = useOutletContext<AppContext>();
+  const { data, error, refresh } = useResource<AdminMember[]>('/admin/members', api);
   return (
     <section aria-label="Users">
       <h2>Users</h2>
@@ -245,33 +279,33 @@ function Users() {
   );
 }
 
-function AdminSection({ section }) {
-  const { api } = useOutletContext();
-  const links = useResource('/admin/links', api);
-  const generated = useHookstate(null);
+function AdminSection({ section }: { section: LinkSection }) {
+  const { api } = useOutletContext<AppContext>();
+  const links = useResource<LinkRecord[]>('/admin/links', api);
+  const generated = useHookstate<GeneratedLink | null>(null);
   const [recipientName, setRecipientName] = useState('');
   const action = useAction();
   const invites = section === 'invites';
   const kind = invites ? 'invite' : 'reset';
 
-  function generate(details) {
+  function generate(details: LinkDetails) {
     action.run(async () => {
-      const link = await api('/admin/links', {
+      const link = requireJson(await api<CreatedLink>('/admin/links', {
         method: 'POST',
         body: { kind, ...details },
-      });
+      }));
       if (invites) setRecipientName('');
       generated.set({ ...link, memberId: details.memberId ?? null });
       links.refresh();
     }, invites ? 'Invitation link generated.' : 'Password reset link generated.');
   }
 
-  function submitInvite(event) {
+  function submitInvite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     generate({ recipientName: recipientName.trim() });
   }
 
-  function revoke(id) {
+  function revoke(id: number) {
     action.run(async () => {
       await api(`/admin/links/${id}`, { method: 'DELETE' });
       generated.set(null);
@@ -279,7 +313,7 @@ function AdminSection({ section }) {
     }, invites ? 'Invitation revoked.' : 'Reset link revoked.');
   }
 
-  function refreshAfterDeletion(id) {
+  function refreshAfterDeletion(id: number) {
     if (generated.get()?.memberId === id) {
       generated.set(null);
       action.clear();
@@ -352,7 +386,7 @@ function AdminSection({ section }) {
   );
 }
 
-function NewLink({ current, invite }) {
+function NewLink({ current, invite }: { current: GeneratedLink; invite: boolean }) {
   const [includeMessage, setIncludeMessage] = useState(true);
   const route = invite ? 'join' : 'reset';
   const url = new URL(`/${route}/${current.token}`, window.location.origin).href;
@@ -376,14 +410,14 @@ function NewLink({ current, invite }) {
   );
 }
 
-function TestNotification({ person, disabled, refresh }) {
-  const { api } = useOutletContext();
+function TestNotification({ person, disabled, refresh }: { person: AdminMember; disabled: boolean; refresh: () => void }) {
+  const { api } = useOutletContext<AppContext>();
   const action = useAction();
 
   function send() {
     action.run(async () => {
       try {
-        return await api(`/admin/members/${person.id}/test-notification`, { method: 'POST' });
+        return requireJson(await api<{ queued: number }>(`/admin/members/${person.id}/test-notification`, { method: 'POST' }));
       } finally {
         refresh();
       }
@@ -402,13 +436,13 @@ function TestNotification({ person, disabled, refresh }) {
   );
 }
 
-function Members({ generate, generating, onDeleted }) {
-  const { api, member, crew } = useOutletContext();
-  const { data, error, refresh, refreshing } = useResource('/admin/members', api);
+function Members({ generate, generating, onDeleted }: { generate: (details: LinkDetails) => void; generating: boolean; onDeleted: (id: number) => void }) {
+  const { api, member, crew } = useOutletContext<AppContext>();
+  const { data, error, refresh, refreshing } = useResource<AdminMember[]>('/admin/members', api);
   const action = useAction();
   const canDelete = member.username.toLowerCase() === 'dylanh';
 
-  function update(id, body, feedback) {
+  function update(id: number, body: { isAdmin: boolean } | { active: boolean; reason?: string }, feedback: string) {
     action.run(async () => {
       await api(`/admin/members/${id}`, { method: 'PATCH', body });
       refresh();
@@ -416,12 +450,12 @@ function Members({ generate, generating, onDeleted }) {
     }, feedback);
   }
 
-  function scheduleSetup(person) {
+  function scheduleSetup(person: AdminMember) {
     action.run(() => api(`/admin/members/${person.id}/setup`, { method: 'POST' }),
       `Setup will open for ${person.displayName} the next time they open the app.`);
   }
 
-  function remove(id, reason) {
+  function remove(id: number, reason?: string) {
     action.run(async () => {
       await api(`/admin/members/${id}`, { method: 'DELETE', body: { reason } });
       refresh();

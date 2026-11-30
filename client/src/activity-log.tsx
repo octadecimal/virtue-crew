@@ -1,6 +1,7 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useState, type FormEvent } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { useAction, useResource } from './api';
+import { requireJson, useAction, useResource, type RequestOptions } from './api';
+import type { AppContext } from './app-types';
 import { moderationReasons } from './moderation';
 import { pacificTimestamp } from './time.ts';
 import { Button, Field, Loading, RequestError } from './ui';
@@ -18,11 +19,25 @@ const eventTitles = {
   meetup_removed: 'Meetup removed',
 };
 
+interface ActivityPage {
+  events: {
+    id: number;
+    type: keyof typeof eventTitles;
+    createdAt: string;
+    accountId: number;
+    actorId?: number;
+    previousName?: string;
+    displayName?: string;
+    reason?: keyof typeof moderationReasons;
+  }[];
+  nextCursor: string | null;
+}
+
 export function ActivityLog() {
   const [draft, setDraft] = useState('');
   const [search, setSearch] = useState({ name: '', revision: 0 });
 
-  function submit(event) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSearch(previous => ({ name: draft.trim(), revision: previous.revision + 1 }));
   }
@@ -41,12 +56,12 @@ export function ActivityLog() {
   );
 }
 
-function ActivityResults({ name }) {
-  const { api } = useOutletContext();
-  const search = useCallback((path, options) => api(path, { method: 'POST', body: { name: name || undefined }, ...options }), [api, name]);
+function ActivityResults({ name }: { name: string }) {
+  const { api } = useOutletContext<AppContext>();
+  const search = useCallback((path: string, options: RequestOptions) => api<ActivityPage>(path, { method: 'POST', body: { name: name || undefined }, ...options }), [api, name]);
   const path = '/admin/activity/search';
   const { data, error, refresh } = useResource(path, search);
-  const [pages, setPages] = useState([]);
+  const [pages, setPages] = useState<ActivityPage[]>([]);
   const more = useAction();
 
   if (error) return <RequestError onRetry={refresh}>{error}</RequestError>;
@@ -56,7 +71,7 @@ function ActivityResults({ name }) {
   const nextCursor = (pages.at(-1) ?? data).nextCursor;
   function loadMore() {
     more.run(async () => {
-      const page = await api(path, { method: 'POST', body: { name: name || undefined, before: nextCursor } });
+      const page = requireJson(await api<ActivityPage>(path, { method: 'POST', body: { name: name || undefined, before: nextCursor } }));
       setPages(previous => [...previous, page]);
     });
   }

@@ -1,34 +1,43 @@
-import { useHookstate } from '@hookstate/core';
+import { useHookstate, type Immutable, type State } from '@hookstate/core';
 import { Lock } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation, useOutletContext } from 'react-router-dom';
 import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
-import { request, useAction } from './api';
-import { clearDeviceNotifications, NotificationSettings, useNotifications } from './notifications.jsx';
+import { request, requireJson, useAction } from './api';
+import type { AppContext, ContactAudience, CrewMember, Member } from './app-types';
+import { clearDeviceNotifications, NotificationSettings, useNotifications } from './notifications';
 import { photoPrefix, photoTypes, preparePhoto } from './profile-photo.ts';
 import { Avatar, Button, Feedback, Field, Intro, Loading, RequestError, Setting } from './ui';
 
 const areas = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin', 'Virtual'];
-const contactFields = ['phone', 'email'];
+const contactFields = ['phone', 'email'] as const;
 const memberNames = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
+
+type ContactFieldName = typeof contactFields[number];
+type ProfileValues = Pick<Member, 'displayName' | 'phone' | 'email' | 'aboutMe' | 'areas' | 'phoneAudience' | 'emailAudience'
+  | 'phoneMemberIds' | 'emailMemberIds' | 'shareChat'>;
+export type ProfileChanges = { [Key in keyof ProfileValues]?: Immutable<ProfileValues[Key]> } & { photo?: string | null };
+type ProfileForm = State<ProfileValues>;
+type DraftPhoto = string | null | undefined;
 
 export function profileForm({
   displayName, phone, email, aboutMe, areas, phoneAudience, emailAudience, phoneMemberIds, emailMemberIds, shareChat,
-}) {
+}: ProfileValues): ProfileValues {
   return { displayName, phone, email, aboutMe, areas, phoneAudience, emailAudience, phoneMemberIds, emailMemberIds, shareChat };
 }
 
-export function profileChanges(values, member) {
-  const body = { ...values };
+export function profileChanges(values: ProfileChanges, member: ProfileValues): ProfileChanges {
+  const body: ProfileChanges = { ...values };
   for (const field of contactFields) {
     if (!(field in body)) continue;
-    const audience = `${field}Audience`;
-    const memberIds = `${field}MemberIds`;
+    const audience = `${field}Audience` as const;
+    const memberIds = `${field}MemberIds` as const;
+    const ids = body[memberIds];
     const sameAudience = body[audience] === member[audience];
     if (body[field] === member[field]) delete body[field];
     if (body[audience] !== 'selected'
-      || (sameAudience && body[memberIds].length === member[memberIds].length
-        && body[memberIds].every((id) => member[memberIds].includes(id)))) {
+      || (sameAudience && ids?.length === member[memberIds].length
+        && ids.every((id) => member[memberIds].includes(id)))) {
       delete body[memberIds];
     }
     if (sameAudience) delete body[audience];
@@ -37,25 +46,25 @@ export function profileChanges(values, member) {
 }
 
 export function Profile() {
-  const { member, setMember, api, crew } = useOutletContext();
+  const { member, setMember, api, crew } = useOutletContext<AppContext>();
   const { state } = useLocation();
   const form = useHookstate(profileForm(member));
   const save = useAction();
   const logout = useAction();
   const notifications = useNotifications(api, member.id);
   const photoAction = useAction();
-  const [draftPhoto, setDraftPhoto] = useState();
+  const [draftPhoto, setDraftPhoto] = useState<DraftPhoto>();
   const [nameEdited, setNameEdited] = useState(false);
   const photoBusy = save.pending || logout.pending || photoAction.pending;
 
-  function submit(event) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (photoBusy) return;
     save.run(async () => {
       const body = profileChanges(form.get({ noproxy: true }), member);
       if (member.setupNamePending && !nameEdited) delete body.displayName;
       if (draftPhoto !== undefined) body.photo = draftPhoto?.slice(photoPrefix.length) ?? null;
-      const updated = await api('/me', { method: 'PATCH', body });
+      const updated = requireJson(await api<Member>('/me', { method: 'PATCH', body }));
       form.set(profileForm(updated));
       setMember(updated);
       setDraftPhoto(undefined);
@@ -135,9 +144,14 @@ export function Profile() {
   );
 }
 
-export function ProfilePhotoPicker({ displayName, savedPhoto, draftPhoto, setDraftPhoto, photoAction, disabled, children }) {
-  const fileInput = useRef(null);
-  const choosePhoto = useRef(null);
+type ProfilePhotoPickerProps = {
+  displayName: string; savedPhoto: string | null; draftPhoto: DraftPhoto; setDraftPhoto: (value: DraftPhoto) => void;
+  photoAction: ReturnType<typeof useAction>; disabled: boolean; children?: ReactNode;
+};
+
+export function ProfilePhotoPicker({ displayName, savedPhoto, draftPhoto, setDraftPhoto, photoAction, disabled, children }: ProfilePhotoPickerProps) {
+  const fileInput = useRef<HTMLInputElement>(null);
+  const choosePhoto = useRef<HTMLButtonElement>(null);
   const labelId = useId();
   const hintId = useId();
   const photoUrl = draftPhoto === undefined ? savedPhoto : draftPhoto;
@@ -150,17 +164,17 @@ export function ProfilePhotoPicker({ displayName, savedPhoto, draftPhoto, setDra
         <div className="profile-photo-actions">
           <input ref={fileInput} type="file" accept={photoTypes} hidden disabled={disabled}
             onChange={(event) => {
-              const file = event.target.files[0];
+              const file = event.target.files?.[0];
               event.target.value = '';
               if (file) photoAction.run(async () => setDraftPhoto(await preparePhoto(file)));
             }} />
-          <Button ref={choosePhoto} variant="quiet" disabled={disabled} onClick={() => fileInput.current.click()}>
+          <Button ref={choosePhoto} variant="quiet" disabled={disabled} onClick={() => fileInput.current?.click()}>
             {photoUrl ? 'Change photo' : 'Choose photo'}
           </Button>
           {photoUrl && <Button variant="quiet" disabled={disabled} onClick={() => {
             photoAction.clear();
             setDraftPhoto(null);
-            choosePhoto.current.focus();
+            choosePhoto.current?.focus();
           }}>Remove</Button>}
         </div>
         <p className="hint mt-1.5" id={hintId}>Only crew members can see your photo.</p>
@@ -181,14 +195,14 @@ const audienceLabels = {
   email: 'Who can see my email?',
 };
 
-function ContactField({ field, form, disabled, hint }) {
+function ContactField({ field, form, disabled, hint }: { field: ContactFieldName; form: ProfileForm; disabled: boolean; hint?: string }) {
   return (
     <Field {...contactDetails[field]} name={field} optional disabled={disabled} hint={hint}
       value={form[field].get()} onChange={(event) => form[field].set(event.target.value)} />
   );
 }
 
-export function MeetupAreas({ form, disabled }) {
+export function MeetupAreas({ form, disabled }: { form: ProfileForm; disabled: boolean }) {
   return (
     <fieldset className="col-span-full" aria-describedby="area-help" disabled={disabled}>
       <legend className="text-xs font-semibold">Preferred meetup areas <span className="optional">Optional</span></legend>
@@ -209,17 +223,19 @@ export function MeetupAreas({ form, disabled }) {
   );
 }
 
-export function SharingFields({ form, crew, member, disabled, withContactFields }) {
-  const [editingMembers, setEditingMembers] = useState(null);
+type SharingFieldsProps = { form: ProfileForm; crew: AppContext['crew']; member: Member; disabled: boolean; withContactFields?: boolean };
+
+export function SharingFields({ form, crew, member, disabled, withContactFields }: SharingFieldsProps) {
+  const [editingMembers, setEditingMembers] = useState<ContactFieldName | null>(null);
   const { refresh } = crew;
   const otherMembers = (crew.data ?? []).filter((person) => person.id !== member.id);
-  const names = new Map();
+  const names = new Map<string, number>();
   for (const { displayName } of otherMembers) {
     const key = displayName.toLowerCase();
     names.set(key, (names.get(key) ?? 0) + 1);
   }
   const peers = otherMembers.map((person) => {
-    const ambiguousName = names.get(person.displayName.toLowerCase()) > 1;
+    const ambiguousName = (names.get(person.displayName.toLowerCase()) ?? 0) > 1;
     const pickerName = ambiguousName ? `${person.displayName} · Member #${person.id}` : person.displayName;
     return { ...person, ambiguousName, pickerName };
   });
@@ -251,9 +267,18 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
   );
 }
 
-function ContactSharing({ label, audienceLabel, value, input, audience, memberIds, crew, peers, disabled, editing, onEdit, onChange, onToggle }) {
+type Peer = CrewMember & { ambiguousName: boolean; pickerName: string };
+type MemberPickerProps = {
+  peers: Peer[]; crew: AppContext['crew']; memberIds: readonly number[]; disabled: boolean; onToggle: (id: number, checked: boolean) => void;
+};
+type ContactSharingProps = MemberPickerProps & {
+  label: string; audienceLabel?: string; value: string; input?: ReactNode; audience: ContactAudience; editing: boolean;
+  onEdit: (open: boolean) => void; onChange: (audience: ContactAudience) => void;
+};
+
+function ContactSharing({ label, audienceLabel, value, input, audience, memberIds, crew, peers, disabled, editing, onEdit, onChange, onToggle }: ContactSharingProps) {
   const id = useId();
-  const editButton = useRef(null);
+  const editButton = useRef<HTMLButtonElement>(null);
   const names = peers.filter((person) => memberIds.includes(person.id)).map((person) => person.pickerName);
   const summary = !memberIds.length
     ? 'Only you can see this until you select someone.'
@@ -268,7 +293,10 @@ function ContactSharing({ label, audienceLabel, value, input, audience, memberId
           {value && <p className="hint mt-1 break-all">{value}</p>}
         </div>
         <select id={id} className="control !w-auto max-w-full" value={audience} disabled={disabled}
-          onChange={(event) => onChange(event.target.value)}>
+          onChange={(event) => {
+            const selected = event.target.value;
+            if (selected === 'onlyMe' || selected === 'selected' || selected === 'everyone') onChange(selected);
+          }}>
           <option value="onlyMe">Nobody</option>
           <option value="selected">Selected members</option>
           <option value="everyone">Everyone in Crew</option>
@@ -285,7 +313,7 @@ function ContactSharing({ label, audienceLabel, value, input, audience, memberId
           {editing && <MemberPicker peers={peers} crew={crew} memberIds={memberIds}
             disabled={disabled} onToggle={onToggle} onDone={() => {
               onEdit(false);
-              editButton.current.focus();
+              editButton.current?.focus();
             }} />}
         </>
       )}
@@ -293,7 +321,7 @@ function ContactSharing({ label, audienceLabel, value, input, audience, memberId
   );
 }
 
-function MemberPicker({ peers, crew, memberIds, disabled, onToggle, onDone }) {
+function MemberPicker({ peers, crew, memberIds, disabled, onToggle, onDone }: MemberPickerProps & { onDone: () => void }) {
   const [query, setQuery] = useState('');
   const matches = peers.filter((person) => person.displayName.toLowerCase().includes(query.trim().toLowerCase()));
 

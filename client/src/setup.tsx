@@ -1,18 +1,25 @@
 import { useHookstate } from '@hookstate/core';
-import { Calendar, CalendarDays, Lock, MessageCircle, Phone, Repeat, UsersRound } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { Calendar, CalendarDays, Lock, MessageCircle, Phone, Repeat, UsersRound, type LucideIcon } from 'lucide-react';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
-import { useAction, useResource } from './api';
-import { FreeTimeEditor } from './free-time.jsx';
+import { requireJson, useAction, useResource } from './api';
+import type { AppContext, Member } from './app-types';
+import { FreeTimeEditor, type Availability } from './free-time';
 import { setupDestination } from './navigation.ts';
-import { notificationSummary, NotificationSettings, useNotifications } from './notifications.jsx';
-import { MeetupAreas, profileChanges, profileForm, ProfilePhotoPicker, SharingFields } from './profile.jsx';
+import { notificationSummary, NotificationSettings, useNotifications } from './notifications';
+import { MeetupAreas, profileChanges, profileForm, ProfilePhotoPicker, SharingFields, type ProfileChanges } from './profile';
 import { photoPrefix } from './profile-photo.ts';
 import { Brand, Button, Feedback, Field, Loading, RequestError } from './ui';
 
 const notificationsStepId = 8;
-const steps = [
+type Step = {
+  id: number | 'crewCode'; title: string; summary: string; connection?: string; invitation?: string; independence?: string;
+  featuresTitle?: string; features?: { title: string; Icon: LucideIcon; description: string }[];
+  rules?: [title: string, description: string][]; followUp?: string;
+};
+
+const steps: Step[] = [
   {
     id: 1,
     title: 'Welcome to Virtue Crew.',
@@ -109,14 +116,13 @@ const steps = [
   { id: notificationsStepId, title: 'Notifications', summary: notificationSummary },
 ];
 
-const sharingKeys = [
-  'phone', 'email', 'phoneAudience', 'emailAudience', 'phoneMemberIds', 'emailMemberIds', 'shareChat',
-];
 const setupFormId = 'setup-step-form';
-const fieldsForStep = { 2: ['displayName'], 5: ['areas'], 6: sharingKeys, 7: ['aboutMe'] };
+const fieldsForStep: Partial<Record<Step['id'], (keyof ReturnType<typeof profileForm>)[]>> = {
+  2: ['displayName'], 5: ['areas'], 6: ['phone', 'email', 'phoneAudience', 'emailAudience', 'phoneMemberIds', 'emailMemberIds', 'shareChat'], 7: ['aboutMe'],
+};
 
 export function SetupWizard() {
-  const { member, setMember, api, crew } = useOutletContext();
+  const { member, setMember, api, crew } = useOutletContext<AppContext>();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [stepIndex, setStepIndex] = useState(() => {
@@ -125,8 +131,8 @@ export function SetupWizard() {
     return steps.findIndex(({ id }) => id === resumeId);
   });
   const save = useAction();
-  const shell = useRef(null);
-  const heading = useRef(null);
+  const shell = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const step = steps[stepIndex];
   const notifications = useNotifications(api, member.id, step.id === notificationsStepId);
   const closeDisabled = save.pending || member.setupOnNextOpen || notifications.action.pending;
@@ -135,8 +141,8 @@ export function SetupWizard() {
 
   useLayoutEffect(() => {
     const viewport = window.visualViewport;
-    if (!viewport) return;
     const frame = shell.current;
+    if (!viewport || !frame) return;
     const resize = () => frame.style.setProperty('--setup-viewport-height',
       viewport.scale === 1 ? viewport.height + 'px' : '100dvh');
     resize();
@@ -145,7 +151,7 @@ export function SetupWizard() {
   }, []);
 
   async function startScheduledSetup() {
-    const updated = await api('/me/setup/start', { method: 'POST' });
+    const updated = requireJson(await api<Member>('/me/setup/start', { method: 'POST' }));
     if (heading.current) setMember(updated);
   }
 
@@ -156,27 +162,28 @@ export function SetupWizard() {
     }
     if (member.setupStep) return;
     save.run(async () => {
-      const updated = await api('/me', { method: 'PATCH', body: { setupStep: 1 } });
+      const updated = requireJson(await api<Member>('/me', { method: 'PATCH', body: { setupStep: 1 } }));
       if (heading.current) setMember(updated);
     });
   }, []);
 
   useLayoutEffect(() => {
     document.title = title + ' · Virtue Crew';
-    heading.current.focus({ preventScroll: true });
+    heading.current?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }, [title]);
 
-  async function advance(values = {}, skippedFreeTime) {
+  async function advance(values: ProfileChanges = {}, skippedFreeTime?: boolean) {
     if (member.setupOnNextOpen) await startScheduledSetup();
-    const body = { ...values, setupStep: nextStep?.id ?? 0 };
+    const body: ProfileChanges & { setupStep: number; setupAtCrewCode?: boolean; setupSkippedFreeTime?: boolean } = {
+      ...values, setupStep: nextStep?.id === 'crewCode' ? 1 : nextStep?.id ?? 0,
+    };
     if (nextStep?.id === 'crewCode') {
-      body.setupStep = 1;
       body.setupAtCrewCode = true;
     }
     if (skippedFreeTime !== undefined) body.setupSkippedFreeTime = skippedFreeTime;
 
-    const updated = await api('/me', { method: 'PATCH', body });
+    const updated = requireJson(await api<Member>('/me', { method: 'PATCH', body }));
     if (!heading.current) return;
     setMember(updated);
     if (nextStep) setStepIndex(stepIndex + 1);
@@ -206,25 +213,30 @@ export function SetupWizard() {
   );
 }
 
-function SetupStep({ data, member, crew, api, save, advance, back, finished, notifications }) {
+type SetupStepProps = Pick<AppContext, 'member' | 'crew' | 'api'> & {
+  data: Step; save: ReturnType<typeof useAction>; advance: (values?: ProfileChanges, skippedFreeTime?: boolean) => Promise<void>;
+  back: () => void; finished: boolean; notifications: ReturnType<typeof useNotifications>;
+};
+
+function SetupStep({ data, member, crew, api, save, advance, back, finished, notifications }: SetupStepProps) {
   const { id: step, summary, connection, invitation, independence, featuresTitle, features, followUp, rules } = data;
   const [initial] = useState(() => profileForm(member));
   const form = useHookstate(() => profileForm({
     ...member, displayName: step === 2 && member.setupNamePending ? '' : member.displayName,
   }));
-  const availability = useResource(step === 4 ? '/me/availability' : null, api);
+  const availability = useResource<Availability>(step === 4 ? '/me/availability' : null, api);
 
   const photoAction = useAction();
-  const [draftPhoto, setDraftPhoto] = useState();
+  const [draftPhoto, setDraftPhoto] = useState<string | null>();
   const pending = save.pending || photoAction.pending || notifications.action.pending;
 
-  function submit(event) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
     save.run(() => {
       const values = Object.fromEntries((fieldsForStep[step] ?? []).map((key) => [key, form[key].get({ noproxy: true })]));
       const changes = profileChanges(values, initial);
-      for (const key of ['shareChat', 'aboutMe']) {
+      for (const key of ['shareChat', 'aboutMe'] as const) {
         if (changes[key] === initial[key]) delete changes[key];
       }
       if (changes.areas?.length === initial.areas.length && changes.areas.every((area) => initial.areas.includes(area))) {
@@ -315,7 +327,7 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
         <div className="setup-actions">
           <Button variant="quiet" disabled={pending || step === 1} onClick={back}>Back</Button>
           <div className="ml-auto flex flex-wrap justify-end gap-2">
-            {[4, 5, 6].includes(step) && <Button variant="quiet" disabled={pending}
+            {typeof step === 'number' && [4, 5, 6].includes(step) && <Button variant="quiet" disabled={pending}
               onClick={() => save.run(() => advance({}, step === 4 ? true : undefined))}>Skip for now</Button>}
             <Button type="submit" form={setupFormId} disabled={pending || (step === 4 && !availability.data)}>
               {finished ? 'Finish setup' : 'Continue'}

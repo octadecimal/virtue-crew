@@ -1,19 +1,23 @@
 import { useHookstate } from '@hookstate/core';
+import type { FormEvent } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { request, useAction, useResource } from './api';
+import { request, requireJson, useAction, useResource } from './api';
+import type { Member, SetMember } from './app-types';
 import { signInDestination } from './navigation.ts';
 import { AppVersion, Brand, Button, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
-export function SignIn({ member, setMember }) {
+type LinkKind = 'invite' | 'reset';
+
+export function SignIn({ member, setMember }: { member: Member | null; setMember: SetMember }) {
   const [params] = useSearchParams();
   if (member) return <Navigate to={signInDestination(params, member)} replace />;
   return <Credentials kind="login" setMember={setMember} params={params} />;
 }
 
-export function LinkLanding({ kind, setMember }) {
+export function LinkLanding({ kind, setMember }: { kind: LinkKind; setMember: SetMember }) {
   const { token } = useParams();
-  const link = useResource(`/links/${encodeURIComponent(token)}`);
-  if (link.error || (link.data && link.data.kind !== kind)) {
+  const link = useResource<{ kind: LinkKind }>(token ? `/links/${encodeURIComponent(token)}` : null);
+  if (!token || link.error || (link.data && link.data.kind !== kind)) {
     return (
       <main className="auth-page">
         <Brand />
@@ -33,6 +37,7 @@ const copy = {
     summary: 'Use your Virtue Crew username and password.',
     button: 'Sign in',
     action: 'login',
+    passwordHint: undefined,
   },
   invite: {
     title: 'Create your account',
@@ -50,21 +55,21 @@ const copy = {
   },
 };
 
-function Credentials({ kind, token, setMember, params }) {
+function Credentials({ kind, token, setMember, params }: { kind: LinkKind | 'login'; token?: string; setMember: SetMember; params?: URLSearchParams }) {
   const form = useHookstate({ username: '', password: '' });
   const action = useAction();
   const navigate = useNavigate();
   const { title, summary, button, action: actionPath, passwordHint } = copy[kind];
   const login = kind === 'login';
 
-  function submit(event) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     action.run(async () => {
-      const body = { password: form.password.get() };
+      const body: { password: string; username?: string; token?: string } = { password: form.password.get() };
       if (kind !== 'reset') body.username = form.username.get().trim();
       if (!login) body.token = token;
       await request(`/auth/${actionPath}`, { method: 'POST', body });
-      const member = await request('/me');
+      const member = requireJson(await request<Member>('/me'));
       setMember(member, { signedIn: true });
       navigate(signInDestination(params, member), { replace: true });
     });

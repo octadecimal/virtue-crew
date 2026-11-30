@@ -7,6 +7,7 @@ export type RequestOptions = Omit<RequestInit, 'body' | 'headers'> & {
 };
 
 export type ResourceRequest<T> = (path: string, options: RequestOptions) => Promise<T | null>;
+export type ApiRequest = <T = unknown>(path: string, options?: RequestOptions) => Promise<T | null>;
 
 type ResourceResult<T> = {
   path: string | null | undefined;
@@ -16,7 +17,18 @@ type ResourceResult<T> = {
   revision: number;
 };
 
-type RequestError = Error & { status?: number };
+export function requireJson<T>(data: T | null): T {
+  if (data === null) throw new Error('The server returned an empty response. Try again.');
+  return data;
+}
+
+export function requestError(error: unknown) {
+  return {
+    message: error instanceof Error ? error.message : 'Something went wrong. Try again.',
+    status: error instanceof Error && 'status' in error && typeof error.status === 'number' ? error.status : undefined,
+    code: error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : undefined,
+  };
+}
 
 export const sessionChangeKey = 'virtue-crew:session-change';
 const sessionWrites = new Set(['/auth/login', '/auth/register', '/auth/reset', '/auth/logout', '/admin/database/reset']);
@@ -53,11 +65,12 @@ export function useResource<T = unknown>(path: string | null | undefined, api: R
       .then((data) => {
         if (!controller.signal.aborted) setResult({ path, data, error: '', revision });
       })
-      .catch((error: RequestError) => {
+      .catch((error: unknown) => {
         if (!controller.signal.aborted) {
+          const { message, status } = requestError(error);
           setResult((previous) => ({
             path, data: previous.path === path ? previous.data : null,
-            error: error.message, errorStatus: error.status, revision,
+            error: message, errorStatus: status, revision,
           }));
         }
       });
@@ -82,7 +95,7 @@ export function useAction() {
         const result = await work();
         state.set({ pending: false, feedback: typeof feedback === 'function' ? feedback(result) : feedback, message: '' });
       } catch (error) {
-        state.set({ pending: false, feedback: '', message: (error as Error).message });
+        state.set({ pending: false, feedback: '', message: requestError(error).message });
       }
     },
   };

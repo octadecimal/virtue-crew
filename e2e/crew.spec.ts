@@ -1,43 +1,72 @@
-const { test, expect } = require('@playwright/test');
-const { execFileSync, spawn } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
-const { once } = require('node:events');
-const { mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
-const { createServer } = require('node:net');
-const { tmpdir } = require('node:os');
-const { join } = require('node:path');
+import assert from 'node:assert/strict';
+import { test, expect } from '@playwright/test';
+import type { Browser, BrowserContext, Locator, Page, Route } from '@playwright/test';
+import { execFileSync, spawn } from 'node:child_process';
+import type { ChildProcessByStdio, ExecFileSyncOptionsWithStringEncoding } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Readable } from 'node:stream';
+import packageJson from '../package.json';
 
 const image = process.env.E2E_DOCKER_IMAGE;
 const appDir = process.env.E2E_APP_DIR;
-const version = `v${process.env.VITE_APP_VERSION || `${require('../package.json').version}-dev`}`;
+const version = `v${process.env.VITE_APP_VERSION || `${packageJson.version}-dev`}`;
 const username = 'e2e-admin';
 const password = 'virtue crew local test 2026';
 
-function docker(args, options) {
+declare global {
+  interface Window {
+    chatSmoothScrolls: number;
+    interruptNextChatScroll?: boolean;
+    blockPush?: boolean;
+    allowPush?: boolean;
+    permissionRequested?: number;
+  }
+}
+
+async function boundingBox(locator: Locator) {
+  const bounds = await locator.boundingBox();
+  assert.ok(bounds, 'Expected a visible element with a bounding box');
+  return bounds;
+}
+
+interface AppFixture {
+  origin: string;
+  restart(): Promise<string>;
+  configureRoot(): Promise<string>;
+}
+
+function docker(args: string[], options?: Omit<ExecFileSyncOptionsWithStringEncoding, 'encoding'>) {
   return execFileSync('docker', args, { encoding: 'utf8', timeout: 30_000, ...options }).trim();
 }
 
 async function localPort() {
   const listener = createServer().listen(0, '127.0.0.1');
   await once(listener, 'listening');
-  const { port } = listener.address();
-  await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()));
+  const address = listener.address();
+  await new Promise<void>((resolve, reject) => listener.close(error => error ? reject(error) : resolve()));
+  if (!address || typeof address === 'string') throw new Error('Expected a local TCP address');
+  const { port } = address;
   return port;
 }
 
-const withApp = test.extend({
+const withApp = test.extend<{ app: AppFixture }>({
   app: async ({}, use) => {
     const name = `virtue-crew-e2e-${randomUUID()}`;
-    const directory = image ? null : await mkdtemp(join(tmpdir(), 'virtue-crew-e2e-'));
-    const env = {
+    const directory = image ? undefined : await mkdtemp(join(tmpdir(), 'virtue-crew-e2e-'));
+    const env: NodeJS.ProcessEnv = {
       ...process.env,
       NODE_ENV: 'production',
       HOST: '127.0.0.1',
       DB_PATH: directory && join(directory, 'crew.sqlite'),
     };
     delete env.ROOT_ADMIN_VERIFIER_FILE;
-    let child;
-    let container;
+    let child: ChildProcessByStdio<null, Readable, Readable> | undefined;
+    let container: string | undefined;
 
     async function start() {
       let address;
@@ -85,6 +114,7 @@ const withApp = test.extend({
           env.ROOT_ADMIN_VERIFIER_FILE = '/data/root.verifier';
         } else {
           const verifier = execFileSync(process.execPath, ['server/dist/admin.js', '--root-verifier'], { cwd: appDir, env, input });
+          if (!directory) throw new Error('Missing local test directory');
           env.ROOT_ADMIN_VERIFIER_FILE = join(directory, 'root.verifier');
           await writeFile(env.ROOT_ADMIN_VERIFIER_FILE, verifier);
         }
@@ -95,21 +125,21 @@ const withApp = test.extend({
       if (container) console.log(docker(['logs', container]));
       await stop();
       if (image) docker(['volume', 'rm', name]);
-      else await rm(directory, { recursive: true, force: true });
+      else if (directory) await rm(directory, { recursive: true, force: true });
     }
   },
 });
 
-async function dismissBetaNotice(context) {
+async function dismissBetaNotice(context: BrowserContext) {
   await context.addInitScript(() => {
     // Other scenarios start with the notice acknowledged so it cannot intercept their actions.
     new MutationObserver(() => {
-      document.querySelector('dialog[open][aria-labelledby="beta-notice-title"] button[type="submit"]')?.click();
+      document.querySelector<HTMLButtonElement>('dialog[open][aria-labelledby="beta-notice-title"] button[type="submit"]')?.click();
     }).observe(document, { subtree: true, attributes: true, attributeFilter: ['open'] });
   });
 }
 
-const app = withApp.extend({
+const app = withApp.extend<{ appBrowser: Pick<Browser, 'newContext' | 'newPage'> }>({
   context: async ({ context }, use) => {
     await dismissBetaNotice(context);
     await use(context);
@@ -130,7 +160,7 @@ const app = withApp.extend({
   },
 });
 
-async function saveWindow(page, date, start, end) {
+async function saveWindow(page: Page, date: string, start: string, end: string) {
   await page.getByRole('button', { name: 'Add a window' }).click();
   const window = page.getByRole('group', { name: 'Window 1', exact: true });
   await window.getByLabel('Date', { exact: true }).fill(date);
@@ -139,23 +169,23 @@ async function saveWindow(page, date, start, end) {
   await saveFreeTime(page);
 }
 
-async function saveFreeTime(page) {
+async function saveFreeTime(page: Page) {
   await page.getByRole('button', { name: 'Save free time' }).click();
   await expect(page.getByText('Free time saved.', { exact: true })).toBeVisible();
 }
 
-async function openFreeTime(page) {
+async function openFreeTime(page: Page) {
   await page.getByRole('main').getByRole('link', { name: 'My Free Time', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'My Free Time', exact: true })).toBeVisible();
 }
 
-async function signIn(page, login, secret = password) {
+async function signIn(page: Page, login: string, secret = password) {
   await page.getByLabel('Username').fill(login);
   await page.getByLabel('Password').fill(secret);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
-async function createViewer(admin, viewer, origin, login, displayName = login) {
+async function createViewer(admin: Page | BrowserContext, viewer: Page | BrowserContext, origin: string, login: string, displayName = login) {
   await expect(await admin.request.post(`${origin}/api/admin/members`, {
     data: { username: login, password, displayName },
   })).toBeOK();
@@ -165,7 +195,7 @@ async function createViewer(admin, viewer, origin, login, displayName = login) {
   await expect(await viewer.request.patch(`${origin}/api/me`, { data: { setupStep: 0 } })).toBeOK();
 }
 
-async function skipOptionalSetup(page, startAt = 1) {
+async function skipOptionalSetup(page: Page, startAt = 1) {
   const next = page.getByRole('button', { name: 'Continue', exact: true });
   const skip = page.getByRole('button', { name: 'Skip for now', exact: true });
   for (let step = startAt; step <= 4; step++) await next.click();
@@ -174,9 +204,10 @@ async function skipOptionalSetup(page, startAt = 1) {
   await page.getByRole('button', { name: 'Finish setup', exact: true }).click();
 }
 
-async function expectFullWidth(action) {
+async function expectFullWidth(action: Locator) {
   await expect(action).toBeVisible();
   const unfilledWidth = await action.evaluate(link => {
+    if (!(link instanceof HTMLElement) || !link.parentElement) throw new Error('Expected an action inside a parent element');
     const parent = link.parentElement;
     const { paddingLeft, paddingRight } = getComputedStyle(parent);
     return Math.abs(parent.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight) - link.offsetWidth);
@@ -188,8 +219,8 @@ withApp.describe.configure({ timeout: 90_000 });
 
 withApp('the beta notice opens after setup, links to Dylan, and remembers only the current member’s opt-out', async ({ app, page }) => {
   const origin = await app.configureRoot();
-  const login = name => page.request.post(`${origin}/api/auth/login`, { data: { username: name, password } });
-  const patchProfile = data => page.request.patch(`${origin}/api/me`, { data });
+  const login = (name: string) => page.request.post(`${origin}/api/auth/login`, { data: { username: name, password } });
+  const patchProfile = (data: { setupStep?: number; displayName?: string; aboutMe?: string }) => page.request.patch(`${origin}/api/me`, { data });
   const notice = page.getByRole('dialog', { name: 'Virtue Crew is in beta' });
   const optOut = notice.getByRole('checkbox', { name: 'Don’t show again' });
   const ok = notice.getByRole('button', { name: 'OK', exact: true });
@@ -222,7 +253,7 @@ withApp('the beta notice opens after setup, links to Dylan, and remembers only t
   await expect(notice).toBeVisible();
   const linkStyle = await dylanLink.evaluate(link => ({
     color: getComputedStyle(link).color,
-    paragraphColor: getComputedStyle(link.parentElement).color,
+    paragraphColor: getComputedStyle(link.parentElement!).color,
     weight: getComputedStyle(link).fontWeight,
   }));
   expect(linkStyle.color).not.toBe(linkStyle.paragraphColor);
@@ -257,9 +288,9 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
   await member.addInitScript(() => {
     window.chatSmoothScrolls = 0;
     const scrollTo = Element.prototype.scrollTo;
-    Element.prototype.scrollTo = function (...args) {
-      const result = scrollTo.apply(this, args);
-      if (this.classList.contains('chat-history') && args[0]?.behavior === 'smooth') {
+    Element.prototype.scrollTo = function (this: Element, ...args: [options?: ScrollToOptions] | [x: number, y: number]) {
+      const result = Reflect.apply(scrollTo, this, args);
+      if (this.classList.contains('chat-history') && typeof args[0] === 'object' && args[0].behavior === 'smooth') {
         window.chatSmoothScrolls++;
         if (window.interruptNextChatScroll) {
           window.interruptNextChatScroll = false;
@@ -274,11 +305,11 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
   const smoothScrolls = () => member.evaluate(() => window.chatSmoothScrolls);
   const shellZoom = () => member.getByRole('main').evaluate(main => main.currentCSSZoom);
 
-  async function send(page, body, nextLine) {
+  async function send(page: Page, body: string, nextLine?: string) {
     const draft = page.getByRole('textbox', { name: 'Message', exact: true });
     await page.getByText('Message', { exact: true }).click();
     await expect(draft).toBeFocused();
-    expect((await draft.boundingBox()).height).toBeLessThan(50);
+    expect((await boundingBox(draft)).height).toBeLessThan(50);
     await draft.fill(body);
     if (nextLine) {
       await draft.press('End');
@@ -357,14 +388,14 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
       await expect(async () => {
         expect(await history.evaluate(timeline => ({
           historyScrolls: timeline.scrollHeight > timeline.clientHeight,
-          pageFits: document.scrollingElement.scrollWidth <= innerWidth && document.scrollingElement.scrollHeight <= innerHeight,
+          pageFits: document.scrollingElement!.scrollWidth <= innerWidth && document.scrollingElement!.scrollHeight <= innerHeight,
         }), undefined, { timeout: 500 })).toEqual({ historyScrolls: true, pageFits: true });
         const editorBefore = await editor.boundingBox({ timeout: 500 });
-        expect(editorBefore).not.toBeNull();
+        assert.ok(editorBefore);
         let bottom = viewport.height;
         if (viewport.width <= 560) {
           const navBox = await memberNav.boundingBox({ timeout: 500 });
-          expect(navBox).not.toBeNull();
+          assert.ok(navBox);
           bottom = navBox.y;
         }
         const gap = bottom - editorBefore.y - editorBefore.height;
@@ -380,10 +411,10 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     await expect(firstMessage).toHaveCount(0);
     await history.evaluate(timeline => { timeline.scrollTop = 0; });
     const oldestVisible = history.getByText('Missed message 3', { exact: true });
-    const previousY = (await oldestVisible.boundingBox()).y;
+    const previousY = (await boundingBox(oldestVisible)).y;
     await member.getByRole('button', { name: 'Load older messages' }).click();
     await expect(firstMessage).toHaveCount(1);
-    await expect.poll(async () => Math.abs((await oldestVisible.boundingBox()).y - previousY)).toBeLessThanOrEqual(1);
+    await expect.poll(async () => Math.abs((await boundingBox(oldestVisible)).y - previousY)).toBeLessThanOrEqual(1);
     await expect(jump).toBeVisible();
     const readingPosition = await history.evaluate(log => log.scrollTop);
     await send(admin, 'Incoming while reading');
@@ -391,8 +422,8 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     expect(await history.evaluate(log => log.scrollTop)).toBe(readingPosition);
     await send(member, 'Outgoing while reading');
     expect(await history.evaluate(log => log.scrollTop)).toBe(readingPosition);
-    const jumpBox = await jump.boundingBox();
-    expect(jumpBox.y + jumpBox.height).toBeLessThan((await editor.boundingBox()).y);
+    const jumpBox = await boundingBox(jump);
+    expect(jumpBox.y + jumpBox.height).toBeLessThan((await boundingBox(editor)).y);
 
     await jump.focus();
     await jump.press('Enter');
@@ -454,7 +485,7 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     await expect(admin.getByRole('log').getByText('Private reply', { exact: true })).toBeVisible();
     const ownBubble = admin.getByRole('listitem').filter({ hasText: 'A private hello' });
     const peerBubble = admin.getByRole('listitem').filter({ hasText: 'Private reply' });
-    expect((await ownBubble.boundingBox()).x).toBeGreaterThan((await peerBubble.boundingBox()).x);
+    expect((await boundingBox(ownBubble)).x).toBeGreaterThan((await boundingBox(peerBubble)).x);
     expect(await ownBubble.evaluate(node => getComputedStyle(node).backgroundColor))
       .not.toBe(await peerBubble.evaluate(node => getComputedStyle(node).backgroundColor));
     await memberDevice.clearCookies();
@@ -519,7 +550,7 @@ app('message actions preserve a draft and reconcile older messages after reconne
     await expect(row.getByRole('textbox')).toHaveCount(0);
     await expect(memberPage.getByText('Edited message', { exact: true })).toBeVisible();
     await expect(memberPage.getByText(/\(Edited\)/)).toBeVisible();
-    expect(Date.parse(await row.locator('time').getAttribute('datetime'))).toBeGreaterThan(createdAt);
+    expect(Date.parse((await row.locator('time').getAttribute('datetime')) ?? '')).toBeGreaterThan(createdAt);
     await expect(draft).toHaveText('Unsent draft');
     await expect(memberPage.getByRole('listitem').filter({ hasText: 'Newer message 49' })
       .getByRole('button', { name: /Edit message|Delete message/ })).toHaveCount(0);
@@ -572,13 +603,13 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
   const moderator = await browser.newContext(phone);
   const { origin } = app;
 
-  async function expectActionRow(sheet, labels) {
+  async function expectActionRow(sheet: Locator, labels: string[]) {
     const buttons = sheet.getByRole('button');
     await expect(buttons).toHaveText(labels);
-    const boxes = await Promise.all(labels.map(label => sheet.getByRole('button', { name: label, exact: true }).boundingBox()));
+    const boxes = await Promise.all(labels.map(label => boundingBox(sheet.getByRole('button', { name: label, exact: true }))));
     const first = boxes[0];
-    const last = boxes.at(-1);
-    const content = await sheet.getByRole('heading').boundingBox();
+    const last = boxes[boxes.length - 1];
+    const content = await boundingBox(sheet.getByRole('heading'));
     expect(first.x).toBeCloseTo(content.x, 0);
     expect(last.x + last.width).toBeCloseTo(content.x + content.width, 0);
     for (let index = 0; index < boxes.length; index++) {
@@ -591,10 +622,10 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     }
   }
 
-  async function messagePoint(log) {
+  async function messagePoint(log: Locator) {
     return log.getByText(/A direct message/).evaluate(body => {
       const message = body.getBoundingClientRect();
-      const viewport = body.closest('.chat-history').getBoundingClientRect();
+      const viewport = body.closest('.chat-history')!.getBoundingClientRect();
       const x = (message.left + message.right) / 2;
       const y = (Math.max(viewport.top, message.top) + Math.min(viewport.bottom, message.bottom)) / 2;
       if (document.elementFromPoint(x, y) !== body) throw new Error('Touch point is outside the message body');
@@ -621,12 +652,12 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await expect(swipePage.getByText('Reconnecting to chat…')).toHaveCount(0);
     const swipeLog = swipePage.getByRole('log');
     const more = swipeLog.getByRole('button', { name: 'Message actions' });
-    expect((await more.boundingBox()).width).toBeLessThanOrEqual(1);
+    expect((await boundingBox(more)).width).toBeLessThanOrEqual(1);
     await swipeLog.focus();
     await swipePage.keyboard.press('Tab');
     await swipePage.keyboard.press('Tab');
     await expect(more).toBeFocused();
-    expect((await more.boundingBox()).width).toBeGreaterThanOrEqual(44);
+    expect((await boundingBox(more)).width).toBeGreaterThanOrEqual(44);
     await swipeLog.press('Home');
     const scrollTop = () => swipeLog.evaluate(node => node.scrollTop);
     await expect.poll(scrollTop).toBe(0);
@@ -659,28 +690,28 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await expect(sheet).not.toHaveAttribute('aria-describedby');
     await expectActionRow(sheet, ['Edit', 'Delete', 'Cancel']);
     const sheetEdit = sheet.getByRole('button', { name: 'Edit', exact: true });
-    const sheetBox = await sheet.boundingBox();
+    const sheetBox = await boundingBox(sheet);
     expect(sheetBox.y + sheetBox.height).toBeCloseTo(660, 0);
     await sheetEdit.tap();
     const editor = log.getByRole('textbox', { name: 'Edit message' });
     await expect(editor).toBeFocused();
     const topGap = () => editor.evaluate(input =>
-      Math.abs(input.closest('li').getBoundingClientRect().top - input.closest('[role=log]').getBoundingClientRect().top));
+      Math.abs(input.closest('li')!.getBoundingClientRect().top - input.closest('[role=log]')!.getBoundingClientRect().top));
     await expect.poll(topGap).toBeLessThanOrEqual(1);
-    const originalHeight = (await log.boundingBox()).height;
+    const originalHeight = (await boundingBox(log)).height;
     await touchPage.evaluate(() => {
       Object.defineProperty(window.visualViewport, 'height', { value: 420, configurable: true });
-      window.visualViewport.dispatchEvent(new Event('resize'));
+      window.visualViewport!.dispatchEvent(new Event('resize'));
     });
-    await expect.poll(async () => (await log.boundingBox()).height).toBeLessThan(originalHeight);
+    await expect.poll(async () => (await boundingBox(log)).height).toBeLessThan(originalHeight);
     await expect.poll(topGap).toBeLessThanOrEqual(1);
     await expect(editor).toBeInViewport();
     await expect(editor).toBeFocused();
     await touchPage.evaluate(() => {
-      delete window.visualViewport.height;
-      window.visualViewport.dispatchEvent(new Event('resize'));
+      Reflect.deleteProperty(window.visualViewport!, 'height');
+      window.visualViewport!.dispatchEvent(new Event('resize'));
     });
-    await expect.poll(async () => (await log.boundingBox()).height).toBe(originalHeight);
+    await expect.poll(async () => (await boundingBox(log)).height).toBe(originalHeight);
     await expect.poll(topGap).toBeLessThanOrEqual(1);
     await editor.fill('Edited in the DM');
     await log.getByRole('button', { name: 'Save' }).click();
@@ -712,8 +743,8 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
 app('chat waits one second before showing the loading status on each switch', async ({ app, page, context, appBrowser: browser }) => {
   const { origin } = app;
   const peerContext = await browser.newContext();
-  const releasePrivate = Promise.withResolvers();
-  const releaseCrew = Promise.withResolvers();
+  const releasePrivate = Promise.withResolvers<void>();
+  const releaseCrew = Promise.withResolvers<void>();
   try {
     await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
     await createViewer(context, peerContext, origin, 'chat-loading-peer');
@@ -745,7 +776,7 @@ app('chat waits one second before showing the loading status on each switch', as
     }, { times: 1 });
 
     const loading = page.locator('.chat-history').getByRole('status');
-    await Promise.all([page.waitForRequest(privateMessages), privateChat.evaluate(link => link.click())]);
+    await Promise.all([page.waitForRequest(privateMessages), privateChat.evaluate(link => (link as HTMLElement).click())]);
     await page.clock.runFor(999);
     await expect(loading).toHaveCount(0);
     await page.clock.runFor(1);
@@ -754,7 +785,7 @@ app('chat waits one second before showing the loading status on each switch', as
     await expect(page.getByText('A private message', { exact: true })).toBeVisible();
     await expect(loading).toHaveCount(0);
 
-    await Promise.all([page.waitForRequest(crewMessages), crewChat.evaluate(link => link.click())]);
+    await Promise.all([page.waitForRequest(crewMessages), crewChat.evaluate(link => (link as HTMLElement).click())]);
     await expect(loading).toHaveCount(0);
     releaseCrew.resolve();
     await expect(page.getByText(`${displayName} joined the crew.`, { exact: true })).toBeVisible();
@@ -780,8 +811,8 @@ app('chat uses 90% bubble width on mobile and desktop with compact desktop text'
   const messages = page.getByRole('log').getByRole('listitem');
   const shortBubble = messages.filter({ hasText: shortMessage });
   const longBubble = messages.filter({ hasText: longMessage });
-  const widthRatio = bubble => bubble.evaluate(node =>
-    node.getBoundingClientRect().width / node.parentElement.getBoundingClientRect().width);
+  const widthRatio = (bubble: Locator) => bubble.evaluate(node =>
+    node.getBoundingClientRect().width / node.parentElement!.getBoundingClientRect().width);
   const bodySize = () => shortBubble.locator('p').evaluate(node =>
     parseFloat(getComputedStyle(node).fontSize) * node.currentCSSZoom);
   expect(await widthRatio(shortBubble)).toBeCloseTo(0.9, 2);
@@ -907,7 +938,7 @@ app('the chat composer keeps plain-text edits through a retry and sends a messag
   await draft.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
   await expect(draft).toHaveText('HeadTail');
   await draft.evaluate(editor => {
-    getSelection().collapse(editor.firstChild, 4);
+    getSelection()!.collapse(editor.firstChild, 4);
     const clipboardData = new DataTransfer();
     clipboardData.setData('text/plain', `${'x'.repeat(1991)}\r\nToo long`);
     clipboardData.setData('text/html', '<strong>Rich text must be ignored</strong>');
@@ -930,7 +961,7 @@ app('the chat composer keeps plain-text edits through a retry and sends a messag
   await page.unroute(path);
   await send.click();
   await expect(draft).toBeEmpty();
-  const messages = await (await context.request.get(path)).json();
+  const messages: { body: string }[] = await (await context.request.get(path)).json();
   expect(messages.map(message => message.body)).toEqual([body]);
   const history = page.getByRole('log');
   await expect.poll(() => history.evaluate(log => log.scrollWidth - log.clientWidth)).toBeLessThanOrEqual(1);
@@ -939,7 +970,7 @@ app('the chat composer keeps plain-text edits through a retry and sends a messag
 app('a stale chat tab verifies shared account changes and clears the previous account’s conversation', async ({ app, context, appBrowser: browser }) => {
   const device = await browser.newContext();
   const page = await device.newPage();
-  const login = name => device.request.post(`${app.origin}/api/auth/login`, { data: { username: name, password } });
+  const login = (name: string) => device.request.post(`${app.origin}/api/auth/login`, { data: { username: name, password } });
   try {
     await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
     const admin = await (await context.request.get(`${app.origin}/api/me`)).json();
@@ -963,7 +994,7 @@ app('a stale chat tab verifies shared account changes and clears the previous ac
     await expect(page.getByText('First account only', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Draft for the first account', { exact: true })).toHaveCount(0);
     await expect(draft).toBeEmpty();
-    const messages = await (await device.request.get(`${app.origin}/api/chat/dm/${admin.id}/messages`)).json();
+    const messages: { body: string }[] = await (await device.request.get(`${app.origin}/api/chat/dm/${admin.id}/messages`)).json();
     expect(messages.map(({ body }) => body)).toEqual(['Second account only']);
 
     await draft.fill('Draft for the second account');
@@ -1085,7 +1116,7 @@ app('Meetups requires saved free time and the profile reminder can be dismissed 
   }
   await page.goto(`${app.origin}/meetups`);
   await expect(reminder).toHaveCount(0);
-  const blankProfile = async route => {
+  const blankProfile = async (route: Route) => {
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...await response.json(), displayName: ' ' } });
   };
@@ -1180,8 +1211,8 @@ app('Meetups requires saved free time and the profile reminder can be dismissed 
 });
 
 app('Meetups waits for a successful schedule check', async ({ app, page }) => {
-  const requested = Promise.withResolvers();
-  const respond = Promise.withResolvers();
+  const requested = Promise.withResolvers<void>();
+  const respond = Promise.withResolvers<void>();
   await page.route('**/api/me/availability', async route => {
     requested.resolve();
     await respond.promise;
@@ -1223,8 +1254,10 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
     data: { username: 'wizard-peer', password, displayName: 'Wizard Peer' },
   })).json();
   expect(peer.username).toBe('wizard-peer');
-  const crew = await (await page.request.get(`${app.origin}/api/crew`)).json();
-  const peerId = crew.find(person => person.displayName === 'Wizard Peer').id;
+  const crew: { id: number; displayName: string }[] = await (await page.request.get(`${app.origin}/api/crew`)).json();
+  const wizardPeer = crew.find(person => person.displayName === 'Wizard Peer');
+  assert.ok(wizardPeer);
+  const peerId = wizardPeer.id;
   await expect(await page.request.patch(`${app.origin}/api/me`, {
     data: { phone: '415-555-0106', phoneAudience: 'selected', phoneMemberIds: [peerId] },
   })).toBeOK();
@@ -1242,8 +1275,8 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
   const open = () => rerun.click();
   await expect(rerun).toBeVisible();
-  const signOutBox = await signOut.boundingBox();
-  const rerunBox = await rerun.boundingBox();
+  const signOutBox = await boundingBox(signOut);
+  const rerunBox = await boundingBox(rerun);
   expect(rerunBox.y).toBe(signOutBox.y);
   expect(rerunBox.x).toBeGreaterThan(signOutBox.x + signOutBox.width);
   expect(rerunBox.x + rerunBox.width).toBeLessThanOrEqual(320);
@@ -1290,7 +1323,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
     await expect(closeSetup).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(closeSetup).toHaveCSS('border-top-width', '0px');
     await expect(closeSetup).toHaveCSS('font-weight', '400');
-    const closeBox = await closeSetup.boundingBox();
+    const closeBox = await boundingBox(closeSetup);
     expect(closeBox.width).toBeGreaterThanOrEqual(44);
     expect(closeBox.height).toBeGreaterThanOrEqual(44);
     await expect.poll(() => featureHeadings.evaluateAll(headings => {
@@ -1303,7 +1336,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
     await independence.scrollIntoViewIfNeeded();
     await expect(independence).toBeInViewport({ ratio: 1 });
     const intro = [welcome, connection, invitation, divider, independence, features];
-    const boxes = await Promise.all(intro.map(element => element.boundingBox()));
+    const boxes = await Promise.all(intro.map(element => boundingBox(element)));
     for (let index = 1; index < boxes.length; index++) {
       expect(boxes[index].y).toBeGreaterThan(boxes[index - 1].y + boxes[index - 1].height);
     }
@@ -1380,8 +1413,8 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
     await expect(datedExample).toBeInViewport({ ratio: 1 });
     await nextStepNote.scrollIntoViewIfNeeded();
     await expect(nextStepNote).toBeInViewport({ ratio: 1 });
-    const panelBox = await availabilityIntro.boundingBox();
-    expect((await nextStepNote.boundingBox()).y).toBeGreaterThan(panelBox.y + panelBox.height);
+    const panelBox = await boundingBox(availabilityIntro);
+    expect((await boundingBox(nextStepNote)).y).toBeGreaterThan(panelBox.y + panelBox.height);
     await expect(next).toBeInViewport();
   }
   await page.setViewportSize({ width: 320, height: 425 });
@@ -1420,8 +1453,8 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   for (const width of [320, 1200]) {
     await page.setViewportSize({ width, height: 425 });
     for (const [name, question] of [['Phone number', 'Who can see my phone number?'], ['Email address', 'Who can see my email?']]) {
-      const field = await page.getByRole('textbox', { name, exact: true }).boundingBox();
-      const audience = await page.getByRole('combobox', { name: question, exact: true }).boundingBox();
+      const field = await boundingBox(page.getByRole('textbox', { name, exact: true }));
+      const audience = await boundingBox(page.getByRole('combobox', { name: question, exact: true }));
       expect(audience.y - (field.y + field.height), name + ' gap at ' + width + 'px').toBeGreaterThanOrEqual(10);
     }
   }
@@ -1429,8 +1462,8 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(page.getByRole('switch', { name: 'Show when I’m available to call' })).toBeChecked();
   await expect(await page.request.patch(`${app.origin}/api/me`, { data: { shareChat: false } })).toBeOK();
 
-  const patchStarted = Promise.withResolvers();
-  const releasePatch = Promise.withResolvers();
+  const patchStarted = Promise.withResolvers<void>();
+  const releasePatch = Promise.withResolvers<void>();
   await page.route('**/api/me', async route => {
     patchStarted.resolve();
     await releasePatch.promise;
@@ -1563,7 +1596,7 @@ app('the Setup Wizard pins progress and actions while long step content scrolls'
     const initialBoxes = [];
     for (const element of pinned) {
       await expect(element).toBeInViewport({ ratio: 1 });
-      initialBoxes.push(await element.boundingBox());
+      initialBoxes.push(await boundingBox(element));
     }
     const last = page.getByRole('region', { name: 'Just one day' }).getByRole('button', { name: 'Add a one-time date' });
     await expect(last).not.toBeInViewport();
@@ -1571,7 +1604,7 @@ app('the Setup Wizard pins progress and actions while long step content scrolls'
     await expect(last).toBeInViewport({ ratio: 1 });
     for (const [index, element] of pinned.entries()) {
       await expect(element).toBeInViewport({ ratio: 1 });
-      expect(await element.boundingBox()).toEqual(initialBoxes[index]);
+      expect(await boundingBox(element)).toEqual(initialBoxes[index]);
     }
     if (viewport.width === 320) {
       const lastWeekly = page.getByRole('group', { name: 'Weekly window 5' });
@@ -1590,10 +1623,10 @@ app('the Setup Wizard pins progress and actions while long step content scrolls'
     if (viewport.width === 320) {
       await page.evaluate(() => {
         Object.defineProperty(window.visualViewport, 'height', { value: 260, configurable: true });
-        window.visualViewport.dispatchEvent(new Event('resize'));
+        window.visualViewport!.dispatchEvent(new Event('resize'));
       });
       await expect.poll(async () => {
-        const { y, height } = await next.boundingBox();
+        const { y, height } = await boundingBox(next);
         return y + height;
       }).toBeLessThanOrEqual(260);
     }
@@ -1606,6 +1639,7 @@ app('the Setup Wizard preloads a profile photo and saves changes when the bio st
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 160;
     const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Expected a canvas context');
     ctx.fillStyle = '#008888';
     ctx.fillRect(0, 0, 160, 160);
     const existing = canvas.toDataURL('image/jpeg').split(',')[1];
@@ -1639,7 +1673,10 @@ app('the Setup Wizard preloads a profile photo and saves changes when the bio st
   const replacement = { name: 'replacement.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') };
   await input.setInputFiles(replacement);
   await expect(preview).toHaveAttribute('src', /^data:image[/]jpeg;base64,/);
-  await expect.poll(() => preview.evaluate(img => [img.naturalWidth, img.naturalHeight])).toEqual([160, 160]);
+  await expect.poll(() => preview.evaluate(node => {
+    const img = node as HTMLImageElement;
+    return [img.naturalWidth, img.naturalHeight];
+  })).toEqual([160, 160]);
   await expect(page.getByRole('button', { name: 'Skip for now' })).toHaveCount(0);
   await page.getByRole('link', { name: 'Close setup', exact: true }).click();
   await expect(page).toHaveURL(app.origin + '/profile');
@@ -1725,14 +1762,14 @@ app('mobile Crew cards fit shared contact details and call availability without 
           if (emailAudience === 'everyone') await expect(emailRow).toHaveAttribute('href', `mailto:${email}`);
           else await expect(emailRow).toHaveCount(0);
           if (phoneAudience === 'everyone' && emailAudience === 'everyone') {
-            const phoneBox = await phoneRow.boundingBox();
-            const emailBox = await emailRow.boundingBox();
+            const phoneBox = await boundingBox(phoneRow);
+            const emailBox = await boundingBox(emailRow);
             expect(phoneBox.y + phoneBox.height).toBeLessThanOrEqual(emailBox.y);
             expect(emailBox.x).toBe(phoneBox.x);
             expect(emailBox.width).toBe(phoneBox.width);
           }
           await expect(card.getByText(/hidden|not shared/i)).toHaveCount(0);
-          const cardBox = await card.boundingBox();
+          const cardBox = await boundingBox(card);
           expect(cardBox.x).toBeGreaterThanOrEqual(0);
           expect(cardBox.x + cardBox.width).toBeLessThanOrEqual(320);
           expect(await card.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
@@ -1765,7 +1802,7 @@ app('signed-in header stays visible and its logo opens Meetups', async ({ app, p
     await skipLink.focus();
     await skipLink.press('Enter');
     await expect(main).toBeFocused();
-    await expect.poll(async () => (await main.boundingBox()).y).toBeGreaterThanOrEqual((await header.boundingBox()).height);
+    await expect.poll(async () => (await boundingBox(main)).y).toBeGreaterThanOrEqual((await boundingBox(header)).height);
   }
 
   await header.getByRole('link', { name: /Virtue Crew/ }).click();
@@ -1775,11 +1812,14 @@ app('signed-in header stays visible and its logo opens Meetups', async ({ app, p
 app('notification switches request permission only when enabled and save device choices', async ({ app, page }) => {
   const context = page.context();
   await context.addInitScript(() => {
-    let permission = localStorage.getItem('pushPermission') ?? 'default';
-    const subscription = {
+    let permission = (localStorage.getItem('pushPermission') ?? 'default') as NotificationPermission;
+    const subscription: PushSubscription = {
       endpoint: 'https://push.example.test/virtue-crew-e2e',
+      expirationTime: null,
+      options: { applicationServerKey: null, userVisibleOnly: true },
+      getKey() { return null; },
       toJSON() { return { endpoint: this.endpoint, keys: { auth: 'test-auth', p256dh: 'test-key' } }; },
-      async unsubscribe() { localStorage.removeItem('pushSubscribed'); },
+      async unsubscribe() { localStorage.removeItem('pushSubscribed'); return true; },
     };
     Object.defineProperty(Notification, 'permission', { get: () => window.blockPush ? 'denied' : permission });
     Notification.requestPermission = async () => {
@@ -1795,7 +1835,7 @@ app('notification switches request permission only when enabled and save device 
       return subscription;
     };
   });
-  let categories = [];
+  let categories: string[] = [];
   await context.route(`${app.origin}/api/notifications/key`, route => route.fulfill({ json: { publicKey: 'AQID' } }));
   await context.route(`${app.origin}/api/notifications/status`, route => route.fulfill({ json: { categories } }));
   await context.route(`${app.origin}/api/notifications/preferences`, async route => {
@@ -1865,7 +1905,7 @@ app('profile save stays fixed without covering profile controls', async ({ app, 
   const signOut = page.getByRole('button', { name: 'Sign out' });
   const mobileToolbar = page.locator('.mobile-tabbar');
   await expect(save).toBeVisible();
-  const box = locator => locator.evaluate(element => {
+  const box = (locator: Locator) => locator.evaluate(element => {
     const { x, y, width, bottom } = element.getBoundingClientRect();
     return { x, y, width, bottom };
   });
@@ -1874,7 +1914,7 @@ app('profile save stays fixed without covering profile controls', async ({ app, 
   const desktopBefore = await box(save);
   expect(desktopBefore.x).toBeCloseTo(desktopForm.x, 0);
   expect(desktopBefore.width).toBeCloseTo(desktopForm.width, 0);
-  expect(desktopBefore.bottom).toBeCloseTo(page.viewportSize().height, 0);
+  expect(desktopBefore.bottom).toBeCloseTo(page.viewportSize()!.height, 0);
   await signOut.scrollIntoViewIfNeeded();
   const desktopAfter = await box(save);
   expect(desktopAfter).toEqual(desktopBefore);
@@ -2114,6 +2154,7 @@ app('profile photos preview, persist across restart, and return to initials when
       canvas.width = 320;
       canvas.height = 200;
       const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Expected a canvas context');
       ctx.fillStyle = '#db6247';
       ctx.fillRect(60, 0, 200, 200);
       return canvas.toDataURL().split(',')[1];
@@ -2123,10 +2164,14 @@ app('profile photos preview, persist across restart, and return to initials when
     await (await chooser).setFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
     const preview = profilePhoto.locator('img');
     await expect(preview).toHaveAttribute('src', /^data:image\/jpeg;base64,/);
-    await expect.poll(() => preview.evaluate(img => [img.naturalWidth, img.naturalHeight])).toEqual([160, 160]);
+    await expect.poll(() => preview.evaluate(node => {
+      const img = node as HTMLImageElement;
+      return [img.naturalWidth, img.naturalHeight];
+    })).toEqual([160, 160]);
     const edge = await preview.evaluate(img => {
       const ctx = document.createElement('canvas').getContext('2d');
-      ctx.drawImage(img, 0, 0);
+      if (!ctx) throw new Error('Expected a canvas context');
+      ctx.drawImage(img as HTMLImageElement, 0, 0);
       return Array.from(ctx.getImageData(2, 80, 1, 1).data.slice(0, 3));
     });
     expect(edge[0]).toBeGreaterThan(200);
@@ -2134,6 +2179,7 @@ app('profile photos preview, persist across restart, and return to initials when
     expect(await (await page.request.get(`${app.origin}/api/me`)).json()).toMatchObject({ photoUrl: null });
     await save();
     const savedUrl = await preview.getAttribute('src');
+    assert.ok(savedUrl);
     expect(savedUrl).toMatch(/^\/api\/crew\//);
     expect((await guest.request.get(`${app.origin}${savedUrl}`)).status()).toBe(401);
 
@@ -2147,7 +2193,7 @@ app('profile photos preview, persist across restart, and return to initials when
     await page.goto(`${origin}/crew`);
     const card = page.getByRole('listitem').filter({ hasText: username });
     await expect(card.locator('img')).toHaveAttribute('src', savedUrl);
-    await expect.poll(() => card.locator('img').evaluate(img => img.naturalWidth)).toBe(160);
+    await expect.poll(() => card.locator('img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(160);
     await page.getByRole('link', { name: 'Profile', exact: true }).filter({ visible: true }).click();
     await expect(profilePhoto.getByRole('button', { name: 'Change photo' })).toBeVisible();
     await profilePhoto.getByRole('button', { name: 'Remove' }).click();
@@ -2247,7 +2293,7 @@ app('Admin Changelog restores a deep link and renders release history for admins
       await expect(developerTab).toBeInViewport();
       await expect.poll(() => developerTab.evaluate(link => {
         const tab = link.getBoundingClientRect();
-        const strip = link.parentElement.getBoundingClientRect();
+        const strip = link.parentElement!.getBoundingClientRect();
         return Math.max(strip.left - tab.left, tab.right - strip.right);
       })).toBeLessThanOrEqual(1);
     }
@@ -2304,12 +2350,12 @@ app('signed-in members can read and dismiss the header changelog on desktop and 
     ` });
     for (const width of [561, 760, 1200, 1201, 1280]) {
       await admin.setViewportSize({ width, height: 425 });
-      const tagline = await admin.getByText('One day at a time, together.', { exact: true }).boundingBox();
+      const tagline = await boundingBox(admin.getByText('One day at a time, together.', { exact: true }));
       const nav = admin.getByRole('navigation', { name: 'Main navigation' });
       const rows = await nav.getByRole('link').evaluateAll(links => links.map(link => link.getBoundingClientRect().top));
       expect(new Set(rows).size, `Navigation wraps at ${width}px`).toBe(1);
       const lastLink = nav.getByRole('link', { name: 'Admin' });
-      const navBox = await nav.boundingBox();
+      const navBox = await boundingBox(nav);
       expect(tagline.width).toBeGreaterThan(0);
       expect(navBox.x + navBox.width).toBeLessThanOrEqual(width);
       expect(navBox.x + navBox.width <= tagline.x || navBox.y >= tagline.y + tagline.height,
@@ -2329,9 +2375,9 @@ app('signed-in members can read and dismiss the header changelog on desktop and 
   await expect(logo.getByRole('button')).toHaveCount(0);
   for (const width of [320, 560, 561, 760, 1200, 1201, 1280]) {
     await page.setViewportSize({ width, height: 425 });
-    const brandBox = await logo.boundingBox();
-    const versionBox = await trigger.boundingBox();
-    const taglineBox = await tagline.boundingBox();
+    const brandBox = await boundingBox(logo);
+    const versionBox = await boundingBox(trigger);
+    const taglineBox = await boundingBox(tagline);
     expect(versionBox.x - brandBox.x - brandBox.width).toBeGreaterThanOrEqual(0);
     expect(versionBox.x - brandBox.x - brandBox.width).toBeLessThan(12);
     expect(versionBox.x + versionBox.width).toBeLessThan(taglineBox.x);
@@ -2356,7 +2402,7 @@ app('signed-in members can read and dismiss the header changelog on desktop and 
     await expect(close).toBeFocused();
     await expect(close).toHaveCSS('display', 'grid');
     await expect(releases.first()).toBeInViewport();
-    const bounds = await dialog.boundingBox();
+    const bounds = await boundingBox(dialog);
     expect(bounds.x).toBeGreaterThanOrEqual(0);
     expect(bounds.y).toBeGreaterThanOrEqual(0);
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
@@ -2389,10 +2435,10 @@ app('signed-in members can read and dismiss the header changelog on desktop and 
   }
   await trigger.click();
   await close.evaluate(button => {
-    const versionButton = document.querySelector('button[aria-label^="Open changelog"]');
-    const closed = new Promise(resolve => button.closest('dialog').addEventListener('close', resolve, { once: true }));
-    button.click();
-    versionButton.click();
+    const versionButton = document.querySelector<HTMLButtonElement>('button[aria-label^="Open changelog"]');
+    const closed = new Promise(resolve => button.closest('dialog')!.addEventListener('close', resolve, { once: true }));
+    (button as HTMLButtonElement).click();
+    versionButton!.click();
     return closed;
   });
   await expect(releases.first()).toBeInViewport();
@@ -2417,8 +2463,8 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     await signIn(admin, username);
     await expect(admin.getByRole('banner').getByText('One day at a time, together.', { exact: true })).toBeVisible();
     await admin.setViewportSize({ width: 760, height: 900 });
-    const navBox = await admin.locator('.primary-nav a').last().boundingBox();
-    const taglineBox = await admin.locator('.tagline').boundingBox();
+    const navBox = await boundingBox(admin.locator('.primary-nav a').last());
+    const taglineBox = await boundingBox(admin.locator('.tagline'));
     expect(navBox.x + navBox.width <= taglineBox.x || navBox.y >= taglineBox.y + taglineBox.height).toBe(true);
     await admin.setViewportSize({ width: 1280, height: 720 });
     const crewLink = admin.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Crew', exact: true });
@@ -2518,7 +2564,7 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     await secondWindow.getByLabel('Until', { exact: true }).fill('19:00');
     await next.click();
     await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 6 of 9');
-    const freeTime = await (await user.request.get(`${app.origin}/api/me/availability`)).json();
+    const freeTime: { weekly: unknown; windows: { start: string; end: string }[] } = await (await user.request.get(`${app.origin}/api/me/availability`)).json();
     expect(freeTime.weekly).toEqual([
       { days: [2], start: '09:00', end: '10:00', exceptions: [] },
       { days: [2], start: '18:00', end: '19:00', exceptions: [] },
@@ -2564,8 +2610,9 @@ app('an admin can check notification status and queue a test from a member card'
   await expect(await page.request.post(list, { data: {
     username: 'test-target', password, displayName: 'Test Target',
   } })).toBeOK();
-  const members = await (await page.request.get(list)).json();
+  const members: { id: number; username: string }[] = await (await page.request.get(list)).json();
   const target = members.find(member => member.username === 'test-target');
+  assert.ok(target);
   let enabled = true;
   await page.route(list, route => route.fulfill({ json: members.map(member => ({
     ...member, notificationsEnabled: member.id === target.id && enabled,
@@ -2577,12 +2624,12 @@ app('an admin can check notification status and queue a test from a member card'
   await expect(page.getByRole('row', { name: /e2e-admin/ }).getByRole('cell', { name: 'Not enabled', exact: true })).toBeVisible();
 
   await page.getByRole('link', { name: 'Members', exact: true }).click();
-  const card = name => page.getByRole('listitem').filter({ hasText: `@${name}` });
-  const send = name => card(name).getByRole('button', { name: 'Send test notification' });
+  const card = (name: string) => page.getByRole('listitem').filter({ hasText: `@${name}` });
+  const send = (name: string) => card(name).getByRole('button', { name: 'Send test notification' });
   await expect(send(username)).toBeDisabled();
   const targetButton = send('test-target');
   let requests = 0;
-  const waitForRelease = Promise.withResolvers();
+  const waitForRelease = Promise.withResolvers<void>();
   await page.route(`${list}/${target.id}/test-notification`, async route => {
     expect(route.request().method()).toBe('POST');
     requests++;
@@ -2652,18 +2699,20 @@ app('a reactivated crew member can sign in with their existing admin access', as
 
 app('member actions evenly fill one row with the test notification below at phone and desktop widths', async ({ app, page }) => {
   const origin = await app.configureRoot();
-  const login = name => page.request.post(`${origin}/api/auth/login`, { data: { username: name, password } });
+  const login = (name: string) => page.request.post(`${origin}/api/auth/login`, { data: { username: name, password } });
   await expect(await login(username)).toBeOK();
   for (const name of ['layout-active', 'layout-inactive']) {
     await expect(await page.request.post(`${origin}/api/admin/members`, {
       data: { username: name, password, displayName: name },
     })).toBeOK();
   }
-  const members = await (await page.request.get(`${origin}/api/admin/members`)).json();
-  const inactiveId = members.find(member => member.username === 'layout-inactive').id;
+  const members: { id: number; username: string }[] = await (await page.request.get(`${origin}/api/admin/members`)).json();
+  const inactive = members.find(member => member.username === 'layout-inactive');
+  assert.ok(inactive);
+  const inactiveId = inactive.id;
   await expect(await page.request.patch(`${origin}/api/admin/members/${inactiveId}`, { data: { active: false } })).toBeOK();
 
-  async function checkRow(name, count) {
+  async function checkRow(name: string, count: number) {
     const card = page.getByRole('listitem').filter({ hasText: '@' + name });
     await expect(card.locator('.member-actions').getByRole('button')).toHaveCount(count);
     const testButton = card.getByRole('button', { name: 'Send test notification', exact: true });
@@ -2683,7 +2732,7 @@ app('member actions evenly fill one row with the test notification below at phon
       };
     });
     expect(buttons[0].left).toBeCloseTo(left, 0);
-    expect(buttons.at(-1).right).toBeCloseTo(right, 0);
+    expect(buttons[buttons.length - 1].right).toBeCloseTo(right, 0);
     for (const button of buttons) {
       expect(button.top).toBeCloseTo(buttons[0].top);
       expect(button.width).toBeCloseTo(buttons[0].width, 0);
@@ -2715,8 +2764,8 @@ app('only root can permanently delete a member after confirmation', async ({ app
   const ordinary = await browser.newPage();
   const author = await browser.newContext();
   const offlineViewer = await browser.newPage();
-  const memberRow = current => current.getByRole('listitem').filter({ hasText: '@alexr' });
-  const deleteAccount = row => row.getByRole('button', { name: 'Delete account…', exact: true });
+  const memberRow = (current: Page) => current.getByRole('listitem').filter({ hasText: '@alexr' });
+  const deleteAccount = (row: Locator) => row.getByRole('button', { name: 'Delete account…', exact: true });
   try {
     await ordinary.goto(`${origin}/admin/members`);
     await signIn(ordinary, username);
@@ -2878,7 +2927,7 @@ app('an admin can name an invite recipient and copy an invitation with or withou
   await name.fill('   ');
   await generate.click();
   await expect(page.getByText('No invitations yet.')).toBeVisible();
-  expect(await name.evaluate(input => input.validity.valid)).toBe(false);
+  expect(await name.evaluate(input => (input as HTMLInputElement).validity.valid)).toBe(false);
   await name.fill(`  ${recipient}  `);
   await generate.click();
 
@@ -2886,6 +2935,7 @@ app('an admin can name an invite recipient and copy an invitation with or withou
   const preview = invitation.getByRole('textbox');
   await expect(includeMessage).toBeChecked();
   const url = (await preview.inputValue()).split('\n').at(-1);
+  assert.ok(url);
   expect(new URL(url).origin).toBe(app.origin);
   expect(new URL(url).pathname).toMatch(/^\/join\/[^/]+$/);
   const fullInvite = `Hey, ${recipient}!\n\n${message}\n\n${url}`;
@@ -2919,7 +2969,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
   const future = new Date(Date.now() + 3 * 86_400_000);
   future.setUTCDate(future.getUTCDate() + (3 - future.getUTCDay() + 7) % 7);
   const date = future.toISOString().slice(0, 10);
-  const resumeStream = Promise.withResolvers();
+  const resumeStream = Promise.withResolvers<void>();
 
   try {
     await admin.goto(`${app.origin}/admin/invites`);
@@ -2993,7 +3043,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(admin.getByRole('main').getByText('e2e-member', { exact: true })).toHaveCount(0);
     const memberCard = admin.getByRole('listitem').filter({ has: admin.getByRole('link', { name: displayName, exact: true }) });
     await expect(memberCard.getByText('Available to call', { exact: true })).toHaveCount(0);
-    const crew = await (await adminDevice.request.get(`${app.origin}/api/crew`)).json();
+    const crew: { displayName: string }[] = await (await adminDevice.request.get(`${app.origin}/api/crew`)).json();
     expect(crew.find(person => person.displayName === displayName)).toMatchObject({ phone: null, availableToChat: false });
     expect(JSON.stringify(crew)).not.toContain('Northwest');
 
@@ -3118,7 +3168,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(organizerRow.getByText(/Proposed/)).toBeVisible();
     await expect(organizerRow.getByRole('button')).toHaveCount(0);
 
-    async function expectCompactReplies(page, minimum, maximum) {
+    async function expectCompactReplies(page: Page, minimum: number, maximum: number) {
       const options = page.getByRole('group', { name: `Reply to ${meetup}` }).getByRole('button');
       await expect(options).toHaveCount(3);
       const boxes = await options.evaluateAll(buttons => buttons.map(button => {
@@ -3158,18 +3208,18 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     const meetupTitle = meetupLink.getByText(meetup, { exact: true });
     const fit = meetupRow.getByText('Fits your schedule', { exact: true });
     await expect(fit).toBeVisible();
-    expect((await fit.boundingBox()).x).toBe((await meetupTitle.boundingBox()).x);
+    expect((await boundingBox(fit)).x).toBe((await boundingBox(meetupTitle)).x);
     await expect(fit).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     const replies = [
       meetupRow.getByRole('button', { name: 'Can make it' }),
       meetupRow.getByRole('button', { name: 'Maybe' }),
       meetupRow.getByRole('button', { name: 'Can’t make it' }),
     ];
-    const linkBox = await meetupLink.boundingBox();
+    const linkBox = await boundingBox(meetupLink);
     for (const [index, reply] of replies.entries()) {
       await expect(reply).toHaveAttribute('aria-pressed', 'false');
       await expect(reply).toHaveAttribute('title', ['Can make it', 'Maybe', 'Can’t make it'][index]);
-      const box = await reply.boundingBox();
+      const box = await boundingBox(reply);
       expect(box.width).toBeGreaterThanOrEqual(44);
       expect(box.height).toBeGreaterThanOrEqual(44);
       expect(box.x).toBeGreaterThanOrEqual(linkBox.x + linkBox.width);
@@ -3187,8 +3237,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(replies[0]).not.toHaveCSS('color', neutralColor);
     await expect(replies[1]).toHaveCSS('color', neutralColor);
     await expect(replies[2]).toHaveCSS('color', neutralColor);
-    let releaseRefresh;
-    const refreshGate = new Promise(resolve => { releaseRefresh = resolve; });
+    const { promise: refreshGate, resolve: releaseRefresh } = Promise.withResolvers<void>();
     await member.route('**/api/meetups', async route => {
       await refreshGate;
       await route.continue();
@@ -3232,9 +3281,9 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(meetupRow.getByRole('status')).toHaveText('The proposed time changed. Refresh and try again.');
     const mismatch = meetupRow.getByText('Doesn’t fit your schedule', { exact: true });
     await expect(mismatch).toBeVisible();
-    const mismatchBox = await mismatch.boundingBox();
-    const rowBox = await meetupRow.boundingBox();
-    expect(mismatchBox.x).toBe((await meetupTitle.boundingBox()).x);
+    const mismatchBox = await boundingBox(mismatch);
+    const rowBox = await boundingBox(meetupRow);
+    expect(mismatchBox.x).toBe((await boundingBox(meetupTitle)).x);
     expect(mismatchBox.x + mismatchBox.width).toBeLessThan(rowBox.x + rowBox.width);
     await expect(mismatch).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     for (const name of ['Can make it', 'Maybe', 'Can’t make it']) {
@@ -3276,7 +3325,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await memberList.goto(`${app.origin}/meetups`);
     await expect(memberList.getByRole('heading', { name: 'Finding a time', exact: true })).toBeVisible();
     const reconnectingList = await memberDevice.newPage();
-    const reconnectRequested = Promise.withResolvers();
+    const reconnectRequested = Promise.withResolvers<void>();
     let firstConnection = true;
     await reconnectingList.route('**/api/meetups/events', async route => {
       if (firstConnection) {
@@ -3309,7 +3358,9 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(admin.getByRole('link', { name: 'Add to Google Calendar', exact: true })).toBeVisible();
     await expect(admin.getByLabel('Meetup link')).toHaveCount(0);
     await expect(admin.getByText('Coffee shop patio', { exact: true })).toBeVisible();
-    const googleCalendar = new URL(await admin.getByRole('link', { name: 'Add to Google Calendar', exact: true }).getAttribute('href'));
+    const calendarLink = await admin.getByRole('link', { name: 'Add to Google Calendar', exact: true }).getAttribute('href');
+    assert.ok(calendarLink);
+    const googleCalendar = new URL(calendarLink);
     expect(googleCalendar.origin + googleCalendar.pathname).toBe('https://calendar.google.com/calendar/r/eventedit');
     expect(googleCalendar.searchParams.get('action')).toBe('TEMPLATE');
     expect(googleCalendar.searchParams.get('text')).toBe(meetup);
@@ -3320,7 +3371,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     const download = await calendarFile;
     expect(download.suggestedFilename()).toBe('meetup.ics');
     const calendar = await readFile(await download.path(), 'utf8');
-    expect(googleCalendar.searchParams.get('dates')).toBe(`${calendar.match(/\r\nDTSTART:([^\r\n]+)/)[1]}/${calendar.match(/\r\nDTEND:([^\r\n]+)/)[1]}`);
+    expect(googleCalendar.searchParams.get('dates')).toBe(`${calendar.match(/\r\nDTSTART:([^\r\n]+)/)![1]}/${calendar.match(/\r\nDTEND:([^\r\n]+)/)![1]}`);
     expect(calendar).toContain(`SUMMARY:${meetup}`);
     expect(calendar).toContain('LOCATION:Coffee shop patio');
     expect(calendar).toContain(`URL:${app.origin}${path}`);

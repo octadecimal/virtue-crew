@@ -1,8 +1,9 @@
-import { useHookstate } from '@hookstate/core';
+import { useHookstate, type Immutable, type State } from '@hookstate/core';
 import { Plus, X } from 'lucide-react';
-import { useId, useRef } from 'react';
+import { useId, useRef, type ChangeEvent, type ChangeEventHandler, type ComponentPropsWithoutRef, type FormEvent } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { useAction, useResource } from './api';
+import { useAction, useResource, type ApiRequest } from './api';
+import type { AppContext } from './app-types';
 import { availabilityEndDate, availabilityInput, availabilityWindow, selectedOccurrence } from './availability.ts';
 import { pacificInput, pacificInstants } from './time.ts';
 import { Button, Feedback, Field, Intro, Loading, RequestError } from './ui';
@@ -10,15 +11,25 @@ import { Button, Feedback, Field, Intro, Loading, RequestError } from './ui';
 const daysOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const displayDays = [1, 2, 3, 4, 5, 6, 0];
 const overnightExplanation = 'An earlier end time continues into the next day.';
-const isEarlierTime = (start, end) => Boolean(start && end && end < start);
-const weekdayOf = (date) => new Date(`${date}T00:00:00Z`).getUTCDay();
-const windowsByTime = (windows) => new Map(windows.map((window) => [`${window.start}/${window.end}`, window]));
-const weeklySignature = (rules) => JSON.stringify(rules, ['days', 'start', 'end', 'exceptions', 'date']);
+type TimeWindow = { start: string; end: string };
+type DateOverride = { date: string; start: string | null; end: string | null };
+type WeeklyRule = TimeWindow & { days: number[]; exceptions: DateOverride[] };
+export type Availability = { windows: TimeWindow[]; weekly: WeeklyRule[] };
+
+type DateOverrideRow = DateOverride & { id: number };
+type WeeklyRuleRow = Omit<WeeklyRule, 'exceptions'> & { id: number; exceptions: DateOverrideRow[]; focus?: boolean };
+type TimeWindowRow = ReturnType<typeof availabilityInput> & { id: number; focus?: boolean };
+type RowControls = { index: number; remove: () => void; inSetup: boolean };
+
+const isEarlierTime = (start: string | null, end: string | null) => Boolean(start && end && end < start);
+const weekdayOf = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
+const windowsByTime = (windows: TimeWindow[]) => new Map(windows.map((window) => [`${window.start}/${window.end}`, window]));
+const weeklySignature = (rules: Immutable<WeeklyRule[]>) => JSON.stringify(rules, ['days', 'start', 'end', 'exceptions', 'date']);
 let nextRow = 0;
 
 export function FreeTime() {
-  const { api } = useOutletContext();
-  const { data, error, refresh } = useResource('/me/availability', api);
+  const { api } = useOutletContext<AppContext>();
+  const { data, error, refresh } = useResource<Availability>('/me/availability', api);
   const save = useAction();
 
   return (
@@ -32,24 +43,28 @@ export function FreeTime() {
   );
 }
 
-export function FreeTimeEditor({ data, api, save, onSave, formId }) {
-  const windows = useHookstate(() => data.windows.map((window) => ({ ...availabilityInput(window), id: ++nextRow })));
-  const weekly = useHookstate(() => data.weekly.map((rule) => ({
+type FreeTimeEditorProps = { data: Availability; api: ApiRequest; save: ReturnType<typeof useAction>; onSave?: (hasFreeTime: boolean) => void | Promise<void>; formId?: string };
+
+export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEditorProps) {
+  const windows = useHookstate<TimeWindowRow[]>(() => data.windows.map((window) => ({ ...availabilityInput(window), id: ++nextRow })));
+  const weekly = useHookstate<WeeklyRuleRow[]>(() => data.weekly.map((rule) => ({
     ...rule, id: ++nextRow, exceptions: rule.exceptions.map((change) => ({ ...change, id: ++nextRow })),
   })));
-  const saved = useRef(null);
+  const saved = useRef<{ windows: ReturnType<typeof windowsByTime>; weekly: string } | null>(null);
   if (!saved.current) saved.current = { windows: windowsByTime(data.windows), weekly: weeklySignature(data.weekly) };
   const today = pacificInput(Date.now()).date;
   const inSetup = Boolean(onSave);
 
-  function submit(event) {
+  function submit(event: FormEvent<HTMLFormElement>) {
+    const previous = saved.current;
     event.preventDefault();
+    if (!previous) return;
     save.run(async () => {
       const dates = windows.get({ noproxy: true }).map((row, index) => {
         try {
           return availabilityWindow(row);
         } catch (error) {
-          throw new Error(`Window ${index + 1}: ${error.message}`);
+          throw new Error(`Window ${index + 1}: ${error instanceof Error ? error.message : String(error)}`);
         }
       });
       const rules = weekly.get({ noproxy: true }).map(({ days, start, end, exceptions }, index) => {
@@ -67,9 +82,9 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }) {
         };
       });
       const current = { windows: windowsByTime(dates), weekly: weeklySignature(rules) };
-      const add = [...current.windows].filter(([key]) => !saved.current.windows.has(key)).map(([, window]) => window);
-      const remove = [...saved.current.windows].filter(([key]) => !current.windows.has(key)).map(([, window]) => window);
-      const weeklyChanged = current.weekly !== saved.current.weekly;
+      const add = [...current.windows].filter(([key]) => !previous.windows.has(key)).map(([, window]) => window);
+      const remove = [...previous.windows].filter(([key]) => !current.windows.has(key)).map(([, window]) => window);
+      const weeklyChanged = current.weekly !== previous.weekly;
       if (add.length || remove.length || weeklyChanged) {
         await api('/me/availability', { method: 'PATCH', body: { add, remove, weekly: weeklyChanged ? rules : undefined } });
         saved.current = current;
@@ -121,7 +136,7 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }) {
   );
 }
 
-function Select({ label, children, ...props }) {
+function Select({ label, children, ...props }: ComponentPropsWithoutRef<'select'> & { label: string }) {
   return (
     <label className="field">
       <span>{label}</span>
@@ -130,7 +145,7 @@ function Select({ label, children, ...props }) {
   );
 }
 
-function WeeklyRow({ row, index, disabled, remove, inSetup }) {
+function WeeklyRow({ row, index, disabled, remove, inSetup }: RowControls & { row: State<WeeklyRuleRow>; disabled: boolean }) {
   const { days, start, end, focus } = row.get({ noproxy: true });
 
   return (
@@ -168,7 +183,7 @@ function WeeklyRow({ row, index, disabled, remove, inSetup }) {
   );
 }
 
-function DateChange({ change, index, remove, inSetup }) {
+function DateChange({ change, index, remove, inSetup }: RowControls & { change: State<DateOverrideRow> }) {
   const { date, start, end } = change.get({ noproxy: true });
   const replace = start !== null;
   return (
@@ -188,7 +203,7 @@ function DateChange({ change, index, remove, inSetup }) {
       </Button>
       {replace && <div className="replacement-hours">
         <Field label="Start time" type="time" required value={start} onChange={(event) => change.start.set(event.target.value)} />
-        <Field label="End time" type="time" required value={end}
+        <Field label="End time" type="time" required value={end ?? ''}
           hint={inSetup && isEarlierTime(start, end) ? overnightExplanation : undefined}
           onChange={(event) => change.end.set(event.target.value)} />
       </div>}
@@ -196,16 +211,16 @@ function DateChange({ change, index, remove, inSetup }) {
   );
 }
 
-function WindowRow({ row, index, disabled, remove, inSetup }) {
+function WindowRow({ row, index, disabled, remove, inSetup }: RowControls & { row: State<TimeWindowRow>; disabled: boolean }) {
   const id = useId();
   const value = row.get({ noproxy: true });
   const endDate = availabilityEndDate(value);
   const startOptions = pacificInstants(value.date, value.start);
   const endOptions = pacificInstants(endDate, value.end);
   const showEndDate = Boolean(value.endDate || (value.start && value.end && value.end <= value.start));
-  const changeStartDate = (event) => row.merge({ date: event.target.value, endDate: '', startInstant: '', endInstant: '' });
-  const changeStartTime = (event) => row.merge({ start: event.target.value, startInstant: '', endInstant: '' });
-  const changeEndTime = (event) => row.merge({ end: event.target.value, endInstant: '' });
+  const changeStartDate = (event: ChangeEvent<HTMLInputElement>) => row.merge({ date: event.target.value, endDate: '', startInstant: '', endInstant: '' });
+  const changeStartTime = (event: ChangeEvent<HTMLInputElement>) => row.merge({ start: event.target.value, startInstant: '', endInstant: '' });
+  const changeEndTime = (event: ChangeEvent<HTMLInputElement>) => row.merge({ end: event.target.value, endInstant: '' });
 
   return (
     <fieldset className="panel window-row" disabled={disabled} aria-label={`Window ${index + 1}`}>
@@ -235,7 +250,9 @@ function WindowRow({ row, index, disabled, remove, inSetup }) {
   );
 }
 
-function Occurrence({ id, label, options, value, onChange }) {
+function Occurrence({ id, label, options, value, onChange }: {
+  id: string; label: string; options: readonly string[]; value: string; onChange: ChangeEventHandler<HTMLSelectElement>;
+}) {
   return (
     <div className="field mt-2">
       <label htmlFor={id}>{label}</label>

@@ -1,10 +1,11 @@
 import { Mail, MessageCircle, Phone } from 'lucide-react';
 import { useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { useResource } from './api';
+import { Link, type LinkProps } from 'react-router-dom';
+import { useResource, type ApiRequest } from './api';
+import type { CrewMember } from './app-types';
 
-export function useCrewProfile(id, api) {
-  const resource = useResource(`/crew/${encodeURIComponent(id)}`, api);
+export function useCrewProfile(id: string | number | undefined, api: ApiRequest) {
+  const resource = useResource<CrewMember>(`/crew/${encodeURIComponent(String(id))}`, api);
   const { refresh } = resource;
   useEffect(() => {
     const timer = setInterval(refresh, 30_000);
@@ -13,7 +14,7 @@ export function useCrewProfile(id, api) {
   return resource;
 }
 
-export function CrewContact({ person, directory }) {
+export function CrewContact({ person, directory }: { person: CrewMember; directory?: boolean }) {
   const phoneIcon = directory && <Phone className="crew-contact-icon" size={14} aria-hidden="true" />;
   const emailIcon = directory && <Mail className="crew-contact-icon" size={14} aria-hidden="true" />;
   return (
@@ -37,7 +38,7 @@ export function CrewContact({ person, directory }) {
   );
 }
 
-export function CrewProfileDetails({ person, heading: Heading = 'h2' }) {
+export function CrewProfileDetails({ person, heading: Heading = 'h2' }: { person: CrewMember; heading?: 'h2' | 'h3' }) {
   return (
     <>
       {person.aboutMe && (
@@ -56,7 +57,7 @@ export function CrewProfileDetails({ person, heading: Heading = 'h2' }) {
   );
 }
 
-export function PrivateMessage({ person, viewerId, onClick }) {
+export function PrivateMessage({ person, viewerId, onClick }: { person: Pick<CrewMember, 'id'>; viewerId: number; onClick?: LinkProps['onClick'] }) {
   if (person.id === viewerId) return null;
   return <Link to={`/chat/dm/${person.id}`} className="button primary mt-4 w-full" onClick={onClick}>
     <MessageCircle size={16} aria-hidden="true" />Send Private Message

@@ -1,24 +1,25 @@
-const assert = require('node:assert/strict');
-const { execFileSync, spawnSync } = require('node:child_process');
-const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
-const { tmpdir } = require('node:os');
-const { resolve, join } = require('node:path');
-const { test } = require('node:test');
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
-const script = resolve(__dirname, '../scripts/app-version.cjs');
+const script = fileURLToPath(new URL('../scripts/app-version.mts', import.meta.url));
 
 test('app versions apply the strongest bump once per first-parent integration', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'virtue-crew-version-'));
-  const git = (...args) => execFileSync('git', [
+  const git = (...args: string[]) => execFileSync('git', [
     '-c', 'user.name=Version Test', '-c', 'user.email=version@example.test', '-c', 'commit.gpgsign=false', ...args,
   ], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-  const commit = (...message) => git('commit', '--allow-empty', ...message.flatMap(part => ['-m', part]));
+  const commit = (...message: string[]) => git('commit', '--allow-empty', ...message.flatMap(part => ['-m', part]));
 
   try {
     git('init', '--initial-branch=master', '--template=');
     commit('feat!: legacy release');
     const baseline = git('rev-parse', 'HEAD');
-    function version(expected) {
+    function version(expected: string) {
       const result = spawnSync(process.execPath, [script, baseline], { cwd, encoding: 'utf8' });
       assert.equal(result.stdout.trim(), expected, result.stderr);
       assert.equal(result.status, 0);
@@ -63,10 +64,10 @@ test('app versions apply the strongest bump once per first-parent integration', 
 
 test('changelog groups all non-merge subjects by integration and lists newest versions first', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'virtue-crew-changelog-'));
-  const git = (date, ...args) => execFileSync('git', [
+  const git = (date: string, ...args: string[]) => execFileSync('git', [
     '-c', 'user.name=History Test', '-c', 'user.email=history@example.test', '-c', 'commit.gpgsign=false', ...args,
   ], { cwd, env: { ...process.env, GIT_AUTHOR_DATE: '2025-01-01T12:00:00Z', GIT_COMMITTER_DATE: `${date}T12:00:00Z` }, encoding: 'utf8' }).trim();
-  const commit = (date, subject) => git(date, 'commit', '--allow-empty', '-m', subject);
+  const commit = (date: string, subject: string) => git(date, 'commit', '--allow-empty', '-m', subject);
 
   try {
     git('2025-01-01', 'init', '--initial-branch=master', '--template=');

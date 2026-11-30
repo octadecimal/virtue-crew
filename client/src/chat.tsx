@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, Ref, SetStateAction, UIEvent, WheelEvent } from 'react';
 import { NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
 import { Ellipsis, Pencil, Trash2, X } from 'lucide-react';
-import { io } from 'socket.io-client';
-import { sessionChangeKey, useResource } from './api';
-import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile.jsx';
+import { io, type Socket } from 'socket.io-client';
+import { requestError, requireJson, sessionChangeKey, useResource, type ApiRequest, type RequestOptions } from './api';
+import type { AppContext, Member } from './app-types';
+import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
 import { ModerationReason } from './moderation';
 import { pacificTimestamp } from './time.ts';
 import { Avatar, Button, Loading, RequestError } from './ui';
@@ -12,15 +14,60 @@ const pageSize = 50;
 const maxMessageLength = 2000;
 const actionsHintKey = 'virtue-crew:chat-actions-hint';
 
+type Message = {
+  id: number;
+  senderId: number;
+  displayName: string;
+  body: string;
+  createdAt: number;
+  editedAt: number | null;
+  deletedAt: number | null;
+  deletedByName: string | null;
+  kind?: never;
+};
+type JoinNotice = Pick<Message, 'id' | 'displayName' | 'createdAt'> & {
+  kind: 'member-joined';
+  editedAt?: never;
+  deletedAt?: never;
+};
+type ChatRow = Message | JoinNotice;
+type Conversation = { memberId: number; displayName: string };
+type ChatUpdate = { memberIds: [number, number] | null; message: Message };
+type ChatServerEvents = {
+  'chat:changed': () => void;
+  'chat:updated': (detail: ChatUpdate) => void;
+  'chat:history-revision': (revision: string) => void;
+};
+type ChatClientEvents = { 'chat:focused-dm': (peerId: number | null) => void };
+type ChatContext = {
+  api: ApiRequest;
+  photos: Map<number, string | null>;
+  refreshCrew: () => void;
+  historyRevision: string | null;
+  updates: EventTarget;
+  verified: boolean;
+  viewerId: number;
+  isAdmin: boolean;
+  showActionsHint: boolean;
+  dismissActionsHint: () => void;
+};
+type Edit = { id: number; text: string };
+type Author = Pick<Message, 'id' | 'displayName'> & { trigger: HTMLButtonElement };
+type Mutate = (id: number, method: 'PATCH' | 'DELETE', body?: { body?: string; reason?: string }) => Promise<void>;
+
+class ChatMessageEvent extends CustomEvent<ChatUpdate> {
+  constructor(detail: ChatUpdate) { super('message', { detail }); }
+}
+
 export function Chat() {
-  const { api, crew, member: { id: memberId, username, isAdmin }, setMember } = useOutletContext();
+  const { api, crew, member: { id: memberId, username, isAdmin }, setMember } = useOutletContext<AppContext>();
   const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
   const { data: crewMembers, refresh: refreshCrew } = crew;
   const photos = useMemo(() => new Map(crewMembers?.map(({ id, photoUrl }) => [id, photoUrl])), [crewMembers]);
   const [updates] = useState(() => new EventTarget());
   const [connected, setConnected] = useState(false);
   const [verified, setVerified] = useState(false);
-  const [historyRevision, setHistoryRevision] = useState(null);
+  const [historyRevision, setHistoryRevision] = useState<string | null>(null);
   const [showActionsHint, setShowActionsHint] = useState(() => {
     try {
       return !localStorage.getItem(actionsHintKey);
@@ -28,10 +75,10 @@ export function Chat() {
       return true;
     }
   });
-  const recheck = useRef(null);
+  const recheck = useRef<(() => Promise<void>) | null>(null);
   const focusedPeer = useRef(peerId);
-  const updateFocus = useRef(null);
-  const chooser = useRef(null);
+  const updateFocus = useRef<(() => void) | null>(null);
+  const chooser = useRef<HTMLElement>(null);
   function dismissActionsHint() {
     setShowActionsHint(false);
     try {
@@ -40,17 +87,17 @@ export function Chat() {
       // Keep the hint dismissed for this chat visit.
     }
   }
-  const chatApi = useCallback(async (path, options) => {
+  const chatApi = useCallback(async <T,>(path: string, options?: RequestOptions) => {
     try {
-      return await api(path, { ...options, headers: { 'X-Chat-Member-Id': String(memberId) } });
+      return await api<T>(path, { ...options, headers: { 'X-Chat-Member-Id': String(memberId) } });
     } catch (error) {
-      if (!options?.signal?.aborted && error.code === 'CHAT_ACCOUNT_CHANGED') recheck.current?.();
+      if (!options?.signal?.aborted && requestError(error).code === 'CHAT_ACCOUNT_CHANGED') recheck.current?.();
       throw error;
     }
   }, [api, memberId]);
-  const { data: threads, error, refresh } = useResource(verified ? '/chat/threads' : null, chatApi);
+  const { data: threads, error, refresh } = useResource<Conversation[]>(verified ? '/chat/threads' : null, chatApi);
   const existingThread = threads?.find(thread => String(thread.memberId) === peerId);
-  const peer = verified && peerId !== String(memberId) && crewMembers?.find(person => String(person.id) === peerId);
+  const peer = verified && peerId !== String(memberId) ? crewMembers?.find(person => String(person.id) === peerId) : undefined;
   const conversations = [...(threads ?? [])];
   if (peer && !existingThread) conversations.push({ memberId: peer.id, displayName: peer.displayName });
   const hasPeerLink = Boolean(peer || existingThread);
@@ -74,8 +121,8 @@ export function Chat() {
   }, [verified, peerId, existingThread, peer, refreshCrew]);
 
   useEffect(() => {
-    const socket = io({ path: '/api/chat/socket.io', autoConnect: false, auth: { memberId } });
-    let check;
+    const socket: Socket<ChatServerEvents, ChatClientEvents> = io({ path: '/api/chat/socket.io', autoConnect: false, auth: { memberId } });
+    let check: AbortController | undefined;
     let identityVerified = false;
     const reportFocus = () => {
       if (!socket.connected) return;
@@ -83,7 +130,7 @@ export function Chat() {
       socket.emit('chat:focused-dm', (active && Number(focusedPeer.current)) || null);
     };
     updateFocus.current = reportFocus;
-    const setIdentityVerified = value => {
+    const setIdentityVerified = (value: boolean) => {
       identityVerified = value;
       setVerified(value);
       reportFocus();
@@ -91,10 +138,10 @@ export function Chat() {
     const notify = () => {
       if (identityVerified) updates.dispatchEvent(new Event('change'));
     };
-    const updateMessage = detail => {
-      if (identityVerified) updates.dispatchEvent(new CustomEvent('message', { detail }));
+    const updateMessage = (detail: ChatUpdate) => {
+      if (identityVerified) updates.dispatchEvent(new ChatMessageEvent(detail));
     };
-    const reviseHistory = revision => {
+    const reviseHistory = (revision: string) => {
       setHistoryRevision(revision);
       refresh();
       refreshCrew();
@@ -111,7 +158,7 @@ export function Chat() {
       const verification = check = new AbortController();
       const { signal } = verification;
       try {
-        const current = await api('/me', { signal });
+        const current = requireJson(await api<Member>('/me', { signal }));
         if (signal.aborted) return;
         if (current.id !== memberId || current.username !== username) {
           setMember(current);
@@ -129,7 +176,7 @@ export function Chat() {
       }
     }
     recheck.current = verify;
-    const disconnect = reason => {
+    const disconnect = (reason: Socket.DisconnectReason) => {
       suspend();
       if (reason === 'io server disconnect') verify(true);
     };
@@ -139,7 +186,7 @@ export function Chat() {
     };
     const connect = () => verify();
     const online = () => verify(true);
-    const sessionChanged = event => {
+    const sessionChanged = (event: StorageEvent) => {
       if (event.key !== sessionChangeKey) return;
       suspend();
       window.location.reload();
@@ -189,7 +236,7 @@ export function Chat() {
       <div className="panel chat-surface">
         {!connected && <p className="hint" role="status">Reconnecting to chat…</p>}
         <Outlet context={{ api: chatApi, photos, refreshCrew, historyRevision, updates, verified, viewerId: memberId,
-          isAdmin, showActionsHint, dismissActionsHint }} />
+          isAdmin, showActionsHint, dismissActionsHint } satisfies ChatContext} />
       </div>
     </div>
   );
@@ -198,41 +245,41 @@ export function Chat() {
 export function ChatConversation() {
   const { memberId } = useParams();
   const { api, photos, refreshCrew, historyRevision, updates, verified, viewerId, isAdmin,
-    showActionsHint, dismissActionsHint } = useOutletContext();
+    showActionsHint, dismissActionsHint } = useOutletContext<ChatContext>();
   const path = memberId ? `/chat/dm/${encodeURIComponent(memberId)}/messages` : '/chat/crew/messages';
   return <ChatThread key={`${viewerId}:${path}`} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
     historyRevision={historyRevision} verified={verified} viewerId={viewerId} peerId={memberId} isAdmin={isAdmin}
     showActionsHint={showActionsHint} dismissActionsHint={dismissActionsHint} />;
 }
 
-function newerMessage(previous, incoming) {
+function newerMessage(previous: ChatRow | undefined, incoming: ChatRow) {
   return previous && (previous.deletedAt ?? previous.editedAt ?? 0) > (incoming.deletedAt ?? incoming.editedAt ?? 0)
     ? previous : incoming;
 }
 
-function useChatScroll(messages, hasOlder, visible, editingId) {
-  const history = useRef(null);
-  const oldest = useRef(null);
-  const anchor = useRef(null);
-  const lastScroll = useRef(null);
-  const previousMessages = useRef(null);
-  const smoothTarget = useRef(null);
+function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: boolean, editingId?: number) {
+  const history = useRef<HTMLDivElement>(null);
+  const oldest = useRef<HTMLLIElement>(null);
+  const anchor = useRef<{ element: HTMLLIElement; top: number } | null>(null);
+  const lastScroll = useRef<{ node: HTMLDivElement; top: number; height: number; viewport: number } | null>(null);
+  const previousMessages = useRef<ChatRow[] | null>(null);
+  const smoothTarget = useRef<number | null>(null);
   const follow = useRef(true);
   const [following, setFollowing] = useState(true);
   const touchEditId = editingId !== undefined && matchMedia('(hover: none), (pointer: coarse)').matches
     ? editingId : undefined;
 
-  function followLatest(value) {
+  function followLatest(value: boolean) {
     follow.current = value;
     setFollowing(value);
   }
 
-  const restorePosition = useCallback((node, { smooth = false, alignEdit = true } = {}) => {
+  const restorePosition = useCallback((node: HTMLDivElement, { smooth = false, alignEdit = true } = {}) => {
     const previous = lastScroll.current;
     smoothTarget.current = null;
     const editingRow = alignEdit && touchEditId !== undefined
-      && node.querySelector('.chat-message:has(> .chat-message-edit)');
-    if (editingRow) {
+      && node.querySelector<HTMLElement>('.chat-message:has(> .chat-message-edit)');
+    if (editingRow && editingRow.parentElement) {
       const list = editingRow.parentElement;
       const top = editingRow.offsetTop;
       // Give even the newest bubble enough room to reach the top of the history.
@@ -261,9 +308,9 @@ function useChatScroll(messages, hasOlder, visible, editingId) {
   useLayoutEffect(() => {
     const node = history.current;
     const previous = previousMessages.current;
-    const smooth = previous && messages?.length === previous.length + 1
-      && messages.at(-1).id !== previous.at(-1)?.id
-      && lastScroll.current?.node === node;
+    const smooth = Boolean(previous && messages?.length === previous.length + 1
+      && messages.at(-1)?.id !== previous.at(-1)?.id
+      && lastScroll.current?.node === node);
     previousMessages.current = messages;
     if (node) restorePosition(node, { smooth });
   }, [messages, hasOlder, visible, restorePosition]);
@@ -279,7 +326,7 @@ function useChatScroll(messages, hasOlder, visible, editingId) {
     return () => observer.disconnect();
   }, [visible, restorePosition]);
 
-  function onScroll({ currentTarget: node }) {
+  function onScroll({ currentTarget: node }: UIEvent<HTMLDivElement>) {
     const { scrollTop: top, scrollHeight: height, clientHeight: viewport } = node;
     const previous = lastScroll.current;
     // A reflow or a scroll we just restored is not a change in reading intent.
@@ -298,14 +345,14 @@ function useChatScroll(messages, hasOlder, visible, editingId) {
     }
   }
 
-  function interruptSmooth(node) {
+  function interruptSmooth(node: HTMLDivElement) {
     if (smoothTarget.current === null) return;
     smoothTarget.current = null;
     node.scrollTo({ top: node.scrollTop, behavior: 'instant' });
     followLatest(false);
   }
 
-  function onWheel(event) {
+  function onWheel(event: WheelEvent<HTMLDivElement>) {
     if (event.deltaY < 0) interruptSmooth(event.currentTarget);
   }
 
@@ -317,18 +364,20 @@ function useChatScroll(messages, hasOlder, visible, editingId) {
   const rememberViewport = useCallback((force = false) => {
     const node = history.current;
     if (!node || anchor.current || (!force && follow.current)) return;
-    const element = Array.from(node.querySelectorAll('.chat-messages > li'))
+    const element = Array.from(node.querySelectorAll<HTMLLIElement>('.chat-messages > li'))
       .find(row => row.offsetTop + row.offsetHeight > node.scrollTop);
     if (element) anchor.current = { element, top: element.offsetTop };
   }, []);
 
   function jump() {
+    const node = history.current;
+    if (!node) return;
     followLatest(true);
-    restorePosition(history.current, { alignEdit: false });
-    history.current.focus({ preventScroll: true });
+    restorePosition(node, { alignEdit: false });
+    node.focus({ preventScroll: true });
   }
 
-  function onHistoryKey(event) {
+  function onHistoryKey(event: KeyboardEvent<HTMLDivElement>) {
     const node = event.currentTarget;
     if (event.target !== node) return;
     if (event.key === 'ArrowUp' || event.key === 'PageUp') interruptSmooth(node);
@@ -348,23 +397,23 @@ function useChatScroll(messages, hasOlder, visible, editingId) {
 }
 
 function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, verified, viewerId, peerId, isAdmin,
-  showActionsHint, dismissActionsHint }) {
-  const [messages, setMessages] = useState(null);
+  showActionsHint, dismissActionsHint }: ChatContext & { path: string; peerId?: string }) {
+  const [messages, setMessages] = useState<ChatRow[] | null>(null);
   const [hasOlder, setHasOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [syncError, setSyncError] = useState('');
   const [olderError, setOlderError] = useState('');
   const [sendError, setSendError] = useState('');
   const [draft, setDraft] = useState('');
-  const [edit, setEdit] = useState(null);
+  const [edit, setEdit] = useState<Edit | null>(null);
   const [sending, setSending] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
-  const [author, setAuthor] = useState(null);
-  const controller = useRef(null);
-  const attempt = useRef(null);
-  const newestId = useRef(null);
-  const oldestId = useRef(null);
-  const inFlightReads = useRef(new Set());
+  const [author, setAuthor] = useState<Author | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  const attempt = useRef<{ body: string; clientId: string } | null>(null);
+  const newestId = useRef<number | null>(null);
+  const oldestId = useRef<number | null>(null);
+  const inFlightReads = useRef(new Set<Map<number, ChatRow>>());
   const loadedRevision = useRef(historyRevision);
   const editingId = edit?.id;
   const { history, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, pause } =
@@ -374,13 +423,13 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
   useEffect(() => {
     if (editingId === undefined || !messages) return;
     const target = messages.find(message => message.id === editingId);
-    if (!target || target.deletedAt || target.senderId !== viewerId) {
+    if (!target || target.kind === 'member-joined' || target.deletedAt || target.senderId !== viewerId) {
       setEdit(current => current?.id === editingId ? null : current);
     }
   }, [editingId, messages, viewerId]);
 
   const makeUnavailable = useCallback(() => {
-    controller.current.abort();
+    controller.current?.abort();
     newestId.current = null;
     oldestId.current = null;
     attempt.current = null;
@@ -392,19 +441,22 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
     notify();
   }, [refreshCrew, notify]);
 
-  const readPage = useCallback(async (query, signal) => {
-    const changes = new Map();
+  const readPage = useCallback(async (query: string, signal: AbortSignal) => {
+    const changes = new Map<number, ChatRow>();
     inFlightReads.current.add(changes);
     try {
-      const page = await api(`${path}${query}`, { signal });
+      const page = requireJson(await api<ChatRow[]>(`${path}${query}`, { signal }));
       // A socket notice may arrive before a page containing that message.
-      return page.map(message => changes.has(message.id) ? newerMessage(message, changes.get(message.id)) : message);
+      return page.map(message => {
+        const change = changes.get(message.id);
+        return change ? newerMessage(message, change) : message;
+      });
     } finally {
       inFlightReads.current.delete(changes);
     }
   }, [api, path]);
 
-  const applyMessage = useCallback((message, preservePosition = false) => {
+  const applyMessage = useCallback((message: Message, preservePosition = false) => {
     for (const changes of inFlightReads.current) {
       changes.set(message.id, newerMessage(changes.get(message.id), message));
     }
@@ -449,9 +501,9 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
             do {
               const page = await readPage(query, signal);
               if (signal.aborted) break;
-              if (page.length) {
-                const last = page.at(-1).id;
-                newestId.current = Math.max(last, newestId.current ?? 0);
+              const last = page.at(-1);
+              if (last) {
+                newestId.current = Math.max(last.id, newestId.current ?? 0);
                 rememberViewport();
                 setMessages(previous => {
                   const loaded = new Map(previous?.map(message => [message.id, message]));
@@ -459,7 +511,7 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
                   return [...loaded.values()];
                 });
               }
-              query = page.length === pageSize ? `?after=${page.at(-1).id}` : '';
+              query = last && page.length === pageSize ? `?after=${last.id}` : '';
             } while (query);
             if (!signal.aborted) setSyncError('');
             continue;
@@ -473,7 +525,7 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
             setUnavailable(false);
           } else if (page.length) {
             oldestId.current ??= page[0].id;
-            setMessages(previous => [...previous, ...page]);
+            setMessages(previous => previous ? [...previous, ...page] : page);
             if (page.length === pageSize) requested = true;
           }
           newestId.current = page.at(-1)?.id ?? cursor ?? 0;
@@ -481,8 +533,9 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
         } catch (error) {
           if (signal.aborted) break;
           reconcileLoaded ||= reconcile;
-          if (error.status === 404) makeUnavailable();
-          else setSyncError(error.message);
+          const { status, message } = requestError(error);
+          if (status === 404) makeUnavailable();
+          else setSyncError(message);
         }
       }
       pending = false;
@@ -493,7 +546,9 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
       sync();
     }
 
-    function onMessage({ detail: { memberIds, message } }) {
+    function onMessage(event: Event) {
+      if (!(event instanceof ChatMessageEvent)) return;
+      const { memberIds, message } = event.detail;
       const matches = peerId
         ? memberIds?.includes(Number(peerId)) && memberIds.includes(viewerId)
         : memberIds === null;
@@ -513,7 +568,8 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
   }, [applyMessage, historyRevision, makeUnavailable, peerId, readPage, rememberViewport, updates, verified, viewerId]);
 
   async function loadOlder() {
-    const { signal } = controller.current;
+    const signal = controller.current?.signal;
+    if (!signal || !messages?.length) return;
     pause();
     setLoadingOlder(true);
     setOlderError('');
@@ -522,29 +578,31 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
       if (signal.aborted) return;
       rememberOldest();
       oldestId.current = page[0]?.id ?? oldestId.current;
-      setMessages(previous => [...page, ...previous]);
+      setMessages(previous => previous ? [...page, ...previous] : page);
       setHasOlder(page.length === pageSize);
     } catch (error) {
       if (!signal.aborted) {
-        if (error.status === 404) makeUnavailable();
-        else setOlderError(error.message);
+        const { status, message } = requestError(error);
+        if (status === 404) makeUnavailable();
+        else setOlderError(message);
       }
     } finally {
       if (!signal.aborted) setLoadingOlder(false);
     }
   }
 
-  async function mutate(id, method, body) {
-    const { signal } = controller.current;
-    const message = await api(`${path}/${id}`, { method, body, signal });
+  const mutate: Mutate = async (id, method, body) => {
+    const signal = controller.current?.signal;
+    if (!signal) return;
+    const message = requireJson(await api<Message>(`${path}/${id}`, { method, body, signal }));
     if (!signal.aborted) applyMessage(message, true);
-  }
+  };
 
-  async function send(event) {
+  async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const body = draft.trim();
-    if (!verified || !body || sending) return;
-    const { signal } = controller.current;
+    const signal = controller.current?.signal;
+    if (!verified || !body || sending || !signal) return;
     if (attempt.current?.body !== body) {
       const clientId = crypto.randomUUID?.() ?? Array.from(
         crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0'),
@@ -561,8 +619,9 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
       notify();
     } catch (error) {
       if (!signal.aborted) {
-        if (error.status === 404) makeUnavailable();
-        else setSendError(error.message);
+        const { status, message } = requestError(error);
+        if (status === 404) makeUnavailable();
+        else setSendError(message);
       }
     } finally {
       if (!signal.aborted) setSending(false);
@@ -584,7 +643,7 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
             {loadingOlder ? 'Loading…' : 'Load older messages'}
           </Button>}
           {messages && olderError && <p className="mt-2 text-error" role="alert">{olderError}</p>}
-          {messages?.length > 0 && (
+          {messages && messages.length > 0 && (
             <ul className="chat-messages">
               {messages.map((message, index) => message.kind === 'member-joined' ? (
                 <li key={message.id} ref={index === 0 ? oldest : null} className="chat-join-notice">
@@ -621,25 +680,37 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
   );
 }
 
-function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, onAuthor, mutate, onSheetOpen, edit, setEdit }) {
+function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, onAuthor, mutate, onSheetOpen, edit, setEdit }: {
+  message: Message;
+  rowRef?: Ref<HTMLLIElement>;
+  photo?: string | null;
+  viewerId: number;
+  isAdmin: boolean;
+  isCrewChat: boolean;
+  onAuthor: (author: Author) => void;
+  mutate: Mutate;
+  onSheetOpen: () => void;
+  edit: Edit | null;
+  setEdit: Dispatch<SetStateAction<Edit | null>>;
+}) {
   const { id, senderId, displayName, createdAt, body, editedAt, deletedAt, deletedByName } = message;
   const owned = senderId === viewerId;
   const canEdit = owned && !deletedAt;
   const canDelete = (owned || isAdmin) && !deletedAt;
   const recordReason = isCrewChat && !owned && isAdmin;
-  const reason = useRef(null);
-  const [action, setAction] = useState(null);
+  const reason = useRef<HTMLSelectElement>(null);
+  const [action, setAction] = useState<'sheet' | 'delete' | null>(null);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const active = canEdit && edit ? 'edit' : canDelete ? action : null;
-  const sender = useRef(null);
-  const more = useRef(null);
-  const editButton = useRef(null);
-  const editor = useRef(null);
-  const dialog = useRef(null);
-  const back = useRef(null);
-  const trigger = useRef(null);
-  const gesture = useRef(null);
+  const sender = useRef<HTMLButtonElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const gesture = useRef<{ timer: ReturnType<typeof setTimeout>; history: Element; pointerId: number; clientX: number; clientY: number } | null>(null);
   const backdropPressed = useRef(false);
   const heading = useId();
   const excerpt = useId();
@@ -647,10 +718,10 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
   useLayoutEffect(() => {
     if (active === 'edit') {
       trigger.current ??= editButton.current;
-      editor.current.focus({ preventScroll: true });
+      editor.current?.focus({ preventScroll: true });
     } else if (active) {
-      if (!dialog.current.open) dialog.current.showModal();
-      back.current.focus({ preventScroll: true });
+      if (dialog.current && !dialog.current.open) dialog.current.showModal();
+      back.current?.focus({ preventScroll: true });
     } else if (trigger.current) {
       const target = [trigger.current, more.current, sender.current]
         .find(element => element?.getClientRects().length);
@@ -667,7 +738,7 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
   }, []);
   useEffect(() => stopHold, [stopHold]);
 
-  function open(mode, element) {
+  function open(mode: 'sheet' | 'delete' | 'edit', element?: HTMLButtonElement | null) {
     trigger.current = element ?? trigger.current;
     backdropPressed.current = false;
     setError('');
@@ -681,11 +752,12 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
     }
   }
 
-  function startHold(event) {
+  function startHold(event: PointerEvent<HTMLLIElement>) {
     if (!canDelete || active || !event.isPrimary || event.pointerType === 'mouse'
-      || event.target.closest('button, a, input, textarea')) return;
+      || (event.target instanceof Element && event.target.closest('button, a, input, textarea'))) return;
     stopHold();
     const history = event.currentTarget.closest('.chat-history');
+    if (!history) return;
     const { pointerId, clientX, clientY } = event;
     const timer = setTimeout(() => {
       stopHold();
@@ -695,13 +767,13 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
     gesture.current = { timer, history, pointerId, clientX, clientY };
   }
 
-  function moveHold(event) {
+  function moveHold(event: PointerEvent<HTMLLIElement>) {
     const start = gesture.current;
     if (start?.pointerId === event.pointerId
       && Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) > 10) stopHold();
   }
 
-  function isBackdrop({ currentTarget, target, clientX, clientY }) {
+  function isBackdrop({ currentTarget, target, clientX, clientY }: MouseEvent<HTMLDialogElement>) {
     if (target !== currentTarget) return false;
     const { left, right, top, bottom } = currentTarget.getBoundingClientRect();
     return clientX < left || clientX > right || clientY < top || clientY > bottom;
@@ -714,7 +786,7 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
     setAction(null);
   }
 
-  async function submit(event) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const editing = active === 'edit';
     const trimmed = edit?.text.trim();
@@ -723,12 +795,12 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
     setError('');
     try {
       if (editing) await mutate(id, 'PATCH', { body: trimmed });
-      else await mutate(id, 'DELETE', recordReason ? { reason: reason.current.value } : undefined);
+      else await mutate(id, 'DELETE', recordReason ? { reason: reason.current?.value } : undefined);
       dialog.current?.close();
       if (editing) setEdit(current => current?.id === id ? null : current);
       setAction(null);
     } catch (error) {
-      setError(error.message);
+      setError(requestError(error).message);
     } finally {
       setPending(false);
     }
@@ -762,7 +834,7 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
             aria-haspopup="dialog" onClick={event => open('sheet', event.currentTarget)}><Ellipsis aria-hidden="true" /></Button>
         </>}
       </div>
-      {active === 'edit' ? (
+      {active === 'edit' && edit ? (
         <form className="chat-message-edit" onSubmit={submit} onKeyDown={event => {
           if (event.key === 'Escape' && !event.nativeEvent.isComposing) close();
         }}>
@@ -843,14 +915,16 @@ function ChatLoading() {
   return visible ? <Loading /> : null;
 }
 
-function ChatAuthorProfile({ author, api, viewerId, peerId, onClose }) {
-  const dialog = useRef(null);
+function ChatAuthorProfile({ author, api, viewerId, peerId, onClose }: {
+  author: Author; api: ApiRequest; viewerId: number; peerId?: string; onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
   const { data, error, errorStatus, refresh } = useCrewProfile(author.id, api);
   const profile = error ? null : data;
 
   useLayoutEffect(() => {
-    if (!dialog.current.open) dialog.current.showModal();
+    if (dialog.current && !dialog.current.open) dialog.current.showModal();
   }, []);
 
   return (
@@ -867,7 +941,7 @@ function ChatAuthorProfile({ author, api, viewerId, peerId, onClose }) {
           <Avatar displayName={profile?.displayName ?? author.displayName} photoUrl={profile?.photoUrl} className="profile-avatar" />
           <h2 id={title} className="min-w-0 break-words text-lg">{profile?.displayName ?? author.displayName}</h2>
         </div>
-        <Button variant="quiet" className="shrink-0" onClick={() => dialog.current.close()}>Close</Button>
+        <Button variant="quiet" className="shrink-0" onClick={() => dialog.current?.close()}>Close</Button>
       </div>
       {error && <RequestError onRetry={errorStatus === 404 ? undefined : refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
@@ -875,7 +949,7 @@ function ChatAuthorProfile({ author, api, viewerId, peerId, onClose }) {
         <>
           <PrivateMessage person={profile} viewerId={viewerId} onClick={event => {
             if (String(profile.id) === peerId) event.preventDefault();
-            dialog.current.close();
+            dialog.current?.close();
           }} />
           <CrewProfileDetails person={profile} heading="h3" />
         </>
@@ -884,49 +958,52 @@ function ChatAuthorProfile({ author, api, viewerId, peerId, onClose }) {
   );
 }
 
-function editorText(editor) {
+function editorText(editor: HTMLElement) {
   // Browsers leave an extra final line break to display the caret on an empty last line.
   return editor.innerText.replace(/\n\n$/, '\n');
 }
 
-function writeEditor(editor, text) {
+function writeEditor(editor: HTMLElement, text: string) {
   editor.innerText = text.endsWith('\n') ? `${text}\n` : text;
 }
 
-function remainingCharacters(editor) {
+function remainingCharacters(editor: HTMLElement) {
   return maxMessageLength - editorText(editor).length + (document.getSelection()?.toString().length ?? 0);
 }
 
-function limitText(text, length) {
+function limitText(text: string, length: number) {
   return text.slice(0, Math.max(0, length)).replace(/[\uD800-\uDBFF]$/, '');
 }
 
-function ChatComposer({ draft, setDraft, send, sending, error }) {
+function ChatComposer({ draft, setDraft, send, sending, error }: {
+  draft: string; setDraft: (draft: string) => void; send: (event: FormEvent<HTMLFormElement>) => Promise<void>; sending: boolean; error: string;
+}) {
   const label = useId();
-  const editor = useRef(null);
+  const editor = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
 
   useLayoutEffect(() => {
-    if (editorText(editor.current) !== draft) writeEditor(editor.current, draft);
+    if (editor.current && editorText(editor.current) !== draft) writeEditor(editor.current, draft);
   }, [draft]);
 
   useEffect(() => {
     const node = editor.current;
-    function beforeInput(event) {
+    if (!node) return;
+    const beforeInput = (event: InputEvent) => {
       if (event.isComposing || composing.current) return;
       if (event.inputType === 'insertParagraph') {
         event.preventDefault();
-        node.closest('form').requestSubmit();
+        node.closest('form')?.requestSubmit();
       } else {
         const length = event.data?.length ?? Number(event.inputType === 'insertLineBreak');
         if (length > remainingCharacters(node)) event.preventDefault();
       }
-    }
+    };
     node.addEventListener('beforeinput', beforeInput);
     return () => node.removeEventListener('beforeinput', beforeInput);
   }, []);
 
-  function readDraft(node) {
+  function readDraft(node: HTMLElement) {
     const text = editorText(node);
     const limited = limitText(text, maxMessageLength);
     if (limited !== text) {
@@ -939,7 +1016,7 @@ function ChatComposer({ draft, setDraft, send, sending, error }) {
   return (
     <form className="chat-composer" onSubmit={event => composing.current ? event.preventDefault() : send(event)}>
       <div className="field">
-        <span id={label} onClick={() => editor.current.focus()}>Message</span>
+        <span id={label} onClick={() => editor.current?.focus()}>Message</span>
         <span id={`${label}-help`} className="sr-only">Enter sends. Shift+Enter adds a line break.</span>
         <div ref={editor} className="control chat-editor" role="textbox" aria-labelledby={label}
           aria-describedby={`${label}-help`} aria-multiline="true" aria-readonly={sending}
@@ -956,7 +1033,7 @@ function ChatComposer({ draft, setDraft, send, sending, error }) {
           onKeyDown={event => {
             if (event.key !== 'Enter' || event.shiftKey || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
             event.preventDefault();
-            event.currentTarget.closest('form').requestSubmit();
+            event.currentTarget.closest('form')?.requestSubmit();
           }}
           onPaste={event => {
             event.preventDefault();

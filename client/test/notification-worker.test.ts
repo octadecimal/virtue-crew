@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
+import { notificationWorkerCode } from '../notification-worker.build.ts';
+
+type NotificationData = { url: string; memberId?: number };
+type NotificationOptions = { body: string; data: NotificationData; tag?: string };
+type EventName = 'push' | 'notificationclick';
+type EventDetails = { data: { json: () => unknown } } | { notification: { data: NotificationData; close: () => void } };
+type Listener = (event: EventDetails & { waitUntil: (work: Promise<unknown>) => void }) => void;
 
 test('the notification worker displays and opens only the signed-in account’s app links', async () => {
-  const worker = readFileSync(new URL('../public/notification-worker.js', import.meta.url), 'utf8');
-  const listeners = new Map();
-  const displayed = [];
-  const opened = [];
+  const worker = await notificationWorkerCode();
+  const listeners = new Map<EventName, Listener>();
+  const displayed: (NotificationOptions & { title: string })[] = [];
+  const opened: string[] = [];
   const origin = 'https://crew.example';
   let session = 3;
   let status = 200;
@@ -15,21 +21,24 @@ test('the notification worker displays and opens only the signed-in account’s 
   runInNewContext(worker, {
     AbortSignal,
     URL,
-    fetch: async path => {
+    fetch: async (path: string) => {
       assert.equal(path, '/api/notifications/session');
       if (offline) throw new TypeError('Network error');
       return { ok: status === 200, status, json: async () => ({ memberId: session }) };
     },
     self: {
       location: { origin },
-      registration: { showNotification: async (title, { body, data, tag }) => displayed.push({ title, body, data, tag }) },
-      clients: { matchAll: async () => [], openWindow: async url => opened.push(url) },
-      addEventListener: (name, listener) => listeners.set(name, listener),
+      registration: { showNotification: async (title: string, { body, data, tag }: NotificationOptions) => displayed.push({ title, body, data, tag }) },
+      clients: { matchAll: async () => [], openWindow: async (url: string) => opened.push(url) },
+      addEventListener: (name: EventName, listener: Listener) => listeners.set(name, listener),
     },
   });
-  async function deliver(name, details) {
-    let work;
-    listeners.get(name)({ ...details, waitUntil: promise => { work = promise; } });
+  async function deliver(name: EventName, details: EventDetails) {
+    let work: Promise<unknown> | undefined;
+    const listener = listeners.get(name);
+    assert.ok(listener);
+    listener({ ...details, waitUntil: promise => { work = promise; } });
+    assert.ok(work);
     await work;
   }
 
@@ -42,7 +51,7 @@ test('the notification worker displays and opens only the signed-in account’s 
   assert.deepEqual([displayed[0].title, displayed[0].body], [payload.title, payload.body]);
 
   let closed = 0;
-  const click = (data) => deliver('notificationclick', { notification: { data, close: () => { closed++; } } });
+  const click = (data: NotificationData) => deliver('notificationclick', { notification: { data, close: () => { closed++; } } });
   await click(displayed[0].data);
   await click(displayed[1].data);
   await click({ ...displayed[0].data, url: 'https://other.example/chat/dm/4' });

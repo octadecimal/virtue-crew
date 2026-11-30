@@ -13,10 +13,12 @@
   "scripts": {
     "build": "npm run build --workspaces",
     "start": "node server/dist/main.js",
-    "test": "node --test test/app-version.test.cjs && npm test --workspaces",
+    "test": "tsc -p tsconfig.tooling.json && tsc -p e2e/tsconfig.json && node --test test/app-version.test.mts && npm test --workspaces",
     "test:e2e": "playwright test --workers=1 e2e"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.1"
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^24.19.4",
+    "typescript": "~5.9.3"
   }
 }

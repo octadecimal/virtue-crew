@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { useAction } from './api';
+import { requestError, requireJson, useAction, type ApiRequest } from './api';
 import { Button, Feedback, Setting } from './ui';
 
 const workerPath = '/notification-worker.js';
@@ -13,7 +13,17 @@ const settings = [
   ['confirmed', 'Confirmed meetup updates'],
   ['rsvp', 'RSVPs for meetups I organize'],
   ['reminder', 'Starting-soon reminders (1 hour)'],
-];
+] as const;
+
+type NotificationCategory = typeof settings[number][0];
+type NotificationStatus = { categories: NotificationCategory[]; occupied?: boolean };
+type NotificationDevice = { publicKey: string; registration: ServiceWorkerRegistration; subscription: PushSubscription | null };
+
+declare global {
+  interface Navigator {
+    readonly standalone?: boolean;
+  }
+}
 
 function pushUnavailable() {
   if (navigator.standalone === false && !matchMedia('(display-mode: standalone)').matches) {
@@ -34,10 +44,10 @@ export async function clearDeviceNotifications() {
   ]);
 }
 
-export function useNotifications(api, memberId, active = true) {
+export function useNotifications(api: ApiRequest, memberId: number, active = true) {
   const unavailable = active ? pushUnavailable() : '';
-  const [device, setDevice] = useState(null);
-  const [categories, setCategories] = useState([]);
+  const [device, setDevice] = useState<NotificationDevice | null>(null);
+  const [categories, setCategories] = useState<NotificationCategory[]>([]);
   const [loadError, setLoadError] = useState('');
   const [revision, setRevision] = useState(0);
   const change = useAction();
@@ -47,26 +57,28 @@ export function useNotifications(api, memberId, active = true) {
     const controller = new AbortController();
     const { signal } = controller;
     async function load() {
-      const [{ publicKey }, registration] = await Promise.all([
-        api('/notifications/key', { signal }),
+      const [key, registration] = await Promise.all([
+        api<{ publicKey: string }>('/notifications/key', { signal }),
         navigator.serviceWorker.register(workerPath).then(() => navigator.serviceWorker.ready),
       ]);
       const subscription = await registration.pushManager.getSubscription();
-      const { categories, occupied } = subscription ? await api('/notifications/status', {
+      const { publicKey } = requireJson(key);
+      const { categories, occupied }: NotificationStatus = subscription ? requireJson(await api<NotificationStatus>('/notifications/status', {
         method: 'POST', body: { endpoint: subscription.endpoint }, signal,
-      }) : { categories: [] };
+      })) : { categories: [] };
       if (occupied) throw new Error('Notifications on this browser are registered to another session. Sign out of that session to use this device.');
       if (signal.aborted) return;
       setDevice({ publicKey, registration, subscription });
       setCategories(Notification.permission === 'granted' ? categories : []);
     }
-    load().catch(error => {
-      if (!signal.aborted) setLoadError(error.message);
+    load().catch((error: unknown) => {
+      if (!signal.aborted) setLoadError(requestError(error).message);
     });
     return () => controller.abort();
   }, [active, api, unavailable, revision]);
 
-  function setCategory(category, enabled) {
+  function setCategory(category: NotificationCategory, enabled: boolean) {
+    if (!device) return;
     change.run(async () => {
       let subscription = device.subscription;
       if (enabled) {
@@ -79,10 +91,11 @@ export function useNotifications(api, memberId, active = true) {
           applicationServerKey: device.publicKey,
         });
       }
-      const saved = await api('/notifications/preferences', {
+      if (!subscription) throw new Error('This browser has no active notification subscription.');
+      const saved = requireJson(await api<NotificationStatus>('/notifications/preferences', {
         method: 'POST', headers: { 'X-Notification-Member-Id': String(memberId) },
         body: { subscription: subscription.toJSON(), category, enabled },
-      });
+      }));
       setDevice({ ...device, subscription });
       setCategories(saved.categories);
     });
@@ -98,7 +111,7 @@ export function useNotifications(api, memberId, active = true) {
   };
 }
 
-export function NotificationSettings({ notifications, title, disabled }) {
+export function NotificationSettings({ notifications, title, disabled }: { notifications: ReturnType<typeof useNotifications>; title?: boolean; disabled?: boolean }) {
   const titleId = useId();
   const { categories, setCategory, action, unavailable, loadError, loading, retry } = notifications;
   return (

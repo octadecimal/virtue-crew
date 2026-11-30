@@ -1,31 +1,113 @@
-const assert = require('node:assert/strict');
-const { once } = require('node:events');
-const { io } = require('socket.io-client');
-const { execFileSync } = require('node:child_process');
-const { mkdtemp, rm, writeFile } = require('node:fs/promises');
-const { tmpdir } = require('node:os');
-const { dirname, join } = require('node:path');
-const { test } = require('node:test');
-const { DataSource } = require('typeorm');
-const sharp = require('sharp');
-const { bootstrapAdmin } = require('../dist/admin.js');
-const { proposalScheduleFits } = require('../dist/availability.js');
-const { ChatNotices } = require('../dist/chat.js');
-const { hashPassword, newToken, tokenHash, verifyPassword } = require('../dist/credentials.js');
-const { Database, openDatabase } = require('../dist/database.js');
-const { removeSeededData } = require('../dist/database-scenarios.js');
-const { createApp } = require('../dist/main.js');
-const { Notifications } = require('../dist/notifications.js');
+const assert: typeof import('node:assert/strict') = require('node:assert/strict');
+const { once }: typeof import('node:events') = require('node:events');
+const { io }: typeof import('socket.io-client') = require('socket.io-client');
+const { execFileSync }: typeof import('node:child_process') = require('node:child_process');
+const { mkdtemp, rm, writeFile }: typeof import('node:fs/promises') = require('node:fs/promises');
+const { tmpdir }: typeof import('node:os') = require('node:os');
+const { dirname, join }: typeof import('node:path') = require('node:path');
+const { test }: typeof import('node:test') = require('node:test');
+const { DataSource }: typeof import('typeorm') = require('typeorm');
+const sharp: typeof import('sharp') = require('sharp');
+const { bootstrapAdmin }: typeof import('../src/admin.js') = require('../dist/admin.js');
+const { proposalScheduleFits }: typeof import('../src/availability.js') = require('../dist/availability.js');
+const { ChatNotices }: typeof import('../src/chat.js') = require('../dist/chat.js');
+const { hashPassword, newToken, tokenHash, verifyPassword }: typeof import('../src/credentials.js') = require('../dist/credentials.js');
+const { Database, openDatabase }: typeof import('../src/database.js') = require('../dist/database.js');
+const { removeSeededData }: typeof import('../src/database-scenarios.js') = require('../dist/database-scenarios.js');
+const { createApp }: typeof import('../src/main.js') = require('../dist/main.js');
+const { Notifications }: typeof import('../src/notifications.js') = require('../dist/notifications.js');
 const {
   InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
   MemberLastLogin1760000000003, MemberProfileEdited1760000000004, MemberEmail1760000000005,
-} = require('../dist/migration.js');
-const { day, minute, pacificTime } = require('../dist/schedule.js');
+}: typeof import('../src/migration.js') = require('../dist/migration.js');
+const { day, minute, pacificTime }: typeof import('../src/schedule.js') = require('../dist/schedule.js');
+
+const migrationTypes: typeof import('../src/migration.js') = require('../dist/migration.js');
+
+type TestContext = import('node:test').TestContext;
+type EntityManager = import('typeorm').EntityManager;
+type AuthController = import('../src/auth.js').AuthController;
+type AdminController = import('../src/members.js').AdminController;
+type MemberController = import('../src/members.js').MemberController;
+type MeetupController = import('../src/meetups.js').MeetupController;
+type ChatController = import('../src/chat.js').ChatController;
+type NotificationPayload = import('../src/notifications.js').NotificationPayload;
+
+type ResponseOf<T extends (...args: never[]) => unknown> = Awaited<ReturnType<T>>;
+type Session = string | null | undefined;
+type UtcWindow = ResponseOf<MemberController['availability']>['windows'][number];
+type WeeklyAvailability = ResponseOf<MemberController['availability']>['weekly'];
+type Socket = import('socket.io-client').Socket;
+type ChatTransport = NonNullable<Parameters<typeof io>[1]>['transports'];
+type PushRow = { member_id: number; category: string; payload: string; deliver_at: number };
+type ChatPath = '/chat/crew/messages' | `/chat/dm/${number}/messages`;
+type MeetupPath = `/meetups/${number}`;
+type ResponseData<P, M> =
+  P extends '/admin/activity/search' ? ResponseOf<AdminController['activity']> :
+  P extends '/admin/links' ? M extends 'POST' ? ResponseOf<AdminController['createLink']> : ResponseOf<AdminController['links']> :
+  P extends '/admin/members' ? M extends 'POST' ? ResponseOf<AdminController['createMember']> : ResponseOf<AdminController['members']> :
+  P extends `/admin/members/${number}` ? ResponseOf<AdminController['updateMember']> :
+  P extends '/admin/database/scenarios' ? ResponseOf<AuthController['databaseScenarios']> :
+  P extends '/admin/database/remove-seeded' ? ResponseOf<AuthController['removeSeededData']> :
+  P extends '/changelog' | '/admin/changelog' ? ResponseOf<MemberController['changelog']> :
+  P extends '/me' | '/me/setup/start' ? ResponseOf<MemberController['me']> :
+  P extends '/me/availability' ? ResponseOf<MemberController['availability']> :
+  P extends '/crew' ? ResponseOf<MemberController['crew']> :
+  P extends `/crew/${number}` ? ResponseOf<MemberController['crewMember']> :
+  P extends `/crew/${number}/photo/${string}` ? Buffer :
+  P extends `/links/${string}` ? ResponseOf<AuthController['inspectLink']> :
+  P extends '/meetups/events' ? NonNullable<Response['body']> :
+  P extends '/meetups' ? M extends 'POST' ? ResponseOf<MeetupController['createMeetup']> : ResponseOf<MeetupController['meetups']> :
+  P extends MeetupPath ? ResponseOf<MeetupController['meetup']> :
+  P extends `${MeetupPath}/nearby` ? ResponseOf<MeetupController['nearby']> :
+  P extends '/chat/threads' ? ResponseOf<ChatController['threads']> :
+  P extends ChatPath | `${ChatPath}?${string}` ? M extends 'POST' ? ResponseOf<ChatController['send']> : ResponseOf<ChatController['history']> :
+  P extends `${ChatPath}/${number}` ? ResponseOf<ChatController['edit']> :
+  unknown;
+
+interface RequestOptions<M> {
+  method?: M;
+  cookie?: string | null;
+  body?: unknown;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+}
+
+type Call = Awaited<ReturnType<typeof start>>;
+
+function required<T>(value: T): NonNullable<T> {
+  assert.ok(value !== null && value !== undefined, 'Expected test data to be present');
+  return value;
+}
+
+function errorField(data: unknown, field: 'message' | 'code') {
+  if (!data || typeof data !== 'object') return '';
+  const value: unknown = Object.getOwnPropertyDescriptor(data, field)?.value;
+  return typeof value === 'string' ? value : '';
+}
+
+function errorMessage(data: unknown) {
+  return errorField(data, 'message');
+}
+
+function errorCode(data: unknown) {
+  return errorField(data, 'code');
+}
+
+function imageBytes(data: unknown) {
+  assert.ok(Buffer.isBuffer(data));
+  return data;
+}
+
+function messageBody(message: ResponseOf<ChatController['history']>[number]) {
+  assert.ok('body' in message);
+  return message.body;
+}
 
 const adminCredentials = { username: 'crew-admin', password: 'admin-test-password' };
 const peerPassword = 'peer-test-password';
 
-async function start(t, database, directory, verifierPath, pausePush = false) {
+async function start(t: TestContext, database: string, directory?: string, verifierPath?: string, pausePush = false) {
   const app = await createApp(database, verifierPath);
   t.after(async () => {
     await app.close();
@@ -34,12 +116,15 @@ async function start(t, database, directory, verifierPath, pausePush = false) {
   await app.listen(0, '127.0.0.1');
   if (pausePush) await app.get(Notifications).onModuleDestroy();
   const origin = await app.getUrl();
-  const call = async (path, { method = 'GET', cookie, body, headers = {}, signal } = {}) => {
+  const call = async <P extends string, M extends string = 'GET'>(
+    path: P, { method, cookie, body, headers = {}, signal }: RequestOptions<M> = {},
+  ) => {
+    const verb = method ?? 'GET';
     const response = await fetch(origin + '/api' + path, {
-      method,
+      method: verb,
       signal,
       headers: {
-        ...(method !== 'GET' && { Origin: origin }),
+        ...(verb !== 'GET' && { Origin: origin }),
         ...(body !== undefined && { 'Content-Type': 'application/json' }),
         ...(cookie && { Cookie: cookie }),
         ...headers,
@@ -47,20 +132,22 @@ async function start(t, database, directory, verifierPath, pausePush = false) {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const type = response.headers.get('content-type')?.split(';', 1)[0];
+    const data: unknown = response.status === 204 ? undefined : type === 'text/event-stream' ? response.body
+      : type === 'image/jpeg' ? Buffer.from(await response.arrayBuffer()) : await response.json();
     return {
       status: response.status,
-      data: response.status === 204 ? undefined : type === 'text/event-stream' ? response.body
-        : type === 'image/jpeg' ? Buffer.from(await response.arrayBuffer()) : await response.json(),
+      // Tests assert the response status and expected payload separately.
+      data: data as ResponseData<P, M>,
       cookie: response.headers.get('set-cookie')?.split(';')[0],
       headers: response.headers,
     };
   };
   call.origin = origin;
-  call.chatNotices = app.get(ChatNotices);
+  call.chatNotices = app.get<InstanceType<typeof ChatNotices>>(ChatNotices);
   return call;
 }
 
-async function fixture(t, { pausePush = false } = {}) {
+async function fixture(t: TestContext, { pausePush = false } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-api-'));
   const path = join(directory, 'test.sqlite');
   const db = await openDatabase(path);
@@ -72,22 +159,23 @@ async function fixture(t, { pausePush = false } = {}) {
   const call = await start(t, path, directory, undefined, pausePush);
   const login = await call('/auth/login', { method: 'POST', body: adminCredentials });
   assert.equal(login.status, 204);
-  assert.match(login.headers.get('set-cookie'), /HttpOnly; SameSite=Lax/i);
+  assert.match(login.headers.get('set-cookie') ?? '', /HttpOnly; SameSite=Lax/i);
+  assert.ok(login.cookie);
   return { call, admin: login.cookie, path };
 }
 
-async function invite(call, admin) {
+async function invite(call: Call, admin: string | undefined) {
   const response = await call('/admin/links', { method: 'POST', cookie: admin, body: { kind: 'invite', recipientName: 'Invited crew member' } });
   assert.equal(response.status, 201);
   return response.data.token;
 }
 
-async function register(call, token, username, displayName) {
+async function register(call: Call, token: string, username: string, displayName?: string) {
   return call('/auth/register', { method: 'POST', body: { token, username, password: peerPassword, displayName } });
 }
 
-async function pushOutbox(path, cookies, categories) {
-  const query = async operation => {
+async function pushOutbox(path: string, cookies: (string | undefined)[], categories: string[]) {
+  const query = async <T,>(operation: (sql: EntityManager) => Promise<T>) => {
     const db = await openDatabase(path);
     try {
       return await db.run(operation);
@@ -97,6 +185,7 @@ async function pushOutbox(path, cookies, categories) {
   };
   await query(async sql => {
     for (const [index, cookie] of cookies.entries()) {
+      assert.ok(cookie);
       const session = tokenHash(cookie.split('=')[1]);
       await sql.query(`
         INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories)
@@ -105,8 +194,9 @@ async function pushOutbox(path, cookies, categories) {
     }
   });
   return async () => {
-    const rows = await query(sql => sql.query('SELECT member_id, category, payload, deliver_at FROM push_jobs ORDER BY member_id'));
-    return rows.map(row => ({ ...row, payload: JSON.parse(row.payload) }));
+    const rows = await query(sql => sql.query<PushRow[]>(
+      'SELECT member_id, category, payload, deliver_at FROM push_jobs ORDER BY member_id'));
+    return rows.map(row => ({ ...row, payload: JSON.parse(row.payload) as NotificationPayload }));
   };
 }
 
@@ -115,7 +205,7 @@ test('chat push addresses the DM recipient, groups a crew burst, and omits messa
   const peer = (await register(call, await invite(call, admin), 'push-chat-peer')).cookie;
   const other = (await register(call, await invite(call, admin), 'push-chat-other')).cookie;
   const jobs = await pushOutbox(path, [admin, peer, other], ['direct', 'crew']);
-  const send = (path, clientId) => call(path, { method: 'POST', cookie: admin, body: { clientId, body: 'Private message text' } });
+  const send = (path: ChatPath, clientId: string) => call(path, { method: 'POST', cookie: admin, body: { clientId, body: 'Private message text' } });
 
   const dm = '/chat/dm/2/messages';
   const sent = await send(dm, 'test-dm');
@@ -146,22 +236,22 @@ test('meetup push follows the invitation, votes, confirmation, and reminder life
   const no = (await register(call, await invite(call, admin), 'push-meetup-no')).cookie;
   const silent = (await register(call, await invite(call, admin), 'push-meetup-silent')).cookie;
   const jobs = await pushOutbox(path, [admin, yes, no, silent], ['invitation', 'proposal', 'rsvp', 'confirmed', 'reminder']);
-  const inCategory = async category => (await jobs()).filter(row => row.category === category);
-  const recipients = async category => (await inCategory(category)).map(row => row.member_id);
-  const write = (path, cookie, body, method = 'POST') => call(path, { method, cookie, body });
+  const inCategory = async (category: string) => (await jobs()).filter(row => row.category === category);
+  const recipients = async (category: string) => (await inCategory(category)).map(row => row.member_id);
+  const write = <P extends string, M extends string = 'POST'>(path: P, cookie: Session, body: unknown, method?: M) => call(path, { method: method ?? 'POST' as M, cookie, body });
   const dates = { startDate: '2026-11-01', endDate: '2026-11-01' };
   const created = await write('/meetups', admin, { ...dates, title: 'Crew coffee', description: 'Private notes', durationMinutes: 60 });
   assert.equal(created.status, 201);
-  const meetup = `/meetups/${created.data.id}`;
+  const meetup = `/meetups/${created.data.id}` as const;
   assert.deepEqual(await recipients('invitation'), [2, 3, 4]);
 
   const first = '2026-11-01T19:00:00.000Z';
   const second = '2026-11-01T20:00:00.000Z';
   const windows = [{ start: first, end: '2026-11-01T22:00:00.000Z' }];
   assert.equal((await write('/me/availability', admin, { windows, weekly: [] }, 'PUT')).status, 204);
-  const propose = (start, proposalVersion) => write(`${meetup}/proposal`, admin, { start, proposalVersion });
-  const vote = (cookie, answer, proposalVersion) => write(`${meetup}/rsvp`, cookie, { answer, proposalVersion });
-  const confirm = proposalVersion => write(`${meetup}/confirm`, admin, { proposalVersion, meetingSpot: 'Library lobby' });
+  const propose = (start: string, proposalVersion: number) => write(`${meetup}/proposal`, admin, { start, proposalVersion });
+  const vote = (cookie: Session, answer: unknown, proposalVersion: number) => write(`${meetup}/rsvp`, cookie, { answer, proposalVersion });
+  const confirm = (proposalVersion: number) => write(`${meetup}/confirm`, admin, { proposalVersion, meetingSpot: 'Library lobby' });
   assert.equal((await propose(first, 0)).status, 204);
   assert.deepEqual(await recipients('proposal'), [2, 3, 4]);
   assert.ok((await inCategory('proposal')).every(row => /Crew coffee.*11:00 AM/.test(row.payload.body)));
@@ -209,7 +299,7 @@ test('the push migration schedules reminders for existing future plans before an
   const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-push-migration-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const path = join(directory, 'test.sqlite');
-  const migrations = Object.values(require('../dist/migration.js'));
+  const migrations = Object.values(migrationTypes);
   const old = await new DataSource({
     type: 'better-sqlite3', database: path, migrationsRun: true,
     migrations: migrations.filter(migration => Number(migration.name.slice(-13)) <= 1760000000014),
@@ -234,7 +324,7 @@ test('the push migration schedules reminders for existing future plans before an
 
   const upgraded = await openDatabase(path);
   try {
-    const rows = await upgraded.run(sql => sql.query(`
+    const rows = await upgraded.run(sql => sql.query<(PushRow & { subscription_id: number | null; expires_at: number })[]>(`
       SELECT subscription_id, member_id, category, deliver_at, expires_at, payload FROM push_jobs ORDER BY member_id
     `));
     assert.deepEqual(rows.map(row => [row.subscription_id, row.member_id, row.category, row.deliver_at, row.expires_at,
@@ -273,7 +363,7 @@ test('admin activity records only committed account and moderation changes with 
   const root = (await call('/auth/login', {
     method: 'POST', body: { username: 'dylanh', password: 'root-test-password' },
   })).cookie;
-  const activity = (body, cookie = admin) => call('/admin/activity/search', { method: 'POST', cookie, body });
+  const activity = (body?: unknown, cookie: Session = admin) => call('/admin/activity/search', { method: 'POST', cookie, body });
   assert.equal((await activity({}, null)).status, 401);
   assert.deepEqual((await activity()).data, { events: [], nextCursor: null });
 
@@ -287,10 +377,10 @@ test('admin activity records only committed account and moderation changes with 
   const created = { username: 'admin-created', password: peerPassword, displayName: 'New Crew Member' };
   assert.equal((await call('/admin/members', { method: 'POST', cookie: admin, body: created })).status, 201);
   assert.equal((await call('/admin/members', { method: 'POST', cookie: admin, body: created })).status, 409);
-  const createdId = (await call('/admin/members', { cookie: admin })).data.find(member => member.username === created.username).id;
+  const createdId = required((await call('/admin/members', { cookie: admin })).data.find(member => member.username === created.username)).id;
 
-  const profile = body => call('/me', { method: 'PATCH', cookie: peer, body });
-  const change = body => call(`/admin/members/${peerId}`, { method: 'PATCH', cookie: admin, body });
+  const profile = (body: unknown) => call('/me', { method: 'PATCH', cookie: peer, body });
+  const change = (body: unknown) => call(`/admin/members/${peerId}`, { method: 'PATCH', cookie: admin, body });
   const photo = (await sharp({ create: { width: 160, height: 160, channels: 3, background: 'red' } })
     .jpeg().toBuffer()).toString('base64');
   assert.equal((await profile({ photo: null })).status, 200);
@@ -306,13 +396,13 @@ test('admin activity records only committed account and moderation changes with 
   assert.equal((await activity({}, peer)).status, 403);
   assert.equal((await change({ active: false, reason: 'private notes' })).status, 400);
 
-  const createMessage = (path, cookie, clientId) => call(path, { method: 'POST', cookie,
+  const createMessage = (path: ChatPath, cookie: Session, clientId: string) => call(path, { method: 'POST', cookie,
     body: { clientId, body: 'Private source text' } });
   const crew = await createMessage('/chat/crew/messages', peer, 'activity-crew');
   const dm = await createMessage('/chat/dm/1/messages', peer, 'activity-dm');
   const own = await createMessage('/chat/crew/messages', admin, 'activity-own');
   assert.deepEqual([crew.status, dm.status, own.status], [201, 201, 201]);
-  const message = `/chat/crew/messages/${crew.data.id}`;
+  const message = `/chat/crew/messages/${crew.data.id}` as const;
   assert.equal((await call(message, { method: 'DELETE', cookie: admin, body: { reason: 'abuse' } })).status, 200);
   assert.equal((await call(message, { method: 'DELETE', cookie: admin, body: { reason: 'abuse' } })).status, 200);
   assert.equal((await call(`/chat/dm/${peerId}/messages/${dm.data.id}`, { method: 'DELETE', cookie: admin })).status, 200);
@@ -339,7 +429,7 @@ test('admin activity records only committed account and moderation changes with 
   const beforeDeletion = await activity({ name: ' maya_v2 ' });
   assert.equal(beforeDeletion.status, 200);
   assert.equal((await activity({ name: '_' })).data.events.length, beforeDeletion.data.events.length);
-  const endpoint = `/admin/members/${peerId}`;
+  const endpoint = `/admin/members/${peerId}` as const;
   assert.equal((await call(endpoint, { method: 'DELETE', cookie: admin })).status, 403);
   assert.equal((await call(endpoint, { method: 'DELETE', cookie: root, body: { reason: 'account_request' } })).status, 204);
   assert.equal((await call(endpoint, { method: 'DELETE', cookie: root })).status, 404);
@@ -377,7 +467,7 @@ test('admin activity records only committed account and moderation changes with 
 test('admin activity paginates equal timestamps and expires entries after 90 days', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-11-01T20:00:00Z') });
   const { call, admin, path } = await fixture(t, { pausePush: true });
-  const activity = (body, cookie = admin) => call('/admin/activity/search', { method: 'POST', cookie, body });
+  const activity = (body?: unknown, cookie = admin) => call('/admin/activity/search', { method: 'POST', cookie, body });
   const { cookie } = await register(call, await invite(call, admin), 'activity-pagination');
   assert.equal((await activity()).status, 200);
   for (let index = 0; index < 55; index++) {
@@ -449,10 +539,10 @@ test('the operator verifier provisions root on populated and recreated databases
   } finally {
     await db.onApplicationShutdown();
   }
-  let rootSession;
-  let adminSession;
-  let rootId;
-  const login = (call, body) => call('/auth/login', { method: 'POST', body });
+  let rootSession: Session;
+  let adminSession: Session;
+  let rootId: number | undefined;
+  const login = (call: Call, body: unknown) => call('/auth/login', { method: 'POST', body });
 
   await t.test('provisions a separate administrator using only the operator password', async sub => {
     const call = await start(sub, path, undefined, verifierPath);
@@ -464,6 +554,7 @@ test('the operator verifier provisions root on populated and recreated databases
     adminSession = admin.cookie;
     const { data: members } = await call('/admin/members', { cookie: rootSession });
     const provisioned = members.find(member => member.username === 'dylanh');
+    assert.ok(provisioned);
     assert.equal(provisioned.isAdmin, true);
     assert.equal(provisioned.operatorManaged, true);
     rootId = provisioned.id;
@@ -536,10 +627,10 @@ test('legacy accounts using the reserved name are never adopted', async t => {
     assert.equal((await call('/auth/login', { method: 'POST', body: { username: 'dylanh', password: peerPassword } })).status, 401);
     assert.equal((await call('/crew/feedback', { cookie: admin })).status, 404);
     assert.equal((await call('/me', { cookie: `virtue_session=${session}` })).status, 401);
-    assert.equal((await call('/links/' + reset)).status, 404);
+    assert.equal((await call(`/links/${reset}`)).status, 404);
     assert.equal((await call('/auth/reset', { method: 'POST', body: { token: reset, password: peerPassword } })).status, 404);
     const { data: members } = await call('/admin/members', { cookie: admin });
-    assert.equal(members.find(member => member.id === 2).isAdmin, false);
+    assert.equal(required(members.find(member => member.id === 2)).isAdmin, false);
     const [member] = await db.run(sql => sql.query('SELECT password_hash FROM members WHERE id = 2'));
     assert.equal(member.password_hash, hash);
   } finally {
@@ -580,25 +671,26 @@ test('admin users include last successful sign-in and deactivated accounts', asy
     method: 'POST', cookie: admin, body: { ...body, displayName: 'Manual User' },
   })).status, 201);
   const users = async () => (await call('/admin/members', { cookie: admin })).data;
-  assert.equal((await users()).find(user => user.username === 'crew-admin').lastLoginAt, new Date(now).toISOString());
-  assert.equal((await users()).find(user => user.username === body.username).lastLoginAt, null);
+  assert.equal(required((await users()).find(user => user.username === 'crew-admin')).lastLoginAt, new Date(now).toISOString());
+  assert.equal(required((await users()).find(user => user.username === body.username)).lastLoginAt, null);
   t.mock.timers.tick(1000);
   assert.equal((await call('/auth/login', { method: 'POST', body: { ...body, password: 'incorrect-password' } })).status, 401);
-  assert.equal((await users()).find(user => user.username === body.username).lastLoginAt, null);
+  assert.equal(required((await users()).find(user => user.username === body.username)).lastLoginAt, null);
   const login = await call('/auth/login', { method: 'POST', body });
   assert.equal(login.status, 204);
   const user = (await users()).find(user => user.username === body.username);
+  assert.ok(user);
   assert.equal(user.lastLoginAt, new Date(now + 1000).toISOString());
   t.mock.timers.tick(1000);
   await call('/me', { cookie: login.cookie });
-  assert.equal((await users()).find(item => item.id === user.id).lastLoginAt, user.lastLoginAt);
+  assert.equal(required((await users()).find(item => item.id === user.id)).lastLoginAt, user.lastLoginAt);
   assert.equal((await call(`/admin/members/${user.id}`, { method: 'PATCH', cookie: admin, body: { active: false } })).status, 200);
-  assert.equal((await users()).find(item => item.id === user.id).active, false);
+  assert.equal(required((await users()).find(item => item.id === user.id)).active, false);
   const peer = await register(call, await invite(call, admin), 'invited-user');
   assert.equal(peer.status, 204);
-  assert.equal((await users()).find(item => item.username === 'invited-user').lastLoginAt, new Date(now + 2000).toISOString());
-  const peerId = (await users()).find(item => item.username === 'invited-user').id;
-  const reactivate = cookie => call(`/admin/members/${user.id}`, {
+  assert.equal(required((await users()).find(item => item.username === 'invited-user')).lastLoginAt, new Date(now + 2000).toISOString());
+  const peerId = required((await users()).find(item => item.username === 'invited-user')).id;
+  const reactivate = (cookie: Session) => call(`/admin/members/${user.id}`, {
     method: 'PATCH', cookie, body: { active: true },
   });
   assert.equal((await reactivate(peer.cookie)).status, 403);
@@ -609,7 +701,7 @@ test('admin users include last successful sign-in and deactivated accounts', asy
   const link = await call('/admin/links', { method: 'POST', cookie: admin, body: { kind: 'reset', memberId: peerId } });
   t.mock.timers.tick(1000);
   assert.equal((await call('/auth/reset', { method: 'POST', body: { token: link.data.token, password: 'replacement-password' } })).status, 204);
-  assert.equal((await users()).find(item => item.id === peerId).lastLoginAt, new Date(now + 3000).toISOString());
+  assert.equal(required((await users()).find(item => item.id === peerId)).lastLoginAt, new Date(now + 3000).toISOString());
 });
 
 test('admins can create ordinary members without an invitation or session', async t => {
@@ -618,13 +710,13 @@ test('admins can create ordinary members without an invitation or session', asyn
   const beforeLinks = (await call('/admin/links', { cookie: admin })).data;
   const body = { username: 'manual-user', password: 'manual-test-password' };
   const valid = { ...body, displayName: '  Manual Member  ' };
-  const create = (cookie, payload = valid) => call('/admin/members', { method: 'POST', cookie, body: payload });
+  const create = (cookie?: Session, payload: unknown = valid) => call('/admin/members', { method: 'POST', cookie, body: payload });
   assert.equal((await create()).status, 401);
   assert.equal((await create(peer)).status, 403);
   for (const displayName of [undefined, ' \t ', 'a'.repeat(81), 42]) {
     const rejected = await create(admin, { ...valid, displayName });
     assert.equal(rejected.status, 400);
-    assert.match(rejected.data.message, /^Display name/);
+    assert.match(errorMessage(rejected.data), /^Display name/);
   }
   assert.equal((await create(admin, { ...valid, username: 'bad name' })).status, 400);
   assert.equal((await create(admin, { ...valid, password: 'short' })).status, 400);
@@ -650,7 +742,7 @@ test('admins can create ordinary members without an invitation or session', asyn
   assert.equal((await call('/admin/members', { cookie: login.cookie })).status, 403);
 });
 
-async function rootFixture(t, password = 'root-test-password') {
+async function rootFixture(t: TestContext, password = 'root-test-password') {
   const directory = await mkdtemp(join(tmpdir(), 'virtue-reset-'));
   const path = join(directory, 'test.sqlite');
   const verifierPath = join(directory, 'root.verifier');
@@ -673,9 +765,9 @@ test('only admins can schedule setup for an active member and only the member ca
   assert.equal(created.status, 201);
   const login = await call('/auth/login', { method: 'POST', body: credentials });
   assert.equal(login.status, 204);
-  const me = (method = 'GET', body) => call('/me', { method, body, cookie: login.cookie });
+  const me = (method = 'GET', body?: unknown) => call('/me', { method, body, cookie: login.cookie });
   const { id } = (await me()).data;
-  const schedule = cookie => call(`/admin/members/${id}/setup`, { method: 'POST', cookie });
+  const schedule = (cookie?: Session) => call(`/admin/members/${id}/setup`, { method: 'POST', cookie });
 
   assert.equal((await schedule(admin)).status, 204);
   assert.equal((await schedule()).status, 401);
@@ -714,9 +806,9 @@ test('permanent member deletion is root-only and removes linked data atomically'
   const { cookie: alex } = await register(call, await invite(call, admin), 'alexr');
   const { cookie: inactive } = await register(call, await invite(call, root), 'inactive-peer');
   const { data: members } = await call('/admin/members', { cookie: root });
-  const memberId = username => members.find(member => member.username === username).id;
+  const memberId = (username: string) => required(members.find(member => member.username === username)).id;
   const [alexId, adminId, rootId, inactiveId] = ['alexr', 'crew-admin', 'dylanh', 'inactive-peer'].map(memberId);
-  const remove = (cookie, id = alexId, headers) => call('/admin/members/' + id, { method: 'DELETE', cookie, headers });
+  const remove = (cookie?: Session, id: number | string = alexId, headers?: Record<string, string>) => call(`/admin/members/${id}`, { method: 'DELETE', cookie, headers });
 
   assert.equal((await remove()).status, 401);
   assert.equal((await remove(alex)).status, 403);
@@ -725,13 +817,13 @@ test('permanent member deletion is root-only and removes linked data atomically'
   assert.equal((await remove(root, 999)).status, 404);
   assert.equal((await remove(root, 'invalid')).status, 400);
   assert.equal((await remove(root, alexId, { Origin: 'https://foreign.example' })).status, 403);
-  assert.equal((await call('/admin/members/' + inactiveId, {
+  assert.equal((await call(`/admin/members/${inactiveId}`, {
     method: 'PATCH', cookie: admin, body: { active: false },
   })).status, 200);
 
   const db = await openDatabase(path);
   try {
-    const read = sql => db.run(connection => connection.query(sql));
+    const read = (sql: string) => db.run(connection => connection.query<{ id: number; member_id: number; body: string; field: string; token_hash: string; used_by: number | null }[]>(sql));
     await db.run(sql => sql.transaction(async tx => {
       for (const member of [alexId, adminId]) {
         await tx.query("INSERT INTO member_photos(member_id, version, jpeg) VALUES (?, 'v1', X'FF')", [member]);
@@ -767,8 +859,8 @@ test('permanent member deletion is root-only and removes linked data atomically'
     assert.equal((await remove(root)).status, 204);
     assert.equal((await call('/me', { cookie: alex })).status, 401);
     assert.equal((await call('/auth/login', { method: 'POST', body: { username: 'alexr', password: peerPassword } })).status, 401);
-    assert.equal((await call('/crew/' + alexId, { cookie: root })).status, 404);
-    assert.equal((await call('/chat/dm/' + alexId + '/messages', { cookie: admin })).status, 404);
+    assert.equal((await call(`/crew/${alexId}`, { cookie: root })).status, 404);
+    assert.equal((await call(`/chat/dm/${alexId}/messages`, { cookie: admin })).status, 404);
     assert.deepEqual(await snapshot(), [
       before[0].filter(row => row.id !== alexId),
       before[1].filter(row => row.member_id === adminId),
@@ -781,10 +873,10 @@ test('permanent member deletion is root-only and removes linked data atomically'
       before[8].filter(row => row.member_id !== alexId),
     ]);
     assert.deepEqual(await read('PRAGMA foreign_key_check'), []);
-    const removedLinkId = before[7].find(link => link.token_hash === 'alex-reset').id;
+    const removedLinkId = required(before[7].find(link => link.token_hash === 'alex-reset')).id;
     const replacementLink = await invite(call, admin);
-    assert.equal((await call('/admin/links/' + removedLinkId, { cookie: admin, method: 'DELETE' })).status, 404);
-    assert.equal((await call('/links/' + replacementLink)).status, 200);
+    assert.equal((await call(`/admin/links/${removedLinkId}`, { cookie: admin, method: 'DELETE' })).status, 404);
+    assert.equal((await call(`/links/${replacementLink}`)).status, 200);
     assert.equal((await remove(root, inactiveId)).status, 204);
     assert.equal((await call('/me', { cookie: inactive })).status, 401);
     assert.deepEqual((await call('/admin/members', { cookie: root })).data.map(member => member.username),
@@ -801,7 +893,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
   const directory = await mkdtemp(join(tmpdir(), 'virtue-member-id-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const database = join(directory, 'test.sqlite');
-  const migrations = Object.values(require('../dist/migration.js'));
+  const migrations = Object.values(migrationTypes);
   const legacy = await new DataSource({
     type: 'better-sqlite3',
     database,
@@ -810,7 +902,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
   }).initialize();
   const tables = ['members', 'sessions', 'access_links', 'member_availability', 'member_photos', 'meetups',
     'meetup_rsvps', 'member_contact_grants', 'chat_messages'];
-  const snapshot = db => Promise.all(tables.map(table => db.query('SELECT * FROM ' + table)));
+  const snapshot = (db: InstanceType<typeof DataSource> | EntityManager) => Promise.all(tables.map(table => db.query<Record<string, unknown>[]>('SELECT * FROM ' + table)));
   let before;
   try {
     await legacy.query(`INSERT INTO members(id, username, password_hash, display_name, is_admin, root_credential_id)
@@ -840,6 +932,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
     await upgraded.run(async db => {
       const [legacyMembers, ...linkedRecords] = before;
       const legacyMessages = linkedRecords.pop();
+      assert.ok(legacyMessages);
       const expectedMembers = legacyMembers.map(member => ({
         ...member, setup_required: 0, setup_step: 0, setup_skipped_free_time: 0, setup_name_pending: 0,
         setup_on_next_open: 0, setup_at_crew_code: 0,
@@ -890,7 +983,7 @@ test('upgrading chat and released databases applies only their missing migration
   const activity = 'AdminActivity1760000000018';
   const released = [setup, chat, push, crewCode, notificationSetup];
   const recent = [...released, joinNotices, activity];
-  const migrations = Object.values(require('../dist/migration.js'));
+  const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices]]) {
     const missing = recent.filter(name => !applied.includes(name));
@@ -936,7 +1029,7 @@ test('upgrading setup name state marks only unfinished invite placeholders', asy
   const directory = await mkdtemp(join(tmpdir(), 'virtue-setup-name-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const database = join(directory, 'test.sqlite');
-  const migrations = Object.values(require('../dist/migration.js'));
+  const migrations = Object.values(migrationTypes);
   const legacy = await new DataSource({
     type: 'better-sqlite3',
     database,
@@ -962,7 +1055,7 @@ test('upgrading setup name state marks only unfinished invite placeholders', asy
   }
   const upgraded = await openDatabase(database);
   try {
-    const members = await upgraded.run(db => db.query('SELECT setup_name_pending FROM members ORDER BY id'));
+    const members = await upgraded.run(db => db.query<{ setup_name_pending: number }[]>('SELECT setup_name_pending FROM members ORDER BY id'));
     assert.deepEqual(members.map(member => member.setup_name_pending), [0, 1, 0, 0]);
   } finally {
     await upgraded.onApplicationShutdown();
@@ -980,7 +1073,7 @@ test('only the configured root can reset using its existing operator password', 
     await db.run(sql => sql.query('INSERT INTO member_availability(member_id, start, end) VALUES (1, 1, 2)'));
   } finally { await db.onApplicationShutdown(); }
   const body = { currentPassword: rootPassword };
-  const reset = (cookie, payload = body, headers = {}) => call('/admin/database/reset', { method: 'POST', cookie, body: payload, headers });
+  const reset = (cookie?: Session, payload: unknown = body, headers = {}) => call('/admin/database/reset', { method: 'POST', cookie, body: payload, headers });
   assert.equal((await reset()).status, 401);
   assert.equal((await reset(peer)).status, 403);
   assert.equal((await reset(admin)).status, 403);
@@ -990,7 +1083,7 @@ test('only the configured root can reset using its existing operator password', 
   assert.equal((await call('/me', { cookie: root })).status, 200);
   const result = await reset(root);
   assert.equal(result.status, 204);
-  assert.match(result.headers.get('set-cookie'), /virtue_session=;/);
+  assert.match(result.headers.get('set-cookie') ?? '', /virtue_session=;/);
   for (const cookie of [root, admin, peer]) assert.equal((await call('/me', { cookie })).status, 401);
   assert.equal((await call('/auth/login', { method: 'POST', body: adminCredentials })).status, 401);
   const login = await call('/auth/login', { method: 'POST', body: { username: 'dylanh', password: rootPassword } });
@@ -1026,7 +1119,7 @@ test('a successful own profile save persists even when the submitted values matc
   const login = 'profile-peer';
   const { cookie } = await register(call, await invite(call, admin), login);
   const me = async (session = cookie) => (await call('/me', { cookie: session })).data;
-  const save = body => call('/me', { method: 'PATCH', cookie, body });
+  const save = (body: unknown) => call('/me', { method: 'PATCH', cookie, body });
 
   assert.equal((await save({ phone: 'invalid' })).status, 400);
   assert.equal((await call('/me/availability', { method: 'PUT', cookie, body: { windows: [], weekly: [] } })).status, 204);
@@ -1041,13 +1134,13 @@ test('a successful own profile save persists even when the submitted values matc
 
 test('invite recipients are required, trimmed, and kept in admin history', async t => {
   const { call, admin } = await fixture(t);
-  const create = recipientName => call('/admin/links', {
+  const create = (recipientName: unknown) => call('/admin/links', {
     method: 'POST', cookie: admin, body: { kind: 'invite', recipientName },
   });
   for (const recipientName of [undefined, ' \t ', 'a'.repeat(81), 42]) {
     const response = await create(recipientName);
     assert.equal(response.status, 400);
-    assert.match(response.data.message, /^Recipient name/);
+    assert.match(errorMessage(response.data), /^Recipient name/);
   }
 
   const response = await create('  Maya Chen  ');
@@ -1065,7 +1158,7 @@ test('registration ignores a legacy display name', async t => {
   assert.equal(member.displayName, 'Crew member');
   assert.equal(member.hasEditedProfile, false);
   assert.equal(member.setupNamePending, true);
-  const save = body => call('/me', { method: 'PATCH', cookie: response.cookie, body });
+  const save = (body: unknown) => call('/me', { method: 'PATCH', cookie: response.cookie, body });
   assert.equal((await save({ aboutMe: 'Still choosing a name' })).data.setupNamePending, true);
   assert.equal((await save({ setupStep: 1, setupAtCrewCode: 'yes' })).status, 400);
   const crewCode = await save({ setupStep: 1, setupAtCrewCode: true });
@@ -1096,13 +1189,13 @@ test('registration ignores a legacy display name', async t => {
 test('invite claims are atomic and directory responses respect profile sharing', async t => {
   const { call, admin, path } = await fixture(t);
   const token = await invite(call, admin);
-  assert.deepEqual((await call('/links/' + token)).data, { kind: 'invite' });
+  assert.deepEqual((await call(`/links/${token}`)).data, { kind: 'invite' });
   const claims = await Promise.all([
     register(call, token, 'first-peer'),
     register(call, token, 'second-peer'),
   ]);
   assert.deepEqual(claims.map(claim => claim.status).sort(), [204, 404]);
-  const peer = claims.find(claim => claim.status === 204).cookie;
+  const peer = required(claims.find(claim => claim.status === 204)).cookie;
   const { data: me } = await call('/me', { cookie: peer });
   assert.deepEqual(me, {
     id: 2,
@@ -1130,7 +1223,7 @@ test('invite claims are atomic and directory responses respect profile sharing',
     setupNamePending: true,
   });
   assert.equal((await call('/admin/members', { cookie: peer })).status, 403);
-  assert.equal((await call('/links/' + token)).status, 404);
+  assert.equal((await call(`/links/${token}`)).status, 404);
   const { data: history } = await call('/admin/links', { cookie: admin });
   assert.equal(history[0].status, 'used');
   assert.equal(history[0].createdBy, adminCredentials.username);
@@ -1158,7 +1251,7 @@ test('invite claims are atomic and directory responses respect profile sharing',
   });
   assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { sharePhone: true } })).status, 200);
   const { data: sharedCrew } = await call('/crew', { cookie: admin });
-  assert.equal(sharedCrew.find(member => member.id === 2).phone, '415-555-0106');
+  assert.equal(required(sharedCrew.find(member => member.id === 2)).phone, '415-555-0106');
 
   for (const phone of ['4155550106', '415 555 0106', '415.555.0106', '1-415-555-0106', '+1 (415) 555-0106']) {
     const saved = await call('/me', { method: 'PATCH', cookie: peer, body: { phone } });
@@ -1174,14 +1267,14 @@ test('invite claims are atomic and directory responses respect profile sharing',
     assert.equal((await db.run(manager => manager.query('SELECT phone FROM members WHERE id = 2')))[0].phone, '+14155550106');
     await db.run(manager => manager.query('UPDATE members SET phone = ? WHERE id = 2', ['+442079460958']));
     assert.equal((await call('/me', { cookie: peer })).data.phone, '');
-    assert.equal((await call('/crew', { cookie: admin })).data.find(member => member.id === 2).phone, null);
+    assert.equal(required((await call('/crew', { cookie: admin })).data.find(member => member.id === 2)).phone, null);
     assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { displayName: 'Crew Peer' } })).status, 200);
     assert.equal((await db.run(manager => manager.query('SELECT phone FROM members WHERE id = 2')))[0].phone, '+442079460958');
   } finally {
     await db.onApplicationShutdown();
   }
   assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { phone: '' } })).data.phone, '');
-  assert.equal((await call('/crew', { cookie: admin })).data.find(member => member.id === 2).phone, null);
+  assert.equal(required((await call('/crew', { cookie: admin })).data.find(member => member.id === 2)).phone, null);
 
   assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { isAdmin: true } })).status, 400);
 });
@@ -1189,42 +1282,43 @@ test('invite claims are atomic and directory responses respect profile sharing',
 test('members control whether Crew can see their optional email', async t => {
   const { call, admin } = await fixture(t);
   const { cookie: peer } = await register(call, await invite(call, admin), 'email-member');
-  const save = body => call('/me', { method: 'PATCH', cookie: peer, body });
+  const save = (body: unknown) => call('/me', { method: 'PATCH', cookie: peer, body });
   const read = () => call('/me', { cookie: peer });
   const directoryMember = async () => (await call('/crew', { cookie: admin })).data.find(member => member.id === 2);
   const email = 'Crew.Member+meetup@Example.COM';
 
   assert.equal((await read()).data.email, '');
   assert.equal((await read()).data.shareEmail, false);
-  assert.equal((await directoryMember()).email, null);
+  assert.equal(required((await directoryMember())).email, null);
   const saved = await save({ email: `  ${email}  `, phone: '415-555-0106' });
   assert.equal(saved.status, 200);
   assert.equal(saved.data.email, email);
   assert.equal((await read()).data.email, email);
-  assert.equal((await directoryMember()).email, null);
-  assert.equal((await directoryMember()).phone, null);
+  assert.equal(required((await directoryMember())).email, null);
+  assert.equal(required((await directoryMember())).phone, null);
   assert.equal((await save({ shareEmail: true, sharePhone: true })).status, 200);
-  assert.equal((await directoryMember()).email, email);
+  assert.equal(required((await directoryMember())).email, email);
   assert.equal((await call('/crew')).status, 401);
   assert.equal((await call('/me', { cookie: admin })).data.email, '');
 
   const adminMember = (await call('/admin/members', { cookie: admin })).data.find(member => member.id === 2);
+  assert.ok(adminMember);
   assert.equal(Object.hasOwn(adminMember, 'email'), false);
   assert.equal(Object.hasOwn(adminMember, 'shareEmail'), false);
   assert.equal(JSON.stringify(adminMember).includes(email), false);
 
   assert.equal((await save({ shareEmail: false })).data.shareEmail, false);
   assert.equal((await read()).data.email, email);
-  assert.equal((await directoryMember()).email, null);
-  assert.equal((await directoryMember()).phone, '415-555-0106');
+  assert.equal(required((await directoryMember())).email, null);
+  assert.equal(required((await directoryMember())).phone, '415-555-0106');
   const renamed = await save({ displayName: 'Email Member', sharePhone: false });
   assert.equal(renamed.data.email, email);
   assert.equal(renamed.data.shareEmail, false);
   assert.equal((await save({ shareEmail: 'true' })).status, 400);
   assert.equal((await read()).data.shareEmail, false);
   assert.equal((await save({ shareEmail: true })).data.shareEmail, true);
-  assert.equal((await directoryMember()).email, email);
-  assert.equal((await directoryMember()).phone, null);
+  assert.equal(required((await directoryMember())).email, email);
+  assert.equal(required((await directoryMember())).phone, null);
 
   const maxEmail = `${'a'.repeat(64)}@${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(61)}`;
   assert.equal(maxEmail.length, 254);
@@ -1235,7 +1329,7 @@ test('members control whether Crew can see their optional email', async t => {
   assert.equal((await read()).data.email, maxEmail);
   assert.equal((await save({ email: '   ' })).data.email, '');
   assert.equal((await read()).data.email, '');
-  assert.equal((await directoryMember()).email, null);
+  assert.equal(required((await directoryMember())).email, null);
 });
 
 test('the directory and crew profiles honor individual contact grants and revocations', async t => {
@@ -1245,18 +1339,18 @@ test('the directory and crew profiles honor individual contact grants and revoca
   const { cookie: emailViewer } = await register(call, await invite(call, admin), 'email-viewer');
   const phone = '415-555-0106';
   const email = 'member@example.com';
-  const save = body => call('/me', { method: 'PATCH', cookie: owner, body });
+  const save = (body: unknown) => call('/me', { method: 'PATCH', cookie: owner, body });
   const read = () => call('/me', { cookie: owner });
-  const contact = profile => [profile.phone, profile.email];
-  const checkCrew = async (cookie, expected) => {
+  const contact = (profile: { phone: string | null; email: string | null }) => [profile.phone, profile.email];
+  const checkCrew = async (cookie: Session, expected: unknown) => {
     const list = await call('/crew', { cookie });
     const detail = await call('/crew/2', { cookie });
     assert.equal(list.status, 200);
     assert.equal(detail.status, 200);
     for (const profile of [list.data.find(member => member.id === 2), detail.data]) {
-      assert.deepEqual(contact(profile), expected);
+      assert.deepEqual(contact(required(profile)), expected);
       for (const field of ['phoneAudience', 'emailAudience', 'phoneMemberIds', 'emailMemberIds', 'sharePhone', 'shareEmail']) {
-        assert.equal(Object.hasOwn(profile, field), false);
+        assert.equal(Object.hasOwn(required(profile), field), false);
       }
     }
   };
@@ -1275,6 +1369,7 @@ test('the directory and crew profiles honor individual contact grants and revoca
   await checkCrew(emailViewer, [null, email]);
   await checkCrew(admin, [null, null]);
   const adminMember = (await call('/admin/members', { cookie: admin })).data.find(member => member.id === 2);
+  assert.ok(adminMember);
   assert.equal(Object.hasOwn(adminMember, 'phoneMemberIds'), false);
   assert.equal(Object.hasOwn(adminMember, 'emailAudience'), false);
 
@@ -1315,7 +1410,7 @@ test('the directory and crew profiles honor individual contact grants and revoca
 test('crew profiles show introductions and only currently shared details for active members', async t => {
   const { call, admin } = await fixture(t);
   const { cookie: peer } = await register(call, await invite(call, admin), 'profile-member');
-  const save = body => call('/me', { method: 'PATCH', cookie: peer, body });
+  const save = (body: unknown) => call('/me', { method: 'PATCH', cookie: peer, body });
   const read = () => call('/crew/2', { cookie: admin });
   const aboutMe = 'I enjoy trying new coffee shops.\n\nSee you at a meetup!';
   const phone = '415-555-0106';
@@ -1337,7 +1432,7 @@ test('crew profiles show introductions and only currently shared details for act
     id: 2, displayName: 'Crew Member', photoUrl: null, phone, email, aboutMe, availableToChat: false,
   });
   const { data: directory } = await call('/crew', { cookie: admin });
-  assert.equal(Object.hasOwn(directory.find(member => member.id === 2), 'aboutMe'), false);
+  assert.equal(Object.hasOwn(required(directory.find(member => member.id === 2)), 'aboutMe'), false);
 
   const start = new Date(Date.now() - 60_000).toISOString();
   const end = new Date(Date.now() + 60_000).toISOString();
@@ -1364,27 +1459,27 @@ test('crew profiles show introductions and only currently shared details for act
 test('profile photos are bounded, private, and saved with the profile', async t => {
   const { call, admin } = await fixture(t);
   const { cookie } = await register(call, await invite(call, admin), 'photo-peer');
-  const patch = body => call('/me', { method: 'PATCH', cookie, body });
-  const photo = bytes => bytes.toString('base64');
-  const colored = (width, height, background) =>
+  const patch = (body: unknown) => call('/me', { method: 'PATCH', cookie, body });
+  const photo = (bytes: Buffer) => bytes.toString('base64');
+  const colored = (width: number, height: number, background: string) =>
     sharp({ create: { width, height, channels: 3, background } }).jpeg();
   const original = await colored(160, 160, 'red').withExif({ IFD0: { Artist: 'Private author' } }).toBuffer();
   const saved = await patch({ displayName: 'Photo Peer', photo: photo(original), email: 'private@example.com', shareEmail: false });
   assert.equal(saved.status, 200);
-  assert.match(saved.data.photoUrl, /^\/api\/crew\/2\/photo\/[a-f0-9]+$/);
-  const path = saved.data.photoUrl.slice('/api'.length);
+  assert.match(saved.data.photoUrl ?? '', /^\/api\/crew\/2\/photo\/[a-f0-9]+$/);
+  const path = required(saved.data.photoUrl).slice('/api'.length);
   assert.equal((await call(path)).status, 401);
   const image = await call(path, { cookie: admin });
   assert.equal(image.status, 200);
   assert.equal(image.headers.get('cache-control'), 'no-store');
-  const metadata = await sharp(image.data).metadata();
+  const metadata = await sharp(imageBytes(image.data)).metadata();
   assert.equal(metadata.format, 'jpeg');
   assert.equal(metadata.width, 160);
   assert.equal(metadata.height, 160);
   assert.equal(metadata.exif, undefined);
   const { data: crew } = await call('/crew', { cookie: admin });
-  assert.equal(crew.find(member => member.id === 2).photoUrl, saved.data.photoUrl);
-  assert.equal(crew.find(member => member.id === 2).email, null);
+  assert.equal(required(crew.find(member => member.id === 2)).photoUrl, saved.data.photoUrl);
+  assert.equal(required(crew.find(member => member.id === 2)).email, null);
   assert.ok(JSON.stringify(crew).length < 512);
   assert.equal((await patch({ displayName: 'Edited' })).data.photoUrl, saved.data.photoUrl);
   const email = 'updated-private@example.com';
@@ -1409,7 +1504,7 @@ test('profile photos are bounded, private, and saved with the profile', async t 
   assert.equal(replacement.data.email, email);
   assert.equal(replacement.data.shareEmail, false);
   assert.equal((await call(path, { cookie: admin })).status, 404);
-  const newPath = replacement.data.photoUrl.slice('/api'.length);
+  const newPath = required(replacement.data.photoUrl).slice('/api'.length);
   assert.equal((await call(newPath, { cookie: admin })).status, 200);
   assert.equal((await patch({ photo: null })).data.photoUrl, null);
   assert.equal((await call(newPath, { cookie: admin })).status, 404);
@@ -1433,8 +1528,8 @@ test('reset supersession, access changes, and same-origin checks protect session
   const reset = () => call('/admin/links', { method: 'POST', cookie: admin, body: { kind: 'reset', memberId: 2 } });
   const oldToken = (await reset()).data.token;
   const newToken = (await reset()).data.token;
-  assert.equal((await call('/links/' + oldToken)).status, 404);
-  assert.deepEqual((await call('/links/' + newToken)).data, { kind: 'reset' });
+  assert.equal((await call(`/links/${oldToken}`)).status, 404);
+  assert.deepEqual((await call(`/links/${newToken}`)).data, { kind: 'reset' });
   const replacementPassword = 'updated-test-password';
   const body = { token: newToken, password: replacementPassword };
   const replacement = await call('/auth/reset', { method: 'POST', body });
@@ -1450,18 +1545,18 @@ test('reset supersession, access changes, and same-origin checks protect session
   const peerInvite = await invite(call, replacement.cookie);
   const { data: links } = await call('/admin/links', { cookie: admin });
   assert.equal(links[0].createdBy, 'Crew member');
-  assert.equal((await call('/admin/links/' + links[0].id, { method: 'DELETE', cookie: admin })).status, 204);
-  assert.equal((await call('/links/' + peerInvite)).status, 404);
+  assert.equal((await call(`/admin/links/${links[0].id}`, { method: 'DELETE', cookie: admin })).status, 204);
+  assert.equal((await call(`/links/${peerInvite}`)).status, 404);
   assert.equal((await call('/admin/links', { cookie: admin })).data[0].status, 'revoked');
   const toRevoke = (await reset()).data.token;
-  assert.equal((await call('/links/' + toRevoke)).status, 200);
+  assert.equal((await call(`/links/${toRevoke}`)).status, 200);
   assert.equal((await call('/admin/members/2', { method: 'PATCH', cookie: admin, body: { active: false } })).status, 200);
-  assert.equal((await call('/links/' + toRevoke)).status, 404);
+  assert.equal((await call(`/links/${toRevoke}`)).status, 404);
   assert.equal((await call('/me', { cookie: replacement.cookie })).status, 401);
   assert.equal((await call('/auth/login', { method: 'POST', body: { username: 'crew-peer', password: replacementPassword } })).status, 401);
   assert.equal((await call('/crew', { cookie: admin })).data.length, 1);
 
-  const reactivate = body => call('/admin/members/2', { method: 'PATCH', cookie: admin, body });
+  const reactivate = (body: unknown) => call('/admin/members/2', { method: 'PATCH', cookie: admin, body });
   for (const body of [{ active: 'true' }, { active: null }, { active: true, isAdmin: false }]) {
     assert.equal((await reactivate(body)).status, 400);
   }
@@ -1471,7 +1566,7 @@ test('reset supersession, access changes, and same-origin checks protect session
   assert.equal(restored.data.active, true);
   assert.equal(restored.data.isAdmin, true);
   assert.equal((await call('/crew', { cookie: admin })).data.some(member => member.id === 2), true);
-  assert.equal((await call('/links/' + toRevoke)).status, 404);
+  assert.equal((await call(`/links/${toRevoke}`)).status, 404);
   assert.equal((await call('/me', { cookie: replacement.cookie })).status, 401);
   const signedBackIn = await call('/auth/login', {
     method: 'POST', body: { username: 'crew-peer', password: replacementPassword },
@@ -1490,7 +1585,7 @@ test('expired links and sessions reject access, and admin bootstrap does not ove
   try {
     assert.equal(await bootstrapAdmin(db, adminCredentials.username, 'different-test-password'), undefined);
     await db.run(sql => sql.query('UPDATE access_links SET expires_at = 0'));
-    assert.equal((await call('/links/' + token)).status, 404);
+    assert.equal((await call(`/links/${token}`)).status, 404);
     assert.equal((await call('/admin/links', { cookie: admin })).data[0].status, 'expired');
     await db.run(sql => sql.query('UPDATE sessions SET expires_at = 0'));
     assert.equal((await call('/me', { cookie: admin })).status, 401);
@@ -1516,15 +1611,15 @@ test('Pacific availability finds distinct full-duration suggestions and confirms
   const { call, admin } = await fixture(t);
   const peer = (await register(call, await invite(call, admin), 'scheduler')).cookie;
   const guest = (await register(call, await invite(call, admin), 'no-response')).cookie;
-  const create = meetingSpot => call('/meetups', {
+  const create = (meetingSpot: unknown) => call('/meetups', {
     method: 'POST', cookie: admin,
     body: { title: 'Fall back', startDate: '2026-11-01', endDate: '2026-11-01', durationMinutes: 60, meetingSpot },
   });
   for (const invalid of [15, 'x'.repeat(201)]) assert.equal((await create(invalid)).status, 400);
   const { status, data: event } = await create('  Library lobby  ');
   assert.equal(status, 201);
-  const path = '/meetups/' + event.id;
-  const save = (cookie, windows) => call('/me/availability', {
+  const path = `/meetups/${event.id}` as const;
+  const save = (cookie: Session, windows: readonly UtcWindow[]) => call('/me/availability', {
     method: 'PUT', cookie, body: { windows, weekly: [] },
   });
   const organizerWindows = [
@@ -1558,10 +1653,10 @@ test('Pacific availability finds distinct full-duration suggestions and confirms
   assert.equal((await call(path, { cookie: admin })).data.responded, 1);
   assert.equal((await save(peer, guestWindows)).status, 204);
 
-  const propose = (cookie, start) => call(path + '/proposal', {
+  const propose = (cookie: Session, start: string) => call(path + '/proposal', {
     method: 'POST', cookie, body: { start, proposalVersion: 0 },
   });
-  const confirm = (cookie, proposalVersion) => call(path + '/confirm', {
+  const confirm = (cookie: Session, proposalVersion: number) => call(path + '/confirm', {
     method: 'POST', cookie, body: { proposalVersion },
   });
   const chosen = '2026-11-01T07:49:00.000Z';
@@ -1582,11 +1677,11 @@ test('Pacific availability finds distinct full-duration suggestions and confirms
 test('meetup descriptions are optional plain text and persist for crew members', async t => {
   const { call, admin, path } = await fixture(t);
   const { cookie: peer } = await register(call, await invite(call, admin), 'description-peer');
-  const create = description => call('/meetups', {
+  const create = (description: unknown) => call('/meetups', {
     method: 'POST', cookie: admin,
     body: { title: 'Crew coffee', startDate: '2027-01-05', endDate: '2027-01-05', durationMinutes: 60, description },
   });
-  const read = id => call(`/meetups/${id}`, { cookie: peer });
+  const read = (id: number) => call(`/meetups/${id}`, { cookie: peer });
   const description = 'Bring a mug.\n\nMeet by the <b>patio</b>.';
   const created = await create(`\n ${description}  `);
   assert.equal(created.status, 201);
@@ -1622,14 +1717,14 @@ test('meetup change streams require an active session and only send meetup IDs',
   assert.equal(stream.headers.get('cache-control'), 'no-store');
   const reader = stream.data.pipeThrough(new TextDecoderStream()).getReader();
   try {
-    const create = title => call('/meetups', {
+    const create = (title: string) => call('/meetups', {
       method: 'POST', cookie: admin, body: { title, startDate: '2027-01-01', endDate: '2027-01-01', durationMinutes: 60 },
     });
     assert.equal((await create('')).status, 400);
     const created = await create('Private meetup title');
     assert.equal(created.status, 201);
     assert.deepEqual(await reader.read(), { value: `data: ${created.data.id}\n\n`, done: false });
-    const path = `/meetups/${created.data.id}`;
+    const path = `/meetups/${created.data.id}` as const;
     assert.equal((await call(path, { method: 'PATCH', cookie: admin, body: { title: 'Edited' } })).status, 204);
     assert.deepEqual(await reader.read(), { value: `data: ${created.data.id}\n\n`, done: false });
     assert.equal((await call(path, { method: 'DELETE', cookie: admin })).status, 204);
@@ -1652,10 +1747,10 @@ test('meetup proposals collect fresh editable RSVPs and reject stale or unauthor
     method: 'POST', cookie: admin,
     body: { title: 'Proposal', startDate: '2026-11-01', endDate: '2026-11-01', durationMinutes: 60 },
   });
-  const path = `/meetups/${event.id}`;
+  const path = `/meetups/${event.id}` as const;
   const windows = [{ start: '2026-11-01T19:00:00.000Z', end: '2026-11-01T21:00:00.000Z' }];
   assert.equal((await call('/me/availability', { method: 'PUT', cookie: yes, body: { windows, weekly: [] } })).status, 204);
-  const saveOrganizer = windows => call('/me/availability', { method: 'PUT', cookie: admin, body: { windows, weekly: [] } });
+  const saveOrganizer = (windows: readonly UtcWindow[]) => call('/me/availability', { method: 'PUT', cookie: admin, body: { windows, weekly: [] } });
   assert.deepEqual((await call(path, { cookie: admin })).data.suggestions, []);
   assert.equal((await saveOrganizer(windows)).status, 204);
 
@@ -1666,7 +1761,7 @@ test('meetup proposals collect fresh editable RSVPs and reject stale or unauthor
 
   const first = '2026-11-01T19:00:00.000Z';
   const second = '2026-11-01T20:00:00.000Z';
-  const propose = (cookie, body) => call(path + '/proposal', { method: 'POST', cookie, body });
+  const propose = (cookie: Session, body: unknown) => call(path + '/proposal', { method: 'POST', cookie, body });
   assert.equal((await propose(yes, { start: first, proposalVersion: 0 })).status, 403);
   assert.equal((await propose(admin, { start: first, proposalVersion: 0 })).status, 204);
   const proposed = (await call(path, { cookie: yes })).data;
@@ -1674,22 +1769,22 @@ test('meetup proposals collect fresh editable RSVPs and reject stale or unauthor
   assert.equal(proposed.proposalVersion, 1);
   assert.equal(proposed.rsvp, null);
 
-  const listEntry = async cookie => (await call('/meetups', { cookie })).data.find(row => row.id === event.id);
+  const listEntry = async (cookie: Session) => (await call('/meetups', { cookie })).data.find(row => row.id === event.id);
   assert.equal(proposed.proposalFitsSchedule, true);
-  assert.equal((await listEntry(yes)).proposalFitsSchedule, true);
-  assert.equal((await listEntry(maybe)).proposalFitsSchedule, false);
-  assert.equal((await listEntry(admin)).proposalFitsSchedule, null);
+  assert.equal(required((await listEntry(yes))).proposalFitsSchedule, true);
+  assert.equal(required((await listEntry(maybe))).proposalFitsSchedule, false);
+  assert.equal(required((await listEntry(admin))).proposalFitsSchedule, null);
 
-  const respond = (cookie, answer, proposalVersion = 1) => call(path + '/rsvp', {
+  const respond = (cookie: Session, answer: unknown, proposalVersion = 1) => call(path + '/rsvp', {
     method: 'POST', cookie, body: { answer, proposalVersion },
   });
   assert.equal((await respond(admin, 'yes')).status, 403);
   assert.equal((await respond(yes, 'yes')).status, 204);
   assert.equal((await respond(yes, 'no')).status, 204);
   assert.equal((await respond(maybe, 'maybe')).status, 204);
-  assert.equal((await listEntry(yes)).rsvp, 'no');
-  assert.equal((await listEntry(maybe)).rsvp, 'maybe');
-  assert.equal((await listEntry(admin)).rsvp, null);
+  assert.equal(required((await listEntry(yes))).rsvp, 'no');
+  assert.equal(required((await listEntry(maybe))).rsvp, 'maybe');
+  assert.equal(required((await listEntry(admin))).rsvp, null);
   assert.deepEqual((await call(path, { cookie: admin })).data.rsvpTally, {
     canMakeIt: 0, maybe: 1, cantMakeIt: 1, awaitingReply: 0,
   });
@@ -1698,12 +1793,12 @@ test('meetup proposals collect fresh editable RSVPs and reject stale or unauthor
   assert.equal((await respond(yes, undefined)).status, 400);
   assert.equal((await respond(yes, 'null')).status, 400);
   assert.equal((await respond(yes, null, 0)).status, 409);
-  assert.equal((await listEntry(yes)).rsvp, 'no');
+  assert.equal(required((await listEntry(yes))).rsvp, 'no');
   assert.equal((await respond(yes, null)).status, 204);
   assert.equal((await respond(yes, null)).status, 204);
-  assert.equal((await listEntry(yes)).rsvp, null);
+  assert.equal(required((await listEntry(yes))).rsvp, null);
   assert.equal((await call(path, { cookie: yes })).data.rsvp, null);
-  assert.equal((await listEntry(maybe)).rsvp, 'maybe');
+  assert.equal(required((await listEntry(maybe))).rsvp, 'maybe');
   assert.deepEqual((await call(path, { cookie: admin })).data.rsvpTally, {
     canMakeIt: 0, maybe: 1, cantMakeIt: 0, awaitingReply: 1,
   });
@@ -1714,8 +1809,8 @@ test('meetup proposals collect fresh editable RSVPs and reject stale or unauthor
   assert.equal((await call(path, { cookie: admin })).data.suggestions[1].start, second);
   assert.equal((await saveOrganizer([{ ...windows[0], end: '2026-11-01T20:30:00.000Z' }])).status, 204);
   assert.equal((await propose(admin, { start: second, proposalVersion: 1 })).status, 400);
-  assert.equal((await listEntry(yes)).proposalVersion, 1);
-  assert.equal((await listEntry(yes)).rsvp, 'no');
+  assert.equal(required((await listEntry(yes))).proposalVersion, 1);
+  assert.equal(required((await listEntry(yes))).rsvp, 'no');
   assert.equal((await saveOrganizer(windows)).status, 204);
   const competing = await Promise.all([
     propose(admin, { start: second, proposalVersion: 1 }),
@@ -1730,9 +1825,9 @@ test('meetup proposals collect fresh editable RSVPs and reject stale or unauthor
   assert.equal((await call(path, { cookie: yes })).data.rsvp, null);
   assert.equal((await respond(yes, 'maybe', 2)).status, 204);
   assert.equal((await respond(yes, null, 1)).status, 409);
-  assert.equal((await listEntry(yes)).rsvp, 'maybe');
+  assert.equal(required((await listEntry(yes))).rsvp, 'maybe');
 
-  const confirm = (cookie, proposalVersion) => call(path + '/confirm', {
+  const confirm = (cookie: Session, proposalVersion: number) => call(path + '/confirm', {
     method: 'POST', cookie, body: { proposalVersion },
   });
   assert.equal((await confirm(yes, 2)).status, 403);
@@ -1753,7 +1848,7 @@ test('organizers and admins can edit and delete meetups, with scheduling edits c
   const organizer = (await register(call, await invite(call, admin), 'meetup-organizer')).cookie;
   const guest = (await register(call, await invite(call, admin), 'meetup-guest')).cookie;
   const dates = { startDate: '2026-11-01', endDate: '2026-11-02' };
-  const create = async title => {
+  const create = async (title: string) => {
     const result = await call('/meetups', {
       method: 'POST', cookie: organizer, body: { title, ...dates, durationMinutes: 60, meetingSpot: 'Library' },
     });
@@ -1761,11 +1856,11 @@ test('organizers and admins can edit and delete meetups, with scheduling edits c
     return result.data.id;
   };
   const eventId = await create('Planning');
-  const path = `/meetups/${eventId}`;
-  const edit = (cookie, body) => call(path, { method: 'PATCH', cookie, body });
-  const remove = (cookie, id = eventId) => call(`/meetups/${id}`, { method: 'DELETE', cookie });
+  const path = `/meetups/${eventId}` as const;
+  const edit = (cookie: Session, body: unknown) => call(path, { method: 'PATCH', cookie, body });
+  const remove = (cookie: Session, id = eventId) => call(`/meetups/${id}`, { method: 'DELETE', cookie });
   const details = async () => (await call(path, { cookie: guest })).data;
-  const post = (action, cookie, body) => call(`${path}/${action}`, { method: 'POST', cookie, body });
+  const post = (action: string, cookie: Session, body: unknown) => call(`${path}/${action}`, { method: 'POST', cookie, body });
   const start = '2026-11-01T19:00:00.000Z';
   const windows = [{ start, end: '2026-11-01T21:00:00.000Z' }];
   assert.equal((await call('/me/availability', { method: 'PUT', cookie: organizer, body: { windows, weekly: [] } })).status, 204);
@@ -1781,11 +1876,11 @@ test('organizers and admins can edit and delete meetups, with scheduling edits c
   }
   assert.equal((await details()).title, 'Planning');
 
-  const proposeAndReply = async version => {
+  const proposeAndReply = async (version: number) => {
     assert.equal((await post('proposal', organizer, { start, proposalVersion: version })).status, 204);
     assert.equal((await post('rsvp', guest, { answer: 'yes', proposalVersion: version + 1 })).status, 204);
   };
-  const expectSchedule = async (proposedStart, confirmedStart, proposalVersion, rsvp) => {
+  const expectSchedule = async (proposedStart: string | null, confirmedStart: string | null, proposalVersion: number, rsvp: string | null) => {
     const actual = await details();
     assert.deepEqual([actual.proposedStart, actual.confirmedStart, actual.proposalVersion, actual.rsvp],
       [proposedStart, confirmedStart, proposalVersion, rsvp]);
@@ -1847,8 +1942,8 @@ test('meetup detail reflects current management permissions after a role change 
     body: { title: 'Planning', startDate: '2027-01-01', endDate: '2027-01-01', durationMinutes: 60 },
   });
   assert.equal(created.status, 201);
-  const path = `/meetups/${created.data.id}`;
-  const canManage = async cookie => {
+  const path = `/meetups/${created.data.id}` as const;
+  const canManage = async (cookie: Session) => {
     const detail = await call(path, { cookie });
     assert.equal(detail.status, 200);
     return detail.data.canManage;
@@ -1872,7 +1967,7 @@ test('demo cleanup preserves actual meetup edits and leaves no-op demo edits rem
       VALUES ('Edited', '2027-01-01', '2027-01-01', 60, 1, 1),
              ('Untouched', '2027-01-01', '2027-01-01', 60, 1, 1) RETURNING id
     `));
-    const edit = (index, body) => call(`/meetups/${events[index].id}`, { method: 'PATCH', cookie: admin, body });
+    const edit = (index: number, body: unknown) => call(`/meetups/${events[index].id}`, { method: 'PATCH', cookie: admin, body });
     assert.equal((await edit(0, { durationMinutes: 90 })).status, 204);
     assert.equal((await edit(1, { title: ' Untouched ' })).status, 204);
     const result = await db.run(sql => sql.transaction(removeSeededData));
@@ -1891,7 +1986,7 @@ test('upgrading meetup management keeps descriptions, meetup IDs, and replies wh
   const path = join(directory, 'test.sqlite');
   const legacy = await new DataSource({
     type: 'better-sqlite3', database: path, migrationsRun: true,
-    migrations: Object.values(require('../dist/migration.js'))
+    migrations: Object.values(migrationTypes)
       .filter(migration => Number(migration.name.slice(-13)) <= 1760000000010
         && migration.name !== 'ChatMessages1760000000010'),
   }).initialize();
@@ -1933,7 +2028,7 @@ test('reverting meetup management preserves previously saved descriptions and re
     await t.test(`with foreign keys ${foreignKeys}`, async () => {
       const source = await new DataSource({
         type: 'better-sqlite3', database: ':memory:', migrationsRun: true,
-        migrations: Object.values(require('../dist/migration.js'))
+        migrations: Object.values(migrationTypes)
           .filter(migration => Number(migration.name.slice(-13)) <= 1760000000011),
       }).initialize();
       try {
@@ -2012,9 +2107,9 @@ test('nearby meetup suggestions rank distinct Pacific days and only show aggrega
     method: 'POST', cookie: admin,
     body: { title: 'Nearby dates', startDate: '2026-10-31', endDate: '2026-11-01', durationMinutes: 60 },
   });
-  const path = `/meetups/${event.id}/nearby`;
-  const window = (date, start = '19', end = '23') => ({ start: `${date}T${start}:00:00.000Z`, end: `${date}T${end}:00:00.000Z` });
-  const save = (cookie, windows, weekly = []) => call('/me/availability', { method: 'PUT', cookie, body: { windows, weekly } });
+  const path = `/meetups/${event.id}/nearby` as const;
+  const window = (date: string, start = '19', end = '23') => ({ start: `${date}T${start}:00:00.000Z`, end: `${date}T${end}:00:00.000Z` });
+  const save = (cookie: Session, windows: readonly UtcWindow[], weekly: WeeklyAvailability = []) => call('/me/availability', { method: 'PUT', cookie, body: { windows, weekly } });
   assert.equal((await save(admin, [
     window('2026-10-28'), window('2026-10-30'), window('2026-10-31'),
     // 7 UTC is still November 1 in Pacific time after the fall transition.
@@ -2045,9 +2140,9 @@ test('nearby confirmation checks full Pacific date bounds and saves a trimmed op
     method: 'POST', cookie: admin,
     body: { title: 'Meeting spot', startDate: '2026-10-31', endDate: '2026-11-01', durationMinutes: 60 },
   });
-  const path = `/meetups/${event.id}`;
-  const propose = (body, cookie = admin) => call(path + '/proposal', { method: 'POST', cookie, body });
-  const confirm = (body, cookie = admin) => call(path + '/confirm', { method: 'POST', cookie, body });
+  const path = `/meetups/${event.id}` as const;
+  const propose = (body: unknown, cookie = admin) => call(path + '/proposal', { method: 'POST', cookie, body });
+  const confirm = (body: unknown, cookie = admin) => call(path + '/confirm', { method: 'POST', cookie, body });
   const start = '2026-11-02T08:00:00.000Z';
   assert.equal((await propose({ start, nearby: true, proposalVersion: 0 }, peer)).status, 403);
   assert.equal((await propose({ start, proposalVersion: 0 })).status, 400);
@@ -2057,7 +2152,7 @@ test('nearby confirmation checks full Pacific date bounds and saves a trimmed op
   ]) {
     assert.equal((await propose({ start: invalid, nearby: true, proposalVersion: 0 })).status, 400);
   }
-  const availability = (cookie, windows, weekly) => call('/me/availability', { method: 'PUT', cookie, body: { windows, weekly } });
+  const availability = (cookie: Session, windows: readonly UtcWindow[], weekly: WeeklyAvailability) => call('/me/availability', { method: 'PUT', cookie, body: { windows, weekly } });
   const recurring = { days: [1], start: '00:00', end: '01:00', exceptions: [{ date: '2026-11-02', start: '00:00', end: '00:30' }] };
   const continuation = { start: '2026-11-02T08:30:00.000Z', end: '2026-11-02T09:00:00.000Z' };
   assert.equal((await availability(admin, [], [recurring])).status, 204);
@@ -2067,9 +2162,11 @@ test('nearby confirmation checks full Pacific date bounds and saves a trimmed op
   for (const meetingSpot of [15, 'x'.repeat(201)]) {
     assert.equal((await confirm({ proposalVersion: 1, meetingSpot })).status, 400);
   }
-  const savedCoverage = async route => {
+  const savedCoverage = async (route: MeetupPath | "/meetups") => {
     const { data } = await call(route, { cookie: peer });
-    return (route === path ? data : data.find(row => row.id === event.id)).proposalFitsSchedule;
+    const meetup = Array.isArray(data) ? data.find(row => row.id === event.id) : data;
+    assert.ok(meetup);
+    return meetup.proposalFitsSchedule;
   };
   assert.equal((await availability(peer, [], [recurring])).status, 204);
   assert.equal(await savedCoverage(path), false);
@@ -2099,10 +2196,10 @@ test('suggestions omit elapsed times and use the remainder of a window in progre
     cookie: admin,
     body: { title: 'Today and yesterday', startDate: '2026-11-30', endDate: '2026-12-01', durationMinutes: 60 },
   });
-  const path = '/meetups/' + event.id;
+  const path = `/meetups/${event.id}` as const;
   const expired = { start: '2026-11-30T18:00:00.000Z', end: '2026-11-30T19:30:00.000Z' };
   const ongoing = { start: '2026-12-01T20:00:00.000Z', end: '2026-12-01T21:30:00.000Z' };
-  const save = windows => call('/me/availability', { method: 'PUT', cookie: admin, body: { windows, weekly: [] } });
+  const save = (windows: readonly UtcWindow[]) => call('/me/availability', { method: 'PUT', cookie: admin, body: { windows, weekly: [] } });
   assert.equal((await save([expired])).status, 204);
   assert.deepEqual((await call(path, { cookie: admin })).data.suggestions, []);
   assert.equal((await save([expired, ongoing])).status, 204);
@@ -2110,7 +2207,7 @@ test('suggestions omit elapsed times and use the remainder of a window in progre
   assert.deepEqual(pending.suggestions, [
     { start: '2026-12-01T20:13:00.000Z', end: '2026-12-01T21:13:00.000Z', count: 1, includesMe: true },
   ]);
-  const propose = start => call(path + '/proposal', {
+  const propose = (start: string) => call(path + '/proposal', {
     method: 'POST', cookie: admin, body: { start, proposalVersion: 0 },
   });
   assert.equal((await propose(expired.start)).status, 400);
@@ -2126,13 +2223,13 @@ test('chat availability follows weekly overnight exceptions and only appears whi
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-03-09T07:30:00.000Z') });
   const { call, admin } = await fixture(t);
   const peer = (await register(call, await invite(call, admin), 'chat-peer')).cookie;
-  const save = exceptions => call('/me/availability', {
+  const save = (exceptions: WeeklyAvailability[number]["exceptions"]) => call('/me/availability', {
     method: 'PUT', cookie: peer, body: {
       windows: [], weekly: [{ days: [0], start: '23:00', end: '01:00', exceptions }],
     },
   });
   assert.equal((await save([])).status, 204);
-  const available = async () => (await call('/crew', { cookie: admin })).data.find(member => member.id === 2).availableToChat;
+  const available = async () => required((await call('/crew', { cookie: admin })).data.find(member => member.id === 2)).availableToChat;
   assert.equal(await available(), false);
   assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { shareChat: true } })).status, 200);
   assert.equal(await available(), true);
@@ -2152,7 +2249,7 @@ test('weekly rules stay on Pacific wall time and a dated exception replaces one 
       { date: '2026-03-15', start: '16:00', end: '17:00' },
     ] }],
   };
-  const save = body => call('/me/availability', { method: 'PUT', cookie: admin, body });
+  const save = (body: unknown) => call('/me/availability', { method: 'PUT', cookie: admin, body });
   assert.equal((await save(availability)).status, 204);
   for (const exception of [
     { date: '2026-02-29', start: null, end: null },
@@ -2168,7 +2265,7 @@ test('weekly rules stay on Pacific wall time and a dated exception replaces one 
     cookie: admin,
     body: { title: 'Spring forward', startDate: '2026-03-01', endDate: '2026-03-15', durationMinutes: 60 },
   });
-  const { data: meetup } = await call('/meetups/' + event.id, { cookie: admin });
+  const { data: meetup } = await call(`/meetups/${event.id}`, { cookie: admin });
   assert.deepEqual(meetup.suggestions.map(suggestion => suggestion.start), [
     '2026-03-01T17:00:00.000Z',
     '2026-03-08T16:00:00.000Z',
@@ -2185,18 +2282,18 @@ test('a weekly entry covers several weekdays and exceptions affect only their da
       { date: '2026-04-08', start: '16:00', end: '17:00' },
     ],
   };
-  const save = rule => call('/me/availability', { method: 'PUT', cookie: admin, body: { windows: [], weekly: [rule] } });
+  const save = (rule: WeeklyAvailability[number]) => call('/me/availability', { method: 'PUT', cookie: admin, body: { windows: [], weekly: [rule] } });
   assert.equal((await save(rule)).status, 204);
   for (const days of [[], [1, 3, 3], [1, 3, 7], [2, 3]]) {
     assert.equal((await save({ ...rule, days })).status, 400);
   }
   assert.deepEqual((await call('/me/availability', { cookie: admin })).data, { windows: [], weekly: [rule] });
-  const starts = async (startDate, endDate) => {
+  const starts = async (startDate: string, endDate: string) => {
     const { status, data: { id } } = await call('/meetups', {
       method: 'POST', cookie: admin, body: { title: 'Work week', startDate, endDate, durationMinutes: 60 },
     });
     assert.equal(status, 201);
-    return (await call('/meetups/' + id, { cookie: admin })).data.suggestions.map(window => window.start);
+    return (await call(`/meetups/${id}`, { cookie: admin })).data.suggestions.map(window => window.start);
   };
   assert.deepEqual(await starts('2026-04-06', '2026-04-10'), [
     '2026-04-07T16:00:00.000Z',
@@ -2216,7 +2313,7 @@ test('suggestions compare late overlap with candidates that cross an expansion b
     cookie: admin,
     body: { title: 'Long range', startDate: '2026-01-04', endDate: '2026-04-01', durationMinutes: 60 },
   });
-  const save = (cookie, windows, weekly = []) => call('/me/availability', {
+  const save = (cookie: Session, windows: readonly UtcWindow[], weekly: WeeklyAvailability = []) => call('/me/availability', {
     method: 'PUT', cookie, body: { windows, weekly },
   });
   const crossing = { start: '2026-02-01T07:30:00.000Z', end: '2026-02-01T08:30:00.000Z' };
@@ -2224,7 +2321,7 @@ test('suggestions compare late overlap with candidates that cross an expansion b
   assert.equal((await save(admin, [], [{ days: [6], start: '23:30', end: '01:30', exceptions: [] }])).status, 204);
   assert.equal((await save(peer, [crossing, late])).status, 204);
   assert.equal((await save(guest, [late])).status, 204);
-  const { data: meetup } = await call('/meetups/' + event.id, { cookie: admin });
+  const { data: meetup } = await call(`/meetups/${event.id}`, { cookie: admin });
   assert.deepEqual(meetup.suggestions, [
     { ...late, count: 3, includesMe: true },
     { ...crossing, count: 2, includesMe: true },
@@ -2272,7 +2369,7 @@ test('upgrading preserves legacy invites and confirmed meetups and deduplicates 
   const { cookie } = await call('/auth/login', { method: 'POST', body: adminCredentials });
   const { data: history } = await call('/admin/links', { cookie });
   assert.equal(history[0].recipientName, null);
-  assert.deepEqual((await call('/links/' + legacyToken)).data, { kind: 'invite' });
+  assert.deepEqual((await call(`/links/${legacyToken}`)).data, { kind: 'invite' });
   const { data: profile } = await call('/me', { cookie });
   assert.equal(profile.email, '');
   assert.equal(profile.photoUrl, null);
@@ -2282,7 +2379,7 @@ test('upgrading preserves legacy invites and confirmed meetups and deduplicates 
   assert.deepEqual(data.windows[0], { start: startTime, end: endTime });
   assert.deepEqual(data.weekly, []);
   assert.equal((await call('/me/availability', { method: 'PUT', cookie, body: data })).status, 413);
-  const patch = (body) => call('/me/availability', { method: 'PATCH', cookie, body });
+  const patch = (body: unknown) => call('/me/availability', { method: 'PATCH', cookie, body });
   const edited = { start: '2027-01-05T18:00:00.000Z', end: endTime };
   const unrelated = { start: '2027-01-06T19:00:00.000Z', end: '2027-01-06T20:00:00.000Z' };
   const weekly = [{ days: [1, 2], start: '09:00', end: '10:00', exceptions: [] }];
@@ -2308,7 +2405,7 @@ test('upgrading the earlier Developer preview preserves login history and recogn
   t.after(() => rm(directory, { recursive: true, force: true }));
   const path = join(directory, 'test.sqlite');
   class MemberLastLogin1760000000002 {
-    up(db) { return db.query('ALTER TABLE members ADD COLUMN last_login_at INTEGER'); }
+    up(db: import('typeorm').QueryRunner) { return db.query('ALTER TABLE members ADD COLUMN last_login_at INTEGER'); }
   }
   const preview = new DataSource({
     type: 'better-sqlite3', database: path,
@@ -2335,7 +2432,7 @@ test('upgrading the earlier Developer preview preserves login history and recogn
   try {
     assert.deepEqual(await migrated.run(db => db.query('SELECT last_login_at, root_credential_id FROM members WHERE id = 1')),
       [{ last_login_at: lastLoginAt, root_credential_id: null }]);
-    const members = await migrated.run(db => db.query('SELECT * FROM members ORDER BY id'));
+    const members = await migrated.run(db => db.query<{ has_edited_profile: number }[]>('SELECT * FROM members ORDER BY id'));
     assert.deepEqual(members.map(member => member.has_edited_profile), [0, 1, 1, 1, 1, 1]);
   } finally {
     await migrated.onApplicationShutdown();
@@ -2376,8 +2473,8 @@ test('upgrading keeps previously saved emails private until their owners opt in'
   assert.deepEqual(profile.phoneMemberIds, []);
   const { cookie: viewer } = await register(call, await invite(call, cookie), 'migration-viewer');
   const directoryMember = async () => (await call('/crew', { cookie: viewer })).data.find(member => member.id === profile.id);
-  assert.equal((await directoryMember()).email, null);
-  assert.equal((await directoryMember()).phone, null);
+  assert.equal(required((await directoryMember())).email, null);
+  assert.equal(required((await directoryMember())).phone, null);
   const migrated = await openDatabase(path);
   try {
     const [blank] = await migrated.run(db => db.query(
@@ -2387,16 +2484,16 @@ test('upgrading keeps previously saved emails private until their owners opt in'
     await migrated.onApplicationShutdown();
   }
   assert.equal((await call('/me', { method: 'PATCH', cookie, body: { shareEmail: true } })).status, 200);
-  assert.equal((await directoryMember()).email, email);
+  assert.equal(required((await directoryMember())).email, email);
 });
 
 test('production demo loading requires a separate password and preserves data on rejection', async t => {
   const previousEnabled = process.env.DEMO_SCENARIOS;
   const previousNodeEnv = process.env.NODE_ENV;
-  let db;
+  let db: InstanceType<typeof Database> | undefined;
   t.after(async () => {
     await db?.onApplicationShutdown();
-    for (const [key, value] of [['DEMO_SCENARIOS', previousEnabled], ['NODE_ENV', previousNodeEnv]]) {
+    for (const [key, value] of ([['DEMO_SCENARIOS', previousEnabled], ['NODE_ENV', previousNodeEnv]] as const)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
@@ -2406,10 +2503,10 @@ test('production demo loading requires a separate password and preserves data on
   const rootPassword = 'root-test-password';
   const demoPassword = 'private-demo-password';
   const { call, admin, path } = await rootFixture(t, rootPassword);
-  const login = (username, password) => call('/auth/login', { method: 'POST', body: { username, password } });
+  const login = (username: string, password: string) => call('/auth/login', { method: 'POST', body: { username, password } });
   const root = (await login('dylanh', rootPassword)).cookie;
   const scenarios = '/admin/database/scenarios';
-  const reset = (cookie, demoPassword, currentPassword = rootPassword) => call('/admin/database/reset', {
+  const reset = (cookie: Session, demoPassword: unknown, currentPassword = rootPassword) => call('/admin/database/reset', {
     method: 'POST', cookie, body: { scenario: 'crew-demo', currentPassword, demoPassword },
   });
   db = await openDatabase(path);
@@ -2436,11 +2533,11 @@ test('production demo loading requires a separate password and preserves data on
     for (const invalid of [undefined, 'test', ' '.repeat(8), 'x'.repeat(129), 12345678]) {
       const response = await reset(root, invalid);
       assert.equal(response.status, 400);
-      assert.match(response.data.message, /8–128 characters/);
+      assert.match(errorMessage(response.data), /8–128 characters/);
     }
     const reused = await reset(root, rootPassword);
     assert.equal(reused.status, 400);
-    assert.match(reused.data.message, /different/i);
+    assert.match(errorMessage(reused.data), /different/i);
     assert.deepEqual(await snapshot(), before);
   });
 
@@ -2465,7 +2562,7 @@ test('demo scenario discovery and reset require the root admin and seed a comple
   const previousEnabled = process.env.DEMO_SCENARIOS;
   const previousNodeEnv = process.env.NODE_ENV;
   t.after(() => {
-    for (const [key, value] of [['DEMO_SCENARIOS', previousEnabled], ['NODE_ENV', previousNodeEnv]]) {
+    for (const [key, value] of ([['DEMO_SCENARIOS', previousEnabled], ['NODE_ENV', previousNodeEnv]] as const)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
@@ -2474,10 +2571,10 @@ test('demo scenario discovery and reset require the root admin and seed a comple
   process.env.NODE_ENV = 'test';
   const rootPassword = 'test';
   const { call, admin, path } = await rootFixture(t, rootPassword);
-  const login = (username, password) => call('/auth/login', { method: 'POST', body: { username, password } });
+  const login = (username: string, password: string) => call('/auth/login', { method: 'POST', body: { username, password } });
   const root = (await login('dylanh', rootPassword)).cookie;
   const scenarios = '/admin/database/scenarios';
-  const reset = (cookie, scenario = 'crew-demo', currentPassword = rootPassword) =>
+  const reset = (cookie: Session, scenario = 'crew-demo', currentPassword = rootPassword) =>
     call('/admin/database/reset', { method: 'POST', cookie, body: { currentPassword, scenario } });
   assert.equal((await call(scenarios)).status, 401);
   assert.equal((await call(scenarios, { cookie: admin })).status, 403);
@@ -2510,7 +2607,7 @@ test('demo scenario discovery and reset require the root admin and seed a comple
     assert.equal((await reset(root)).status, 500);
     assert.equal((await call('/me', { cookie: root })).status, 200);
     assert.equal((await call('/admin/members', { cookie: root })).data.length, 2);
-    assert.equal((await call('/links/' + token)).status, 200);
+    assert.equal((await call(`/links/${token}`)).status, 200);
     assert.equal((await call('/meetups', { cookie: root })).data[0].title, 'Old meetup');
     await db.run(sql => sql.query('DROP TRIGGER reject_demo'));
 
@@ -2518,9 +2615,9 @@ test('demo scenario discovery and reset require the root admin and seed a comple
     assert.equal(result.status, 204);
     assert.equal(result.cookie, 'virtue_session=');
     for (const cookie of [root, admin]) assert.equal((await call('/me', { cookie })).status, 401);
-    assert.equal((await call('/links/' + token)).status, 404);
-    assert.equal((await call('/links/' + resetLink.data.token)).status, 404);
-    const rows = await db.run(sql => sql.query('SELECT * FROM members ORDER BY username'));
+    assert.equal((await call(`/links/${token}`)).status, 404);
+    assert.equal((await call(`/links/${resetLink.data.token}`)).status, 404);
+    const rows = await db.run(sql => sql.query<(import('../src/auth.js').Member & { share_phone: number })[]>('SELECT * FROM members ORDER BY username'));
     assert.equal(rows.length, 21);
     assert.equal(rows.filter(row => row.active).length, 20);
     assert.deepEqual(rows.at(-1), { ...operator, weekly_availability: '[]' });
@@ -2538,7 +2635,7 @@ test('demo scenario discovery and reset require the root admin and seed a comple
     for (const monday of ['2026-12-07', '2027-03-08', '2027-11-01']) {
       const weekStart = Date.parse(monday);
       const shift = 8 * 60 * minute;
-      const shifts = [];
+      const shifts: Parameters<typeof proposalScheduleFits>[2] = [];
       for (let wall = weekStart; wall < weekStart + 7 * day; wall += shift) {
         shifts.push({ id: wall, start: pacificTime(wall), end: pacificTime(wall + shift) });
       }
@@ -2562,19 +2659,19 @@ test('demo scenario discovery and reset require the root admin and seed a comple
   const { data: crew } = await call('/crew', { cookie: maya.cookie });
   assert.deepEqual(crew.filter(member => member.photoUrl).map(member => member.displayName), ['Avery Reed', 'Maya Chen', 'Sam Brooks']);
   for (const member of crew.filter(member => member.photoUrl)) {
-    const image = await call(member.photoUrl.slice('/api'.length), { cookie: maya.cookie });
+    const image = await call(required(member.photoUrl).slice('/api'.length), { cookie: maya.cookie });
     assert.equal(image.status, 200);
-    const { width, height } = await sharp(image.data).metadata();
+    const { width, height } = await sharp(imageBytes(image.data)).metadata();
     assert.deepEqual({ width, height }, { width: 160, height: 160 });
   }
   assert.equal(crew.filter(member => member.phone).length, 13);
-  assert.equal(crew.find(member => member.displayName === 'Jordan Lee').phone, '702-555-0102');
-  assert.equal(crew.find(member => member.displayName === 'Priya Shah').phone, null);
+  assert.equal(required(crew.find(member => member.displayName === 'Jordan Lee')).phone, '702-555-0102');
+  assert.equal(required(crew.find(member => member.displayName === 'Priya Shah')).phone, null);
   const emails = crew.filter(member => member.email).map(member => member.email);
   assert.equal(emails.length, 7);
   assert.equal(new Set(emails).size, 7);
-  for (const email of emails) assert.match(email, /^[a-z.]+@example\.com$/);
-  assert.equal(crew.find(member => member.displayName === 'Priya Shah').email, null);
+  for (const email of emails) assert.match(email ?? '', /^[a-z.]+@example\.com$/);
+  assert.equal(required(crew.find(member => member.displayName === 'Priya Shah')).email, null);
   const priya = await login('demo03', 'test');
   const { data: profile } = await call('/me', { cookie: priya.cookie });
   assert.equal(profile.phone, '702-555-0103');
@@ -2582,7 +2679,7 @@ test('demo scenario discovery and reset require the root admin and seed a comple
   assert.equal(profile.hasEditedProfile, true);
   const { data: meetups } = await call('/meetups', { cookie: maya.cookie });
   assert.equal(meetups.length, 5);
-  const detail = async title => (await call('/meetups/' + meetups.find(item => item.title === title).id, { cookie: maya.cookie })).data;
+  const detail = async (title: string) => (await call(`/meetups/${required(meetups.find(item => item.title === title)).id}`, { cookie: maya.cookie })).data;
   const dinner = await detail('Crew Dinner');
   assert.deepEqual(dinner.suggestions[0], {
     start: '2026-12-12T03:00:00.000Z', end: '2026-12-12T04:00:00.000Z', count: 7, includesMe: true,
@@ -2611,9 +2708,9 @@ test('root can remove tracked demo data while preserving user data and its depen
   });
   const password = 'test';
   const { call, admin, path, verifierPath } = await rootFixture(t, password);
-  const login = username => call('/auth/login', { method: 'POST', body: { username, password } });
+  const login = (username: string) => call('/auth/login', { method: 'POST', body: { username, password } });
   const originalRoot = (await login('dylanh')).cookie;
-  const remove = (cookie, body = { currentPassword: password }, headers) =>
+  const remove = (cookie?: Session, body: unknown = { currentPassword: password }, headers?: Record<string, string>) =>
     call('/admin/database/remove-seeded', { method: 'POST', cookie, body, headers });
   assert.equal((await remove()).status, 401);
   assert.equal((await remove(admin)).status, 403);
@@ -2634,8 +2731,8 @@ test('root can remove tracked demo data while preserving user data and its depen
   const riley = (await login('demo06')).cookie;
   const taylor = (await login('demo15')).cookie;
   const crewMembers = (await call('/admin/members', { cookie: root })).data;
-  const memberId = username => crewMembers.find(member => member.username === username).id;
-  const resetMember = async (api, username, newPassword) => {
+  const memberId = (username: string) => required(crewMembers.find(member => member.username === username)).id;
+  const resetMember = async (api: Call, username: string, newPassword: string) => {
     const reset = await api('/admin/links', {
       method: 'POST', cookie: root, body: { kind: 'reset', memberId: memberId(username) },
     });
@@ -2646,10 +2743,10 @@ test('root can remove tracked demo data while preserving user data and its depen
   };
   const resetPassword = 'member-chosen-password';
   const quinnAfterReset = await resetMember(call, 'demo13', resetPassword);
-  assert.equal((await call('/admin/members/' + memberId('demo17'), {
+  assert.equal((await call(`/admin/members/${memberId('demo17')}`, {
     method: 'PATCH', cookie: root, body: { isAdmin: true },
   })).status, 200);
-  assert.equal((await call('/admin/members/' + memberId('demo20'), {
+  assert.equal((await call(`/admin/members/${memberId('demo20')}`, {
     method: 'PATCH', cookie: root, body: { active: true },
   })).status, 200);
   const inviteToken = await invite(call, maya);
@@ -2675,15 +2772,15 @@ test('root can remove tracked demo data while preserving user data and its depen
   const weekly = [{ days: [5], start: '18:00', end: '21:00', exceptions: [] }];
   assert.equal((await call('/me/availability', { method: 'PUT', cookie: root, body: { windows, weekly } })).status, 204);
   const originalWeekly = (await call('/me/availability', { cookie: quinnAfterReset })).data.weekly;
-  const saveQuinnWeekly = async (weekly, add = []) => {
+  const saveQuinnWeekly = async (weekly: WeeklyAvailability, add: UtcWindow[] = []) => {
     const result = await call('/me/availability', {
       method: 'PATCH', cookie: quinnAfterReset, body: { add, remove: [], weekly },
     });
-    assert.equal(result.status, 204, result.data?.message);
+    assert.equal(result.status, 204, errorMessage(result.data));
   };
   await saveQuinnWeekly([...originalWeekly, ...weekly], windows);
   const jordanWeekly = (await call('/me/availability', { cookie: jordan })).data.weekly;
-  const saveJordanWeekly = async weekly => assert.equal((await call('/me/availability', {
+  const saveJordanWeekly = async (weekly: WeeklyAvailability) => assert.equal((await call('/me/availability', {
     method: 'PATCH', cookie: jordan, body: { add: [], remove: [], weekly },
   })).status, 204);
   const modified = { ...jordanWeekly[1], start: '13:00' };
@@ -2692,14 +2789,16 @@ test('root can remove tracked demo data while preserving user data and its depen
 
   const existingMeetups = (await call('/meetups', { cookie: root })).data;
   const workshop = existingMeetups.find(meetup => meetup.title === 'Planning Workshop');
+  assert.ok(workshop);
   const pending = existingMeetups.find(meetup => meetup.title === 'Tuesday Coffee');
+  assert.ok(pending);
   const proposedStart = '2026-12-08T18:00:00.000Z';
   const workshopStart = '2026-12-10T18:00:00.000Z';
-  const writeMeetup = (meetup, action, cookie, body) =>
+  const writeMeetup = (meetup: { id: number }, action: string, cookie: Session, body: unknown) =>
     call('/meetups/' + meetup.id + '/' + action, { method: 'POST', cookie, body });
   const workshopHours = { start: workshopStart, end: '2026-12-11T03:00:00.000Z' };
   const coffeeHours = { start: proposedStart, end: '2026-12-08T18:30:00.000Z' };
-  const editHours = (cookie, add, remove) =>
+  const editHours = (cookie: Session, add: UtcWindow[], remove: UtcWindow[]) =>
     call('/me/availability', { method: 'PATCH', cookie, body: { add, remove } });
   assert.equal((await editHours(taylor, [workshopHours], [])).status, 204);
   assert.equal((await editHours(avery, [coffeeHours], [])).status, 204);
@@ -2760,7 +2859,7 @@ test('root can remove tracked demo data while preserving user data and its depen
       { id: pending.id, title: 'Tuesday Coffee', reason: 'time proposed after loading' },
     ]);
     assert.deepEqual((await reopened('/me', { cookie: root })).data, { ...rootProfile, phoneMemberIds: [] });
-    assert.equal((await reopened(rootProfile.photoUrl.slice('/api'.length), { cookie: root })).status, 200);
+    assert.equal((await reopened(required(rootProfile.photoUrl).slice('/api'.length), { cookie: root })).status, 200);
     assert.equal((await reopened('/me', { cookie: peer.cookie })).data.username, 'demo99');
     assert.equal((await reopened('/me', { cookie: jordan })).status, 401);
     assert.equal((await reopened('/me', { cookie: sam })).status, 401);
@@ -2771,17 +2870,17 @@ test('root can remove tracked demo data while preserving user data and its depen
     })).status, 204);
     assert.deepEqual((await reopened('/me/availability', { cookie: root })).data, { windows, weekly });
     assert.deepEqual((await reopened('/me/availability', { cookie: quinnAfterReset })).data, { windows, weekly });
-    assert.equal((await reopened('/links/' + rootInvite)).status, 200);
+    assert.equal((await reopened(`/links/${rootInvite}`)).status, 200);
     assert.equal((await reopened('/admin/links', { cookie: root })).data.find(link => link.createdBy === 'demo01')?.usedBy, 'Crew member');
     const remainingMembers = (await reopened('/admin/members', { cookie: root })).data;
-    assert.equal(remainingMembers.find(member => member.username === 'demo01').isAdmin, false);
-    assert.equal(remainingMembers.find(member => member.username === 'demo17').isAdmin, true);
-    assert.equal(remainingMembers.find(member => member.username === 'demo20').active, true);
+    assert.equal(required(remainingMembers.find(member => member.username === 'demo01')).isAdmin, false);
+    assert.equal(required(remainingMembers.find(member => member.username === 'demo17')).isAdmin, true);
+    assert.equal(required(remainingMembers.find(member => member.username === 'demo20')).active, true);
     const remainingMeetups = (await reopened('/meetups', { cookie: root })).data;
     assert.deepEqual(remainingMeetups.map(meetup => meetup.id), [pending.id, workshop.id, averyMeetup.data.id]);
     assert.equal(remainingMeetups[0].proposedStart, proposedStart);
     assert.equal(remainingMeetups[1].meetingSpot, 'Library');
-    assert.equal((await reopened('/meetups/' + pending.id, { cookie: peer.cookie })).data.rsvp, 'yes');
+    assert.equal((await reopened(`/meetups/${pending.id}`, { cookie: peer.cookie })).data.rsvp, 'yes');
     assert.deepEqual((await removeFromReopened()).data, {
       removed: { members: 0, meetups: 0, windows: 0, photos: 0 },
       retained: result.data.retained,
@@ -2797,20 +2896,26 @@ test('root can remove tracked demo data while preserving user data and its depen
     const priyaProfile = (await reopened('/me', { cookie: recoveredPriya })).data;
     assert.equal(priyaProfile.phone, '415-555-0106');
     assert.equal(priyaProfile.sharePhone, false);
-    assert.equal((await reopened('/crew/' + priyaProfile.id, { cookie: root })).data.phone, null);
+    assert.equal((await reopened(`/crew/${priyaProfile.id}`, { cookie: root })).data.phone, null);
     const recoveredJordan = await resetMember(reopened, 'demo02', resetPassword);
     assert.deepEqual((await reopened('/me/availability', { cookie: recoveredJordan })).data,
       { windows: [], weekly: [jordanWeekly[0], modified] });
     const recoveredAvery = await resetMember(reopened, 'demo09', resetPassword);
     assert.deepEqual((await reopened('/me/availability', { cookie: recoveredAvery })).data, { windows: [], weekly: [] });
-    const replies = (await reopened('/meetups/' + pending.id, { cookie: recoveredAvery })).data.rsvpTally;
+    const replies = (await reopened(`/meetups/${pending.id}`, { cookie: recoveredAvery })).data.rsvpTally;
+    assert.ok(replies);
     assert.equal(replies.canMakeIt, 1);
     assert.equal(replies.maybe, 1);
   });
 });
 const chatPath = '/api/chat/socket.io';
 
-function chatSocket(t, call, cookie, headers = {}, transport = 'websocket', auth) {
+function socketOnce(socket: Socket, event: string, options: { signal: AbortSignal }): Promise<unknown[]> {
+  // Socket.IO exposes the listener methods used by node:events.once.
+  return once(socket as Socket & NodeJS.EventEmitter, event, options);
+}
+
+function chatSocket(t: TestContext, call: Call, cookie: Session, headers = {}, transport = 'websocket', auth?: Record<string, unknown>) {
   const socket = io(call.origin, {
     path: chatPath,
     transports: [transport],
@@ -2826,7 +2931,7 @@ function chatSocket(t, call, cookie, headers = {}, transport = 'websocket', auth
 test('joining adds one live crew chat notice using the member’s public name', async t => {
   const { call, admin, path } = await fixture(t, { pausePush: true });
   const crew = '/chat/crew/messages';
-  const history = async (target = crew) => (await call(target, { cookie: admin })).data;
+  const history = async <P extends ChatPath | `${ChatPath}?${string}` | '/chat/threads' = typeof crew,>(target?: P) => (await call(target ?? crew as P, { cookie: admin })).data;
   const jobs = await pushOutbox(path, [admin], ['crew', 'direct']);
   const token = await invite(call, admin);
   assert.deepEqual(await history(), []);
@@ -2837,7 +2942,7 @@ test('joining adds one live crew chat notice using the member’s public name', 
   ]).then(results => results.sort((a, b) => a.status - b.status));
   assert.equal(joined.status, 204);
   assert.equal(retry.status, 404);
-  const update = (cookie, body) => call('/me', { method: 'PATCH', cookie, body });
+  const update = (cookie: Session, body: unknown) => call('/me', { method: 'PATCH', cookie, body });
   assert.equal((await update(joined.cookie, { setupStep: 0 })).status, 400);
   assert.equal((await update(joined.cookie, { displayName: 'Avery' })).status, 200);
   const credentials = { username: 'another-private-login', password: peerPassword };
@@ -2849,17 +2954,17 @@ test('joining adds one live crew chat notice using the member’s public name', 
   assert.deepEqual(await history(), []);
 
   const socket = chatSocket(t, call, admin, { Origin: call.origin });
-  const ready = once(socket, 'connect', { signal: AbortSignal.timeout(3000) });
+  const ready = socketOnce(socket, 'connect', { signal: AbortSignal.timeout(3000) });
   socket.connect();
   await ready;
   assert.deepEqual((await Promise.all([
     update(joined.cookie, { setupStep: 0 }), update(joined.cookie, { setupStep: 0 }),
   ])).map(response => response.status), [200, 200]);
-  const [inviteNotice] = await history();
+  const [inviteNotice] = await history(crew);
   assert.deepEqual(await history(), [{
     id: inviteNotice?.id, kind: 'member-joined', displayName: 'Avery', createdAt: inviteNotice?.createdAt,
   }]);
-  const changed = once(socket, 'chat:changed', { signal: AbortSignal.timeout(3000) });
+  const changed = socketOnce(socket, 'chat:changed', { signal: AbortSignal.timeout(3000) });
   assert.equal((await update(added, { setupStep: 0 })).status, 200);
   await changed;
   const [adminNotice] = await history(`${crew}?after=${inviteNotice.id}`);
@@ -2887,16 +2992,16 @@ test('chat persists, retries safely, pages in order, and keeps DMs private', asy
   const { cookie: peer } = await register(call, await invite(call, admin), 'peer');
   const { cookie: outsider } = await register(call, await invite(call, admin), 'outsider');
   const crew = '/chat/crew/messages';
-  const dm = memberId => `/chat/dm/${memberId}/messages`;
-  const send = (target, cookie, body, clientId) => call(target, { method: 'POST', cookie, body: { body, clientId } });
+  const dm = (memberId: number) => `/chat/dm/${memberId}/messages` as const;
+  const send = (target: ChatPath, cookie: Session, body: string, clientId: string) => call(target, { method: 'POST', cookie, body: { body, clientId } });
 
   assert.equal((await call(crew)).status, 401);
   assert.deepEqual((await call('/chat/threads', { cookie: peer })).data, []);
   assert.equal((await send(crew, admin, ' \n ', 'x')).status, 400);
   assert.equal((await send(crew, admin, 'x'.repeat(2001), 'x')).status, 400);
   assert.equal((await send(crew, admin, 'Hello', 'bad id')).status, 400);
-  assert.equal((await call(crew + '?before=1&after=1', { cookie: admin })).status, 400);
-  assert.equal((await call(crew + '?after=-1', { cookie: admin })).status, 400);
+  assert.equal((await call(`${crew}?before=1&after=1`, { cookie: admin })).status, 400);
+  assert.equal((await call(`${crew}?after=-1`, { cookie: admin })).status, 400);
   assert.equal((await send(dm(1), admin, 'Self', 'self')).status, 404);
   assert.equal((await call(dm(99), { cookie: admin })).status, 404);
 
@@ -2921,14 +3026,14 @@ test('chat persists, retries safely, pages in order, and keeps DMs private', asy
   }
   const latest = (await call(crew, { cookie: outsider })).data;
   assert.deepEqual(latest.map(message => message.id), Array.from({ length: 50 }, (_, index) => index + 4));
-  assert.deepEqual((await call(crew + '?before=4', { cookie: admin })).data.map(message => message.body), ['Message 1', 'Message 2']);
-  assert.deepEqual((await call(crew + '?after=3', { cookie: admin })).data, latest);
-  assert.deepEqual((await call(crew + '?after=2', { cookie: admin })).data.map(message => message.id),
+  assert.deepEqual((await call(`${crew}?before=4`, { cookie: admin })).data.map(messageBody), ['Message 1', 'Message 2']);
+  assert.deepEqual((await call(`${crew}?after=3`, { cookie: admin })).data, latest);
+  assert.deepEqual((await call(`${crew}?after=2`, { cookie: admin })).data.map(message => message.id),
     Array.from({ length: 50 }, (_, index) => index + 3));
-  assert.deepEqual((await call(crew + '?from=3', { cookie: admin })).data.map(message => message.id),
+  assert.deepEqual((await call(`${crew}?from=3`, { cookie: admin })).data.map(message => message.id),
     Array.from({ length: 50 }, (_, index) => index + 3));
 
-  assert.deepEqual((await call(crew + '?after=0', { cookie: admin })).data.map(message => message.id),
+  assert.deepEqual((await call(`${crew}?after=0`, { cookie: admin })).data.map(message => message.id),
     Array.from({ length: 50 }, (_, index) => index + 2));
   assert.deepEqual((await call('/chat/threads', { cookie: peer })).data, [{ memberId: 1, displayName: 'crew-admin' }]);
   assert.deepEqual((await call('/chat/threads', { cookie: outsider })).data, []);
@@ -2956,12 +3061,12 @@ test('chat sockets authorize origin and sessions and only notify the conversatio
   const unauthenticated = await fetch(call.origin + chatPath + '/?EIO=4&transport=polling');
   assert.equal(unauthenticated.status, 403);
 
-  function receive(socket, event) {
+  function receive(socket: Socket, event: string) {
     const signal = AbortSignal.timeout(3000);
-    return once(socket, event, { signal });
+    return socketOnce(socket, event, { signal });
   }
   for (const [cookie, headers] of [[null, {}], [admin, { Origin: 'https://away.example' }],
-    [admin, { 'Sec-Fetch-Site': 'same-site' }]]) {
+    [admin, { 'Sec-Fetch-Site': 'same-site' }]] as const) {
     const rejected = chatSocket(t, call, cookie, headers);
     const failure = receive(rejected, 'connect_error');
     rejected.connect();
@@ -2975,8 +3080,11 @@ test('chat sockets authorize origin and sessions and only notify the conversatio
     receive(stale, 'connect').then(() => ({ connected: true })),
   ]);
   stale.connect();
-  const { connected, error } = await staleOutcome;
+  const outcome = await staleOutcome;
+  const connected = 'connected' in outcome ? outcome.connected : undefined;
+  const error = 'error' in outcome ? outcome.error : undefined;
   assert.equal(connected, undefined);
+  assert.ok(error && typeof error === 'object' && 'data' in error);
   assert.deepEqual(error.data, { code: 'CHAT_ACCOUNT_CHANGED' });
   assert.equal(stale.connected, false);
 
@@ -2986,10 +3094,10 @@ test('chat sockets authorize origin and sessions and only notify the conversatio
   sockets.forEach(socket => socket.connect());
   await Promise.all(ready);
   const [sender, recipient, other] = sockets;
-  const otherNotices = [];
+  const otherNotices: unknown[][] = [];
   other.on('chat:changed', (...args) => otherNotices.push(args));
   const privateNotices = [sender, recipient].map(socket => receive(socket, 'chat:changed'));
-  const send = (path, clientId) => call(path, { method: 'POST', cookie: admin, body: { body: 'Hello', clientId } });
+  const send = (path: ChatPath, clientId: string) => call(path, { method: 'POST', cookie: admin, body: { body: 'Hello', clientId } });
   const duplicateRequests = await Promise.all([
     send('/chat/dm/2/messages', 'dm'),
     send('/chat/dm/2/messages', 'dm'),
@@ -3029,14 +3137,14 @@ test('chat edits and removals preserve chronology, permissions, and moderation a
   const [{ data: { id: adminId } }, { data: { id: authorId } }, { data: { id: peerId } }] =
     await Promise.all([admin, author, peer].map(cookie => call('/me', { cookie })));
   const crew = '/chat/crew/messages';
-  const dm = id => `/chat/dm/${id}/messages`;
-  const send = (target, cookie, body, clientId) => call(target, { method: 'POST', cookie, body: { body, clientId } });
-  const edit = (target, cookie, body, headers) => call(target, { method: 'PATCH', cookie, body: { body }, headers });
-  const remove = (target, cookie, headers) => call(target, { method: 'DELETE', cookie, headers });
+  const dm = (id: number) => `/chat/dm/${id}/messages` as const;
+  const send = (target: ChatPath, cookie: Session, body: string, clientId: string) => call(target, { method: 'POST', cookie, body: { body, clientId } });
+  const edit = (target: `${ChatPath}/${number}`, cookie: Session, body: unknown, headers?: Record<string, string>) => call(target, { method: 'PATCH', cookie, body: { body }, headers });
+  const remove = (target: `${ChatPath}/${number}`, cookie: Session, headers?: Record<string, string>) => call(target, { method: 'DELETE', cookie, headers });
   const first = (await send(crew, author, 'First message', 'first')).data;
   const second = (await send(crew, author, 'Second message', 'second')).data;
-  const firstPath = crew + '/' + first.id;
-  const secondPath = crew + '/' + second.id;
+  const firstPath = `${crew}/${first.id}` as const;
+  const secondPath = `${crew}/${second.id}` as const;
 
   assert.equal((await edit(firstPath, author, 'Good faith edit', { 'x-chat-member-id': String(peerId) })).status, 409);
   assert.equal((await remove(firstPath, admin, { 'x-chat-member-id': String(peerId) })).status, 409);
@@ -3045,14 +3153,14 @@ test('chat edits and removals preserve chronology, permissions, and moderation a
   assert.equal((await remove(firstPath, peer)).status, 403);
   const edited = await edit(firstPath, author, ' Corrected message ');
   assert.equal(edited.status, 200);
-  assert.ok(edited.data.editedAt > first.createdAt);
+  assert.ok(required(edited.data.editedAt) > first.createdAt);
   assert.deepEqual(edited.data, { ...first, body: 'Corrected message', editedAt: edited.data.editedAt });
   assert.deepEqual((await send(crew, author, 'First message', 'first')).data, edited.data);
   assert.equal((await send(crew, author, 'Different text', 'first')).status, 409);
 
   const deleted = await remove(firstPath, admin);
   assert.equal(deleted.status, 200);
-  assert.ok(deleted.data.deletedAt > edited.data.editedAt);
+  assert.ok(required(deleted.data.deletedAt) > required(edited.data.editedAt));
   assert.deepEqual(deleted.data, {
     ...edited.data, body: '', deletedAt: deleted.data.deletedAt, deletedByName: 'crew-admin',
   });
@@ -3060,19 +3168,19 @@ test('chat edits and removals preserve chronology, permissions, and moderation a
   assert.equal((await edit(firstPath, author, 'Restore')).status, 409);
   assert.deepEqual((await send(crew, author, 'First message', 'first')).data, deleted.data);
   assert.deepEqual((await call(crew + '?from=' + first.id, { cookie: peer })).data, [deleted.data, second]);
-  assert.equal((await call(crew + '?from=1&after=1', { cookie: peer })).status, 400);
+  assert.equal((await call(`${crew}?from=1&after=1`, { cookie: peer })).status, 400);
 
   const privateMessage = (await send(dm(peerId), author, 'Private message', 'private')).data;
-  assert.equal((await remove(dm(authorId) + '/' + privateMessage.id, admin)).status, 404);
-  assert.equal((await remove(crew + '/' + privateMessage.id, admin)).status, 404);
-  assert.equal((await edit(dm(authorId) + '/' + privateMessage.id, peer, 'Wrong sender')).status, 403);
-  assert.equal((await edit(dm(peerId) + '/' + privateMessage.id, author, 'Edit private')).status, 200);
-  assert.equal((await remove(dm(peerId) + '/' + privateMessage.id, author)).status, 200);
+  assert.equal((await remove(`${dm(authorId)}/${privateMessage.id}`, admin)).status, 404);
+  assert.equal((await remove(`${crew}/${privateMessage.id}`, admin)).status, 404);
+  assert.equal((await edit(`${dm(authorId)}/${privateMessage.id}`, peer, 'Wrong sender')).status, 403);
+  assert.equal((await edit(`${dm(peerId)}/${privateMessage.id}`, author, 'Edit private')).status, 200);
+  assert.equal((await remove(`${dm(peerId)}/${privateMessage.id}`, author)).status, 200);
   const moderatedDm = (await send(dm(adminId), author, 'Direct message to admin', 'moderated')).data;
-  assert.equal((await remove(dm(authorId) + '/' + moderatedDm.id, admin)).status, 200);
+  assert.equal((await remove(`${dm(authorId)}/${moderatedDm.id}`, admin)).status, 200);
   assert.equal((await remove(secondPath, author)).data.deletedByName, 'Message Author');
 
-  assert.equal((await call('/admin/members/' + adminId, { method: 'DELETE', cookie: root })).status, 204);
+  assert.equal((await call(`/admin/members/${adminId}`, { method: 'DELETE', cookie: root })).status, 204);
   assert.deepEqual((await call(crew + '?before=' + second.id, { cookie: peer })).data, [deleted.data]);
 });
 
@@ -3082,13 +3190,13 @@ test('focused direct-message suppression applies to the selected peer on one sig
   const { cookie: onFocus } = await register(call, await invite(call, admin), name);
   const { cookie: away } = await call('/auth/login', { method: 'POST', body: { username: name, password: peerPassword } });
   const socket = chatSocket(t, call, onFocus, { Origin: call.origin }, 'websocket', { memberId: 2 });
-  const ready = once(socket, 'connect', { signal: AbortSignal.timeout(3000) });
+  const ready = socketOnce(socket, 'connect', { signal: AbortSignal.timeout(3000) });
   socket.connect();
   await ready;
 
   await socket.timeout(1000).emitWithAck('chat:focused-dm', 1);
-  const session = cookie => tokenHash(cookie.split('=')[1]);
-  const focused = (cookie, peer) => call.chatNotices.isDirectFocused(session(cookie), peer);
+  const session = (cookie: Session) => tokenHash(required(cookie).split('=')[1]);
+  const focused = (cookie: Session, peer: number) => call.chatNotices.isDirectFocused(session(cookie), peer);
   assert.equal(focused(onFocus, 1), true);
   assert.equal(focused(onFocus, 9), false);
   assert.equal(focused(away, 1), false);
@@ -3110,7 +3218,7 @@ test('chat preserves referenced demo members on cleanup and clears messages on a
     await db.run(sql => sql.query('UPDATE members SET is_seeded = 1 WHERE id = ?', [demoId]));
   } finally { await db.onApplicationShutdown(); }
 
-  const dm = `/chat/dm/${demoId}/messages`;
+  const dm = `/chat/dm/${demoId}/messages` as const;
   const crew = '/chat/crew/messages';
   for (const target of [dm, crew]) {
     assert.equal((await call(target, {
@@ -3120,8 +3228,8 @@ test('chat preserves referenced demo members on cleanup and clears messages on a
   const cleaned = await call('/admin/database/remove-seeded', { method: 'POST', cookie: root, body: { currentPassword: password } });
   assert.equal(cleaned.status, 200);
   assert.deepEqual(cleaned.data.retained.members, [{ username: 'demo-chat', reasons: ['messages'], needsPasswordReset: false }]);
-  assert.equal((await call(dm, { cookie: root })).data[0].body, 'Preserve through cleanup');
-  assert.equal((await call(crew, { cookie: root })).data[0].body, 'Preserve through cleanup');
+  assert.equal(messageBody((await call(dm, { cookie: root })).data[0]), 'Preserve through cleanup');
+  assert.equal(messageBody((await call(crew, { cookie: root })).data[0]), 'Preserve through cleanup');
 
   const previousDemoScenarios = process.env.DEMO_SCENARIOS;
   const previousNodeEnv = process.env.NODE_ENV;
@@ -3149,7 +3257,7 @@ test('chat requests from a stale tab cannot use a newly signed-in account', asyn
   const stale = { cookie: peer, headers: { 'X-Chat-Member-Id': String(oldId) } };
   const current = { cookie: peer, headers: { 'X-Chat-Member-Id': String(currentId) } };
   const crew = '/chat/crew/messages';
-  const dm = `/chat/dm/${oldId}/messages`;
+  const dm = `/chat/dm/${oldId}/messages` as const;
   const body = { body: 'Current account message', clientId: 'account-check' };
 
   const sent = await call(dm, { ...current, method: 'POST', body });
@@ -3157,13 +3265,13 @@ test('chat requests from a stale tab cannot use a newly signed-in account', asyn
   for (const route of ['/chat/threads', crew, dm]) {
     const response = await call(route, stale);
     assert.equal(response.status, 409);
-    assert.equal(response.data.code, 'CHAT_ACCOUNT_CHANGED');
+    assert.equal(errorCode(response.data), 'CHAT_ACCOUNT_CHANGED');
     assert.equal(JSON.stringify(response.data).includes(body.body), false);
   }
   for (const route of [crew, dm]) {
     const response = await call(route, { ...stale, method: 'POST', body: { body: 'Stale write', clientId: 'stale' } });
     assert.equal(response.status, 409);
-    assert.equal(response.data.code, 'CHAT_ACCOUNT_CHANGED');
+    assert.equal(errorCode(response.data), 'CHAT_ACCOUNT_CHANGED');
   }
   assert.deepEqual((await call(dm, current)).data, [sent.data]);
   assert.deepEqual((await call(crew, current)).data, []);

@@ -1,17 +1,23 @@
-const assert = require('node:assert/strict');
-const { createECDH, randomBytes } = require('node:crypto');
-const { mkdtemp, rm } = require('node:fs/promises');
-const { tmpdir } = require('node:os');
-const { join } = require('node:path');
-const { test } = require('node:test');
-const { DataSource } = require('typeorm');
-const { newToken, tokenHash } = require('../dist/credentials.js');
-const { Database, openDatabase } = require('../dist/database.js');
-const { createApp } = require('../dist/main.js');
-const migrations = require('../dist/migration.js');
-const { Notifications, queueNotification } = require('../dist/notifications.js');
+import type { MigrationInterface } from 'typeorm';
+import type { Headers as PushHeaders } from 'web-push';
+import type { NotificationCategory, NotificationPayload } from '../src/notifications.js';
 
-function subscription(token, path = 'wp') {
+const assert: typeof import('node:assert/strict') = require('node:assert/strict');
+const { createECDH, randomBytes }: typeof import('node:crypto') = require('node:crypto');
+const { mkdtemp, rm }: typeof import('node:fs/promises') = require('node:fs/promises');
+const { tmpdir }: typeof import('node:os') = require('node:os');
+const { join }: typeof import('node:path') = require('node:path');
+const { test }: typeof import('node:test') = require('node:test');
+const { DataSource }: typeof import('typeorm') = require('typeorm');
+const { newToken, tokenHash }: typeof import('../src/credentials.js') = require('../dist/credentials.js');
+const { Database, openDatabase }: typeof import('../src/database.js') = require('../dist/database.js');
+const { createApp }: typeof import('../src/main.js') = require('../dist/main.js');
+const migrations: typeof import('../src/migration.js') = require('../dist/migration.js');
+const { Notifications, queueNotification }: typeof import('../src/notifications.js') = require('../dist/notifications.js');
+
+type DeliveryRequest = { body: Uint8Array; headers: PushHeaders; redirect: RequestRedirect };
+
+function subscription(token: string, path = 'wp') {
   const ecdh = createECDH('prime256v1');
   return {
     endpoint: `https://fcm.googleapis.com/${path}/${token}`,
@@ -19,7 +25,7 @@ function subscription(token, path = 'wp') {
   };
 }
 
-async function seed(db, ids = [1, 2]) {
+async function seed(db: InstanceType<typeof Database>, ids = [1, 2]) {
   const tokens = ids.map(() => newToken());
   await db.run(async tx => {
     for (const [i, id] of ids.entries()) {
@@ -45,7 +51,7 @@ test('push settings are opt-in, account and device scoped, and removed on logout
   });
   await app.listen(0, '127.0.0.1');
   const origin = await app.getUrl();
-  const request = async (route, token, body, memberId = '1', method = body ? 'POST' : 'GET') => {
+  const request = async (route: string, token: string, body?: unknown, memberId = '1', method = body ? 'POST' : 'GET') => {
     const response = await fetch(`${origin}/api/${route}`, {
       method,
       headers: {
@@ -54,12 +60,15 @@ test('push settings are opt-in, account and device scoped, and removed on logout
       },
       body: JSON.stringify(body),
     });
-    return { status: response.status, data: response.status === 204 ? undefined : await response.json() };
+    const data: unknown = response.status === 204 ? undefined : await response.json();
+    return { status: response.status, data };
   };
 
   const key = await request('notifications/key', first);
   assert.equal(key.status, 200);
+  assert.ok(key.data && typeof key.data === 'object');
   assert.deepEqual(Object.keys(key.data), ['publicKey']);
+  assert.ok('publicKey' in key.data && typeof key.data.publicKey === 'string');
   assert.equal(Buffer.from(key.data.publicKey, 'base64url').length, 65);
   assert.deepEqual((await request('notifications/session', first)).data, { memberId: 1 });
   const device = subscription('device-one');
@@ -72,7 +81,7 @@ test('push settings are opt-in, account and device scoped, and removed on logout
   assert.equal((await request('notifications/preferences', first, options, '2')).status, 409);
   assert.deepEqual((await request('notifications/preferences', first, options)).data, { categories: ['direct'] });
   assert.deepEqual((await request('notifications/status', first, status)).data, { categories: ['direct'] });
-  const setCategory = (category, enabled) => request('notifications/preferences', first, { ...options, category, enabled });
+  const setCategory = (category: NotificationCategory, enabled: boolean) => request('notifications/preferences', first, { ...options, category, enabled });
   assert.deepEqual((await setCategory('proposal', true)).data, { categories: ['direct', 'proposal'] });
   assert.deepEqual((await setCategory('direct', false)).data, { categories: ['proposal'] });
   // A tab holding the earlier settings can enable Crew chat without restoring Direct messages.
@@ -112,8 +121,8 @@ test('admins see opted-in members and can queue a test for just the selected mem
   const now = Date.now();
   const app = await createApp(':memory:');
   t.after(() => app.close());
-  const db = app.get(Database);
-  const worker = app.get(Notifications);
+  const db = app.get<InstanceType<typeof Database>>(Database);
+  const worker = app.get<InstanceType<typeof Notifications>>(Notifications);
   t.mock.method(worker, 'onApplicationBootstrap', () => {});
   const [admin, target, other] = await seed(db, [1, 2, 3, 4, 5, 6]);
   const secondSession = newToken();
@@ -142,20 +151,22 @@ test('admins see opted-in members and can queue a test for just the selected mem
   await app.listen(0, '127.0.0.1');
   const origin = await app.getUrl();
   const fetchLocal = globalThis.fetch;
-  const deliveries = [];
-  t.mock.method(globalThis, 'fetch', async (url, init) => {
+  const deliveries: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: DeliveryRequest) => {
     assert.ok(init.body.length > 100);
     deliveries.push(url);
     return new Response(null, { status: 201 });
   });
-  const request = (route, token, method = 'GET', body) => fetchLocal(`${origin}/api/${route}`, {
+  const request = (route: string, token: string, method = 'GET', body?: unknown) => fetchLocal(`${origin}/api/${route}`, {
     method,
     headers: { Origin: origin, 'Content-Type': 'application/json', Cookie: `virtue_session=${token}`, 'X-Notification-Member-Id': '2' },
     body: JSON.stringify(body),
   });
-  const send = (target, token = admin) => request(`admin/members/${target}/test-notification`, token, 'POST');
-  const memberStatus = async () => Object.fromEntries((await (await request('admin/members', admin)).json())
-    .map(member => [member.id, member.notificationsEnabled]));
+  const send = (target: number | string, token = admin) => request(`admin/members/${target}/test-notification`, token, 'POST');
+  const memberStatus = async () => {
+    const members: { id: number; notificationsEnabled: boolean }[] = await (await request('admin/members', admin)).json();
+    return Object.fromEntries(members.map(member => [member.id, member.notificationsEnabled]));
+  };
 
   assert.equal((await send(2, 'invalid')).status, 401);
   assert.equal((await send(2, other)).status, 403);
@@ -168,21 +179,22 @@ test('admins see opted-in members and can queue a test for just the selected mem
   const sent = await send(2);
   assert.equal(sent.status, 200);
   assert.deepEqual(await sent.json(), { queued: 2 });
-  const jobs = await db.run(tx => tx.query('SELECT member_id, available_at, payload FROM push_jobs'));
+  const jobs = await db.run(tx => tx.query<{ member_id: number; available_at: number; payload: string }[]>(
+    'SELECT member_id, available_at, payload FROM push_jobs'));
   assert.deepEqual(jobs.map(job => job.member_id), [2, 2]);
   for (const job of jobs) {
     assert.equal(job.available_at, now);
-    const payload = JSON.parse(job.payload);
+    const payload: NotificationPayload & { memberId: number } = JSON.parse(job.payload);
     assert.match(payload.title, /test notification/i);
     assert.equal(payload.memberId, 2);
     assert.equal(payload.url, '/chat');
   }
 
-  const disable = (token, subscription, category) => request('notifications/preferences', token, 'POST',
-    { subscription, category, enabled: false });
+  const disable = (token: string, device: ReturnType<typeof subscription>, category: NotificationCategory) =>
+    request('notifications/preferences', token, 'POST', { subscription: device, category, enabled: false });
   assert.equal((await disable(target, devices[0].push, 'crew')).status, 200);
   await worker.deliverPending();
-  assert.deepEqual(deliveries.toSorted(), devices.slice(0, 2).map(device => device.push.endpoint).toSorted());
+  assert.deepEqual([...deliveries].sort(), devices.slice(0, 2).map(device => device.push.endpoint).sort());
   assert.deepEqual(await db.run(tx => tx.query('SELECT id FROM push_jobs')), []);
 
   assert.deepEqual(await (await send(2)).json(), { queued: 2 });
@@ -204,7 +216,7 @@ test('upgrading either branch preserves setup progress, sessions and existing pu
       const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-setup-'));
       sub.after(() => rm(directory, { recursive: true, force: true }));
       const path = join(directory, 'setup.sqlite');
-      const pending = setupFirst
+      const pending: (new () => MigrationInterface)[] = setupFirst
         ? [PushNotifications1760000000015, MemberNotificationSetup1760000000016]
         : [MemberSetupOnNextOpen1760000000015, MemberSetupCrewCode1760000000016];
       const legacy = await new DataSource({
@@ -268,7 +280,7 @@ test('deliveries group activity, suppress only the focused device, and retry wit
     for (const [device, hash, enabled] of [
       [focused, focusedHash, ['crew', 'direct', 'reminder']],
       [unfocused, otherHash, ['direct']],
-    ]) {
+    ] as const) {
       await tx.query(`
         INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories)
         VALUES (?, 1, ?, ?, ?, ?)
@@ -276,8 +288,8 @@ test('deliveries group activity, suppress only the focused device, and retry wit
     }
     await queueNotification(tx, 1, 'crew', crew);
   });
-  const deliveries = [];
-  t.mock.method(globalThis, 'fetch', async (url, init) => {
+  const deliveries: { url: string; headers: PushHeaders; encrypted: number; redirect: RequestRedirect }[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: DeliveryRequest) => {
     deliveries.push({ url, headers: init.headers, encrypted: init.body.length, redirect: init.redirect });
     if (deliveries.length === 1) return new Response(null, { status: 429, headers: { 'Retry-After': '30' } });
     if (deliveries.length === 4) return new Response(null, { status: 410 });
@@ -287,7 +299,7 @@ test('deliveries group activity, suppress only the focused device, and retry wit
   await db.run(async tx => {
     await queueNotification(tx, 1, 'crew', { ...crew, title: 'Latest Crew chat' });
     await queueNotification(tx, 1, 'direct', direct);
-    const [group] = await tx.query("SELECT payload FROM push_jobs WHERE category = 'crew'");
+    const [group] = await tx.query<{ payload: string }[]>("SELECT payload FROM push_jobs WHERE category = 'crew'");
     assert.deepEqual(JSON.parse(group.payload), { ...crew, title: 'Latest Crew chat', memberId: 1 });
   });
   await worker.deliverPending();

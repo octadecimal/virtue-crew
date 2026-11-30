@@ -3,19 +3,21 @@ import { CalendarDays, Clock, MessageCircle, ShieldCheck, UserRound, UsersRound 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useMatch, useOutletContext, useParams } from 'react-router-dom';
-import { Admin } from './admin.jsx';
-import { request, useResource } from './api';
-import { LinkLanding, SignIn } from './auth.jsx';
+import { Admin } from './admin';
+import { request, requestError, useResource } from './api';
+import type { RequestOptions } from './api';
+import type { AppContext, CrewMember as CrewPerson, Member } from './app-types';
+import { LinkLanding, SignIn } from './auth';
 import { BetaNotice } from './beta-notice';
 import { HeaderChangelog } from './changelog';
-import { Chat, ChatConversation } from './chat.jsx';
-import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile.jsx';
-import { FreeTime } from './free-time.jsx';
-import { Meetup, Meetups, NewMeetup } from './meetups.jsx';
+import { Chat, ChatConversation } from './chat';
+import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
+import { FreeTime } from './free-time';
+import { Meetup, Meetups, NewMeetup } from './meetups';
 import { revealNavigationLink, setupRedirect } from './navigation.ts';
 import { PrivacyPolicy } from './privacy-policy';
-import { Profile } from './profile.jsx';
-import { SetupWizard } from './setup.jsx';
+import { Profile } from './profile';
+import { SetupWizard } from './setup';
 import { Avatar, Brand, Button, Intro, Loading, RequestError } from './ui';
 import './styles.css';
 
@@ -29,27 +31,28 @@ const navigation = [
 ];
 
 function App() {
-  const session = useHookstate({ member: null, loading: true, error: '' });
-  const setMember = useCallback((member, { signedIn = false } = {}) => {
+  const session = useHookstate<{ member: Member | null; loading: boolean; error: string }>({ member: null, loading: true, error: '' });
+  const setMember = useCallback((member: Member | null, { signedIn = false } = {}) => {
     // Only a new session load or authentication should pick up newly scheduled setup.
     session.member.set(member && { ...member, setupOnNextOpen: signedIn && member.setupOnNextOpen });
   }, [session]);
-  const api = useCallback(async (path, options) => {
+  const api = useCallback(async <T,>(path: string, options?: RequestOptions) => {
     try {
-      return await request(path, options);
+      return await request<T>(path, options);
     } catch (error) {
-      if (error.status === 401 && !options?.signal?.aborted) setMember(null);
+      if (requestError(error).status === 401 && !options?.signal?.aborted) setMember(null);
       throw error;
     }
   }, [setMember]);
-  const loadSession = useCallback(async (signal) => {
+  const loadSession = useCallback(async (signal?: AbortSignal) => {
     session.merge({ loading: true, error: '' });
     try {
-      const member = await request('/me', { signal });
+      const member = await request<Member>('/me', { signal });
       if (!signal?.aborted) session.set({ member, loading: false, error: '' });
     } catch (error) {
       if (!signal?.aborted) {
-        session.set({ member: null, loading: false, error: error.status === 401 ? '' : error.message });
+        const { status, message } = requestError(error);
+        session.set({ member: null, loading: false, error: status === 401 ? '' : message });
       }
     }
   }, [session]);
@@ -108,26 +111,27 @@ function App() {
   );
 }
 
-function Protected(props) {
+function Protected({ member, ...props }: Pick<AppContext, 'api' | 'setMember'> & { member: Member | null }) {
   const { pathname, search, hash } = useLocation();
-  if (!props.member) {
+  if (!member) {
     return <Navigate to={`/login?${new URLSearchParams({ next: pathname + search + hash })}`} replace />;
   }
-  if (props.member.setupOnNextOpen) {
+  if (member.setupOnNextOpen) {
     const setup = setupRedirect(pathname + search + hash);
     if (setup) return <Navigate to={setup} replace />;
   }
-  if (pathname === '/' && props.member.setupRequired) return <Navigate to="/setup" replace />;
-  return <Shell key={`${props.member.id}:${props.member.username}`} {...props} />;
+  if (pathname === '/' && member.setupRequired) return <Navigate to="/setup" replace />;
+  return <Shell key={`${member.id}:${member.username}`} member={member} {...props} />;
 }
 
-function Shell({ member, setMember, api }) {
-  const { pathname, state } = useLocation();
+function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMember' | 'api'>) {
+  const { pathname, state }: { pathname: string; state: unknown } = useLocation();
+  const setupComplete = state !== null && typeof state === 'object' && 'setupComplete' in state && Boolean(state.setupComplete);
   const setup = useMatch('/setup');
   const section = pathname.split('/')[1].toLowerCase() || 'meetups';
-  const crew = useResource('/crew', api);
+  const crew = useResource<CrewPerson[]>('/crew', api);
   const [betaDismissed, setBetaDismissed] = useState(false);
-  const main = useRef(null);
+  const main = useRef<HTMLElement>(null);
   const focusContent = () => main.current?.focus({ preventScroll: true });
 
   useEffect(() => {
@@ -150,7 +154,7 @@ function Shell({ member, setMember, api }) {
     };
   }, [section]);
 
-  const context = { member, setMember, api, crew, focusContent };
+  const context: AppContext = { member, setMember, api, crew, focusContent };
   if (setup) return <Outlet context={context} />;
 
   return (
@@ -165,7 +169,7 @@ function Shell({ member, setMember, api }) {
         <span className="tagline">One day at a time, together.</span>
       </header>
       <main className={`page shell-width${section === 'chat' ? ' chat-page' : ''}`} id="content" tabIndex={-1} ref={main}>
-        {state?.setupComplete && <p className="note mb-4" role="status">You’re all set.</p>}
+        {setupComplete && <p className="note mb-4" role="status">You’re all set.</p>}
         <Outlet context={context} />
       </main>
       <Navigation className="mobile-tabbar" section={section} isAdmin={member.isAdmin} mobile />
@@ -177,10 +181,10 @@ function Shell({ member, setMember, api }) {
   );
 }
 
-function Navigation({ className, isAdmin, mobile, section }) {
+function Navigation({ className, isAdmin, mobile, section }: { className: string; isAdmin: boolean; mobile?: boolean; section: string }) {
   return (
     <nav className={className} aria-label="Main navigation"
-      onFocus={mobile ? undefined : ({ target }) => revealNavigationLink(target)}>
+      onFocus={mobile ? undefined : ({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
       {navigation.filter((item) => isAdmin || !item.adminOnly).map(({ path, section: itemSection, label, Icon }) => (
         <Link key={path} to={path} aria-current={section === itemSection ? 'page' : undefined}>
           {mobile && <Icon size={23} strokeWidth={1.8} aria-hidden="true" />}
@@ -191,10 +195,10 @@ function Navigation({ className, isAdmin, mobile, section }) {
   );
 }
 
-const memberCount = (count) => `${count} ${count === 1 ? 'member' : 'members'}`;
+const memberCount = (count: number) => `${count} ${count === 1 ? 'member' : 'members'}`;
 
 function Crew() {
-  const { member, crew } = useOutletContext();
+  const { member, crew } = useOutletContext<AppContext>();
   const { data, error, refresh } = crew;
   useEffect(() => {
     refresh();
@@ -242,7 +246,7 @@ function Crew() {
 }
 
 function CrewMember() {
-  const { api, member } = useOutletContext();
+  const { api, member } = useOutletContext<AppContext>();
   const { id } = useParams();
   const { data, error, refresh } = useCrewProfile(id, api);
 
@@ -268,4 +272,6 @@ function CrewMember() {
   );
 }
 
-createRoot(document.getElementById('root')).render(<BrowserRouter><App /></BrowserRouter>);
+const root = document.getElementById('root');
+if (!root) throw new Error('The application root is missing.');
+createRoot(root).render(<BrowserRouter><App /></BrowserRouter>);
