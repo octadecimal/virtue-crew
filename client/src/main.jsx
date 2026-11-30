@@ -12,6 +12,7 @@ import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from 
 import { FreeTime } from './free-time.jsx';
 import { Meetup, Meetups, NewMeetup } from './meetups.jsx';
 import { setupRedirect } from './navigation.js';
+import { PrivacyPolicy } from './privacy-policy.jsx';
 import { Profile } from './profile.jsx';
 import { SetupWizard } from './setup.jsx';
 import { Avatar, Brand, Button, Intro, Loading, RequestError } from './ui.jsx';
@@ -88,6 +89,7 @@ function App() {
           <Route path="dm/:memberId" element={<ChatConversation />} />
         </Route>
         <Route path="/profile" element={<Profile />} />
+        <Route path="/privacy" element={<PrivacyPolicy />} />
         <Route path="/setup" element={<SetupWizard />} />
         <Route path="/admin" element={<Navigate to="/admin/invites" replace />} />
         <Route path="/admin/invites" element={<Admin section="invites" />} />

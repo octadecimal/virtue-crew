@@ -1,0 +1,64 @@
+import { Link } from 'react-router-dom';
+import { Intro } from './ui.jsx';
+
+export function PrivacyPolicy() {
+  return (
+    <article className="max-w-2xl">
+      <Link to="/profile" className="back-link"><span aria-hidden="true" className="mr-1">←</span>Back to Profile</Link>
+      <Intro title="Privacy policy"
+        summary="You get to decide who knows you’re part of Virtue Crew. Even seeing your name here can tell someone something personal about your recovery. We ask everyone to treat that knowledge with care." />
+      <div className="space-y-6">
+        <section className="space-y-2">
+          <h2>Community privacy</h2>
+          <p>What’s said in the crew stays in the crew. That goes for who’s here, too. Please don’t tell someone you saw a member here or at a meetup unless that member says it’s okay.</p>
+          <p>Your own story is yours to share. Before repeating someone else’s words, forwarding a message, sharing a screenshot, or passing along a phone number, ask the person first. That care applies just as much in a one-on-one conversation as it does in Crew Chat.</p>
+        </section>
+        <section className="space-y-4">
+          <div className="space-y-2">
+            <h2>Data privacy</h2>
+            <p>Virtue Crew is an independent, invite-only community. The app stores your data in a database on its server.</p>
+            <p>Invitation links can be used once and expire after 24 hours. Administrators can see the name entered for an invite, who created it, when it expires, its status, and which account used it.</p>
+          </div>
+          <div className="space-y-1">
+            <h3>Your account</h3>
+            <p>We store your username and a password hash. A session cookie keeps you signed in. We temporarily count sign-in attempts by IP address to limit repeated attempts. Administrators can see your username, display name, account status, and last sign-in time.</p>
+          </div>
+          <div className="space-y-1">
+            <h3>Your profile</h3>
+            <p>Crew members can see your display name, profile photo, and About Me. Your phone number and email address are optional. You can keep either one private, share it with selected members, or share it with the whole crew. You choose the audience for each one separately.</p>
+          </div>
+          <div className="space-y-1">
+            <h3>Free time and meetups</h3>
+            <p>Your exact free-time windows and preferred meetup areas stay private. We use overlapping free time to suggest meetup times to the organizer. If you turn on call availability, other members see an Available to call badge during your saved free time.</p>
+            <p>Crew members can see meetup details, including the organizer’s display name and any meeting spot. You can see your own RSVP. The organizer can see the totals for each response without a list of who answered what.</p>
+          </div>
+          <div className="space-y-1">
+            <h3>Chat</h3>
+            <p>The app stores messages with the sender and time. Crew Chat history is visible to signed-in members. Direct message history is available to the two people in the conversation while both accounts are active. You can edit or delete your own messages. Deleting a message clears its text and leaves a notice showing who deleted it.</p>
+          </div>
+          <div className="space-y-1">
+            <h3>Browser notifications</h3>
+            <p>Notifications are optional and turned on separately for each device. When you turn them on and allow browser notifications, we store the browser’s push address, subscription keys, and your choices with your sign-in session. Your browser’s push service delivers encrypted alerts to the device, even when Virtue Crew is closed.</p>
+            <p>You can choose alerts for direct messages, Crew Chat, meetup invitations, proposed times, confirmations and changes (including cancellations), RSVP activity for meetups you organize, and reminders an hour before a meetup. Chat alerts only say there’s new activity. Meetup alerts can show the meetup title, time, and meeting spot. Depending on your device settings, someone looking at your lock screen or using a shared device could see an alert and learn you’re part of Virtue Crew.</p>
+            <p>Change your choices under Notifications in Profile. You can also block alerts in your browser or device settings.</p>
+          </div>
+          <div className="space-y-1">
+            <h3>Calendar sharing</h3>
+            <p>When you choose Add to Google Calendar, the meetup title, time, meeting spot, and meetup link are sent to Google. The calendar download includes those same details. If you add the event to a shared calendar, anyone with access to that calendar may be able to see those details. Opening the meetup link still requires a Virtue Crew account.</p>
+          </div>
+          <div className="space-y-1">
+            <h3>Deactivation and deletion</h3>
+            <p>Contact a crew administrator if you have a privacy concern or want to close or delete your account. Deactivation signs you out, blocks sign-in, and hides your profile from the crew. Your data stays in the app, and your Crew Chat messages can still be seen.</p>
+            <p>The crew’s operator can permanently delete an account. This removes its profile, availability, RSVPs, access links tied to the account, Crew Chat messages, and direct conversations. It also removes meetups the member organized and the RSVPs for those meetups.</p>
+          </div>
+        </section>
+        <section className="space-y-2">
+          <h2>Privacy limitations</h2>
+          <p>Invites limit who can join. Members can still copy or share what they see. Changing your settings or deleting your account cannot recall screenshots, messages, or other copies someone already saved.</p>
+          <p>Direct messages are not end-to-end encrypted. Someone with access to the app’s database can read them.</p>
+        </section>
+        <p>If you’re unsure about sharing something, you’re welcome to leave it out. You can still be part of the crew.</p>
+      </div>
+    </article>
+  );
+}
