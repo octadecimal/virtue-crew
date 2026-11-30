@@ -9,11 +9,17 @@ function protectedDestination(next) {
   return destination !== '/' && url.origin === base && protectedPath.test(url.pathname) ? destination : null;
 }
 
+export function setupRedirect(next) {
+  const destination = protectedDestination(next);
+  if (/^\/setup\/?(?:[?#]|$)/i.test(destination ?? '')) return null;
+  return destination ? '/setup?' + new URLSearchParams({ next: destination }) : '/setup';
+}
+
 export function signInDestination(params, member) {
-  const destination = protectedDestination(params?.get('next'));
-  if (member.setupRequired && !/^\/setup\/?(?:[?#]|$)/i.test(destination ?? '')) {
-    return destination ? '/setup?' + new URLSearchParams({ next: destination }) : '/setup';
-  }
+  const next = params?.get('next');
+  const startSetup = (member.setupRequired || member.setupOnNextOpen) && setupRedirect(next);
+  if (startSetup) return startSetup;
+  const destination = protectedDestination(next);
   return destination ?? (member.hasEditedProfile ? '/' : '/profile');
 }
 

@@ -402,3 +402,13 @@ export class MemberSetupName1760000000014 implements MigrationInterface {
     await db.query('ALTER TABLE members DROP COLUMN setup_name_pending');
   }
 }
+
+export class MemberSetupOnNextOpen1760000000015 implements MigrationInterface {
+  async up(db: QueryRunner): Promise<void> {
+    await db.query('ALTER TABLE members ADD COLUMN setup_on_next_open INTEGER NOT NULL DEFAULT 0 CHECK (setup_on_next_open IN (0, 1))');
+  }
+
+  async down(db: QueryRunner): Promise<void> {
+    await db.query('ALTER TABLE members DROP COLUMN setup_on_next_open');
+  }
+}
