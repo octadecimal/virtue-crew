@@ -1957,14 +1957,16 @@ app('a Crew name opens a members-only page with their introduction and shared co
   await expect(page.getByRole('heading', { name: 'About Me' })).toHaveCount(0);
 });
 
-app('profile photos preview, persist across restart, and return to initials when removed', async ({ app, page, browser }) => {
-  const guest = await browser.newPage();
-  const profilePhoto = page.getByRole('group', { name: 'Profile photo' });
-  const save = async () => {
-    await page.getByRole('button', { name: 'Save profile' }).click();
-    await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
-  };
+app('profile photos preview, persist across restart, and return to initials when removed', async ({ app, browser }) => {
+  let device = await browser.newContext();
+  const guest = await browser.newContext();
   try {
+    let page = await device.newPage();
+    let profilePhoto = page.getByRole('group', { name: 'Profile photo' });
+    const save = async () => {
+      await page.getByRole('button', { name: 'Save profile' }).click();
+      await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
+    };
     await page.goto(`${app.origin}/profile`);
     await signIn(page, username);
     await expect(profilePhoto.getByText('E', { exact: true })).toBeVisible();
@@ -1996,7 +1998,13 @@ app('profile photos preview, persist across restart, and return to initials when
     expect(savedUrl).toMatch(/^\/api\/crew\//);
     expect((await guest.request.get(`${app.origin}${savedUrl}`)).status()).toBe(401);
 
+    const storageState = await device.storageState();
+    // Close browser connections before waiting for the server's graceful shutdown.
+    await Promise.all([device.close(), guest.close()]);
     const origin = await app.restart();
+    device = await browser.newContext({ storageState });
+    page = await device.newPage();
+    profilePhoto = page.getByRole('group', { name: 'Profile photo' });
     await page.goto(`${origin}/crew`);
     const card = page.getByRole('listitem').filter({ hasText: username });
     await expect(card.locator('img')).toHaveAttribute('src', savedUrl);
@@ -2012,7 +2020,7 @@ app('profile photos preview, persist across restart, and return to initials when
     await expect(card.locator('img')).toHaveCount(0);
     expect((await page.request.get(`${origin}${savedUrl}`)).status()).toBe(404);
   } finally {
-    await guest.close();
+    await Promise.all([device.close(), guest.close()]);
   }
 });
 
