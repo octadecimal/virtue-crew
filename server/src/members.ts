@@ -7,13 +7,13 @@ import type { EntityManager } from 'typeorm';
 import { activeAvailability, availableMembers, parseWeekly, parseWindows, partitionWeeklyRules } from './availability';
 import { Accounts, type ContactAudience, type LinkKind, type Member } from './auth';
 import { newToken, tokenHash } from './credentials';
-import { flag, id, object, trimmed } from './input';
+import { displayName, flag, id, object, trimmed } from './input';
 import { aboutMeMaxLength } from './profile-limits';
 import { photoUrl, profilePhoto, storePhoto } from './profile-photo';
 import { isRootUsername } from './root-admin';
 import { isoWindow, type Window } from './schedule';
 
-const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson'];
+const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin', 'Virtual'];
 const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'phoneAudience', 'emailAudience',
   'phoneMemberIds', 'emailMemberIds', 'shareChat', 'areas', 'photo', 'aboutMe'];
 const linkLifetime = 24 * 60 * 60 * 1000;
@@ -191,7 +191,7 @@ export class MemberController {
       if (Object.keys(body).some(field => !profileFields.includes(field))) {
         throw new BadRequestException('Unknown profile field.');
       }
-      const display = 'displayName' in body ? trimmed(body.displayName, 'Display name', 80) : member.display_name;
+      const display = 'displayName' in body ? displayName(body.displayName) : member.display_name;
       const phone = 'phone' in body ? phoneNumber(body.phone) : member.phone;
       const email = 'email' in body ? emailAddress(body.email) : member.email;
       const aboutMe = 'aboutMe' in body ? trimmed(body.aboutMe, 'About Me', aboutMeMaxLength, 0) : member.about_me;

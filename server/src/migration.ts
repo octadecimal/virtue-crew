@@ -254,6 +254,16 @@ export class MemberContactAudiences1760000000009 implements MigrationInterface {
   }
 }
 
+export class MeetupDescription1760000000010 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE meetups ADD COLUMN description TEXT');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE meetups DROP COLUMN description');
+  }
+}
+
 export class ChatMessages1760000000010 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query(`CREATE TABLE chat_messages (

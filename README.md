@@ -18,7 +18,7 @@ node server/dist/admin.js crew-admin
 npm start
 ```
 
-Open [Virtue Crew](http://127.0.0.1:8080) and sign in with the account you created. Open **Invites** to generate links to share with crew members. Each invite can be used once and expires after 24 hours.
+Open [Virtue Crew](http://127.0.0.1:8080) and sign in with the account you created. Open **Invites** to generate links to share with crew members. Each invite can be used once and expires after 24 hours. When creating an account, members choose a display name for the crew and a username for signing in. Admins also provide both names when creating a user in **Admin → Developer**.
 
 ### Provision or rotate the local root admin
 
