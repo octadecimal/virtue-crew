@@ -428,3 +428,14 @@ export class ChatMessageActions1760000000015 implements MigrationInterface {
     await db.query('ALTER TABLE chat_messages DROP COLUMN edited_at');
   }
 }
+
+export class MemberSetupCrewCode1760000000016 implements MigrationInterface {
+  async up(db: QueryRunner): Promise<void> {
+    // Keep saved step numbers valid for members resuming after a release rollback.
+    await db.query('ALTER TABLE members ADD COLUMN setup_at_crew_code INTEGER NOT NULL DEFAULT 0 CHECK (setup_at_crew_code IN (0, 1))');
+  }
+
+  async down(db: QueryRunner): Promise<void> {
+    await db.query('ALTER TABLE members DROP COLUMN setup_at_crew_code');
+  }
+}

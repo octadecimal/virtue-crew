@@ -387,6 +387,9 @@ test('only admins can schedule setup for an active member and only the member ca
   assert.equal(data.setupOnNextOpen, false);
   assert.equal(data.setupStep, 1);
   assert.equal(data.aboutMe, 'Still here');
+  assert.equal((await me('PATCH', { setupStep: 1, setupAtCrewCode: true })).data.setupAtCrewCode, true);
+  assert.equal((await schedule(admin)).status, 204);
+  assert.equal((await start()).data.setupAtCrewCode, false);
   assert.equal((await me('PATCH', { setupStep: 5 })).status, 200);
   assert.equal((await start()).data.setupStep, 5);
 
@@ -530,7 +533,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
       const legacyMessages = linkedRecords.pop();
       const expectedMembers = legacyMembers.map(member => ({
         ...member, setup_required: 0, setup_step: 0, setup_skipped_free_time: 0, setup_name_pending: 0,
-        setup_on_next_open: 0,
+        setup_on_next_open: 0, setup_at_crew_code: 0,
       }));
       const expectedMessages = legacyMessages.map(message => ({
         ...message, edited_at: null, deleted_at: null, deleted_by_name: null, original_body_hash: null,
@@ -555,6 +558,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
   try {
     const sequences = () => rollback.query("SELECT * FROM sqlite_sequence WHERE name IN ('members', 'access_links') ORDER BY name");
     const beforeRollback = await sequences();
+    await rollback.undoLastMigration(); // MemberSetupCrewCode
     await rollback.undoLastMigration(); // ChatMessageActions
     await rollback.undoLastMigration(); // MemberSetupOnNextOpen
     await rollback.undoLastMigration(); // MemberSetupName
@@ -568,34 +572,39 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
   }
 });
 
-test('upgrading either branch database applies only its missing chat or setup migration', async t => {
+test('upgrading chat and released databases applies only their missing migrations', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'virtue-branch-upgrade-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const chat = 'ChatMessageActions1760000000015';
   const setup = 'MemberSetupOnNextOpen1760000000015';
+  const crewCode = 'MemberSetupCrewCode1760000000016';
+  const recent = [setup, chat, crewCode];
   const migrations = Object.values(require('../dist/migration.js'));
-  for (const applied of [chat, setup]) {
-    const missing = applied === chat ? setup : chat;
-    const database = join(directory, applied + '.sqlite');
+  for (const applied of [[chat], [setup], [setup, chat], [setup, crewCode]]) {
+    const missing = recent.filter(name => !applied.includes(name));
+    const database = join(directory, applied.join('-') + '.sqlite');
     const branch = await new DataSource({
       type: 'better-sqlite3', database, migrationsRun: true,
-      migrations: migrations.filter(migration => migration.name !== missing),
+      migrations: migrations.filter(migration => !missing.includes(migration.name)),
     }).initialize();
     try {
       await branch.query("INSERT INTO members(id, username, password_hash, display_name) VALUES (1, 'member', '', 'Member')");
       await branch.query("INSERT INTO chat_messages(sender_id, client_id, body, created_at) VALUES (1, 'send', 'Message', 1)");
-      if (applied === chat) await branch.query("UPDATE chat_messages SET body = '', deleted_at = 2, deleted_by_name = 'Member'");
-      else await branch.query('UPDATE members SET setup_on_next_open = 1');
+      if (applied.includes(chat)) await branch.query("UPDATE chat_messages SET body = '', deleted_at = 2, deleted_by_name = 'Member'");
+      if (applied.includes(setup)) await branch.query('UPDATE members SET setup_on_next_open = 1');
+      if (applied.includes(crewCode)) await branch.query('UPDATE members SET setup_at_crew_code = 1');
     } finally {
       await branch.destroy();
     }
     const upgraded = await openDatabase(database);
     try {
       await upgraded.run(async db => {
-        assert.deepEqual(await db.query('SELECT name FROM migrations WHERE timestamp = 1760000000015 ORDER BY id'),
-          [{ name: applied }, { name: missing }]);
-        assert.deepEqual(await db.query('SELECT setup_on_next_open FROM members'), [{ setup_on_next_open: Number(applied === setup) }]);
-        assert.deepEqual(await db.query('SELECT body, deleted_at, deleted_by_name FROM chat_messages'), [applied === chat
+        assert.deepEqual(await db.query('SELECT name FROM migrations WHERE timestamp >= 1760000000015 ORDER BY id'),
+          [...applied, ...missing].map(name => ({ name })));
+        assert.deepEqual(await db.query('SELECT setup_on_next_open, setup_at_crew_code FROM members'), [{
+          setup_on_next_open: Number(applied.includes(setup)), setup_at_crew_code: Number(applied.includes(crewCode)),
+        }]);
+        assert.deepEqual(await db.query('SELECT body, deleted_at, deleted_by_name FROM chat_messages'), [applied.includes(chat)
           ? { body: '', deleted_at: 2, deleted_by_name: 'Member' }
           : { body: 'Message', deleted_at: null, deleted_by_name: null }]);
       });
@@ -740,6 +749,13 @@ test('registration ignores a legacy display name', async t => {
   assert.equal(member.setupNamePending, true);
   const save = body => call('/me', { method: 'PATCH', cookie: response.cookie, body });
   assert.equal((await save({ aboutMe: 'Still choosing a name' })).data.setupNamePending, true);
+  assert.equal((await save({ setupStep: 1, setupAtCrewCode: 'yes' })).status, 400);
+  const crewCode = await save({ setupStep: 1, setupAtCrewCode: true });
+  assert.equal(crewCode.status, 200);
+  assert.equal(crewCode.data.setupStep, 1);
+  assert.equal(crewCode.data.setupAtCrewCode, true);
+  assert.equal(crewCode.data.setupNamePending, true);
+  assert.equal((await save({ setupStep: 2 })).data.setupAtCrewCode, false);
   for (const setupStep of [3, 0]) {
     assert.equal((await save({ setupStep })).status, 400);
   }
@@ -786,6 +802,7 @@ test('invite claims are atomic and directory responses respect profile sharing',
     isAdmin: false,
     hasEditedProfile: false,
     setupStep: 1,
+    setupAtCrewCode: false,
     setupRequired: true,
     setupOnNextOpen: false,
     setupSkippedFreeTime: false,
