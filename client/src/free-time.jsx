@@ -10,6 +10,8 @@ import { Button, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx'
 const daysOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const weekdays = [1, 2, 3, 4, 5];
 const displayDays = [...weekdays, 6, 0];
+const overnightExplanation = 'An earlier end time continues into the next day.';
+const isEarlierTime = (start, end) => Boolean(start && end && end < start);
 const weekdayOf = (date) => new Date(`${date}T00:00:00Z`).getUTCDay();
 const windowsByTime = (windows) => new Map(windows.map((window) => [`${window.start}/${window.end}`, window]));
 const weeklySignature = (rules) => JSON.stringify(rules, ['days', 'start', 'end', 'exceptions', 'date']);
@@ -18,6 +20,7 @@ let nextRow = 0;
 export function FreeTime() {
   const { api } = useOutletContext();
   const { data, error, refresh } = useResource('/me/availability', api);
+  const save = useAction();
 
   return (
     <>
@@ -25,20 +28,20 @@ export function FreeTime() {
         summary="Set the hours you’re usually free and add extra windows for specific dates. Meetups use your saved hours to find times that work for the crew." />
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
-      {data && <FreeTimeEditor data={data} api={api} />}
+      {data && <FreeTimeEditor data={data} api={api} save={save} />}
     </>
   );
 }
 
-function FreeTimeEditor({ data, api }) {
+export function FreeTimeEditor({ data, api, save, onSave, formId }) {
   const windows = useHookstate(() => data.windows.map((window) => ({ ...availabilityInput(window), id: ++nextRow })));
   const weekly = useHookstate(() => data.weekly.map((rule) => ({
     ...rule, id: ++nextRow, exceptions: rule.exceptions.map((change) => ({ ...change, id: ++nextRow })),
   })));
   const saved = useRef(null);
   if (!saved.current) saved.current = { windows: windowsByTime(data.windows), weekly: weeklySignature(data.weekly) };
-  const save = useAction();
   const today = pacificInput(Date.now()).date;
+  const inSetup = Boolean(onSave);
 
   function submit(event) {
     event.preventDefault();
@@ -72,42 +75,49 @@ function FreeTimeEditor({ data, api }) {
         await api('/me/availability', { method: 'PATCH', body: { add, remove, weekly: weeklyChanged ? rules : undefined } });
         saved.current = current;
       }
-    }, 'Free time saved.');
+      await onSave?.(rules.length > 0 || dates.some(({ end }) => Date.parse(end) > Date.now()));
+    }, onSave ? '' : 'Free time saved.');
   }
 
   return (
-    <form className="grid gap-5" onSubmit={submit}>
+    <form id={formId} className="grid gap-5" onSubmit={submit}>
       <section aria-labelledby="weekly-title">
-        <div className="section-heading"><h2 id="weekly-title">Weekly hours</h2><span className="hint">Pacific time</span></div>
-        <p className="hint mb-3">Use the same hours on one or more days. An earlier end time continues into the next day.</p>
+        <div className="section-heading"><h2 id="weekly-title">{inSetup ? "Your usual weekly schedule" : "Weekly hours"}</h2><span className="hint">Pacific time</span></div>
+        <p className="hint mb-3">{inSetup
+          ? 'Add the times you’re free each week, like weekday evenings and weekend mornings. You can add more than one time per day.'
+          : 'Use the same hours on one or more days. ' + overnightExplanation}</p>
         <div className="grid gap-2">
-          {weekly.map((row, index) => <WeeklyRow key={row.id.get()} row={row} index={index} today={today}
+          {weekly.map((row, index) => <WeeklyRow key={row.id.get()} row={row} index={index} today={today} inSetup={inSetup}
             disabled={save.pending} remove={() => weekly.set((current) => current.filter((item) => item.id !== row.id.get()))} />)}
         </div>
         <Button variant="plain" disabled={save.pending} onClick={() => weekly.set((current) => [
           ...current, { id: ++nextRow, days: [], start: '', end: '', exceptions: [], focus: true },
-        ])}><Plus size={15} aria-hidden="true" />Add weekly window</Button>
+        ])}><Plus size={15} aria-hidden="true" />{inSetup ? "Add weekly hours" : "Add weekly window"}</Button>
       </section>
 
       <section className="border-t border-border pt-5" aria-labelledby="one-time-title">
-        <div className="section-heading"><h2 id="one-time-title">One-time windows</h2><span className="hint">Pacific time</span></div>
-        <p className="hint mb-3">Add extra free time on specific dates.</p>
+        <div className="section-heading"><h2 id="one-time-title">{onSave ? "Just one day" : "One-time windows"}</h2><span className="hint">Pacific time</span></div>
+        <p className="hint mb-3">{inSetup
+          ? 'Add as many dates and times as you like, such as this Saturday morning and next Wednesday evening. These times don’t repeat.'
+          : 'Add extra free time on specific dates.'}</p>
         <div className="grid gap-2">
-          {windows.map((row, index) => <WindowRow key={row.id.get()} row={row} index={index} disabled={save.pending}
+          {windows.map((row, index) => <WindowRow key={row.id.get()} row={row} index={index} disabled={save.pending} inSetup={inSetup}
             remove={() => windows.set((current) => current.filter((item) => item.id !== row.id.get()))} />)}
         </div>
         <Button variant="plain" disabled={save.pending} onClick={() => windows.set((current) => [
           ...current, { id: ++nextRow, date: today, endDate: '', start: '', end: '', startInstant: '', endInstant: '', focus: true },
-        ])}><Plus size={15} aria-hidden="true" />Add a window</Button>
+        ])}><Plus size={15} aria-hidden="true" />{inSetup ? "Add a one-time date" : "Add a window"}</Button>
       </section>
 
-      <div>
-        <div className="form-actions mt-0">
-          <Button type="submit" disabled={save.pending}>Save free time</Button>
-          <p className="hint">Your exact hours stay private. The crew sees suggested times.</p>
+      {!onSave && (
+        <div>
+          <div className="form-actions mt-0">
+            <Button type="submit" disabled={save.pending}>Save free time</Button>
+            <p className="hint">Your exact hours stay private. The crew sees suggested times.</p>
+          </div>
+          <Feedback action={save} />
         </div>
-        <Feedback action={save} />
-      </div>
+      )}
     </form>
   );
 }
@@ -121,7 +131,7 @@ function Select({ label, children, ...props }) {
   );
 }
 
-function WeeklyRow({ row, index, today, disabled, remove }) {
+function WeeklyRow({ row, index, today, disabled, remove, inSetup }) {
   const { days, start, end, focus } = row.get({ noproxy: true });
 
   function addDateChange() {
@@ -156,11 +166,13 @@ function WeeklyRow({ row, index, today, disabled, remove }) {
       </Button>
       <div className="weekly-hours">
         <Field label="Start time" type="time" required value={start} onChange={(event) => row.start.set(event.target.value)} />
-        <Field label="End time" type="time" required value={end} onChange={(event) => row.end.set(event.target.value)} />
+        <Field label="End time" type="time" required value={end}
+          hint={inSetup && isEarlierTime(start, end) ? overnightExplanation : undefined}
+          onChange={(event) => row.end.set(event.target.value)} />
       </div>
       <div className="col-span-full grid gap-2 border-t border-border pt-1">
         {row.exceptions.map((change, index) => (
-          <DateChange key={change.id.get()} change={change} index={index}
+          <DateChange key={change.id.get()} change={change} index={index} inSetup={inSetup}
             remove={() => row.exceptions.set((current) => current.filter((item) => item.id !== change.id.get()))} />
         ))}
         <Button className="justify-self-start" variant="plain" disabled={!days.length} onClick={addDateChange}>Change one date</Button>
@@ -169,7 +181,7 @@ function WeeklyRow({ row, index, today, disabled, remove }) {
   );
 }
 
-function DateChange({ change, index, remove }) {
+function DateChange({ change, index, remove, inSetup }) {
   const { date, start, end, focus } = change.get({ noproxy: true });
   const replace = start !== null;
   return (
@@ -189,13 +201,15 @@ function DateChange({ change, index, remove }) {
       </Button>
       {replace && <div className="replacement-hours">
         <Field label="Start time" type="time" required value={start} onChange={(event) => change.start.set(event.target.value)} />
-        <Field label="End time" type="time" required value={end} onChange={(event) => change.end.set(event.target.value)} />
+        <Field label="End time" type="time" required value={end}
+          hint={inSetup && isEarlierTime(start, end) ? overnightExplanation : undefined}
+          onChange={(event) => change.end.set(event.target.value)} />
       </div>}
     </fieldset>
   );
 }
 
-function WindowRow({ row, index, disabled, remove }) {
+function WindowRow({ row, index, disabled, remove, inSetup }) {
   const id = useId();
   const value = row.get({ noproxy: true });
   const endDate = availabilityEndDate(value);
@@ -217,7 +231,9 @@ function WindowRow({ row, index, disabled, remove }) {
           value={value.startInstant} onChange={(event) => row.startInstant.set(event.target.value)} />}
       </div>
       <div className="window-end">
-        <Field label="Until" type="time" required value={value.end} onChange={changeEndTime} />
+        <Field label="Until" type="time" required value={value.end}
+          hint={inSetup && endDate > value.date && isEarlierTime(value.start, value.end) ? overnightExplanation : undefined}
+          onChange={changeEndTime} />
         {endOptions.length > 1 && <Occurrence id={`${id}-end`} label="End time occurrence" options={endOptions}
           value={value.endInstant} onChange={(event) => row.endInstant.set(event.target.value)} />}
       </div>

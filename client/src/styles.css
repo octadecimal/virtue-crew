@@ -62,19 +62,10 @@
     @apply grid size-7 shrink-0 place-items-center rounded-full bg-secondary text-lg leading-none;
   }
 
-  .header-guide {
-    @apply flex min-w-0 items-center justify-end gap-1;
-  }
-
   .tagline {
     @apply min-w-0 text-right leading-tight text-muted;
     font-size: 11px;
     overflow-wrap: anywhere;
-  }
-
-  .guide-icon {
-    @apply grid size-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-secondary hover:text-foreground;
-    touch-action: manipulation;
   }
 
   .primary-nav {
@@ -721,44 +712,71 @@
     @apply mt-5 flex flex-wrap justify-end gap-2;
   }
 
-  .guide-dialog {
-    @apply fixed inset-0 m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-md overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-xl;
+  .setup-shell {
+    @apply grid max-w-[640px] grid-rows-[auto_minmax(0,1fr)_auto];
+    height: calc(min(100dvh, var(--setup-viewport-height, 100dvh)) / var(--shell-zoom, 1));
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: max(24px, env(safe-area-inset-left));
+    padding-right: max(24px, env(safe-area-inset-right));
   }
 
-  .guide-dialog[open] {
-    @apply grid grid-rows-[auto_minmax(0,1fr)_auto];
+  .setup-header {
+    @apply border-b border-border pb-3 pt-1;
   }
 
-  .guide-dialog::backdrop {
-    @apply bg-black/70;
+  .setup-header h1 {
+    font-size: clamp(22px, 4vw, 29px);
   }
 
-  .guide-heading {
-    @apply flex items-center justify-between gap-1 px-5 py-1;
+  .setup-close {
+    @apply min-w-[44px] border-0 bg-transparent px-2 py-1 font-normal text-muted underline-offset-4;
+    font-size: calc(10.5px / var(--shell-zoom, 1));
   }
 
-  .guide-page {
-    @apply overflow-y-auto overscroll-contain px-5 pb-4 pt-1 text-sm;
+  .setup-close:not(:disabled):hover {
+    @apply text-foreground underline;
   }
 
-  .guide-page img {
-    @apply my-3 h-auto w-full rounded-lg;
+  .setup-wizard {
+    @apply min-h-0 overflow-y-auto overscroll-contain px-1 py-3;
+    scroll-padding-block: 0.75rem;
   }
 
-  .guide-page p {
-    @apply text-muted;
+  .setup-progress {
+    @apply mt-2 block h-2 w-full overflow-hidden rounded-full bg-secondary accent-primary;
   }
 
-  .guide-controls {
-    @apply grid grid-cols-[1fr_auto_1fr] items-center gap-2 border-t border-border px-5 py-2 text-xs text-muted;
+  .setup-progress::-webkit-progress-bar {
+    @apply rounded-full bg-secondary;
   }
 
-  .guide-controls > :first-child {
-    @apply justify-self-start;
+  .setup-progress::-webkit-progress-value {
+    @apply rounded-full bg-primary;
   }
 
-  .guide-controls > :last-child {
-    @apply justify-self-end;
+  .setup-progress::-moz-progress-bar {
+    @apply rounded-full bg-primary;
+  }
+
+  .setup-wizard .subtitle {
+    @apply max-w-none;
+  }
+
+  .setup-footer {
+    @apply border-t border-border py-2;
+  }
+
+  .setup-footer .feedback {
+    @apply mb-2 mt-0 max-h-[20dvh] overflow-y-auto;
+  }
+
+  .setup-footer .feedback:empty {
+    @apply mb-0 min-h-0;
+  }
+
+  .setup-actions {
+    @apply flex flex-wrap items-center gap-2;
   }
 }
 
@@ -829,7 +847,7 @@
     @apply col-span-full row-start-2 min-h-10;
   }
 
-  .header-guide {
+  .tagline {
     @apply col-start-2 row-start-1;
   }
 }
