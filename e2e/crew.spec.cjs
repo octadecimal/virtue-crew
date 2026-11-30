@@ -135,10 +135,10 @@ async function createViewer(admin, viewer, origin, login, displayName = login) {
   await expect(await viewer.request.patch(`${origin}/api/me`, { data: { setupStep: 0 } })).toBeOK();
 }
 
-async function skipOptionalSetup(page) {
+async function skipOptionalSetup(page, startAt = 1) {
   const next = page.getByRole('button', { name: 'Continue', exact: true });
   const skip = page.getByRole('button', { name: 'Skip for now', exact: true });
-  for (let step = 1; step <= 3; step++) await next.click();
+  for (let step = startAt; step <= 3; step++) await next.click();
   for (let step = 4; step <= 6; step++) await skip.click();
   await page.getByRole('button', { name: 'Finish setup', exact: true }).click();
 }
@@ -1625,18 +1625,23 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
 
     await member.goto(await invite.inputValue());
     await expect(member.getByText(version, { exact: true })).toHaveCount(0);
-    const nameField = member.getByLabel('Display name');
-    await expect(member.locator('form input').first()).toHaveAccessibleName('Display name');
-    await expect(nameField).toHaveAttribute('required', '');
-    await nameField.fill('  ' + displayName + '  ');
+    await expect(member.getByLabel('Display name')).toHaveCount(0);
+    await expect(member.locator('form input').first()).toHaveAccessibleName('Username');
     await member.getByLabel('Username').fill('e2e-member');
     await member.getByLabel('Password').fill(password);
     await member.getByRole('button', { name: 'Create account' }).click();
-    await expect(member.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 1 of 7');
-    await member.getByRole('button', { name: 'Continue', exact: true }).click();
-    await expect(nameField).toHaveValue(displayName);
-    await member.getByRole('button', { name: 'Back', exact: true }).click();
-    await skipOptionalSetup(member);
+    const setupHeading = member.getByRole('heading', { level: 1 });
+    const continueSetup = member.getByRole('button', { name: 'Continue', exact: true });
+    await expect(setupHeading).toHaveAccessibleDescription('Step 1 of 7');
+    await continueSetup.click();
+    await expect(setupHeading).toHaveAccessibleDescription('Step 2 of 7');
+    const nameField = member.getByLabel('Display name');
+    await expect(nameField).toHaveAttribute('required', '');
+    await expect(nameField).toHaveValue('Crew member');
+    await nameField.fill(displayName);
+    await continueSetup.click();
+    await expect(setupHeading).toHaveAccessibleDescription('Step 3 of 7');
+    await skipOptionalSetup(member, 3);
     await expect(member.getByRole('heading', { name: 'Crew', exact: true })).toBeVisible();
     await member.getByRole('link', { name: 'Profile', exact: true }).click();
     await expect(member).toHaveURL(`${app.origin}/profile`);

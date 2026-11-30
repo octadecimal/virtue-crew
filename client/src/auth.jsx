@@ -36,31 +36,31 @@ const copy = {
   },
   invite: {
     title: 'Create your account',
-    summary: 'Welcome to the crew! Choose a name to share and a username and password to sign in.',
+    summary: 'Welcome to the crew! Choose a username and password to sign in.',
     button: 'Create account',
     action: 'register',
+    passwordHint: 'Use at least 8 characters. Forget it later? No sweat. Ask a crew admin for a reset link.',
   },
   reset: {
     title: 'Reset your password',
     summary: 'Choose a new password for your Virtue Crew account.',
     button: 'Reset password',
     action: 'reset',
+    passwordHint: 'Use at least 8 characters.',
   },
 };
 
 function Credentials({ kind, token, setMember, params }) {
-  const form = useHookstate({ displayName: '', username: '', password: '' });
+  const form = useHookstate({ username: '', password: '' });
   const action = useAction();
   const navigate = useNavigate();
-  const { title, summary, button, action: actionPath } = copy[kind];
+  const { title, summary, button, action: actionPath, passwordHint } = copy[kind];
   const login = kind === 'login';
-  const invite = kind === 'invite';
 
   function submit(event) {
     event.preventDefault();
     action.run(async () => {
       const body = { password: form.password.get() };
-      if (invite) body.displayName = form.displayName.get().trim();
       if (kind !== 'reset') body.username = form.username.get().trim();
       if (!login) body.token = token;
       await request(`/auth/${actionPath}`, { method: 'POST', body });
@@ -75,17 +75,14 @@ function Credentials({ kind, token, setMember, params }) {
       <Brand />
       <Intro title={title} summary={summary} />
       <form className="grid gap-4" onSubmit={submit}>
-        {invite && <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80}
-          hint="What should your crew call you? A first name or nickname works great."
-          value={form.displayName.get()} onChange={(event) => form.displayName.set(event.target.value)} />}
         {kind !== 'reset' && <Field label="Username" name="username" autoComplete="username"
           autoCapitalize="none" spellCheck={false} required minLength={3} maxLength={32}
           pattern={'[A-Za-z0-9_\\-]{3,32}'}
-          hint={login ? undefined : 'Use 3–32 letters, numbers, dashes, or underscores.'}
+          hint={login ? undefined : 'Your username is private to you and crew admins. Use 3–32 letters, numbers, dashes, or underscores.'}
           value={form.username.get()} onChange={(event) => form.username.set(event.target.value)} />}
         <Field label="Password" name="password" type="password"
           autoComplete={login ? 'current-password' : 'new-password'} required minLength={login ? 1 : 8} maxLength={128}
-          hint={login ? undefined : 'Use at least 8 characters.'}
+          hint={passwordHint}
           value={form.password.get()} onChange={(event) => form.password.set(event.target.value)} />
         <Button type="submit" disabled={action.pending}>{button}</Button>
       </form>

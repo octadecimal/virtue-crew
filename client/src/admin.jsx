@@ -266,7 +266,7 @@ function AdminSection({ section }) {
           <div className="invite-create">
             <div>
               <h2>Invite one person</h2>
-              <p className="hint mt-1 max-w-[42ch]">Send the link through any channel. They’ll choose a display name for the crew and a username and password to sign in.</p>
+              <p className="hint mt-1 max-w-[42ch]">Send the link through any channel. They’ll choose a username and password to sign in.</p>
             </div>
             <form onSubmit={submitInvite} className="grid flex-1 gap-2">
               <Field label="Recipient name" name="recipientName" required maxLength={80} pattern={'.*\\S.*'}
