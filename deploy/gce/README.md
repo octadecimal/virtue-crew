@@ -30,7 +30,7 @@ CI builds on Linux x64 with Node.js 24. It runs the unit tests and a Playwright 
 
 ## One-time VM setup
 
-Use an existing operator session. Check `uname -m` for `x86_64`, `/usr/local/bin/node --version` for Node.js 24, and `sudo ss -ltn 'sport = :3081'` for a free listener. Use an Ubuntu 24.04-compatible Linux x64 runtime for the archive's native SQLite module. If the VM runs another distribution, check the archive's native module against its libc and Node runtime before enabling deployment. If port 3081 is in use, choose a free loopback port and update the unit, activation check, Caddy snippet, and deployment test together. Verify host disk space for two copies of an incoming release and the retained releases. Check the existing SSH configuration accepts local public keys scoped by `Match User` and leaves Medspread SSH working.
+Use an existing operator session. Check `uname -m` for `x86_64`, `/usr/local/bin/node --version` for Node.js 24, and `sudo ss -ltn 'sport = :3081'` for a free listener. Use an Ubuntu 24.04-compatible Linux x64 runtime for the archive's native SQLite module. If the VM runs another distribution, check the archive's native module against its libc and Node runtime before enabling deployment. If port 3081 is in use, choose a free loopback port and update the unit, activation check, Caddy snippet, and deployment test together. Verify the release filesystem has enough free space and inodes to unpack a release alongside the retained releases. Check the existing SSH configuration accepts local public keys scoped by `Match User` and leaves Medspread SSH working.
 
 Run these commands from the reviewed `deploy/gce` directory on the VM. Substitute the generated public key path.
 
@@ -113,6 +113,18 @@ Production releases include **Admin → Developer → Load Crew demo** for the c
 If a regular account already uses `dylanh` in any casing, provisioning stops with an error. Stop the app and take a SQLite-consistent backup. Confirm the existing row is the legacy account (`root_credential_id IS NULL`) and rename it to an unused username through SQLite, preserving its member ID and related records. Restart with the verifier configured, then confirm the legacy member can use their new username and the operator can sign in as `dylanh`. Only perform this rename after confirming who owns the legacy account. If ownership is unknown, resolve the account with the operator before restoring its access.
 
 ### Release recovery
+
+If Actions reports `No space left on device` during SSH activation, check the release filesystem on the VM. Run `df -h /opt/virtue-crew/releases` for bytes, `df -i /opt/virtue-crew/releases` for inodes, and `sudo du -sh /opt/virtue-crew/releases` for the size of the release tree.
+
+Before unpacking an archive, the activator removes older release directories while holding the deployment lock. It keeps the running release, the rollback target, and the requested release if already present. Allow room for an incoming release alongside the retained ones.
+
+On an existing VM, install the reviewed activator from the `deploy/gce` directory in an operator session before retrying deployment.
+
+```sh
+sudo install -o root -g root -m 0644 activate-release.sh /usr/local/libexec/virtue-crew-activate
+```
+
+The next activation reclaims obsolete releases before extraction. If space is still exhausted, check the filesystem usage again before retrying.
 
 The VM restores the previous release if the new process fails either the loopback database health check or the HTML comparison. A public HTTPS failure after loopback passes fails the Actions job. Check Caddy and DNS, then roll back if the release is responsible. To pause automatic deployments set `VIRTUE_CREW_DEPLOY_ENABLED=false` and let any active deployment finish. An operator can switch to the last healthy release with the following command.
 

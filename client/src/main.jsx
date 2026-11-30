@@ -6,10 +6,12 @@ import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useO
 import { Admin } from './admin.jsx';
 import { request, useResource } from './api.js';
 import { LinkLanding, SignIn } from './auth.jsx';
+import { HeaderChangelog } from './changelog.jsx';
 import { Chat, ChatConversation } from './chat.jsx';
 import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile.jsx';
 import { FreeTime } from './free-time.jsx';
 import { Meetup, Meetups, NewMeetup } from './meetups.jsx';
+import { setupRedirect } from './navigation.js';
 import { Profile } from './profile.jsx';
 import { SetupWizard } from './setup.jsx';
 import { Avatar, Brand, Button, Intro, Loading, RequestError } from './ui.jsx';
@@ -26,7 +28,10 @@ const navigation = [
 
 function App() {
   const session = useHookstate({ member: null, loading: true, error: '' });
-  const setMember = useCallback((member) => session.member.set(member), [session]);
+  const setMember = useCallback((member, { signedIn = false } = {}) => {
+    // Only a new session load or authentication should pick up newly scheduled setup.
+    session.member.set(member && { ...member, setupOnNextOpen: signedIn && member.setupOnNextOpen });
+  }, [session]);
   const api = useCallback(async (path, options) => {
     try {
       return await request(path, options);
@@ -104,6 +109,10 @@ function Protected(props) {
   if (!props.member) {
     return <Navigate to={`/login?${new URLSearchParams({ next: pathname + search + hash })}`} replace />;
   }
+  if (props.member.setupOnNextOpen) {
+    const setup = setupRedirect(pathname + search + hash);
+    if (setup) return <Navigate to={setup} replace />;
+  }
   if (pathname === '/' && props.member.setupRequired) return <Navigate to="/setup" replace />;
   return <Shell key={`${props.member.id}:${props.member.username}`} {...props} />;
 }
@@ -142,7 +151,10 @@ function Shell({ member, setMember, api }) {
     <>
       <a href="#content" className="skip-link">Skip to content</a>
       <header className="topbar shell-width">
-        <Brand to="/" />
+        <div className="header-brand">
+          <Brand to="/" />
+          <HeaderChangelog api={api} />
+        </div>
         <Navigation className="primary-nav" section={section} isAdmin={member.isAdmin} />
         <span className="tagline">One day at a time, together.</span>
       </header>

@@ -104,6 +104,20 @@ test('only current admins can read the packaged changelog', async t => {
   assert.equal((await fetch(`${call.origin}/changelog.json`)).status, 404);
 });
 
+test('the member changelog requires an active session and serves the same release history', async t => {
+  const { call, admin } = await fixture(t);
+  const { cookie: peer } = await register(call, await invite(call, admin), 'release-reader');
+  assert.equal((await call('/changelog')).status, 401);
+
+  const { status, data, headers } = await call('/changelog', { cookie: peer });
+  assert.equal(status, 200);
+  assert.equal(headers.get('cache-control'), 'no-store');
+  assert.deepEqual(data, (await call('/admin/changelog', { cookie: admin })).data);
+
+  assert.equal((await call('/admin/members/2', { cookie: admin, method: 'PATCH', body: { active: false } })).status, 200);
+  assert.equal((await call('/changelog', { cookie: peer })).status, 401);
+});
+
 test('the root username is reserved even without operator provisioning', async t => {
   const db = await openDatabase(':memory:');
   try {
@@ -346,6 +360,40 @@ async function rootFixture(t, password = 'root-test-password') {
   return { call, admin, path, verifierPath, verifier };
 }
 
+test('only admins can schedule setup for an active member and only the member can start it', async t => {
+  const { call, admin } = await fixture(t);
+  const credentials = { username: 'setup-peer', password: peerPassword };
+  const created = await call('/admin/members', {
+    method: 'POST', cookie: admin, body: { ...credentials, displayName: 'Setup Peer' },
+  });
+  assert.equal(created.status, 201);
+  const login = await call('/auth/login', { method: 'POST', body: credentials });
+  assert.equal(login.status, 204);
+  const me = (method = 'GET', body) => call('/me', { method, body, cookie: login.cookie });
+  const { id } = (await me()).data;
+  const schedule = cookie => call(`/admin/members/${id}/setup`, { method: 'POST', cookie });
+
+  assert.equal((await schedule(admin)).status, 204);
+  assert.equal((await schedule()).status, 401);
+  assert.equal((await schedule(login.cookie)).status, 403);
+  assert.equal((await me('PATCH', { setupStep: 0, aboutMe: 'Still here' })).status, 200);
+  assert.equal((await me()).data.setupOnNextOpen, true);
+  assert.equal((await me()).data.setupStep, 0);
+
+  const start = () => call('/me/setup/start', { method: 'POST', cookie: login.cookie });
+  assert.equal((await call('/me/setup/start', { method: 'POST' })).status, 401);
+  const { status, data } = await start();
+  assert.equal(status, 200);
+  assert.equal(data.setupOnNextOpen, false);
+  assert.equal(data.setupStep, 1);
+  assert.equal(data.aboutMe, 'Still here');
+  assert.equal((await me('PATCH', { setupStep: 5 })).status, 200);
+  assert.equal((await start()).data.setupStep, 5);
+
+  assert.equal((await call(`/admin/members/${id}`, { method: 'PATCH', cookie: admin, body: { active: false } })).status, 200);
+  assert.equal((await schedule(admin)).status, 409);
+});
+
 test('permanent member deletion is root-only and removes linked data atomically', async t => {
   const { call, admin, path } = await rootFixture(t);
   const { cookie: root } = await call('/auth/login', {
@@ -482,6 +530,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
       const legacyMessages = linkedRecords.pop();
       const expectedMembers = legacyMembers.map(member => ({
         ...member, setup_required: 0, setup_step: 0, setup_skipped_free_time: 0, setup_name_pending: 0,
+        setup_on_next_open: 0,
       }));
       const expectedMessages = legacyMessages.map(message => ({
         ...message, edited_at: null, deleted_at: null, deleted_by_name: null, original_body_hash: null,
@@ -507,6 +556,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
     const sequences = () => rollback.query("SELECT * FROM sqlite_sequence WHERE name IN ('members', 'access_links') ORDER BY name");
     const beforeRollback = await sequences();
     await rollback.undoLastMigration(); // ChatMessageActions
+    await rollback.undoLastMigration(); // MemberSetupOnNextOpen
     await rollback.undoLastMigration(); // MemberSetupName
     await rollback.undoLastMigration(); // MemberSetup
     await rollback.undoLastMigration(); // AdminRecordIdSequences
@@ -515,6 +565,43 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
     assert.deepEqual(await sequences(), beforeRollback);
   } finally {
     await rollback.destroy();
+  }
+});
+
+test('upgrading either branch database applies only its missing chat or setup migration', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-branch-upgrade-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const chat = 'ChatMessageActions1760000000015';
+  const setup = 'MemberSetupOnNextOpen1760000000015';
+  const migrations = Object.values(require('../dist/migration.js'));
+  for (const applied of [chat, setup]) {
+    const missing = applied === chat ? setup : chat;
+    const database = join(directory, applied + '.sqlite');
+    const branch = await new DataSource({
+      type: 'better-sqlite3', database, migrationsRun: true,
+      migrations: migrations.filter(migration => migration.name !== missing),
+    }).initialize();
+    try {
+      await branch.query("INSERT INTO members(id, username, password_hash, display_name) VALUES (1, 'member', '', 'Member')");
+      await branch.query("INSERT INTO chat_messages(sender_id, client_id, body, created_at) VALUES (1, 'send', 'Message', 1)");
+      if (applied === chat) await branch.query("UPDATE chat_messages SET body = '', deleted_at = 2, deleted_by_name = 'Member'");
+      else await branch.query('UPDATE members SET setup_on_next_open = 1');
+    } finally {
+      await branch.destroy();
+    }
+    const upgraded = await openDatabase(database);
+    try {
+      await upgraded.run(async db => {
+        assert.deepEqual(await db.query('SELECT name FROM migrations WHERE timestamp = 1760000000015 ORDER BY id'),
+          [{ name: applied }, { name: missing }]);
+        assert.deepEqual(await db.query('SELECT setup_on_next_open FROM members'), [{ setup_on_next_open: Number(applied === setup) }]);
+        assert.deepEqual(await db.query('SELECT body, deleted_at, deleted_by_name FROM chat_messages'), [applied === chat
+          ? { body: '', deleted_at: 2, deleted_by_name: 'Member' }
+          : { body: 'Message', deleted_at: null, deleted_by_name: null }]);
+      });
+    } finally {
+      await upgraded.onApplicationShutdown();
+    }
   }
 });
 
@@ -700,6 +787,7 @@ test('invite claims are atomic and directory responses respect profile sharing',
     hasEditedProfile: false,
     setupStep: 1,
     setupRequired: true,
+    setupOnNextOpen: false,
     setupSkippedFreeTime: false,
     setupNamePending: true,
   });

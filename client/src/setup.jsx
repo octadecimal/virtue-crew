@@ -96,7 +96,7 @@ export function SetupWizard() {
   const { member, setMember, api, crew } = useOutletContext();
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const [step, setStep] = useState(member.setupStep || 1);
+  const [step, setStep] = useState(member.setupOnNextOpen ? 1 : member.setupStep || 1);
   const save = useAction();
   const shell = useRef(null);
   const heading = useRef(null);
@@ -113,7 +113,16 @@ export function SetupWizard() {
     return () => viewport.removeEventListener('resize', resize);
   }, []);
 
+  async function startScheduledSetup() {
+    const updated = await api('/me/setup/start', { method: 'POST' });
+    if (heading.current) setMember(updated);
+  }
+
   useLayoutEffect(() => {
+    if (member.setupOnNextOpen) {
+      save.run(startScheduledSetup);
+      return;
+    }
     if (member.setupStep) return;
     save.run(async () => {
       const updated = await api('/me', { method: 'PATCH', body: { setupStep: 1 } });
@@ -128,6 +137,7 @@ export function SetupWizard() {
   }, [title]);
 
   async function advance(values = {}, skippedFreeTime) {
+    if (member.setupOnNextOpen) await startScheduledSetup();
     const finished = step === steps.length;
     const body = { ...values, setupStep: finished ? 0 : step + 1 };
     if (skippedFreeTime !== undefined) body.setupSkippedFreeTime = skippedFreeTime;
@@ -144,7 +154,7 @@ export function SetupWizard() {
       <header className="setup-header">
         <div className="flex items-center justify-between gap-2">
           <Brand />
-          {save.pending ? <Button variant="setup-close" disabled>Close setup</Button> : (
+          {save.pending || member.setupOnNextOpen ? <Button variant="setup-close" disabled>Close setup</Button> : (
             <Link to="/profile" state={params.has('next') ? { setupSearch: params.toString() } : undefined}
               className="button setup-close">Close setup</Link>
           )}

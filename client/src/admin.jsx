@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { useHookstate } from '@hookstate/core';
 import { NavLink, useOutletContext } from 'react-router-dom';
 import { useAction, useResource } from './api.js';
-import { dateRange, pacificTimestamp } from './time.js';
+import { ChangelogEntries } from './changelog.jsx';
+import { pacificTimestamp } from './time.js';
 import { AppVersion, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui.jsx';
 
 const invitationMessage = 'You’re invited to join Virtue Crew! It’s a private, invite-only group for those of us in recovery who are at Virtue now or have spent time there.\n\nIt’s a place to stay in touch, plan get-togethers, and keep showing up for each other. We’d love to have you!';
@@ -36,27 +37,10 @@ export function Admin({ section }) {
 
 function Changelog() {
   const { api } = useOutletContext();
-  const { data, error, refresh } = useResource('/admin/changelog', api);
   return (
     <section aria-labelledby="changelog-heading">
       <h2 id="changelog-heading">Changelog</h2>
-      {error && <RequestError onRetry={refresh}>{error}</RequestError>}
-      {!data && !error && <Loading />}
-      {data && (
-        <div className="mt-3 grid gap-2.5">
-          {data.map(({ version, date, changes }) => (
-            <article className="panel" key={version}>
-              <div className="section-heading">
-                <h3>v{version}</h3>
-                <time className="hint" dateTime={date}>{dateRange(date, date)}</time>
-              </div>
-              <ul className="mt-2 list-disc space-y-1 break-words pl-5 text-sm">
-                {changes.map((subject, index) => <li key={index}>{subject}</li>)}
-              </ul>
-            </article>
-          ))}
-        </div>
-      )}
+      <ChangelogEntries path="/admin/changelog" api={api} />
     </section>
   );
 }
@@ -396,6 +380,11 @@ function Members({ generate, generating, onDeleted }) {
     }, feedback);
   }
 
+  function scheduleSetup(person) {
+    action.run(() => api(`/admin/members/${person.id}/setup`, { method: 'POST' }),
+      `Setup will open for ${person.displayName} the next time they open the app.`);
+  }
+
   function remove(id) {
     action.run(async () => {
       await api(`/admin/members/${id}`, { method: 'DELETE' });
@@ -424,9 +413,14 @@ function Members({ generate, generating, onDeleted }) {
               </div>
               <p className="hint break-all">@{person.username}</p>
               {person.operatorManaged && <p className="hint">Account access is managed by the operator.</p>}
-              {!person.operatorManaged && (
+              {(person.active || !person.operatorManaged) && (
                 <div className="member-actions mt-3">
-                  {person.active ? (
+                  {person.active && (
+                    <Button variant="quiet" disabled={generating || action.pending} onClick={() => scheduleSetup(person)}>
+                      Show setup on next open
+                    </Button>
+                  )}
+                  {!person.operatorManaged && (person.active ? (
                     <>
                       <Button variant="quiet" disabled={generating || action.pending}
                         onClick={() => generate({ memberId: person.id })}>
@@ -455,8 +449,8 @@ function Members({ generate, generating, onDeleted }) {
                         onConfirm={() => update(person.id, { active: true }, 'Member reactivated.')}>
                       Reactivate member
                     </ConfirmAction>
-                  )}
-                  {canDelete && person.id !== member.id && (
+                  ))}
+                  {!person.operatorManaged && canDelete && person.id !== member.id && (
                     <ConfirmAction title={`Permanently delete @${person.username}?`} action={action}
                       variant="danger-quiet" confirmVariant="danger" confirmLabel="Permanently delete account" disabled={generating}
                       description={`This removes ${person.displayName}’s account, profile, group messages, direct conversations, availability, RSVPs, and access links. Meetups ${person.displayName} organized will also be deleted, including everyone’s responses. This cannot be undone.`}

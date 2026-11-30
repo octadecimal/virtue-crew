@@ -403,6 +403,16 @@ export class MemberSetupName1760000000014 implements MigrationInterface {
   }
 }
 
+export class MemberSetupOnNextOpen1760000000015 implements MigrationInterface {
+  async up(db: QueryRunner): Promise<void> {
+    await db.query('ALTER TABLE members ADD COLUMN setup_on_next_open INTEGER NOT NULL DEFAULT 0 CHECK (setup_on_next_open IN (0, 1))');
+  }
+
+  async down(db: QueryRunner): Promise<void> {
+    await db.query('ALTER TABLE members DROP COLUMN setup_on_next_open');
+  }
+}
+
 export class ChatMessageActions1760000000015 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query('ALTER TABLE chat_messages ADD COLUMN edited_at INTEGER');

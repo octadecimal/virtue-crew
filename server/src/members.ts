@@ -18,6 +18,7 @@ const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin
 const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'phoneAudience', 'emailAudience',
   'phoneMemberIds', 'emailMemberIds', 'shareChat', 'areas', 'photo', 'aboutMe', 'setupStep', 'setupSkippedFreeTime'];
 const linkLifetime = 24 * 60 * 60 * 1000;
+const readChangelog = async () => require('./changelog.json');
 
 type ContactField = 'phone' | 'email';
 
@@ -103,6 +104,7 @@ async function profile(db: EntityManager, member: Member) {
     hasEditedProfile: Boolean(member.has_edited_profile),
     setupStep: member.setup_step,
     setupRequired: Boolean(member.setup_required),
+    setupOnNextOpen: Boolean(member.setup_on_next_open),
     setupNamePending: Boolean(member.setup_name_pending),
     setupSkippedFreeTime: Boolean(member.setup_skipped_free_time),
   };
@@ -191,6 +193,19 @@ export class MemberController {
   @Get('me')
   me(@Req() request: Request) {
     return this.accounts.asMember(request, profile);
+  }
+
+  @Post('me/setup/start')
+  @HttpCode(200)
+  startScheduledSetup(@Req() request: Request) {
+    return this.accounts.asMember(request, async (db, member) => {
+      if (!member.setup_on_next_open) return profile(db, member);
+      const [updated] = await db.query<Member[]>(
+        'UPDATE members SET setup_step = 1, setup_on_next_open = 0 WHERE id = ? RETURNING *',
+        [member.id],
+      );
+      return profile(db, updated);
+    }, { transaction: true });
   }
 
   @Patch('me')
@@ -304,6 +319,11 @@ export class MemberController {
     }, { transaction: true });
   }
 
+  @Get('changelog')
+  changelog(@Req() request: Request) {
+    return this.accounts.asMember(request, readChangelog);
+  }
+
   @Get('crew')
   crew(@Req() request: Request) {
     return this.accounts.asMember(request, (db, viewer) => crewMembers(db, viewer.id));
@@ -357,7 +377,7 @@ export class AdminController {
 
   @Get('changelog')
   changelog(@Req() request: Request) {
-    return this.accounts.asMember(request, async () => require('./changelog.json'), { admin: true });
+    return this.accounts.asMember(request, readChangelog, { admin: true });
   }
 
   @Post('members')
@@ -371,6 +391,17 @@ export class AdminController {
       const members = await db.query<Member[]>('SELECT * FROM members ORDER BY username COLLATE NOCASE');
       return members.map(adminMember);
     }, { admin: true });
+  }
+
+  @Post('members/:id/setup')
+  @HttpCode(204)
+  scheduleSetup(@Req() request: Request, @Param('id') memberId: string) {
+    return this.accounts.asMember(request, async db => {
+      const [member] = await db.query<Member[]>('SELECT * FROM members WHERE id = ?', [id(memberId)]);
+      if (!member) throw new NotFoundException('Member not found.');
+      if (!member.active) throw new ConflictException('Setup can only be scheduled for active members.');
+      await db.query('UPDATE members SET setup_on_next_open = 1 WHERE id = ?', [member.id]);
+    }, { admin: true, transaction: true });
   }
 
   @Patch('members/:id')

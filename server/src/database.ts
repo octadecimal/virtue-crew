@@ -10,7 +10,7 @@ import {
   MeetupProposals1760000000008, DemoDataProvenance1760000000008, MemberContactAudiences1760000000009,
   MeetupDescription1760000000010, ChatMessages1760000000010, MeetupManagement1760000000011,
   InviteRecipient1760000000012, AdminRecordIdSequences1760000000013, MemberSetup1760000000013, MemberSetupName1760000000014,
-  ChatMessageActions1760000000015,
+  MemberSetupOnNextOpen1760000000015, ChatMessageActions1760000000015,
 } from './migration';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
 
@@ -47,7 +47,8 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       MeetupProposals1760000000008, DemoDataProvenance1760000000008, MemberContactAudiences1760000000009,
       MeetupDescription1760000000010, ChatMessages1760000000010, MeetupManagement1760000000011,
       InviteRecipient1760000000012, AdminRecordIdSequences1760000000013, MemberSetup1760000000013, MemberSetupName1760000000014,
-      ChatMessageActions1760000000015,
+      // Both names may already be recorded in branch databases.
+      MemberSetupOnNextOpen1760000000015, ChatMessageActions1760000000015,
     ],
     migrationsRun: true,
   });
