@@ -78,7 +78,7 @@ async function invite(call, admin) {
   return response.data.token;
 }
 
-async function register(call, token, username, displayName = username) {
+async function register(call, token, username, displayName) {
   return call('/auth/register', { method: 'POST', body: { token, username, password: peerPassword, displayName } });
 }
 
@@ -412,28 +412,29 @@ test('invite recipients are required, trimmed, and kept in admin history', async
   assert.deepEqual(history.data.map(link => link.recipientName), ['Maya Chen']);
 });
 
+test('registration ignores a legacy display name', async t => {
+  const { call, admin } = await fixture(t);
+  const response = await register(call, await invite(call, admin), 'private-login', 'Legacy Name');
+  assert.equal(response.status, 204);
+  const { data: member } = await call('/me', { cookie: response.cookie });
+  assert.equal(member.displayName, 'Crew member');
+  assert.equal(member.hasEditedProfile, false);
+});
+
 test('invite claims are atomic and directory responses respect profile sharing', async t => {
   const { call, admin, path } = await fixture(t);
   const token = await invite(call, admin);
   assert.deepEqual((await call('/links/' + token)).data, { kind: 'invite' });
-  for (const displayName of [undefined, ' \t ', 'a'.repeat(81), 42]) {
-    const rejected = await call('/auth/register', {
-      method: 'POST', body: { token, username: 'first-peer', password: peerPassword, displayName },
-    });
-    assert.equal(rejected.status, 400);
-    assert.match(rejected.data.message, /^Display name/);
-  }
-
   const claims = await Promise.all([
-    register(call, token, 'first-peer', '  New Crew Member  '),
-    register(call, token, 'second-peer', '  New Crew Member  '),
+    register(call, token, 'first-peer'),
+    register(call, token, 'second-peer'),
   ]);
   assert.deepEqual(claims.map(claim => claim.status).sort(), [204, 404]);
   const peer = claims.find(claim => claim.status === 204).cookie;
   const { data: me } = await call('/me', { cookie: peer });
   assert.deepEqual(me, {
     id: 2,
-    displayName: 'New Crew Member',
+    displayName: 'Crew member',
     photoUrl: null,
     username: me.username,
     phone: '',
@@ -456,13 +457,13 @@ test('invite claims are atomic and directory responses respect profile sharing',
   assert.equal(history[0].status, 'used');
   assert.equal(history[0].createdBy, adminCredentials.username);
   assert.equal(history[0].recipientName, 'Invited crew member');
-  assert.equal(history[0].usedBy, 'New Crew Member');
+  assert.equal(history[0].usedBy, 'Crew member');
   assert.equal(Date.parse(history[0].expiresAt) - Date.parse(history[0].createdAt), 24 * 60 * 60 * 1000);
   assert.equal('token' in history[0], false);
 
   const { data: crew } = await call('/crew', { cookie: admin });
   assert.deepEqual(crew.find(person => person.id === me.id), {
-    id: me.id, displayName: 'New Crew Member', phone: null, email: null, availableToChat: false, photoUrl: null,
+    id: me.id, displayName: 'Crew member', phone: null, email: null, availableToChat: false, photoUrl: null,
   });
 
   const profileUpdate = await call('/me', {
@@ -763,7 +764,7 @@ test('reset supersession, access changes, and same-origin checks protect session
   assert.equal((await call('/admin/members', { cookie: replacement.cookie })).status, 200);
   const peerInvite = await invite(call, replacement.cookie);
   const { data: links } = await call('/admin/links', { cookie: admin });
-  assert.equal(links[0].createdBy, 'crew-peer');
+  assert.equal(links[0].createdBy, 'Crew member');
   assert.equal((await call('/admin/links/' + links[0].id, { method: 'DELETE', cookie: admin })).status, 204);
   assert.equal((await call('/links/' + peerInvite)).status, 404);
   assert.equal((await call('/admin/links', { cookie: admin })).data[0].status, 'revoked');
@@ -2084,7 +2085,7 @@ test('root can remove tracked demo data while preserving user data and its depen
     assert.deepEqual((await reopened('/me/availability', { cookie: root })).data, { windows, weekly });
     assert.deepEqual((await reopened('/me/availability', { cookie: quinnAfterReset })).data, { windows, weekly });
     assert.equal((await reopened('/links/' + rootInvite)).status, 200);
-    assert.equal((await reopened('/admin/links', { cookie: root })).data.find(link => link.createdBy === 'demo01')?.usedBy, 'demo99');
+    assert.equal((await reopened('/admin/links', { cookie: root })).data.find(link => link.createdBy === 'demo01')?.usedBy, 'Crew member');
     const remainingMembers = (await reopened('/admin/members', { cookie: root })).data;
     assert.equal(remainingMembers.find(member => member.username === 'demo01').isAdmin, false);
     assert.equal(remainingMembers.find(member => member.username === 'demo17').isAdmin, true);
@@ -2184,7 +2185,7 @@ test('chat persists, retries safely, pages in order, and keeps DMs private', asy
   assert.deepEqual((await call('/chat/threads', { cookie: outsider })).data, []);
   assert.equal((await send(dm(1), outsider, 'Newer chat', 'newest')).status, 201);
   assert.deepEqual((await call('/chat/threads', { cookie: admin })).data, [
-    { memberId: 3, displayName: 'outsider' }, { memberId: 2, displayName: 'peer' },
+    { memberId: 3, displayName: 'Crew member' }, { memberId: 2, displayName: 'Crew member' },
   ]);
 
   await t.test('retains history through a server reopen', async sub => {
@@ -2195,7 +2196,7 @@ test('chat persists, retries safely, pages in order, and keeps DMs private', asy
   assert.equal((await call(dm(2), { cookie: admin })).status, 404);
   assert.equal((await send(dm(2), admin, 'Unavailable', 'unavailable')).status, 404);
   assert.equal((await call(crew, { cookie: peer })).status, 401);
-  assert.deepEqual((await call('/chat/threads', { cookie: admin })).data, [{ memberId: 3, displayName: 'outsider' }]);
+  assert.deepEqual((await call('/chat/threads', { cookie: admin })).data, [{ memberId: 3, displayName: 'Crew member' }]);
 });
 
 test('chat sockets authorize origin and sessions and only notify the conversation participants', async t => {
