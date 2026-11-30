@@ -125,9 +125,9 @@ async function signIn(page, login, secret = password) {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
-async function createViewer(admin, viewer, origin, login) {
+async function createViewer(admin, viewer, origin, login, displayName) {
   await expect(await admin.request.post(`${origin}/api/admin/members`, {
-    data: { username: login, password },
+    data: { username: login, password, displayName },
   })).toBeOK();
   await expect(await viewer.request.post(`${origin}/api/auth/login`, {
     data: { username: login, password },
@@ -366,7 +366,7 @@ app('mobile Crew cards fit shared contact details and call availability without 
 
   const viewer = await browser.newPage({ viewport: { width: 320, height: 800 } });
   try {
-    await createViewer(page, viewer, app.origin, 'crew-viewer');
+    await createViewer(page, viewer, app.origin, 'crew-viewer', 'Crew Viewer');
     const name = viewer.getByRole('link', { name: displayName, exact: true });
     const card = viewer.getByRole('listitem').filter({ has: name });
     const callBadge = card.getByText('Available to call', { exact: true });
@@ -495,8 +495,8 @@ app('profile contact selections stay private until saved and apply independently
   const jordan = await browser.newPage();
   const staleProfile = await page.context().newPage();
   try {
-    await createViewer(page, maya, app.origin, 'maya-chen');
-    await createViewer(page, jordan, app.origin, 'jordan-ellis');
+    await createViewer(page, maya, app.origin, 'maya-chen', 'Maya Chen');
+    await createViewer(page, jordan, app.origin, 'jordan-ellis', 'Jordan Ellis');
     await staleProfile.goto(`${app.origin}/profile`);
     const stalePhoneAudience = staleProfile.getByRole('combobox', { name: 'Phone number audience', exact: true });
     await expect(stalePhoneAudience).toHaveValue('everyone');
@@ -510,15 +510,15 @@ app('profile contact selections stay private until saved and apply independently
     await expect(search).toBeFocused();
     await expect(page.getByRole('checkbox', { name: username })).toHaveCount(0);
     await search.fill('MAYA');
-    await expect(page.getByRole('checkbox', { name: 'jordan-ellis' })).toHaveCount(0);
-    await page.getByRole('checkbox', { name: 'maya-chen' }).check();
+    await expect(page.getByRole('checkbox', { name: 'Jordan Ellis' })).toHaveCount(0);
+    await page.getByRole('checkbox', { name: 'Maya Chen' }).check();
     await page.getByRole('button', { name: 'Done', exact: true }).click();
     await expect(search).toHaveCount(0);
-    await expect(page.getByText('Shared with maya-chen', { exact: true })).toBeVisible();
+    await expect(page.getByText('Shared with Maya Chen', { exact: true })).toBeVisible();
     await emailAudience.selectOption('selected');
-    await page.getByRole('checkbox', { name: 'jordan-ellis' }).check();
+    await page.getByRole('checkbox', { name: 'Jordan Ellis' }).check();
     await page.getByRole('button', { name: 'Done', exact: true }).click();
-    await expect(page.getByText('Shared with jordan-ellis', { exact: true })).toBeVisible();
+    await expect(page.getByText('Shared with Jordan Ellis', { exact: true })).toBeVisible();
 
     await maya.goto(`${app.origin}/crew/1`);
     await expect(maya.getByRole('heading', { name: username })).toBeVisible();
@@ -539,8 +539,8 @@ app('profile contact selections stay private until saved and apply independently
     await expect(phoneAudience).toHaveValue('selected');
     await expect(emailAudience).toHaveValue('selected');
     await page.getByRole('button', { name: 'Edit members for phone number' }).click();
-    await expect(page.getByRole('checkbox', { name: 'maya-chen' })).toBeChecked();
-    await page.getByRole('checkbox', { name: 'maya-chen' }).uncheck();
+    await expect(page.getByRole('checkbox', { name: 'Maya Chen' })).toBeChecked();
+    await page.getByRole('checkbox', { name: 'Maya Chen' }).uncheck();
     await page.getByRole('button', { name: 'Done', exact: true }).click();
     await expect(page.getByText('Only you can see this until you select someone.')).toBeVisible();
     await page.getByRole('button', { name: 'Save profile' }).click();
@@ -608,7 +608,7 @@ app('profile email can be shared with Crew, hidden, and cleared', async ({ app, 
   await expect(saved).toBeVisible();
   const viewer = await browser.newPage({ viewport: { width: 320, height: 800 } });
   try {
-    await createViewer(page, viewer, app.origin, 'crew-viewer');
+    await createViewer(page, viewer, app.origin, 'crew-viewer', 'Crew Viewer');
     await viewer.goto(`${app.origin}/crew`);
     const link = viewer.getByRole('link', { name: address, exact: true });
     await expect(link).toHaveAttribute('href', `mailto:Crew%3Ftag%232%25%2Bmeetup@${domain}`);
@@ -779,14 +779,20 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
     await expect(main.getByText('1 member', { exact: true })).toBeVisible();
     await admin.goBack();
     const section = admin.getByRole('region', { name: 'Users' });
+    const newName = section.getByLabel('Display name');
+    await expect(newName).toHaveAttribute('required', '');
+    await newName.fill('  Direct Member  ');
     await section.getByLabel('Username').fill('direct-user');
     await section.getByLabel('Password').fill('direct-test-password');
     await section.getByRole('button', { name: 'Create user' }).click();
     await expect(section.getByText('Created user direct-user.')).toBeVisible();
+    await expect(newName).toBeEmpty();
     await expect(section.getByLabel('Username')).toBeEmpty();
     await expect(section.getByLabel('Password')).toBeEmpty();
     await crewLink.click();
     await expect(main.getByText('2 members', { exact: true })).toBeVisible();
+    await expect(main.getByRole('link', { name: 'Direct Member', exact: true })).toBeVisible();
+    await expect(main.getByText('direct-user', { exact: true })).toHaveCount(0);
     await admin.goBack();
     await admin.setViewportSize({ width: 320, height: 800 });
     const tabs = admin.getByRole('navigation', { name: 'Admin sections' });
@@ -819,6 +825,7 @@ app('an admin creates a user directly from Developer', async ({ app, browser }) 
     await user.goto(app.origin);
     await signInUser();
     await expect(user).toHaveURL(`${app.origin}/profile`);
+    await expect(user.getByLabel('Display name')).toHaveValue('Direct Member');
     await user.getByRole('link', { name: 'Meetups', exact: true }).click();
     await expect(user).toHaveURL(`${app.origin}/`);
     await user.getByRole('link', { name: 'Profile', exact: true }).click();
@@ -852,6 +859,7 @@ app('a reactivated crew member can sign in with their existing admin access', as
     await page.goto(`${app.origin}/admin/developer`);
     await signIn(page, username);
     const users = page.getByRole('region', { name: 'Users' });
+    await users.getByLabel('Display name').fill('Returning Member');
     await users.getByLabel('Username').fill(login);
     await users.getByLabel('Password').fill(password);
     await users.getByRole('button', { name: 'Create user' }).click();
@@ -987,11 +995,15 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
 
     await member.goto(await invite.inputValue());
     await expect(member.getByText(version, { exact: true })).toHaveCount(0);
+    const nameField = member.getByLabel('Display name');
+    await expect(member.locator('form input').first()).toHaveAccessibleName('Display name');
+    await expect(nameField).toHaveAttribute('required', '');
+    await nameField.fill('  ' + displayName + '  ');
     await member.getByLabel('Username').fill('e2e-member');
     await member.getByLabel('Password').fill(password);
     await member.getByRole('button', { name: 'Create account' }).click();
     await expect(member).toHaveURL(`${app.origin}/profile`);
-    await member.getByLabel('Display name').fill(displayName);
+    await expect(nameField).toHaveValue(displayName);
     await member.getByLabel('Phone number', { exact: true }).fill('(415) 555-0106');
     await member.getByRole('checkbox', { name: 'Northwest' }).check();
     await member.getByRole('checkbox', { name: 'Summerlin' }).check();
@@ -1013,6 +1025,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
 
     await admin.goto(`${app.origin}/crew`);
     await expect(admin.getByText(displayName, { exact: true })).toBeVisible();
+    await expect(admin.getByRole('main').getByText('e2e-member', { exact: true })).toHaveCount(0);
     const memberCard = admin.getByRole('listitem').filter({ has: admin.getByRole('link', { name: displayName, exact: true }) });
     await expect(memberCard.getByText('Available to call', { exact: true })).toHaveCount(0);
     const crew = await (await adminDevice.request.get(`${app.origin}/api/crew`)).json();

@@ -156,6 +156,7 @@ function DatabaseAction({ disabled, scenario, onCleanup }) {
 
 function CreateUser() {
   const { api, crew } = useOutletContext();
+  const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const action = useAction();
@@ -164,7 +165,8 @@ function CreateUser() {
     event.preventDefault();
     const login = username.trim();
     action.run(async () => {
-      await api('/admin/members', { method: 'POST', body: { username: login, password } });
+      await api('/admin/members', { method: 'POST', body: { username: login, password, displayName: displayName.trim() } });
+      setDisplayName('');
       setUsername('');
       setPassword('');
       crew.refresh();
@@ -175,6 +177,9 @@ function CreateUser() {
     <section aria-label="Users" className="mt-6">
       <h2>Users</h2>
       <form onSubmit={create} className="grid gap-4 mt-3 max-w-md">
+        <Field label="Display name" name="displayName" autoComplete="off" required maxLength={80}
+          hint="What should the crew call this member? A first name or nickname works great."
+          value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
         <Field label="Username" name="username" autoComplete="off" autoCapitalize="none" spellCheck={false}
           required minLength={3} maxLength={32} pattern={'[A-Za-z0-9_\\-]{3,32}'}
           value={username} onChange={(event) => setUsername(event.target.value)} />
@@ -252,7 +257,7 @@ function AdminSection({ section }) {
           <div className="invite-create">
             <div>
               <h2>Invite one person</h2>
-              <p className="hint mt-1 max-w-[42ch]">Send the link through any channel. They’ll choose a username and password to join.</p>
+              <p className="hint mt-1 max-w-[42ch]">Send the link through any channel. They’ll choose a display name for the crew and a username and password to sign in.</p>
             </div>
             <Button disabled={action.pending} onClick={() => generate()}>Generate invite</Button>
           </div>

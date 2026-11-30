@@ -74,8 +74,8 @@ async function invite(call, admin) {
   return response.data.token;
 }
 
-async function register(call, token, username) {
-  return call('/auth/register', { method: 'POST', body: { token, username, password: peerPassword } });
+async function register(call, token, username, displayName = username) {
+  return call('/auth/register', { method: 'POST', body: { token, username, password: peerPassword, displayName } });
 }
 
 test('the root username is reserved even without operator provisioning', async t => {
@@ -232,7 +232,9 @@ test('admin users include last successful sign-in and deactivated accounts', asy
   t.mock.timers.enable({ apis: ['Date'], now });
   const { call, admin } = await fixture(t);
   const body = { username: 'manual-user', password: 'manual-test-password' };
-  assert.equal((await call('/admin/members', { method: 'POST', cookie: admin, body })).status, 201);
+  assert.equal((await call('/admin/members', {
+    method: 'POST', cookie: admin, body: { ...body, displayName: 'Manual User' },
+  })).status, 201);
   const users = async () => (await call('/admin/members', { cookie: admin })).data;
   assert.equal((await users()).find(user => user.username === 'crew-admin').lastLoginAt, new Date(now).toISOString());
   assert.equal((await users()).find(user => user.username === body.username).lastLoginAt, null);
@@ -271,26 +273,36 @@ test('admins can create ordinary members without an invitation or session', asyn
   const peer = (await register(call, await invite(call, admin), 'crew-peer')).cookie;
   const beforeLinks = (await call('/admin/links', { cookie: admin })).data;
   const body = { username: 'manual-user', password: 'manual-test-password' };
-  const create = (cookie, payload = body) => call('/admin/members', { method: 'POST', cookie, body: payload });
+  const valid = { ...body, displayName: '  Manual Member  ' };
+  const create = (cookie, payload = valid) => call('/admin/members', { method: 'POST', cookie, body: payload });
   assert.equal((await create()).status, 401);
   assert.equal((await create(peer)).status, 403);
-  assert.equal((await create(admin, { ...body, username: 'bad name' })).status, 400);
-  assert.equal((await create(admin, { ...body, password: 'short' })).status, 400);
-  assert.equal((await create(admin, { ...body, isAdmin: true })).status, 400);
-  assert.equal((await create(admin, { ...body, username: 'DyLaNh' })).status, 409);
+  for (const displayName of [undefined, ' \t ', 'a'.repeat(81), 42]) {
+    const rejected = await create(admin, { ...valid, displayName });
+    assert.equal(rejected.status, 400);
+    assert.match(rejected.data.message, /^Display name/);
+  }
+  assert.equal((await create(admin, { ...valid, username: 'bad name' })).status, 400);
+  assert.equal((await create(admin, { ...valid, password: 'short' })).status, 400);
+  assert.equal((await create(admin, { ...valid, isAdmin: true })).status, 400);
+  assert.equal((await create(admin, { ...valid, username: 'DyLaNh' })).status, 409);
   const result = await create(admin);
   assert.equal(result.status, 201);
   assert.equal(result.cookie, undefined);
   assert.equal(result.data.username, 'manual-user');
-  assert.equal((await create(admin, { ...body, username: 'MANUAL-USER' })).status, 409);
+  assert.equal((await create(admin, { ...valid, username: 'MANUAL-USER' })).status, 409);
   assert.deepEqual((await call('/admin/links', { cookie: admin })).data, beforeLinks);
   assert.equal((await call('/me', { cookie: admin })).status, 200);
   const login = await call('/auth/login', { method: 'POST', body });
   assert.equal(login.status, 204);
   const member = (await call('/me', { cookie: login.cookie })).data;
   assert.equal(member.username, body.username);
-  assert.equal(member.displayName, body.username);
+  assert.equal(member.displayName, 'Manual Member');
   assert.equal(member.isAdmin, false);
+  const { data: crew } = await call('/crew', { cookie: peer });
+  assert.deepEqual(crew.find(person => person.id === member.id), {
+    id: member.id, displayName: 'Manual Member', phone: null, email: null, availableToChat: false, photoUrl: null,
+  });
   assert.equal((await call('/admin/members', { cookie: login.cookie })).status, 403);
 });
 
@@ -382,15 +394,24 @@ test('invite claims are atomic and directory responses respect profile sharing',
   const { call, admin, path } = await fixture(t);
   const token = await invite(call, admin);
   assert.deepEqual((await call('/links/' + token)).data, { kind: 'invite' });
-  assert.deepEqual((await call('/links/' + token)).data, { kind: 'invite' });
+  for (const displayName of [undefined, ' \t ', 'a'.repeat(81), 42]) {
+    const rejected = await call('/auth/register', {
+      method: 'POST', body: { token, username: 'first-peer', password: peerPassword, displayName },
+    });
+    assert.equal(rejected.status, 400);
+    assert.match(rejected.data.message, /^Display name/);
+  }
 
-  const claims = await Promise.all([register(call, token, 'first-peer'), register(call, token, 'second-peer')]);
+  const claims = await Promise.all([
+    register(call, token, 'first-peer', '  New Crew Member  '),
+    register(call, token, 'second-peer', '  New Crew Member  '),
+  ]);
   assert.deepEqual(claims.map(claim => claim.status).sort(), [204, 404]);
   const peer = claims.find(claim => claim.status === 204).cookie;
   const { data: me } = await call('/me', { cookie: peer });
   assert.deepEqual(me, {
     id: 2,
-    displayName: me.username,
+    displayName: 'New Crew Member',
     photoUrl: null,
     username: me.username,
     phone: '',
@@ -412,9 +433,14 @@ test('invite claims are atomic and directory responses respect profile sharing',
   const { data: history } = await call('/admin/links', { cookie: admin });
   assert.equal(history[0].status, 'used');
   assert.equal(history[0].createdBy, adminCredentials.username);
-  assert.equal(history[0].usedBy, me.username);
+  assert.equal(history[0].usedBy, 'New Crew Member');
   assert.equal(Date.parse(history[0].expiresAt) - Date.parse(history[0].createdAt), 24 * 60 * 60 * 1000);
   assert.equal('token' in history[0], false);
+
+  const { data: crew } = await call('/crew', { cookie: admin });
+  assert.deepEqual(crew.find(person => person.id === me.id), {
+    id: me.id, displayName: 'New Crew Member', phone: null, email: null, availableToChat: false, photoUrl: null,
+  });
 
   const profileUpdate = await call('/me', {
     method: 'PATCH',
@@ -1691,7 +1717,7 @@ test('demo scenario discovery and reset require the root admin and seed a comple
   const maya = await login('demo01', 'test');
   assert.equal(maya.status, 204);
   assert.equal((await call('/admin/members', {
-    method: 'POST', cookie: maya.cookie, body: { username: 'new-demo', password: 'test' },
+    method: 'POST', cookie: maya.cookie, body: { username: 'new-demo', password: 'test', displayName: 'New Demo' },
   })).status, 400);
   const { data: crew } = await call('/crew', { cookie: maya.cookie });
   assert.deepEqual(crew.filter(member => member.photoUrl).map(member => member.displayName), ['Avery Reed', 'Maya Chen', 'Sam Brooks']);
