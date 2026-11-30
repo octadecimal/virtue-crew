@@ -373,6 +373,160 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
   }
 });
 
+app('message actions preserve a draft and reconcile older messages after reconnect', async ({ app, page, context, browser }) => {
+  const { origin } = app;
+  const member = await browser.newContext();
+  try {
+    await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await createViewer(context, member, origin, 'chat-actions-member', 'Sam');
+    const path = `${origin}/api/chat/crew/messages`;
+    const first = await member.request.post(path, { data: { body: 'Original message', clientId: 'original' } });
+    await expect(first).toBeOK();
+    const { id, createdAt } = await first.json();
+    for (let index = 0; index < 50; index++) {
+      await expect(await context.request.post(path, {
+        data: { body: `Newer message ${index}`, clientId: `newer-${index}` },
+      })).toBeOK();
+    }
+    const memberPage = await member.newPage();
+    await memberPage.goto(`${origin}/chat`);
+    await memberPage.getByRole('button', { name: 'Load older messages' }).click();
+    await page.goto(`${origin}/chat`);
+    await page.getByRole('button', { name: 'Load older messages' }).click();
+    await expect(page.getByText('Original message', { exact: true })).toBeVisible();
+    await expect(page.getByText('Reconnecting to chat…')).toHaveCount(0);
+    const row = memberPage.getByRole('listitem').filter({
+      has: memberPage.getByRole('button', { name: 'Sam', exact: true }),
+    });
+    const draft = memberPage.getByRole('textbox', { name: 'Message', exact: true });
+    await draft.fill('Unsent draft');
+    const edit = row.getByRole('button', { name: 'Edit message' });
+    await edit.focus({ timeout: 5000 });
+    await memberPage.keyboard.press('Enter');
+    const editor = row.getByRole('textbox', { name: 'Edit message' });
+    await expect(editor).toBeFocused();
+    await editor.fill('Discard this edit');
+    await member.setOffline(true);
+    await expect(memberPage.getByText('Reconnecting to chat…')).toBeVisible();
+    await expect(editor).toHaveCount(0);
+    await member.setOffline(false);
+    await expect(editor).toHaveValue('Discard this edit');
+    await expect(draft).toHaveText('Unsent draft');
+    await row.getByRole('button', { name: 'Cancel' }).click();
+    await expect(edit).toBeFocused();
+    await memberPage.keyboard.press('Enter');
+    await editor.fill('Edited message');
+    await row.getByRole('button', { name: 'Save' }).click();
+    await expect(row.getByRole('textbox')).toHaveCount(0);
+    await expect(memberPage.getByText('Edited message', { exact: true })).toBeVisible();
+    await expect(memberPage.getByText(/\(Edited\)/)).toBeVisible();
+    expect(Date.parse(await row.locator('time').getAttribute('datetime'))).toBeGreaterThan(createdAt);
+    await expect(draft).toHaveText('Unsent draft');
+    await expect(memberPage.getByRole('listitem').filter({ hasText: 'Newer message 49' })
+      .getByRole('button', { name: /Edit message|Delete message/ })).toHaveCount(0);
+
+    const moderated = page.getByRole('listitem').filter({ hasText: 'Edited message' });
+    await expect(moderated.getByText(/\(Edited\)/)).toBeVisible();
+    await expect(moderated.getByRole('button', { name: 'Edit message' })).toHaveCount(0);
+    await moderated.hover();
+    await moderated.getByRole('button', { name: 'Delete message' }).click();
+    const dialog = page.getByRole('alertdialog', { name: 'Delete message?' });
+    await expect(dialog.getByText('Edited message', { exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(moderated.getByRole('button', { name: 'Delete message' })).toBeFocused();
+
+    await edit.focus();
+    await memberPage.keyboard.press('Enter');
+    await editor.fill('Editing a message that will be deleted');
+    await member.setOffline(true);
+    await expect(memberPage.getByText('Reconnecting to chat…')).toBeVisible();
+    await moderated.getByRole('button', { name: 'Delete message' }).click();
+    await dialog.getByRole('button', { name: 'Delete message' }).click();
+    await member.setOffline(false);
+    const removed = memberPage.getByRole('listitem').filter({ hasText: 'Message Deleted' });
+    await expect(removed.getByRole('button', { name: 'Sam' })).toBeVisible();
+    await expect(removed.getByText(/Deleted by .+ · /)).toBeVisible();
+    await expect(editor).toHaveCount(0);
+    await expect(removed.getByRole('button', { name: /Edit message|Delete message/ })).toHaveCount(0);
+    await expect(memberPage.getByRole('log').getByRole('listitem')).toHaveCount(51);
+    await expect(draft).toHaveText('Unsent draft');
+    const response = await context.request.get(`${path}?from=${id}`);
+    await expect(response).toBeOK();
+    expect((await response.json())[0].body).toBe('');
+  } finally {
+    await member.close();
+  }
+});
+
+app('touch swipes leave DMs alone and a long press opens the message action sheet', async ({ app, browser, context, page }) => {
+  const mobile = await browser.newContext({ viewport: { width: 390, height: 660 }, hasTouch: true, isMobile: true });
+  const { origin } = app;
+  try {
+    await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await createViewer(context, mobile, origin, 'touch-chat-actions', 'Morgan');
+    const admin = await (await context.request.get(`${origin}/api/me`)).json();
+    const member = await (await mobile.request.get(`${origin}/api/me`)).json();
+    const path = `${origin}/api/chat/dm/${admin.id}/messages`;
+    await expect(await mobile.request.post(path, {
+      data: { body: 'A direct message\n' + 'Swipe past this line\n'.repeat(40), clientId: 'direct' },
+    })).toBeOK();
+    const touchPage = await mobile.newPage();
+    await touchPage.goto(`${origin}/chat/dm/${admin.id}`);
+    await expect(touchPage.getByText('Press and hold a message for actions.')).toBeVisible();
+    await expect(touchPage.getByText('Reconnecting to chat…')).toHaveCount(0);
+    await page.goto(`${origin}/chat/dm/${member.id}`);
+    await expect(page.getByText(/A direct message/)).toBeVisible();
+    await expect(page.getByText('Reconnecting to chat…')).toHaveCount(0);
+    await touchPage.clock.install();
+
+    const session = await mobile.newCDPSession(touchPage);
+    const log = touchPage.getByRole('log');
+    const more = log.getByRole('button', { name: 'Message actions' });
+    expect((await more.boundingBox()).width).toBeLessThanOrEqual(1);
+    await log.focus();
+    await touchPage.keyboard.press('Tab');
+    await touchPage.keyboard.press('Tab');
+    await expect(more).toBeFocused();
+    expect((await more.boundingBox()).width).toBeGreaterThanOrEqual(44);
+    await log.focus();
+    const point = async () => {
+      const box = await log.boundingBox();
+      return { x: box.x + box.width * 0.65, y: box.y + box.height * 0.55 };
+    };
+    const touch = (type, ...touchPoints) => session.send('Input.dispatchTouchEvent', { type, touchPoints });
+    const swipe = await point();
+    await touch('touchStart', swipe);
+    await touch('touchMove', { x: swipe.x, y: swipe.y + 90 });
+    await touchPage.clock.fastForward(600);
+    await touch('touchEnd');
+    await expect(touchPage.getByRole('dialog', { name: 'Message actions' })).toHaveCount(0);
+
+    await touch('touchStart', await point());
+    await touchPage.clock.fastForward(600);
+    await touch('touchEnd');
+    const sheet = touchPage.getByRole('dialog', { name: 'Message actions' });
+    await expect(sheet.getByText(/A direct message/)).toBeVisible();
+    const sheetEdit = sheet.getByRole('button', { name: 'Edit', exact: true });
+    const editBox = await sheetEdit.boundingBox();
+    const deleteBox = await sheet.getByRole('button', { name: 'Delete', exact: true }).boundingBox();
+    expect(editBox.height).toBeGreaterThanOrEqual(44);
+    expect(deleteBox.y).toBeGreaterThanOrEqual(editBox.y + editBox.height);
+    const sheetBox = await sheet.boundingBox();
+    expect(sheetBox.y + sheetBox.height).toBeCloseTo(660, 0);
+    await sheetEdit.tap();
+    const editor = log.getByRole('textbox', { name: 'Edit message' });
+    await expect(editor).toBeFocused();
+    await editor.fill('Edited in the DM');
+    await log.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByRole('log').getByText('Edited in the DM', { exact: true })).toBeVisible();
+    await touchPage.reload();
+    await expect(touchPage.getByRole('log').getByText('Edited in the DM', { exact: true })).toBeVisible();
+    await expect(touchPage.getByText('Press and hold a message for actions.')).toHaveCount(0);
+  } finally {
+    await mobile.close();
+  }
+});
+
 app('chat uses 90% bubble width on mobile and desktop with compact desktop text', async ({ app, page, context }) => {
   await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   const shortMessage = 'See you soon.';

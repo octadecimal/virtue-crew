@@ -402,3 +402,19 @@ export class MemberSetupName1760000000014 implements MigrationInterface {
     await db.query('ALTER TABLE members DROP COLUMN setup_name_pending');
   }
 }
+
+export class ChatMessageActions1760000000015 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_messages ADD COLUMN edited_at INTEGER');
+    await db.query('ALTER TABLE chat_messages ADD COLUMN deleted_at INTEGER');
+    await db.query('ALTER TABLE chat_messages ADD COLUMN deleted_by_name TEXT');
+    await db.query('ALTER TABLE chat_messages ADD COLUMN original_body_hash TEXT');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_messages DROP COLUMN original_body_hash');
+    await db.query('ALTER TABLE chat_messages DROP COLUMN deleted_by_name');
+    await db.query('ALTER TABLE chat_messages DROP COLUMN deleted_at');
+    await db.query('ALTER TABLE chat_messages DROP COLUMN edited_at');
+  }
+}

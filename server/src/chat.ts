@@ -1,9 +1,9 @@
 import {
-  BadRequestException, Body, ConflictException, Controller, Get, Injectable,
-  NotFoundException, type OnModuleDestroy, Param, Post, Query, Req,
+  BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Injectable,
+  NotFoundException, type OnModuleDestroy, Param, Patch, Post, Query, Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http';
 import { Server, type Socket } from 'socket.io';
 import type { EntityManager } from 'typeorm';
@@ -20,19 +20,29 @@ function requireCurrentMember(request: Request, memberId: number) {
 }
 
 type Participants = [number, number] | [null, null];
-type ChatNotice = ['chat:changed'] | ['chat:history-revision', string];
+type ChatNotice = ['chat:changed'] | ['chat:history-revision', string]
+  | ['chat:updated', { memberIds: [number, number] | null; message: Message }];
 interface Message {
   id: number;
   senderId: number;
   displayName: string;
   body: string;
   createdAt: number;
+  editedAt: number | null;
+  deletedAt: number | null;
+  deletedByName: string | null;
 }
 
+const messageFields = `c.id, c.sender_id AS senderId, c.body, c.created_at AS createdAt,
+  c.edited_at AS editedAt, c.deleted_at AS deletedAt, c.deleted_by_name AS deletedByName`;
 const messageSelect = `
-  SELECT c.id, c.sender_id AS senderId, m.display_name AS displayName, c.body, c.created_at AS createdAt
+  SELECT ${messageFields}, m.display_name AS displayName
   FROM chat_messages c JOIN members m ON m.id = c.sender_id
 `;
+
+function bodyHash(body: string) {
+  return createHash('sha256').update(body).digest('hex');
+}
 
 async function participants(db: EntityManager, senderId: number, memberId?: string): Promise<Participants> {
   if (memberId === undefined) return [null, null];
@@ -114,6 +124,10 @@ export class ChatNotices implements OnModuleDestroy {
     return this.notify(thread, ['chat:changed']);
   }
 
+  publishUpdate(thread: Participants, message: Message) {
+    return this.notify(thread, ['chat:updated', { memberIds: thread[0] === null ? null : thread, message }]);
+  }
+
   publishMemberDeletion() {
     this.historyRevision = randomUUID();
     return this.notify([null, null], ['chat:history-revision', this.historyRevision]);
@@ -147,16 +161,20 @@ export class ChatController {
   history(@Req() request: Request, @Param('memberId') memberId?: string, @Query() query?: Record<string, unknown>) {
     return this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
-      const { before, after } = query ?? {};
-      if (before !== undefined && after !== undefined) throw new BadRequestException('Choose one message cursor.');
-      const cursor = before === undefined && after === '0' ? 0 : before ?? after;
+      const { before, after, from } = query ?? {};
+      if ([before, after, from].filter(value => value !== undefined).length > 1) {
+        throw new BadRequestException('Choose one message cursor.');
+      }
+      const cursor = before ?? after ?? from;
+      const forward = after !== undefined || from !== undefined;
+      const comparison = from !== undefined ? '>=' : forward ? '>' : '<';
       const thread = await participants(db, member.id, memberId);
       const messages = await db.query<Message[]>(messageSelect + `
         WHERE c.member_low IS ? AND c.member_high IS ?
-        ${cursor === undefined ? '' : after === undefined ? 'AND c.id < ?' : 'AND c.id > ?'}
-        ORDER BY c.id ${after === undefined ? 'DESC' : 'ASC'} LIMIT 50
-      `, cursor === undefined ? thread : [...thread, cursor === 0 ? 0 : id(cursor)]);
-      return after === undefined ? messages.reverse() : messages;
+        ${cursor === undefined ? '' : `AND c.id ${comparison} ?`}
+        ORDER BY c.id ${forward ? 'ASC' : 'DESC'} LIMIT 50
+      `, cursor === undefined ? thread : [...thread, after === '0' ? 0 : id(cursor)]);
+      return forward ? messages : messages.reverse();
     });
   }
 
@@ -174,13 +192,16 @@ export class ChatController {
         throw new BadRequestException('Invalid client message ID.');
       }
       const thread = await participants(db, member.id, memberId);
-      const [existing] = await db.query<(Message & { member_low: number | null; member_high: number | null })[]>(`
-        SELECT c.id, c.sender_id AS senderId, ? AS displayName, c.body, c.created_at AS createdAt, c.member_low, c.member_high
+      const [existing] = await db.query<(Message & {
+        member_low: number | null; member_high: number | null; original_body_hash: string | null;
+      })[]>(`
+        SELECT ${messageFields}, ? AS displayName, c.member_low, c.member_high, c.original_body_hash
         FROM chat_messages c WHERE c.sender_id = ? AND c.client_id = ?
       `, [member.display_name, member.id, clientId]);
       if (existing) {
-        const { member_low, member_high, ...message } = existing;
-        if (message.body !== body || member_low !== thread[0] || member_high !== thread[1]) {
+        const { member_low, member_high, original_body_hash, ...message } = existing;
+        const matches = original_body_hash === null ? message.body === body : original_body_hash === bodyHash(body);
+        if (!matches || member_low !== thread[0] || member_high !== thread[1]) {
           throw new ConflictException('This client message ID is already in use.');
         }
         return { message, thread, inserted: false };
@@ -188,11 +209,60 @@ export class ChatController {
       const [message] = await db.query<Message[]>(`
         INSERT INTO chat_messages(sender_id, client_id, member_low, member_high, body, created_at)
         VALUES (?, ?, ?, ?, ?, ?)
-        RETURNING id, sender_id AS senderId, ? AS displayName, body, created_at AS createdAt
+        RETURNING id, sender_id AS senderId, ? AS displayName, body, created_at AS createdAt,
+          edited_at AS editedAt, deleted_at AS deletedAt, deleted_by_name AS deletedByName
       `, [member.id, clientId, ...thread, body, Date.now(), member.display_name]);
       return { message, thread, inserted: true };
     }, { transaction: true });
     if (inserted) await this.notices.publish(thread);
+    return message;
+  }
+
+  @Patch(['crew/messages/:messageId', 'dm/:memberId/messages/:messageId'])
+  edit(@Req() request: Request, @Param('messageId') messageId: string,
+    @Body() raw: unknown, @Param('memberId') memberId?: string) {
+    return this.changeMessage(request, messageId, memberId, 'edit', raw);
+  }
+
+  @Delete(['crew/messages/:messageId', 'dm/:memberId/messages/:messageId'])
+  remove(@Req() request: Request, @Param('messageId') messageId: string, @Param('memberId') memberId?: string) {
+    return this.changeMessage(request, messageId, memberId, 'delete');
+  }
+
+  private async changeMessage(request: Request, messageId: string, memberId: string | undefined,
+    action: 'edit' | 'delete', raw?: unknown) {
+    const { thread, message, changed } = await this.accounts.asMember(request, async (db, member) => {
+      requireCurrentMember(request, member.id);
+      const thread = await participants(db, member.id, memberId);
+      const [message] = await db.query<Message[]>(messageSelect + `
+        WHERE c.id = ? AND c.member_low IS ? AND c.member_high IS ?
+      `, [id(messageId), ...thread]);
+      if (!message) throw new NotFoundException('Message not found.');
+      if (message.senderId !== member.id && (action === 'edit' || !member.is_admin)) {
+        throw new ForbiddenException('You do not have permission to change this message.');
+      }
+      if (message.deletedAt !== null) {
+        if (action === 'edit') throw new ConflictException('This message has been deleted.');
+        return { thread, message, changed: false };
+      }
+
+      const time = Math.max(Date.now(), (message.editedAt ?? message.createdAt) + 1);
+      const originalBodyHash = bodyHash(message.body);
+      if (action === 'edit') {
+        const input = object(raw);
+        if (Object.keys(input).some(field => field !== 'body')) throw new BadRequestException('Unknown message field.');
+        const body = trimmed(input.body, 'Message', 2000);
+        if (body === message.body) return { thread, message, changed: false };
+        await db.query(`UPDATE chat_messages SET body = ?, edited_at = ?,
+          original_body_hash = COALESCE(original_body_hash, ?) WHERE id = ?`, [body, time, originalBodyHash, message.id]);
+        return { thread, message: { ...message, body, editedAt: time }, changed: true };
+      }
+
+      await db.query(`UPDATE chat_messages SET body = '', deleted_at = ?, deleted_by_name = ?,
+        original_body_hash = COALESCE(original_body_hash, ?) WHERE id = ?`, [time, member.display_name, originalBodyHash, message.id]);
+      return { thread, message: { ...message, body: '', deletedAt: time, deletedByName: member.display_name }, changed: true };
+    }, { transaction: true });
+    if (changed) await this.notices.publishUpdate(thread, message);
     return message;
   }
 }

@@ -479,10 +479,14 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
   try {
     await upgraded.run(async db => {
       const [legacyMembers, ...linkedRecords] = before;
+      const legacyMessages = linkedRecords.pop();
       const expectedMembers = legacyMembers.map(member => ({
         ...member, setup_required: 0, setup_step: 0, setup_skipped_free_time: 0, setup_name_pending: 0,
       }));
-      assert.deepEqual(await snapshot(db), [expectedMembers, ...linkedRecords]);
+      const expectedMessages = legacyMessages.map(message => ({
+        ...message, edited_at: null, deleted_at: null, deleted_by_name: null, original_body_hash: null,
+      }));
+      assert.deepEqual(await snapshot(db), [expectedMembers, ...linkedRecords, expectedMessages]);
       assert.deepEqual(await db.query('PRAGMA foreign_keys'), [{ foreign_keys: 1 }]);
       assert.deepEqual(await db.query('PRAGMA foreign_key_check'), []);
       await assert.rejects(db.query("INSERT INTO members(username, password_hash, display_name) VALUES ('alexr', '', 'Duplicate')"),
@@ -502,6 +506,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
   try {
     const sequences = () => rollback.query("SELECT * FROM sqlite_sequence WHERE name IN ('members', 'access_links') ORDER BY name");
     const beforeRollback = await sequences();
+    await rollback.undoLastMigration(); // ChatMessageActions
     await rollback.undoLastMigration(); // MemberSetupName
     await rollback.undoLastMigration(); // MemberSetup
     await rollback.undoLastMigration(); // AdminRecordIdSequences
@@ -2412,6 +2417,7 @@ test('chat persists, retries safely, pages in order, and keeps DMs private', asy
   assert.equal(privateSend.status, 201);
   assert.deepEqual(privateSend.data, {
     id: 1, senderId: 1, displayName: 'crew-admin', body: 'Private \n message', createdAt: privateSend.data.createdAt,
+    editedAt: null, deletedAt: null, deletedByName: null,
   });
   assert.equal(Number.isSafeInteger(privateSend.data.createdAt), true);
   assert.deepEqual((await send(dm(2), admin, 'Private \n message', 'private')).data, privateSend.data);
@@ -2431,6 +2437,8 @@ test('chat persists, retries safely, pages in order, and keeps DMs private', asy
   assert.deepEqual((await call(crew + '?before=4', { cookie: admin })).data.map(message => message.body), ['Message 1', 'Message 2']);
   assert.deepEqual((await call(crew + '?after=3', { cookie: admin })).data, latest);
   assert.deepEqual((await call(crew + '?after=2', { cookie: admin })).data.map(message => message.id),
+    Array.from({ length: 50 }, (_, index) => index + 3));
+  assert.deepEqual((await call(crew + '?from=3', { cookie: admin })).data.map(message => message.id),
     Array.from({ length: 50 }, (_, index) => index + 3));
 
   assert.deepEqual((await call(crew + '?after=0', { cookie: admin })).data.map(message => message.id),
@@ -2503,6 +2511,17 @@ test('chat sockets authorize origin and sessions and only notify the conversatio
   assert.deepEqual(duplicateRequests[0].data, duplicateRequests[1].data);
   assert.deepEqual(await Promise.all(privateNotices), [[], []]);
 
+  const privateUpdates = [sender, recipient].map(socket => receive(socket, 'chat:updated'));
+  other.on('chat:updated', (...args) => otherNotices.push(args));
+  const edited = await call('/chat/dm/2/messages/' + duplicateRequests[0].data.id, {
+    method: 'PATCH', cookie: admin, body: { body: 'Updated hello' },
+  });
+  assert.equal(edited.status, 200);
+  assert.deepEqual(await Promise.all(privateUpdates), sockets.slice(0, 2).map(() => [
+    { memberIds: [1, 2], message: edited.data },
+  ]));
+  assert.deepEqual((await call('/chat/dm/1/messages', { cookie: peer })).data, [edited.data]);
+
   const disconnect = receive(recipient, 'disconnect');
   assert.equal((await call('/auth/logout', { method: 'POST', cookie: peer })).status, 204);
   const crewNotices = [sender, other].map(socket => receive(socket, 'chat:changed'));
@@ -2510,6 +2529,64 @@ test('chat sockets authorize origin and sessions and only notify the conversatio
   assert.deepEqual(await Promise.all(crewNotices), [[], []]);
   await disconnect;
   assert.deepEqual(otherNotices, [[]]);
+});
+
+test('chat edits and removals preserve chronology, permissions, and moderation attribution', async t => {
+  const { call, admin } = await rootFixture(t);
+  const { cookie: root } = await call('/auth/login', {
+    method: 'POST', body: { username: 'dylanh', password: 'root-test-password' },
+  });
+  const { cookie: author } = await register(call, await invite(call, admin), 'chat-author');
+  const { cookie: peer } = await register(call, await invite(call, admin), 'chat-peer');
+  assert.equal((await call('/me', { method: 'PATCH', cookie: author, body: { displayName: 'Message Author' } })).status, 200);
+  const [{ data: { id: adminId } }, { data: { id: authorId } }, { data: { id: peerId } }] =
+    await Promise.all([admin, author, peer].map(cookie => call('/me', { cookie })));
+  const crew = '/chat/crew/messages';
+  const dm = id => `/chat/dm/${id}/messages`;
+  const send = (target, cookie, body, clientId) => call(target, { method: 'POST', cookie, body: { body, clientId } });
+  const edit = (target, cookie, body, headers) => call(target, { method: 'PATCH', cookie, body: { body }, headers });
+  const remove = (target, cookie, headers) => call(target, { method: 'DELETE', cookie, headers });
+  const first = (await send(crew, author, 'First message', 'first')).data;
+  const second = (await send(crew, author, 'Second message', 'second')).data;
+  const firstPath = crew + '/' + first.id;
+  const secondPath = crew + '/' + second.id;
+
+  assert.equal((await edit(firstPath, author, 'Good faith edit', { 'x-chat-member-id': String(peerId) })).status, 409);
+  assert.equal((await remove(firstPath, admin, { 'x-chat-member-id': String(peerId) })).status, 409);
+  assert.equal((await edit(firstPath, author, ' ')).status, 400);
+  assert.equal((await edit(firstPath, admin, 'Forged edit')).status, 403);
+  assert.equal((await remove(firstPath, peer)).status, 403);
+  const edited = await edit(firstPath, author, ' Corrected message ');
+  assert.equal(edited.status, 200);
+  assert.ok(edited.data.editedAt > first.createdAt);
+  assert.deepEqual(edited.data, { ...first, body: 'Corrected message', editedAt: edited.data.editedAt });
+  assert.deepEqual((await send(crew, author, 'First message', 'first')).data, edited.data);
+  assert.equal((await send(crew, author, 'Different text', 'first')).status, 409);
+
+  const deleted = await remove(firstPath, admin);
+  assert.equal(deleted.status, 200);
+  assert.ok(deleted.data.deletedAt > edited.data.editedAt);
+  assert.deepEqual(deleted.data, {
+    ...edited.data, body: '', deletedAt: deleted.data.deletedAt, deletedByName: 'crew-admin',
+  });
+  assert.deepEqual((await remove(firstPath, author)).data, deleted.data);
+  assert.equal((await edit(firstPath, author, 'Restore')).status, 409);
+  assert.deepEqual((await send(crew, author, 'First message', 'first')).data, deleted.data);
+  assert.deepEqual((await call(crew + '?from=' + first.id, { cookie: peer })).data, [deleted.data, second]);
+  assert.equal((await call(crew + '?from=1&after=1', { cookie: peer })).status, 400);
+
+  const privateMessage = (await send(dm(peerId), author, 'Private message', 'private')).data;
+  assert.equal((await remove(dm(authorId) + '/' + privateMessage.id, admin)).status, 404);
+  assert.equal((await remove(crew + '/' + privateMessage.id, admin)).status, 404);
+  assert.equal((await edit(dm(authorId) + '/' + privateMessage.id, peer, 'Wrong sender')).status, 403);
+  assert.equal((await edit(dm(peerId) + '/' + privateMessage.id, author, 'Edit private')).status, 200);
+  assert.equal((await remove(dm(peerId) + '/' + privateMessage.id, author)).status, 200);
+  const moderatedDm = (await send(dm(adminId), author, 'Direct message to admin', 'moderated')).data;
+  assert.equal((await remove(dm(authorId) + '/' + moderatedDm.id, admin)).status, 200);
+  assert.equal((await remove(secondPath, author)).data.deletedByName, 'Message Author');
+
+  assert.equal((await call('/admin/members/' + adminId, { method: 'DELETE', cookie: root })).status, 204);
+  assert.deepEqual((await call(crew + '?before=' + second.id, { cookie: peer })).data, [deleted.data]);
 });
 
 test('chat preserves referenced demo members on cleanup and clears messages on a scenario reset', async t => {

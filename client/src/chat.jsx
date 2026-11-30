@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
+import { Ellipsis, Pencil, Trash2 } from 'lucide-react';
 import { io } from 'socket.io-client';
 import { sessionChangeKey, useResource } from './api.js';
 import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile.jsx';
@@ -8,9 +9,10 @@ import { Avatar, Button, Loading, RequestError } from './ui.jsx';
 
 const pageSize = 50;
 const maxMessageLength = 2000;
+const actionsHintKey = 'virtue-crew:chat-actions-hint';
 
 export function Chat() {
-  const { api, crew, member: { id: memberId, username }, setMember } = useOutletContext();
+  const { api, crew, member: { id: memberId, username, isAdmin }, setMember } = useOutletContext();
   const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
   const { data: crewMembers, refresh: refreshCrew } = crew;
   const photos = useMemo(() => new Map(crewMembers?.map(({ id, photoUrl }) => [id, photoUrl])), [crewMembers]);
@@ -18,8 +20,23 @@ export function Chat() {
   const [connected, setConnected] = useState(false);
   const [verified, setVerified] = useState(false);
   const [historyRevision, setHistoryRevision] = useState(null);
+  const [showActionsHint, setShowActionsHint] = useState(() => {
+    try {
+      return !localStorage.getItem(actionsHintKey);
+    } catch {
+      return true;
+    }
+  });
   const recheck = useRef(null);
   const chooser = useRef(null);
+  function dismissActionsHint() {
+    setShowActionsHint(false);
+    try {
+      localStorage.setItem(actionsHintKey, 'seen');
+    } catch {
+      // Keep the hint dismissed for this chat visit.
+    }
+  }
   const chatApi = useCallback(async (path, options) => {
     try {
       return await api(path, { ...options, headers: { 'X-Chat-Member-Id': String(memberId) } });
@@ -59,6 +76,9 @@ export function Chat() {
     const notify = () => {
       if (identityVerified) updates.dispatchEvent(new Event('change'));
     };
+    const updateMessage = detail => {
+      if (identityVerified) updates.dispatchEvent(new CustomEvent('message', { detail }));
+    };
     const reviseHistory = revision => {
       setHistoryRevision(revision);
       refresh();
@@ -85,7 +105,8 @@ export function Chat() {
         setIdentityVerified(true);
         setConnected(socket.connected);
         if (reconnect && !socket.active) socket.connect();
-        notify();
+        updates.dispatchEvent(new Event('reconnect'));
+        refresh();
       } catch {
         // The authenticated API handles an expired session.
       } finally {
@@ -112,6 +133,7 @@ export function Chat() {
     socket.on('disconnect', disconnect);
     socket.on('connect_error', connectError);
     socket.on('chat:changed', notify);
+    socket.on('chat:updated', updateMessage);
     socket.on('chat:history-revision', reviseHistory);
     window.addEventListener('offline', suspend);
     window.addEventListener('online', online);
@@ -144,7 +166,8 @@ export function Chat() {
       </div>
       <div className="panel chat-surface">
         {!connected && <p className="hint" role="status">Reconnecting to chat…</p>}
-        <Outlet context={{ api: chatApi, photos, refreshCrew, historyRevision, updates, verified, viewerId: memberId }} />
+        <Outlet context={{ api: chatApi, photos, refreshCrew, historyRevision, updates, verified, viewerId: memberId,
+          isAdmin, showActionsHint, dismissActionsHint }} />
       </div>
     </div>
   );
@@ -152,10 +175,17 @@ export function Chat() {
 
 export function ChatConversation() {
   const { memberId } = useParams();
-  const { api, photos, refreshCrew, historyRevision, updates, verified, viewerId } = useOutletContext();
+  const { api, photos, refreshCrew, historyRevision, updates, verified, viewerId, isAdmin,
+    showActionsHint, dismissActionsHint } = useOutletContext();
   const path = memberId ? `/chat/dm/${encodeURIComponent(memberId)}/messages` : '/chat/crew/messages';
-  return <ChatThread key={path} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
-    historyRevision={historyRevision} verified={verified} viewerId={viewerId} peerId={memberId} />;
+  return <ChatThread key={`${viewerId}:${path}`} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
+    historyRevision={historyRevision} verified={verified} viewerId={viewerId} peerId={memberId} isAdmin={isAdmin}
+    showActionsHint={showActionsHint} dismissActionsHint={dismissActionsHint} />;
+}
+
+function newerMessage(previous, incoming) {
+  return previous && (previous.deletedAt ?? previous.editedAt ?? 0) > (incoming.deletedAt ?? incoming.editedAt ?? 0)
+    ? previous : incoming;
 }
 
 function useChatScroll(messages, hasOlder, visible) {
@@ -178,7 +208,7 @@ function useChatScroll(messages, hasOlder, visible) {
     smoothTarget.current = null;
     if (anchor.current) {
       const { element, top } = anchor.current;
-      node.scrollTop += element.offsetTop - top;
+      if (element.isConnected) node.scrollTop += element.offsetTop - top;
       anchor.current = null;
     } else if (follow.current) {
       const bottom = node.scrollHeight - node.clientHeight;
@@ -249,6 +279,14 @@ function useChatScroll(messages, hasOlder, visible) {
     if (!follow.current && element) anchor.current = { element, top: element.offsetTop };
   }
 
+  const rememberViewport = useCallback((force = false) => {
+    const node = history.current;
+    if (!node || anchor.current || (!force && follow.current)) return;
+    const element = Array.from(node.querySelectorAll('.chat-message'))
+      .find(row => row.offsetTop + row.offsetHeight > node.scrollTop);
+    if (element) anchor.current = { element, top: element.offsetTop };
+  }, []);
+
   function jump() {
     followLatest(true);
     restorePosition(history.current);
@@ -270,10 +308,12 @@ function useChatScroll(messages, hasOlder, visible) {
     }
   }
 
-  return { history, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, jump, pause: () => followLatest(false) };
+  return { history, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump,
+    pause: () => followLatest(false) };
 }
 
-function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, verified, viewerId, peerId }) {
+function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, verified, viewerId, peerId, isAdmin,
+  showActionsHint, dismissActionsHint }) {
   const [messages, setMessages] = useState(null);
   const [hasOlder, setHasOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -281,33 +321,70 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
   const [olderError, setOlderError] = useState('');
   const [sendError, setSendError] = useState('');
   const [draft, setDraft] = useState('');
+  const [edit, setEdit] = useState(null);
   const [sending, setSending] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [author, setAuthor] = useState(null);
   const controller = useRef(null);
   const attempt = useRef(null);
   const newestId = useRef(null);
+  const oldestId = useRef(null);
+  const inFlightReads = useRef(new Set());
   const loadedRevision = useRef(historyRevision);
-  const { history, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, jump, pause } =
+  const { history, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, pause } =
     useChatScroll(messages, hasOlder, verified);
   const notify = useCallback(() => updates.dispatchEvent(new Event('change')), [updates]);
+  const editingId = edit?.id;
+
+  useEffect(() => {
+    if (editingId === undefined || !messages) return;
+    const target = messages.find(message => message.id === editingId);
+    if (!target || target.deletedAt || target.senderId !== viewerId) {
+      setEdit(current => current?.id === editingId ? null : current);
+    }
+  }, [editingId, messages, viewerId]);
+
   const makeUnavailable = useCallback(() => {
     controller.current.abort();
     newestId.current = null;
+    oldestId.current = null;
     attempt.current = null;
     setUnavailable(true);
     setMessages(null);
     setDraft('');
+    setEdit(null);
     refreshCrew();
     notify();
   }, [refreshCrew, notify]);
+
+  const readPage = useCallback(async (query, signal) => {
+    const changes = new Map();
+    inFlightReads.current.add(changes);
+    try {
+      const page = await api(`${path}${query}`, { signal });
+      // A socket notice may arrive before a page containing that message.
+      return page.map(message => changes.has(message.id) ? newerMessage(message, changes.get(message.id)) : message);
+    } finally {
+      inFlightReads.current.delete(changes);
+    }
+  }, [api, path]);
+
+  const applyMessage = useCallback((message, preservePosition = false) => {
+    for (const changes of inFlightReads.current) {
+      changes.set(message.id, newerMessage(changes.get(message.id), message));
+    }
+    rememberViewport(preservePosition);
+    setMessages(previous => previous?.map(row => row.id === message.id ? newerMessage(row, message) : row) ?? previous);
+  }, [rememberViewport]);
 
   useEffect(() => {
     if (!verified) return;
     if (loadedRevision.current !== historyRevision) {
       loadedRevision.current = historyRevision;
       newestId.current = null;
+      oldestId.current = null;
       setMessages(null);
+      setEdit(null);
       setHasOlder(false);
       setSyncError('');
       setOlderError('');
@@ -319,6 +396,7 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
     setSending(false);
     let pending = false;
     let requested = false;
+    let reconcileLoaded = oldestId.current !== null;
 
     async function sync() {
       requested = true;
@@ -327,15 +405,39 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
       // A notice during a fetch requires another read even if that page is short.
       while (requested && !signal.aborted) {
         requested = false;
+        const reconcile = reconcileLoaded && oldestId.current !== null;
+        reconcileLoaded = false;
         try {
           const cursor = newestId.current;
-          const page = await api(cursor === null ? path : `${path}?after=${cursor}`, { signal });
+          if (reconcile) {
+            let query = `?from=${oldestId.current}`;
+            do {
+              const page = await readPage(query, signal);
+              if (signal.aborted) break;
+              if (page.length) {
+                const last = page.at(-1).id;
+                newestId.current = Math.max(last, newestId.current ?? 0);
+                rememberViewport();
+                setMessages(previous => {
+                  const loaded = new Map(previous?.map(message => [message.id, message]));
+                  for (const message of page) loaded.set(message.id, newerMessage(loaded.get(message.id), message));
+                  return [...loaded.values()];
+                });
+              }
+              query = page.length === pageSize ? `?after=${page.at(-1).id}` : '';
+            } while (query);
+            if (!signal.aborted) setSyncError('');
+            continue;
+          }
+          const page = await readPage(cursor === null ? '' : `?after=${cursor}`, signal);
           if (signal.aborted) break;
           if (cursor === null) {
             setMessages(page);
+            oldestId.current = page[0]?.id ?? null;
             setHasOlder(page.length === pageSize);
             setUnavailable(false);
           } else if (page.length) {
+            oldestId.current ??= page[0].id;
             setMessages(previous => [...previous, ...page]);
             if (page.length === pageSize) requested = true;
           }
@@ -343,6 +445,7 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
           setSyncError('');
         } catch (error) {
           if (signal.aborted) break;
+          reconcileLoaded ||= reconcile;
           if (error.status === 404) makeUnavailable();
           else setSyncError(error.message);
         }
@@ -350,13 +453,29 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
       pending = false;
     }
 
+    function reconnect() {
+      reconcileLoaded = oldestId.current !== null;
+      sync();
+    }
+
+    function onMessage({ detail: { memberIds, message } }) {
+      const matches = peerId
+        ? memberIds?.includes(Number(peerId)) && memberIds.includes(viewerId)
+        : memberIds === null;
+      if (!signal.aborted && matches) applyMessage(message);
+    }
+
     updates.addEventListener('change', sync);
+    updates.addEventListener('reconnect', reconnect);
+    updates.addEventListener('message', onMessage);
     sync();
     return () => {
       lifetime.abort();
       updates.removeEventListener('change', sync);
+      updates.removeEventListener('reconnect', reconnect);
+      updates.removeEventListener('message', onMessage);
     };
-  }, [api, historyRevision, makeUnavailable, path, updates, verified]);
+  }, [applyMessage, historyRevision, makeUnavailable, peerId, readPage, rememberViewport, updates, verified, viewerId]);
 
   async function loadOlder() {
     const { signal } = controller.current;
@@ -364,9 +483,10 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
     setLoadingOlder(true);
     setOlderError('');
     try {
-      const page = await api(`${path}?before=${messages[0].id}`, { signal });
+      const page = await readPage(`?before=${messages[0].id}`, signal);
       if (signal.aborted) return;
       rememberOldest();
+      oldestId.current = page[0]?.id ?? oldestId.current;
       setMessages(previous => [...page, ...previous]);
       setHasOlder(page.length === pageSize);
     } catch (error) {
@@ -377,6 +497,12 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
     } finally {
       if (!signal.aborted) setLoadingOlder(false);
     }
+  }
+
+  async function mutate(id, method, body) {
+    const { signal } = controller.current;
+    const message = await api(`${path}/${id}`, { method, body, signal });
+    if (!signal.aborted) applyMessage(message, true);
   }
 
   async function send(event) {
@@ -425,16 +551,11 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
           {messages && olderError && <p className="mt-2 text-error" role="alert">{olderError}</p>}
           {messages?.length > 0 && (
             <ul className="chat-messages">
-              {messages.map(({ id, senderId, displayName, createdAt, body }, index) => (
-                <li key={id} ref={index === 0 ? oldest : null} className={`chat-message${senderId === viewerId ? ' own-message' : ''}`}>
-                  <button type="button" className="chat-sender" aria-haspopup="dialog"
-                    onClick={event => setAuthor({ id: senderId, displayName, trigger: event.currentTarget })}>
-                    <Avatar displayName={displayName} photoUrl={photos.get(senderId)} lazy />
-                    <strong>{displayName}</strong>
-                  </button>
-                  <p className="whitespace-pre-wrap">{body}</p>
-                  <time dateTime={new Date(createdAt).toISOString()}>{pacificTimestamp(createdAt, { showZone: false })}</time>
-                </li>
+              {messages.map((message, index) => (
+                <ChatMessage key={message.id} rowRef={index === 0 ? oldest : undefined}
+                  message={message} photo={photos.get(message.senderId)} viewerId={viewerId} isAdmin={isAdmin}
+                  onAuthor={setAuthor} mutate={mutate} onSheetOpen={dismissActionsHint}
+                  edit={editingId === message.id ? edit : null} setEdit={setEdit} />
               ))}
             </ul>
           )}
@@ -442,6 +563,12 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
         </div>
         {messages && !following && <Button className="chat-jump" variant="quiet" onClick={jump}>Jump to bottom</Button>}
       </div>
+      {showActionsHint && messages?.some(message => !message.deletedAt && (isAdmin || message.senderId === viewerId)) && (
+        <div className="chat-action-hint">
+          <span>Press and hold a message for actions.</span>
+          <button type="button" className="underline" onClick={dismissActionsHint}>Got it</button>
+        </div>
+      )}
       {messages && <ChatComposer draft={draft} setDraft={setDraft} send={send} sending={sending} error={sendError} />}
       {author && <ChatAuthorProfile author={author} api={api} viewerId={viewerId} peerId={peerId}
         onClose={() => {
@@ -450,6 +577,186 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
           trigger?.focus({ preventScroll: true });
         }} />}
     </>
+  );
+}
+
+function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, onAuthor, mutate, onSheetOpen, edit, setEdit }) {
+  const { id, senderId, displayName, createdAt, body, editedAt, deletedAt, deletedByName } = message;
+  const owned = senderId === viewerId;
+  const canEdit = owned && !deletedAt;
+  const canDelete = (owned || isAdmin) && !deletedAt;
+  const [action, setAction] = useState(null);
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+  const active = canEdit && edit ? 'edit' : canDelete ? action : null;
+  const sender = useRef(null);
+  const more = useRef(null);
+  const editButton = useRef(null);
+  const editor = useRef(null);
+  const dialog = useRef(null);
+  const back = useRef(null);
+  const trigger = useRef(null);
+  const gesture = useRef(null);
+  const heading = useId();
+  const excerpt = useId();
+
+  useLayoutEffect(() => {
+    if (active === 'edit') {
+      trigger.current ??= editButton.current;
+      editor.current.focus({ preventScroll: true });
+    } else if (active) {
+      if (!dialog.current.open) dialog.current.showModal();
+      back.current.focus({ preventScroll: true });
+    } else if (trigger.current) {
+      const target = [trigger.current, more.current, sender.current]
+        .find(element => element?.getClientRects().length);
+      trigger.current = null;
+      target?.focus({ preventScroll: true });
+    }
+  }, [active]);
+
+  const stopHold = useCallback(() => {
+    if (!gesture.current) return;
+    clearTimeout(gesture.current.timer);
+    gesture.current.history.removeEventListener('scroll', stopHold);
+    gesture.current = null;
+  }, []);
+  useEffect(() => stopHold, [stopHold]);
+
+  function open(mode, element) {
+    trigger.current = element ?? trigger.current;
+    setError('');
+    if (mode === 'sheet') onSheetOpen();
+    if (mode === 'edit') {
+      dialog.current?.close();
+      setEdit({ id, text: body });
+      setAction(null);
+    } else {
+      setAction(mode);
+    }
+  }
+
+  function startHold(event) {
+    if (!canDelete || active || !event.isPrimary || event.pointerType === 'mouse'
+      || event.target.closest('button, a, input, textarea')) return;
+    stopHold();
+    const history = event.currentTarget.closest('.chat-history');
+    const { pointerId, clientX, clientY } = event;
+    const timer = setTimeout(() => {
+      stopHold();
+      open('sheet', more.current);
+    }, 500);
+    history.addEventListener('scroll', stopHold, { passive: true });
+    gesture.current = { timer, history, pointerId, clientX, clientY };
+  }
+
+  function moveHold(event) {
+    const start = gesture.current;
+    if (start?.pointerId === event.pointerId
+      && Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) > 10) stopHold();
+  }
+
+  function close() {
+    if (pending) return;
+    dialog.current?.close();
+    if (active === 'edit') setEdit(current => current?.id === id ? null : current);
+    setAction(null);
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    const editing = active === 'edit';
+    const trimmed = edit?.text.trim();
+    if (pending || (editing && (!trimmed || trimmed.length > maxMessageLength))) return;
+    setPending(true);
+    setError('');
+    try {
+      await mutate(id, editing ? 'PATCH' : 'DELETE', editing ? { body: trimmed } : undefined);
+      dialog.current?.close();
+      if (editing) setEdit(current => current?.id === id ? null : current);
+      setAction(null);
+    } catch (error) {
+      setError(error.message);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const stamp = deletedAt ?? editedAt ?? createdAt;
+  const sheet = active === 'sheet';
+  const cancel = <Button ref={back} variant="quiet" disabled={pending} onClick={close}>Cancel</Button>;
+  return (
+    <li ref={rowRef} className={`chat-message${owned ? ' own-message' : ''}${canDelete ? ' chat-message-actionable' : ''}${sheet ? ' chat-message-selected' : ''}`}
+      onPointerDown={startHold} onPointerMove={moveHold} onPointerUp={stopHold} onPointerCancel={stopHold}
+      onContextMenu={event => { if (gesture.current || sheet) event.preventDefault(); }}>
+      <div className="chat-message-heading">
+        <button ref={sender} type="button" className="chat-sender" aria-haspopup="dialog"
+          onClick={event => onAuthor({ id: senderId, displayName, trigger: event.currentTarget })}>
+          <Avatar displayName={displayName} photoUrl={photo} lazy />
+          <strong>{displayName}</strong>
+        </button>
+        {canDelete && <>
+          <div className="chat-message-desktop-actions" hidden={active === 'edit'}>
+            {canEdit && <Button ref={editButton} variant="quiet" aria-label="Edit message" title="Edit message"
+              onClick={event => open('edit', event.currentTarget)}><Pencil aria-hidden="true" /></Button>}
+            <Button variant="danger-quiet" aria-label="Delete message" title="Delete message"
+              onClick={event => open('delete', event.currentTarget)}><Trash2 aria-hidden="true" /></Button>
+          </div>
+          <Button ref={more} className="chat-message-more" variant="quiet" aria-label="Message actions" hidden={active === 'edit'}
+            aria-haspopup="dialog" onClick={event => open('sheet', event.currentTarget)}><Ellipsis aria-hidden="true" /></Button>
+        </>}
+      </div>
+      {active === 'edit' ? (
+        <form className="chat-message-edit" onSubmit={submit} onKeyDown={event => {
+          if (event.key === 'Escape' && !event.nativeEvent.isComposing) close();
+        }}>
+          <textarea ref={editor} className="control" aria-label="Edit message" rows={3} maxLength={maxMessageLength}
+            value={edit.text} readOnly={pending} onChange={event => setEdit({ id, text: event.target.value })} />
+          {error && <div className="text-error" role="alert">{error}</div>}
+          <div className="chat-message-form-actions">
+            <Button variant="quiet" disabled={pending} onClick={close}>Cancel</Button>
+            <Button type="submit" disabled={pending || !edit.text.trim()}>{pending ? 'Saving…' : 'Save'}</Button>
+          </div>
+        </form>
+      ) : (
+        <p className={deletedAt ? 'chat-message-tombstone' : 'whitespace-pre-wrap'}>{deletedAt ? 'Message Deleted' : body}</p>
+      )}
+      <time dateTime={new Date(stamp).toISOString()}>
+        {deletedAt && `Deleted by ${deletedByName} · `}
+        {pacificTimestamp(stamp, { showZone: false })}
+        {editedAt && !deletedAt && ' (Edited)'}
+      </time>
+      {(sheet || active === 'delete') && (
+        <dialog ref={dialog} className={`dialog chat-action-dialog${sheet ? ' chat-action-sheet' : ''}`}
+          role={sheet ? 'dialog' : 'alertdialog'} aria-labelledby={heading} aria-describedby={excerpt}
+          onCancel={event => { event.preventDefault(); close(); }}
+          onClick={event => {
+            if (event.target !== dialog.current) return;
+            const { left, right, top, bottom } = dialog.current.getBoundingClientRect();
+            if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) close();
+          }}>
+          <h2 id={heading}>{sheet ? 'Message actions' : 'Delete message?'}</h2>
+          <blockquote id={excerpt} className="chat-message-excerpt" dir="auto">
+            {body.length > 160 ? `${limitText(body, 160).trimEnd()}…` : body}
+          </blockquote>
+          {error && <div className="text-error" role="alert">{error}</div>}
+          <form className="dialog-actions" onSubmit={submit}>
+            {sheet ? (
+              <>
+                {canEdit && <Button variant="quiet" onClick={() => open('edit')}>Edit</Button>}
+                <Button variant="danger-quiet" onClick={() => open('delete')}>Delete</Button>
+                {cancel}
+              </>
+            ) : (
+              <>
+                {cancel}
+                <Button variant="danger" type="submit" disabled={pending}>{pending ? 'Deleting…' : 'Delete message'}</Button>
+              </>
+            )}
+          </form>
+        </dialog>
+      )}
+    </li>
   );
 }
 
