@@ -774,6 +774,10 @@
     zoom: var(--shell-zoom);
   }
 
+  body:has(> #root > .chat-page) {
+    --shell-zoom: 1;
+  }
+
   /* With desktop zoom, this renders a 45px square touch target. */
   .meetup-row .rsvp-options {
     --rsvp-target-size: 30px;

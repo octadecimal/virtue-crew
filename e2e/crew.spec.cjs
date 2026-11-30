@@ -169,6 +169,7 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     };
   });
   const smoothScrolls = () => member.evaluate(() => window.chatSmoothScrolls);
+  const shellZoom = () => member.getByRole('main').evaluate(main => main.currentCSSZoom);
 
   async function send(page, body, nextLine) {
     const draft = page.getByRole('textbox', { name: 'Message', exact: true });
@@ -244,6 +245,7 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     const editor = member.getByRole('textbox', { name: 'Message', exact: true });
     for (const viewport of [{ width: 320, height: 520 }, { width: 1280, height: 800 }, { width: 900, height: 400 }]) {
       await member.setViewportSize(viewport);
+      expect(await shellZoom()).toBe(1);
       await expect.poll(() => history.evaluate(timeline => ({
         historyScrolls: timeline.scrollHeight > timeline.clientHeight,
         pageFits: document.scrollingElement.scrollWidth <= innerWidth && document.scrollingElement.scrollHeight <= innerHeight,
@@ -343,6 +345,11 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     await signIn(member, 'e2e-chat-member');
     await expect(member).toHaveURL(`${app.origin}/chat/dm/${author.id}`);
     await expect(history.getByText('Private reply', { exact: true })).toBeVisible();
+    await member.setViewportSize({ width: 1280, height: 800 });
+    expect(await shellZoom()).toBe(1);
+    await memberNav.getByRole('link', { name: 'Meetups', exact: true }).click();
+    await expect(member.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
+    expect(await shellZoom()).toBe(1.5);
   } finally {
     await Promise.all([adminDevice.close(), memberDevice.close()]);
   }
