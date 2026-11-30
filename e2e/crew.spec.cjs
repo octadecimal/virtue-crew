@@ -142,11 +142,23 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
   const admin = await adminDevice.newPage();
   const member = await memberDevice.newPage();
 
-  async function send(page, body) {
-    await page.getByRole('textbox', { name: 'Message', exact: true }).fill(body);
-    await page.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue('');
-    await expect(page.getByText(body, { exact: true })).toBeVisible();
+  async function send(page, body, nextLine) {
+    const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+    await page.getByText('Message', { exact: true }).click();
+    await expect(draft).toBeFocused();
+    expect((await draft.boundingBox()).height).toBeLessThan(50);
+    await draft.fill(body);
+    if (nextLine) {
+      await draft.press('End');
+      await draft.press('Shift+Enter');
+      await page.keyboard.insertText(nextLine);
+      await expect.poll(() => draft.innerText()).toBe(`${body}\n${nextLine}`);
+      body += `\n${nextLine}`;
+    }
+    await draft.press('Enter');
+    await expect(draft).toBeEmpty();
+    const messages = page.getByRole('log').locator('li p');
+    await expect.poll(() => messages.last().textContent()).toBe(body);
   }
 
   try {
@@ -167,8 +179,8 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     await memberNav.getByRole('link', { name: 'Chat', exact: true }).click();
     await expect(member.getByText('No messages yet.', { exact: true })).toBeVisible();
     await expect(member.getByRole('status').filter({ hasText: 'Reconnecting' })).toHaveCount(0);
-    await send(admin, 'Hello, crew!');
-    await expect(member.getByText('Hello, crew!', { exact: true })).toBeVisible();
+    await send(admin, 'Hello, crew!', 'See you soon.');
+    await expect.poll(() => member.getByRole('log').locator('li p').last().textContent()).toBe('Hello, crew!\nSee you soon.');
     await expect(member.getByRole('log').getByText(author.displayName, { exact: true })).toBeVisible();
 
     await memberDevice.setOffline(true);
@@ -183,12 +195,13 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     const history = member.getByRole('log');
     await expect(history.getByText('Missed message 52', { exact: true })).toBeVisible();
     await expect(history.getByText(/^Missed message \d+$/)).toHaveCount(52);
-    await expect(history.getByText('Hello, crew!', { exact: true })).toHaveCount(1);
+    const firstMessage = history.getByText('Hello, crew! See you soon.', { exact: true });
+    await expect(firstMessage).toHaveCount(1);
     await member.reload();
     await expect(history.getByText('Missed message 52', { exact: true })).toBeVisible();
-    await expect(history.getByText('Hello, crew!', { exact: true })).toHaveCount(0);
+    await expect(firstMessage).toHaveCount(0);
     await member.getByRole('button', { name: 'Load older messages' }).click();
-    await expect(history.getByText('Hello, crew!', { exact: true })).toHaveCount(1);
+    await expect(firstMessage).toHaveCount(1);
 
     await admin.goto(`${app.origin}/crew/${peer.id}`);
     await admin.getByRole('link', { name: 'Message', exact: true }).click();
@@ -199,7 +212,7 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     await expect(history.getByText('A private hello', { exact: true })).toHaveCount(0);
     await conversations.getByRole('link', { name: author.displayName, exact: true }).click();
     await expect(history.getByText('A private hello', { exact: true })).toBeVisible();
-    await expect(history.getByText('Hello, crew!', { exact: true })).toHaveCount(0);
+    await expect(firstMessage).toHaveCount(0);
     await send(member, 'Private reply');
     await expect(admin.getByRole('log').getByText('Private reply', { exact: true })).toBeVisible();
     await memberDevice.clearCookies();
@@ -210,6 +223,47 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
   } finally {
     await Promise.all([adminDevice.close(), memberDevice.close()]);
   }
+});
+
+app('the chat composer keeps plain-text edits through a retry and sends a message once', async ({ app, page, context }) => {
+  await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${app.origin}/chat`);
+  const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+  const send = page.getByRole('button', { name: 'Send', exact: true });
+  await draft.fill('   ');
+  await expect(send).toBeDisabled();
+  await draft.press('Enter');
+  await expect(page.getByText('No messages yet.', { exact: true })).toBeVisible();
+
+  await draft.fill('HeadTail');
+  await draft.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+  await expect(draft).toHaveText('HeadTail');
+  await draft.evaluate(editor => {
+    getSelection().collapse(editor.firstChild, 4);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', `${'x'.repeat(1991)}\r\nToo long`);
+    clipboardData.setData('text/html', '<strong>Rich text must be ignored</strong>');
+    editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  const body = `Head${'x'.repeat(1991)}\nTail`;
+  await expect.poll(() => draft.innerText()).toBe(body);
+  await draft.press('z');
+  await expect.poll(() => draft.innerText()).toBe(body);
+
+  const path = `${app.origin}/api/chat/crew/messages`;
+  await page.route(path, async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    await expect(await route.fetch()).toBeOK();
+    await route.fulfill({ status: 503, json: { message: 'Could not confirm the send.' } });
+  });
+  await draft.press('Enter');
+  await expect(page.getByRole('alert')).toHaveText('Could not confirm the send.');
+  await expect.poll(() => draft.innerText()).toBe(body);
+  await page.unroute(path);
+  await send.click();
+  await expect(draft).toBeEmpty();
+  const messages = await (await context.request.get(path)).json();
+  expect(messages.map(message => message.body)).toEqual([body]);
 });
 
 app('a stale chat tab verifies shared account changes and clears the previous account’s conversation', async ({ app, context, browser }) => {
@@ -238,7 +292,7 @@ app('a stale chat tab verifies shared account changes and clears the previous ac
     await expect(page.getByText('Second account only', { exact: true })).toBeVisible();
     await expect(page.getByText('First account only', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Draft for the first account', { exact: true })).toHaveCount(0);
-    await expect(draft).toHaveValue('');
+    await expect(draft).toBeEmpty();
     const messages = await (await device.request.get(`${app.origin}/api/chat/dm/${admin.id}/messages`)).json();
     expect(messages.map(({ body }) => body)).toEqual(['Second account only']);
 
@@ -250,7 +304,7 @@ app('a stale chat tab verifies shared account changes and clears the previous ac
     await device.setOffline(false);
     await expect(page.getByText('First account only', { exact: true })).toBeVisible();
     await expect(page.getByText('Second account only', { exact: true })).toHaveCount(0);
-    await expect(draft).toHaveValue('');
+    await expect(draft).toBeEmpty();
 
     await page.evaluate(() => window.addEventListener('online', event => event.stopImmediatePropagation(), {
       capture: true, once: true,

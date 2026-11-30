@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useOutletContext, useParams } from 'react-router-dom';
 import { io } from 'socket.io-client';
 import { sessionChangeKey, useResource } from './api.js';
 import { pacificTimestamp } from './time.js';
-import { Button, Field, Intro, Loading, RequestError } from './ui.jsx';
+import { Button, Intro, Loading, RequestError } from './ui.jsx';
 
 const pageSize = 50;
 const maxMessageLength = 2000;
@@ -290,14 +290,98 @@ function ChatThread({ title, path, api, updates, verified }) {
               </ul>
             ) : <p className="py-3 text-muted">No messages yet.</p>}
           </div>
-          <form className="chat-composer" onSubmit={send}>
-            <Field label="Message" as="textarea" maxLength={maxMessageLength} rows={2}
-              value={draft} readOnly={sending} onChange={event => setDraft(event.target.value)} />
-            <Button type="submit" disabled={!draft.trim() || sending}>{sending ? 'Sending…' : 'Send'}</Button>
-            {sendError && <p className="col-span-full text-error" role="alert">{sendError}</p>}
-          </form>
+          <ChatComposer draft={draft} setDraft={setDraft} send={send} sending={sending} error={sendError} />
         </div>
       )}
     </>
+  );
+}
+
+function editorText(editor) {
+  // Browsers leave an extra final line break to display the caret on an empty last line.
+  return editor.innerText.replace(/\n\n$/, '\n');
+}
+
+function writeEditor(editor, text) {
+  editor.innerText = text.endsWith('\n') ? `${text}\n` : text;
+}
+
+function remainingCharacters(editor) {
+  return maxMessageLength - editorText(editor).length + (document.getSelection()?.toString().length ?? 0);
+}
+
+function limitText(text, length) {
+  return text.slice(0, Math.max(0, length)).replace(/[\uD800-\uDBFF]$/, '');
+}
+
+function ChatComposer({ draft, setDraft, send, sending, error }) {
+  const label = useId();
+  const editor = useRef(null);
+  const composing = useRef(false);
+
+  useLayoutEffect(() => {
+    if (editorText(editor.current) !== draft) writeEditor(editor.current, draft);
+  }, [draft]);
+
+  useEffect(() => {
+    const node = editor.current;
+    function beforeInput(event) {
+      if (event.isComposing || composing.current) return;
+      if (event.inputType === 'insertParagraph') {
+        event.preventDefault();
+        node.closest('form').requestSubmit();
+      } else {
+        const length = event.data?.length ?? Number(event.inputType === 'insertLineBreak');
+        if (length > remainingCharacters(node)) event.preventDefault();
+      }
+    }
+    node.addEventListener('beforeinput', beforeInput);
+    return () => node.removeEventListener('beforeinput', beforeInput);
+  }, []);
+
+  function readDraft(node) {
+    const text = editorText(node);
+    const limited = limitText(text, maxMessageLength);
+    if (limited !== text) {
+      writeEditor(node, limited);
+      document.getSelection()?.collapse(node, node.childNodes.length);
+    }
+    setDraft(limited);
+  }
+
+  return (
+    <form className="chat-composer" onSubmit={event => composing.current ? event.preventDefault() : send(event)}>
+      <div className="field">
+        <span id={label} onClick={() => editor.current.focus()}>Message</span>
+        <span id={`${label}-help`} className="sr-only">Enter sends. Shift+Enter adds a line break.</span>
+        <div ref={editor} className="control chat-editor" role="textbox" aria-labelledby={label}
+          aria-describedby={`${label}-help`} aria-multiline="true" aria-readonly={sending}
+          contentEditable={sending ? 'false' : 'plaintext-only'}
+          tabIndex={0} enterKeyHint="send"
+          onInput={event => {
+            if (!composing.current) readDraft(event.currentTarget);
+          }}
+          onCompositionStart={() => { composing.current = true; }}
+          onCompositionEnd={event => {
+            composing.current = false;
+            readDraft(event.currentTarget);
+          }}
+          onKeyDown={event => {
+            if (event.key !== 'Enter' || event.shiftKey || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+            event.preventDefault();
+            event.currentTarget.closest('form').requestSubmit();
+          }}
+          onPaste={event => {
+            event.preventDefault();
+            const text = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
+            const inserted = limitText(text, remainingCharacters(event.currentTarget));
+            // Use the editing command to retain the browser's undo history.
+            if (inserted) document.execCommand('insertText', false, inserted);
+          }}
+          onDrop={event => event.preventDefault()} />
+      </div>
+      <Button type="submit" disabled={!draft.trim() || sending}>{sending ? 'Sending…' : 'Send'}</Button>
+      {error && <p className="col-span-full text-error" role="alert">{error}</p>}
+    </form>
   );
 }
