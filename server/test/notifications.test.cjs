@@ -6,9 +6,9 @@ const { join } = require('node:path');
 const { test } = require('node:test');
 const { DataSource } = require('typeorm');
 const { newToken, tokenHash } = require('../dist/credentials.js');
-const { openDatabase } = require('../dist/database.js');
+const { Database, openDatabase } = require('../dist/database.js');
 const { createApp } = require('../dist/main.js');
-const { MemberNotificationSetup1760000000016 } = require('../dist/migration.js');
+const migrations = require('../dist/migration.js');
 const { Notifications, queueNotification } = require('../dist/notifications.js');
 
 function subscription(token, path = 'wp') {
@@ -107,34 +107,56 @@ test('the same Web Push key survives a server restart', async t => {
   assert.equal(await keyAfterStart(), await keyAfterStart());
 });
 
-test('the notification setup migration preserves in-progress profiles and sessions', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-setup-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const path = join(directory, 'setup.sqlite');
-  const db = await openDatabase(path);
-  await db.onApplicationShutdown();
-  const legacy = new DataSource({
-    type: 'better-sqlite3', database: path, migrations: [MemberNotificationSetup1760000000016],
-  });
-  await legacy.initialize();
-  try {
-    await legacy.undoLastMigration();
-    await legacy.query(`INSERT INTO members(id, username, display_name, password_hash, setup_required, setup_step)
-      VALUES (1, 'partial', 'Member in Setup', '', 1, 7), (2, 'complete', 'Existing Member', '', 0, 0)`);
-    await legacy.query('INSERT INTO sessions VALUES (?, 1, ?)', ['legacy-session', Date.now() + 3600]);
-  } finally {
-    await legacy.destroy();
-  }
-  const upgraded = await openDatabase(path);
-  try {
-    const profiles = await upgraded.run(tx => tx.query('SELECT display_name, setup_required, setup_step FROM members ORDER BY id'));
-    assert.deepEqual(profiles, [
-      { display_name: 'Member in Setup', setup_required: 1, setup_step: 7 },
-      { display_name: 'Existing Member', setup_required: 0, setup_step: 0 },
-    ]);
-    assert.deepEqual(await upgraded.run(tx => tx.query('SELECT token_hash FROM sessions')), [{ token_hash: 'legacy-session' }]);
-  } finally {
-    await upgraded.onApplicationShutdown();
+test('upgrading either branch preserves setup progress, sessions and existing push keys', async t => {
+  const {
+    MemberSetupOnNextOpen1760000000015, MemberSetupCrewCode1760000000016,
+    PushNotifications1760000000015, MemberNotificationSetup1760000000016,
+  } = migrations;
+  for (const setupFirst of [true, false]) {
+    await t.test(setupFirst ? 'existing setup improvements' : 'existing notifications', async sub => {
+      const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-setup-'));
+      sub.after(() => rm(directory, { recursive: true, force: true }));
+      const path = join(directory, 'setup.sqlite');
+      const pending = setupFirst
+        ? [PushNotifications1760000000015, MemberNotificationSetup1760000000016]
+        : [MemberSetupOnNextOpen1760000000015, MemberSetupCrewCode1760000000016];
+      const legacy = await new DataSource({
+        type: 'better-sqlite3', database: path, migrationsRun: true,
+        migrations: Object.values(migrations).filter(migration => !pending.includes(migration)),
+      }).initialize();
+      const step = setupFirst ? 7 : 8;
+      let previousKey;
+      try {
+        await legacy.query(`INSERT INTO members(id, username, display_name, password_hash, setup_required, setup_step)
+          VALUES (1, 'partial', 'Member in Setup', '', 1, ?), (2, 'complete', 'Existing Member', '', 0, 0),
+                 (3, 'crew-code', 'At The Crew Code', '', 1, 1)`, [step]);
+        await legacy.query('INSERT INTO sessions VALUES (?, 1, ?)', ['legacy-session', Date.now() + 3_600_000]);
+        if (setupFirst) {
+          await legacy.query('UPDATE members SET setup_on_next_open = 1 WHERE id = 2');
+          await legacy.query('UPDATE members SET setup_at_crew_code = 1 WHERE id = 3');
+        } else {
+          const identity = await new Notifications(new Database(legacy)).keys();
+          previousKey = identity.publicKey;
+        }
+      } finally {
+        await legacy.destroy();
+      }
+      const upgraded = await openDatabase(path);
+      try {
+        const profiles = await upgraded.run(tx => tx.query(`
+          SELECT setup_required, setup_step, setup_on_next_open, setup_at_crew_code FROM members ORDER BY id
+        `));
+        assert.deepEqual(profiles, [
+          { setup_required: 1, setup_step: step, setup_on_next_open: 0, setup_at_crew_code: 0 },
+          { setup_required: 0, setup_step: 0, setup_on_next_open: Number(setupFirst), setup_at_crew_code: 0 },
+          { setup_required: 1, setup_step: 1, setup_on_next_open: 0, setup_at_crew_code: Number(setupFirst) },
+        ]);
+        assert.deepEqual(await upgraded.run(tx => tx.query('SELECT token_hash FROM sessions')), [{ token_hash: 'legacy-session' }]);
+        if (previousKey) assert.equal((await new Notifications(upgraded).keys()).publicKey, previousKey);
+      } finally {
+        await upgraded.onApplicationShutdown();
+      }
+    });
   }
 });
 

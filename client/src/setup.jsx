@@ -11,13 +11,15 @@ import { MeetupAreas, profileChanges, profileForm, ProfilePhotoPicker, SharingFi
 import { photoPrefix } from './profile-photo.js';
 import { Brand, Button, Feedback, Field, Loading, RequestError } from './ui.jsx';
 
+const notificationsStepId = 8;
 const steps = [
   {
+    id: 1,
     title: 'Welcome to Virtue Crew',
-    summary: 'We’re glad you’re here. Whether you’re at Virtue now or have spent time here before, we’re a crew of people in recovery who support each other and stay connected.',
-    invitation: 'This is an invite-only space. You choose what you share. When you’re ready, say hello to the crew.',
-    groupNorm: 'Just like in a treatment group, what’s said in the crew stays in the crew.',
-    independence: 'Virtue Crew is independent. It is not affiliated with or endorsed by Virtue Recovery Center. No Virtue Recovery Center staff are members or have access to the site.',
+    summary: 'We’re glad you’re here. Virtue Crew is a community of people in recovery who share a connection to Virtue and are here to support one another.',
+    groupNorm: 'This is an invite-only space. Just like in a treatment group, we ask everyone to respect each other’s privacy and keep what’s shared within the crew.',
+    invitation: 'Share as much or as little as you like. When you’re ready, say hello.',
+    independence: 'Virtue Crew is independent and is not affiliated with or endorsed by Virtue Recovery Center. No Virtue Recovery Center staff are members or have access to the site.',
     featuresTitle: 'What you can do with Virtue Crew',
     features: [
       {
@@ -48,10 +50,25 @@ const steps = [
     ],
   },
   {
+    id: 'crewCode',
+    title: 'The Crew Code',
+    summary: 'This is our space. Let’s keep it a place where everyone feels comfortable, respected, and supported.',
+    rules: [
+      ['Keep it in the crew.', 'Respect each other’s privacy. Don’t share screenshots, conversations, or personal information outside the crew. While confidentiality is a shared expectation, it cannot be guaranteed. Be mindful of what you choose to share.'],
+      ['Speak from experience.', 'Share what’s worked for you. Listen without judgment, and avoid telling others how they should recover.'],
+      ['Respect each other.', 'We’re all at different points in our recovery. There’s no competition, hierarchy, or single right way to recover.'],
+      ['Come as you are.', 'You don’t have to be having a good day to be here. It’s okay to struggle, ask for support, or simply listen.'],
+      ['Protect the space.', 'No harassment, discrimination, solicitation, or promotion of substance use.'],
+      ['Know our limits.', 'We’re peers, not professionals acting in a clinical capacity. The crew is not a substitute for treatment, medical advice, or emergency support.'],
+    ],
+  },
+  {
+    id: 2,
     title: 'What should the crew call you?',
     summary: 'You can change your display name anytime in your Profile Settings.',
   },
   {
+    id: 3,
     title: 'How your free time works',
     summary: 'Your exact hours stay private. We use them to suggest meetup times, and you choose whether to go.',
     followUp: 'On the next screen, you can add your free time or skip it for now. You can add or change your hours anytime in My Free Time.',
@@ -70,22 +87,26 @@ const steps = [
     ],
   },
   {
+    id: 4,
     title: 'Add your free time',
     summary: 'Times are shown in Pacific time. Your exact hours stay private. You can update your availability anytime in My Free Time.',
   },
   {
+    id: 5,
     title: 'Where would you like to meet?',
     summary: 'Choose any areas that work for you, including Virtual. Your choices are private and you can change them anytime in your Profile Settings.',
   },
   {
+    id: 6,
     title: 'Choose what you share',
     summary: 'Your phone number and email are optional. You choose who can see each one. You can change these choices anytime in your Profile Settings.',
   },
   {
+    id: 7,
     title: 'Tell the crew a little about you',
     summary: 'Only crew members can see your bio. You can leave this blank for now. You can add or edit your bio anytime in your Profile Settings.',
   },
-  { title: 'Notifications', summary: notificationSummary },
+  { id: notificationsStepId, title: 'Notifications', summary: notificationSummary },
 ];
 
 const sharingKeys = [
@@ -98,12 +119,19 @@ export function SetupWizard() {
   const { member, setMember, api, crew } = useOutletContext();
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const [step, setStep] = useState(member.setupStep || 1);
-  const notifications = useNotifications(api, member.id, step === steps.length);
+  const [stepIndex, setStepIndex] = useState(() => {
+    if (member.setupOnNextOpen || !member.setupStep) return 0;
+    const resumeId = member.setupAtCrewCode ? 'crewCode' : member.setupStep;
+    return steps.findIndex(({ id }) => id === resumeId);
+  });
   const save = useAction();
   const shell = useRef(null);
   const heading = useRef(null);
-  const title = steps[step - 1].title;
+  const step = steps[stepIndex];
+  const notifications = useNotifications(api, member.id, step.id === notificationsStepId);
+  const closeDisabled = save.pending || member.setupOnNextOpen || notifications.action.pending;
+  const { title } = step;
+  const nextStep = steps[stepIndex + 1];
 
   useLayoutEffect(() => {
     const viewport = window.visualViewport;
@@ -116,7 +144,16 @@ export function SetupWizard() {
     return () => viewport.removeEventListener('resize', resize);
   }, []);
 
+  async function startScheduledSetup() {
+    const updated = await api('/me/setup/start', { method: 'POST' });
+    if (heading.current) setMember(updated);
+  }
+
   useLayoutEffect(() => {
+    if (member.setupOnNextOpen) {
+      save.run(startScheduledSetup);
+      return;
+    }
     if (member.setupStep) return;
     save.run(async () => {
       const updated = await api('/me', { method: 'PATCH', body: { setupStep: 1 } });
@@ -131,15 +168,19 @@ export function SetupWizard() {
   }, [title]);
 
   async function advance(values = {}, skippedFreeTime) {
-    const finished = step === steps.length;
-    const body = { ...values, setupStep: finished ? 0 : step + 1 };
+    if (member.setupOnNextOpen) await startScheduledSetup();
+    const body = { ...values, setupStep: nextStep?.id ?? 0 };
+    if (nextStep?.id === 'crewCode') {
+      body.setupStep = 1;
+      body.setupAtCrewCode = true;
+    }
     if (skippedFreeTime !== undefined) body.setupSkippedFreeTime = skippedFreeTime;
 
     const updated = await api('/me', { method: 'PATCH', body });
     if (!heading.current) return;
     setMember(updated);
-    if (finished) navigate(setupDestination(params, updated), { replace: true, state: { setupComplete: true } });
-    else setStep(step + 1);
+    if (nextStep) setStepIndex(stepIndex + 1);
+    else navigate(setupDestination(params, updated), { replace: true, state: { setupComplete: true } });
   }
 
   return (
@@ -147,25 +188,26 @@ export function SetupWizard() {
       <header className="setup-header">
         <div className="flex items-center justify-between gap-2">
           <Brand />
-          {save.pending || notifications.action.pending ? <Button variant="setup-close" disabled>Close setup</Button> : (
+          {closeDisabled ? <Button variant="setup-close" disabled>Close setup</Button> : (
             <Link to="/profile" state={params.has('next') ? { setupSearch: params.toString() } : undefined}
               className="button setup-close">Close setup</Link>
           )}
         </div>
-        <p className="eyebrow mt-1" id="setup-step-count">Step {step} of {steps.length}</p>
+        <p className="eyebrow mt-1" id="setup-step-count">Step {stepIndex + 1} of {steps.length}</p>
         <h1 id="setup-title" ref={heading} tabIndex={-1} aria-describedby="setup-step-count">{title}</h1>
-        <progress className="setup-progress" aria-label="Setup progress" value={step} max={steps.length} />
+        <progress className="setup-progress" aria-label="Setup progress" value={stepIndex + 1} max={steps.length} />
       </header>
-      <SetupStep key={step} step={step} member={member} crew={crew} api={api} save={save} notifications={notifications}
-        advance={advance} back={() => {
+      <SetupStep key={step.id} data={step} member={member} crew={crew} api={api} save={save} notifications={notifications}
+        advance={advance} finished={!nextStep} back={() => {
           save.clear();
-          setStep(step - 1);
+          setStepIndex(stepIndex - 1);
         }} />
     </div>
   );
 }
 
-function SetupStep({ step, member, crew, api, save, advance, back, notifications }) {
+function SetupStep({ data, member, crew, api, save, advance, back, finished, notifications }) {
+  const { id: step, summary, groupNorm, invitation, independence, featuresTitle, features, followUp, rules } = data;
   const [initial] = useState(() => profileForm(member));
   const form = useHookstate(() => profileForm({
     ...member, displayName: step === 2 && member.setupNamePending ? '' : member.displayName,
@@ -193,16 +235,30 @@ function SetupStep({ step, member, crew, api, save, advance, back, notifications
     });
   }
 
-  const { summary, invitation, groupNorm, independence, featuresTitle, features, followUp } = steps[step - 1];
   return (
     <>
       <main className="setup-wizard" aria-labelledby="setup-title" tabIndex={0}>
         <div className="mb-5">
           <p className="subtitle">{summary}</p>
-          {invitation && <p className="subtitle mt-3">{invitation}</p>}
           {groupNorm && <p className="subtitle mt-3">{groupNorm}</p>}
-          {independence && <p className="subtitle mt-3">{independence}</p>}
+          {invitation && <p className="subtitle mt-3">{invitation}</p>}
+          {independence && (
+            <>
+              <hr className="my-4 border-border" />
+              <p className="subtitle mt-3">{independence}</p>
+            </>
+          )}
         </div>
+        {rules && (
+          <div className="grid gap-4">
+            {rules.map(([title, description]) => (
+              <div key={title}>
+                <h2>{title}</h2>
+                <p className="mt-1 text-muted">{description}</p>
+              </div>
+            ))}
+          </div>
+        )}
         {features && (
           <section className="panel" aria-labelledby="setup-features">
             <h2 id="setup-features">{featuresTitle}</h2>
@@ -250,7 +306,7 @@ function SetupStep({ step, member, crew, api, save, advance, back, notifications
                 </ProfilePhotoPicker>
               </>
             )}
-            {step === steps.length && <NotificationSettings notifications={notifications} disabled={pending} />}
+            {step === notificationsStepId && <NotificationSettings notifications={notifications} disabled={pending} />}
           </form>
         )}
       </main>
@@ -259,10 +315,10 @@ function SetupStep({ step, member, crew, api, save, advance, back, notifications
         <div className="setup-actions">
           <Button variant="quiet" disabled={pending || step === 1} onClick={back}>Back</Button>
           <div className="ml-auto flex flex-wrap justify-end gap-2">
-            {step >= 4 && step < 7 && <Button variant="quiet" disabled={pending}
+            {[4, 5, 6].includes(step) && <Button variant="quiet" disabled={pending}
               onClick={() => save.run(() => advance({}, step === 4 ? true : undefined))}>Skip for now</Button>}
             <Button type="submit" form={setupFormId} disabled={pending || (step === 4 && !availability.data)}>
-              {step === steps.length ? 'Finish setup' : 'Continue'}
+              {finished ? 'Finish setup' : 'Continue'}
             </Button>
           </div>
         </div>

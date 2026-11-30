@@ -17,7 +17,7 @@ import { isoWindow, type Window } from './schedule';
 
 const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin', 'Virtual'];
 const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'phoneAudience', 'emailAudience',
-  'phoneMemberIds', 'emailMemberIds', 'shareChat', 'areas', 'photo', 'aboutMe', 'setupStep', 'setupSkippedFreeTime'];
+  'phoneMemberIds', 'emailMemberIds', 'shareChat', 'areas', 'photo', 'aboutMe', 'setupStep', 'setupAtCrewCode', 'setupSkippedFreeTime'];
 const linkLifetime = 24 * 60 * 60 * 1000;
 const readChangelog = async () => require('./changelog.json');
 
@@ -104,7 +104,9 @@ async function profile(db: EntityManager, member: Member) {
     isAdmin: Boolean(member.is_admin),
     hasEditedProfile: Boolean(member.has_edited_profile),
     setupStep: member.setup_step,
+    setupAtCrewCode: member.setup_step === 1 && Boolean(member.setup_at_crew_code),
     setupRequired: Boolean(member.setup_required),
+    setupOnNextOpen: Boolean(member.setup_on_next_open),
     setupNamePending: Boolean(member.setup_name_pending),
     setupSkippedFreeTime: Boolean(member.setup_skipped_free_time),
   };
@@ -195,6 +197,19 @@ export class MemberController {
     return this.accounts.asMember(request, profile);
   }
 
+  @Post('me/setup/start')
+  @HttpCode(200)
+  startScheduledSetup(@Req() request: Request) {
+    return this.accounts.asMember(request, async (db, member) => {
+      if (!member.setup_on_next_open) return profile(db, member);
+      const [updated] = await db.query<Member[]>(
+        'UPDATE members SET setup_step = 1, setup_at_crew_code = 0, setup_on_next_open = 0 WHERE id = ? RETURNING *',
+        [member.id],
+      );
+      return profile(db, updated);
+    }, { transaction: true });
+  }
+
   @Patch('me')
   updateMe(@Req() request: Request, @Body() raw: unknown) {
     return this.accounts.asMember(request, async (db, member) => {
@@ -211,6 +226,8 @@ export class MemberController {
         }
         setupStep = value === 0 ? 0 : Math.max(setupStep, value);
       }
+      const atCrewCode = 'setupAtCrewCode' in body && flag(body.setupAtCrewCode, 'Setup at The Crew Code');
+      const setupAtCrewCode = setupStep === 1 && (atCrewCode || (member.setup_step === 1 && member.setup_at_crew_code));
       const setupNamePending = 'displayName' in body ? 0 : member.setup_name_pending;
       if (setupNamePending && (body.setupStep === 0 || ('setupStep' in body && setupStep > 2))) {
         throw new BadRequestException('Choose a display name to continue setup.');
@@ -241,13 +258,13 @@ export class MemberController {
         UPDATE members SET display_name = ?, phone = ?, email = ?, about_me = ?,
           phone_audience = ?, email_audience = ?, share_phone = ?, share_email = ?,
           share_chat = ?, areas = ?, has_edited_profile = has_edited_profile OR ?,
-          setup_step = ?, setup_required = ?, setup_skipped_free_time = ?, setup_name_pending = ?,
+          setup_step = ?, setup_at_crew_code = ?, setup_required = ?, setup_skipped_free_time = ?, setup_name_pending = ?,
           seed_profile_edited = seed_profile_edited OR (is_seeded AND ?), seed_fields = ?
         WHERE id = ? RETURNING *
       `, [display, phone, email, aboutMe, phoneSharing.audience, emailSharing.audience,
         Number(phoneSharing.audience === 'everyone'), Number(emailSharing.audience === 'everyone'), shareChat, areas,
         Number(body.setupStep === 0 || !('setupStep' in body) || 'displayName' in body),
-        setupStep, body.setupStep === 0 ? 0 : member.setup_required, skippedFreeTime, setupNamePending,
+        setupStep, Number(setupAtCrewCode), body.setupStep === 0 ? 0 : member.setup_required, skippedFreeTime, setupNamePending,
         Number(changed.length > 0 || phoneSharing.grantsChanged || emailSharing.grantsChanged || 'photo' in body),
         JSON.stringify(untouched.filter(field => !changed.includes(field))), member.id]);
       return profile(db, updated);
@@ -378,6 +395,17 @@ export class AdminController {
       const members = await db.query<Member[]>('SELECT * FROM members ORDER BY username COLLATE NOCASE');
       return members.map(adminMember);
     }, { admin: true });
+  }
+
+  @Post('members/:id/setup')
+  @HttpCode(204)
+  scheduleSetup(@Req() request: Request, @Param('id') memberId: string) {
+    return this.accounts.asMember(request, async db => {
+      const [member] = await db.query<Member[]>('SELECT * FROM members WHERE id = ?', [id(memberId)]);
+      if (!member) throw new NotFoundException('Member not found.');
+      if (!member.active) throw new ConflictException('Setup can only be scheduled for active members.');
+      await db.query('UPDATE members SET setup_on_next_open = 1 WHERE id = ?', [member.id]);
+    }, { admin: true, transaction: true });
   }
 
   @Patch('members/:id')
