@@ -795,7 +795,9 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   const features = page.getByRole('region', { name: 'What you can do with Virtue Crew' });
   await expect(features.getByRole('heading', { level: 2 })).toHaveText('What you can do with Virtue Crew');
   const featureHeadings = features.getByRole('heading', { level: 3 });
-  await expect(featureHeadings).toHaveText(['Chat', 'Meetups']);
+  await expect(featureHeadings).toHaveText(['Stay Connected', 'Chat', 'Meetups', 'Reach Out']);
+  const stayConnected = features.getByText('Staying connected is one of the most important parts of recovery. Virtue Crew helps us keep in touch and support each other in staying sober.', { exact: true });
+  const reachOut = features.getByText('Need someone to talk to? Open Crew and look for the ‘Available to call’ badge. Members choose when to show it.', { exact: true });
   await expect(features.getByRole('link')).toHaveCount(0);
   await expect(features.getByRole('button')).toHaveCount(0);
   await expect(features.locator('[tabindex]')).toHaveCount(0);
@@ -807,13 +809,16 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   for (const viewport of [{ width: 320, height: 425 }, { width: 1200, height: 768 }]) {
     await page.setViewportSize(viewport);
     await expect.poll(() => featureHeadings.evaluateAll(headings => {
-      const [first, second] = headings.map(heading => heading.getBoundingClientRect());
-      return second.y > first.bottom && second.x === first.x;
+      const positions = headings.map(heading => heading.getBoundingClientRect());
+      return positions.every((row, index) => index === 0 ||
+        (row.y > positions[index - 1].bottom && row.x === positions[0].x));
     })).toBe(true);
     await groupNorm.scrollIntoViewIfNeeded();
     await expect(groupNorm).toBeInViewport({ ratio: 1 });
-    await featureHeadings.last().scrollIntoViewIfNeeded();
-    await expect(featureHeadings.last()).toBeInViewport();
+    await stayConnected.scrollIntoViewIfNeeded();
+    await expect(stayConnected).toBeInViewport({ ratio: 1 });
+    await reachOut.scrollIntoViewIfNeeded();
+    await expect(reachOut).toBeInViewport({ ratio: 1 });
     await independence.scrollIntoViewIfNeeded();
     await expect(independence).toBeInViewport({ ratio: 1 });
     await expect(heading).toBeInViewport();
@@ -821,7 +826,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
     await expect(next).toBeInViewport();
   }
   await page.setViewportSize({ width: 320, height: 425 });
-  const welcome = page.getByText('We’re glad you’re here. Whether you’re at Virtue now or have spent time here before, we’re a crew of people in recovery who support each other.', { exact: true });
+  const welcome = page.getByText('We’re glad you’re here. Whether you’re at Virtue now or have spent time here before, we’re a crew of people in recovery who support each other and stay connected.', { exact: true });
   const invitation = page.getByText('This is an invite-only space. You choose what you share. When you’re ready, say hello to the crew.', { exact: true });
   const welcomeBox = await welcome.boundingBox();
   expect((await invitation.boundingBox()).y).toBeGreaterThan(welcomeBox.y + welcomeBox.height);

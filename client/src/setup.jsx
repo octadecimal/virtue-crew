@@ -1,5 +1,5 @@
 import { useHookstate } from '@hookstate/core';
-import { Calendar, CalendarDays, MessageCircle, Repeat } from 'lucide-react';
+import { Calendar, CalendarDays, MessageCircle, Phone, Repeat, UsersRound } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
@@ -13,11 +13,16 @@ import { Brand, Button, Feedback, Field, Loading, RequestError } from './ui.jsx'
 const steps = [
   {
     title: 'Welcome to Virtue Crew',
-    summary: 'We’re glad you’re here. Whether you’re at Virtue now or have spent time here before, we’re a crew of people in recovery who support each other.',
+    summary: 'We’re glad you’re here. Whether you’re at Virtue now or have spent time here before, we’re a crew of people in recovery who support each other and stay connected.',
     invitation: 'This is an invite-only space. You choose what you share. When you’re ready, say hello to the crew.',
     groupNorm: 'Just like in a treatment group, what’s said in the crew stays in the crew.',
     independence: 'Virtue Crew is independent. It is not affiliated with or endorsed by Virtue Recovery Center. No Virtue Recovery Center staff are members or have access to the site.',
     features: [
+      {
+        title: 'Stay Connected',
+        Icon: UsersRound,
+        description: 'Staying connected is one of the most important parts of recovery. Virtue Crew helps us keep in touch and support each other in staying sober.',
+      },
       {
         title: 'Chat',
         Icon: MessageCircle,
@@ -27,6 +32,11 @@ const steps = [
         title: 'Meetups',
         Icon: CalendarDays,
         description: 'Plan a meetup. We use the crew’s free time to suggest days and times that work for the most people.',
+      },
+      {
+        title: 'Reach Out',
+        Icon: Phone,
+        description: 'Need someone to talk to? Open Crew and look for the ‘Available to call’ badge. Members choose when to show it.',
       },
     ],
   },
