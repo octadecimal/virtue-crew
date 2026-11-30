@@ -234,7 +234,7 @@ function AdminSection({ section }) {
         body: { kind, ...details },
       });
       if (invites) setRecipientName('');
-      generated.set(link);
+      generated.set({ ...link, memberId: details.memberId ?? null });
       links.refresh();
     }, invites ? 'Invitation link generated.' : 'Password reset link generated.');
   }
@@ -250,6 +250,11 @@ function AdminSection({ section }) {
       generated.set(null);
       links.refresh();
     }, invites ? 'Invitation revoked.' : 'Reset link revoked.');
+  }
+
+  function refreshAfterDeletion(id) {
+    if (generated.get()?.memberId === id) generated.set(null);
+    links.refresh();
   }
 
   const current = generated.get();
@@ -276,7 +281,7 @@ function AdminSection({ section }) {
             </form>
           </div>
         </>
-      ) : <Members generate={generate} generating={action.pending} />}
+      ) : <Members generate={generate} generating={action.pending} onDeleted={refreshAfterDeletion} />}
       {current && <NewLink key={current.token} current={current} invite={invites} />}
       <Feedback action={action} className="mb-5" />
       <div className="section-heading">
@@ -341,10 +346,11 @@ function NewLink({ current, invite }) {
   );
 }
 
-function Members({ generate, generating }) {
+function Members({ generate, generating, onDeleted }) {
   const { api, member, crew } = useOutletContext();
   const { data, error, refresh } = useResource('/admin/members', api);
   const action = useAction();
+  const canDelete = member.username.toLowerCase() === 'dylanh';
 
   function update(id, body, feedback) {
     action.run(async () => {
@@ -352,6 +358,15 @@ function Members({ generate, generating }) {
       refresh();
       if ('active' in body) crew.refresh();
     }, feedback);
+  }
+
+  function remove(id) {
+    action.run(async () => {
+      await api(`/admin/members/${id}`, { method: 'DELETE' });
+      refresh();
+      crew.refresh();
+      onDeleted(id);
+    }, 'Member account permanently deleted.');
   }
 
   return (
@@ -373,37 +388,45 @@ function Members({ generate, generating }) {
               </div>
               <p className="hint break-all">@{person.username}</p>
               {person.operatorManaged && <p className="hint">Account access is managed by the operator.</p>}
-              {!person.active && !person.operatorManaged && (
-                <div className="mt-3">
-                  <ConfirmAction title="Reactivate member" action={action}
-                    description={person.isAdmin
-                      ? `${person.displayName} will be able to sign in again with their existing admin access.`
-                      : `${person.displayName} will be able to sign in to Virtue Crew again.`}
-                    onConfirm={() => update(person.id, { active: true }, 'Member reactivated.')}>
-                    Reactivate member
-                  </ConfirmAction>
-                </div>
-              )}
-              {person.active && !person.operatorManaged && (
+              {!person.operatorManaged && (
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <Button variant="quiet" disabled={generating || action.pending} onClick={() => generate({ memberId: person.id })}>
-                    Generate reset link
-                  </Button>
-                  {person.id !== member.id && (
+                  {person.active ? (
                     <>
-                      <ConfirmAction title={person.isAdmin ? 'Remove admin access' : 'Grant admin access'} action={action}
-                        description={person.isAdmin
-                          ? `${person.displayName} will keep their member account but can no longer manage access.`
-                          : `${person.displayName} will be able to manage crew access and issue password reset links.`}
-                        onConfirm={() => update(person.id, { isAdmin: !person.isAdmin }, 'Member access updated.')}>
-                        {person.isAdmin ? 'Remove admin access' : 'Grant admin access'}
-                      </ConfirmAction>
-                      <ConfirmAction title="Deactivate member" action={action}
-                        description={`${person.displayName} will lose access to Virtue Crew and their active sessions will end.`}
-                        onConfirm={() => update(person.id, { active: false }, 'Member deactivated.')}>
-                        Deactivate member
-                      </ConfirmAction>
+                      <Button variant="quiet" disabled={generating || action.pending}
+                        onClick={() => generate({ memberId: person.id })}>
+                        Generate reset link
+                      </Button>
+                      {person.id !== member.id && <>
+                        <ConfirmAction title={person.isAdmin ? 'Remove admin access' : 'Grant admin access'} action={action}
+                          description={person.isAdmin
+                            ? `${person.displayName} will keep their member account but can no longer manage access.`
+                            : `${person.displayName} will be able to manage crew access and issue password reset links.`}
+                          onConfirm={() => update(person.id, { isAdmin: !person.isAdmin }, 'Member access updated.')}>
+                          {person.isAdmin ? 'Remove admin access' : 'Grant admin access'}
+                        </ConfirmAction>
+                        <ConfirmAction title="Deactivate member" action={action}
+                          description={`${person.displayName} will lose access to Virtue Crew and their active sessions will end.`}
+                          onConfirm={() => update(person.id, { active: false }, 'Member deactivated.')}>
+                          Deactivate member
+                        </ConfirmAction>
+                      </>}
                     </>
+                  ) : (
+                    <ConfirmAction title="Reactivate member" action={action}
+                        description={person.isAdmin
+                          ? `${person.displayName} will be able to sign in again with their existing admin access.`
+                          : `${person.displayName} will be able to sign in to Virtue Crew again.`}
+                        onConfirm={() => update(person.id, { active: true }, 'Member reactivated.')}>
+                      Reactivate member
+                    </ConfirmAction>
+                  )}
+                  {canDelete && person.id !== member.id && (
+                    <ConfirmAction title={`Permanently delete @${person.username}?`} action={action}
+                      variant="danger-quiet" confirmVariant="danger" confirmLabel="Permanently delete account" disabled={generating}
+                      description={`This removes ${person.displayName}’s account, profile, group messages, direct conversations, availability, RSVPs, and access links. Meetups ${person.displayName} organized will also be deleted, including everyone’s responses. This cannot be undone.`}
+                      onConfirm={() => remove(person.id)}>
+                      Delete account…
+                    </ConfirmAction>
                   )}
                 </div>
               )}

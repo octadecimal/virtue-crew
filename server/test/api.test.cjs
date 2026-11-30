@@ -324,6 +324,166 @@ async function rootFixture(t, password = 'root-test-password') {
   return { call, admin, path, verifierPath, verifier };
 }
 
+test('permanent member deletion is root-only and removes linked data atomically', async t => {
+  const { call, admin, path } = await rootFixture(t);
+  const { cookie: root } = await call('/auth/login', {
+    method: 'POST', body: { username: 'dylanh', password: 'root-test-password' },
+  });
+  const { cookie: alex } = await register(call, await invite(call, admin), 'alexr');
+  const { cookie: inactive } = await register(call, await invite(call, root), 'inactive-peer');
+  const { data: members } = await call('/admin/members', { cookie: root });
+  const memberId = username => members.find(member => member.username === username).id;
+  const [alexId, adminId, rootId, inactiveId] = ['alexr', 'crew-admin', 'dylanh', 'inactive-peer'].map(memberId);
+  const remove = (cookie, id = alexId, headers) => call('/admin/members/' + id, { method: 'DELETE', cookie, headers });
+
+  assert.equal((await remove()).status, 401);
+  assert.equal((await remove(alex)).status, 403);
+  assert.equal((await remove(admin)).status, 403);
+  assert.equal((await remove(root, rootId)).status, 403);
+  assert.equal((await remove(root, 999)).status, 404);
+  assert.equal((await remove(root, 'invalid')).status, 400);
+  assert.equal((await remove(root, alexId, { Origin: 'https://foreign.example' })).status, 403);
+  assert.equal((await call('/admin/members/' + inactiveId, {
+    method: 'PATCH', cookie: admin, body: { active: false },
+  })).status, 200);
+
+  const db = await openDatabase(path);
+  try {
+    const read = sql => db.run(connection => connection.query(sql));
+    await db.run(sql => sql.transaction(async tx => {
+      for (const member of [alexId, adminId]) {
+        await tx.query("INSERT INTO member_photos(member_id, version, jpeg) VALUES (?, 'v1', X'FF')", [member]);
+        await tx.query('INSERT INTO member_availability(member_id, start, end) VALUES (?, 1, 2)', [member]);
+      }
+      await tx.query(`INSERT INTO meetups(id, title, start_date, end_date, duration_minutes, organizer_id)
+        VALUES (1, 'Hosted by Alex', '2026-12-01', '2026-12-01', 60, ?),
+               (2, 'Hosted by admin', '2026-12-01', '2026-12-01', 60, ?)`, [alexId, adminId]);
+      await tx.query(`INSERT INTO meetup_rsvps(meetup_id, proposal_version, member_id, answer)
+        VALUES (1, 1, ?, 'yes'), (2, 1, ?, 'yes'), (2, 1, ?, 'maybe')`, [adminId, alexId, rootId]);
+      await tx.query(`INSERT INTO member_contact_grants(owner_id, field, member_id)
+        VALUES (?, 'phone', ?), (?, 'phone', ?), (?, 'email', ?)`,
+      [alexId, adminId, adminId, alexId, adminId, rootId]);
+      await tx.query(`INSERT INTO chat_messages(sender_id, client_id, member_low, member_high, body, created_at)
+        VALUES (?, 'group-a', NULL, NULL, 'Alex group', 1), (?, 'group-b', NULL, NULL, 'Admin group', 1),
+               (?, 'dm-a', ?, ?, 'To Alex', 1), (?, 'dm-b', ?, ?, 'From Alex', 1),
+               (?, 'dm-c', ?, ?, 'Unrelated DM', 1)`,
+      [alexId, adminId, adminId, adminId, alexId, alexId, adminId, alexId, adminId, adminId, rootId]);
+      await tx.query(`INSERT INTO access_links(token_hash, kind, target_id, created_by, created_at, expires_at)
+        VALUES ('keep', 'invite', NULL, ?, 1, 2), ('alex-invite', 'invite', NULL, ?, 1, 2),
+               ('alex-reset', 'reset', ?, ?, 1, 2)`, [adminId, alexId, alexId, adminId]);
+      await tx.query(`CREATE TRIGGER block_alex_deletion BEFORE DELETE ON members WHEN OLD.id = ${alexId}
+        BEGIN SELECT RAISE(ABORT, 'test deletion rollback'); END`);
+    }));
+    const tables = ['members', 'member_photos', 'member_availability', 'meetups', 'meetup_rsvps', 'chat_messages',
+      'member_contact_grants', 'access_links', 'sessions'];
+    const snapshot = () => Promise.all(tables.map(table => read('SELECT * FROM ' + table)));
+    const before = await snapshot();
+    assert.equal((await remove(root)).status, 500);
+    assert.deepEqual(await snapshot(), before);
+    await read('DROP TRIGGER block_alex_deletion');
+
+    assert.equal((await remove(root)).status, 204);
+    assert.equal((await call('/me', { cookie: alex })).status, 401);
+    assert.equal((await call('/auth/login', { method: 'POST', body: { username: 'alexr', password: peerPassword } })).status, 401);
+    assert.equal((await call('/crew/' + alexId, { cookie: root })).status, 404);
+    assert.equal((await call('/chat/dm/' + alexId + '/messages', { cookie: admin })).status, 404);
+    assert.deepEqual(await snapshot(), [
+      before[0].filter(row => row.id !== alexId),
+      before[1].filter(row => row.member_id === adminId),
+      before[2].filter(row => row.member_id === adminId),
+      before[3].filter(row => row.id === 2),
+      before[4].filter(row => row.member_id === rootId),
+      before[5].filter(row => ['Admin group', 'Unrelated DM'].includes(row.body)),
+      before[6].filter(row => row.field === 'email'),
+      before[7].filter(row => row.token_hash === 'keep' || row.used_by === inactiveId),
+      before[8].filter(row => row.member_id !== alexId),
+    ]);
+    assert.deepEqual(await read('PRAGMA foreign_key_check'), []);
+    const removedLinkId = before[7].find(link => link.token_hash === 'alex-reset').id;
+    const replacementLink = await invite(call, admin);
+    assert.equal((await call('/admin/links/' + removedLinkId, { cookie: admin, method: 'DELETE' })).status, 404);
+    assert.equal((await call('/links/' + replacementLink)).status, 200);
+    assert.equal((await remove(root, inactiveId)).status, 204);
+    assert.equal((await call('/me', { cookie: inactive })).status, 401);
+    assert.deepEqual((await call('/admin/members', { cookie: root })).data.map(member => member.username),
+      ['crew-admin', 'dylanh']);
+    const { cookie: newMember } = await register(call, await invite(call, root), 'new-member');
+    assert.ok((await call('/me', { cookie: newMember })).data.id > inactiveId);
+    assert.equal((await remove(root, inactiveId)).status, 404);
+  } finally {
+    await db.onApplicationShutdown();
+  }
+});
+
+test('upgrading the admin ID sequences preserves accounts and linked records', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-member-id-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const database = join(directory, 'test.sqlite');
+  const migrations = Object.values(require('../dist/migration.js'));
+  const legacy = await new DataSource({
+    type: 'better-sqlite3',
+    database,
+    migrationsRun: true,
+    migrations: migrations.filter(migration => Number(migration.name.slice(-13)) <= 1760000000012),
+  }).initialize();
+  const tables = ['members', 'sessions', 'access_links', 'member_availability', 'member_photos', 'meetups',
+    'meetup_rsvps', 'member_contact_grants', 'chat_messages'];
+  const snapshot = db => Promise.all(tables.map(table => db.query('SELECT * FROM ' + table)));
+  let before;
+  try {
+    await legacy.query(`INSERT INTO members(id, username, password_hash, display_name, is_admin, root_credential_id)
+      VALUES (1, 'dylanh', '', 'Root', 1, 'operator'), (10, 'AlexR', 'peer-hash', 'Alex', 0, NULL)`);
+    await legacy.query("UPDATE members SET phone_audience = 'selected', about_me = 'About Alex' WHERE id = 10");
+    await legacy.query("INSERT INTO sessions VALUES ('alex-session', 10, 100)");
+    await legacy.query(`INSERT INTO access_links(token_hash, kind, target_id, created_by, created_at, expires_at)
+      VALUES ('alex-link', 'reset', 10, 1, 1, 100)`);
+    await legacy.query('INSERT INTO member_availability(member_id, start, end) VALUES (10, 1, 2)');
+    await legacy.query("INSERT INTO member_photos(member_id, jpeg, version) VALUES (10, X'FF', 'v1')");
+    await legacy.query(`INSERT INTO meetups(id, title, start_date, end_date, duration_minutes, organizer_id)
+      VALUES (30, 'Alex meetup', '2026-12-01', '2026-12-01', 60, 10)`);
+    await legacy.query("INSERT INTO meetup_rsvps VALUES (30, 0, 1, 'yes')");
+    await legacy.query("INSERT INTO member_contact_grants VALUES (10, 'phone', 1)");
+    await legacy.query(`INSERT INTO chat_messages(sender_id, client_id, member_low, member_high, body, created_at)
+      VALUES (10, 'alex-message', 1, 10, 'Private conversation', 1)`);
+    // SQLite quotes names when a table was previously renamed.
+    await legacy.query('ALTER TABLE members RENAME TO prior_members');
+    await legacy.query('ALTER TABLE prior_members RENAME TO members');
+    before = await snapshot(legacy);
+  } finally {
+    await legacy.destroy();
+  }
+
+  const upgraded = await openDatabase(database);
+  try {
+    await upgraded.run(async db => {
+      assert.deepEqual(await snapshot(db), before);
+      assert.deepEqual(await db.query('PRAGMA foreign_keys'), [{ foreign_keys: 1 }]);
+      assert.deepEqual(await db.query('PRAGMA foreign_key_check'), []);
+      await assert.rejects(db.query("INSERT INTO members(username, password_hash, display_name) VALUES ('alexr', '', 'Duplicate')"),
+        /UNIQUE constraint/);
+      const [next] = await db.query(`INSERT INTO members(username, password_hash, display_name)
+        VALUES ('new-member', '', 'New') RETURNING id`);
+      assert.ok(next.id > 10);
+      await db.query('DELETE FROM members WHERE id = ?', [next.id]);
+      const [later] = await db.query(`INSERT INTO members(username, password_hash, display_name)
+        VALUES ('later-member', '', 'Later') RETURNING id`);
+      assert.ok(later.id > next.id);
+    });
+  } finally {
+    await upgraded.onApplicationShutdown();
+  }
+  const rollback = await new DataSource({ type: 'better-sqlite3', database, migrations }).initialize();
+  try {
+    const sequences = () => rollback.query("SELECT * FROM sqlite_sequence WHERE name IN ('members', 'access_links') ORDER BY name");
+    const beforeRollback = await sequences();
+    await rollback.undoLastMigration();
+    await rollback.runMigrations();
+    assert.deepEqual(await sequences(), beforeRollback);
+  } finally {
+    await rollback.destroy();
+  }
+});
+
 test('only the configured root can reset using its existing operator password', async t => {
   const { call, admin, path, verifierPath, verifier } = await rootFixture(t);
   const rootPassword = 'root-test-password';

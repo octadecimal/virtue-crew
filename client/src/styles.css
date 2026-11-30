@@ -344,6 +344,14 @@
     @apply border border-input bg-card text-foreground enabled:hover:bg-secondary;
   }
 
+  .danger {
+    @apply bg-error text-background enabled:hover:bg-error/90;
+  }
+
+  .danger-quiet {
+    @apply border border-error/60 bg-card text-error enabled:hover:bg-error/10;
+  }
+
   .plain {
     @apply px-0 text-foreground enabled:hover:text-primary;
   }

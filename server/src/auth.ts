@@ -105,7 +105,7 @@ export class Accounts {
   asMember<T>(
     request: Pick<IncomingMessage, 'headers'>,
     operation: (db: EntityManager, member: Member) => Promise<T>,
-    options: { admin?: boolean; transaction?: boolean } = {},
+    options: { admin?: boolean; root?: boolean; transaction?: boolean } = {},
   ) {
     const run = async (db: EntityManager) => {
       const [member] = await db.query<Member[]>(`
@@ -114,7 +114,10 @@ export class Accounts {
           AND (m.username <> ? OR m.root_credential_id = ?)
       `, [sessionHash(request), Date.now(), rootUsername, this.database.rootCredential?.id ?? null]);
       if (!member) throw new UnauthorizedException('Sign in to continue.');
-      if (options.admin && !member.is_admin) throw new ForbiddenException('Administrator access is required.');
+      if ((options.admin || options.root) && !member.is_admin) {
+        throw new ForbiddenException('Administrator access is required.');
+      }
+      if (options.root) this.requireRoot(member);
       return operation(db, member);
     };
     return this.database.run(db => options.transaction ? db.transaction(run) : run(db));
@@ -182,13 +185,17 @@ export class Accounts {
     return { username: login };
   }
 
-  private async asRoot(request: Request) {
+  private requireRoot(member: Member) {
     const credential = this.database.rootCredential;
-    const candidate = await this.asMember(request, async (_db, member) => member, { admin: true });
-    if (!credential || !isRootUsername(candidate.username) || candidate.root_credential_id !== credential.id) {
-      throw new ForbiddenException('Only the configured root admin can manage the database.');
+    if (!credential || !isRootUsername(member.username) || member.root_credential_id !== credential.id) {
+      throw new ForbiddenException('Only the configured root admin can perform this action.');
     }
-    return { candidate, credential };
+    return credential;
+  }
+
+  private asRoot(request: Request) {
+    return this.asMember(request, async (_db, candidate) =>
+      ({ candidate, credential: this.requireRoot(candidate) }), { admin: true });
   }
 
   async listDatabaseScenarios(request: Request) {
