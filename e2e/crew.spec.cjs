@@ -245,7 +245,7 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     const editor = member.getByRole('textbox', { name: 'Message', exact: true });
     for (const viewport of [{ width: 320, height: 520 }, { width: 1280, height: 800 }, { width: 900, height: 400 }]) {
       await member.setViewportSize(viewport);
-      expect(await shellZoom()).toBe(1);
+      expect(await shellZoom()).toBe(viewport.width >= 760 ? 1.5 : 1);
       await expect.poll(() => history.evaluate(timeline => ({
         historyScrolls: timeline.scrollHeight > timeline.clientHeight,
         pageFits: document.scrollingElement.scrollWidth <= innerWidth && document.scrollingElement.scrollHeight <= innerHeight,
@@ -346,13 +346,42 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     await expect(member).toHaveURL(`${app.origin}/chat/dm/${author.id}`);
     await expect(history.getByText('Private reply', { exact: true })).toBeVisible();
     await member.setViewportSize({ width: 1280, height: 800 });
-    expect(await shellZoom()).toBe(1);
+    expect(await shellZoom()).toBe(1.5);
     await memberNav.getByRole('link', { name: 'Meetups', exact: true }).click();
     await expect(member.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
     expect(await shellZoom()).toBe(1.5);
   } finally {
     await Promise.all([adminDevice.close(), memberDevice.close()]);
   }
+});
+
+app('desktop chat fits short bubbles to their content and wraps long messages', async ({ app, page, context }) => {
+  await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const shortMessage = 'See you soon.';
+  const longMessage = 'x'.repeat(200);
+  for (const [clientId, body] of [['short', shortMessage], ['long', longMessage]]) {
+    await expect(await context.request.post(`${app.origin}/api/chat/crew/messages`, { data: { body, clientId } })).toBeOK();
+  }
+
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto(`${app.origin}/chat`);
+  const messages = page.getByRole('log').getByRole('listitem');
+  const shortBubble = messages.filter({ hasText: shortMessage });
+  const widthRatio = bubble => bubble.evaluate(node =>
+    node.getBoundingClientRect().width / node.parentElement.getBoundingClientRect().width);
+  const bodySize = () => shortBubble.locator('p').evaluate(node =>
+    parseFloat(getComputedStyle(node).fontSize) * node.currentCSSZoom);
+  expect(await widthRatio(shortBubble)).toBeCloseTo(0.8, 2);
+  expect(await bodySize()).toBe(14);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  expect(await widthRatio(shortBubble)).toBeLessThan(0.5);
+  const desktopBodySize = await bodySize();
+  expect(desktopBodySize).toBeGreaterThanOrEqual(15);
+  expect(desktopBodySize).toBeLessThanOrEqual(16);
+  const longBubble = messages.filter({ hasText: longMessage });
+  expect(await widthRatio(longBubble)).toBeCloseTo(0.8, 2);
+  expect(await longBubble.locator('p').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
 });
 
 app('chat authors open crew profiles in place and can start a private message', async ({ app, page, context, browser }) => {

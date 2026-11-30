@@ -774,8 +774,29 @@
     zoom: var(--shell-zoom);
   }
 
-  body:has(> #root > .chat-page) {
-    --shell-zoom: 1;
+  .chat-messages {
+    @apply gap-1;
+  }
+
+  .chat-message {
+    @apply w-fit max-w-[80%] px-2 py-1;
+    font-size: 10.5px;
+    line-height: 1.4;
+  }
+
+  .chat-sender {
+    @apply mb-0.5 gap-1;
+    font-size: 10px;
+    line-height: 1.2;
+  }
+
+  .chat-sender .avatar {
+    @apply size-[16px] text-[8px];
+  }
+
+  .chat-message time {
+    @apply mt-1;
+    font-size: 8.5px;
   }
 
   /* With desktop zoom, this renders a 45px square touch target. */
