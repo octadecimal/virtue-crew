@@ -1,6 +1,8 @@
 [Unit]
 Description=Virtue Crew
 ConditionPathExists=/opt/virtue-crew/releases/current/server/dist/main.js
+Wants=systemd-resolved.service
+After=systemd-resolved.service
 
 [Service]
 User=virtue-crew
@@ -14,6 +16,7 @@ Environment=HOST=127.0.0.1
 Environment=PORT=3081
 Environment=TRUST_PROXY=1
 Environment=DB_PATH=/var/lib/virtue-crew/virtue-crew.sqlite
+ExecStartPre=+/usr/sbin/nft -f /etc/virtue-crew/egress.nft
 ExecStart=/usr/local/bin/node server/dist/main.js
 Restart=on-failure
 RestartSec=3s
@@ -24,10 +27,9 @@ ProtectHome=true
 ProtectProc=invisible
 PrivateTmp=true
 InaccessiblePaths=-/opt/medspread -/var/lib/medspread -/etc/medspread
-RestrictAddressFamilies=AF_INET AF_UNIX
-IPAddressDeny=any
-IPAddressAllow=localhost
-SystemCallFilter=~connect
+RestrictAddressFamilies=AF_INET
+SystemCallArchitectures=native
+SystemCallFilter=~io_uring_setup
 SystemCallErrorNumber=EPERM
 
 [Install]
