@@ -827,7 +827,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   const groupNorm = welcomeMain.getByText('Just like in a treatment group, what’s said in the crew stays in the crew.', { exact: true });
   const independence = welcomeMain.getByText('Virtue Crew is independent. It is not affiliated with or endorsed by Virtue Recovery Center. No Virtue Recovery Center staff are members or have access to the site.', { exact: true });
   await expect(groupNorm).toBeVisible();
-  await expect(independence).toBeVisible();
+  await expect(independence).toHaveCount(1);
   for (const viewport of [{ width: 320, height: 425 }, { width: 1200, height: 768 }]) {
     await page.setViewportSize(viewport);
     await expect(closeSetup).toBeInViewport({ ratio: 1 });
@@ -844,34 +844,23 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
     })).toBe(true);
     await groupNorm.scrollIntoViewIfNeeded();
     await expect(groupNorm).toBeInViewport({ ratio: 1 });
+    await independence.scrollIntoViewIfNeeded();
+    await expect(independence).toBeInViewport({ ratio: 1 });
+    const normBox = await groupNorm.boundingBox();
+    const statementBox = await independence.boundingBox();
+    const overviewBox = await features.boundingBox();
+    expect(statementBox.y).toBeGreaterThan(normBox.y + normBox.height);
+    expect(statementBox.y + statementBox.height).toBeLessThan(overviewBox.y);
+    for (const property of ['color', 'font-size', 'font-weight', 'text-align', 'margin-top']) {
+      await expect(independence).toHaveCSS(property, await groupNorm.evaluate((paragraph, key) =>
+        getComputedStyle(paragraph).getPropertyValue(key), property));
+    }
     await stayConnected.scrollIntoViewIfNeeded();
     await expect(stayConnected).toBeInViewport({ ratio: 1 });
     await reachOut.scrollIntoViewIfNeeded();
     await expect(reachOut).toBeInViewport({ ratio: 1 });
     await privacy.scrollIntoViewIfNeeded();
     await expect(privacy).toBeInViewport({ ratio: 1 });
-    await independence.scrollIntoViewIfNeeded();
-    await expect(independence).toBeInViewport({ ratio: 1 });
-    const noteStyle = await independence.evaluate(note => {
-      const style = getComputedStyle(note);
-      const bodyStyle = getComputedStyle(document.body);
-      const luminance = color => {
-        const [red, green, blue] = color.match(/\d+/g).slice(0, 3).map(value => Number(value) / 255)
-          .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
-        return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-      };
-      return {
-        size: parseFloat(style.fontSize) * (Number(bodyStyle.zoom) || 1),
-        contrast: (luminance(style.color) + 0.05) / (luminance(bodyStyle.backgroundColor) + 0.05),
-      };
-    });
-    expect(noteStyle.size).toBeGreaterThanOrEqual(10.5);
-    expect(noteStyle.size).toBeLessThanOrEqual(11.05);
-    expect(noteStyle.contrast).toBeGreaterThanOrEqual(4.5);
-    expect(noteStyle.contrast).toBeLessThan(6);
-    await expect(independence).toHaveCSS('text-align', 'center');
-    await expect(independence).toHaveCSS('font-weight', '400');
-    await expect(independence).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(heading).toBeInViewport();
     await expect(progress).toBeInViewport();
     await expect(next).toBeInViewport();

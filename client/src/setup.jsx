@@ -198,6 +198,7 @@ function SetupStep({ step, member, crew, api, save, advance, back }) {
           <p className="subtitle">{summary}</p>
           {invitation && <p className="subtitle mt-3">{invitation}</p>}
           {groupNorm && <p className="subtitle mt-3">{groupNorm}</p>}
+          {independence && <p className="subtitle mt-3">{independence}</p>}
         </div>
         {features && (
           <section className="panel" aria-labelledby="setup-features">
@@ -216,7 +217,6 @@ function SetupStep({ step, member, crew, api, save, advance, back }) {
           </section>
         )}
         {followUp && <p className="subtitle mt-4">{followUp}</p>}
-        {independence && <p className="setup-footnote">{independence}</p>}
         {step === 4 ? (
           <>
             {availability.error && <RequestError onRetry={availability.refresh}>{availability.error}</RequestError>}
