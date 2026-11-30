@@ -1,5 +1,5 @@
 import { useHookstate } from '@hookstate/core';
-import { CalendarDays, CircleHelp, Clock, Mail, MessageCircle, Phone, ShieldCheck, UserRound, UsersRound, X } from 'lucide-react';
+import { CalendarDays, CircleHelp, Clock, MessageCircle, ShieldCheck, UserRound, UsersRound, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useOutletContext, useParams } from 'react-router-dom';
@@ -11,6 +11,7 @@ import freeTimeIllustration from './assets/guide/free-time.webp';
 import stayInTouchIllustration from './assets/guide/stay-in-touch.webp';
 import { LinkLanding, SignIn } from './auth.jsx';
 import { Chat, ChatConversation } from './chat.jsx';
+import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile.jsx';
 import { FreeTime } from './free-time.jsx';
 import { Meetup, Meetups, NewMeetup } from './meetups.jsx';
 import { Profile } from './profile.jsx';
@@ -241,30 +242,6 @@ function Navigation({ className, isAdmin, mobile, section }) {
 
 const memberCount = (count) => `${count} ${count === 1 ? 'member' : 'members'}`;
 
-function CrewContact({ person, directory }) {
-  const phoneIcon = directory && <Phone className="crew-contact-icon" size={14} aria-hidden="true" />;
-  const emailIcon = directory && <Mail className="crew-contact-icon" size={14} aria-hidden="true" />;
-  return (
-    <>
-      {person.phone && (
-        <a className="phone-link text-link" href={`tel:+1${person.phone.replace(/-/g, '')}`}>
-          {phoneIcon}<span>{person.phone}</span>
-        </a>
-      )}
-      {person.email && (
-        <a className="email-link text-link" href={`mailto:${encodeURIComponent(person.email).replace('%40', '@')}`} title={directory ? person.email : undefined}>
-          {emailIcon}<span>{person.email}</span>
-        </a>
-      )}
-      {person.availableToChat && (
-        <div className="chat-status">
-          <span className="font-semibold text-success"><span className="dot" aria-hidden="true" />Available to call</span>
-        </div>
-      )}
-    </>
-  );
-}
-
 function Crew() {
   const { member, crew } = useOutletContext();
   const { data, error, refresh } = crew;
@@ -316,12 +293,7 @@ function Crew() {
 function CrewMember() {
   const { api, member } = useOutletContext();
   const { id } = useParams();
-  const { data, error, refresh } = useResource(`/crew/${encodeURIComponent(id)}`, api);
-
-  useEffect(() => {
-    const timer = setInterval(refresh, 30_000);
-    return () => clearInterval(timer);
-  }, [refresh]);
+  const { data, error, refresh } = useCrewProfile(id, api);
 
   return (
     <>
@@ -337,21 +309,8 @@ function CrewMember() {
             <Avatar displayName={data.displayName} photoUrl={data.photoUrl} className="profile-avatar" />
             <Intro title={data.displayName} />
           </div>
-          {data.id !== member.id && <Link to={`/chat/dm/${data.id}`} className="button primary mt-4">
-            <MessageCircle size={16} aria-hidden="true" />Message
-          </Link>}
-          {data.aboutMe && (
-            <section className="panel mt-4">
-              <h2>About Me</h2>
-              <p className="mt-2 whitespace-pre-wrap break-words">{data.aboutMe}</p>
-            </section>
-          )}
-          {(data.phone || data.email || data.availableToChat) && (
-            <section className="panel mt-4">
-              <h2>Contact</h2>
-              <CrewContact person={data} />
-            </section>
-          )}
+          <PrivateMessage person={data} viewerId={member.id} />
+          <CrewProfileDetails person={data} />
         </>
       )}
     </>
