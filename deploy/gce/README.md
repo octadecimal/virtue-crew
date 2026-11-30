@@ -30,7 +30,7 @@ CI builds on Linux x64 with Node.js 24. It runs the unit tests and a Playwright 
 
 ## One-time VM setup
 
-Use an existing operator session. Check `uname -m` for `x86_64`, `/usr/local/bin/node --version` for Node.js 24, and `sudo ss -ltn 'sport = :3081'` for a free listener. Use an Ubuntu 24.04-compatible Linux x64 runtime for the archive's native SQLite module. If the VM runs another distribution, check the archive's native module against its libc and Node runtime before enabling deployment. If port 3081 is in use, choose a free loopback port and update the unit, activation check, Caddy snippet, and deployment test together. Verify the release filesystem has enough free space and inodes to unpack a release alongside the retained releases. Check the existing SSH configuration accepts local public keys scoped by `Match User` and leaves Medspread SSH working.
+Use an existing operator session. Check `uname -m` for `x86_64`, `/usr/local/bin/node --version` for Node.js 24, and `sudo ss -ltn 'sport = :3081'` for a free listener. Use an Ubuntu 24.04-compatible Linux x64 runtime for the archive's native SQLite module. If the VM runs another distribution, check the archive's native module against its libc and Node runtime before enabling deployment. If port 3081 is in use, choose a free loopback port and update the unit, egress policy, activation check, Caddy snippet, and deployment tests together. Verify the release filesystem has enough free space and inodes to unpack a release alongside the retained releases. Check the existing SSH configuration accepts local public keys scoped by `Match User` and leaves Medspread SSH working.
 
 Run these commands from the reviewed `deploy/gce` directory on the VM. Substitute the generated public key path.
 
@@ -41,6 +41,9 @@ sudo install -d -o root -g root -m 0755 /opt/virtue-crew /usr/local/libexec
 sudo install -d -o virtue-crew-deploy -g virtue-crew -m 2750 /opt/virtue-crew/releases
 sudo install -d -o virtue-crew -g virtue-crew -m 0700 /var/lib/virtue-crew
 sudo install -o root -g root -m 0644 activate-release.sh /usr/local/libexec/virtue-crew-activate
+sudo install -d -o root -g virtue-crew -m 0750 /etc/virtue-crew
+sudo /usr/sbin/nft -c -f egress.nft
+sudo install -o root -g root -m 0644 egress.nft /etc/virtue-crew/egress.nft
 sudo install -o root -g root -m 0644 virtue-crew.service /etc/systemd/system/virtue-crew.service
 sudo visudo -cf sudoers
 sudo install -o root -g root -m 0440 sudoers /etc/sudoers.d/virtue-crew
@@ -71,6 +74,31 @@ Check Medspread's existing HTTPS health after the reload. Caddy manages the Virt
 ## First deployment and ongoing operations
 
 Set the **repository variable** `VIRTUE_CREW_DEPLOY_ENABLED=true` after setup. Push an approved change to master or use **Re-run all jobs** on the current master CI run to build and publish a fresh artifact. Check that the deploy job confirms HTTPS health and matches the public HTML to the tested archive. On the VM, `readlink /opt/virtue-crew/releases/current` shows the running release's commit SHA and Actions artifact ID.
+
+### Install or update browser push egress
+
+The unit requires `/usr/sbin/nft` and uses the `systemd-resolved` stub at `127.0.0.53` in `/etc/resolv.conf`. Its startup command atomically loads the dedicated `ip virtue_crew_egress` table before starting Node. The policy applies to the `virtue-crew` user and allows Caddy replies from port 3081, DNS to the stub, and TCP 443 to public IPv4 addresses. The app validates push provider hostnames separately. Keep the dedicated table in place during host firewall updates. If a host firewall reload replaces the whole ruleset, include the egress policy in that same transaction while the app is running.
+
+On an existing VM, keep an operator copy of the installed unit and egress file if present. From the reviewed `deploy/gce` directory, validate and install both files as root. Complete this update before deploying the push-enabled release. GitHub deployment updates the app release through the deploy user.
+
+```sh
+sudo install -d -o root -g virtue-crew -m 0750 /etc/virtue-crew
+sudo /usr/sbin/nft -c -f egress.nft
+sudo install -o root -g root -m 0644 egress.nft /etc/virtue-crew/egress.nft
+sudo install -o root -g root -m 0644 virtue-crew.service /etc/systemd/system/virtue-crew.service
+sudo systemctl daemon-reload
+sudo systemctl restart virtue-crew.service
+sudo /usr/sbin/nft list table ip virtue_crew_egress
+curl --fail --show-error http://127.0.0.1:3081/api/health
+```
+
+Verify public HTTPS still serves Virtue Crew, then confirm notification delivery with a subscribed browser after the release deploys. To roll back a host policy update, restore the previous unit and its rules file from the operator backup and run `daemon-reload` and `restart` again. When restoring the pre-push unit, delete the dedicated table with `sudo /usr/sbin/nft delete table ip virtue_crew_egress` after the restored unit starts. Release rollback follows the separate steps below.
+
+Run the isolated policy test on an Ubuntu 24.04 or WSL test instance with systemd and nftables available.
+
+```sh
+sudo bash deploy/gce/test-egress.sh
+```
 
 ### Provision or rotate the root admin
 
