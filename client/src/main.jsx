@@ -86,6 +86,7 @@ function App() {
         <Route path="/admin" element={<Navigate to="/admin/invites" replace />} />
         <Route path="/admin/invites" element={<Admin section="invites" />} />
         <Route path="/admin/users" element={<Admin section="users" />} />
+        <Route path="/admin/changelog" element={<Admin section="changelog" />} />
         <Route path="/admin/developer" element={<Admin section="developer" />} />
         <Route path="/admin/members" element={<Admin section="members" />} />
         <Route path="*" element={<>

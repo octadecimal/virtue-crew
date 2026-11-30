@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "build": "tsc -p tsconfig.json && node -e \"require('node:fs').cpSync('assets', 'dist/assets', { recursive: true })\"",
+    "postbuild": "node ../scripts/app-version.cjs --changelog dist/changelog.json",
     "start": "node dist/main.js",
     "admin": "node dist/admin.js",
     "test": "npm run build && node --test test/*.test.cjs"
