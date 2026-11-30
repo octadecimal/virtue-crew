@@ -243,7 +243,7 @@ function ContactSharing({ label, value, input, audience, memberIds, crew, peers,
   return (
     <div className="border-t border-border py-4">
       {input}
-      <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
+      <div className={`flex flex-wrap items-center justify-between gap-x-5 gap-y-2${input ? ' mt-3' : ''}`}>
         <div className="min-w-0">
           <label htmlFor={id} className="block text-xs font-semibold">{input ? <><span className="sr-only">{label} </span>Audience</> : <>{label}<span className="sr-only"> audience</span></>}</label>
           {value && <p className="hint mt-1 break-all">{value}</p>}

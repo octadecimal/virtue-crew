@@ -712,6 +712,15 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(page.getByRole('combobox', { name: 'Phone number audience' })).toHaveValue('selected');
   await expect(page.getByText('Shared with Wizard Peer')).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Email address audience' })).toHaveValue('onlyMe');
+  for (const width of [320, 1200]) {
+    await page.setViewportSize({ width, height: 425 });
+    for (const name of ['Phone number', 'Email address']) {
+      const field = await page.getByRole('textbox', { name, exact: true }).boundingBox();
+      const audience = await page.getByRole('combobox', { name: name + ' audience' }).boundingBox();
+      expect(audience.y - (field.y + field.height), name + ' gap at ' + width + 'px').toBeGreaterThanOrEqual(10);
+    }
+  }
+  await page.setViewportSize({ width: 320, height: 425 });
   await expect(page.getByRole('switch', { name: 'Show when I’m available to call' })).toBeChecked();
   await expect(await page.request.patch(`${app.origin}/api/me`, { data: { shareChat: false } })).toBeOK();
 
