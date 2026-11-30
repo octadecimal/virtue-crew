@@ -37,6 +37,12 @@ export function PrivacyPolicy() {
             <p>The app stores messages with the sender and time. Crew Chat history is visible to signed-in members. Direct message history is available to the two people in the conversation while both accounts are active. Chat updates appear in the app while it’s open.</p>
           </div>
           <div className="space-y-1">
+            <h3>Browser notifications</h3>
+            <p>Notifications are optional and turned on separately for each device. When you turn them on and allow browser notifications, we store the browser’s push address, subscription keys, and your choices with your sign-in session. Your browser’s push service delivers encrypted alerts to the device, even when Virtue Crew is closed.</p>
+            <p>You can choose alerts for direct messages, Crew Chat, meetup invitations, proposed times, confirmations and changes (including cancellations), RSVP activity for meetups you organize, and reminders an hour before a meetup. Chat alerts only say there’s new activity. Meetup alerts can show the meetup title, time, and meeting spot. Depending on your device settings, someone looking at your lock screen or using a shared device could see an alert and learn you’re part of Virtue Crew.</p>
+            <p>Change your choices under Notifications in Profile. You can also block alerts in your browser or device settings.</p>
+          </div>
+          <div className="space-y-1">
             <h3>Calendar sharing</h3>
             <p>When you choose Add to Google Calendar, the meetup title, time, meeting spot, and meetup link are sent to Google. The calendar download includes those same details. If you add the event to a shared calendar, anyone with access to that calendar may be able to see those details. Opening the meetup link still requires a Virtue Crew account.</p>
           </div>
