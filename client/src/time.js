@@ -15,10 +15,12 @@ const clock = new Intl.DateTimeFormat('en-US', {
 const clockWithZone = new Intl.DateTimeFormat('en-US', {
   timeZone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
 });
-const timestamp = new Intl.DateTimeFormat('en-US', {
+const timestampOptions = {
   timeZone, month: 'short', day: 'numeric', year: 'numeric',
-  hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
-});
+  hour: 'numeric', minute: '2-digit',
+};
+const timestamp = new Intl.DateTimeFormat('en-US', timestampOptions);
+const timestampWithZone = new Intl.DateTimeFormat('en-US', { ...timestampOptions, timeZoneName: 'short' });
 
 const dayMs = 86_400_000;
 const midnight = (date) => new Date(`${date}T00:00:00Z`);
@@ -74,8 +76,8 @@ export function meetupHours(start, end) {
   return clock.formatRange(new Date(start), new Date(end));
 }
 
-export function pacificTimestamp(instant) {
-  return timestamp.format(new Date(instant));
+export function pacificTimestamp(instant, { showZone = true } = {}) {
+  return (showZone ? timestampWithZone : timestamp).format(new Date(instant));
 }
 
 export function durationLabel(minutes) {

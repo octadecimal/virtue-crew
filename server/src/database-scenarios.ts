@@ -140,7 +140,7 @@ export async function removeSeededData(db: EntityManager) {
 
   // Any remaining record that refers to a seeded account must keep its owner.
   const members = await db.query<{
-    id: number; username: string; profile: number; availability: number; meetups: number; replies: number; links: number;
+    id: number; username: string; profile: number; availability: number; meetups: number; replies: number; messages: number; links: number;
     seed_access_edited: number; seed_password: number; password_hash: string; seed_fields: string;
     weekly_availability: string; seed_weekly_rules: string;
   }[]>(`
@@ -150,6 +150,7 @@ export async function removeSeededData(db: EntityManager) {
       m.seed_weekly_edited OR EXISTS (SELECT 1 FROM member_availability a WHERE a.member_id = m.id) AS availability,
       EXISTS (SELECT 1 FROM meetups WHERE organizer_id = m.id) AS meetups,
       EXISTS (SELECT 1 FROM meetup_rsvps WHERE member_id = m.id) AS replies,
+      EXISTS (SELECT 1 FROM chat_messages WHERE sender_id = m.id OR member_low = m.id OR member_high = m.id) AS messages,
       EXISTS (SELECT 1 FROM access_links WHERE m.id IN (created_by, target_id, used_by)) AS links
     FROM members m
     WHERE m.is_seeded = 1 AND m.root_credential_id IS NULL
@@ -164,6 +165,7 @@ export async function removeSeededData(db: EntityManager) {
     if (member.meetups) reasons.push('meetups');
     if (member.replies) reasons.push('meetup replies');
     if (member.links) reasons.push('access links');
+    if (member.messages) reasons.push('messages');
     if (member.seed_access_edited) reasons.push('access changes');
     if (reasons.length) {
       const needsPasswordReset = Boolean(member.seed_password) || member.password_hash === '';

@@ -4,8 +4,10 @@ import { NestFactory } from '@nestjs/core';
 import { type NestExpressApplication } from '@nestjs/platform-express';
 import express, { type Express, type Request } from 'express';
 import { existsSync } from 'node:fs';
+import type { IncomingHttpHeaders } from 'node:http';
 import { extname, join, resolve } from 'node:path';
 import { Accounts, AuthController } from './auth';
+import { ChatController, ChatNotices } from './chat';
 import { Database, openDatabase } from './database';
 import { AdminController, MemberController } from './members';
 import { MeetupController } from './meetups';
@@ -23,8 +25,8 @@ class HealthController {
 }
 
 @Module({
-  controllers: [HealthController, AuthController, AdminController, MemberController, MeetupController],
-  providers: [Accounts],
+  controllers: [HealthController, AuthController, AdminController, MemberController, MeetupController, ChatController],
+  providers: [Accounts, ChatNotices],
 })
 class AppModule {}
 
@@ -32,13 +34,13 @@ function isApi(request: Request) {
   return /^\/api(?:\/|$)/i.test(request.path);
 }
 
-function sameOrigin(request: Request) {
-  const site = request.get('sec-fetch-site');
+function sameOrigin(headers: IncomingHttpHeaders, protocol: string) {
+  const site = headers['sec-fetch-site'];
   if (site && site !== 'same-origin') return false;
-  const origin = request.get('origin');
+  const origin = headers.origin;
   if (origin === undefined) return true;
   try {
-    return origin === new URL(`${request.protocol}://${request.get('host')}`).origin;
+    return origin === new URL(`${protocol}://${headers.host}`).origin;
   } catch {
     return false;
   }
@@ -58,7 +60,7 @@ export async function createApp(databasePath?: string, verifierPath?: string) {
     response.set('X-Content-Type-Options', 'nosniff');
     response.set('Cache-Control', 'no-store');
     if (isApi(request)) {
-      if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && !sameOrigin(request)) {
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && !sameOrigin(request.headers, request.protocol)) {
         response.status(403).json({ message: 'This request must come from the app.' });
         return;
       }
@@ -79,6 +81,14 @@ export async function createApp(databasePath?: string, verifierPath?: string) {
       else response.sendFile('index.html', { root: client });
     });
   }
+  app.get(ChatNotices).attach(app.getHttpServer(), request => {
+    const trust = server.get('trust proxy fn');
+    const forwarded = request.headers['x-forwarded-proto'];
+    const protocol = trust(request.socket.remoteAddress, 0) && typeof forwarded === 'string'
+      ? forwarded.split(',')[0].trim()
+      : 'http';
+    return sameOrigin(request.headers, protocol);
+  });
   app.setGlobalPrefix('api');
   return app;
 }

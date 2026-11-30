@@ -12,13 +12,15 @@ test('sign-in restores local protected destinations with search and fragment', (
   assert.equal(from('/crew'), '/crew');
   assert.equal(from('/crew/42'), '/crew/42');
   assert.equal(from('/Crew'), '/Crew');
+  assert.equal(from('/chat'), '/chat');
+  assert.equal(from('/chat/dm/42'), '/chat/dm/42');
   assert.equal(from('/admin/members'), '/admin/members');
   assert.equal(from('/admin/users'), '/admin/users');
   assert.equal(from('/admin/developer'), '/admin/developer');
 });
 
 test('sign-in falls back to the member’s landing page for external references and public routes', () => {
-  for (const path of ['/', '//', '//outside.example/crew', 'https://outside.example/crew', '/\\outside.example/crew', '/login', '/join/x', '/reset/x']) {
+  for (const path of ['/', '//', '//outside.example/crew', 'https://outside.example/crew', '/\\outside.example/crew', '/login', '/join/x', '/reset/x', '/chat/dm/0', '/chat/dm/word']) {
     assert.equal(from(path), '/profile');
   }
   assert.equal(signInDestination(new URLSearchParams(), freshMember), '/profile');

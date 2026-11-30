@@ -1,5 +1,5 @@
 import { useHookstate } from '@hookstate/core';
-import { CalendarDays, CircleHelp, Clock, Mail, Phone, ShieldCheck, UserRound, UsersRound, X } from 'lucide-react';
+import { CalendarDays, CircleHelp, Clock, Mail, MessageCircle, Phone, ShieldCheck, UserRound, UsersRound, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useOutletContext, useParams } from 'react-router-dom';
@@ -10,6 +10,7 @@ import findTimeIllustration from './assets/guide/find-time.webp';
 import freeTimeIllustration from './assets/guide/free-time.webp';
 import stayInTouchIllustration from './assets/guide/stay-in-touch.webp';
 import { LinkLanding, SignIn } from './auth.jsx';
+import { Chat, ChatConversation } from './chat.jsx';
 import { FreeTime } from './free-time.jsx';
 import { Meetup, Meetups, NewMeetup } from './meetups.jsx';
 import { Profile } from './profile.jsx';
@@ -20,6 +21,7 @@ const navigation = [
   { section: 'meetups', path: '/', label: 'Meetups', Icon: CalendarDays },
   { section: 'free-time', path: '/free-time', label: 'My Free Time', Icon: Clock },
   { section: 'crew', path: '/crew', label: 'Crew', Icon: UsersRound },
+  { section: 'chat', path: '/chat', label: 'Chat', Icon: MessageCircle },
   { section: 'profile', path: '/profile', label: 'Profile', Icon: UserRound },
   { section: 'admin', path: '/admin/invites', label: 'Admin', Icon: ShieldCheck, adminOnly: true },
 ];
@@ -78,6 +80,10 @@ function App() {
         <Route path="/free-time" element={<FreeTime />} />
         <Route path="/crew" element={<Crew />} />
         <Route path="/crew/:id" element={<CrewMember />} />
+        <Route path="/chat" element={<Chat />}>
+          <Route index element={<ChatConversation />} />
+          <Route path="dm/:memberId" element={<ChatConversation />} />
+        </Route>
         <Route path="/profile" element={<Profile />} />
         <Route path="/admin" element={<Navigate to="/admin/invites" replace />} />
         <Route path="/admin/invites" element={<Admin section="invites" />} />
@@ -98,7 +104,7 @@ function Protected(props) {
   if (!props.member) {
     return <Navigate to={`/login?${new URLSearchParams({ next: pathname + search + hash })}`} replace />;
   }
-  return <Shell {...props} />;
+  return <Shell key={`${props.member.id}:${props.member.username}`} {...props} />;
 }
 
 function Shell({ member, setMember, api }) {
@@ -113,6 +119,21 @@ function Shell({ member, setMember, api }) {
     window.scrollTo(0, 0);
   }, [pathname]);
 
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const shell = main.current?.parentElement;
+    if (section !== 'chat' || !viewport || !shell) return;
+    const resize = () => {
+      shell.style.setProperty('--chat-viewport-height', viewport.scale === 1 ? `${viewport.height}px` : '100dvh');
+    };
+    resize();
+    viewport.addEventListener('resize', resize);
+    return () => {
+      viewport.removeEventListener('resize', resize);
+      shell.style.removeProperty('--chat-viewport-height');
+    };
+  }, [section]);
+
   return (
     <>
       <a href="#content" className="skip-link">Skip to content</a>
@@ -124,7 +145,7 @@ function Shell({ member, setMember, api }) {
           <Guide />
         </div>
       </header>
-      <main className="page shell-width" id="content" tabIndex={-1} ref={main}>
+      <main className={`page shell-width${section === 'chat' ? ' chat-page' : ''}`} id="content" tabIndex={-1} ref={main}>
         <Outlet context={{ member, setMember, api, crew, focusContent }} />
       </main>
       <Navigation className="mobile-tabbar" section={section} isAdmin={member.isAdmin} mobile />
@@ -292,7 +313,7 @@ function Crew() {
 }
 
 function CrewMember() {
-  const { api } = useOutletContext();
+  const { api, member } = useOutletContext();
   const { id } = useParams();
   const { data, error, refresh } = useResource(`/crew/${encodeURIComponent(id)}`, api);
 
@@ -315,6 +336,9 @@ function CrewMember() {
             <Avatar displayName={data.displayName} photoUrl={data.photoUrl} className="profile-avatar" />
             <Intro title={data.displayName} />
           </div>
+          {data.id !== member.id && <Link to={`/chat/dm/${data.id}`} className="button primary mt-4">
+            <MessageCircle size={16} aria-hidden="true" />Message
+          </Link>}
           {data.aboutMe && (
             <section className="panel mt-4">
               <h2>About Me</h2>

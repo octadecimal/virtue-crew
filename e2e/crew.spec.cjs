@@ -125,7 +125,7 @@ async function signIn(page, login, secret = password) {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
-async function createViewer(admin, viewer, origin, login, displayName) {
+async function createViewer(admin, viewer, origin, login, displayName = login) {
   await expect(await admin.request.post(`${origin}/api/admin/members`, {
     data: { username: login, password, displayName },
   })).toBeOK();
@@ -135,6 +135,360 @@ async function createViewer(admin, viewer, origin, login, displayName) {
 }
 
 app.describe.configure({ timeout: 90_000 });
+
+app('chat delivers messages live, fills gaps after reconnect, and opens private threads from profiles', async ({ app, browser }) => {
+  const adminDevice = await browser.newContext({ viewport: { width: 320, height: 720 } });
+  const memberDevice = await browser.newContext({ viewport: { width: 320, height: 720 } });
+  const admin = await adminDevice.newPage();
+  const member = await memberDevice.newPage();
+  await member.addInitScript(() => {
+    window.chatSmoothScrolls = 0;
+    const scrollTo = Element.prototype.scrollTo;
+    Element.prototype.scrollTo = function (...args) {
+      const result = scrollTo.apply(this, args);
+      if (this.classList.contains('chat-history') && args[0]?.behavior === 'smooth') {
+        window.chatSmoothScrolls++;
+        if (window.interruptNextChatScroll) {
+          window.interruptNextChatScroll = false;
+          this.addEventListener('scroll', () => {
+            this.dispatchEvent(new WheelEvent('wheel', { deltaY: -400, bubbles: true }));
+          }, { once: true });
+        }
+      }
+      return result;
+    };
+  });
+  const smoothScrolls = () => member.evaluate(() => window.chatSmoothScrolls);
+
+  async function send(page, body, nextLine) {
+    const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+    await page.getByText('Message', { exact: true }).click();
+    await expect(draft).toBeFocused();
+    expect((await draft.boundingBox()).height).toBeLessThan(50);
+    await draft.fill(body);
+    if (nextLine) {
+      await draft.press('End');
+      await draft.press('Shift+Enter');
+      await page.keyboard.insertText(nextLine);
+      await expect.poll(() => draft.innerText()).toBe(`${body}\n${nextLine}`);
+      body += `\n${nextLine}`;
+    }
+    await draft.press('Enter');
+    await expect(draft).toBeEmpty();
+    const messages = page.getByRole('log').locator('li p');
+    await expect.poll(() => messages.last().textContent()).toBe(body);
+  }
+
+  try {
+    await admin.goto(app.origin);
+    await signIn(admin, username);
+    const adminNav = admin.getByRole('navigation', { name: 'Main navigation' });
+    await expect(adminNav.getByRole('link', { name: 'Chat', exact: true })).toBeVisible();
+    await expect(adminNav.getByRole('link', { name: 'Admin', exact: true })).toBeVisible();
+    expect(await adminNav.evaluate(nav => nav.scrollWidth)).toBe(320);
+    await adminNav.getByRole('link', { name: 'Chat', exact: true }).click();
+    const adminConversations = admin.getByRole('navigation', { name: 'Conversations' });
+    const crewChat = adminConversations.getByRole('link', { name: 'Crew Chat', exact: true });
+    await expect(crewChat).toHaveAttribute('aria-current', 'page');
+    await expect(admin.getByRole('main').getByRole('heading')).toHaveCount(0);
+    await createViewer(adminDevice, memberDevice, app.origin, 'e2e-chat-member');
+    const peer = await (await memberDevice.request.get(`${app.origin}/api/me`)).json();
+    const author = await (await adminDevice.request.get(`${app.origin}/api/me`)).json();
+    await member.goto(app.origin);
+    const memberNav = member.getByRole('navigation', { name: 'Main navigation' });
+    await expect(memberNav.getByRole('link', { name: 'Admin', exact: true })).toHaveCount(0);
+    await memberNav.getByRole('link', { name: 'Chat', exact: true }).click();
+    await expect(member.getByText('No messages yet.', { exact: true })).toBeVisible();
+    await expect(member.getByRole('status').filter({ hasText: 'Reconnecting' })).toHaveCount(0);
+    await send(admin, 'Hello, crew!', 'See you soon.');
+    await expect.poll(() => member.getByRole('log').locator('li p').last().textContent()).toBe('Hello, crew!\nSee you soon.');
+    await expect(member.getByRole('log').getByText(author.displayName, { exact: true })).toBeVisible();
+
+    await memberDevice.setOffline(true);
+    await expect(member.getByRole('status').filter({ hasText: 'Reconnecting' })).toBeVisible();
+    for (let index = 1; index <= 52; index++) {
+      await expect(await adminDevice.request.post(`${app.origin}/api/chat/crew/messages`, {
+        data: { body: `Missed message ${index}`, clientId: `missed-${index}` },
+      })).toBeOK();
+    }
+    await expect(member.getByText('Missed message 52', { exact: true })).toHaveCount(0);
+    await memberDevice.setOffline(false);
+    const history = member.getByRole('log');
+    await expect(history.getByText('Missed message 52', { exact: true })).toBeVisible();
+    await expect(history.getByText(/^Missed message \d+$/)).toHaveCount(52);
+    expect(await smoothScrolls()).toBe(0);
+    const firstMessage = history.getByText('Hello, crew! See you soon.', { exact: true });
+    await expect(firstMessage).toHaveCount(1);
+
+    const jump = member.getByRole('button', { name: 'Jump to bottom' });
+    const expectFollowing = async () => {
+      await expect(jump).toHaveCount(0);
+      await expect.poll(() => history.evaluate(log => log.scrollHeight - log.clientHeight - log.scrollTop))
+        .toBeLessThanOrEqual(2);
+    };
+    await expectFollowing();
+    await history.focus();
+    await history.press('Home');
+    await expect(jump).toBeVisible();
+
+    const editor = member.getByRole('textbox', { name: 'Message', exact: true });
+    for (const viewport of [{ width: 320, height: 520 }, { width: 1280, height: 800 }, { width: 900, height: 400 }]) {
+      await member.setViewportSize(viewport);
+      await expect.poll(() => history.evaluate(timeline => ({
+        historyScrolls: timeline.scrollHeight > timeline.clientHeight,
+        pageFits: document.scrollingElement.scrollWidth <= innerWidth && document.scrollingElement.scrollHeight <= innerHeight,
+      }))).toEqual({ historyScrolls: true, pageFits: true });
+      const editorBefore = await editor.boundingBox();
+      const bottom = viewport.width <= 560 ? (await memberNav.boundingBox()).y : viewport.height;
+      expect(bottom - editorBefore.y - editorBefore.height).toBeGreaterThanOrEqual(0);
+      expect(bottom - editorBefore.y - editorBefore.height).toBeLessThan(44);
+      await history.evaluate(timeline => { timeline.scrollTop = 0; });
+      expect(await editor.boundingBox()).toEqual(editorBefore);
+    }
+    await member.setViewportSize({ width: 320, height: 720 });
+    await member.reload();
+    await expect(history.getByText('Missed message 52', { exact: true })).toBeVisible();
+    await expect(firstMessage).toHaveCount(0);
+    await history.evaluate(timeline => { timeline.scrollTop = 0; });
+    const oldestVisible = history.getByText('Missed message 3', { exact: true });
+    const previousY = (await oldestVisible.boundingBox()).y;
+    await member.getByRole('button', { name: 'Load older messages' }).click();
+    await expect(firstMessage).toHaveCount(1);
+    await expect.poll(async () => Math.abs((await oldestVisible.boundingBox()).y - previousY)).toBeLessThanOrEqual(1);
+    await expect(jump).toBeVisible();
+    const readingPosition = await history.evaluate(log => log.scrollTop);
+    await send(admin, 'Incoming while reading');
+    await expect(history.getByText('Incoming while reading', { exact: true })).toBeVisible();
+    expect(await history.evaluate(log => log.scrollTop)).toBe(readingPosition);
+    await send(member, 'Outgoing while reading');
+    expect(await history.evaluate(log => log.scrollTop)).toBe(readingPosition);
+    const jumpBox = await jump.boundingBox();
+    expect(jumpBox.y + jumpBox.height).toBeLessThan((await editor.boundingBox()).y);
+
+    await jump.focus();
+    await jump.press('Enter');
+    await expect(history).toBeFocused();
+    await expectFollowing();
+    await send(admin, 'Arrival after jumping');
+    await expect(history.getByText('Arrival after jumping', { exact: true })).toBeVisible();
+    await expectFollowing();
+    await history.hover();
+    await member.mouse.wheel(0, -400);
+    await expect(jump).toBeVisible();
+    await member.mouse.wheel(0, 8_000);
+    await expectFollowing();
+    await history.press('Home');
+    await expect(jump).toBeVisible();
+    await history.press('End');
+    await expectFollowing();
+    expect(await smoothScrolls()).toBe(1);
+
+    await member.emulateMedia({ reducedMotion: 'reduce' });
+    await send(admin, 'Arrival with reduced motion');
+    await expect(history.getByText('Arrival with reduced motion', { exact: true })).toBeVisible();
+    await expectFollowing();
+    expect(await smoothScrolls()).toBe(1);
+
+    await member.emulateMedia({ reducedMotion: 'no-preference' });
+    await member.evaluate(() => { window.interruptNextChatScroll = true; });
+    await send(admin, 'Arrival interrupted by scrolling up');
+    await expect.poll(smoothScrolls).toBe(2);
+    await expect(jump).toBeVisible();
+    await expect.poll(() => history.evaluate(log => log.scrollHeight - log.clientHeight - log.scrollTop)).toBeGreaterThan(2);
+    await jump.click();
+    await expectFollowing();
+    expect(await smoothScrolls()).toBe(2);
+
+    await admin.goto(`${app.origin}/crew/${peer.id}`);
+    await admin.getByRole('link', { name: 'Message', exact: true }).click();
+    await expect(admin).toHaveURL(`${app.origin}/chat/dm/${peer.id}`);
+    const newConversation = adminConversations.getByRole('link', { name: peer.displayName, exact: true });
+    await expect(newConversation).toHaveAttribute('aria-current', 'page');
+    await expect(admin.getByRole('main').getByRole('heading')).toHaveCount(0);
+    await crewChat.click();
+    await expect(newConversation).toHaveCount(0);
+    await admin.goBack();
+    await expect(newConversation).toHaveAttribute('aria-current', 'page');
+    await send(admin, 'A private hello');
+    await crewChat.click();
+    await expect(newConversation).toHaveCount(1);
+    await newConversation.click();
+    const conversations = member.getByRole('navigation', { name: 'Conversations' });
+    await expect(history.getByText('A private hello', { exact: true })).toHaveCount(0);
+    await conversations.getByRole('link', { name: author.displayName, exact: true }).click();
+    await expect(history.getByText('A private hello', { exact: true })).toBeVisible();
+    await expect(firstMessage).toHaveCount(0);
+    await send(member, 'Private reply');
+    await expect(admin.getByRole('log').getByText('Private reply', { exact: true })).toBeVisible();
+    const ownBubble = admin.getByRole('listitem').filter({ hasText: 'A private hello' });
+    const peerBubble = admin.getByRole('listitem').filter({ hasText: 'Private reply' });
+    expect((await ownBubble.boundingBox()).x).toBeGreaterThan((await peerBubble.boundingBox()).x);
+    expect(await ownBubble.evaluate(node => getComputedStyle(node).backgroundColor))
+      .not.toBe(await peerBubble.evaluate(node => getComputedStyle(node).backgroundColor));
+    await memberDevice.clearCookies();
+    await member.reload();
+    await signIn(member, 'e2e-chat-member');
+    await expect(member).toHaveURL(`${app.origin}/chat/dm/${author.id}`);
+    await expect(history.getByText('Private reply', { exact: true })).toBeVisible();
+  } finally {
+    await Promise.all([adminDevice.close(), memberDevice.close()]);
+  }
+});
+
+app('the chat composer keeps plain-text edits through a retry and sends a message once', async ({ app, page, context }) => {
+  await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${app.origin}/chat`);
+  const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+  const send = page.getByRole('button', { name: 'Send', exact: true });
+  await draft.fill('   ');
+  await expect(send).toBeDisabled();
+  await draft.press('Enter');
+  await expect(page.getByText('No messages yet.', { exact: true })).toBeVisible();
+
+  await draft.fill('HeadTail');
+  await draft.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+  await expect(draft).toHaveText('HeadTail');
+  await draft.evaluate(editor => {
+    getSelection().collapse(editor.firstChild, 4);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', `${'x'.repeat(1991)}\r\nToo long`);
+    clipboardData.setData('text/html', '<strong>Rich text must be ignored</strong>');
+    editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  const body = `Head${'x'.repeat(1991)}\nTail`;
+  await expect.poll(() => draft.innerText()).toBe(body);
+  await draft.press('z');
+  await expect.poll(() => draft.innerText()).toBe(body);
+
+  const path = `${app.origin}/api/chat/crew/messages`;
+  await page.route(path, async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    await expect(await route.fetch()).toBeOK();
+    await route.fulfill({ status: 503, json: { message: 'Could not confirm the send.' } });
+  });
+  await draft.press('Enter');
+  await expect(page.getByRole('alert')).toHaveText('Could not confirm the send.');
+  await expect.poll(() => draft.innerText()).toBe(body);
+  await page.unroute(path);
+  await send.click();
+  await expect(draft).toBeEmpty();
+  const messages = await (await context.request.get(path)).json();
+  expect(messages.map(message => message.body)).toEqual([body]);
+  const history = page.getByRole('log');
+  await expect.poll(() => history.evaluate(log => log.scrollWidth - log.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+app('a stale chat tab verifies shared account changes and clears the previous account’s conversation', async ({ app, context, browser }) => {
+  const device = await browser.newContext();
+  const page = await device.newPage();
+  const login = name => device.request.post(`${app.origin}/api/auth/login`, { data: { username: name, password } });
+  try {
+    await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    const admin = await (await context.request.get(`${app.origin}/api/me`)).json();
+    for (const [name, body] of [['first-chat-account', 'First account only'], ['second-chat-account', 'Second account only']]) {
+      await createViewer(context, device, app.origin, name);
+      const peer = await (await device.request.get(`${app.origin}/api/me`)).json();
+      await expect(await context.request.post(`${app.origin}/api/chat/dm/${peer.id}/messages`, {
+        data: { body, clientId: name },
+      })).toBeOK();
+    }
+    await expect(await login('first-chat-account')).toBeOK();
+    await page.goto(`${app.origin}/chat/dm/${admin.id}`);
+    const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+    const send = page.getByRole('button', { name: 'Send', exact: true });
+    await expect(page.getByText('First account only', { exact: true })).toBeVisible();
+    await draft.fill('Draft for the first account');
+
+    await expect(await login('second-chat-account')).toBeOK();
+    await send.click();
+    await expect(page.getByText('Second account only', { exact: true })).toBeVisible();
+    await expect(page.getByText('First account only', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Draft for the first account', { exact: true })).toHaveCount(0);
+    await expect(draft).toBeEmpty();
+    const messages = await (await device.request.get(`${app.origin}/api/chat/dm/${admin.id}/messages`)).json();
+    expect(messages.map(({ body }) => body)).toEqual(['Second account only']);
+
+    await draft.fill('Draft for the second account');
+    await device.setOffline(true);
+    await expect(page.getByRole('status').filter({ hasText: 'Reconnecting' })).toBeVisible();
+    await expect(page.getByRole('main').getByRole('heading')).toHaveCount(0);
+    await expect(send).toBeHidden();
+    await expect(await login('first-chat-account')).toBeOK();
+    await device.setOffline(false);
+    await expect(page.getByText('First account only', { exact: true })).toBeVisible();
+    await expect(page.getByText('Second account only', { exact: true })).toHaveCount(0);
+    await expect(draft).toBeEmpty();
+
+    await page.evaluate(() => window.addEventListener('online', event => event.stopImmediatePropagation(), {
+      capture: true, once: true,
+    }));
+    await device.setOffline(true);
+    await expect(await device.request.post(`${app.origin}/api/auth/logout`)).toBeOK();
+    await device.setOffline(false);
+    await expect(page).toHaveURL(/\/login\?next=/);
+    await expect(page.getByText('First account only', { exact: true })).toHaveCount(0);
+
+    await signIn(page, 'first-chat-account');
+    await expect(page.getByText('First account only', { exact: true })).toBeVisible();
+    const otherTab = await device.newPage();
+    await otherTab.goto(`${app.origin}/profile`);
+    await otherTab.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(page).toHaveURL(/\/login\?next=/);
+    await expect(page.getByText('First account only', { exact: true })).toHaveCount(0);
+  } finally {
+    await device.close();
+  }
+});
+
+app('chat rechecks a revoked session while the socket transport remains unavailable', async ({ app, page }) => {
+  const origin = app.origin;
+  await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
+  await expect(await page.request.post(origin + '/api/chat/crew/messages', {
+    data: { body: 'Previously authorized history', clientId: 'transport-outage' },
+  })).toBeOK();
+  let attempts = 0;
+  await page.route('**/api/chat/socket.io/**', route => {
+    attempts++;
+    return route.abort('connectionfailed');
+  });
+  await page.goto(origin + '/chat');
+  await expect.poll(() => attempts).toBeGreaterThan(1);
+  await expect(page.getByText('Previously authorized history')).toBeVisible();
+  await expect(await page.request.post(origin + '/api/auth/logout')).toBeOK();
+  await expect(page).toHaveURL(/\/login\?next=/, { timeout: 12_000 });
+  await expect(page.getByText('Previously authorized history')).toHaveCount(0);
+});
+
+app('a DM becomes unavailable when its recipient is deactivated', async ({ app, page, context, browser }) => {
+  const device = await browser.newContext();
+  try {
+    await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await createViewer(context, device, app.origin, 'inactive-chat-peer');
+    const peer = await (await device.request.get(`${app.origin}/api/me`)).json();
+    const path = `${app.origin}/chat/dm/${peer.id}`;
+    await expect(await context.request.post(`${app.origin}/api/chat/dm/${peer.id}/messages`, {
+      data: { body: 'An existing private message', clientId: 'existing-private-message' },
+    })).toBeOK();
+    await page.goto(path);
+    await expect(page.getByText('An existing private message', { exact: true })).toBeVisible();
+    const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+    await draft.fill('Can you see this?');
+    await expect(await context.request.patch(`${app.origin}/api/admin/members/${peer.id}`, {
+      data: { active: false },
+    })).toBeOK();
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(page.getByRole('alert')).toHaveText('This conversation is unavailable.');
+    await expect(page.getByRole('main').getByRole('heading')).toHaveCount(0);
+    await expect(page.getByText('An existing private message', { exact: true })).toHaveCount(0);
+    await expect(draft).toHaveCount(0);
+    await expect(page.getByRole('navigation', { name: 'Conversations' }).getByRole('link', { name: peer.displayName, exact: true })).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole('alert')).toHaveText('This conversation is unavailable.');
+    await expect(draft).toHaveCount(0);
+  } finally {
+    await device.close();
+  }
+});
 
 app('Meetups requires saved free time and the profile reminder can be dismissed for this tab', async ({ app, page, context }) => {
   const reminder = page.getByRole('region', { name: 'Finish setting up your account' });

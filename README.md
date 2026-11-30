@@ -2,6 +2,8 @@
 
 Virtue Crew is an invite-only app for finding meetup times and staying in touch. In **My Free Time**, members save weekly hours and one-time windows. A weekly entry can cover several days, such as Monday through Friday from 5–9 pm. **Change one date** lets a member skip or replace a single occurrence. Suggested times fit the organizer’s saved availability for the full meetup and are ranked by how many crew members can attend. Organizers propose one time for invitees to reply to in Meetups, then confirm or replace it. Dates and times use Las Vegas time.
 
+Open **Chat** for the shared Crew Chat and your direct messages. Choose **Message** on a crew member profile to open a private conversation. Chat history is stored in SQLite. Socket.IO uses the existing app server and public hostname.
+
 ## Run locally
 
 Install Node.js 24 and run the following from the repository root in PowerShell. The admin command prompts for a password and creates the first administrator in the local SQLite database. Choose the username you want to use in place of `crew-admin`, or use the operator-managed `dylanh` account described below.
@@ -39,7 +41,7 @@ Start the app with the same `ROOT_ADMIN_VERIFIER_FILE` path in future shells. Si
 
 ### Load the demo crew
 
-Point `DB_PATH` at a disposable local SQLite database and set `$env:DEMO_SCENARIOS = '1'` before starting the app outside production. Sign in as `dylanh` and select **Admin → Developer → Load Crew demo**. Loading the scenario keeps the operator account and profile, clears all availability, meetups, links and sessions, and replaces all other members with demo accounts. Sign back in as `dylanh` or select a demo account from `demo01` through `demo19` with password `test`. The fixture includes an inactive account, `demo20`, and dates its meetups relative to the next Monday in Las Vegas.
+Point `DB_PATH` at a disposable local SQLite database and set `$env:DEMO_SCENARIOS = '1'` before starting the app outside production. Sign in as `dylanh` and select **Admin → Developer → Load Crew demo**. Loading the scenario keeps the operator account and profile, clears all availability, meetups, chat messages, links and sessions, and replaces all other members with demo accounts. Sign back in as `dylanh` or select a demo account from `demo01` through `demo19` with password `test`. The fixture includes an inactive account, `demo20`, and dates its meetups relative to the next Monday in Las Vegas.
 
 Use **Admin → Developer → Remove seeded data** to clear tracked demo data and stay signed in as `dylanh`. The result lists demo accounts and meetups retained because of later crew activity. Retained accounts that used the demo password need a reset link from **Admin → Members**. Older demo loads lack tracking. Use **Reset database** for those only if all crew data can be deleted.
 

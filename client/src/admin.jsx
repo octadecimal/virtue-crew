@@ -95,7 +95,7 @@ function DatabaseAction({ disabled, scenario, onCleanup }) {
   const description = onCleanup
     ? 'This removes tracked Crew demo data and keeps other crew data. You’ll stay signed in. For older demos, use Reset database only if all crew data can be deleted.'
     : scenario
-      ? `This permanently deletes all members except dylanh, clears all availability, meetups, links and sessions, and loads ${scenario.title}. Sign back in as dylanh or as a demo member.`
+      ? `This permanently deletes all members except dylanh, clears all availability, meetups, chat history, links and sessions, and loads ${scenario.title}. Sign back in as dylanh or as a demo member.`
       : 'This permanently deletes all crew data and sessions. Sign back in as dylanh with your current password.';
 
   function changeOpen(next) {

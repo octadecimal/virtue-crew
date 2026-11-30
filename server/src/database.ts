@@ -8,7 +8,7 @@ import {
   MemberEmail1760000000005, MemberPhoto1760000000006, MemberEmailSharing1760000000006,
   MemberAboutMe1760000000007,
   MeetupProposals1760000000008, DemoDataProvenance1760000000008, MemberContactAudiences1760000000009,
-  MeetupDescription1760000000010, MeetupManagement1760000000011,
+  MeetupDescription1760000000010, ChatMessages1760000000010, MeetupManagement1760000000011,
 } from './migration';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
 
@@ -43,7 +43,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       MemberEmail1760000000005, MemberPhoto1760000000006, MemberEmailSharing1760000000006,
       MemberAboutMe1760000000007,
       MeetupProposals1760000000008, DemoDataProvenance1760000000008, MemberContactAudiences1760000000009,
-      MeetupDescription1760000000010, MeetupManagement1760000000011,
+      MeetupDescription1760000000010, ChatMessages1760000000010, MeetupManagement1760000000011,
     ],
     migrationsRun: true,
   });

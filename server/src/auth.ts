@@ -3,6 +3,7 @@ import {
   NotFoundException, Param, Post, Req, Res, UnauthorizedException,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import type { IncomingMessage } from 'node:http';
 import type { EntityManager } from 'typeorm';
 import { hashPassword, newToken, tokenHash, tokenPattern, verifyPassword } from './credentials';
 import { Database } from './database';
@@ -46,7 +47,7 @@ interface ActiveLink {
   target_id: number | null;
 }
 
-function sessionHash(request: Request) {
+function sessionHash(request: Pick<IncomingMessage, 'headers'>) {
   const parts = request.headers.cookie?.split(';') ?? [];
   const token = parts.find(part => part.trimStart().startsWith(cookieName + '='))?.trim().slice(cookieName.length + 1);
   return token && tokenPattern.test(token) ? tokenHash(token) : null;
@@ -102,7 +103,7 @@ export class Accounts {
   constructor(private readonly database: Database) {}
 
   asMember<T>(
-    request: Request,
+    request: Pick<IncomingMessage, 'headers'>,
     operation: (db: EntityManager, member: Member) => Promise<T>,
     options: { admin?: boolean; transaction?: boolean } = {},
   ) {
@@ -245,7 +246,7 @@ export class Accounts {
       return scenario.prepare(demoPassword);
     });
     await this.databaseTransaction(request, authorization, async (db, member) => {
-      for (const table of ['member_availability', 'meetups', 'access_links', 'sessions']) {
+      for (const table of ['member_availability', 'meetups', 'chat_messages', 'access_links', 'sessions']) {
         await db.query(`DELETE FROM ${table}`);
       }
       if (seed) {
