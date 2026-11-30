@@ -19,9 +19,9 @@ import './styles.css';
 
 const navigation = [
   { section: 'meetups', path: '/', label: 'Meetups', Icon: CalendarDays },
+  { section: 'chat', path: '/chat', label: 'Chat', Icon: MessageCircle },
   { section: 'free-time', path: '/free-time', label: 'My Free Time', Icon: Clock },
   { section: 'crew', path: '/crew', label: 'Crew', Icon: UsersRound },
-  { section: 'chat', path: '/chat', label: 'Chat', Icon: MessageCircle },
   { section: 'profile', path: '/profile', label: 'Profile', Icon: UserRound },
   { section: 'admin', path: '/admin/invites', label: 'Admin', Icon: ShieldCheck, adminOnly: true },
 ];
