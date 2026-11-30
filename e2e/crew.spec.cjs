@@ -212,14 +212,19 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     const crewChat = adminConversations.getByRole('link', { name: 'Crew Chat', exact: true });
     await expect(crewChat).toHaveAttribute('aria-current', 'page');
     await expect(admin.getByRole('main').getByRole('heading')).toHaveCount(0);
+    await expect(admin.getByText('No messages yet.', { exact: true })).toBeVisible();
+    await expect(admin.getByRole('status').filter({ hasText: 'Reconnecting' })).toHaveCount(0);
     await createViewer(adminDevice, memberDevice, app.origin, 'e2e-chat-member');
+    const joinNotice = admin.getByRole('log').getByRole('listitem').filter({ hasText: 'e2e-chat-member joined the crew.' });
+    await expect(joinNotice).toBeVisible();
+    await expect(joinNotice.getByRole('button')).toHaveCount(0);
     const peer = await (await memberDevice.request.get(`${app.origin}/api/me`)).json();
     const author = await (await adminDevice.request.get(`${app.origin}/api/me`)).json();
     await member.goto(app.origin);
     const memberNav = member.getByRole('navigation', { name: 'Main navigation' });
     await expect(memberNav.getByRole('link', { name: 'Admin', exact: true })).toHaveCount(0);
     await memberNav.getByRole('link', { name: 'Chat', exact: true }).click();
-    await expect(member.getByText('No messages yet.', { exact: true })).toBeVisible();
+    await expect(member.getByText('e2e-chat-member joined the crew.', { exact: true })).toBeVisible();
     await expect(member.getByRole('status').filter({ hasText: 'Reconnecting' })).toHaveCount(0);
     await send(admin, 'Hello, crew!', 'See you soon.');
     await expect.poll(() => member.getByRole('log').locator('li p').last().textContent()).toBe('Hello, crew!\nSee you soon.');
@@ -449,7 +454,9 @@ app('message actions preserve a draft and reconcile older messages after reconne
     await expect(removed.getByText(/Deleted by .+ · /)).toBeVisible();
     await expect(editor).toHaveCount(0);
     await expect(removed.getByRole('button', { name: /Edit message|Delete message/ })).toHaveCount(0);
-    await expect(memberPage.getByRole('log').getByRole('listitem')).toHaveCount(51);
+    const history = memberPage.getByRole('log');
+    await expect(history.getByRole('listitem')).toHaveCount(52);
+    await expect(history.getByText('Sam joined the crew.', { exact: true })).toHaveCount(1);
     await expect(draft).toHaveText('Unsent draft');
     const response = await context.request.get(`${path}?from=${id}`);
     await expect(response).toBeOK();
@@ -602,7 +609,7 @@ app('chat waits one second before showing the loading status on each switch', as
     const privateChat = conversations.getByRole('link', { name: displayName, exact: true });
     const crewChat = conversations.getByRole('link', { name: 'Crew Chat', exact: true });
     await expect(privateChat).toBeVisible();
-    await expect(page.getByText('No messages yet.')).toBeVisible();
+    await expect(page.getByText(`${displayName} joined the crew.`, { exact: true })).toBeVisible();
     await expect(page.getByText('Reconnecting to chat…')).toHaveCount(0);
 
     const now = Date.now();
@@ -630,7 +637,7 @@ app('chat waits one second before showing the loading status on each switch', as
     await Promise.all([page.waitForRequest(crewMessages), crewChat.evaluate(link => link.click())]);
     await expect(loading).toHaveCount(0);
     releaseCrew.resolve();
-    await expect(page.getByText('No messages yet.')).toBeVisible();
+    await expect(page.getByText(`${displayName} joined the crew.`, { exact: true })).toBeVisible();
     await page.clock.runFor(1000);
     await expect(loading).toHaveCount(0);
   } finally {
