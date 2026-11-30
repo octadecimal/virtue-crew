@@ -13,7 +13,7 @@ import { displayName, flag, id, object, trimmed } from './input';
 import { removeOrganizedMeetups } from './meetups';
 import { aboutMeMaxLength } from './profile-limits';
 import { photoUrl, profilePhoto, storePhoto } from './profile-photo';
-import { isRootUsername } from './root-admin';
+import { isRootUsername, rootUsername } from './root-admin';
 import { isoWindow, type Window } from './schedule';
 
 const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin', 'Virtual'];
@@ -159,8 +159,10 @@ function memberAreas(value: unknown) {
   return JSON.stringify([...new Set(value)]);
 }
 
-async function crewMembers(db: EntityManager, viewerId: number, memberId?: number) {
+async function crewMembers(db: EntityManager, viewerId: number, target?: number | typeof rootUsername) {
   const now = Date.now();
+  const selection = target === undefined ? 'ORDER BY m.display_name COLLATE NOCASE, m.id'
+    : target === rootUsername ? 'AND m.username = ? AND m.root_credential_id IS NOT NULL' : 'AND m.id = ?';
   const rows = await db.query<{
     id: number; displayName: string; phone: string | null; email: string | null; aboutMe?: string;
     share_chat: number; weekly_availability: string; version: string | null;
@@ -176,10 +178,10 @@ async function crewMembers(db: EntityManager, viewerId: number, memberId?: numbe
           WHERE g.owner_id = m.id AND g.field = 'email' AND g.member_id = viewer.id)
       ) THEN NULLIF(m.email, '') END AS email,
       m.share_chat, m.weekly_availability, p.version
-      ${memberId === undefined ? '' : ', m.about_me AS aboutMe'}
+      ${target === undefined ? '' : ', m.about_me AS aboutMe'}
     FROM members m CROSS JOIN viewer LEFT JOIN member_photos p ON p.member_id = m.id
-    WHERE m.active = 1 ${memberId === undefined ? 'ORDER BY m.display_name COLLATE NOCASE, m.id' : 'AND m.id = ?'}
-  `, memberId === undefined ? [viewerId] : [viewerId, memberId]);
+    WHERE m.active = 1 ${selection}
+  `, target === undefined ? [viewerId] : [viewerId, target]);
   const chatMembers = rows.filter(row => row.share_chat);
   const bounds = { start: now, end: now + 1 };
   const free = chatMembers.length ? availableMembers(await activeAvailability(db, chatMembers, bounds), bounds) : new Set<number>();
@@ -355,7 +357,8 @@ export class MemberController {
   @Get('crew/:memberId')
   crewMember(@Req() request: Request, @Param('memberId') memberId: string) {
     return this.accounts.asMember(request, async (db, viewer) => {
-      const [member] = await crewMembers(db, viewer.id, id(memberId));
+      const target = memberId.toLowerCase() === 'feedback' ? rootUsername : id(memberId);
+      const [member] = await crewMembers(db, viewer.id, target);
       if (!member) throw new NotFoundException('This crew profile is unavailable.');
       return member;
     });

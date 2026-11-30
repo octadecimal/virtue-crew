@@ -1,11 +1,12 @@
 import { useHookstate } from '@hookstate/core';
 import { CalendarDays, Clock, MessageCircle, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useOutletContext, useParams } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useMatch, useOutletContext, useParams } from 'react-router-dom';
 import { Admin } from './admin.jsx';
 import { request, useResource } from './api.js';
 import { LinkLanding, SignIn } from './auth.jsx';
+import { BetaNotice } from './beta-notice.jsx';
 import { HeaderChangelog } from './changelog.jsx';
 import { Chat, ChatConversation } from './chat.jsx';
 import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile.jsx';
@@ -122,8 +123,10 @@ function Protected(props) {
 
 function Shell({ member, setMember, api }) {
   const { pathname, state } = useLocation();
+  const setup = useMatch('/setup');
   const section = pathname.split('/')[1].toLowerCase() || 'meetups';
   const crew = useResource('/crew', api);
+  const [betaDismissed, setBetaDismissed] = useState(false);
   const main = useRef(null);
   const focusContent = () => main.current?.focus({ preventScroll: true });
 
@@ -148,7 +151,7 @@ function Shell({ member, setMember, api }) {
   }, [section]);
 
   const context = { member, setMember, api, crew, focusContent };
-  if (/^\/setup\/?$/i.test(pathname)) return <Outlet context={context} />;
+  if (setup) return <Outlet context={context} />;
 
   return (
     <>
@@ -166,6 +169,10 @@ function Shell({ member, setMember, api }) {
         <Outlet context={context} />
       </main>
       <Navigation className="mobile-tabbar" section={section} isAdmin={member.isAdmin} mobile />
+      {!betaDismissed && <BetaNotice member={member} onClose={() => {
+        setBetaDismissed(true);
+        focusContent();
+      }} />}
     </>
   );
 }

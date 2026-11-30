@@ -534,6 +534,7 @@ test('legacy accounts using the reserved name are never adopted', async t => {
     await writeFile(verifierPath, await hashPassword('operator-test-password'));
     await assert.rejects(createApp(path, verifierPath), /already exists/i);
     assert.equal((await call('/auth/login', { method: 'POST', body: { username: 'dylanh', password: peerPassword } })).status, 401);
+    assert.equal((await call('/crew/feedback', { cookie: admin })).status, 404);
     assert.equal((await call('/me', { cookie: `virtue_session=${session}` })).status, 401);
     assert.equal((await call('/links/' + reset)).status, 404);
     assert.equal((await call('/auth/reset', { method: 'POST', body: { token: reset, password: peerPassword } })).status, 404);
@@ -1326,6 +1327,8 @@ test('crew profiles show introductions and only currently shared details for act
   assert.equal((await call('/me', { cookie: peer })).data.aboutMe, aboutMe);
 
   assert.equal((await call('/crew/2')).status, 401);
+  assert.equal((await call('/crew/feedback')).status, 401);
+  assert.equal((await call('/crew/feedback', { cookie: admin })).status, 404);
   assert.equal((await call('/crew/999', { cookie: admin })).status, 404);
   const profile = await read();
   assert.equal(profile.status, 200);
