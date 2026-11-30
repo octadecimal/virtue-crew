@@ -544,7 +544,7 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
           onScroll={onScroll} onWheel={onWheel} onKeyDown={onHistoryKey}>
           {unavailable && <RequestError>This conversation is unavailable.</RequestError>}
           {!unavailable && syncError && <RequestError onRetry={notify}>{syncError}</RequestError>}
-          {!unavailable && !messages && !syncError && <Loading />}
+          {!unavailable && !messages && !syncError && <ChatLoading />}
           {messages && hasOlder && <Button variant="quiet" disabled={loadingOlder} onClick={loadOlder}>
             {loadingOlder ? 'Loading…' : 'Load older messages'}
           </Button>}
@@ -785,6 +785,17 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, onAuthor, muta
       )}
     </li>
   );
+}
+
+function ChatLoading() {
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setVisible(true), 1000);
+    return () => clearTimeout(timer);
+  }, []);
+
+  return visible ? <Loading /> : null;
 }
 
 function ChatAuthorProfile({ author, api, viewerId, peerId, onClose }) {

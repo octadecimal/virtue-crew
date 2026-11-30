@@ -581,6 +581,64 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
   }
 });
 
+app('chat waits one second before showing the loading status on each switch', async ({ app, page, context, browser }) => {
+  const { origin } = app;
+  const peerContext = await browser.newContext();
+  const releasePrivate = Promise.withResolvers();
+  const releaseCrew = Promise.withResolvers();
+  try {
+    await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await createViewer(context, peerContext, origin, 'chat-loading-peer');
+    const { id, displayName } = await (await peerContext.request.get(`${origin}/api/me`)).json();
+    const privateMessages = `${origin}/api/chat/dm/${id}/messages`;
+    const crewMessages = `${origin}/api/chat/crew/messages`;
+    await expect(await context.request.post(privateMessages, {
+      data: { body: 'A private message', clientId: 'private-message' },
+    })).toBeOK();
+
+    await page.goto(`${origin}/chat`);
+    const conversations = page.getByRole('navigation', { name: 'Conversations' });
+    const privateChat = conversations.getByRole('link', { name: displayName, exact: true });
+    const crewChat = conversations.getByRole('link', { name: 'Crew Chat', exact: true });
+    await expect(privateChat).toBeVisible();
+    await expect(page.getByText('No messages yet.')).toBeVisible();
+    await expect(page.getByText('Reconnecting to chat…')).toHaveCount(0);
+
+    const now = Date.now();
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(now + 1000);
+    await page.route(privateMessages, async route => {
+      await releasePrivate.promise;
+      await route.continue();
+    }, { times: 1 });
+    await page.route(crewMessages, async route => {
+      await releaseCrew.promise;
+      await route.continue();
+    }, { times: 1 });
+
+    const loading = page.locator('.chat-history').getByRole('status');
+    await Promise.all([page.waitForRequest(privateMessages), privateChat.evaluate(link => link.click())]);
+    await page.clock.runFor(999);
+    await expect(loading).toHaveCount(0);
+    await page.clock.runFor(1);
+    await expect(loading).toHaveText('Loading…');
+    releasePrivate.resolve();
+    await expect(page.getByText('A private message', { exact: true })).toBeVisible();
+    await expect(loading).toHaveCount(0);
+
+    await Promise.all([page.waitForRequest(crewMessages), crewChat.evaluate(link => link.click())]);
+    await expect(loading).toHaveCount(0);
+    releaseCrew.resolve();
+    await expect(page.getByText('No messages yet.')).toBeVisible();
+    await page.clock.runFor(1000);
+    await expect(loading).toHaveCount(0);
+  } finally {
+    releasePrivate.resolve();
+    releaseCrew.resolve();
+    await peerContext.close();
+  }
+});
+
 app('chat uses 90% bubble width on mobile and desktop with compact desktop text', async ({ app, page, context }) => {
   await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   const shortMessage = 'See you soon.';
