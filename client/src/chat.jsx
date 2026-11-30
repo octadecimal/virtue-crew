@@ -414,7 +414,7 @@ function ChatThread({ path, api, photos, refreshCrew, updates, verified, viewerI
                     <strong>{displayName}</strong>
                   </div>
                   <p className="whitespace-pre-wrap">{body}</p>
-                  <time dateTime={new Date(createdAt).toISOString()}>{pacificTimestamp(createdAt)}</time>
+                  <time dateTime={new Date(createdAt).toISOString()}>{pacificTimestamp(createdAt, { showZone: false })}</time>
                 </li>
               ))}
             </ul>

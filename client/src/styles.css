@@ -270,7 +270,7 @@
   }
 
   .chat-message time {
-    @apply mt-1 block text-muted;
+    @apply mt-1 block text-muted/80;
     font-size: 0.7rem;
     line-height: 1.2;
   }
