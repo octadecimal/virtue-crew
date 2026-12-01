@@ -582,3 +582,14 @@ export class ChatMentions1760000000019 implements MigrationInterface {
     await db.query('ALTER TABLE chat_messages DROP COLUMN mentions_json');
   }
 }
+
+export class ChatPhotos1760000000020 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_messages ADD COLUMN photo_hash TEXT');
+    await db.query('CREATE TABLE chat_photos (message_id INTEGER PRIMARY KEY REFERENCES chat_messages(id) ON DELETE CASCADE, jpeg BLOB NOT NULL)');
+  }
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE chat_photos');
+    await db.query('ALTER TABLE chat_messages DROP COLUMN photo_hash');
+  }
+}
