@@ -1,3 +1,8 @@
+# Language
+
+Always use TypeScript for client and server application code. JavaScript is
+allowed for scripts, but prefer TypeScript where appropriate.
+
 # Remote CI approval
 
 Implementation requests authorize local verification and commits. Wait for the
