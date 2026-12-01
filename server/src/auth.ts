@@ -12,7 +12,7 @@ import { databaseScenarios, removeSeededData } from './database-scenarios';
 import { displayName, object, password, username } from './input';
 import { isRootUsername, provisionRootAdmin, rootUsername } from './root-admin';
 
-const cookieName = 'virtue_session';
+export const cookieName = 'virtue_session';
 const sessionLifetime = 30 * 24 * 60 * 60 * 1000;
 const loginInterval = 15 * 60 * 1000;
 const loginLimit = 15;
@@ -100,7 +100,7 @@ async function issueSession(db: EntityManager, request: Request, memberId: numbe
   return token;
 }
 
-function cookieOptions(request: Request) {
+export function cookieOptions(request: Request) {
   return { httpOnly: true, sameSite: 'lax' as const, path: '/', secure: request.secure };
 }
 
@@ -214,7 +214,7 @@ export class Accounts {
     return databaseScenarios().map(({ id, title, requiresDemoPassword }) => ({ id, title, requiresDemoPassword }));
   }
 
-  private async verifyDatabasePassword(request: Request, raw: unknown, hash: string) {
+  async verifyDatabasePassword(request: Request, raw: unknown, hash: string) {
     const currentPassword = password(raw, 1);
     this.limitLogin(request.ip ?? request.socket.remoteAddress ?? 'unknown');
     const valid = await this.passwordWork(() => verifyPassword(currentPassword, hash));

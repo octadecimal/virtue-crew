@@ -799,6 +799,59 @@ test('only admins can schedule setup for an active member and only the member ca
   assert.equal((await schedule(admin)).status, 409);
 });
 
+test('members can delete only their own account with their current password', async t => {
+  const { call, admin, path } = await rootFixture(t);
+  const { cookie: root } = await call('/auth/login', { method: 'POST', body: { username: 'dylanh', password: 'root-test-password' } });
+  const { cookie: member } = await register(call, await invite(call, admin), 'self-delete');
+  const secondSession = (await call('/auth/login', { method: 'POST', body: { username: 'self-delete', password: peerPassword } })).cookie;
+  const remove = (cookie: Session, currentPassword: string) => call('/me', { method: 'DELETE', cookie, body: { currentPassword } });
+  assert.equal((await remove(undefined, peerPassword)).status, 401);
+  assert.equal((await remove(root, 'root-test-password')).status, 403);
+  assert.equal((await call('/me', { method: 'DELETE', cookie: member, body: { currentPassword: peerPassword, id: 1 } })).status, 400);
+  assert.equal((await remove(member, 'wrong')).status, 403);
+  assert.equal((await call('/me', { cookie: member })).status, 200);
+  const me = await call('/me', { cookie: member });
+  const memberId = me.data.id;
+  const db = await openDatabase(path);
+  try {
+    await db.run(async tx => {
+      await tx.query(`INSERT INTO member_availability(member_id, start, end) VALUES (?, 1, 2)`, [memberId]);
+      await tx.query(`INSERT INTO chat_messages(sender_id, client_id, member_low, member_high, body, created_at)
+        VALUES (?, 'self-crew', NULL, NULL, 'Self crew', 1), (?, 'self-dm', ?, ?, 'Other DM', 1)`,
+      [memberId, 1, 1, memberId]);
+      await tx.query(`CREATE TRIGGER block_self_deletion BEFORE DELETE ON members WHEN OLD.id = ${memberId}
+        BEGIN SELECT RAISE(ABORT, 'test rollback'); END`);
+    });
+    assert.equal((await remove(member, 'wrong')).status, 403);
+    const before = await db.run(tx => tx.query<{ count: number }[]>("SELECT count(*) AS count FROM chat_messages WHERE client_id IN ('self-crew', 'self-dm')"));
+    assert.equal(before[0].count, 2);
+    assert.equal((await remove(member, peerPassword)).status, 500);
+    assert.equal((await call('/me', { cookie: member })).status, 200);
+    const retained = await db.run(tx => tx.query<{ count: number }[]>('SELECT count(*) AS count FROM member_availability WHERE member_id = ?', [memberId]));
+    assert.equal(retained[0].count, 1);
+    await db.run(tx => tx.query('DROP TRIGGER block_self_deletion'));
+  } finally { await db.onApplicationShutdown(); }
+  const deleted = await remove(member, peerPassword);
+  assert.equal(deleted.status, 204);
+  assert.match(deleted.headers.get('set-cookie') ?? '', /Max-Age=0|Expires=/);
+  assert.equal((await call('/me', { cookie: member })).status, 401);
+  assert.equal((await call('/me', { cookie: secondSession })).status, 401);
+  assert.equal((await call('/auth/login', { method: 'POST', body: { username: 'self-delete', password: peerPassword } })).status, 401);
+  assert.equal((await call('/me', { cookie: admin })).status, 200);
+  const reopened = await openDatabase(path);
+  try {
+    const messages = await reopened.run(tx => tx.query<{ body: string }[]>("SELECT body FROM chat_messages WHERE client_id IN ('self-crew', 'self-dm')"));
+    assert.deepEqual(messages, []);
+  } finally { await reopened.onApplicationShutdown(); }
+});
+
+test('ordinary administrators can delete their own account', async t => {
+  const { call, admin } = await rootFixture(t);
+  assert.equal((await call('/me', { method: 'DELETE', cookie: admin, body: { currentPassword: adminCredentials.password } })).status, 204);
+  assert.equal((await call('/me', { cookie: admin })).status, 401);
+  assert.equal((await call('/auth/login', { method: 'POST', body: { username: 'dylanh', password: 'root-test-password' } })).status, 204);
+});
+
 test('permanent member deletion is root-only and removes linked data atomically', async t => {
   const { call, admin, path } = await rootFixture(t);
   const { cookie: root } = await call('/auth/login', {
