@@ -883,6 +883,10 @@
     @apply inset-0 m-auto max-h-[calc(100%-2rem)] translate-x-0 translate-y-0 overflow-y-auto text-foreground;
   }
 
+  dialog.dialog[aria-labelledby="beta-notice-title"] :focus-visible {
+    outline: none;
+  }
+
   dialog.dialog::backdrop {
     @apply bg-black/70;
   }
