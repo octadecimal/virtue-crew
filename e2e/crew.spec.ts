@@ -217,6 +217,40 @@ async function expectFullWidth(action: Locator) {
 
 withApp.describe.configure({ timeout: 90_000 });
 
+app('account deletion keeps confirmation open on errors and signs out after success', async ({ app, page, appBrowser: browser }) => {
+  await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } });
+  const context = await browser.newContext();
+  try {
+    await createViewer(page, context, app.origin, 'delete-self', 'Delete Self');
+    const member = await context.newPage();
+    await member.goto(`${app.origin}/profile`);
+    await member.getByRole('button', { name: 'Delete my account' }).click();
+    const dialog = member.getByRole('alertdialog');
+    await expect(dialog).toContainText("including the other person's messages");
+    await dialog.getByLabel('Your current password').fill('wrong');
+    await dialog.getByRole('button', { name: 'Delete my account' }).click();
+    await expect(dialog.getByText('Current password is incorrect.')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    await member.getByRole('button', { name: 'Delete my account' }).click();
+    await dialog.getByLabel('Your current password').fill(password);
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await member.route('**/api/me', async route => {
+      if (route.request().method() === 'DELETE') await held;
+      await route.continue();
+    });
+    await dialog.getByRole('button', { name: 'Delete my account' }).click();
+    await expect(dialog.getByRole('button', { name: 'Deleting…' })).toBeDisabled();
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await member.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
+    release();
+    await expect(member).toHaveURL(/\/login$/);
+    expect((await member.request.get(`${app.origin}/api/me`)).status()).toBe(401);
+  } finally { await context.close(); }
+});
+
 withApp('the beta notice opens after setup, links to Dylan, and remembers only the current member’s opt-out', async ({ app, page }) => {
   const origin = await app.configureRoot();
   const login = (name: string) => page.request.post(`${origin}/api/auth/login`, { data: { username: name, password } });
@@ -1674,7 +1708,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   const featureHeadings = features.getByRole('heading', { level: 3 });
   await expect(featureHeadings).toHaveText(['Stay Connected', 'Meetups', 'Chat', 'Reach Out', 'Privacy']);
   const stayConnected = features.getByText('Staying connected is one of the most important parts of recovery. Virtue Crew helps us keep in touch and support each other in staying sober.', { exact: true });
-  const reachOut = features.getByText('Need someone to talk to? Open Crew and look for the ‘Available to call’ badge. Members choose when to show it.', { exact: true });
+  const reachOut = features.getByText('Need someone to talk to? Open Crew and look for members with the ‘Available to call’ badge.', { exact: true });
   const privacy = features.getByText('You choose how much to share. Keep your phone number and email private, or share them with selected members or the whole crew.', { exact: true });
   await expect(features.getByRole('link')).toHaveCount(0);
   await expect(features.getByRole('button')).toHaveCount(0);
