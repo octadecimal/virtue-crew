@@ -10,7 +10,7 @@ import type { EntityManager } from 'typeorm';
 import { recordActivity, removalReason } from './admin-activity';
 import { Accounts, sessionHash } from './auth';
 import { id, object, trimmed } from './input';
-import { queueNotification } from './notifications';
+import { queueCrewChatNotification, queueNotification } from './notifications';
 
 const accountChanged = { code: 'CHAT_ACCOUNT_CHANGED', message: 'Your signed-in account changed.' };
 
@@ -24,6 +24,8 @@ function requireCurrentMember(request: Request, memberId: number) {
 type Participants = [number, number] | [null, null];
 type ChatNotice = ['chat:changed'] | ['chat:history-revision', string]
   | ['chat:updated', { memberIds: [number, number] | null; message: Message }];
+type Mention = { start: number; end: number; memberId: number | null };
+type StoredMentions = { hash: string; spans: Mention[] };
 interface Message {
   id: number;
   senderId: number;
@@ -33,14 +35,45 @@ interface Message {
   editedAt: number | null;
   deletedAt: number | null;
   deletedByName: string | null;
+  mentions?: Mention[];
 }
 
-const messageFields = `c.id, c.sender_id AS senderId, c.body, c.created_at AS createdAt,
+type MessageRow = Omit<Message, 'mentions'> & { mentions_json: string };
+
+const messageFields = `c.id, c.sender_id AS senderId, c.body, c.created_at AS createdAt, c.mentions_json,
   c.edited_at AS editedAt, c.deleted_at AS deletedAt, c.deleted_by_name AS deletedByName`;
 const messageFrom = 'FROM chat_messages c JOIN members m ON m.id = c.sender_id';
 
+function toMessage({ mentions_json, ...message }: MessageRow, thread: Participants): Message {
+  if (thread[0] !== null) return message;
+  if (message.deletedAt !== null || mentions_json === '[]') return { ...message, mentions: [] };
+  const { hash, spans } = JSON.parse(mentions_json) as StoredMentions;
+  // A rolled-back app can edit the body without replacing these spans.
+  return { ...message, mentions: hash === bodyHash(message.body) ? spans : [] };
+}
+
+async function resolveMentions(db: EntityManager, body: string, admin: boolean): Promise<Mention[]> {
+  const tokens = [...body.matchAll(/(?<=^|[\s([{'"“‘])@([A-Za-z0-9_-]+)(?![\p{L}\p{M}\p{N}_@-]|\.[\p{L}\p{M}\p{N}])/gu)];
+  const handles = [...new Set(tokens.map(token => token[1].toLowerCase()))].filter(handle => handle !== 'all');
+  const matches = handles.length ? await db.query<{ id: number; mention_handle: string }[]>(`
+    SELECT id, mention_handle FROM members WHERE active = 1 AND mention_handle IN (${handles.map(() => '?').join(', ')})
+  `, handles) : [];
+  const memberIds = new Map(matches.map(({ id, mention_handle }) => [mention_handle, id]));
+  const mentions: Mention[] = [];
+  for (const token of tokens) {
+    const handle = token[1].toLowerCase();
+    const memberId = admin && handle === 'all' ? null : memberIds.get(handle);
+    if (memberId !== undefined) mentions.push({ start: token.index, end: token.index + token[0].length, memberId });
+  }
+  return mentions;
+}
+
 function bodyHash(body: string) {
   return createHash('sha256').update(body).digest('hex');
+}
+
+function serializeMentions(body: string, spans: Mention[]) {
+  return spans.length ? JSON.stringify({ hash: bodyHash(body), spans } satisfies StoredMentions) : '[]';
 }
 
 async function participants(db: EntityManager, senderId: number, memberId?: string): Promise<Participants> {
@@ -184,7 +217,7 @@ export class ChatController {
       const forward = after !== undefined || from !== undefined;
       const comparison = from !== undefined ? '>=' : forward ? '>' : '<';
       const thread = await participants(db, member.id, memberId);
-      const messages = await db.query<(Message & { kind: 'message' | 'member-joined' })[]>(`
+      const messages = await db.query<(MessageRow & { kind: 'message' | 'member-joined' })[]>(`
         SELECT c.kind, ${messageFields}, m.display_name AS displayName ${messageFrom}
         WHERE c.member_low IS ? AND c.member_high IS ?
         ${cursor === undefined ? '' : `AND c.id ${comparison} ?`}
@@ -193,7 +226,7 @@ export class ChatController {
       if (!forward) messages.reverse();
       return messages.map(({ kind, ...message }) => kind === 'member-joined'
         ? { kind, id: message.id, displayName: message.displayName, createdAt: message.createdAt }
-        : message);
+        : toMessage(message, thread));
     });
   }
 
@@ -211,7 +244,7 @@ export class ChatController {
         throw new BadRequestException('Invalid client message ID.');
       }
       const thread = await participants(db, member.id, memberId);
-      const [existing] = await db.query<(Message & {
+      const [existing] = await db.query<(MessageRow & {
         member_low: number | null; member_high: number | null; original_body_hash: string | null;
       })[]>(`
         SELECT ${messageFields}, ? AS displayName, c.member_low, c.member_high, c.original_body_hash
@@ -223,20 +256,21 @@ export class ChatController {
         if (!matches || member_low !== thread[0] || member_high !== thread[1]) {
           throw new ConflictException('This client message ID is already in use.');
         }
-        return { message, thread, inserted: false };
+        return { message: toMessage(message, thread), thread, inserted: false };
       }
-      const [message] = await db.query<Message[]>(`
-        INSERT INTO chat_messages(sender_id, client_id, member_low, member_high, body, created_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-        RETURNING id, sender_id AS senderId, ? AS displayName, body, created_at AS createdAt,
+      const mentions = thread[0] === null ? await resolveMentions(db, body, Boolean(member.is_admin)) : [];
+      const [row] = await db.query<MessageRow[]>(`
+        INSERT INTO chat_messages(sender_id, client_id, member_low, member_high, body, created_at, mentions_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        RETURNING id, sender_id AS senderId, ? AS displayName, body, created_at AS createdAt, mentions_json,
           edited_at AS editedAt, deleted_at AS deletedAt, deleted_by_name AS deletedByName
-      `, [member.id, clientId, ...thread, body, Date.now(), member.display_name]);
+      `, [member.id, clientId, ...thread, body, Date.now(), serializeMentions(body, mentions), member.display_name]);
+      const message = toMessage(row, thread);
       if (thread[0] === null) {
+        const mentionedIds = new Set(mentions.map(mention => mention.memberId));
         const recipients = await db.query<{ id: number }[]>('SELECT id FROM members WHERE active = 1 AND id <> ?', [member.id]);
         for (const recipient of recipients) {
-          await queueNotification(db, recipient.id, 'crew', {
-            title: 'New Crew chat activity', body: 'Open Crew chat to catch up.', url: '/chat', tag: 'crew-chat',
-          });
+          await queueCrewChatNotification(db, recipient.id, message.id, mentionedIds.has(null) || mentionedIds.has(recipient.id));
         }
       } else {
         const recipient = thread[0] === member.id ? thread[1] : thread[0];
@@ -268,11 +302,12 @@ export class ChatController {
     const { thread, message, changed } = await this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
       const thread = await participants(db, member.id, memberId);
-      const [message] = await db.query<Message[]>(`
+      const [row] = await db.query<MessageRow[]>(`
         SELECT ${messageFields}, m.display_name AS displayName ${messageFrom}
         WHERE c.id = ? AND c.member_low IS ? AND c.member_high IS ? AND c.kind = 'message'
       `, [id(messageId), ...thread]);
-      if (!message) throw new NotFoundException('Message not found.');
+      if (!row) throw new NotFoundException('Message not found.');
+      const message = toMessage(row, thread);
       if (message.senderId !== member.id && (action === 'edit' || !member.is_admin)) {
         throw new ForbiddenException('You do not have permission to change this message.');
       }
@@ -288,18 +323,22 @@ export class ChatController {
         if (Object.keys(input).some(field => field !== 'body')) throw new BadRequestException('Unknown message field.');
         const body = trimmed(input.body, 'Message', 2000);
         if (body === message.body) return { thread, message, changed: false };
-        await db.query(`UPDATE chat_messages SET body = ?, edited_at = ?,
-          original_body_hash = COALESCE(original_body_hash, ?) WHERE id = ?`, [body, time, originalBodyHash, message.id]);
-        return { thread, message: { ...message, body, editedAt: time }, changed: true };
+        const mentions = thread[0] === null ? await resolveMentions(db, body, Boolean(member.is_admin)) : [];
+        const mentions_json = serializeMentions(body, mentions);
+        await db.query(`UPDATE chat_messages SET body = ?, edited_at = ?, mentions_json = ?,
+          original_body_hash = COALESCE(original_body_hash, ?) WHERE id = ?`, [body, time, mentions_json, originalBodyHash, message.id]);
+        return { thread, message: toMessage({ ...row, body, editedAt: time, mentions_json }, thread), changed: true };
       }
 
       const reason = thread[0] === null && message.senderId !== member.id ? removalReason(raw) : undefined;
-      await db.query(`UPDATE chat_messages SET body = '', deleted_at = ?, deleted_by_name = ?,
+      await db.query(`UPDATE chat_messages SET body = '', mentions_json = '[]', deleted_at = ?, deleted_by_name = ?,
         original_body_hash = COALESCE(original_body_hash, ?) WHERE id = ?`, [time, member.display_name, originalBodyHash, message.id]);
       if (reason) {
         await recordActivity(db, { type: 'message_removed', accountId: message.senderId, actorId: member.id, reason });
       }
-      return { thread, message: { ...message, body: '', deletedAt: time, deletedByName: member.display_name }, changed: true };
+      return { thread, message: toMessage({
+        ...row, body: '', mentions_json: '[]', deletedAt: time, deletedByName: member.display_name,
+      }, thread), changed: true };
     }, { transaction: true });
     if (changed) await this.notices.publishUpdate(thread, message);
     return message;
