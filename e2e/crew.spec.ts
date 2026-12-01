@@ -1521,6 +1521,22 @@ app('Meetups waits for a successful schedule check', async ({ app, page }) => {
   await expect(schedule).toBeVisible();
 });
 
+async function expectNotificationDescriptions(settings: Locator) {
+  for (const [label, description] of [
+    ['Direct messages', /someone sends you a direct message/i],
+    ['Crew chat', /one alert for messages sent close together/i],
+    ['Chat mentions', /mentions you or uses @all/i],
+    ['Meetup invitations', /new meetup.*posted for the crew/i],
+    ['Meetup times to vote on', /vote on a new or changed meetup time/i],
+    ['Confirmed meetup updates', /confirmed or canceled.*time or meeting spot changes/i],
+    ['RSVPs for meetups I organize', /adds, changes, or removes an RSVP/i],
+    ['Starting-soon reminders (1 hour)', /one hour before confirmed meetups you organize.*can make it.*maybe/i],
+  ] as const) {
+    await expect(settings.getByRole('switch', { name: label, exact: true })).toHaveAccessibleDescription(description);
+    await expect(settings.getByText(description)).toBeVisible();
+  }
+}
+
 app('the Setup Wizard saves progress and preserves optional settings when skipped', async ({ app, page, browserName }) => {
   await page.setViewportSize({ width: 320, height: 425 });
   await page.goto(`${app.origin}/profile`);
@@ -1774,6 +1790,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(heading).toHaveText('Notifications');
   await expect(heading).toHaveAccessibleDescription('Step 9 of 9');
   await expect(page.getByRole('switch')).toHaveCount(8);
+  await expectNotificationDescriptions(page.getByRole('region', { name: 'Notifications', exact: true }));
   await expect(page.getByRole('switch', { checked: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Finish setup', exact: true }).click();
   await expect(page).toHaveURL(`${app.origin}/crew`);
@@ -2131,6 +2148,7 @@ app('notification switches request permission only when enabled and save device 
   const reminders = settings.getByRole('switch', { name: 'Starting-soon reminders (1 hour)', exact: true });
   const mentions = settings.getByRole('switch', { name: 'Chat mentions', exact: true });
   await expect(settings.getByRole('switch')).toHaveCount(8, { timeout: 3000 });
+  await expectNotificationDescriptions(settings);
   await expect(settings.getByRole('switch', { checked: true })).toHaveCount(0);
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
   await direct.click();
