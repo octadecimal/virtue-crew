@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, SetStateAction, UIEvent, WheelEvent } from 'react';
 import { Link, NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
-import { Ellipsis, ImagePlus, Pencil, Trash2, X } from 'lucide-react';
+import { Ellipsis, ImagePlus, Pencil, Send, Trash2, X } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
 import { requestError, requireJson, sessionChangeKey, useResource, type ApiRequest, type RequestOptions } from './api';
 import type { AppContext, CrewMember, Member, SetMember } from './app-types';
@@ -1316,6 +1316,7 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, 
       }
     }}>
       {photo && <div className="chat-photo-draft"><img src={photo} alt="Photo to send" /><Button variant="quiet" aria-label="Remove photo" title="Remove photo" disabled={sending} onClick={() => setPhoto(null)}><X aria-hidden="true" /></Button></div>}
+      <Button variant="quiet" aria-label="Attach photo" title="Attach photo" disabled={sending || preparing} onClick={() => fileInput.current?.click()}><ImagePlus aria-hidden="true" /></Button>
       <div className="field relative">
         <span id={label} onClick={() => editor.current?.focus()}>Message</span>
         <span id={`${label}-help`} className="sr-only">
@@ -1374,8 +1375,7 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, 
         setPreparing(true); setPhotoError('');
         try { setPhoto(await prepareChatPhoto(file)); } catch (error) { setPhotoError(requestError(error).message); } finally { setPreparing(false); }
       }} />
-      <Button type="submit" disabled={(!hasDraft && !photo) || sending || preparing}>{sending ? 'Sending…' : 'Send'}</Button>
-      <Button variant="quiet" aria-label="Attach photo" title="Attach photo" disabled={sending || preparing} onClick={() => fileInput.current?.click()}><ImagePlus aria-hidden="true" /></Button>
+      <Button type="submit" aria-label={sending ? 'Sending…' : 'Send'} title={sending ? 'Sending…' : 'Send'} disabled={(!hasDraft && !photo) || sending || preparing}><Send aria-hidden="true" /></Button>
       {(error || photoError) && <p className="col-span-full text-error" role="alert">{error || photoError}</p>}
     </form>
   );
