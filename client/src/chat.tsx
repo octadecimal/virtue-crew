@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, SetStateAction, UIEvent, WheelEvent } from 'react';
 import { Link, NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
-import { Ellipsis, Pencil, Trash2, X } from 'lucide-react';
+import { Ellipsis, ImagePlus, Pencil, Trash2, X } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
 import { requestError, requireJson, sessionChangeKey, useResource, type ApiRequest, type RequestOptions } from './api';
 import type { AppContext, CrewMember, Member, SetMember } from './app-types';
@@ -9,6 +9,7 @@ import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profi
 import { ModerationReason } from './moderation';
 import { pushUnavailable } from './notifications';
 import { useReminderDismissal } from './reminders';
+import { photoPrefix, photoTypes } from './profile-photo';
 import { pacificTimestamp } from './time.ts';
 import { Avatar, Button, Loading, RequestError } from './ui';
 
@@ -20,6 +21,7 @@ type Mention = { start: number; end: number; memberId: number | null };
 type Message = {
   id: number;
   senderId: number;
+  photoUrl?: string;
   displayName: string;
   body: string;
   createdAt: number;
@@ -449,12 +451,13 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
   const [olderError, setOlderError] = useState('');
   const [sendError, setSendError] = useState('');
   const [draft, setDraft] = useState('');
+  const [photo, setPhoto] = useState<string | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
   const [sending, setSending] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [author, setAuthor] = useState<Author | null>(null);
   const controller = useRef<AbortController | null>(null);
-  const attempt = useRef<{ body: string; clientId: string } | null>(null);
+  const attempt = useRef<{ body: string; photo?: string; clientId: string } | null>(null);
   const newestId = useRef<number | null>(null);
   const oldestId = useRef<number | null>(null);
   const inFlightReads = useRef(new Set<Map<number, ChatRow>>());
@@ -480,6 +483,7 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
     setUnavailable(true);
     setMessages(null);
     setDraft('');
+    setPhoto(null);
     setEdit(null);
     refreshCrew();
     notify();
@@ -646,12 +650,12 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
     event.preventDefault();
     const body = draft.trim();
     const signal = controller.current?.signal;
-    if (!verified || !body || sending || !signal) return;
-    if (attempt.current?.body !== body) {
+    if (!verified || (!body && !photo) || sending || !signal) return;
+    if (attempt.current?.body !== body || attempt.current?.photo !== (photo?.slice(photoPrefix.length) ?? undefined)) {
       const clientId = crypto.randomUUID?.() ?? Array.from(
         crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0'),
       ).join('');
-      attempt.current = { body, clientId };
+      attempt.current = { body, ...(photo && { photo: photo.slice(photoPrefix.length) }), clientId };
     }
     setSending(true);
     setSendError('');
@@ -660,6 +664,7 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
       if (signal.aborted) return;
       attempt.current = null;
       setDraft('');
+      setPhoto(null);
       notify();
     } catch (error) {
       if (!signal.aborted) {
@@ -713,7 +718,7 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
           <button type="button" className="underline" onClick={dismissActionsHint}>Got it</button>
         </div>
       )}
-      {messages && <ChatComposer draft={draft} setDraft={setDraft} send={send} sending={sending} error={sendError}
+      {messages && <ChatComposer draft={draft} setDraft={setDraft} photo={photo} setPhoto={setPhoto} send={send} sending={sending} error={sendError}
         crewChat={!peerId} crewMembers={crewMembers} refreshCrew={refreshCrew} isAdmin={isAdmin} />}
       {author && <ChatAuthorProfile author={author} api={api} viewerId={viewerId} peerId={peerId}
         onClose={() => {
@@ -761,6 +766,8 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
   const [action, setAction] = useState<'sheet' | 'delete' | null>(null);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
+  const [viewPhoto, setViewPhoto] = useState(false);
+  const photoTrigger = useRef<HTMLButtonElement>(null);
   const active = canEdit && edit ? 'edit' : canDelete ? action : null;
   const sender = useRef<HTMLButtonElement>(null);
   const more = useRef<HTMLButtonElement>(null);
@@ -849,11 +856,11 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
     event.preventDefault();
     const editing = active === 'edit';
     const trimmed = edit?.text.trim();
-    if (pending || (editing && (!trimmed || trimmed.length > maxMessageLength))) return;
+    if (pending || (editing && ((!trimmed && !message.photoUrl) || (trimmed?.length ?? 0) > maxMessageLength))) return;
     setPending(true);
     setError('');
     try {
-      if (editing) await mutate(id, 'PATCH', { body: trimmed });
+      if (editing) await mutate(id, 'PATCH', { body: trimmed ?? '' });
       else await mutate(id, 'DELETE', recordReason ? { reason: reason.current?.value } : undefined);
       dialog.current?.close();
       if (editing) setEdit(current => current?.id === id ? null : current);
@@ -902,7 +909,7 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
           {error && <div className="text-error" role="alert">{error}</div>}
           <div className="chat-message-form-actions">
             <Button variant="quiet" disabled={pending} onClick={close}>Cancel</Button>
-            <Button type="submit" disabled={pending || !edit.text.trim()}>{pending ? 'Saving…' : 'Save'}</Button>
+            <Button type="submit" disabled={pending || (!edit.text.trim() && !message.photoUrl)}>{pending ? 'Saving…' : 'Save'}</Button>
           </div>
         </form>
       ) : (
@@ -910,6 +917,12 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
           {deletedAt ? 'Message Deleted' : messageBody(body, isCrewChat ? message.mentions : undefined)}
         </p>
       )}
+      {!deletedAt && message.photoUrl && <>
+        <button ref={photoTrigger} type="button" className="chat-photo-button" aria-label="View photo" onClick={() => setViewPhoto(true)}>
+          <img src={message.photoUrl} alt="Chat attachment" />
+        </button>
+        {viewPhoto && <PhotoViewer src={message.photoUrl} onClose={() => { setViewPhoto(false); requestAnimationFrame(() => photoTrigger.current?.focus({ preventScroll: true })); }} />}
+      </>}
       <time dateTime={new Date(stamp).toISOString()}>
         {deletedAt && `Deleted by ${deletedByName} · `}
         {pacificTimestamp(stamp, { showZone: false })}
@@ -963,6 +976,44 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
       )}
     </li>
   );
+}
+
+function PhotoViewer({ src, onClose }: { src: string; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    dialog.current?.showModal();
+    return () => { document.body.style.overflow = overflow; };
+  }, []);
+  return <dialog ref={dialog} className="chat-photo-viewer" aria-label="Photo viewer" onClose={onClose}
+    onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
+    <img src={src} alt="Chat attachment enlarged" />
+    <button type="button" className="chat-photo-close" aria-label="Close photo" title="Close photo" onClick={() => dialog.current?.close()}><X aria-hidden="true" /></button>
+  </dialog>;
+}
+
+async function prepareChatPhoto(file: File) {
+  if (!file.size || file.size > 15 * 1024 * 1024 || !photoTypes.split(',').includes(file.type)) throw new Error('Choose a JPEG, PNG, WebP, or AVIF photo under 15 MB.');
+  const bitmap = await createImageBitmap(file).catch(() => { throw new Error('This photo could not be opened.'); });
+  try {
+    if (bitmap.width * bitmap.height > 48_000_000) throw new Error('Choose a photo with 48 megapixels or less.');
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d', { alpha: false });
+    if (!context) throw new Error('This photo could not be resized.');
+    for (const max of [1200, 900, 675, 500]) {
+      const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      for (const quality of [0.82, 0.6, 0.4]) {
+        const result = canvas.toDataURL('image/jpeg', quality);
+        if (result.startsWith(photoPrefix) && result.length - photoPrefix.length <= 65536) return result;
+      }
+    }
+    throw new Error('This photo could not be compressed. Choose another file.');
+  } finally { bitmap.close(); }
 }
 
 function ChatLoading() {
@@ -1077,9 +1128,11 @@ type MentionPicker = {
   selectedHandle?: string;
 };
 
-function ChatComposer({ draft, setDraft, send, sending, error, crewChat, crewMembers, refreshCrew, isAdmin }: {
+function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, crewChat, crewMembers, refreshCrew, isAdmin }: {
   draft: string;
   setDraft: (draft: string) => void;
+  photo: string | null;
+  setPhoto: (photo: string | null) => void;
   send: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   sending: boolean;
   error: string;
@@ -1153,6 +1206,9 @@ function ChatComposer({ draft, setDraft, send, sending, error, crewChat, crewMem
     observer.observe(form);
     return () => observer.disconnect();
   }, [active, options.length]);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [photoError, setPhotoError] = useState('');
+  const [preparing, setPreparing] = useState(false);
 
   useLayoutEffect(() => {
     if (editor.current && editorText(editor.current) !== draft) writeEditor(editor.current, draft);
@@ -1251,14 +1307,15 @@ function ChatComposer({ draft, setDraft, send, sending, error, crewChat, crewMem
 
   const hasDraft = Boolean(draft.trim());
   return (
-    <form className="chat-composer" data-release-editing={hasDraft || sending || undefined} onSubmit={event => {
-      if (composing.current) {
+    <form className="chat-composer" data-release-editing={Boolean(hasDraft || photo || sending) || undefined} onSubmit={event => {
+      if (composing.current || preparing) {
         event.preventDefault();
       } else {
         setPicker(null);
         send(event);
       }
     }}>
+      {photo && <div className="chat-photo-draft"><img src={photo} alt="Photo to send" /><Button variant="quiet" aria-label="Remove photo" title="Remove photo" disabled={sending} onClick={() => setPhoto(null)}><X aria-hidden="true" /></Button></div>}
       <div className="field relative">
         <span id={label} onClick={() => editor.current?.focus()}>Message</span>
         <span id={`${label}-help`} className="sr-only">
@@ -1310,8 +1367,16 @@ function ChatComposer({ draft, setDraft, send, sending, error, crewChat, crewMem
           </ul>
         )}
       </div>
-      <Button type="submit" disabled={!hasDraft || sending}>{sending ? 'Sending…' : 'Send'}</Button>
-      {error && <p className="col-span-full text-error" role="alert">{error}</p>}
+      <input ref={fileInput} type="file" accept={photoTypes} hidden onChange={async event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (!file) return;
+        setPreparing(true); setPhotoError('');
+        try { setPhoto(await prepareChatPhoto(file)); } catch (error) { setPhotoError(requestError(error).message); } finally { setPreparing(false); }
+      }} />
+      <Button type="submit" disabled={(!hasDraft && !photo) || sending || preparing}>{sending ? 'Sending…' : 'Send'}</Button>
+      <Button variant="quiet" aria-label="Attach photo" title="Attach photo" disabled={sending || preparing} onClick={() => fileInput.current?.click()}><ImagePlus aria-hidden="true" /></Button>
+      {(error || photoError) && <p className="col-span-full text-error" role="alert">{error || photoError}</p>}
     </form>
   );
 }

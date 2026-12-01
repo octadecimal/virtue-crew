@@ -1,12 +1,13 @@
 import {
   BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Injectable,
-  NotFoundException, type OnModuleDestroy, Param, Patch, Post, Query, Req,
+  NotFoundException, type OnModuleDestroy, Param, Patch, Post, Query, Req, Header, StreamableFile,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { createHash, randomUUID } from 'node:crypto';
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http';
 import { Server, type Socket } from 'socket.io';
 import type { EntityManager } from 'typeorm';
+import sharp from 'sharp';
 import { recordActivity, removalReason } from './admin-activity';
 import { Accounts, sessionHash } from './auth';
 import { id, object, trimmed } from './input';
@@ -28,6 +29,7 @@ type Mention = { start: number; end: number; memberId: number | null };
 type StoredMentions = { hash: string; spans: Mention[] };
 interface Message {
   id: number;
+  photoUrl?: string;
   senderId: number;
   displayName: string;
   body: string;
@@ -38,13 +40,15 @@ interface Message {
   mentions?: Mention[];
 }
 
-type MessageRow = Omit<Message, 'mentions'> & { mentions_json: string };
+type MessageRow = Omit<Message, 'mentions' | 'photoUrl'> & { mentions_json: string; photoUrl?: string | null };
 
 const messageFields = `c.id, c.sender_id AS senderId, c.body, c.created_at AS createdAt, c.mentions_json,
-  c.edited_at AS editedAt, c.deleted_at AS deletedAt, c.deleted_by_name AS deletedByName`;
+  c.edited_at AS editedAt, c.deleted_at AS deletedAt, c.deleted_by_name AS deletedByName,
+  CASE WHEN EXISTS (SELECT 1 FROM chat_photos p WHERE p.message_id = c.id) THEN '/api/chat/photos/' || c.id END AS photoUrl`;
 const messageFrom = 'FROM chat_messages c JOIN members m ON m.id = c.sender_id';
 
-function toMessage({ mentions_json, ...message }: MessageRow, thread: Participants): Message {
+function toMessage({ mentions_json, photoUrl, ...rest }: MessageRow, thread: Participants): Message {
+  const message = { ...rest, ...(photoUrl ? { photoUrl } : {}) };
   if (thread[0] !== null) return message;
   if (message.deletedAt !== null || mentions_json === '[]') return { ...message, mentions: [] };
   const { hash, spans } = JSON.parse(mentions_json) as StoredMentions;
@@ -66,6 +70,18 @@ async function resolveMentions(db: EntityManager, body: string, admin: boolean):
     if (memberId !== undefined) mentions.push({ start: token.index, end: token.index + token[0].length, memberId });
   }
   return mentions;
+}
+
+async function chatPhoto(value: unknown) {
+  try {
+    if (typeof value !== 'string' || value.length > 65536) throw new Error();
+    const bytes = Buffer.from(value, 'base64');
+    if (!bytes.length || bytes.toString('base64') !== value) throw new Error();
+    const image = sharp(bytes, { failOn: 'warning', limitInputPixels: 4_000_000 });
+    const info = await image.metadata();
+    if (info.format !== 'jpeg' || !info.width || !info.height || info.width > 2000 || info.height > 2000) throw new Error();
+    return await image.jpeg({ quality: 85 }).toBuffer();
+  } catch { throw new BadRequestException('Choose a valid photo.'); }
 }
 
 function bodyHash(body: string) {
@@ -235,37 +251,44 @@ export class ChatController {
     const { message, thread, inserted } = await this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
       const input = object(raw);
-      if (Object.keys(input).some(field => !['body', 'clientId'].includes(field))) {
+      if (Object.keys(input).some(field => !['body', 'clientId', 'photo'].includes(field))) {
         throw new BadRequestException('Unknown message field.');
       }
-      const body = trimmed(input.body, 'Message', 2000);
+      const body = trimmed(input.body ?? (input.photo === undefined ? undefined : ''), 'Message', 2000, input.photo === undefined ? 1 : 0);
+      const jpeg = input.photo === undefined ? null : await chatPhoto(input.photo);
+      const photoHash = jpeg ? bodyHash(String(input.photo)) : null;
       const clientId = input.clientId;
       if (typeof clientId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(clientId)) {
         throw new BadRequestException('Invalid client message ID.');
       }
       const thread = await participants(db, member.id, memberId);
       const [existing] = await db.query<(MessageRow & {
-        member_low: number | null; member_high: number | null; original_body_hash: string | null;
+        member_low: number | null; member_high: number | null; original_body_hash: string | null; photo_hash: string | null;
       })[]>(`
-        SELECT ${messageFields}, ? AS displayName, c.member_low, c.member_high, c.original_body_hash
+        SELECT ${messageFields}, ? AS displayName, c.member_low, c.member_high, c.original_body_hash, c.photo_hash
         FROM chat_messages c WHERE c.sender_id = ? AND c.client_id = ?
       `, [member.display_name, member.id, clientId]);
       if (existing) {
-        const { member_low, member_high, original_body_hash, ...message } = existing;
+        const { member_low, member_high, original_body_hash, photo_hash, ...row } = existing;
+        const message = toMessage(row, thread);
         const matches = original_body_hash === null ? message.body === body : original_body_hash === bodyHash(body);
-        if (!matches || member_low !== thread[0] || member_high !== thread[1]) {
+        if (!matches || photo_hash !== photoHash || member_low !== thread[0] || member_high !== thread[1]) {
           throw new ConflictException('This client message ID is already in use.');
         }
-        return { message: toMessage(message, thread), thread, inserted: false };
+        return { message, thread, inserted: false };
       }
       const mentions = thread[0] === null ? await resolveMentions(db, body, Boolean(member.is_admin)) : [];
       const [row] = await db.query<MessageRow[]>(`
-        INSERT INTO chat_messages(sender_id, client_id, member_low, member_high, body, created_at, mentions_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO chat_messages(sender_id, client_id, member_low, member_high, body, created_at, mentions_json, photo_hash)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         RETURNING id, sender_id AS senderId, ? AS displayName, body, created_at AS createdAt, mentions_json,
           edited_at AS editedAt, deleted_at AS deletedAt, deleted_by_name AS deletedByName
-      `, [member.id, clientId, ...thread, body, Date.now(), serializeMentions(body, mentions), member.display_name]);
+      `, [member.id, clientId, ...thread, body, Date.now(), serializeMentions(body, mentions), photoHash, member.display_name]);
       const message = toMessage(row, thread);
+      if (jpeg) {
+        await db.query('INSERT INTO chat_photos(message_id, jpeg) VALUES (?, ?)', [message.id, jpeg]);
+        message.photoUrl = `/api/chat/photos/${message.id}`;
+      }
       if (thread[0] === null) {
         const mentionedIds = new Set(mentions.map(mention => mention.memberId));
         const recipients = await db.query<{ id: number }[]>('SELECT id FROM members WHERE active = 1 AND id <> ?', [member.id]);
@@ -283,6 +306,19 @@ export class ChatController {
     }, { transaction: true });
     if (inserted) await this.notices.publish(thread);
     return message;
+  }
+
+  @Get('photos/:messageId')
+  @Header('Cross-Origin-Resource-Policy', 'same-origin')
+  photo(@Req() request: Request, @Param('messageId') messageId: string) {
+    return this.accounts.asMember(request, async (db, member) => {
+      const [photo] = await db.query<{ jpeg: Buffer }[]>(`SELECT p.jpeg FROM chat_photos p JOIN chat_messages c ON c.id = p.message_id
+        WHERE c.id = ? AND (c.member_low IS NULL OR ((c.member_low = ? OR c.member_high = ?)
+          AND EXISTS (SELECT 1 FROM members peer WHERE peer.id = CASE WHEN c.member_low = ? THEN c.member_high ELSE c.member_low END AND peer.active = 1)))`,
+      [id(messageId), member.id, member.id, member.id]);
+      if (!photo) throw new NotFoundException('Photo not found.');
+      return new StreamableFile(photo.jpeg, { type: 'image/jpeg' });
+    });
   }
 
   @Patch(['crew/messages/:messageId', 'dm/:memberId/messages/:messageId'])
@@ -321,7 +357,7 @@ export class ChatController {
       if (action === 'edit') {
         const input = object(raw);
         if (Object.keys(input).some(field => field !== 'body')) throw new BadRequestException('Unknown message field.');
-        const body = trimmed(input.body, 'Message', 2000);
+        const body = trimmed(input.body, 'Message', 2000, message.photoUrl ? 0 : 1);
         if (body === message.body) return { thread, message, changed: false };
         const mentions = thread[0] === null ? await resolveMentions(db, body, Boolean(member.is_admin)) : [];
         const mentions_json = serializeMentions(body, mentions);
@@ -330,6 +366,8 @@ export class ChatController {
         return { thread, message: toMessage({ ...row, body, editedAt: time, mentions_json }, thread), changed: true };
       }
 
+      await db.query('DELETE FROM chat_photos WHERE message_id = ?', [message.id]);
+      delete message.photoUrl;
       const reason = thread[0] === null && message.senderId !== member.id ? removalReason(raw) : undefined;
       await db.query(`UPDATE chat_messages SET body = '', mentions_json = '[]', deleted_at = ?, deleted_by_name = ?,
         original_body_hash = COALESCE(original_body_hash, ?) WHERE id = ?`, [time, member.display_name, originalBodyHash, message.id]);
@@ -337,7 +375,7 @@ export class ChatController {
         await recordActivity(db, { type: 'message_removed', accountId: message.senderId, actorId: member.id, reason });
       }
       return { thread, message: toMessage({
-        ...row, body: '', mentions_json: '[]', deletedAt: time, deletedByName: member.display_name,
+        ...row, photoUrl: null, body: '', mentions_json: '[]', deletedAt: time, deletedByName: member.display_name,
       }, thread), changed: true };
     }, { transaction: true });
     if (changed) await this.notices.publishUpdate(thread, message);
