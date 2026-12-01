@@ -1343,7 +1343,7 @@ test('invite claims are atomic and directory responses respect profile sharing',
   assert.equal(history[0].createdBy, adminCredentials.username);
   assert.equal(history[0].recipientName, 'Invited crew member');
   assert.equal(history[0].usedBy, 'Crew member');
-  assert.equal(Date.parse(history[0].expiresAt) - Date.parse(history[0].createdAt), 24 * 60 * 60 * 1000);
+  assert.equal(Date.parse(history[0].expiresAt) - Date.parse(history[0].createdAt), 7 * 24 * 60 * 60 * 1000);
   assert.equal('token' in history[0], false);
 
   const { data: crew } = await call('/crew', { cookie: admin });
@@ -1391,6 +1391,28 @@ test('invite claims are atomic and directory responses respect profile sharing',
   assert.equal(required((await call('/crew', { cookie: admin })).data.find(member => member.id === 2)).phone, null);
 
   assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { isAdmin: true } })).status, 400);
+});
+
+test('invites expire after seven days while password resets remain valid for 24 hours', async t => {
+  const now = Date.parse('2026-11-01T12:00:00.000Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const { call, admin } = await fixture(t);
+  const inviteToken = await invite(call, admin);
+  const inviteLink = await call('/admin/links', { cookie: admin });
+  assert.equal(Date.parse(inviteLink.data[0].expiresAt) - Date.parse(inviteLink.data[0].createdAt), 7 * 24 * 60 * 60 * 1000);
+  t.mock.timers.tick(7 * 24 * 60 * 60 * 1000 - 1);
+  assert.equal((await call(`/links/${inviteToken}`)).status, 200);
+  t.mock.timers.tick(1);
+  assert.equal((await call(`/links/${inviteToken}`)).status, 404);
+
+  await register(call, await invite(call, admin), 'reset-member');
+  const member = required((await call('/admin/members', { cookie: admin })).data.find(user => user.username === 'reset-member'));
+  const reset = await call('/admin/links', {
+    method: 'POST', cookie: admin, body: { kind: 'reset', memberId: member.id },
+  });
+  assert.equal(reset.status, 201);
+  const resetRecord = required((await call('/admin/links', { cookie: admin })).data.find(link => link.kind === 'reset'));
+  assert.equal(Date.parse(resetRecord.expiresAt) - Date.parse(resetRecord.createdAt), 24 * 60 * 60 * 1000);
 });
 
 test('members control whether Crew can see their optional email', async t => {
