@@ -9,7 +9,7 @@ const { newToken, tokenHash } = require('../dist/credentials.js');
 const { Database, openDatabase } = require('../dist/database.js');
 const { createApp } = require('../dist/main.js');
 const migrations = require('../dist/migration.js');
-const { Notifications, queueNotification } = require('../dist/notifications.js');
+const { Notifications, queueCrewChatNotification, queueNotification } = require('../dist/notifications.js');
 
 function subscription(token, path = 'wp') {
   const ecdh = createECDH('prime256v1');
@@ -78,6 +78,10 @@ test('push settings are opt-in, account and device scoped, and removed on logout
   // A tab holding the earlier settings can enable Crew chat without restoring Direct messages.
   assert.deepEqual((await setCategory('crew', true)).data, { categories: ['crew', 'proposal'] });
   assert.deepEqual((await request('notifications/status', first, status)).data, { categories: ['crew', 'proposal'] });
+  assert.deepEqual(await setCategory('mention', true), { status: 200, data: { categories: ['crew', 'mention', 'proposal'] } });
+  assert.deepEqual((await setCategory('crew', false)).data, { categories: ['mention', 'proposal'] });
+  assert.deepEqual((await request('notifications/status', first, status)).data, { categories: ['mention', 'proposal'] });
+  assert.deepEqual((await setCategory('mention', false)).data, { categories: ['proposal'] });
   assert.deepEqual((await request('notifications/status', first, { endpoint: subscription('device-two').endpoint })).data,
     { categories: [] });
   assert.deepEqual((await request('notifications/status', second, status)).data, { categories: [], occupied: true });
@@ -245,6 +249,46 @@ test('upgrading either branch preserves setup progress, sessions and existing pu
       }
     });
   }
+});
+
+test('Crew chat routes mentions and grouped activity independently for each eligible device', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  const start = Date.now();
+  const db = await openDatabase(':memory:');
+  t.after(() => db.onApplicationShutdown());
+  await seed(db, [1]);
+  await db.run(async tx => {
+    const devices = [
+      [1, ['crew', 'mention']], [2, ['mention']], [3, ['crew']], [4, ['direct']], [5, ['mention'], start],
+    ];
+    for (const [id, categories, expires] of devices) {
+      const hash = tokenHash(newToken());
+      const device = subscription(`crew-device-${id}`);
+      await tx.query('INSERT INTO sessions VALUES (?, 1, ?)', [hash, expires ?? start + 3_600_000]);
+      await tx.query(`INSERT INTO push_subscriptions(id, endpoint, member_id, session_hash, p256dh, auth, categories)
+        VALUES (?, ?, 1, ?, ?, ?, ?)`, [id, device.endpoint, hash, device.keys.p256dh, device.keys.auth, JSON.stringify(categories)]);
+    }
+
+    await queueCrewChatNotification(tx, 1, 100, true);
+    const jobs = () => tx.query(`SELECT subscription_id, category, tag, available_at FROM push_jobs ORDER BY subscription_id, id`);
+    assert.deepEqual(await jobs(), [
+      { subscription_id: 1, category: 'mention', tag: 'mention-100', available_at: start },
+      { subscription_id: 2, category: 'mention', tag: 'mention-100', available_at: start },
+      { subscription_id: 3, category: 'crew', tag: 'crew-chat', available_at: start + 10_000 },
+    ]);
+
+    t.mock.timers.setTime(start + 1_000);
+    await queueCrewChatNotification(tx, 1, 101, true);
+    await queueCrewChatNotification(tx, 1, 102, false);
+    assert.deepEqual(await jobs(), [
+      { subscription_id: 1, category: 'mention', tag: 'mention-100', available_at: start },
+      { subscription_id: 1, category: 'mention', tag: 'mention-101', available_at: start + 1_000 },
+      { subscription_id: 1, category: 'crew', tag: 'crew-chat', available_at: start + 11_000 },
+      { subscription_id: 2, category: 'mention', tag: 'mention-100', available_at: start },
+      { subscription_id: 2, category: 'mention', tag: 'mention-101', available_at: start + 1_000 },
+      { subscription_id: 3, category: 'crew', tag: 'crew-chat', available_at: start + 10_000 },
+    ]);
+  });
 });
 
 test('deliveries group activity, suppress only the focused device, and retry without replaying successful sends', async t => {

@@ -8,6 +8,7 @@ export const notificationSummary = 'Want a heads-up when someone messages you, n
 const settings = [
   ['direct', 'Direct messages'],
   ['crew', 'Crew chat'],
+  ['mention', 'Chat mentions', 'Get notified when someone mentions you or uses @all in Crew chat.'],
   ['invitation', 'Meetup invitations'],
   ['proposal', 'Meetup times to vote on'],
   ['confirmed', 'Confirmed meetup updates'],
@@ -113,7 +114,7 @@ export function NotificationSettings({ notifications, title, disabled }) {
         <Button className="mt-2" variant="quiet" onClick={retry}>Try again</Button>
       </div>}
       <div className="mt-3">
-        {settings.map(([category, label]) => <Setting key={category} title={label}
+        {settings.map(([category, label, description]) => <Setting key={category} title={label} description={description}
           checked={categories.includes(category)} onCheckedChange={enabled => setCategory(category, enabled)}
           disabled={disabled || Boolean(unavailable || loadError) || loading || action.pending} />)}
       </div>

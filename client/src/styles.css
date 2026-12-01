@@ -245,7 +245,7 @@
   }
 
   .chat-surface {
-    @apply flex min-h-0 flex-col gap-2 overflow-hidden p-3;
+    @apply relative flex min-h-0 flex-col gap-2 overflow-hidden p-3;
   }
 
   .chat-timeline {
@@ -397,6 +397,32 @@
   .chat-editor {
     @apply h-[45px] overflow-y-auto whitespace-pre-wrap;
     overflow-wrap: anywhere;
+  }
+
+  .chat-mention {
+    @apply font-bold text-primary decoration-primary;
+  }
+
+  .chat-mention-picker {
+    @apply absolute inset-x-0 bottom-full z-[2] mb-1 overflow-y-auto overscroll-contain rounded-lg border border-border bg-card p-1 shadow-lg;
+    max-height: min(12rem, 34dvh, var(--chat-mention-space, 100%));
+  }
+
+  .chat-mention-picker [role="option"] {
+    @apply flex min-h-[44px] cursor-pointer items-center gap-2 rounded-md px-2 text-foreground;
+  }
+
+  .chat-mention-picker [role="option"][aria-selected="true"],
+  .chat-mention-picker [role="option"]:hover {
+    @apply bg-secondary;
+  }
+
+  .chat-mention-picker [role="option"] span {
+    @apply truncate;
+  }
+
+  .chat-mention-picker [role="option"] span + span {
+    @apply shrink-0 max-w-[50%] font-normal text-muted;
   }
 
   .section-heading {
