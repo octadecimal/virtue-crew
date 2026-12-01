@@ -812,20 +812,26 @@ app('chat uses 90% bubble width on mobile and desktop with compact desktop text'
   const shortBubble = messages.filter({ hasText: shortMessage });
   const longBubble = messages.filter({ hasText: longMessage });
   const widthRatio = (bubble: Locator) => bubble.evaluate(node =>
-    node.getBoundingClientRect().width / node.parentElement!.getBoundingClientRect().width);
+    node.getBoundingClientRect().width / node.parentElement!.getBoundingClientRect().width, undefined, { timeout: 1000 });
   const bodySize = () => shortBubble.locator('p').evaluate(node =>
-    parseFloat(getComputedStyle(node).fontSize) * node.currentCSSZoom);
-  expect(await widthRatio(shortBubble)).toBeCloseTo(0.9, 2);
-  expect(await widthRatio(longBubble)).toBeCloseTo(0.9, 2);
-  expect(await bodySize()).toBe(14);
+    parseFloat(getComputedStyle(node).fontSize) * node.currentCSSZoom, undefined, { timeout: 1000 });
+  // Socket connection verification can briefly unmount the chat history.
+  await expect(async () => {
+    expect(await widthRatio(shortBubble)).toBeCloseTo(0.9, 2);
+    expect(await widthRatio(longBubble)).toBeCloseTo(0.9, 2);
+    expect(await bodySize()).toBe(14);
+  }).toPass({ timeout: 5000 });
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  expect(await widthRatio(shortBubble)).toBeCloseTo(0.9, 2);
-  const desktopBodySize = await bodySize();
-  expect(desktopBodySize).toBeGreaterThanOrEqual(15);
-  expect(desktopBodySize).toBeLessThanOrEqual(16);
-  expect(await widthRatio(longBubble)).toBeCloseTo(0.9, 2);
-  expect(await longBubble.locator('p').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await expect(async () => {
+    expect(await widthRatio(shortBubble)).toBeCloseTo(0.9, 2);
+    const desktopBodySize = await bodySize();
+    expect(desktopBodySize).toBeGreaterThanOrEqual(15);
+    expect(desktopBodySize).toBeLessThanOrEqual(16);
+    expect(await widthRatio(longBubble)).toBeCloseTo(0.9, 2);
+    expect(await longBubble.locator('p').evaluate(node => node.clientWidth > 0 && node.scrollWidth <= node.clientWidth,
+      undefined, { timeout: 1000 })).toBe(true);
+  }).toPass({ timeout: 5000 });
 });
 
 app('chat authors open crew profiles in place and can start a private message', async ({ app, page, context, appBrowser: browser }) => {
