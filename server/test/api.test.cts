@@ -711,6 +711,45 @@ test('admin users include last successful sign-in and deactivated accounts', asy
   assert.equal(required((await users()).find(item => item.id === peerId)).lastLoginAt, new Date(now + 3000).toISOString());
 });
 
+test('admin users list reports current saved schedule status without exposing availability', async t => {
+  const now = new Date('2026-11-01T12:00:00.000Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const { call, admin } = await fixture(t);
+  const peer = await register(call, await invite(call, admin), 'no-schedule');
+  assert.equal(peer.status, 204);
+  assert.equal((await call('/admin/members', { cookie: peer.cookie })).status, 403);
+
+  async function checkSchedule(scheduleSet: boolean) {
+    const response = await call('/admin/members', { cookie: admin });
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.data.map(user => [user.username, user.scheduleSet]), [
+      ['crew-admin', scheduleSet], ['no-schedule', false],
+    ]);
+    const user = required(response.data[0]);
+    assert.ok(!('weekly_availability' in user) && !('weekly' in user) && !('windows' in user));
+  }
+
+  async function saveSchedule(windows: UtcWindow[], weekly: unknown[] = []) {
+    assert.equal((await call('/me/availability', { method: 'PUT', cookie: admin, body: { windows, weekly } })).status, 204);
+  }
+
+  await checkSchedule(false);
+  await saveSchedule([{ start: '2026-11-01T11:00:00Z', end: now.toISOString() }]);
+  await checkSchedule(false);
+  await saveSchedule([{ start: '2026-11-01T13:00:00Z', end: '2026-11-01T14:00:00Z' }]);
+  await checkSchedule(true);
+  t.mock.timers.tick(90 * minute);
+  await checkSchedule(true);
+  t.mock.timers.tick(30 * minute);
+  await checkSchedule(false);
+  await saveSchedule([], [{ days: [0], start: '08:00', end: '10:00', exceptions: [
+    { date: '2026-11-01', start: null, end: null },
+  ] }]);
+  await checkSchedule(true);
+  await saveSchedule([]);
+  await checkSchedule(false);
+});
+
 test('admins can create ordinary members without an invitation or session', async t => {
   const { call, admin } = await fixture(t);
   const peer = (await register(call, await invite(call, admin), 'crew-peer')).cookie;
