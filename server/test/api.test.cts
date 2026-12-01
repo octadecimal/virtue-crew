@@ -1562,11 +1562,15 @@ test('crew profiles show introductions and only currently shared details for act
   assert.equal((await save({ sharePhone: false, shareEmail: false, shareChat: false })).status, 200);
   assert.deepEqual((await read()).data, { ...profile.data, phone: null, email: null });
 
-  for (const invalid of [null, 123, 'x'.repeat(501)]) {
+  for (const invalid of [null, 123, 'x'.repeat(10_001)]) {
     assert.equal((await save({ aboutMe: invalid })).status, 400);
   }
+  const longAboutMe = 'x'.repeat(10_000);
   assert.equal((await read()).data.aboutMe, aboutMe);
-  assert.equal((await save({ aboutMe: 'x'.repeat(500) })).status, 200);
+  assert.equal((await save({ aboutMe: longAboutMe })).status, 200);
+  assert.equal((await read()).data.aboutMe, longAboutMe);
+  assert.equal((await save({ aboutMe: 'x'.repeat(10_001) })).status, 400);
+  assert.equal((await read()).data.aboutMe, longAboutMe);
   assert.equal((await save({ aboutMe: ' \n\t ' })).data.aboutMe, '');
   assert.equal((await read()).data.aboutMe, '');
 
