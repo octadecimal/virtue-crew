@@ -1,7 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Member } from './app-types';
 
 const day = 24 * 60 * 60 * 1000;
+
+export function useRandomReminder<Reminder extends string>(eligible: readonly Reminder[]) {
+  const selected = useRef<Reminder | undefined>(undefined);
+  if (!selected.current || !eligible.includes(selected.current)) {
+    selected.current = eligible[Math.floor(Math.random() * eligible.length)];
+  }
+  return selected.current;
+}
 
 export function useReminderDismissal(reminder: string, member: Pick<Member, 'id' | 'username'>, days: number): [boolean, () => void] {
   const key = `virtue-crew:reminder:${reminder}:${member.id}:${member.username}`;
