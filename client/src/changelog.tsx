@@ -1,10 +1,35 @@
 import { X } from 'lucide-react';
-import { useRef, useState } from 'react';
-import { useResource, type ResourceRequest } from './api';
+import { useEffect, useRef, useState } from 'react';
+import { request, useResource, type ResourceRequest } from './api';
 import { dateRange } from './time.ts';
-import { appVersion, Loading, RequestError } from './ui';
+import { appVersion, Button, Loading, RequestError } from './ui';
 
 type ChangelogData = { version: string; date: string; changes: string[] }[];
+
+const releaseVersion = /^\d+\.\d+\.\d+$/;
+const loadedRelease = appVersion.replace(/-pr\.\d+$/, '');
+const versionOrder = new Intl.Collator('en', { numeric: true });
+const releaseCheckInterval = 3 * 60_000;
+const editing = '[data-release-editing]';
+const releaseBlockers = `dialog[open], [role="alertdialog"][data-state="open"], ${editing}`;
+
+function ReleaseEntries({ entries }: { entries: ChangelogData }) {
+  return (
+    <div className="changelog-entries">
+      {entries.map(({ version, date, changes }) => (
+        <article className="panel" key={version}>
+          <div className="section-heading">
+            <h3>v{version}</h3>
+            <time className="hint" dateTime={date}>{dateRange(date, date)}</time>
+          </div>
+          <ul className="mt-2 list-disc space-y-1 break-words pl-5 text-sm">
+            {changes.map((subject, index) => <li key={index}>{subject}</li>)}
+          </ul>
+        </article>
+      ))}
+    </div>
+  );
+}
 
 export function ChangelogEntries({ path, api }: { path: string; api: ResourceRequest<ChangelogData> }) {
   const { data, error, refresh } = useResource(path, api);
@@ -12,23 +37,86 @@ export function ChangelogEntries({ path, api }: { path: string; api: ResourceReq
     <>
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
-      {data && (
-        <div className="changelog-entries">
-          {data.map(({ version, date, changes }) => (
-            <article className="panel" key={version}>
-              <div className="section-heading">
-                <h3>v{version}</h3>
-                <time className="hint" dateTime={date}>{dateRange(date, date)}</time>
-              </div>
-              <ul className="mt-2 list-disc space-y-1 break-words pl-5 text-sm">
-                {changes.map((subject, index) => <li key={index}>{subject}</li>)}
-              </ul>
-            </article>
-          ))}
-        </div>
-      )}
+      {data && <ReleaseEntries entries={data} />}
     </>
   );
+}
+
+export function ReleaseUpdate({ paused }: { paused: boolean }) {
+  const [available, setAvailable] = useState<ChangelogData>([]);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const dismissed = useRef<string>();
+
+  useEffect(() => {
+    if (!releaseVersion.test(loadedRelease)) return;
+    const controller = new AbortController();
+    let checking = false;
+    async function check() {
+      if (document.visibilityState !== 'visible' || checking) return;
+      checking = true;
+      try {
+        const entries = await request<ChangelogData>('/changelog', { signal: controller.signal });
+        if (!controller.signal.aborted && entries) {
+          setAvailable(entries.filter(({ version }) => releaseVersion.test(version) && versionOrder.compare(version, loadedRelease) > 0));
+        }
+      } catch {
+        // A failed background check can be retried on the next focus or interval.
+      } finally {
+        checking = false;
+      }
+    }
+    void check();
+    const interval = window.setInterval(check, releaseCheckInterval);
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, []);
+
+  const latest = available[0]?.version;
+  useEffect(() => {
+    const node = dialog.current;
+    if (paused || !latest || !node) return;
+    const show = () => {
+      if (node.open || dismissed.current === latest || document.visibilityState !== 'visible'
+        || document.querySelector(releaseBlockers)) return;
+      node.showModal();
+    };
+    show();
+    const observer = new MutationObserver(show);
+    observer.observe(document.body, {
+      subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'data-state', 'data-release-editing'],
+    });
+    document.addEventListener('visibilitychange', show);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', show);
+    };
+  }, [latest, paused]);
+
+  return !paused && latest ? (
+    <dialog className="changelog-dialog release-update-dialog" ref={dialog}
+      aria-labelledby="release-update-title" aria-describedby="release-update-copy"
+      onCancel={() => { dismissed.current = latest; }}>
+      <div className="px-5 py-4">
+        <h2 id="release-update-title" className="text-lg">A new version is available</h2>
+        <p id="release-update-copy" className="hint mt-1">Refresh Virtue Crew to get these updates.</p>
+      </div>
+      <section className="changelog-history" aria-label="What changed" tabIndex={0}>
+        <ReleaseEntries entries={available} />
+      </section>
+      <div className="flex justify-end border-t border-border px-5 py-3">
+        <Button onClick={() => {
+          if (document.querySelector(editing)) dialog.current?.close();
+          else window.location.reload();
+        }}>OK, refresh</Button>
+      </div>
+    </dialog>
+  ) : null;
 }
 
 export function HeaderChangelog({ api }: { api: ResourceRequest<ChangelogData> }) {

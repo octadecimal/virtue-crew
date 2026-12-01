@@ -876,7 +876,7 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
         </>}
       </div>
       {active === 'edit' && edit ? (
-        <form className="chat-message-edit" onSubmit={submit} onKeyDown={event => {
+        <form className="chat-message-edit" data-release-editing onSubmit={submit} onKeyDown={event => {
           if (event.key === 'Escape' && !event.nativeEvent.isComposing) close();
         }}>
           <textarea ref={editor} className="control" aria-label="Edit message" rows={3} maxLength={maxMessageLength}
@@ -1057,7 +1057,8 @@ function ChatComposer({ draft, setDraft, send, sending, error }: {
   }
 
   return (
-    <form className="chat-composer" onSubmit={event => composing.current ? event.preventDefault() : send(event)}>
+    <form className="chat-composer" data-release-editing={Boolean(draft || sending) || undefined}
+      onSubmit={event => composing.current ? event.preventDefault() : send(event)}>
       <div className="field">
         <span id={label} onClick={() => editor.current?.focus()}>Message</span>
         <span id={`${label}-help`} className="sr-only">Enter sends. Shift+Enter adds a line break.</span>
@@ -1068,9 +1069,13 @@ function ChatComposer({ draft, setDraft, send, sending, error }: {
           onInput={event => {
             if (!composing.current) readDraft(event.currentTarget);
           }}
-          onCompositionStart={() => { composing.current = true; }}
+          onCompositionStart={event => {
+            composing.current = true;
+            event.currentTarget.setAttribute('data-release-editing', '');
+          }}
           onCompositionEnd={event => {
             composing.current = false;
+            event.currentTarget.removeAttribute('data-release-editing');
             readDraft(event.currentTarget);
           }}
           onKeyDown={event => {
