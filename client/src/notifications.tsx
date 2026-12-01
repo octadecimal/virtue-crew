@@ -126,7 +126,7 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
         <p role="alert" className="text-error">{loadError}</p>
         <Button className="mt-2" variant="quiet" onClick={retry}>Try again</Button>
       </div>}
-      <div className="mt-3">
+      <div className="notification-settings mt-3">
         {settings.map(([category, label, description]) => <Setting key={category} title={label} description={description}
           checked={categories.includes(category)} onCheckedChange={enabled => setCategory(category, enabled)}
           disabled={disabled || Boolean(unavailable || loadError) || loading || action.pending} />)}

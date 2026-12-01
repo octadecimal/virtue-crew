@@ -1521,7 +1521,7 @@ app('Meetups waits for a successful schedule check', async ({ app, page }) => {
   await expect(schedule).toBeVisible();
 });
 
-async function expectNotificationDescriptions(settings: Locator) {
+async function expectNotificationDescriptions(page: Page, settings: Locator) {
   for (const [label, description] of [
     ['Direct messages', /someone sends you a direct message/i],
     ['Crew chat', /one alert for messages sent close together/i],
@@ -1535,6 +1535,24 @@ async function expectNotificationDescriptions(settings: Locator) {
     await expect(settings.getByRole('switch', { name: label, exact: true })).toHaveAccessibleDescription(description);
     await expect(settings.getByText(description)).toBeVisible();
   }
+
+  const viewport = page.viewportSize();
+  assert.ok(viewport);
+  const reminder = settings.getByRole('switch', { name: 'Starting-soon reminders (1 hour)', exact: true });
+  const description = settings.getByText(/one hour before confirmed meetups you organize/i);
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: viewport.height });
+    const [row, text, toggle] = await Promise.all([
+      boundingBox(reminder.locator('..')), boundingBox(description), boundingBox(reminder),
+    ]);
+    const gap = toggle.x - (text.x + text.width);
+    expect(text.x).toBeCloseTo(row.x, 0);
+    expect(toggle.x + toggle.width).toBeCloseTo(row.x + row.width, 0);
+    expect(gap).toBeGreaterThanOrEqual(16);
+    expect(gap).toBeLessThanOrEqual(32);
+    expect(await description.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  }
+  await page.setViewportSize(viewport);
 }
 
 app('the Setup Wizard saves progress and preserves optional settings when skipped', async ({ app, page, browserName }) => {
@@ -1790,7 +1808,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(heading).toHaveText('Notifications');
   await expect(heading).toHaveAccessibleDescription('Step 9 of 9');
   await expect(page.getByRole('switch')).toHaveCount(8);
-  await expectNotificationDescriptions(page.getByRole('region', { name: 'Notifications', exact: true }));
+  await expectNotificationDescriptions(page, page.getByRole('region', { name: 'Notifications', exact: true }));
   await expect(page.getByRole('switch', { checked: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Finish setup', exact: true }).click();
   await expect(page).toHaveURL(`${app.origin}/crew`);
@@ -2148,7 +2166,7 @@ app('notification switches request permission only when enabled and save device 
   const reminders = settings.getByRole('switch', { name: 'Starting-soon reminders (1 hour)', exact: true });
   const mentions = settings.getByRole('switch', { name: 'Chat mentions', exact: true });
   await expect(settings.getByRole('switch')).toHaveCount(8, { timeout: 3000 });
-  await expectNotificationDescriptions(settings);
+  await expectNotificationDescriptions(page, settings);
   await expect(settings.getByRole('switch', { checked: true })).toHaveCount(0);
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
   await direct.click();

@@ -577,6 +577,10 @@
     @apply max-w-[49ch] cursor-pointer;
   }
 
+  .notification-settings .setting label {
+    @apply min-w-0 max-w-none flex-1;
+  }
+
   .setting strong {
     @apply block font-semibold;
     font-size: 13px;
