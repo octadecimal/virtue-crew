@@ -122,7 +122,7 @@ function Protected(props) {
 }
 
 function Shell({ member, setMember, api }) {
-  const { pathname, state } = useLocation();
+  const { pathname, hash, state } = useLocation();
   const setup = useMatch('/setup');
   const section = pathname.split('/')[1].toLowerCase() || 'meetups';
   const crew = useResource('/crew', api);
@@ -131,9 +131,15 @@ function Shell({ member, setMember, api }) {
   const focusContent = () => main.current?.focus({ preventScroll: true });
 
   useEffect(() => {
+    if (pathname === '/profile' && hash === '#notifications') {
+      const heading = document.getElementById('notifications');
+      heading?.focus({ preventScroll: true });
+      heading?.scrollIntoView({ block: 'center' });
+      return;
+    }
     main.current?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
-  }, [pathname]);
+  }, [pathname, hash]);
 
   useEffect(() => {
     const viewport = window.visualViewport;

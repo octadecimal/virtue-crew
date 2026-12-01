@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
+import { Link, NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
 import { Ellipsis, Pencil, Trash2, X } from 'lucide-react';
 import { io } from 'socket.io-client';
 import { sessionChangeKey, useResource } from './api.js';
 import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile.jsx';
 import { ModerationReason } from './moderation.jsx';
+import { pushUnavailable } from './notifications.jsx';
+import { useReminderDismissal } from './reminders.js';
 import { pacificTimestamp } from './time.js';
 import { Avatar, Button, Loading, RequestError } from './ui.jsx';
 
@@ -13,7 +15,8 @@ const maxMessageLength = 2000;
 const actionsHintKey = 'virtue-crew:chat-actions-hint';
 
 export function Chat() {
-  const { api, crew, member: { id: memberId, username, isAdmin }, setMember } = useOutletContext();
+  const { api, crew, member, setMember, focusContent } = useOutletContext();
+  const { id: memberId, username, isAdmin } = member;
   const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
   const { data: crewMembers, refresh: refreshCrew } = crew;
   const photos = useMemo(() => new Map(crewMembers?.map(({ id, photoUrl }) => [id, photoUrl])), [crewMembers]);
@@ -188,10 +191,47 @@ export function Chat() {
       </div>
       <div className="panel chat-surface">
         {!connected && <p className="hint" role="status">Reconnecting to chat…</p>}
+        <ChatNotificationTip member={member} onDismiss={focusContent} />
         <Outlet context={{ api: chatApi, photos, refreshCrew, historyRevision, updates, verified, viewerId: memberId,
           isAdmin, setMember, showActionsHint, dismissActionsHint }} />
       </div>
     </div>
+  );
+}
+
+function chatNotificationPermission() {
+  return pushUnavailable() ? null : Notification.permission;
+}
+
+function ChatNotificationTip({ member, onDismiss }) {
+  const [permission, setPermission] = useState(chatNotificationPermission);
+  const [dismissed, dismiss] = useReminderDismissal('chat-notifications', member, 7);
+
+  useEffect(() => {
+    const refresh = () => setPermission(chatNotificationPermission());
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
+
+  if (dismissed || (permission !== 'default' && permission !== 'denied')) return null;
+
+  return (
+    <aside className="contextual-reminder chat-notification-tip" aria-label="Chat notifications">
+      <p className="text-muted">
+        {permission === 'denied'
+          ? 'Allow notifications in your browser settings to get a heads-up when someone messages you.'
+          : <>Want a heads-up when someone messages you?{' '}
+              <Link to="/profile#notifications" className="text-link">Notification settings</Link></>}
+      </p>
+      <Button variant="quiet icon" aria-label="Dismiss notification tip" onClick={() => {
+        dismiss();
+        onDismiss();
+      }}><X size={17} aria-hidden="true" /></Button>
+    </aside>
   );
 }
 

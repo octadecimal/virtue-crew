@@ -1164,7 +1164,7 @@ app('Meetups requires saved free time and the profile reminder can be dismissed 
   await page.route('**/api/me', blankProfile, { times: 1 });
   await signIn(page, username);
   await expect(name).toBeVisible();
-  await expect(page.getByText('Add your free time to see meetups.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'When are you free?' })).toBeVisible();
   await expect(schedule).toBeVisible();
   await expect(organize).toHaveCount(0);
   await expect(page.getByText('No meetups yet.', { exact: false })).toHaveCount(0);
@@ -1249,6 +1249,33 @@ app('Meetups requires saved free time and the profile reminder can be dismissed 
   await expect(schedule).toBeVisible();
   await expect(organize).toHaveCount(0);
   await expect(meetup).toHaveCount(0);
+});
+
+app('the Meetups free-time reminder returns after 24 hours and leaves the setup link available', async ({ app, page }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const start = Date.now();
+  await page.clock.setFixedTime(start);
+  await page.goto(`${app.origin}/meetups`);
+  const reminder = page.getByRole('heading', { name: 'When are you free?' });
+  const setupLink = page.getByRole('link', { name: 'Set up My Free Time', exact: true });
+  await expect(reminder).toBeVisible();
+  expect(await reminder.evaluate((heading) => Boolean(
+    document.querySelector('main h1').compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ))).toBe(true);
+  await page.getByRole('button', { name: 'Dismiss free time reminder' }).press('Enter');
+  await expect(reminder).toHaveCount(0);
+  await expect(page.getByText('Add your free time to see meetups.', { exact: true })).toBeVisible();
+  await expect(setupLink).toBeVisible();
+  await expect(setupLink).toBeFocused();
+  await expect(page.getByRole('link', { name: 'Organize a meetup' })).toHaveCount(0);
+
+  await page.clock.setFixedTime(start + 24 * 60 * 60 * 1000 - 60_000);
+  await page.reload();
+  await expect(setupLink).toBeVisible();
+  await expect(reminder).toHaveCount(0);
+  await page.clock.setFixedTime(start + 24 * 60 * 60 * 1000);
+  await page.reload();
+  await expect(reminder).toBeVisible();
 });
 
 app('Meetups waits for a successful schedule check', async ({ app, page }) => {
@@ -1842,6 +1869,78 @@ app('signed-in header stays visible and its logo opens Meetups', async ({ app, p
 
   await header.getByRole('link', { name: /Virtue Crew/ }).click();
   await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
+});
+
+app('the Chat notification tip follows permission and keeps dismissals per member for seven days', async ({ app, page, context, appBrowser }) => {
+  await context.addInitScript(() => {
+    const permission = localStorage.getItem('test-permission') ?? 'default';
+    if (permission === 'unsupported') {
+      delete window.PushManager;
+    } else {
+      Object.defineProperty(Notification, 'permission', { value: permission });
+      Notification.requestPermission = async () => {
+        window.permissionRequested = true;
+        return permission;
+      };
+    }
+  });
+  const { origin } = app;
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const peerName = 'reminder-peer';
+  const peerSession = await appBrowser.newContext();
+  try {
+    await createViewer(page, peerSession, origin, peerName);
+  } finally {
+    await peerSession.close();
+  }
+  const { id: peerId } = (await (await page.request.get(`${origin}/api/crew`)).json())
+    .find((member) => member.displayName === peerName);
+  const start = Date.now();
+  await page.clock.setFixedTime(start);
+  await page.goto(`${origin}/chat`);
+  const settings = page.getByRole('link', { name: 'Notification settings', exact: true });
+  const dismiss = page.getByRole('button', { name: 'Dismiss notification tip' });
+  await expect(settings).toBeVisible();
+  await settings.click();
+  await expect(page).toHaveURL(`${origin}/profile#notifications`);
+  const heading = page.getByRole('heading', { name: 'Notifications', exact: true });
+  await expect(heading).toBeFocused();
+  await expect(heading).toBeInViewport();
+  expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
+
+  await page.goBack();
+  await dismiss.press('Enter');
+  await expect(dismiss).toHaveCount(0);
+  await expect(page.getByRole('main')).toBeFocused();
+  await page.goto(`${origin}/chat/dm/${peerId}`);
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
+  await expect(dismiss).toHaveCount(0);
+
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username: peerName, password } })).toBeOK();
+  await page.goto(`${origin}/chat`);
+  await expect(settings).toBeVisible();
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.clock.setFixedTime(start + 7 * 24 * 60 * 60 * 1000 - 60_000);
+  await page.reload();
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
+  await expect(dismiss).toHaveCount(0);
+  await page.clock.setFixedTime(start + 7 * 24 * 60 * 60 * 1000);
+  await page.reload();
+  await expect(settings).toBeVisible();
+
+  for (const permission of ['denied', 'granted', 'unsupported']) {
+    await page.evaluate((permission) => localStorage.setItem('test-permission', permission), permission);
+    await page.reload();
+    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
+    await expect(settings).toHaveCount(0);
+    if (permission === 'denied') {
+      await expect(page.getByText(/allow .* in your browser settings/i)).toBeVisible();
+      await expect(dismiss).toBeVisible();
+    } else {
+      await expect(dismiss).toHaveCount(0);
+    }
+    expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
+  }
 });
 
 app('notification switches request permission only when enabled and save device choices', async ({ app, page }) => {
