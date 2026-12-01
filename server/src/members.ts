@@ -1,12 +1,12 @@
 import {
   BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException,
-  Get, Header, HttpCode, NotFoundException, Param, Patch, Post, Put, Req, StreamableFile,
+  Get, Header, HttpCode, NotFoundException, Param, Patch, Post, Put, Req, Res, StreamableFile,
 } from '@nestjs/common';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import type { EntityManager } from 'typeorm';
 import { moderationReason, recordActivity, removalReason, searchActivity } from './admin-activity';
 import { activeAvailability, availableMembers, parseWeekly, parseWindows, partitionWeeklyRules } from './availability';
-import { Accounts, type ContactAudience, type LinkKind, type Member } from './auth';
+import { Accounts, cookieName, cookieOptions, type ContactAudience, type LinkKind, type Member } from './auth';
 import { ChatNotices } from './chat';
 import { newToken, tokenHash } from './credentials';
 import { displayName, flag, id, object, trimmed } from './input';
@@ -143,6 +143,16 @@ function isOperatorManaged(member: Member) {
   return isRootUsername(member.username) || member.root_credential_id !== null;
 }
 
+async function deleteAccount(db: EntityManager, targetId: number, actorId: number, reason: ReturnType<typeof moderationReason>) {
+  await db.query('DELETE FROM sessions WHERE member_id = ?', [targetId]);
+  await db.query('DELETE FROM access_links WHERE ? IN (created_by, target_id, used_by)', [targetId]);
+  await db.query('DELETE FROM member_availability WHERE member_id = ?', [targetId]);
+  await db.query('DELETE FROM meetup_rsvps WHERE member_id = ?', [targetId]);
+  await removeOrganizedMeetups(db, targetId, actorId);
+  await db.query('DELETE FROM members WHERE id = ?', [targetId]);
+  await recordActivity(db, { type: 'deleted', accountId: targetId, actorId, reason });
+}
+
 function displayPhone(phone: string) {
   const match = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(phone);
   return match ? `${match[1]}-${match[2]}-${match[3]}` : '';
@@ -209,6 +219,24 @@ async function crewMembers(db: EntityManager, viewerId: number, target?: number 
 @Controller()
 export class MemberController {
   constructor(private readonly accounts: Accounts, private readonly chatNotices: ChatNotices) {}
+
+  @Delete('me')
+  @HttpCode(204)
+  async deleteSelf(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() raw: unknown) {
+    const body = object(raw);
+    if (Object.keys(body).some(field => field !== 'currentPassword')) throw new BadRequestException('Unknown deletion field.');
+    const candidate = await this.accounts.asMember(request, async (_db, member) => member);
+    if (isOperatorManaged(candidate)) throw new ForbiddenException('Operator-managed accounts cannot be deleted here.');
+    await this.accounts.verifyDatabasePassword(request, body.currentPassword, candidate.password_hash);
+    await this.accounts.asMember(request, async (db, member) => {
+      if (member.id !== candidate.id || member.password_hash !== candidate.password_hash || isOperatorManaged(member)) {
+        throw new ForbiddenException('Your account changed. Try again.');
+      }
+      await deleteAccount(db, member.id, member.id, 'account_request');
+    }, { transaction: true });
+    response.clearCookie(cookieName, cookieOptions(request));
+    await this.chatNotices.publishMemberDeletion();
+  }
 
   @Get('me')
   me(@Req() request: Request) {
@@ -569,13 +597,7 @@ export class AdminController {
       }
       const reason = removalReason(raw);
 
-      await db.query('DELETE FROM sessions WHERE member_id = ?', [targetId]);
-      await db.query('DELETE FROM access_links WHERE ? IN (created_by, target_id, used_by)', [targetId]);
-      await db.query('DELETE FROM member_availability WHERE member_id = ?', [targetId]);
-      await db.query('DELETE FROM meetup_rsvps WHERE member_id = ?', [targetId]);
-      await removeOrganizedMeetups(db, targetId, actor.id);
-      await db.query('DELETE FROM members WHERE id = ?', [targetId]);
-      await recordActivity(db, { type: 'deleted', accountId: targetId, actorId: actor.id, reason });
+      await deleteAccount(db, targetId, actor.id, reason);
     }, { root: true, transaction: true });
     await this.chatNotices.publishMemberDeletion();
   }
