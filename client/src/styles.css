@@ -204,9 +204,22 @@
     @apply min-w-0 rounded-xl border border-border bg-card p-4;
   }
 
+  .contextual-reminder {
+    @apply grid grid-cols-[minmax(0,1fr)_44px] items-start gap-2 rounded-xl border border-border bg-card p-3;
+  }
+
+  .contextual-reminder .button.icon {
+    @apply size-11 min-h-11 border-transparent text-muted hover:text-foreground;
+  }
+
+  .chat-notification-tip {
+    @apply shrink-0 items-center gap-1 px-2 py-0 pl-3 text-xs;
+  }
+
   #root:has(> .chat-page) {
     @apply grid grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden;
     height: calc(min(100dvh, var(--chat-viewport-height, 100dvh)) / var(--shell-zoom, 1));
+    container: chat-viewport / size;
     padding-top: env(safe-area-inset-top, 0px);
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
@@ -1095,6 +1108,13 @@
 
   .chat-page + .mobile-tabbar {
     position: static;
+  }
+
+  @container chat-viewport (max-height: 22rem) {
+    .chat-page:has(.chat-editor:focus) .chat-notification-tip,
+    .chat-page:has(.chat-editor:focus) + .mobile-tabbar {
+      display: none;
+    }
   }
 
   #root:has(> .chat-page) {

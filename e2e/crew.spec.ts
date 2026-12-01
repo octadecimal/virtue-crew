@@ -1121,6 +1121,9 @@ app('Crew Chat keeps the mention list inside a short mobile chat panel', async (
   const { origin } = app;
   const phone = await browser.newPage({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 700 } });
   try {
+    await phone.addInitScript(() => {
+      Object.defineProperty(Notification, 'permission', { value: 'denied' });
+    });
     await expect(await phone.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
     const names = ['Aly', 'Bryn', 'Cal', 'Dee', 'Eli'];
     for (const displayName of names) {
@@ -1130,12 +1133,16 @@ app('Crew Chat keeps the mention list inside a short mobile chat panel', async (
     }
     await phone.goto(`${origin}/chat`);
     const draft = phone.getByRole('textbox', { name: 'Message', exact: true });
+    const reminder = phone.getByRole('complementary', { name: 'Chat notifications' });
     await expect(draft).toBeVisible();
+    await expect(reminder).toBeVisible();
     await phone.locator('#root').evaluate(shell => shell.style.setProperty('--chat-viewport-height', '300px'));
     await draft.fill('@');
     const list = phone.getByRole('listbox');
     await expect.poll(() => list.getByRole('option').count()).toBeGreaterThanOrEqual(names.length + 1);
     await expect(list.getByRole('option', { name: /Aly/ })).toBeVisible();
+    await expect(reminder).toBeHidden();
+    await expect.poll(() => list.evaluate(node => node.clientHeight)).toBeGreaterThanOrEqual(44);
     await expect.poll(() => list.evaluate(node => {
       const panel = node.closest('.chat-surface')!.getBoundingClientRect();
       return Math.floor(node.getBoundingClientRect().top - panel.top);
@@ -1150,6 +1157,8 @@ app('Crew Chat keeps the mention list inside a short mobile chat panel', async (
     const selectedHandle = await last.getByText(/^@/).innerText();
     await draft.press('Enter');
     await expect(draft).toHaveText(selectedHandle);
+    await phone.locator('#root').evaluate(shell => shell.style.removeProperty('--chat-viewport-height'));
+    await expect(reminder).toBeVisible();
   } finally {
     await phone.close();
   }
@@ -1160,6 +1169,10 @@ app('Crew Chat completes mentions at the caret and links to the mentioned profil
   const peerContext = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 700 } });
   try {
     await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    function skipBeta({ id, username }: { id: number; username: string }) {
+      localStorage.setItem(`virtue-crew:beta-notice:${id}:${username}`, '1');
+    }
+    await context.addInitScript(skipBeta, await (await context.request.get(`${origin}/api/me`)).json());
     const peerLogin = 'private-jordan-account';
     const mention = '@jordan-co';
     const directoryUrl = `${origin}/api/crew`;
@@ -1171,7 +1184,8 @@ app('Crew Chat completes mentions at the caret and links to the mentioned profil
     await expect(draft).toBeVisible();
     await expect(page.getByText('Reconnecting to chat…')).toHaveCount(0);
     await createViewer(context, peerContext, origin, peerLogin, 'Jördän & Co');
-    const peer: { id: number } = await (await peerContext.request.get(`${origin}/api/me`)).json();
+    const peer: { id: number; username: string } = await (await peerContext.request.get(`${origin}/api/me`)).json();
+    await peerContext.addInitScript(skipBeta, peer);
 
     let directoryRequests = 0;
     page.on('request', request => { if (request.url() === directoryUrl) directoryRequests++; });
@@ -1402,7 +1416,7 @@ app('Meetups requires saved free time and the profile reminder can be dismissed 
   await page.route('**/api/me', blankProfile, { times: 1 });
   await signIn(page, username);
   await expect(name).toBeVisible();
-  await expect(page.getByText('Add your free time to see meetups.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'When are you free?' })).toBeVisible();
   await expect(schedule).toBeVisible();
   await expect(organize).toHaveCount(0);
   await expect(page.getByText('No meetups yet.', { exact: false })).toHaveCount(0);
@@ -1487,6 +1501,34 @@ app('Meetups requires saved free time and the profile reminder can be dismissed 
   await expect(schedule).toBeVisible();
   await expect(organize).toHaveCount(0);
   await expect(meetup).toHaveCount(0);
+});
+
+app('the Meetups free-time reminder returns after 24 hours and leaves the setup link available', async ({ app, page }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const start = Date.now();
+  await page.clock.setFixedTime(start);
+  await page.goto(`${app.origin}/meetups`);
+  const reminder = page.getByRole('heading', { name: 'When are you free?' });
+  const setupLink = page.getByRole('link', { name: 'Set up My Free Time', exact: true });
+  await expect(reminder).toBeVisible();
+  expect(await reminder.evaluate((heading) => {
+    const pageHeading = document.querySelector('main h1');
+    return Boolean(pageHeading && pageHeading.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING);
+  })).toBe(true);
+  await page.getByRole('button', { name: 'Dismiss free time reminder' }).press('Enter');
+  await expect(reminder).toHaveCount(0);
+  await expect(page.getByText('Add your free time to see meetups.', { exact: true })).toBeVisible();
+  await expect(setupLink).toBeVisible();
+  await expect(setupLink).toBeFocused();
+  await expect(page.getByRole('link', { name: 'Organize a meetup' })).toHaveCount(0);
+
+  await page.clock.setFixedTime(start + 24 * 60 * 60 * 1000 - 60_000);
+  await page.reload();
+  await expect(setupLink).toBeVisible();
+  await expect(reminder).toHaveCount(0);
+  await page.clock.setFixedTime(start + 24 * 60 * 60 * 1000);
+  await page.reload();
+  await expect(reminder).toBeVisible();
 });
 
 app('Meetups waits for a successful schedule check', async ({ app, page }) => {
@@ -2105,14 +2147,17 @@ app('signed-in header stays visible and its logo opens Meetups', async ({ app, p
   await expect(page.getByRole('button', { name: 'Save profile' })).toBeVisible();
 
   const header = page.getByRole('banner');
+  const main = page.getByRole('main');
+  const skipLink = page.getByRole('link', { name: 'Skip to content' });
+  await expect(main).toBeFocused();
   for (const width of [1280, 760, 561, 390]) {
     await page.setViewportSize({ width, height: 320 });
-    await page.evaluate(() => window.scrollTo(0, 200));
-    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    await expect.poll(async () => {
+      await page.evaluate(() => window.scrollTo(0, 200));
+      return page.evaluate(() => window.scrollY);
+    }).toBeGreaterThan(0);
     await expect.poll(async () => (await header.boundingBox())?.y, { timeout: 1000 }).toBe(0);
 
-    const skipLink = page.getByRole('link', { name: 'Skip to content' });
-    const main = page.getByRole('main');
     await skipLink.focus();
     await skipLink.press('Enter');
     await expect(main).toBeFocused();
@@ -2121,6 +2166,79 @@ app('signed-in header stays visible and its logo opens Meetups', async ({ app, p
 
   await header.getByRole('link', { name: /Virtue Crew/ }).click();
   await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
+});
+
+app('the Chat notification tip follows permission and keeps dismissals per member for seven days', async ({ app, page, context, appBrowser }) => {
+  await context.addInitScript(() => {
+    const permission = (localStorage.getItem('test-permission') ?? 'default') as NotificationPermission | 'unsupported';
+    if (permission === 'unsupported') {
+      Reflect.deleteProperty(window, 'PushManager');
+    } else {
+      Object.defineProperty(Notification, 'permission', { value: permission });
+      Notification.requestPermission = async () => {
+        window.permissionRequested = (window.permissionRequested ?? 0) + 1;
+        return permission;
+      };
+    }
+  });
+  const { origin } = app;
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const peerName = 'reminder-peer';
+  const peerSession = await appBrowser.newContext();
+  try {
+    await createViewer(page, peerSession, origin, peerName);
+  } finally {
+    await peerSession.close();
+  }
+  const crew: { id: number; displayName: string }[] = await (await page.request.get(`${origin}/api/crew`)).json();
+  const peer = crew.find((member) => member.displayName === peerName);
+  assert.ok(peer);
+  const start = Date.now();
+  await page.clock.setFixedTime(start);
+  await page.goto(`${origin}/chat`);
+  const settings = page.getByRole('link', { name: 'Notification settings', exact: true });
+  const dismiss = page.getByRole('button', { name: 'Dismiss notification tip' });
+  await expect(settings).toBeVisible();
+  await settings.click();
+  await expect(page).toHaveURL(`${origin}/profile#notifications`);
+  const heading = page.getByRole('heading', { name: 'Notifications', exact: true });
+  await expect(heading).toBeFocused();
+  await expect(heading).toBeInViewport();
+  expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
+
+  await page.goBack();
+  await dismiss.press('Enter');
+  await expect(dismiss).toHaveCount(0);
+  await expect(page.getByRole('main')).toBeFocused();
+  await page.goto(`${origin}/chat/dm/${peer.id}`);
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
+  await expect(dismiss).toHaveCount(0);
+
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username: peerName, password } })).toBeOK();
+  await page.goto(`${origin}/chat`);
+  await expect(settings).toBeVisible();
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.clock.setFixedTime(start + 7 * 24 * 60 * 60 * 1000 - 60_000);
+  await page.reload();
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
+  await expect(dismiss).toHaveCount(0);
+  await page.clock.setFixedTime(start + 7 * 24 * 60 * 60 * 1000);
+  await page.reload();
+  await expect(settings).toBeVisible();
+
+  for (const permission of ['denied', 'granted', 'unsupported']) {
+    await page.evaluate((permission) => localStorage.setItem('test-permission', permission), permission);
+    await page.reload();
+    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
+    await expect(settings).toHaveCount(0);
+    if (permission === 'denied') {
+      await expect(page.getByText(/allow .* in your browser settings/i)).toBeVisible();
+      await expect(dismiss).toBeVisible();
+    } else {
+      await expect(dismiss).toHaveCount(0);
+    }
+    expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
+  }
 });
 
 app('notification switches request permission only when enabled and save device choices', async ({ app, page }) => {

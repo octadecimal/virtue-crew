@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { requestError, requireJson, useAction, type ApiRequest } from './api';
 import { Button, Feedback, Setting } from './ui';
 
@@ -26,7 +26,7 @@ declare global {
   }
 }
 
-function pushUnavailable() {
+export function pushUnavailable() {
   if (navigator.standalone === false && !matchMedia('(display-mode: standalone)').matches) {
     return 'To get notifications on this device, add Virtue Crew to your Home Screen and open it from there.';
   }
@@ -113,12 +113,11 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
 }
 
 export function NotificationSettings({ notifications, title, disabled }: { notifications: ReturnType<typeof useNotifications>; title?: boolean; disabled?: boolean }) {
-  const titleId = useId();
   const { categories, setCategory, action, unavailable, loadError, loading, retry } = notifications;
   return (
-    <section className={title ? 'mt-6' : undefined} aria-labelledby={title ? titleId : 'setup-title'}>
+    <section className={title ? 'mt-6' : undefined} aria-labelledby={title ? 'notifications' : 'setup-title'}>
       {title && <>
-        <h2 id={titleId}>Notifications</h2>
+        <h2 id="notifications" tabIndex={-1}>Notifications</h2>
         <p className="subtitle mt-2">{notificationSummary}</p>
       </>}
       {unavailable && <p className="note mt-3">{unavailable}</p>}
