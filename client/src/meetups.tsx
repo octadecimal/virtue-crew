@@ -187,10 +187,11 @@ function MeetupRow({ meetup, resource }: { meetup: MeetupSummary; resource: Meet
 
 export function NewMeetup() {
   const { api } = useOutletContext<AppContext>();
-  const today = pacificInput(Date.now()).date;
-  const form = useHookstate({ title: '', description: '', meetingSpot: '', date: today, durationMinutes: '60' });
+  const [initial] = useState(() => ({ title: '', description: '', meetingSpot: '', date: pacificInput(Date.now()).date, durationMinutes: '60' }));
+  const form = useHookstate(() => ({ ...initial }));
   const action = useAction();
   const navigate = useNavigate();
+  const editing = action.pending || JSON.stringify(form.get({ noproxy: true })) !== JSON.stringify(initial);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -210,7 +211,7 @@ export function NewMeetup() {
       <Link to="/" className="back-link">← Meetups</Link>
       <Intro eyebrow="Make a plan" title="New meetup"
         summary="Choose a date and a duration. Suggestions use the crew’s saved free time." />
-      <form className="grid gap-4" onSubmit={submit}>
+      <form className="grid gap-4" onSubmit={submit} data-release-editing={editing || undefined}>
         <MeetupFields form={form} />
         <div className="form-actions mt-0">
           <Button type="submit" disabled={action.pending}>Create meetup</Button>
@@ -402,10 +403,12 @@ function OrganizerMeetup({ path, meetup, action, choosingReplacement, api, onPro
   onPropose: (start: string, nearby?: boolean) => void; onConfirm: (meetingSpot?: string | null) => void;
 }) {
   const meetingSpot = useHookstate(meetup.meetingSpot ?? '');
+  const editing = action.pending || meetingSpot.get() !== (meetup.meetingSpot ?? '');
   const showChooser = !meetup.proposedStart || choosingReplacement.get();
   const suggestions = meetup.suggestions.filter(suggestion => suggestion.start !== meetup.proposedStart);
   return <>
-    {meetup.proposedStart && meetup.rsvpTally && <section className="panel best-suggestion mb-5" aria-labelledby="proposal-title">
+    {meetup.proposedStart && meetup.rsvpTally && <section className="panel best-suggestion mb-5" aria-labelledby="proposal-title"
+      data-release-editing={editing || undefined}>
       <p className="eyebrow">Proposed time</p>
       <ProposedTime start={meetup.proposedStart} durationMinutes={meetup.durationMinutes} />
       <h3 className="mt-4" id="proposal-title">Replies</h3>

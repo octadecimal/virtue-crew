@@ -9,7 +9,7 @@ import type { RequestOptions } from './api';
 import type { AppContext, CrewMember as CrewPerson, Member } from './app-types';
 import { LinkLanding, SignIn } from './auth';
 import { BetaNotice } from './beta-notice';
-import { HeaderChangelog } from './changelog';
+import { HeaderChangelog, ReleaseUpdate } from './changelog';
 import { Chat, ChatConversation } from './chat';
 import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
 import { FreeTime } from './free-time';
@@ -163,10 +163,12 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
   }, [section]);
 
   const context: AppContext = { member, setMember, api, crew, focusContent };
-  if (setup) return <Outlet context={context} />;
+  const releaseUpdate = <ReleaseUpdate paused={Boolean(setup)} />;
+  if (setup) return <>{releaseUpdate}<Outlet context={context} /></>;
 
   return (
     <>
+      {releaseUpdate}
       <a href="#content" className="skip-link">Skip to content</a>
       <header className="topbar shell-width">
         <div className="header-brand">

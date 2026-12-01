@@ -238,7 +238,8 @@ function CreateUser() {
   return (
     <section aria-label="Users" className="mt-6">
       <h2>Users</h2>
-      <form onSubmit={create} className="grid gap-4 mt-3 max-w-md">
+      <form onSubmit={create} className="grid gap-4 mt-3 max-w-md"
+        data-release-editing={Boolean(displayName || username || password || action.pending) || undefined}>
         <Field label="Display name" name="displayName" autoComplete="off" required maxLength={80}
           hint="What should the crew call this member? A first name or nickname works great."
           value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
@@ -337,7 +338,8 @@ function AdminSection({ section }: { section: LinkSection }) {
               <h2>Invite one person</h2>
               <p className="hint mt-1 max-w-[42ch]">Send the link through any channel. They’ll choose a username and password to sign in.</p>
             </div>
-            <form onSubmit={submitInvite} className="grid flex-1 gap-2">
+            <form onSubmit={submitInvite} className="grid flex-1 gap-2"
+              data-release-editing={Boolean(recipientName || action.pending) || undefined}>
               <Field label="Recipient name" name="recipientName" required maxLength={80} pattern={'.*\\S.*'}
                 title="Enter a recipient name." value={recipientName} disabled={action.pending}
                 onChange={(event) => setRecipientName(event.target.value)} />

@@ -921,6 +921,10 @@
     @apply grid grid-rows-[auto_minmax(0,1fr)];
   }
 
+  .release-update-dialog[open] {
+    @apply grid-rows-[auto_minmax(0,1fr)_auto];
+  }
+
   .changelog-dialog::backdrop {
     @apply bg-black/70;
   }
