@@ -70,7 +70,7 @@ jobs:
         run: |
           release="$RUNNER_TEMP/release"
           mkdir -p "$release"/{server,client}
-          cp package{,-lock}.json "$release/"
+          cp LICENSE package{,-lock}.json "$release/"
           cp server/package.json "$release/server/"
           cp client/package.json "$release/client/"
           cp -r server/dist "$release/server/"

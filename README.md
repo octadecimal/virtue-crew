@@ -1,14 +1,10 @@
 # Virtue Crew
 
-Virtue Crew is an invite-only app for finding meetup times and staying in touch. In **My Free Time**, members save weekly hours and one-time windows. A weekly entry can cover several days, such as Monday through Friday from 5–9 pm. Suggested times fit the organizer’s saved availability for the full meetup and are ranked by how many crew members can attend. Organizers propose one time for invitees to reply to in Meetups, then confirm or replace it. Dates and times use Las Vegas time.
-
-Open **Chat** for the shared Crew Chat and your direct messages. Select a message author’s avatar or name to see their crew profile without leaving the conversation. Choose **Send Private Message** on a crew profile to open a private conversation. Chat history is stored in SQLite. Socket.IO uses the existing app server and public hostname.
-
-Use **My Profile → Notifications** to choose which updates this browser receives. Each device needs its own opt-in. Signing out or resetting a password removes the affected device registrations. A device also stops receiving notifications when its sign-in expires.
+Virtue Crew is an invite-only app for planning meetups and staying in touch. Members save weekly availability and one-time windows. Organizers use overlapping free time to suggest meetup times, collect RSVPs, and confirm plans. Meetup dates and times use Las Vegas time. Members can talk in Crew Chat or send direct messages.
 
 ## Run locally
 
-Install Node.js 24 and Git, then run the following from a full Git checkout in PowerShell. The build uses the checkout’s history to generate the admin changelog. The admin command prompts for a password and creates the first administrator in the local SQLite database. Choose the username you want to use in place of `crew-admin`, or use the operator-managed `dylanh` account described below.
+Install Node.js 24 and Git. From the root of a full Git checkout, run the following in PowerShell. The build uses Git history to generate the changelog. The admin command prompts for a password of at least eight characters and creates the first admin in the local SQLite database.
 
 ```powershell
 npm ci
@@ -20,77 +16,14 @@ node server/dist/admin.js crew-admin
 npm start
 ```
 
-Open [Virtue Crew](http://127.0.0.1:8080) and sign in with the account you created. Open **Invites** to generate links to share with crew members. Each invite can be used once and expires after 24 hours. Invited members register with a username and password. They appear as “Crew member” until they choose a display name. Admins provide a display name when creating a user in **Admin → Developer**.
+Open [Virtue Crew](http://127.0.0.1:8080) and sign in as `crew-admin` with the password you entered. Open **Invites** to create links for new members. Each link can be used once and expires after 24 hours.
 
-### Provision or rotate the local root admin
+The [developer and operator guide](docs/operations.md) covers Docker, tests, demo data, and deployment. The [GCE deployment runbook](deploy/gce/README.md) covers the existing production setup.
 
-Build the app and configure `HOST`, `PORT`, and `DB_PATH` as above. You can skip the `crew-admin` bootstrap when you provision `dylanh`. With the app stopped, run the following in PowerShell. Use a long, unique password from a password manager. The CLI prompts without echo and writes a password verifier. Keep the file in your private user directory, outside the checkout and the database directory.
+## Contributing
 
-```powershell
-$rootAdminDir = Join-Path $env:LOCALAPPDATA 'VirtueCrew'
-New-Item -ItemType Directory -Force -Path $rootAdminDir | Out-Null
-$env:ROOT_ADMIN_VERIFIER_FILE = Join-Path $rootAdminDir 'root-admin.verifier'
-$next = "$env:ROOT_ADMIN_VERIFIER_FILE.new"
-node server/dist/admin.js --root-verifier | Set-Content -Encoding Ascii -LiteralPath $next -ErrorAction Stop
-if ($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $next).Length -eq 0) { throw 'Verifier generation failed.' }
-Move-Item -LiteralPath $next -Destination $env:ROOT_ADMIN_VERIFIER_FILE -Force -ErrorAction Stop
-npm start
-```
+Bug reports, feature ideas, documentation improvements, and pull requests are welcome. See the [verification instructions](docs/operations.md#verify) for running tests locally.
 
-Start the app with the same `ROOT_ADMIN_VERIFIER_FILE` path in future shells. Sign in as `dylanh` with the password you entered. The account is created on startup, including when SQLite has existing members or is recreated. A restart with the same verifier preserves root sessions. To rotate, stop the app and repeat the verifier generation and restart with a new password. Startup revokes existing root sessions when it sees the new verifier. Keep a protected backup of the verifier alongside your recovery materials.
+## License
 
-`dylanh` is reserved regardless of case. If startup reports a legacy account with that username, back up SQLite and use the [collision recovery procedure](deploy/gce/README.md#recover-a-legacy-username-collision) before starting again.
-
-### Load the demo crew
-
-Point `DB_PATH` at a disposable local SQLite database and set `$env:DEMO_SCENARIOS = '1'` before starting the app outside production. Sign in as `dylanh` and select **Admin → Developer → Load Crew demo**. Loading the scenario keeps the operator account and profile, clears all availability, meetups, chat messages, links and sessions, and replaces all other members with demo accounts. Sign back in as `dylanh` or select a demo account from `demo01` through `demo19` with password `test`. The fixture includes an inactive account, `demo20`, and dates its meetups relative to the next Monday in Las Vegas.
-
-Use **Admin → Developer → Remove seeded data** to clear tracked demo data and stay signed in as `dylanh`. The result lists demo accounts and meetups retained because of later crew activity. Retained accounts that used the demo password need a reset link from **Admin → Members**. Older demo loads lack tracking. Use **Reset database** for those only if all crew data can be deleted.
-
-## Run with Docker
-
-Build one image for the app and API. Generate the changelog from the current checkout before each image build so the Docker context can exclude Git metadata. Use a named volume for the SQLite database so the data survives container replacement. These commands publish the app on the host’s loopback address.
-
-```sh
-node scripts/app-version.mts --changelog changelog.json
-docker build --tag virtue-crew .
-docker volume create virtue-crew-data
-docker run --detach --name virtue-crew --publish 127.0.0.1:8080:8080 --mount type=volume,source=virtue-crew-data,target=/data virtue-crew
-docker exec --interactive --tty virtue-crew node server/dist/admin.js crew-admin
-```
-
-The container listens on `PORT` (default `8080`) and stores the database at `DB_PATH` (default `/data/virtue-crew.sqlite`). Mount a writable persistent volume at the database directory. Reuse that volume on replacement. The health endpoint is `GET /api/health`.
-
-For remote access, place the container behind an HTTPS reverse proxy. With one trusted proxy directly in front of the app, set `TRUST_PROXY=1`, preserve the public `Host` header, and have the proxy set `X-Forwarded-Proto` and `X-Forwarded-For`. Restrict direct access to the container port to that proxy.
-
-### Web Push
-
-Browser notifications require HTTPS or a local loopback address. On iPhone and iPad, open Virtue Crew from its Home Screen icon to enable notifications.
-
-The server generates its Web Push VAPID signing keys on first use and stores them with device registrations in SQLite. Keep the database and its backups private and persistent across releases so browsers can keep their registrations. The server needs outbound HTTPS to the push services used by its browsers. Set `WEB_PUSH_SUBJECT` to your installation’s public HTTPS URL or a `mailto:` contact when hosting a separate installation.
-
-## Verify
-
-```sh
-npm ci
-npm run build
-npm test
-npx playwright install chromium
-npm run test:e2e
-```
-
-Playwright uses a temporary database and two isolated browser sessions. It exercises invite redemption, phone and area privacy, overlapping availability, meetup proposals and RSVP editing, and confirmation. It restarts the production server and checks the saved session, profile, and confirmed meetup. CI runs the test against the extracted Node.js 24 release archive.
-
-See the [GCE deployment runbook](deploy/gce/README.md) for production setup and operations.
-
-## App version
-
-CI starts at `1.0.0` on master commit `ae0e9c49896758733c343ac07ada6fa55264b86f`. Each first-parent integration after that commit bumps the version once. CI reads the newly integrated commits and applies the strongest change. An exclamation mark before the subject colon or a `BREAKING CHANGE` or `BREAKING-CHANGE` footer bumps the major version. A `feat` subject bumps the minor version. Other changes bump the patch version. Merge commit subjects are ignored. For a squash merge, the squashed commit message determines the bump.
-
-PR builds calculate from GitHub's test merge and append `-pr.<number>`. The eventual master version depends on the history and commit messages that land. CI embeds the version in the same artifact it tests and deploys. Local and Docker builds default to `1.0.0-dev` using the root package version. The sign-in page and each Admin section show the embedded version.
-
-Signed-in members can select the version beside the Virtue Crew logo to open the changelog. The same history appears under **Admin → Changelog**. Releases appear newest first, with the integration’s commit date and every newly included non-merge commit subject. Version `1.0.0` includes the non-merge history through the baseline commit.
-
-## UI Copy
-
-Use title case for UI headings, navigation labels, and links that repeat those labels (for example, **My Free Time**).
+Virtue Crew is free and open source under the [MIT License](LICENSE).
