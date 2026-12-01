@@ -1,0 +1,1094 @@
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, Ref, SetStateAction, UIEvent, WheelEvent } from 'react';
+import { Link, NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
+import { Ellipsis, Pencil, Trash2, X } from 'lucide-react';
+import { io, type Socket } from 'socket.io-client';
+import { requestError, requireJson, sessionChangeKey, useResource, type ApiRequest, type RequestOptions } from './api';
+import type { AppContext, Member, SetMember } from './app-types';
+import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
+import { ModerationReason } from './moderation';
+import { pushUnavailable } from './notifications';
+import { useReminderDismissal } from './reminders';
+import { pacificTimestamp } from './time.ts';
+import { Avatar, Button, Loading, RequestError } from './ui';
+
+const pageSize = 50;
+const maxMessageLength = 2000;
+const actionsHintKey = 'virtue-crew:chat-actions-hint';
+
+type Message = {
+  id: number;
+  senderId: number;
+  displayName: string;
+  body: string;
+  createdAt: number;
+  editedAt: number | null;
+  deletedAt: number | null;
+  deletedByName: string | null;
+  kind?: never;
+};
+type JoinNotice = Pick<Message, 'id' | 'displayName' | 'createdAt'> & {
+  kind: 'member-joined';
+  editedAt?: never;
+  deletedAt?: never;
+};
+type ChatRow = Message | JoinNotice;
+type Conversation = { memberId: number; displayName: string };
+type ChatUpdate = { memberIds: [number, number] | null; message: Message };
+type ChatServerEvents = {
+  'chat:changed': () => void;
+  'chat:updated': (detail: ChatUpdate) => void;
+  'chat:history-revision': (revision: string) => void;
+};
+type ChatClientEvents = { 'chat:focused-dm': (peerId: number | null) => void };
+type ChatContext = {
+  api: ApiRequest;
+  photos: Map<number, string | null>;
+  refreshCrew: () => void;
+  historyRevision: string | null;
+  updates: EventTarget;
+  verified: boolean;
+  viewerId: number;
+  isAdmin: boolean;
+  setMember: SetMember;
+  showActionsHint: boolean;
+  dismissActionsHint: () => void;
+};
+type Edit = { id: number; text: string };
+type Author = Pick<Message, 'id' | 'displayName'> & { trigger: HTMLButtonElement };
+type Mutate = (id: number, method: 'PATCH' | 'DELETE', body?: { body?: string; reason?: string }) => Promise<void>;
+
+class ChatMessageEvent extends CustomEvent<ChatUpdate> {
+  constructor(detail: ChatUpdate) { super('message', { detail }); }
+}
+
+export function Chat() {
+  const { api, crew, member, setMember, focusContent } = useOutletContext<AppContext>();
+  const { id: memberId, username, isAdmin } = member;
+  const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
+  const { data: crewMembers, refresh: refreshCrew } = crew;
+  const photos = useMemo(() => new Map(crewMembers?.map(({ id, photoUrl }) => [id, photoUrl])), [crewMembers]);
+  const [updates] = useState(() => new EventTarget());
+  const [connected, setConnected] = useState(false);
+  const [verified, setVerified] = useState(false);
+  const [historyRevision, setHistoryRevision] = useState<string | null>(null);
+  const [showActionsHint, setShowActionsHint] = useState(() => {
+    try {
+      return !localStorage.getItem(actionsHintKey);
+    } catch {
+      return true;
+    }
+  });
+  const recheck = useRef<(() => Promise<void>) | null>(null);
+  const focusedPeer = useRef(peerId);
+  const updateFocus = useRef<(() => void) | null>(null);
+  const chooser = useRef<HTMLElement>(null);
+  function dismissActionsHint() {
+    setShowActionsHint(false);
+    try {
+      localStorage.setItem(actionsHintKey, 'seen');
+    } catch {
+      // Keep the hint dismissed for this chat visit.
+    }
+  }
+  const chatApi = useCallback(async <T,>(path: string, options?: RequestOptions) => {
+    try {
+      return await api<T>(path, { ...options, headers: { 'X-Chat-Member-Id': String(memberId) } });
+    } catch (error) {
+      if (!options?.signal?.aborted && requestError(error).code === 'CHAT_ACCOUNT_CHANGED') recheck.current?.();
+      throw error;
+    }
+  }, [api, memberId]);
+  const { data: threads, error, refresh } = useResource<Conversation[]>(verified ? '/chat/threads' : null, chatApi);
+  const existingThread = threads?.find(thread => String(thread.memberId) === peerId);
+  const peer = verified && peerId !== String(memberId) ? crewMembers?.find(person => String(person.id) === peerId) : undefined;
+  const conversations = [...(threads ?? [])];
+  if (peer && !existingThread) conversations.push({ memberId: peer.id, displayName: peer.displayName });
+  const hasPeerLink = Boolean(peer || existingThread);
+  const title = !verified ? 'Chat' : peerId ? existingThread?.displayName ?? peer?.displayName ?? 'Direct message' : 'Crew Chat';
+
+  useEffect(() => {
+    document.title = `${title} · Virtue Crew`;
+  }, [title]);
+
+  useLayoutEffect(() => {
+    chooser.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [peerId, hasPeerLink]);
+
+  useLayoutEffect(() => {
+    focusedPeer.current = peerId;
+    updateFocus.current?.();
+  }, [peerId]);
+
+  useEffect(() => {
+    if (verified && peerId && !existingThread && !peer) refreshCrew();
+  }, [verified, peerId, existingThread, peer, refreshCrew]);
+
+  useEffect(() => {
+    const socket: Socket<ChatServerEvents, ChatClientEvents> = io({ path: '/api/chat/socket.io', autoConnect: false, auth: { memberId } });
+    let check: AbortController | undefined;
+    let identityVerified = false;
+    const reportFocus = () => {
+      if (!socket.connected) return;
+      const active = identityVerified && document.visibilityState === 'visible' && document.hasFocus();
+      socket.emit('chat:focused-dm', (active && Number(focusedPeer.current)) || null);
+    };
+    updateFocus.current = reportFocus;
+    const setIdentityVerified = (value: boolean) => {
+      identityVerified = value;
+      setVerified(value);
+      reportFocus();
+    };
+    const notify = () => {
+      if (identityVerified) updates.dispatchEvent(new Event('change'));
+    };
+    const updateMessage = (detail: ChatUpdate) => {
+      if (identityVerified) updates.dispatchEvent(new ChatMessageEvent(detail));
+    };
+    const reviseHistory = (revision: string) => {
+      setHistoryRevision(revision);
+      refresh();
+      refreshCrew();
+    };
+    const suspend = () => {
+      check?.abort();
+      check = undefined;
+      setIdentityVerified(false);
+      setConnected(false);
+    };
+    async function verify(reconnect = false) {
+      if (check || !navigator.onLine) return;
+      setIdentityVerified(false);
+      const verification = check = new AbortController();
+      const { signal } = verification;
+      try {
+        const current = requireJson(await api<Member>('/me', { signal }));
+        if (signal.aborted) return;
+        if (current.id !== memberId || current.username !== username) {
+          setMember(current);
+          return;
+        }
+        setIdentityVerified(true);
+        setConnected(socket.connected);
+        if (reconnect && !socket.active) socket.connect();
+        updates.dispatchEvent(new Event('reconnect'));
+        refresh();
+      } catch {
+        // The authenticated API handles an expired session.
+      } finally {
+        if (check === verification) check = undefined;
+      }
+    }
+    recheck.current = verify;
+    const disconnect = (reason: Socket.DisconnectReason) => {
+      suspend();
+      if (reason === 'io server disconnect') verify(true);
+    };
+    const connectError = () => {
+      setConnected(false);
+      verify();
+    };
+    const connect = () => verify();
+    const online = () => verify(true);
+    const sessionChanged = (event: StorageEvent) => {
+      if (event.key !== sessionChangeKey) return;
+      suspend();
+      window.location.reload();
+    };
+    socket.on('connect', connect);
+    socket.on('disconnect', disconnect);
+    socket.on('connect_error', connectError);
+    socket.on('chat:changed', notify);
+    socket.on('chat:updated', updateMessage);
+    socket.on('chat:history-revision', reviseHistory);
+    window.addEventListener('offline', suspend);
+    window.addEventListener('online', online);
+    window.addEventListener('storage', sessionChanged);
+    window.addEventListener('focus', reportFocus);
+    window.addEventListener('blur', reportFocus);
+    document.addEventListener('visibilitychange', reportFocus);
+    updates.addEventListener('change', refresh);
+    socket.connect();
+    verify();
+    return () => {
+      recheck.current = null;
+      updateFocus.current = null;
+      check?.abort();
+      socket.removeAllListeners();
+      socket.disconnect();
+      updates.removeEventListener('change', refresh);
+      window.removeEventListener('offline', suspend);
+      window.removeEventListener('online', online);
+      window.removeEventListener('storage', sessionChanged);
+      window.removeEventListener('focus', reportFocus);
+      window.removeEventListener('blur', reportFocus);
+      document.removeEventListener('visibilitychange', reportFocus);
+    };
+  }, [api, memberId, username, refresh, refreshCrew, setMember, updates]);
+
+  return (
+    <div className="chat-layout">
+      <div className="chat-sidebar">
+        <nav className="chat-conversations" aria-label="Conversations" ref={chooser}>
+          <NavLink to="/chat" end><span>Crew Chat</span></NavLink>
+          {conversations.map(({ memberId, displayName }) => (
+            <NavLink key={memberId} to={`/chat/dm/${memberId}`} title={displayName}><span>{displayName}</span></NavLink>
+          ))}
+        </nav>
+        {error && <RequestError onRetry={refresh}>{error}</RequestError>}
+      </div>
+      <div className="panel chat-surface">
+        {!connected && <p className="hint" role="status">Reconnecting to chat…</p>}
+        <ChatNotificationTip member={member} onDismiss={focusContent} />
+        <Outlet context={{ api: chatApi, photos, refreshCrew, historyRevision, updates, verified, viewerId: memberId,
+          isAdmin, setMember, showActionsHint, dismissActionsHint } satisfies ChatContext} />
+      </div>
+    </div>
+  );
+}
+
+function chatNotificationPermission() {
+  return pushUnavailable() ? null : Notification.permission;
+}
+
+function ChatNotificationTip({ member, onDismiss }: { member: Member; onDismiss: () => void }) {
+  const [permission, setPermission] = useState(chatNotificationPermission);
+  const [dismissed, dismiss] = useReminderDismissal('chat-notifications', member, 7);
+
+  useEffect(() => {
+    const refresh = () => setPermission(chatNotificationPermission());
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
+
+  if (dismissed || (permission !== 'default' && permission !== 'denied')) return null;
+
+  return (
+    <aside className="contextual-reminder chat-notification-tip" aria-label="Chat notifications">
+      <p className="text-muted">
+        {permission === 'denied'
+          ? 'Allow notifications in your browser settings to get a heads-up when someone messages you.'
+          : <>Want a heads-up when someone messages you?{' '}
+              <Link to="/profile#notifications" className="text-link">Notification settings</Link></>}
+      </p>
+      <Button variant="quiet icon" aria-label="Dismiss notification tip" onClick={() => {
+        dismiss();
+        onDismiss();
+      }}><X size={17} aria-hidden="true" /></Button>
+    </aside>
+  );
+}
+
+export function ChatConversation() {
+  const { memberId } = useParams();
+  const { api, photos, refreshCrew, historyRevision, updates, verified, viewerId, isAdmin,
+    showActionsHint, dismissActionsHint } = useOutletContext<ChatContext>();
+  const path = memberId ? `/chat/dm/${encodeURIComponent(memberId)}/messages` : '/chat/crew/messages';
+  return <ChatThread key={`${viewerId}:${path}`} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
+    historyRevision={historyRevision} verified={verified} viewerId={viewerId} peerId={memberId} isAdmin={isAdmin}
+    showActionsHint={showActionsHint} dismissActionsHint={dismissActionsHint} />;
+}
+
+function newerMessage(previous: ChatRow | undefined, incoming: ChatRow) {
+  return previous && (previous.deletedAt ?? previous.editedAt ?? 0) > (incoming.deletedAt ?? incoming.editedAt ?? 0)
+    ? previous : incoming;
+}
+
+function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: boolean, editingId?: number) {
+  const history = useRef<HTMLDivElement>(null);
+  const oldest = useRef<HTMLLIElement>(null);
+  const anchor = useRef<{ element: HTMLLIElement; top: number } | null>(null);
+  const lastScroll = useRef<{ node: HTMLDivElement; top: number; height: number; viewport: number } | null>(null);
+  const previousMessages = useRef<ChatRow[] | null>(null);
+  const smoothTarget = useRef<number | null>(null);
+  const follow = useRef(true);
+  const [following, setFollowing] = useState(true);
+  const touchEditId = editingId !== undefined && matchMedia('(hover: none), (pointer: coarse)').matches
+    ? editingId : undefined;
+
+  function followLatest(value: boolean) {
+    follow.current = value;
+    setFollowing(value);
+  }
+
+  const restorePosition = useCallback((node: HTMLDivElement, { smooth = false, alignEdit = true } = {}) => {
+    const previous = lastScroll.current;
+    smoothTarget.current = null;
+    const editingRow = alignEdit && touchEditId !== undefined
+      && node.querySelector<HTMLElement>('.chat-message:has(> .chat-message-edit)');
+    if (editingRow && editingRow.parentElement) {
+      const list = editingRow.parentElement;
+      const top = editingRow.offsetTop;
+      // Give even the newest bubble enough room to reach the top of the history.
+      const space = Math.max(0, node.clientHeight - (list.offsetTop + list.offsetHeight - top));
+      node.style.setProperty('--chat-edit-space', `${space}px`);
+      node.scrollTop = top;
+      anchor.current = null;
+    } else if (anchor.current) {
+      const { element, top } = anchor.current;
+      if (element.isConnected) node.scrollTop += element.offsetTop - top;
+      anchor.current = null;
+    } else if (follow.current) {
+      const bottom = node.scrollHeight - node.clientHeight;
+      if (smooth && bottom - node.scrollTop > 2 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        smoothTarget.current = bottom;
+        node.scrollTo({ top: bottom, behavior: 'smooth' });
+      } else {
+        node.scrollTop = node.scrollHeight;
+      }
+    } else if (previous && previous.node !== node) {
+      node.scrollTop = previous.top;
+    }
+    lastScroll.current = { node, top: node.scrollTop, height: node.scrollHeight, viewport: node.clientHeight };
+  }, [touchEditId]);
+
+  useLayoutEffect(() => {
+    const node = history.current;
+    const previous = previousMessages.current;
+    const smooth = Boolean(previous && messages?.length === previous.length + 1
+      && messages.at(-1)?.id !== previous.at(-1)?.id
+      && lastScroll.current?.node === node);
+    previousMessages.current = messages;
+    if (node) restorePosition(node, { smooth });
+  }, [messages, hasOlder, visible, restorePosition]);
+
+  useLayoutEffect(() => {
+    const node = history.current;
+    if (!node) return;
+    const observer = new ResizeObserver(() => {
+      const previous = lastScroll.current;
+      if (node.scrollHeight !== previous?.height || node.clientHeight !== previous?.viewport) restorePosition(node);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [visible, restorePosition]);
+
+  function onScroll({ currentTarget: node }: UIEvent<HTMLDivElement>) {
+    const { scrollTop: top, scrollHeight: height, clientHeight: viewport } = node;
+    const previous = lastScroll.current;
+    // A reflow or a scroll we just restored is not a change in reading intent.
+    if (!previous || height !== previous.height || viewport !== previous.viewport) {
+      restorePosition(node);
+    } else if (top !== previous.top) {
+      lastScroll.current = { node, top, height, viewport };
+      if (touchEditId !== undefined) return;
+      if (smoothTarget.current === null) {
+        followLatest(height - viewport - top <= 2);
+      } else if (top < previous.top) {
+        interruptSmooth(node);
+      } else if (top >= smoothTarget.current - 2) {
+        smoothTarget.current = null;
+      }
+    }
+  }
+
+  function interruptSmooth(node: HTMLDivElement) {
+    if (smoothTarget.current === null) return;
+    smoothTarget.current = null;
+    node.scrollTo({ top: node.scrollTop, behavior: 'instant' });
+    followLatest(false);
+  }
+
+  function onWheel(event: WheelEvent<HTMLDivElement>) {
+    if (event.deltaY < 0) interruptSmooth(event.currentTarget);
+  }
+
+  function rememberOldest() {
+    const element = oldest.current;
+    if (!follow.current && element) anchor.current = { element, top: element.offsetTop };
+  }
+
+  const rememberViewport = useCallback((force = false) => {
+    const node = history.current;
+    if (!node || anchor.current || (!force && follow.current)) return;
+    const element = Array.from(node.querySelectorAll<HTMLLIElement>('.chat-messages > li'))
+      .find(row => row.offsetTop + row.offsetHeight > node.scrollTop);
+    if (element) anchor.current = { element, top: element.offsetTop };
+  }, []);
+
+  function jump() {
+    const node = history.current;
+    if (!node) return;
+    followLatest(true);
+    restorePosition(node, { alignEdit: false });
+    node.focus({ preventScroll: true });
+  }
+
+  function onHistoryKey(event: KeyboardEvent<HTMLDivElement>) {
+    const node = event.currentTarget;
+    if (event.target !== node) return;
+    if (event.key === 'ArrowUp' || event.key === 'PageUp') interruptSmooth(node);
+    if (event.key !== 'Home' && event.key !== 'End') return;
+    event.preventDefault();
+    if (event.key === 'End') {
+      jump();
+    } else {
+      followLatest(node.scrollHeight <= node.clientHeight);
+      node.scrollTop = 0;
+      restorePosition(node, { alignEdit: false });
+    }
+  }
+
+  return { history, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump,
+    pause: () => followLatest(false) };
+}
+
+function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, verified, viewerId, peerId, isAdmin,
+  showActionsHint, dismissActionsHint }: Omit<ChatContext, 'setMember'> & { path: string; peerId?: string }) {
+  const [messages, setMessages] = useState<ChatRow[] | null>(null);
+  const [hasOlder, setHasOlder] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [syncError, setSyncError] = useState('');
+  const [olderError, setOlderError] = useState('');
+  const [sendError, setSendError] = useState('');
+  const [draft, setDraft] = useState('');
+  const [edit, setEdit] = useState<Edit | null>(null);
+  const [sending, setSending] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  const [author, setAuthor] = useState<Author | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  const attempt = useRef<{ body: string; clientId: string } | null>(null);
+  const newestId = useRef<number | null>(null);
+  const oldestId = useRef<number | null>(null);
+  const inFlightReads = useRef(new Set<Map<number, ChatRow>>());
+  const loadedRevision = useRef(historyRevision);
+  const editingId = edit?.id;
+  const { history, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, pause } =
+    useChatScroll(messages, hasOlder, verified, editingId);
+  const notify = useCallback(() => updates.dispatchEvent(new Event('change')), [updates]);
+
+  useEffect(() => {
+    if (editingId === undefined || !messages) return;
+    const target = messages.find(message => message.id === editingId);
+    if (!target || target.kind === 'member-joined' || target.deletedAt || target.senderId !== viewerId) {
+      setEdit(current => current?.id === editingId ? null : current);
+    }
+  }, [editingId, messages, viewerId]);
+
+  const makeUnavailable = useCallback(() => {
+    controller.current?.abort();
+    newestId.current = null;
+    oldestId.current = null;
+    attempt.current = null;
+    setUnavailable(true);
+    setMessages(null);
+    setDraft('');
+    setEdit(null);
+    refreshCrew();
+    notify();
+  }, [refreshCrew, notify]);
+
+  const readPage = useCallback(async (query: string, signal: AbortSignal) => {
+    const changes = new Map<number, ChatRow>();
+    inFlightReads.current.add(changes);
+    try {
+      const page = requireJson(await api<ChatRow[]>(`${path}${query}`, { signal }));
+      // A socket notice may arrive before a page containing that message.
+      return page.map(message => {
+        const change = changes.get(message.id);
+        return change ? newerMessage(message, change) : message;
+      });
+    } finally {
+      inFlightReads.current.delete(changes);
+    }
+  }, [api, path]);
+
+  const applyMessage = useCallback((message: Message, preservePosition = false) => {
+    for (const changes of inFlightReads.current) {
+      changes.set(message.id, newerMessage(changes.get(message.id), message));
+    }
+    rememberViewport(preservePosition);
+    setMessages(previous => previous?.map(row => row.id === message.id ? newerMessage(row, message) : row) ?? previous);
+  }, [rememberViewport]);
+
+  useEffect(() => {
+    if (!verified) return;
+    if (loadedRevision.current !== historyRevision) {
+      loadedRevision.current = historyRevision;
+      newestId.current = null;
+      oldestId.current = null;
+      setMessages(null);
+      setEdit(null);
+      setHasOlder(false);
+      setSyncError('');
+      setOlderError('');
+    }
+    const lifetime = new AbortController();
+    controller.current = lifetime;
+    const { signal } = lifetime;
+    setLoadingOlder(false);
+    setSending(false);
+    let pending = false;
+    let requested = false;
+    let reconcileLoaded = oldestId.current !== null;
+
+    async function sync() {
+      requested = true;
+      if (pending) return;
+      pending = true;
+      // A notice during a fetch requires another read even if that page is short.
+      while (requested && !signal.aborted) {
+        requested = false;
+        const reconcile = reconcileLoaded && oldestId.current !== null;
+        reconcileLoaded = false;
+        try {
+          const cursor = newestId.current;
+          if (reconcile) {
+            let query = `?from=${oldestId.current}`;
+            do {
+              const page = await readPage(query, signal);
+              if (signal.aborted) break;
+              const last = page.at(-1);
+              if (last) {
+                newestId.current = Math.max(last.id, newestId.current ?? 0);
+                rememberViewport();
+                setMessages(previous => {
+                  const loaded = new Map(previous?.map(message => [message.id, message]));
+                  for (const message of page) loaded.set(message.id, newerMessage(loaded.get(message.id), message));
+                  return [...loaded.values()];
+                });
+              }
+              query = last && page.length === pageSize ? `?after=${last.id}` : '';
+            } while (query);
+            if (!signal.aborted) setSyncError('');
+            continue;
+          }
+          const page = await readPage(cursor === null ? '' : `?after=${cursor}`, signal);
+          if (signal.aborted) break;
+          if (cursor === null) {
+            setMessages(page);
+            oldestId.current = page[0]?.id ?? null;
+            setHasOlder(page.length === pageSize);
+            setUnavailable(false);
+          } else if (page.length) {
+            oldestId.current ??= page[0].id;
+            setMessages(previous => previous ? [...previous, ...page] : page);
+            if (page.length === pageSize) requested = true;
+          }
+          newestId.current = page.at(-1)?.id ?? cursor ?? 0;
+          setSyncError('');
+        } catch (error) {
+          if (signal.aborted) break;
+          reconcileLoaded ||= reconcile;
+          const { status, message } = requestError(error);
+          if (status === 404) makeUnavailable();
+          else setSyncError(message);
+        }
+      }
+      pending = false;
+    }
+
+    function reconnect() {
+      reconcileLoaded = oldestId.current !== null;
+      sync();
+    }
+
+    function onMessage(event: Event) {
+      if (!(event instanceof ChatMessageEvent)) return;
+      const { memberIds, message } = event.detail;
+      const matches = peerId
+        ? memberIds?.includes(Number(peerId)) && memberIds.includes(viewerId)
+        : memberIds === null;
+      if (!signal.aborted && matches) applyMessage(message);
+    }
+
+    updates.addEventListener('change', sync);
+    updates.addEventListener('reconnect', reconnect);
+    updates.addEventListener('message', onMessage);
+    sync();
+    return () => {
+      lifetime.abort();
+      updates.removeEventListener('change', sync);
+      updates.removeEventListener('reconnect', reconnect);
+      updates.removeEventListener('message', onMessage);
+    };
+  }, [applyMessage, historyRevision, makeUnavailable, peerId, readPage, rememberViewport, updates, verified, viewerId]);
+
+  async function loadOlder() {
+    const signal = controller.current?.signal;
+    if (!signal || !messages?.length) return;
+    pause();
+    setLoadingOlder(true);
+    setOlderError('');
+    try {
+      const page = await readPage(`?before=${messages[0].id}`, signal);
+      if (signal.aborted) return;
+      rememberOldest();
+      oldestId.current = page[0]?.id ?? oldestId.current;
+      setMessages(previous => previous ? [...page, ...previous] : page);
+      setHasOlder(page.length === pageSize);
+    } catch (error) {
+      if (!signal.aborted) {
+        const { status, message } = requestError(error);
+        if (status === 404) makeUnavailable();
+        else setOlderError(message);
+      }
+    } finally {
+      if (!signal.aborted) setLoadingOlder(false);
+    }
+  }
+
+  const mutate: Mutate = async (id, method, body) => {
+    const signal = controller.current?.signal;
+    if (!signal) return;
+    const message = requireJson(await api<Message>(`${path}/${id}`, { method, body, signal }));
+    if (!signal.aborted) applyMessage(message, true);
+  };
+
+  async function send(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const body = draft.trim();
+    const signal = controller.current?.signal;
+    if (!verified || !body || sending || !signal) return;
+    if (attempt.current?.body !== body) {
+      const clientId = crypto.randomUUID?.() ?? Array.from(
+        crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0'),
+      ).join('');
+      attempt.current = { body, clientId };
+    }
+    setSending(true);
+    setSendError('');
+    try {
+      await api(path, { method: 'POST', body: attempt.current, signal });
+      if (signal.aborted) return;
+      attempt.current = null;
+      setDraft('');
+      notify();
+    } catch (error) {
+      if (!signal.aborted) {
+        const { status, message } = requestError(error);
+        if (status === 404) makeUnavailable();
+        else setSendError(message);
+      }
+    } finally {
+      if (!signal.aborted) setSending(false);
+    }
+  }
+
+  if (!verified) return null;
+
+  return (
+    <>
+      <div className="chat-timeline">
+        <div ref={history} className="chat-history" role={messages ? 'log' : undefined}
+          aria-label={messages ? 'Message history' : undefined} tabIndex={0}
+          onScroll={onScroll} onWheel={onWheel} onKeyDown={onHistoryKey}>
+          {unavailable && <RequestError>This conversation is unavailable.</RequestError>}
+          {!unavailable && syncError && <RequestError onRetry={notify}>{syncError}</RequestError>}
+          {!unavailable && !messages && !syncError && <ChatLoading />}
+          {messages && hasOlder && <Button variant="quiet" disabled={loadingOlder} onClick={loadOlder}>
+            {loadingOlder ? 'Loading…' : 'Load older messages'}
+          </Button>}
+          {messages && olderError && <p className="mt-2 text-error" role="alert">{olderError}</p>}
+          {messages && messages.length > 0 && (
+            <ul className="chat-messages">
+              {messages.map((message, index) => message.kind === 'member-joined' ? (
+                <li key={message.id} ref={index === 0 ? oldest : null} className="chat-join-notice">
+                  {message.displayName} joined the crew.
+                </li>
+              ) : (
+                <ChatMessage key={message.id} rowRef={index === 0 ? oldest : undefined}
+                  message={message} photo={photos.get(message.senderId)} viewerId={viewerId} isAdmin={isAdmin}
+                  isCrewChat={!peerId}
+                  onAuthor={setAuthor} mutate={mutate} onSheetOpen={dismissActionsHint}
+                  edit={editingId === message.id ? edit : null} setEdit={setEdit} />
+              ))}
+            </ul>
+          )}
+          {messages?.length === 0 && <p className="py-3 text-muted">No messages yet.</p>}
+        </div>
+        {messages && !following && <Button className="chat-jump" variant="quiet" onClick={jump}>Jump to bottom</Button>}
+      </div>
+      {showActionsHint && messages?.some(message => message.kind !== 'member-joined' && !message.deletedAt
+        && (isAdmin || message.senderId === viewerId)) && (
+        <div className="chat-action-hint">
+          <span>Press and hold a message for actions.</span>
+          <button type="button" className="underline" onClick={dismissActionsHint}>Got it</button>
+        </div>
+      )}
+      {messages && <ChatComposer draft={draft} setDraft={setDraft} send={send} sending={sending} error={sendError} />}
+      {author && <ChatAuthorProfile author={author} api={api} viewerId={viewerId} peerId={peerId}
+        onClose={() => {
+          setAuthor(null);
+          const trigger = author.trigger.isConnected ? author.trigger : history.current;
+          trigger?.focus({ preventScroll: true });
+        }} />}
+    </>
+  );
+}
+
+function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, onAuthor, mutate, onSheetOpen, edit, setEdit }: {
+  message: Message;
+  rowRef?: Ref<HTMLLIElement>;
+  photo?: string | null;
+  viewerId: number;
+  isAdmin: boolean;
+  isCrewChat: boolean;
+  onAuthor: (author: Author) => void;
+  mutate: Mutate;
+  onSheetOpen: () => void;
+  edit: Edit | null;
+  setEdit: Dispatch<SetStateAction<Edit | null>>;
+}) {
+  const { id, senderId, displayName, createdAt, body, editedAt, deletedAt, deletedByName } = message;
+  const owned = senderId === viewerId;
+  const canEdit = owned && !deletedAt;
+  const canDelete = (owned || isAdmin) && !deletedAt;
+  const recordReason = isCrewChat && !owned && isAdmin;
+  const reason = useRef<HTMLSelectElement>(null);
+  const [action, setAction] = useState<'sheet' | 'delete' | null>(null);
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+  const active = canEdit && edit ? 'edit' : canDelete ? action : null;
+  const sender = useRef<HTMLButtonElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const gesture = useRef<{ timer: ReturnType<typeof setTimeout>; history: Element; pointerId: number; clientX: number; clientY: number } | null>(null);
+  const backdropPressed = useRef(false);
+  const heading = useId();
+  const excerpt = useId();
+
+  useLayoutEffect(() => {
+    if (active === 'edit') {
+      trigger.current ??= editButton.current;
+      editor.current?.focus({ preventScroll: true });
+    } else if (active) {
+      if (dialog.current && !dialog.current.open) dialog.current.showModal();
+      back.current?.focus({ preventScroll: true });
+    } else if (trigger.current) {
+      const target = [trigger.current, more.current, sender.current]
+        .find(element => element?.getClientRects().length);
+      trigger.current = null;
+      target?.focus({ preventScroll: true });
+    }
+  }, [active]);
+
+  const stopHold = useCallback(() => {
+    if (!gesture.current) return;
+    clearTimeout(gesture.current.timer);
+    gesture.current.history.removeEventListener('scroll', stopHold);
+    gesture.current = null;
+  }, []);
+  useEffect(() => stopHold, [stopHold]);
+
+  function open(mode: 'sheet' | 'delete' | 'edit', element?: HTMLButtonElement | null) {
+    trigger.current = element ?? trigger.current;
+    backdropPressed.current = false;
+    setError('');
+    if (mode === 'sheet') onSheetOpen();
+    if (mode === 'edit') {
+      dialog.current?.close();
+      setEdit({ id, text: body });
+      setAction(null);
+    } else {
+      setAction(mode);
+    }
+  }
+
+  function startHold(event: PointerEvent<HTMLLIElement>) {
+    if (!canDelete || active || !event.isPrimary || event.pointerType === 'mouse'
+      || (event.target instanceof Element && event.target.closest('button, a, input, textarea'))) return;
+    stopHold();
+    const history = event.currentTarget.closest('.chat-history');
+    if (!history) return;
+    const { pointerId, clientX, clientY } = event;
+    const timer = setTimeout(() => {
+      stopHold();
+      open('sheet', more.current);
+    }, 500);
+    history.addEventListener('scroll', stopHold, { passive: true });
+    gesture.current = { timer, history, pointerId, clientX, clientY };
+  }
+
+  function moveHold(event: PointerEvent<HTMLLIElement>) {
+    const start = gesture.current;
+    if (start?.pointerId === event.pointerId
+      && Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) > 10) stopHold();
+  }
+
+  function isBackdrop({ currentTarget, target, clientX, clientY }: MouseEvent<HTMLDialogElement>) {
+    if (target !== currentTarget) return false;
+    const { left, right, top, bottom } = currentTarget.getBoundingClientRect();
+    return clientX < left || clientX > right || clientY < top || clientY > bottom;
+  }
+
+  function close() {
+    if (pending) return;
+    dialog.current?.close();
+    if (active === 'edit') setEdit(current => current?.id === id ? null : current);
+    setAction(null);
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const editing = active === 'edit';
+    const trimmed = edit?.text.trim();
+    if (pending || (editing && (!trimmed || trimmed.length > maxMessageLength))) return;
+    setPending(true);
+    setError('');
+    try {
+      if (editing) await mutate(id, 'PATCH', { body: trimmed });
+      else await mutate(id, 'DELETE', recordReason ? { reason: reason.current?.value } : undefined);
+      dialog.current?.close();
+      if (editing) setEdit(current => current?.id === id ? null : current);
+      setAction(null);
+    } catch (error) {
+      setError(requestError(error).message);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const stamp = deletedAt ?? editedAt ?? createdAt;
+  const sheet = active === 'sheet';
+  const cancel = (
+    <Button ref={back} variant="quiet" disabled={pending} onClick={close}>
+      {sheet && <X aria-hidden="true" />}Cancel
+    </Button>
+  );
+  return (
+    <li ref={rowRef} className={`chat-message${owned ? ' own-message' : ''}${canDelete ? ' chat-message-actionable' : ''}${sheet ? ' chat-message-selected' : ''}`}
+      onPointerDown={startHold} onPointerMove={moveHold} onPointerUp={stopHold} onPointerCancel={stopHold}
+      onContextMenu={event => { if (gesture.current || sheet) event.preventDefault(); }}>
+      <div className="chat-message-heading">
+        <button ref={sender} type="button" className="chat-sender" aria-haspopup="dialog"
+          onClick={event => onAuthor({ id: senderId, displayName, trigger: event.currentTarget })}>
+          <Avatar displayName={displayName} photoUrl={photo} lazy />
+          <strong>{displayName}</strong>
+        </button>
+        {canDelete && <>
+          <div className="chat-message-desktop-actions" hidden={active === 'edit'}>
+            {canEdit && <Button ref={editButton} variant="quiet" aria-label="Edit message" title="Edit message"
+              onClick={event => open('edit', event.currentTarget)}><Pencil aria-hidden="true" /></Button>}
+            <Button variant="danger-quiet" aria-label="Delete message" title="Delete message"
+              onClick={event => open('delete', event.currentTarget)}><Trash2 aria-hidden="true" /></Button>
+          </div>
+          <Button ref={more} className="chat-message-more" variant="quiet" aria-label="Message actions" hidden={active === 'edit'}
+            aria-haspopup="dialog" onClick={event => open('sheet', event.currentTarget)}><Ellipsis aria-hidden="true" /></Button>
+        </>}
+      </div>
+      {active === 'edit' && edit ? (
+        <form className="chat-message-edit" onSubmit={submit} onKeyDown={event => {
+          if (event.key === 'Escape' && !event.nativeEvent.isComposing) close();
+        }}>
+          <textarea ref={editor} className="control" aria-label="Edit message" rows={3} maxLength={maxMessageLength}
+            value={edit.text} readOnly={pending} onChange={event => setEdit({ id, text: event.target.value })} />
+          {error && <div className="text-error" role="alert">{error}</div>}
+          <div className="chat-message-form-actions">
+            <Button variant="quiet" disabled={pending} onClick={close}>Cancel</Button>
+            <Button type="submit" disabled={pending || !edit.text.trim()}>{pending ? 'Saving…' : 'Save'}</Button>
+          </div>
+        </form>
+      ) : (
+        <p className={deletedAt ? 'chat-message-tombstone' : 'whitespace-pre-wrap'}>{deletedAt ? 'Message Deleted' : body}</p>
+      )}
+      <time dateTime={new Date(stamp).toISOString()}>
+        {deletedAt && `Deleted by ${deletedByName} · `}
+        {pacificTimestamp(stamp, { showZone: false })}
+        {editedAt && !deletedAt && ' (Edited)'}
+      </time>
+      {(sheet || active === 'delete') && (
+        <dialog ref={dialog} className={`dialog chat-action-dialog${sheet ? ' chat-action-sheet' : ''}`}
+          role={sheet ? 'dialog' : 'alertdialog'} aria-labelledby={heading} aria-describedby={sheet ? undefined : excerpt}
+          onCancel={event => { event.preventDefault(); close(); }}
+          onPointerDown={event => { backdropPressed.current = isBackdrop(event); }}
+          onPointerCancel={() => { backdropPressed.current = false; }}
+          onClick={event => {
+            // Releasing the long press can send a click to the newly opened backdrop.
+            const clickedBackdrop = backdropPressed.current && isBackdrop(event);
+            backdropPressed.current = false;
+            if (clickedBackdrop) close();
+          }}>
+          <h2 id={heading}>{sheet ? 'Message actions' : 'Delete message?'}</h2>
+          {!sheet && (
+            <blockquote id={excerpt} className="chat-message-excerpt" dir="auto">
+              {body.length > 160 ? `${limitText(body, 160).trimEnd()}…` : body}
+            </blockquote>
+          )}
+          {!sheet && recordReason && <div className="mt-4"><ModerationReason inputRef={reason} /></div>}
+          {error && <div className="text-error" role="alert">{error}</div>}
+          <form className="dialog-actions" onSubmit={submit}>
+            {sheet ? (
+              <>
+                {canEdit && (
+                  <Button variant="quiet" onClick={() => open('edit')}>
+                    <Pencil aria-hidden="true" />Edit
+                  </Button>
+                )}
+                <Button variant="danger-quiet" onClick={event => {
+                  // The confirmation can replace this button during the click.
+                  event.preventDefault();
+                  open('delete');
+                }}>
+                  <Trash2 aria-hidden="true" />Delete
+                </Button>
+                {cancel}
+              </>
+            ) : (
+              <>
+                {cancel}
+                <Button variant="danger" type="submit" disabled={pending}>{pending ? 'Deleting…' : 'Delete message'}</Button>
+              </>
+            )}
+          </form>
+        </dialog>
+      )}
+    </li>
+  );
+}
+
+function ChatLoading() {
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setVisible(true), 1000);
+    return () => clearTimeout(timer);
+  }, []);
+
+  return visible ? <Loading /> : null;
+}
+
+function ChatAuthorProfile({ author, api, viewerId, peerId, onClose }: {
+  author: Author; api: ApiRequest; viewerId: number; peerId?: string; onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  const { setMember } = useOutletContext<ChatContext>();
+  const { data, error, errorStatus, refresh, refreshing } = useCrewProfile(author.id, api);
+  const profile = error ? null : data;
+
+  useLayoutEffect(() => {
+    if (dialog.current && !dialog.current.open) dialog.current.showModal();
+  }, []);
+
+  return (
+    <dialog className="dialog overscroll-contain" ref={dialog} aria-labelledby={title} onClose={onClose}
+      onClick={event => {
+        if (event.target !== event.currentTarget) return;
+        const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) {
+          event.currentTarget.close();
+        }
+      }}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="member-heading min-h-11">
+          <Avatar displayName={profile?.displayName ?? author.displayName} photoUrl={profile?.photoUrl} className="profile-avatar" />
+          <h2 id={title} className="min-w-0 break-words text-lg">{profile?.displayName ?? author.displayName}</h2>
+        </div>
+        <Button variant="quiet" className="shrink-0" onClick={() => dialog.current?.close()}>Close</Button>
+      </div>
+      {error && <RequestError onRetry={errorStatus === 404 ? undefined : refresh}>{error}</RequestError>}
+      {!data && !error && <Loading />}
+      {profile && (
+        <>
+          <PrivateMessage person={profile} viewerId={viewerId} onClick={event => {
+            if (String(profile.id) === peerId) event.preventDefault();
+            dialog.current?.close();
+          }} />
+          <CrewProfileDetails person={profile} heading="h3" api={api} viewerId={viewerId} setMember={setMember}
+            refresh={refresh} refreshing={refreshing} />
+        </>
+      )}
+    </dialog>
+  );
+}
+
+function editorText(editor: HTMLElement) {
+  // Browsers leave an extra final line break to display the caret on an empty last line.
+  return editor.innerText.replace(/\n\n$/, '\n');
+}
+
+function writeEditor(editor: HTMLElement, text: string) {
+  editor.innerText = text.endsWith('\n') ? `${text}\n` : text;
+}
+
+function remainingCharacters(editor: HTMLElement) {
+  return maxMessageLength - editorText(editor).length + (document.getSelection()?.toString().length ?? 0);
+}
+
+function limitText(text: string, length: number) {
+  return text.slice(0, Math.max(0, length)).replace(/[\uD800-\uDBFF]$/, '');
+}
+
+function ChatComposer({ draft, setDraft, send, sending, error }: {
+  draft: string; setDraft: (draft: string) => void; send: (event: FormEvent<HTMLFormElement>) => Promise<void>; sending: boolean; error: string;
+}) {
+  const label = useId();
+  const editor = useRef<HTMLDivElement>(null);
+  const composing = useRef(false);
+
+  useLayoutEffect(() => {
+    if (editor.current && editorText(editor.current) !== draft) writeEditor(editor.current, draft);
+  }, [draft]);
+
+  useEffect(() => {
+    const node = editor.current;
+    if (!node) return;
+    const beforeInput = (event: InputEvent) => {
+      if (event.isComposing || composing.current) return;
+      if (event.inputType === 'insertParagraph') {
+        event.preventDefault();
+        node.closest('form')?.requestSubmit();
+      } else {
+        const length = event.data?.length ?? Number(event.inputType === 'insertLineBreak');
+        if (length > remainingCharacters(node)) event.preventDefault();
+      }
+    };
+    node.addEventListener('beforeinput', beforeInput);
+    return () => node.removeEventListener('beforeinput', beforeInput);
+  }, []);
+
+  function readDraft(node: HTMLElement) {
+    const text = editorText(node);
+    const limited = limitText(text, maxMessageLength);
+    if (limited !== text) {
+      writeEditor(node, limited);
+      document.getSelection()?.collapse(node, node.childNodes.length);
+    }
+    setDraft(limited);
+  }
+
+  return (
+    <form className="chat-composer" onSubmit={event => composing.current ? event.preventDefault() : send(event)}>
+      <div className="field">
+        <span id={label} onClick={() => editor.current?.focus()}>Message</span>
+        <span id={`${label}-help`} className="sr-only">Enter sends. Shift+Enter adds a line break.</span>
+        <div ref={editor} className="control chat-editor" role="textbox" aria-labelledby={label}
+          aria-describedby={`${label}-help`} aria-multiline="true" aria-readonly={sending}
+          contentEditable={sending ? 'false' : 'plaintext-only'}
+          tabIndex={0} enterKeyHint="send"
+          onInput={event => {
+            if (!composing.current) readDraft(event.currentTarget);
+          }}
+          onCompositionStart={() => { composing.current = true; }}
+          onCompositionEnd={event => {
+            composing.current = false;
+            readDraft(event.currentTarget);
+          }}
+          onKeyDown={event => {
+            if (event.key !== 'Enter' || event.shiftKey || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+            event.preventDefault();
+            event.currentTarget.closest('form')?.requestSubmit();
+          }}
+          onPaste={event => {
+            event.preventDefault();
+            const text = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
+            const inserted = limitText(text, remainingCharacters(event.currentTarget));
+            // Use the editing command to retain the browser's undo history.
+            if (inserted) document.execCommand('insertText', false, inserted);
+          }}
+          onDrop={event => event.preventDefault()} />
+      </div>
+      <Button type="submit" disabled={!draft.trim() || sending}>{sending ? 'Sending…' : 'Send'}</Button>
+      {error && <p className="col-span-full text-error" role="alert">{error}</p>}
+    </form>
+  );
+}

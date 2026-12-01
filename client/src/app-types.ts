@@ -1,0 +1,49 @@
+import type { ApiRequest, useResource } from './api';
+
+export type ContactAudience = 'everyone' | 'selected' | 'onlyMe';
+
+export interface Member {
+  id: number;
+  username: string;
+  displayName: string;
+  photoUrl: string | null;
+  phone: string;
+  email: string;
+  aboutMe: string;
+  sharePhone: boolean;
+  shareEmail: boolean;
+  phoneAudience: ContactAudience;
+  emailAudience: ContactAudience;
+  phoneMemberIds: readonly number[];
+  emailMemberIds: readonly number[];
+  shareChat: boolean;
+  areas: readonly string[];
+  isAdmin: boolean;
+  hasEditedProfile: boolean;
+  setupStep: number;
+  setupAtCrewCode: boolean;
+  setupRequired: boolean;
+  setupOnNextOpen: boolean;
+  setupNamePending: boolean;
+  setupSkippedFreeTime: boolean;
+}
+
+export interface CrewMember {
+  id: number;
+  displayName: string;
+  photoUrl: string | null;
+  phone: string | null;
+  email: string | null;
+  availableToChat: boolean;
+  aboutMe?: string;
+}
+
+export type SetMember = (member: Member | null, options?: { signedIn?: boolean }) => void;
+
+export interface AppContext {
+  member: Member;
+  setMember: SetMember;
+  api: ApiRequest;
+  crew: ReturnType<typeof useResource<CrewMember[]>>;
+  focusContent: () => void;
+}
