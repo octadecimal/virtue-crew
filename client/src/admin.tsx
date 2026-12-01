@@ -37,6 +37,7 @@ type AdminMember = {
   lastLoginAt: string | null;
   operatorManaged: boolean;
   notificationsEnabled: boolean;
+  scheduleSet: boolean;
 };
 type DatabaseScenario = { id: string; title: string; requiresDemoPassword: boolean };
 type CleanupSummary = {
@@ -266,12 +267,19 @@ function Users() {
       {data && (data.length ? (
         <div className="overflow-x-auto mt-3">
           <table className="w-full text-left text-sm">
-            <thead><tr><th scope="col" className="p-2">Username</th><th scope="col" className="p-2">Last login</th><th scope="col" className="p-2">Role</th><th scope="col" className="p-2">Notifications</th></tr></thead>
+            <thead><tr>
+              <th scope="col" className="p-2">Username</th>
+              <th scope="col" className="p-2">Last login</th>
+              <th scope="col" className="p-2">Role</th>
+              <th scope="col" className="p-2">Notifications</th>
+              <th scope="col" className="p-2">Schedule</th>
+            </tr></thead>
             <tbody>{data.map(user => <tr key={user.id} className="border-t border-border">
               <th scope="row" className="p-2 break-all">{user.username}{!user.active && <span className="hint block">Deactivated</span>}</th>
               <td className="p-2">{user.lastLoginAt ? pacificTimestamp(user.lastLoginAt) : 'No sign-in recorded'}</td>
               <td className="p-2">{user.isAdmin ? 'Admin' : 'Member'}</td>
               <td className="p-2">{user.notificationsEnabled ? 'Enabled' : 'Not enabled'}</td>
+              <td className="p-2">{user.scheduleSet ? 'Set' : 'Not set'}</td>
             </tr>)}</tbody>
           </table>
         </div>

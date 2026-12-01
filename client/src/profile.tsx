@@ -1,3 +1,4 @@
+import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useHookstate, type Immutable, type State } from '@hookstate/core';
 import { Lock } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -58,11 +59,14 @@ export function Profile() {
   const [initial, setInitial] = useState(() => profileForm(member));
   const save = useAction();
   const logout = useAction();
+  const deletion = useAction();
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
   const notifications = useNotifications(api, member.id);
   const photoAction = useAction();
   const [draftPhoto, setDraftPhoto] = useState<DraftPhoto>();
   const [nameEdited, setNameEdited] = useState(false);
-  const photoBusy = save.pending || logout.pending || photoAction.pending;
+  const photoBusy = save.pending || logout.pending || photoAction.pending || deletion.pending;
   const editing = photoBusy || draftPhoto !== undefined || JSON.stringify(form.get({ noproxy: true })) !== JSON.stringify(initial);
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -148,6 +152,35 @@ export function Profile() {
           </Link>
         </div>
         <Feedback action={logout} />
+        <AlertDialog.Root open={deleteOpen} onOpenChange={(open) => {
+          if (deletion.pending) return;
+          setDeleteOpen(open);
+          if (!open) { setCurrentPassword(''); deletion.clear(); }
+        }}>
+          <AlertDialog.Trigger asChild><Button variant="danger-quiet" disabled={photoBusy || notifications.action.pending}>Delete my account</Button></AlertDialog.Trigger>
+          <AlertDialog.Portal>
+            <AlertDialog.Overlay className="dialog-overlay" />
+            <AlertDialog.Content className="dialog" onEscapeKeyDown={(event) => { if (deletion.pending) event.preventDefault(); }}>
+              <AlertDialog.Title asChild><h2>Delete my account?</h2></AlertDialog.Title>
+              <AlertDialog.Description className="subtitle">This cannot be undone. Your profile, availability, RSVPs, access links, sessions, notifications, and Crew Chat messages will be deleted. Meetups you organized and their RSVPs will be deleted. Your entire direct conversations, including the other person's messages, will be deleted for both people. Recent activity log entries remain for up to 90 days, and earlier backups may retain copies.</AlertDialog.Description>
+              <form onSubmit={(event) => {
+                event.preventDefault();
+                void deletion.run(async () => {
+                  await request('/me', { method: 'DELETE', body: { currentPassword } });
+                  await clearDeviceNotifications().catch(() => {});
+                  window.location.replace('/login');
+                });
+              }}>
+                <div className="mt-4"><Field label="Your current password" type="password" autoComplete="current-password" required maxLength={128} disabled={deletion.pending} value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></div>
+                <Feedback action={deletion} />
+                <div className="dialog-actions">
+                  <AlertDialog.Cancel asChild><Button variant="quiet" disabled={deletion.pending}>Cancel</Button></AlertDialog.Cancel>
+                  <Button type="submit" variant="danger" disabled={deletion.pending}>{deletion.pending ? 'Deleting…' : 'Delete my account'}</Button>
+                </div>
+              </form>
+            </AlertDialog.Content>
+          </AlertDialog.Portal>
+        </AlertDialog.Root>
       </footer>
     </div>
   );

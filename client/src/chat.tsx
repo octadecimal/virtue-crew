@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, Ref, SetStateAction, UIEvent, WheelEvent } from 'react';
+import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, SetStateAction, UIEvent, WheelEvent } from 'react';
 import { Link, NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
 import { Ellipsis, Pencil, Trash2, X } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
 import { requestError, requireJson, sessionChangeKey, useResource, type ApiRequest, type RequestOptions } from './api';
-import type { AppContext, Member, SetMember } from './app-types';
+import type { AppContext, CrewMember, Member, SetMember } from './app-types';
 import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
 import { ModerationReason } from './moderation';
 import { pushUnavailable } from './notifications';
@@ -16,6 +16,7 @@ const pageSize = 50;
 const maxMessageLength = 2000;
 const actionsHintKey = 'virtue-crew:chat-actions-hint';
 
+type Mention = { start: number; end: number; memberId: number | null };
 type Message = {
   id: number;
   senderId: number;
@@ -25,6 +26,7 @@ type Message = {
   editedAt: number | null;
   deletedAt: number | null;
   deletedByName: string | null;
+  mentions?: Mention[];
   kind?: never;
 };
 type JoinNotice = Pick<Message, 'id' | 'displayName' | 'createdAt'> & {
@@ -44,6 +46,7 @@ type ChatClientEvents = { 'chat:focused-dm': (peerId: number | null) => void };
 type ChatContext = {
   api: ApiRequest;
   photos: Map<number, string | null>;
+  crewMembers: CrewMember[] | null;
   refreshCrew: () => void;
   historyRevision: string | null;
   updates: EventTarget;
@@ -240,7 +243,7 @@ export function Chat() {
       <div className="panel chat-surface">
         {!connected && <p className="hint" role="status">Reconnecting to chat…</p>}
         <ChatNotificationTip member={member} onDismiss={focusContent} />
-        <Outlet context={{ api: chatApi, photos, refreshCrew, historyRevision, updates, verified, viewerId: memberId,
+        <Outlet context={{ api: chatApi, photos, crewMembers, refreshCrew, historyRevision, updates, verified, viewerId: memberId,
           isAdmin, setMember, showActionsHint, dismissActionsHint } satisfies ChatContext} />
       </div>
     </div>
@@ -285,11 +288,11 @@ function ChatNotificationTip({ member, onDismiss }: { member: Member; onDismiss:
 
 export function ChatConversation() {
   const { memberId } = useParams();
-  const { api, photos, refreshCrew, historyRevision, updates, verified, viewerId, isAdmin,
+  const { api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, viewerId, isAdmin,
     showActionsHint, dismissActionsHint } = useOutletContext<ChatContext>();
   const path = memberId ? `/chat/dm/${encodeURIComponent(memberId)}/messages` : '/chat/crew/messages';
   return <ChatThread key={`${viewerId}:${path}`} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
-    historyRevision={historyRevision} verified={verified} viewerId={viewerId} peerId={memberId} isAdmin={isAdmin}
+    historyRevision={historyRevision} verified={verified} viewerId={viewerId} peerId={memberId} isAdmin={isAdmin} crewMembers={crewMembers}
     showActionsHint={showActionsHint} dismissActionsHint={dismissActionsHint} />;
 }
 
@@ -437,7 +440,7 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
     pause: () => followLatest(false) };
 }
 
-function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, verified, viewerId, peerId, isAdmin,
+function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, viewerId, peerId, isAdmin,
   showActionsHint, dismissActionsHint }: Omit<ChatContext, 'setMember'> & { path: string; peerId?: string }) {
   const [messages, setMessages] = useState<ChatRow[] | null>(null);
   const [hasOlder, setHasOlder] = useState(false);
@@ -710,7 +713,8 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
           <button type="button" className="underline" onClick={dismissActionsHint}>Got it</button>
         </div>
       )}
-      {messages && <ChatComposer draft={draft} setDraft={setDraft} send={send} sending={sending} error={sendError} />}
+      {messages && <ChatComposer draft={draft} setDraft={setDraft} send={send} sending={sending} error={sendError}
+        crewChat={!peerId} crewMembers={crewMembers} refreshCrew={refreshCrew} isAdmin={isAdmin} />}
       {author && <ChatAuthorProfile author={author} api={api} viewerId={viewerId} peerId={peerId}
         onClose={() => {
           setAuthor(null);
@@ -719,6 +723,20 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
         }} />}
     </>
   );
+}
+
+function messageBody(body: string, mentions?: Mention[]) {
+  if (!mentions?.length) return body;
+  const parts: ReactNode[] = [];
+  let offset = 0;
+  for (const { start, end, memberId } of mentions) {
+    const text = body.slice(start, end);
+    parts.push(body.slice(offset, start), memberId === null
+      ? <strong key={start} className="chat-mention">{text}</strong>
+      : <Link key={start} className="chat-mention text-link" to={`/crew/${memberId}`}>{text}</Link>);
+    offset = end;
+  }
+  return [...parts, body.slice(offset)];
 }
 
 function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, onAuthor, mutate, onSheetOpen, edit, setEdit }: {
@@ -888,7 +906,9 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
           </div>
         </form>
       ) : (
-        <p className={deletedAt ? 'chat-message-tombstone' : 'whitespace-pre-wrap'}>{deletedAt ? 'Message Deleted' : body}</p>
+        <p className={deletedAt ? 'chat-message-tombstone' : 'whitespace-pre-wrap'}>
+          {deletedAt ? 'Message Deleted' : messageBody(body, isCrewChat ? message.mentions : undefined)}
+        </p>
       )}
       <time dateTime={new Date(stamp).toISOString()}>
         {deletedAt && `Deleted by ${deletedByName} · `}
@@ -1018,33 +1038,125 @@ function limitText(text: string, length: number) {
   return text.slice(0, Math.max(0, length)).replace(/[\uD800-\uDBFF]$/, '');
 }
 
-function ChatComposer({ draft, setDraft, send, sending, error }: {
-  draft: string; setDraft: (draft: string) => void; send: (event: FormEvent<HTMLFormElement>) => Promise<void>; sending: boolean; error: string;
+function mentionAtCaret(editor: HTMLElement | null, selection = document.getSelection()) {
+  if (!editor || document.activeElement !== editor || !selection?.isCollapsed
+    || !selection.anchorNode || !editor.contains(selection.anchorNode)) return null;
+
+  const { anchorNode, anchorOffset } = selection;
+  const preceding = anchorNode instanceof Text ? anchorNode : anchorNode.childNodes[anchorOffset - 1];
+  if (!(preceding instanceof Text)) return null;
+  let first = preceding;
+  let last = first;
+  let caret = first === anchorNode ? anchorOffset : first.length;
+  // Keep the range in the current text run. A line break separates tokens in the editor DOM.
+  while (first.previousSibling instanceof Text) {
+    first = first.previousSibling;
+    caret += first.length;
+  }
+  const text = first.wholeText;
+  const match = text.slice(0, caret).match(/(^|[\s([{'"‘“])@([\p{L}\p{M}\p{N}_-]*)$/u);
+  if (!match) return null;
+  const start = caret - match[2].length - 1;
+  let end = caret + (text.slice(caret).match(/^[\p{L}\p{M}\p{N}_-]+/u)?.[0].length ?? 0);
+  if (/^(@|\.[\p{L}\p{M}\p{N}])/u.test(text.slice(end))) return null;
+  const next = text[end] ?? '';
+  let separator = '';
+  if (/^[\t\p{Zs}]$/u.test(next)) {
+    separator = next;
+    end++;
+  } else if (!next) {
+    while (last.nextSibling instanceof Text) last = last.nextSibling;
+    if (!last.nextSibling && (last.parentNode === editor || !last.parentNode?.nextSibling)) separator = ' ';
+  }
+  return { first, start, end, caret, separator, query: match[2].normalize().toLowerCase() };
+}
+
+type MentionPicker = {
+  mention: NonNullable<ReturnType<typeof mentionAtCaret>>;
+  dismissed?: boolean;
+  selectedHandle?: string;
+};
+
+function ChatComposer({ draft, setDraft, send, sending, error, crewChat, crewMembers, refreshCrew, isAdmin }: {
+  draft: string;
+  setDraft: (draft: string) => void;
+  send: (event: FormEvent<HTMLFormElement>) => Promise<void>;
+  sending: boolean;
+  error: string;
+  crewChat: boolean;
+  crewMembers: CrewMember[] | null;
+  refreshCrew: () => void;
+  isAdmin: boolean;
 }) {
   const label = useId();
   const editor = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
+  const popup = useRef<HTMLUListElement>(null);
+  const [picker, setPicker] = useState<MentionPicker | null>(null);
+  const options = useMemo(() => {
+    if (!picker || picker.dismissed || sending) return [];
+    const { query, start, end, separator } = picker.mention;
+    const available = maxMessageLength - draft.length + end - start;
+    const candidates = isAdmin
+      ? [{ displayName: 'Everyone', mentionHandle: 'all' }, ...(crewMembers ?? [])]
+      : crewMembers ?? [];
+    return candidates.flatMap(({ displayName, mentionHandle }) => mentionHandle
+      && mentionHandle.length + 1 + separator.length <= available
+      && (displayName.normalize().toLowerCase().includes(query) || mentionHandle.toLowerCase().includes(query))
+      ? [{ displayName, mentionHandle }] : []);
+  }, [picker, sending, draft.length, crewMembers, isAdmin]);
+  const active = options.length
+    ? Math.max(0, options.findIndex(option => option.mentionHandle === picker?.selectedHandle))
+    : -1;
+  const highlightedHandle = options[active]?.mentionHandle;
+  const listId = `${label}-mentions`;
+  const { first: mentionNode, start: mentionStart } = picker?.mention ?? {};
+
+  useEffect(() => {
+    if (mentionNode) refreshCrew();
+  }, [mentionNode, mentionStart, refreshCrew]);
+
+  const refreshPicker = useCallback(() => {
+    if (!crewChat || sending || composing.current) return;
+    const mention = mentionAtCaret(editor.current);
+    setPicker(previous => {
+      if (!mention) return null;
+      const last = previous?.mention;
+      if (last && last.first === mention.first && last.start === mention.start && last.end === mention.end
+        && last.caret === mention.caret && last.query === mention.query && last.separator === mention.separator) return previous;
+      return { mention };
+    });
+  }, [crewChat, sending]);
+
+  useEffect(() => {
+    if (!crewChat) return;
+    document.addEventListener('selectionchange', refreshPicker);
+    return () => document.removeEventListener('selectionchange', refreshPicker);
+  }, [crewChat, refreshPicker]);
+
+  useLayoutEffect(() => {
+    const list = popup.current;
+    const field = list?.parentElement;
+    const panel = field?.offsetParent;
+    const form = field?.parentElement;
+    if (!list || !field || !panel || !form) return;
+    const fitList = () => {
+      const option = list.children[active];
+      if (!(option instanceof HTMLElement)) return;
+      list.style.setProperty('--chat-mention-space', `${Math.max(0, field.offsetTop - 8)}px`);
+      const bottom = option.offsetTop + option.offsetHeight;
+      list.scrollTop = Math.max(Math.min(list.scrollTop, option.offsetTop), bottom - list.clientHeight);
+    };
+    fitList();
+    const observer = new ResizeObserver(fitList);
+    observer.observe(panel);
+    observer.observe(form);
+    return () => observer.disconnect();
+  }, [active, options.length]);
 
   useLayoutEffect(() => {
     if (editor.current && editorText(editor.current) !== draft) writeEditor(editor.current, draft);
   }, [draft]);
-
-  useEffect(() => {
-    const node = editor.current;
-    if (!node) return;
-    const beforeInput = (event: InputEvent) => {
-      if (event.isComposing || composing.current) return;
-      if (event.inputType === 'insertParagraph') {
-        event.preventDefault();
-        node.closest('form')?.requestSubmit();
-      } else {
-        const length = event.data?.length ?? Number(event.inputType === 'insertLineBreak');
-        if (length > remainingCharacters(node)) event.preventDefault();
-      }
-    };
-    node.addEventListener('beforeinput', beforeInput);
-    return () => node.removeEventListener('beforeinput', beforeInput);
-  }, []);
 
   function readDraft(node: HTMLElement) {
     const text = editorText(node);
@@ -1054,23 +1166,122 @@ function ChatComposer({ draft, setDraft, send, sending, error }: {
       document.getSelection()?.collapse(node, node.childNodes.length);
     }
     setDraft(limited);
+    refreshPicker();
   }
 
+  const completeMention = useCallback((mentionHandle: string) => {
+    const node = editor.current;
+    const selection = document.getSelection();
+    if (!node || !selection) return;
+    const mention = mentionAtCaret(node, selection);
+    if (!mention) return;
+    const completed = `@${mentionHandle}${mention.separator}`;
+    if (editorText(node).length - mention.end + mention.start + completed.length > maxMessageLength) return;
+    const range = document.createRange();
+    let start = mention.start;
+    let length = mention.end - start;
+    let text = mention.first;
+    while (start >= text.length && text.nextSibling instanceof Text) {
+      start -= text.length;
+      text = text.nextSibling;
+    }
+    range.setStart(text, start);
+    length += start;
+    while (length > text.length && text.nextSibling instanceof Text) {
+      length -= text.length;
+      text = text.nextSibling;
+    }
+    range.setEnd(text, length);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.execCommand('insertText', false, completed);
+    const remaining = mentionAtCaret(node, selection);
+    setPicker(remaining && { mention: remaining, dismissed: true });
+  }, []);
+
+  const onEnter = useCallback((node: HTMLElement, useSuggestion = true) => {
+    if (useSuggestion && highlightedHandle) completeMention(highlightedHandle);
+    else node.closest('form')?.requestSubmit();
+  }, [completeMention, highlightedHandle]);
+
+  useLayoutEffect(() => {
+    const node = editor.current;
+    if (!node) return;
+    const beforeInput = (event: InputEvent) => {
+      if (event.isComposing || composing.current) return;
+      if (event.inputType === 'insertParagraph') {
+        event.preventDefault();
+        onEnter(node);
+      } else {
+        const length = event.data?.length ?? Number(event.inputType === 'insertLineBreak');
+        if (length > remainingCharacters(node)) event.preventDefault();
+      }
+    };
+    node.addEventListener('beforeinput', beforeInput);
+    return () => node.removeEventListener('beforeinput', beforeInput);
+  }, [onEnter]);
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    const unmodified = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+    if (highlightedHandle && unmodified) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const next = active + (event.key === 'ArrowDown' ? 1 : -1);
+        const selectedHandle = options[(next + options.length) % options.length].mentionHandle;
+        setPicker(current => current && { ...current, selectedHandle });
+        return;
+      }
+      if (event.key === 'Tab') {
+        event.preventDefault();
+        completeMention(highlightedHandle);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setPicker(current => current && { ...current, dismissed: true });
+        return;
+      }
+    }
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      onEnter(event.currentTarget, unmodified);
+    }
+  }
+
+  const hasDraft = Boolean(draft.trim());
   return (
-    <form className="chat-composer" data-release-editing={Boolean(draft || sending) || undefined}
-      onSubmit={event => composing.current ? event.preventDefault() : send(event)}>
-      <div className="field">
+    <form className="chat-composer" data-release-editing={hasDraft || sending || undefined} onSubmit={event => {
+      if (composing.current) {
+        event.preventDefault();
+      } else {
+        setPicker(null);
+        send(event);
+      }
+    }}>
+      <div className="field relative">
         <span id={label} onClick={() => editor.current?.focus()}>Message</span>
-        <span id={`${label}-help`} className="sr-only">Enter sends. Shift+Enter adds a line break.</span>
+        <span id={`${label}-help`} className="sr-only">
+          {crewChat
+            ? 'Type @ to find a crew member. Use the arrow keys to choose a suggestion and Tab or Enter to insert it. Enter sends when suggestions are closed.'
+            : 'Enter sends.'}
+          {' Shift+Enter adds a line break.'}
+        </span>
         <div ref={editor} className="control chat-editor" role="textbox" aria-labelledby={label}
           aria-describedby={`${label}-help`} aria-multiline="true" aria-readonly={sending}
+          aria-autocomplete={crewChat ? 'list' : undefined}
+          aria-controls={options.length ? listId : undefined}
+          aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
           contentEditable={sending ? 'false' : 'plaintext-only'}
           tabIndex={0} enterKeyHint="send"
+          onFocus={refreshPicker}
+          onBlur={() => setPicker(null)}
           onInput={event => {
             if (!composing.current) readDraft(event.currentTarget);
           }}
           onCompositionStart={event => {
             composing.current = true;
+            setPicker(null);
             event.currentTarget.setAttribute('data-release-editing', '');
           }}
           onCompositionEnd={event => {
@@ -1078,11 +1289,7 @@ function ChatComposer({ draft, setDraft, send, sending, error }: {
             event.currentTarget.removeAttribute('data-release-editing');
             readDraft(event.currentTarget);
           }}
-          onKeyDown={event => {
-            if (event.key !== 'Enter' || event.shiftKey || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
-            event.preventDefault();
-            event.currentTarget.closest('form')?.requestSubmit();
-          }}
+          onKeyDown={onKeyDown}
           onPaste={event => {
             event.preventDefault();
             const text = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
@@ -1091,8 +1298,19 @@ function ChatComposer({ draft, setDraft, send, sending, error }: {
             if (inserted) document.execCommand('insertText', false, inserted);
           }}
           onDrop={event => event.preventDefault()} />
+        {options.length > 0 && (
+          <ul ref={popup} id={listId} className="chat-mention-picker" role="listbox" aria-label="Mention suggestions">
+            {options.map((option, index) => (
+              <li key={option.mentionHandle} id={`${listId}-${index}`} role="option" aria-selected={index === active}
+                onMouseDown={event => event.preventDefault()} onClick={() => completeMention(option.mentionHandle)}>
+                <span>{option.displayName}</span>
+                <span>@{option.mentionHandle}</span>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
-      <Button type="submit" disabled={!draft.trim() || sending}>{sending ? 'Sending…' : 'Send'}</Button>
+      <Button type="submit" disabled={!hasDraft || sending}>{sending ? 'Sending…' : 'Send'}</Button>
       {error && <p className="col-span-full text-error" role="alert">{error}</p>}
     </form>
   );
