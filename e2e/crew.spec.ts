@@ -3198,6 +3198,27 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
   }
 });
 
+app('admin Users shows whether each member has set a schedule', async ({ app, page }) => {
+  const { origin } = app;
+  await page.goto(`${origin}/login`);
+  await signIn(page, username);
+  await expect(page.getByRole('link', { name: 'Virtue Crew' })).toBeVisible();
+  await expect(await page.request.post(`${origin}/api/admin/members`, {
+    data: { username: 'no-schedule', displayName: 'No Schedule', password },
+  })).toBeOK();
+  await expect(await page.request.put(`${origin}/api/me/availability`, {
+    data: { windows: [], weekly: [{ days: [1], start: '09:00', end: '12:00', exceptions: [] }] },
+  })).toBeOK();
+
+  await page.goto(`${origin}/admin/users`);
+  const table = page.getByRole('table');
+  await expect(table.getByRole('columnheader', { name: 'Schedule', exact: true })).toBeVisible();
+  await expect(table.getByRole('row', { name: new RegExp(username) })
+    .getByRole('cell', { name: 'Set', exact: true })).toBeVisible();
+  await expect(table.getByRole('row', { name: /no-schedule/ })
+    .getByRole('cell', { name: 'Not set', exact: true })).toBeVisible();
+});
+
 app('an admin can check notification status and queue a test from a member card', async ({ app, page }) => {
   const { origin } = app;
   await page.goto(`${origin}/login`);

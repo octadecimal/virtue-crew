@@ -475,9 +475,18 @@ export class AdminController {
   @Get('members')
   members(@Req() request: Request) {
     return this.accounts.asMember(request, async db => {
-      const members = await db.query<Member[]>('SELECT * FROM members ORDER BY username COLLATE NOCASE');
+      const members = await db.query<(Member & { schedule_set: number })[]>(`
+        SELECT m.*, (json_array_length(m.weekly_availability) > 0 OR EXISTS (
+          SELECT 1 FROM member_availability a WHERE a.member_id = m.id AND a.end > ?
+        )) AS schedule_set
+        FROM members m ORDER BY m.username COLLATE NOCASE
+      `, [Date.now()]);
       const enabled = await this.notifications.enabledMembers(db);
-      return members.map(member => ({ ...adminMember(member), notificationsEnabled: enabled.has(member.id) }));
+      return members.map(member => ({
+        ...adminMember(member),
+        notificationsEnabled: enabled.has(member.id),
+        scheduleSet: Boolean(member.schedule_set),
+      }));
     }, { admin: true });
   }
 
