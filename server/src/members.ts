@@ -22,7 +22,8 @@ const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin
 const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'phoneAudience', 'emailAudience',
   'phoneMemberIds', 'emailMemberIds', 'phoneExpectedMemberIds', 'emailExpectedMemberIds',
   'shareChat', 'areas', 'photo', 'aboutMe', 'setupStep', 'setupAtCrewCode', 'setupSkippedFreeTime'];
-const linkLifetime = 24 * 60 * 60 * 1000;
+const inviteLifetime = 7 * 24 * 60 * 60 * 1000;
+const resetLifetime = 24 * 60 * 60 * 1000;
 const readChangelog = async () => require('./changelog.json');
 
 type ContactField = 'phone' | 'email';
@@ -650,7 +651,8 @@ export class AdminController {
       await db.query(`
         INSERT INTO access_links(token_hash, kind, recipient_name, target_id, created_by, created_at, expires_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
-      `, [tokenHash(token), body.kind, recipientName, targetId, creator.id, now, now + linkLifetime]);
+      `, [tokenHash(token), body.kind, recipientName, targetId, creator.id,
+        now, now + (body.kind === 'invite' ? inviteLifetime : resetLifetime)]);
       return recipientName === null ? { token } : { token, recipientName };
     }, { admin: true, transaction: true });
   }
