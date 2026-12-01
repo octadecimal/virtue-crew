@@ -1068,6 +1068,7 @@ function ChatComposer({ draft, setDraft, send, sending, error, crewChat, crewMem
   const active = options.length
     ? Math.max(0, options.findIndex(option => option.mentionHandle === picker?.selectedHandle))
     : -1;
+  const highlightedHandle = options[active]?.mentionHandle;
   const listId = `${label}-mentions`;
   const { first: mentionNode, start: mentionStart } = picker?.mention ?? {};
 
@@ -1117,23 +1118,6 @@ function ChatComposer({ draft, setDraft, send, sending, error, crewChat, crewMem
     if (editor.current && editorText(editor.current) !== draft) writeEditor(editor.current, draft);
   }, [draft]);
 
-  useEffect(() => {
-    const node = editor.current;
-    if (!node) return;
-    const beforeInput = (event: InputEvent) => {
-      if (event.isComposing || composing.current) return;
-      if (event.inputType === 'insertParagraph') {
-        event.preventDefault();
-        node.closest('form')?.requestSubmit();
-      } else {
-        const length = event.data?.length ?? Number(event.inputType === 'insertLineBreak');
-        if (length > remainingCharacters(node)) event.preventDefault();
-      }
-    };
-    node.addEventListener('beforeinput', beforeInput);
-    return () => node.removeEventListener('beforeinput', beforeInput);
-  }, []);
-
   function readDraft(node: HTMLElement) {
     const text = editorText(node);
     const limited = limitText(text, maxMessageLength);
@@ -1145,7 +1129,7 @@ function ChatComposer({ draft, setDraft, send, sending, error, crewChat, crewMem
     refreshPicker();
   }
 
-  function completeMention(mentionHandle: string) {
+  const completeMention = useCallback((mentionHandle: string) => {
     const node = editor.current;
     const selection = document.getSelection();
     if (!node || !selection) return;
@@ -1171,12 +1155,36 @@ function ChatComposer({ draft, setDraft, send, sending, error, crewChat, crewMem
     selection.removeAllRanges();
     selection.addRange(range);
     document.execCommand('insertText', false, completed);
-    setPicker(null);
-  }
+    const remaining = mentionAtCaret(node, selection);
+    setPicker(remaining && { mention: remaining, dismissed: true });
+  }, []);
+
+  const onEnter = useCallback((node: HTMLElement, useSuggestion = true) => {
+    if (useSuggestion && highlightedHandle) completeMention(highlightedHandle);
+    else node.closest('form')?.requestSubmit();
+  }, [completeMention, highlightedHandle]);
+
+  useLayoutEffect(() => {
+    const node = editor.current;
+    if (!node) return;
+    const beforeInput = (event: InputEvent) => {
+      if (event.isComposing || composing.current) return;
+      if (event.inputType === 'insertParagraph') {
+        event.preventDefault();
+        onEnter(node);
+      } else {
+        const length = event.data?.length ?? Number(event.inputType === 'insertLineBreak');
+        if (length > remainingCharacters(node)) event.preventDefault();
+      }
+    };
+    node.addEventListener('beforeinput', beforeInput);
+    return () => node.removeEventListener('beforeinput', beforeInput);
+  }, [onEnter]);
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (options.length && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    const unmodified = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+    if (highlightedHandle && unmodified) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
         const next = active + (event.key === 'ArrowDown' ? 1 : -1);
@@ -1186,7 +1194,7 @@ function ChatComposer({ draft, setDraft, send, sending, error, crewChat, crewMem
       }
       if (event.key === 'Tab') {
         event.preventDefault();
-        completeMention(options[active].mentionHandle);
+        completeMention(highlightedHandle);
         return;
       }
       if (event.key === 'Escape') {
@@ -1197,7 +1205,7 @@ function ChatComposer({ draft, setDraft, send, sending, error, crewChat, crewMem
     }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      event.currentTarget.closest('form')?.requestSubmit();
+      onEnter(event.currentTarget, unmodified);
     }
   }
 
@@ -1213,8 +1221,10 @@ function ChatComposer({ draft, setDraft, send, sending, error, crewChat, crewMem
       <div className="field relative">
         <span id={label} onClick={() => editor.current?.focus()}>Message</span>
         <span id={`${label}-help`} className="sr-only">
-          Enter sends. Shift+Enter adds a line break.
-          {crewChat && ' Type @ to find a crew member. Use the arrow keys to choose a suggestion and Tab to insert it.'}
+          {crewChat
+            ? 'Type @ to find a crew member. Use the arrow keys to choose a suggestion and Tab or Enter to insert it. Enter sends when suggestions are closed.'
+            : 'Enter sends.'}
+          {' Shift+Enter adds a line break.'}
         </span>
         <div ref={editor} className="control chat-editor" role="textbox" aria-labelledby={label}
           aria-describedby={`${label}-help`} aria-multiline="true" aria-readonly={sending}

@@ -6,7 +6,7 @@ Virtue Crew is an invite-only app for finding meetup times and staying in touch.
 
 Open **Chat** for the shared Crew Chat and your direct messages. Select a message author’s avatar or name to see their crew profile without leaving the conversation. Choose **Send Private Message** on a crew profile to open a private conversation. Chat history is stored in SQLite. Socket.IO uses the existing app server and public hostname.
 
-In Crew Chat, type `@` and part of a name or public handle. Click a suggestion, or use the arrow keys and Tab to complete it. You can also type a complete handle directly. Selecting a mention in a sent message opens that member’s profile. Handles come from display names and stay with the member after a name change. Admins can use `@all` to mention the crew.
+In Crew Chat, type `@` and part of a name or public handle. Click a suggestion, or use the arrow keys to highlight one and press Tab or Enter to insert it. Once the list closes, Enter sends the message. You can also type a complete handle directly. Selecting a mention in a sent message opens that member’s profile. Handles come from display names and stay with the member after a name change. Admins can use `@all` to mention the crew.
 
 Use **My Profile → Notifications** to choose which updates this browser receives. Each device needs its own opt-in. Signing out or resetting a password removes the affected device registrations. A device also stops receiving notifications when its sign-in expires.
 

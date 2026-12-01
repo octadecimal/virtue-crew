@@ -1050,6 +1050,7 @@ app('Crew Chat mention completion preserves nearby spaces and punctuation', asyn
   await page.goto(`${origin}/chat`);
   const draft = page.getByRole('textbox', { name: 'Message', exact: true });
   const everyone = page.getByRole('option', { name: /Everyone.*@all/ });
+  const history = page.getByRole('log');
   async function complete(text: string, offset: number) {
     await draft.fill(text);
     await draft.evaluate((editor, caret) => getSelection()!.collapse(editor.firstChild, caret), offset);
@@ -1077,11 +1078,43 @@ app('Crew Chat mention completion preserves nearby spaces and punctuation', asyn
   const tail = `.${'x'.repeat(1993)}!`;
   await complete(`@al,${tail}`, 3);
   await expect.poll(() => draft.innerText()).toBe(`@all,${tail}`);
+  await expect(everyone).toHaveCount(0);
   await draft.fill('@');
   await expect(everyone).toBeVisible();
+  await draft.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+  await expect(draft).toHaveText('@');
+  await draft.press('Enter');
+  await expect(draft).toHaveText('@all');
+  await expect(everyone).toHaveCount(0);
+  await expect(history.getByText('No messages yet.', { exact: true })).toBeVisible();
   await draft.press('Enter');
   await expect(draft).toBeEmpty();
+  await expect(history.getByText('@all', { exact: true })).toBeVisible();
+
+  await draft.fill('@nobody');
   await expect(everyone).toHaveCount(0);
+  await draft.press('Enter');
+  await expect(history.getByText('@nobody', { exact: true })).toBeVisible();
+  await draft.fill('@al');
+  await expect(everyone).toBeVisible();
+  await draft.press('Escape');
+  await draft.press('Enter');
+  await expect(history.getByText('@al', { exact: true })).toBeVisible();
+
+  await draft.fill('Mobile @al, crew');
+  await draft.evaluate(editor => getSelection()!.collapse(editor.firstChild, 'Mobile @al'.length));
+  await expect(everyone).toBeVisible();
+  const virtualEnter = (isComposing = false) => draft.evaluate((editor, composing) => editor.dispatchEvent(new InputEvent('beforeinput', {
+    inputType: 'insertParagraph', bubbles: true, cancelable: true, isComposing: composing,
+  })), isComposing);
+  await virtualEnter(true);
+  await expect(draft).toHaveText('Mobile @al, crew');
+  await virtualEnter();
+  await expect.poll(() => draft.innerText()).toBe('Mobile @all, crew');
+  await expect(everyone).toHaveCount(0);
+  await expect(history.getByText(/Mobile/)).toHaveCount(0);
+  await virtualEnter();
+  await expect(history.getByText(/Mobile/)).toContainText('Mobile @all, crew');
 });
 
 app('Crew Chat keeps the mention list inside a short mobile chat panel', async ({ app, appBrowser: browser }) => {
@@ -1114,6 +1147,9 @@ app('Crew Chat keeps the mention list inside a short mobile chat panel', async (
       const list = option.parentElement!.getBoundingClientRect();
       return Math.ceil(option.getBoundingClientRect().bottom - list.bottom);
     })).toBeLessThanOrEqual(0);
+    const selectedHandle = await last.getByText(/^@/).innerText();
+    await draft.press('Enter');
+    await expect(draft).toHaveText(selectedHandle);
   } finally {
     await phone.close();
   }
