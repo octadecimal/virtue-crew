@@ -1443,6 +1443,7 @@ app('members can open the privacy policy from Profile or a direct link', async (
 });
 
 app('Meetups requires saved free time and the profile reminder can be dismissed for this tab', async ({ app, page, context }) => {
+  await context.addInitScript(() => { Math.random = () => 0; });
   const reminder = page.getByRole('region', { name: 'Finish setting up your account' });
   const name = reminder.getByRole('link', { name: 'Add your display name in Profile' });
   const schedule = page.getByRole('link', { name: 'Set up My Free Time', exact: true });
@@ -1465,7 +1466,7 @@ app('Meetups requires saved free time and the profile reminder can be dismissed 
   await page.route('**/api/me', blankProfile, { times: 1 });
   await signIn(page, username);
   await expect(name).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'When are you free?' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'When are you free?' })).toHaveCount(0);
   await expect(schedule).toBeVisible();
   await expect(organize).toHaveCount(0);
   await expect(page.getByText('No meetups yet.', { exact: false })).toHaveCount(0);
@@ -1480,6 +1481,7 @@ app('Meetups requires saved free time and the profile reminder can be dismissed 
     await otherReminder.getByRole('button', { name: 'Dismiss setup reminder' }).press('Enter');
     await expect(otherReminder).toHaveCount(0);
     await expect(otherTab.getByRole('main')).toBeFocused();
+    await expect(otherTab.getByRole('heading', { name: 'When are you free?' })).toBeVisible();
     await expect(otherSchedule).toBeVisible();
     await otherTab.reload();
     await expect(otherSchedule).toBeVisible();
@@ -1495,6 +1497,7 @@ app('Meetups requires saved free time and the profile reminder can be dismissed 
   await page.getByRole('button', { name: 'Save profile' }).click();
   await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
   await returnToMeetups();
+  await expect(page.getByRole('heading', { name: 'When are you free?' })).toBeVisible();
   await expect(schedule).toBeVisible();
   await expect(name).toHaveCount(0);
 
@@ -1553,6 +1556,7 @@ app('Meetups requires saved free time and the profile reminder can be dismissed 
 });
 
 app('the Meetups free-time reminder returns after 24 hours and leaves the setup link available', async ({ app, page }) => {
+  await page.addInitScript(() => { Math.random = () => 0; });
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   const start = Date.now();
   await page.clock.setFixedTime(start);
@@ -1578,6 +1582,49 @@ app('the Meetups free-time reminder returns after 24 hours and leaves the setup 
   await page.clock.setFixedTime(start + 24 * 60 * 60 * 1000);
   await page.reload();
   await expect(reminder).toBeVisible();
+});
+
+app('the empty-bio reminder is shared between Meetups and Chat and returns after seven days', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await expect(await page.request.patch(`${origin}/api/me`, { data: { aboutMe: '' } })).toBeOK();
+  const member: { id: number; username: string } = await (await page.request.get(`${origin}/api/me`)).json();
+  const start = Date.now();
+  await page.clock.setFixedTime(start);
+  await page.addInitScript(() => { Math.random = () => .99; });
+
+  await page.goto(`${origin}/meetups`);
+  const bio = page.getByRole('region', { name: 'Add a bio' });
+  const freeTime = page.getByRole('heading', { name: 'When are you free?' });
+  await expect(bio).toBeVisible();
+  await expect(freeTime).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Set up My Free Time', exact: true })).toBeVisible();
+  await expect(bio.getByRole('link', { name: 'Add a bio in Profile' })).toHaveAttribute('href', '/profile');
+  await page.evaluate(({ key, expired }) => window.dispatchEvent(new StorageEvent('storage', { key, newValue: String(expired) })), {
+    key: `virtue-crew:reminder:free-time:${member.id}:${member.username}`,
+    expired: start - 1,
+  });
+  await expect(bio).toBeVisible();
+  await expect(freeTime).toHaveCount(0);
+
+  await page.goto(`${origin}/chat`);
+  await expect(bio).toBeVisible();
+  const notification = page.getByRole('button', { name: 'Dismiss notification tip' });
+  await expect(notification).toHaveCount(0);
+  await bio.getByRole('button', { name: 'Dismiss bio reminder' }).click();
+  await expect(bio).toHaveCount(0);
+  await expect(notification).toBeVisible();
+  await page.goto(`${origin}/meetups`);
+  await expect(bio).toHaveCount(0);
+  await expect(freeTime).toBeVisible();
+
+  await page.clock.setFixedTime(start + 7 * 24 * 60 * 60 * 1000);
+  await page.goto(`${origin}/meetups`);
+  await expect(bio).toBeVisible();
+  await expect(await page.request.patch(`${origin}/api/me`, { data: { aboutMe: 'Saved bio' } })).toBeOK();
+  await page.reload();
+  await expect(bio).toHaveCount(0);
+  await expect(freeTime).toBeVisible();
 });
 
 app('Meetups waits for a successful schedule check', async ({ app, page }) => {
@@ -2219,6 +2266,7 @@ app('signed-in header stays visible and its logo opens Meetups', async ({ app, p
 
 app('the Chat notification tip follows permission and keeps dismissals per member for seven days', async ({ app, page, context, appBrowser }) => {
   await context.addInitScript(() => {
+    Math.random = () => 0;
     const permission = (localStorage.getItem('test-permission') ?? 'default') as NotificationPermission | 'unsupported';
     if (permission === 'unsupported') {
       Reflect.deleteProperty(window, 'PushManager');

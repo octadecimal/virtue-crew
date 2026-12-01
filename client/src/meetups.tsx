@@ -6,9 +6,10 @@ import { meetupDescriptionMaxLength } from '../../server/src/meetup-limits.ts';
 import { AddToCalendar } from './add-to-calendar';
 import { requestError, requireJson, useAction, useResource, type ApiRequest } from './api';
 import type { AppContext, Member } from './app-types';
+import { BioReminder } from './bio-reminder';
 import type { Availability } from './free-time';
 import { ConfirmModeration } from './moderation';
-import { useReminderDismissal } from './reminders';
+import { useRandomReminder, useReminderDismissal } from './reminders';
 import { dateRange, durationLabel, meetupDate, meetupHours, pacificInput, pacificTimestamp } from './time.ts';
 import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
@@ -53,31 +54,53 @@ function useMeetupResource<T>(id?: string) {
 export function Meetups() {
   const { api, member, focusContent } = useOutletContext<AppContext>();
   const { data, error, refresh, refreshing } = useResource<Availability>('/me/availability', api);
+  const setupDismissalKey = `setup-reminder-dismissed:${member.id}`;
+  const [setupDismissed, setSetupDismissed] = useState(() => {
+    try {
+      return sessionStorage.getItem(setupDismissalKey) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [freeTimeDismissed, dismissFreeTime] = useReminderDismissal('free-time', member, 1);
+  const [bioDismissed, dismissBio] = useReminderDismissal('bio', member, 7);
   const hasFreeTime = data && (data.weekly.length > 0 ||
     data.windows.some((window) => Date.parse(window.end) > Date.now()));
+  const eligible: ('setup' | 'free-time' | 'bio')[] = [];
+  if (data && !error) {
+    if (!member.displayName.trim() && !setupDismissed) eligible.push('setup');
+    if (!hasFreeTime && !freeTimeDismissed) eligible.push('free-time');
+    if (!member.aboutMe.trim() && !bioDismissed) eligible.push('bio');
+  }
+  const reminder = useRandomReminder(eligible);
 
   return (
     <>
-      {!member.displayName.trim() && <ProfileReminder key={member.id} memberId={member.id} onDismiss={focusContent} />}
+      {reminder === 'setup' && <ProfileReminder memberId={member.id} onDismiss={() => {
+        setSetupDismissed(true);
+        focusContent();
+      }} />}
       <Intro eyebrow="Find time together" title="Meetups"
         summary="See what’s coming up and find a time that works for the crew." />
       {refreshing ? <Loading /> : error ? <RequestError onRetry={refresh}>{error}</RequestError> : hasFreeTime ? (
-        <MeetupList />
+        <>{reminder === 'bio' && <BioReminder onDismiss={() => { dismissBio(); focusContent(); }} />}<MeetupList /></>
       ) : (
-        <FreeTimeReminder member={member} />
+        <>
+          <FreeTimeReminder card={reminder === 'free-time'} dismiss={dismissFreeTime} />
+          {reminder === 'bio' && <BioReminder onDismiss={() => { dismissBio(); focusContent(); }} />}
+        </>
       )}
     </>
   );
 }
 
-function FreeTimeReminder({ member }: { member: Member }) {
-  const [dismissed, dismiss] = useReminderDismissal('free-time', member, 1);
+function FreeTimeReminder({ card, dismiss }: { card: boolean; dismiss: () => void }) {
   const setupLink = useRef<HTMLAnchorElement>(null);
 
   return (
-    <section className={dismissed ? 'space-y-2' : 'contextual-reminder'}
-      aria-labelledby={dismissed ? undefined : 'free-time-reminder-title'}>
-      {dismissed ? (
+    <section className={card ? 'contextual-reminder' : 'space-y-2'}
+      aria-labelledby={card ? 'free-time-reminder-title' : undefined}>
+      {!card ? (
         <p className="text-muted">Add your free time to see meetups.</p>
       ) : (
         <>
@@ -117,14 +140,6 @@ function MeetupList() {
 
 function ProfileReminder({ memberId, onDismiss }: { memberId: number; onDismiss: () => void }) {
   const dismissalKey = `setup-reminder-dismissed:${memberId}`;
-  const [dismissed, setDismissed] = useState(() => {
-    try {
-      return sessionStorage.getItem(dismissalKey) === 'true';
-    } catch {
-      return false;
-    }
-  });
-  if (dismissed) return null;
 
   return (
     <section className="setup-reminder" aria-labelledby="setup-reminder-title">
@@ -135,7 +150,6 @@ function ProfileReminder({ memberId, onDismiss }: { memberId: number; onDismiss:
         } catch {
           // Still dismiss for the current page if browser storage is blocked.
         }
-        setDismissed(true);
         onDismiss();
       }}>
         <X size={19} aria-hidden="true" />

@@ -5,10 +5,11 @@ import { Ellipsis, Pencil, Trash2, X } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
 import { requestError, requireJson, sessionChangeKey, useResource, type ApiRequest, type RequestOptions } from './api';
 import type { AppContext, CrewMember, Member, SetMember } from './app-types';
+import { BioReminder } from './bio-reminder';
 import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
 import { ModerationReason } from './moderation';
 import { pushUnavailable } from './notifications';
-import { useReminderDismissal } from './reminders';
+import { useRandomReminder, useReminderDismissal } from './reminders';
 import { pacificTimestamp } from './time.ts';
 import { Avatar, Button, Loading, RequestError } from './ui';
 
@@ -242,7 +243,7 @@ export function Chat() {
       </div>
       <div className="panel chat-surface">
         {!connected && <p className="hint" role="status">Reconnecting to chat…</p>}
-        <ChatNotificationTip member={member} onDismiss={focusContent} />
+        <ChatReminder member={member} onDismiss={focusContent} />
         <Outlet context={{ api: chatApi, photos, crewMembers, refreshCrew, historyRevision, updates, verified, viewerId: memberId,
           isAdmin, setMember, showActionsHint, dismissActionsHint } satisfies ChatContext} />
       </div>
@@ -254,9 +255,14 @@ function chatNotificationPermission() {
   return pushUnavailable() ? null : Notification.permission;
 }
 
-function ChatNotificationTip({ member, onDismiss }: { member: Member; onDismiss: () => void }) {
+function ChatReminder({ member, onDismiss }: { member: Member; onDismiss: () => void }) {
   const [permission, setPermission] = useState(chatNotificationPermission);
-  const [dismissed, dismiss] = useReminderDismissal('chat-notifications', member, 7);
+  const [notificationDismissed, dismissNotification] = useReminderDismissal('chat-notifications', member, 7);
+  const [bioDismissed, dismissBio] = useReminderDismissal('bio', member, 7);
+  const eligible: ('notification' | 'bio')[] = [];
+  if (!notificationDismissed && (permission === 'default' || permission === 'denied')) eligible.push('notification');
+  if (!bioDismissed && !member.aboutMe.trim()) eligible.push('bio');
+  const reminder = useRandomReminder(eligible);
 
   useEffect(() => {
     const refresh = () => setPermission(chatNotificationPermission());
@@ -268,7 +274,10 @@ function ChatNotificationTip({ member, onDismiss }: { member: Member; onDismiss:
     };
   }, []);
 
-  if (dismissed || (permission !== 'default' && permission !== 'denied')) return null;
+  if (reminder === 'bio') {
+    return <BioReminder onDismiss={() => { dismissBio(); onDismiss(); }} />;
+  }
+  if (reminder !== 'notification') return null;
 
   return (
     <aside className="contextual-reminder chat-notification-tip" aria-label="Chat notifications">
@@ -279,7 +288,7 @@ function ChatNotificationTip({ member, onDismiss }: { member: Member; onDismiss:
               <Link to="/profile#notifications" className="text-link">Notification settings</Link></>}
       </p>
       <Button variant="quiet icon" aria-label="Dismiss notification tip" onClick={() => {
-        dismiss();
+        dismissNotification();
         onDismiss();
       }}><X size={17} aria-hidden="true" /></Button>
     </aside>
