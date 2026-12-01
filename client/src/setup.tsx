@@ -47,7 +47,7 @@ const steps: Step[] = [
       {
         title: 'Reach Out',
         Icon: Phone,
-        description: 'Need someone to talk to? Open Crew and look for the ‘Available to call’ badge. Members choose when to show it.',
+        description: 'Need someone to talk to? Open Crew and look for members with the ‘Available to call’ badge.',
       },
       {
         title: 'Privacy',

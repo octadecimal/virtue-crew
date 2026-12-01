@@ -1417,7 +1417,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   const featureHeadings = features.getByRole('heading', { level: 3 });
   await expect(featureHeadings).toHaveText(['Stay Connected', 'Meetups', 'Chat', 'Reach Out', 'Privacy']);
   const stayConnected = features.getByText('Staying connected is one of the most important parts of recovery. Virtue Crew helps us keep in touch and support each other in staying sober.', { exact: true });
-  const reachOut = features.getByText('Need someone to talk to? Open Crew and look for the ‘Available to call’ badge. Members choose when to show it.', { exact: true });
+  const reachOut = features.getByText('Need someone to talk to? Open Crew and look for members with the ‘Available to call’ badge.', { exact: true });
   const privacy = features.getByText('You choose how much to share. Keep your phone number and email private, or share them with selected members or the whole crew.', { exact: true });
   await expect(features.getByRole('link')).toHaveCount(0);
   await expect(features.getByRole('button')).toHaveCount(0);
