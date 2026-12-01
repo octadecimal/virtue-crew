@@ -5,9 +5,10 @@ import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom
 import { meetupDescriptionMaxLength } from '../../server/src/meetup-limits.ts';
 import { AddToCalendar } from './add-to-calendar';
 import { requestError, requireJson, useAction, useResource, type ApiRequest } from './api';
-import type { AppContext } from './app-types';
+import type { AppContext, Member } from './app-types';
 import type { Availability } from './free-time';
 import { ConfirmModeration } from './moderation';
+import { useReminderDismissal } from './reminders';
 import { dateRange, durationLabel, meetupDate, meetupHours, pacificInput, pacificTimestamp } from './time.ts';
 import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
@@ -63,12 +64,35 @@ export function Meetups() {
       {refreshing ? <Loading /> : error ? <RequestError onRetry={refresh}>{error}</RequestError> : hasFreeTime ? (
         <MeetupList />
       ) : (
-        <div className="panel">
-          <p className="mb-3">Add your free time to see meetups.</p>
-          <Link to="/free-time" className="button primary">Set up My Free Time</Link>
-        </div>
+        <FreeTimeReminder member={member} />
       )}
     </>
+  );
+}
+
+function FreeTimeReminder({ member }: { member: Member }) {
+  const [dismissed, dismiss] = useReminderDismissal('free-time', member, 1);
+  const setupLink = useRef<HTMLAnchorElement>(null);
+
+  return (
+    <section className={dismissed ? 'space-y-2' : 'contextual-reminder'}
+      aria-labelledby={dismissed ? undefined : 'free-time-reminder-title'}>
+      {dismissed ? (
+        <p className="text-muted">Add your free time to see meetups.</p>
+      ) : (
+        <>
+          <div>
+            <h2 id="free-time-reminder-title">When are you free?</h2>
+            <p className="mt-1 text-muted">Add your usual week or a one-time opening so the crew can find a time together.</p>
+          </div>
+          <Button variant="quiet icon" aria-label="Dismiss free time reminder" onClick={() => {
+            dismiss();
+            setupLink.current?.focus();
+          }}><X size={17} aria-hidden="true" /></Button>
+        </>
+      )}
+      <Link to="/free-time" ref={setupLink} className="text-link col-span-full inline-block w-fit">Set up My Free Time</Link>
+    </section>
   );
 }
 
