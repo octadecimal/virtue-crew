@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import type { EntityManager } from 'typeorm';
 import { passwordHashPattern, tokenHash } from './credentials';
+import { assignMentionHandle } from './mention-handles';
 
 export const rootUsername = 'dylanh';
 
@@ -24,14 +25,15 @@ export async function loadRootCredential(path?: string): Promise<RootCredential 
 }
 
 export async function provisionRootAdmin(db: EntityManager, credentialId: string) {
-  const [changed] = await db.query<{ id: number }[]>(`
+  const [changed] = await db.query<{ id: number; mention_handle: string | null }[]>(`
     INSERT INTO members(username, password_hash, display_name, is_admin, root_credential_id)
     VALUES (?, '', ?, 1, ?)
     ON CONFLICT(username) DO UPDATE SET root_credential_id = excluded.root_credential_id
     WHERE members.root_credential_id IS NOT NULL AND members.root_credential_id <> excluded.root_credential_id
-    RETURNING id
+    RETURNING id, mention_handle
   `, [rootUsername, rootUsername, credentialId]);
   if (changed) {
+    if (changed.mention_handle === null) await assignMentionHandle(db, changed.id);
     await db.query('DELETE FROM sessions WHERE member_id = ?', [changed.id]);
     return;
   }
