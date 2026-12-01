@@ -1,0 +1,74 @@
+import { Link } from 'react-router-dom';
+import { Intro } from './ui';
+
+export function PrivacyPolicy() {
+  return (
+    <article className="max-w-2xl">
+      <Link to="/profile" className="back-link"><span aria-hidden="true" className="mr-1">←</span>Back to Profile</Link>
+      <Intro title="Privacy policy"
+        summary="Crew members can see that you’re part of Virtue Crew. Please ask before sharing another member’s participation or anything they share here." />
+      <div className="space-y-6">
+        <p>Virtue Crew is free and open source under the MIT License. You can <a className="text-link" href="https://github.com/octadecimal/virtue-crew">review the source code on GitHub</a>. Contributions are welcome.</p>
+        <section className="space-y-2">
+          <h2>Community privacy</h2>
+          <p>What’s said in the crew stays in the crew. That goes for who’s here, too. Before you tell anyone outside the crew that you saw a member here or at a meetup, ask that member’s permission.</p>
+          <p>Your own story is yours to share. Before repeating someone else’s words, forwarding a message, sharing a screenshot, or passing along a phone number, ask the person first. That care applies just as much in a one-on-one conversation as it does in Crew Chat.</p>
+        </section>
+        <section className="space-y-4">
+          <div className="space-y-2">
+            <h2>Data privacy</h2>
+            <p>Virtue Crew is an independent, invite-only community. The app stores your data in a database on its server.</p>
+            <p>Invitation links can be used once and expire after 24 hours. Administrators can see the name entered for an invite, who created it, when it expires, its status, and which account used it.</p>
+          </div>
+          <div className="space-y-1">
+            <h3>Your account</h3>
+            <p>We store your username and a password hash. A session cookie keeps you signed in. We temporarily count sign-in attempts by IP address to limit repeated attempts. Administrators can see your username, display name, account status, and last sign-in time.</p>
+          </div>
+          <div className="space-y-1">
+            <h3>Account activity log</h3>
+            <p>The main reason we keep this log is to help prevent abuse. If someone reports impersonation, crew administrators can check which account used a display name, even if the name has since changed.</p>
+            <p>Only crew administrators can review the last 90 days of account activity and search by current or former display name. The log records account creation, display name and profile photo changes, changes to admin access and account status, and when an admin removes another member’s Crew Chat message or meetup.</p>
+            <p>Entries contain the time, event type, and account ID. Account creation and name changes include the applicable display names. Admin actions include the admin’s account ID, and moderation actions can include a reason category. The log excludes message text, meetup details, photos, contact details, and sign-in or session data.</p>
+          </div>
+          <div className="space-y-1">
+            <h3>Your profile</h3>
+            <p>Crew members can see your display name, profile photo, and About Me. They can mention you using a public handle based on your display name. That handle stays the same if you change your display name. When you first finish setup, the app automatically announces your display name in Crew Chat. You can’t delete that notice from chat.</p>
+            <p>Your phone number and email address are optional. You can keep either one private, share it with selected members, or share it with the whole crew. You choose the audience for each one separately.</p>
+          </div>
+          <div className="space-y-1">
+            <h3>Free time and meetups</h3>
+            <p>Other members can’t view your saved schedule or preferred meetup areas. For each meetup, members can see how many people have free time in its date range. We use overlapping free time to suggest times to the organizer, who can see how many people are free at each one. In a small crew, those counts may reveal when someone is free. If you turn on call availability, other members see an Available to call badge during your saved free time.</p>
+            <p>Crew members can see meetup details, including the organizer’s display name and any meeting spot. You can see your own RSVP. The organizer can see the totals for each response without a list of who answered what.</p>
+          </div>
+          <div className="space-y-1">
+            <h3>Chat</h3>
+            <p>The app stores messages with the sender and time. Crew Chat history is visible to signed-in members. Direct message history is available to the two people in the conversation while both accounts are active. You can edit or delete your own messages.</p>
+            <p>Administrators can delete another member’s message in Crew Chat or in a direct conversation they’re part of. Deleting a message clears its text and leaves a notice showing who deleted it. If an administrator deletes someone else’s Crew Chat message, the administrator’s name can stay on that notice after their account is deleted.</p>
+          </div>
+          <div className="space-y-1">
+            <h3>Browser notifications</h3>
+            <p>Notifications are optional and turned on separately for each device. When you turn them on and allow browser notifications, we store the browser’s push address, subscription keys, and your choices with your sign-in session. Your browser’s push service delivers encrypted alerts to the device, even when Virtue Crew is closed.</p>
+            <p>You can choose alerts for direct messages, Crew Chat activity, chat mentions, meetup invitations, proposed times, confirmations and changes (including cancellations), RSVP activity for meetups you organize, and reminders an hour before a meetup. A mention alert tells you that you were mentioned and leaves out the sender’s name and message text. Meetup alerts can show the meetup title, time, and meeting spot. Depending on your device settings, someone looking at your lock screen or using a shared device could see an alert and learn you’re part of Virtue Crew.</p>
+            <p>Change your choices under Notifications in Profile. You can also block alerts in your browser or device settings.</p>
+          </div>
+          <div className="space-y-1">
+            <h3>Calendar sharing</h3>
+            <p>When you choose Add to Google Calendar, the meetup title, time, meeting spot, and meetup link are sent to Google. The calendar download includes those same details. If you add the event to a shared calendar, anyone with access to that calendar may be able to see those details. Opening the meetup link still requires a Virtue Crew account.</p>
+          </div>
+          <div className="space-y-1">
+            <h3>Deactivation and deletion</h3>
+            <p>Contact a crew administrator if you have a privacy concern or want to close or delete your account. Deactivation signs you out, blocks sign-in, and hides your profile from the crew. Your data stays in the app, and your Crew Chat messages can still be seen.</p>
+            <p>The crew’s operator can permanently delete an account. This removes its profile, availability, RSVPs, access links tied to the account, Crew Chat messages, and direct conversations from the live database. It also removes meetups the member organized and the RSVPs for those meetups. Earlier backups may still contain copies of deleted data.</p>
+            <p>Recent activity log entries, including display names they already recorded and the deletion itself, remain until each entry’s 90-day retention period ends.</p>
+          </div>
+        </section>
+        <section className="space-y-2">
+          <h2>Privacy limitations</h2>
+          <p>Invites limit who can join. Members can still copy or share what they see. Changing your settings or deleting your account cannot recall screenshots, messages, or other copies someone already saved.</p>
+          <p>Direct messages are not end-to-end encrypted. Someone with access to the app’s database can read them.</p>
+        </section>
+        <p>If you’re unsure about sharing something, you’re welcome to leave it out. You can still be part of the crew.</p>
+      </div>
+    </article>
+  );
+}

@@ -1,0 +1,193 @@
+import * as AlertDialog from '@radix-ui/react-alert-dialog';
+import * as Switch from '@radix-ui/react-switch';
+import { forwardRef, useEffect, useId, useState, type ComponentPropsWithoutRef, type FocusEvent, type ReactNode } from 'react';
+import { Link, type To } from 'react-router-dom';
+import { version } from '../../package.json';
+import { useAction } from './api';
+
+export const appVersion = import.meta.env.VITE_APP_VERSION || `${version}-dev`;
+
+export function Brand({ to }: { to?: To }) {
+  const name = <><span className="brand-mark" aria-hidden="true">✳</span>Virtue Crew</>;
+  return to ? <Link to={to} className="brand">{name}</Link> : <div className="brand">{name}</div>;
+}
+
+export function AppVersion({ className }: { className?: string }) {
+  return <p className={`text-xs text-muted ${className}`}>v{appVersion}</p>;
+}
+
+type ButtonProps = ComponentPropsWithoutRef<'button'> & { variant?: string };
+
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button({ variant, className = '', type = 'button', ...props }, ref) {
+  return <button ref={ref} type={type} className={`button ${variant || 'primary'} ${className}`} {...props} />;
+});
+
+type AvatarProps = { displayName: string; photoUrl?: string | null; className?: string; lazy?: boolean };
+
+export function Avatar({ displayName, photoUrl, className = '', lazy = false }: AvatarProps) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  return (
+    <span className={`avatar ${className}`} aria-hidden="true">
+      {photoUrl && photoUrl !== failedUrl
+        ? <img src={photoUrl} alt="" loading={lazy ? 'lazy' : undefined} onError={() => setFailedUrl(photoUrl)} />
+        : displayName.trim().split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]?.toUpperCase()).join('')}
+    </span>
+  );
+}
+
+type IntroProps = { eyebrow?: ReactNode; title: string; children?: ReactNode; summary?: ReactNode };
+
+export function Intro({ eyebrow, title, children, summary }: IntroProps) {
+  useEffect(() => {
+    document.title = `${title} · Virtue Crew`;
+  }, [title]);
+  return (
+    <section className="intro">
+      {eyebrow && <p className="eyebrow">{eyebrow}</p>}
+      <h1>{title}</h1>
+      {summary && <p className="subtitle">{summary}</p>}
+      {children}
+    </section>
+  );
+}
+
+type FieldProps = { label: ReactNode; optional?: boolean; hint?: ReactNode } & (
+  ({ as?: 'input' } & ComponentPropsWithoutRef<'input'>) |
+  ({ as: 'textarea' } & ComponentPropsWithoutRef<'textarea'>)
+);
+
+export function Field({ label, optional, hint, ...control }: FieldProps) {
+  const id = useId();
+  const description = { 'aria-labelledby': `${id}-label`, 'aria-describedby': hint ? id : undefined };
+  let input;
+  if (control.as === 'textarea') {
+    const { as, ...props } = control;
+    input = <textarea {...props} {...description} />;
+  } else {
+    const { as, ...props } = control;
+    input = <input {...props} {...description} />;
+  }
+  return (
+    <label className="field">
+      <span><span id={`${id}-label`}>{label}</span>{optional && <span className="optional">Optional</span>}</span>
+      {input}
+      {hint && <span id={id} className="hint">{hint}</span>}
+    </label>
+  );
+}
+
+type SettingProps = {
+  title: ReactNode; description?: ReactNode; checked: boolean;
+  onCheckedChange: (checked: boolean) => void; disabled?: boolean; busy?: boolean;
+};
+
+export function Setting({ title, description, checked, onCheckedChange, disabled, busy }: SettingProps) {
+  const id = useId();
+  return (
+    <div className="setting">
+      <label htmlFor={id}>
+        <strong id={`${id}-label`}>{title}</strong>
+        {description && <span id={`${id}-help`}>{description}</span>}
+      </label>
+      <Switch.Root id={id} checked={checked} disabled={disabled} aria-disabled={busy || undefined}
+        onCheckedChange={busy ? undefined : onCheckedChange}
+        aria-labelledby={`${id}-label`} aria-describedby={description ? `${id}-help` : undefined} className="switch">
+        <Switch.Thumb className="switch-thumb" />
+      </Switch.Root>
+    </div>
+  );
+}
+
+type ActionFeedback = { pending: boolean; feedback: string; error: string };
+
+export function Feedback({ action, className = '' }: { action: ActionFeedback; className?: string }) {
+  return <p className={`feedback ${action.error ? 'text-error' : ''} ${className}`} role="status">
+    {action.error || action.feedback || (action.pending ? 'Working…' : '')}
+  </p>;
+}
+
+export function Loading() {
+  return <p className="mt-6 text-muted" role="status">Loading…</p>;
+}
+
+export function RequestError({ children, onRetry }: { children: ReactNode; onRetry?: () => void }) {
+  return (
+    <div className="panel mt-5">
+      <p className="text-error" role="alert">{children}</p>
+      {onRetry && <Button variant="quiet" className="mt-3" onClick={onRetry}>Try again</Button>}
+    </div>
+  );
+}
+
+export type ConfirmActionProps = {
+  children: ReactNode;
+  title: string;
+  description: ReactNode;
+  fields?: ReactNode;
+  onConfirm: () => void;
+  action: Pick<ActionFeedback, 'pending'>;
+  disabled?: boolean;
+  triggerLabel?: string;
+  variant?: string;
+  confirmLabel?: string;
+  confirmVariant?: string;
+};
+
+export function ConfirmAction({
+  children, title, description, fields, onConfirm, action, disabled, triggerLabel, variant = 'quiet',
+  confirmLabel = title, confirmVariant,
+}: ConfirmActionProps) {
+  return (
+    <AlertDialog.Root>
+      <AlertDialog.Trigger asChild>
+        <Button variant={variant} disabled={disabled || action.pending} aria-label={triggerLabel}>{children}</Button>
+      </AlertDialog.Trigger>
+      <AlertDialog.Portal>
+        <AlertDialog.Overlay className="dialog-overlay" />
+        <AlertDialog.Content className="dialog">
+          <AlertDialog.Title asChild><h2>{title}</h2></AlertDialog.Title>
+          <AlertDialog.Description className="subtitle">{description}</AlertDialog.Description>
+          {fields && <div className="mt-4">{fields}</div>}
+          <div className="dialog-actions">
+            <AlertDialog.Cancel asChild><Button variant="quiet">Cancel</Button></AlertDialog.Cancel>
+            <AlertDialog.Action asChild><Button variant={confirmVariant} onClick={onConfirm}>{confirmLabel}</Button></AlertDialog.Action>
+          </div>
+        </AlertDialog.Content>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
+  );
+}
+
+type CopyLinkProps = { label: string; url: string; message?: string; autoFocus?: boolean; rows?: number };
+
+export function CopyLink({ label, url, message, autoFocus, rows }: CopyLinkProps) {
+  const action = useAction();
+  const id = useId();
+  const Control = rows ? 'textarea' : 'input';
+  const value = message ? `${message}\n\n${url}` : url;
+  const copyItem = message ? 'Invitation' : 'Link';
+  return (
+    <>
+      <label htmlFor={id} className="sr-only">{label}</label>
+      <div className={rows ? 'copy-row min-[561px]:items-start' : 'copy-row'}>
+        <Control className="control" id={id} value={value} rows={rows} wrap={rows === 1 ? 'off' : undefined}
+          readOnly spellCheck={false} autoFocus={autoFocus}
+          onFocus={(event: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => event.target.select()} />
+        <Button variant="quiet" disabled={action.pending} onClick={() => action.run(async () => {
+          if (navigator.clipboard?.writeText) {
+            try {
+              await navigator.clipboard.writeText(value);
+              return;
+            } catch {
+              // Older or embedded browsers can require a selected field.
+            }
+          }
+          const field = document.getElementById(id);
+          if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.select();
+          if (!document.execCommand('copy')) throw new Error(`Select the ${copyItem.toLowerCase()} and copy it manually.`);
+        }, `${copyItem} copied.`)}>Copy {copyItem.toLowerCase()}</Button>
+      </div>
+      <Feedback action={action} />
+    </>
+  );
+}
