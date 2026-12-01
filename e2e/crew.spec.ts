@@ -239,6 +239,12 @@ withApp('the beta notice opens after setup, links to Dylan, and remembers only t
   await expect(notice).toBeHidden();
   await closeSetup.click();
   await expect(notice).toBeVisible();
+  await dylanLink.focus();
+  for (const [index, control] of [dylanLink, optOut, ok].entries()) {
+    if (index) await page.keyboard.press('Tab');
+    await expect(control).toBeFocused();
+    await expect(control).toHaveCSS('outline-style', 'none');
+  }
   await ok.click();
   await expect(notice).toBeHidden();
 
