@@ -3467,10 +3467,23 @@ app('developer reset is restricted to the configured operator', async ({ app, ap
 
   const demoPassword = 'private-e2e-demo-password';
   await page.getByRole('button', { name: 'Load Crew demo' }).click();
-  await dialog.getByLabel('Your current password').fill(password);
+  const currentField = dialog.getByLabel('Your current password');
   const demoField = dialog.getByLabel('Demo password', { exact: true });
   const loadDemo = dialog.getByRole('button', { name: 'Load Crew demo' });
+  await expect(currentField).toHaveAttribute('type', 'password');
+  await expect(demoField).toHaveAttribute('type', 'password');
+  await currentField.fill(password);
   await demoField.fill(password);
+  const showDemo = dialog.getByRole('button', { name: 'Show demo password', exact: true });
+  await expect(showDemo).toBeVisible();
+  await showDemo.press('Space');
+  await expect(demoField).toHaveAttribute('type', 'text');
+  await expect(demoField).toHaveValue(password);
+  await expect(currentField).toHaveAttribute('type', 'password');
+  await dialog.getByRole('button', { name: 'Hide demo password', exact: true }).click();
+  await expect(demoField).toHaveAttribute('type', 'password');
+  await expect(demoField).toHaveValue(password);
+  await expect(dialog.getByText(/choose a demo password different/i)).toBeHidden();
   await loadDemo.click();
   await expect(dialog.getByText(/choose a demo password different/i)).toBeVisible();
   await demoField.fill(demoPassword);
