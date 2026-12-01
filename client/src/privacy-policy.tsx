@@ -18,7 +18,7 @@ export function PrivacyPolicy() {
           <div className="space-y-2">
             <h2>Data privacy</h2>
             <p>Virtue Crew is an independent, invite-only community. The app stores your data in a database on its server.</p>
-            <p>Invitation links can be used once and expire after 24 hours. Administrators can see the name entered for an invite, who created it, when it expires, its status, and which account used it.</p>
+            <p>Invitation links can be used once and expire after seven days. Administrators can see the name entered for an invite, who created it, when it expires, its status, and which account used it.</p>
           </div>
           <div className="space-y-1">
             <h3>Your account</h3>

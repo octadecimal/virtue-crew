@@ -330,7 +330,7 @@ function AdminSection({ section }: { section: LinkSection }) {
         <>
           <div className="facts mb-4 mt-0">
             <span className="fact">Single use</span>
-            <span className="fact">Expires after 24 hours</span>
+            <span className="fact">Expires after seven days</span>
             <span className="fact">No email required</span>
           </div>
           <div className="invite-create">
@@ -397,7 +397,7 @@ function NewLink({ current, invite }: { current: GeneratedLink; invite: boolean 
   return (
     <section className="panel mt-4" aria-label={invite ? 'New invitation' : 'New password reset'}>
       <h2>{invite ? 'Your new invite link' : 'Your new password reset link'}</h2>
-      <p className="hint mt-2">Expires after 24 hours. Copy the link before you leave this page.</p>
+      <p className="hint mt-2">Expires after {invite ? 'seven days' : '24 hours'}. Copy the link before you leave this page.</p>
       {invite && (
         <label className="mt-3 inline-flex min-h-10 cursor-pointer items-center gap-2 text-sm font-semibold">
           <input type="checkbox" checked={includeMessage} onChange={(event) => setIncludeMessage(event.target.checked)} />
