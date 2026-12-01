@@ -1202,6 +1202,15 @@ app('Crew Chat completes mentions at the caret and links to the mentioned profil
     await expect(jordan).toBeVisible();
     expect(directoryRequests).toBe(1);
 
+    await draft.press('Enter');
+    await expect(draft).toHaveText(mention);
+    const releaseGuard = page.locator('.chat-composer[data-release-editing]');
+    await expect(releaseGuard).toHaveCount(1);
+    await draft.press('ControlOrMeta+a');
+    await draft.press('Backspace');
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+    await expect(releaseGuard).toHaveCount(0);
+
     await draft.fill('@all');
     await expect(suggestions.getByRole('option', { name: /Everyone.*@all/ })).toBeVisible();
     await draft.press('Escape');
@@ -2805,6 +2814,116 @@ app('Admin Changelog restores a deep link and renders release history for admins
     await admin.close();
     await member.close();
   }
+});
+
+app('a newer release waits for unsaved edits and open dialogs, then refreshes the current URL on confirmation', async ({ app, page }) => {
+  const current = version.slice(1).replace(/-pr\.\d+$/, '');
+  test.skip(current.endsWith('-dev'), 'Requires a release-stamped build');
+  const nextMajor = Number(current.split('.')[0]) + 1;
+  const releases = [`${nextMajor}.10.0`, `${nextMajor}.2.0`, current, '0.9.9'].map((version, index) => ({
+    version, date: '2026-11-30', changes: [`Release notes ${index + 1}`],
+  }));
+  let changelog = releases.slice(-1);
+  await page.route('**/api/changelog', route => route.fulfill({ json: changelog }));
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const url = `${app.origin}/profile?from=update#details`;
+  const update = page.getByRole('dialog', { name: 'A new version is available' });
+  const initialCheck = page.waitForResponse('**/api/changelog', { timeout: 5_000 });
+  await page.goto(url);
+  await initialCheck;
+  await expect(update).toBeHidden();
+
+  const refreshCheck = async () => {
+    const response = page.waitForResponse('**/api/changelog');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await response;
+  };
+  changelog = releases.slice(2);
+  await refreshCheck();
+  await expect(update).toBeHidden();
+  const draft = page.getByRole('textbox', { name: 'About Me' });
+  await draft.fill('Unsaved update check');
+  await page.getByRole('button', { name: /Open changelog/ }).click();
+  const history = page.getByRole('dialog', { name: 'Changelog', exact: true });
+  await expect(history.getByRole('heading', { name: `v${current}`, exact: true })).toBeVisible();
+  changelog = releases;
+  await refreshCheck();
+  await expect(update).toBeHidden();
+  await history.getByRole('button', { name: 'Close changelog' }).click();
+  await expect(update).toBeHidden();
+  await expect(draft).toHaveValue('Unsaved update check');
+  await page.getByRole('button', { name: 'Save profile' }).click();
+  await expect(update.getByRole('heading', { level: 3 })).toHaveText([`v${nextMajor}.10.0`, `v${nextMajor}.2.0`]);
+  await expect(update.getByText('Release notes 1')).toBeVisible();
+  await expect(update.getByText('Release notes 2')).toBeVisible();
+  await expect(page).toHaveURL(url);
+  await expect(draft).toHaveValue('Unsaved update check');
+
+  changelog = releases.slice(2);
+  const navigation = page.waitForEvent('framenavigated', frame => frame === page.mainFrame());
+  await update.getByRole('button', { name: 'OK, refresh' }).click();
+  await navigation;
+  await expect(page).toHaveURL(url);
+  await expect(draft).toHaveValue('Unsaved update check');
+});
+
+app('development builds can read newer release notes without prompting to refresh', async ({ app, page }) => {
+  test.skip(!version.endsWith('-dev'), 'Requires a development build');
+  await page.route('**/api/changelog', route => route.fulfill({
+    json: [{ version: '9.10.0', date: '2026-11-30', changes: ['A newer backend release'] }],
+  }));
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${app.origin}/profile`);
+  await page.getByRole('button', { name: /Open changelog/ }).click();
+  const history = page.getByRole('dialog', { name: 'Changelog', exact: true });
+  await expect(history.getByText('A newer backend release')).toBeVisible();
+  await history.getByRole('button', { name: 'Close changelog' }).click();
+  await expect(page.getByRole('dialog', { name: 'A new version is available' })).toBeHidden();
+});
+
+app('release checks resume on visibility and poll while an availability draft is open', async ({ app, page }) => {
+  const current = version.slice(1).replace(/-pr\.\d+$/, '');
+  test.skip(current.endsWith('-dev'), 'Requires a release-stamped build');
+  const [major, minor] = current.split('.').map(Number);
+  const next = `${major}.${minor + 1}.0`;
+  let newest = current;
+  let checks = 0;
+  await page.route('**/api/changelog', route => {
+    checks++;
+    return route.fulfill({ json: [{ version: newest, date: '2026-11-30', changes: ['Release details'] }] });
+  });
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.clock.install();
+  const initialCheck = page.waitForResponse('**/api/changelog');
+  await page.goto(`${app.origin}/free-time`);
+  await initialCheck;
+  await page.getByRole('button', { name: 'Add a window' }).click();
+  const update = page.getByRole('dialog', { name: 'A new version is available' });
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.clock.fastForward(3 * 60_000);
+  expect(checks).toBe(1);
+
+  const visibilityCheck = page.waitForResponse('**/api/changelog');
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, 'visibilityState');
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await visibilityCheck;
+  await expect(update).toBeHidden();
+
+  newest = next;
+  const intervalCheck = page.waitForResponse('**/api/changelog');
+  await page.clock.fastForward(3 * 60_000);
+  await intervalCheck;
+  await expect(update).toBeHidden();
+  await page.getByRole('button', { name: 'Remove window 1' }).click();
+  await expect(update.getByRole('heading', { name: `v${next}` })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(update).toBeHidden();
+  await expect(page).toHaveURL(`${app.origin}/free-time`);
 });
 
 app('signed-in members can read and dismiss the header changelog on desktop and mobile', async ({ app, appBrowser: browser, page }) => {

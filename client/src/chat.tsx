@@ -894,7 +894,7 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
         </>}
       </div>
       {active === 'edit' && edit ? (
-        <form className="chat-message-edit" onSubmit={submit} onKeyDown={event => {
+        <form className="chat-message-edit" data-release-editing onSubmit={submit} onKeyDown={event => {
           if (event.key === 'Escape' && !event.nativeEvent.isComposing) close();
         }}>
           <textarea ref={editor} className="control" aria-label="Edit message" rows={3} maxLength={maxMessageLength}
@@ -1249,8 +1249,9 @@ function ChatComposer({ draft, setDraft, send, sending, error, crewChat, crewMem
     }
   }
 
+  const hasDraft = Boolean(draft.trim());
   return (
-    <form className="chat-composer" onSubmit={event => {
+    <form className="chat-composer" data-release-editing={hasDraft || sending || undefined} onSubmit={event => {
       if (composing.current) {
         event.preventDefault();
       } else {
@@ -1278,12 +1279,14 @@ function ChatComposer({ draft, setDraft, send, sending, error, crewChat, crewMem
           onInput={event => {
             if (!composing.current) readDraft(event.currentTarget);
           }}
-          onCompositionStart={() => {
+          onCompositionStart={event => {
             composing.current = true;
             setPicker(null);
+            event.currentTarget.setAttribute('data-release-editing', '');
           }}
           onCompositionEnd={event => {
             composing.current = false;
+            event.currentTarget.removeAttribute('data-release-editing');
             readDraft(event.currentTarget);
           }}
           onKeyDown={onKeyDown}
@@ -1307,7 +1310,7 @@ function ChatComposer({ draft, setDraft, send, sending, error, crewChat, crewMem
           </ul>
         )}
       </div>
-      <Button type="submit" disabled={!draft.trim() || sending}>{sending ? 'Sending…' : 'Send'}</Button>
+      <Button type="submit" disabled={!hasDraft || sending}>{sending ? 'Sending…' : 'Send'}</Button>
       {error && <p className="col-span-full text-error" role="alert">{error}</p>}
     </form>
   );
