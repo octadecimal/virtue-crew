@@ -63,6 +63,7 @@ export function Profile() {
   const [draftPhoto, setDraftPhoto] = useState<DraftPhoto>();
   const [nameEdited, setNameEdited] = useState(false);
   const photoBusy = save.pending || logout.pending || photoAction.pending;
+  const editing = photoBusy || draftPhoto !== undefined || JSON.stringify(form.get({ noproxy: true })) !== JSON.stringify(initial);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -101,7 +102,7 @@ export function Profile() {
           </div>
         </div>
       </Intro>
-      <form onSubmit={submit}>
+      <form onSubmit={submit} data-release-editing={editing || undefined}>
         <div className="profile-fields">
           <ProfilePhotoPicker displayName={form.displayName.get()} savedPhoto={member.photoUrl}
             draftPhoto={draftPhoto} setDraftPhoto={setDraftPhoto} photoAction={photoAction} disabled={photoBusy} />

@@ -25,6 +25,8 @@ const isEarlierTime = (start: string | null, end: string | null) => Boolean(star
 const weekdayOf = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
 const windowsByTime = (windows: TimeWindow[]) => new Map(windows.map((window) => [`${window.start}/${window.end}`, window]));
 const weeklySignature = (rules: Immutable<WeeklyRule[]>) => JSON.stringify(rules, ['days', 'start', 'end', 'exceptions', 'date']);
+const draftSignature = (windows: Immutable<ReturnType<typeof availabilityInput>[]>, weekly: Immutable<WeeklyRule[]>) =>
+  JSON.stringify([windows, weekly], ['date', 'endDate', 'start', 'end', 'startInstant', 'endInstant', 'days', 'exceptions']);
 let nextRow = 0;
 
 export function FreeTime() {
@@ -52,6 +54,10 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
   })));
   const saved = useRef<{ windows: ReturnType<typeof windowsByTime>; weekly: string } | null>(null);
   if (!saved.current) saved.current = { windows: windowsByTime(data.windows), weekly: weeklySignature(data.weekly) };
+  const baseline = useRef<string>();
+  baseline.current ??= draftSignature(data.windows.map(availabilityInput), data.weekly);
+  const draft = draftSignature(windows.get({ noproxy: true }), weekly.get({ noproxy: true }));
+  const editing = save.pending || baseline.current !== draft;
   const today = pacificInput(Date.now()).date;
   const inSetup = Boolean(onSave);
 
@@ -89,12 +95,13 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
         await api('/me/availability', { method: 'PATCH', body: { add, remove, weekly: weeklyChanged ? rules : undefined } });
         saved.current = current;
       }
+      baseline.current = draft;
       await onSave?.(rules.length > 0 || dates.some(({ end }) => Date.parse(end) > Date.now()));
     }, onSave ? '' : 'Free time saved.');
   }
 
   return (
-    <form id={formId} className="grid gap-5" onSubmit={submit}>
+    <form id={formId} className="grid gap-5" onSubmit={submit} data-release-editing={editing || undefined}>
       <section aria-labelledby="weekly-title">
         <div className="section-heading"><h2 id="weekly-title">{inSetup ? "Your usual weekly schedule" : "Weekly hours"}</h2><span className="hint">Pacific time</span></div>
         <p className="hint mb-3">{inSetup
