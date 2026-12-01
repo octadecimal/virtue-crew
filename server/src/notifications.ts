@@ -11,7 +11,7 @@ import { Database } from './database';
 import { flag, object } from './input';
 import { rootUsername } from './root-admin';
 
-const categories = ['direct', 'crew', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder'] as const;
+const categories = ['direct', 'crew', 'mention', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder'] as const;
 export type NotificationCategory = typeof categories[number];
 type JobCategory = NotificationCategory | 'test';
 export interface NotificationPayload {
@@ -87,24 +87,26 @@ interface JobContent {
   expires_at: number;
 }
 
-async function queueDevices(db: EntityManager, job: JobContent, now: number) {
+async function queueDevices(db: EntityManager, job: JobContent, now: number, excludedCategory: NotificationCategory | null = null) {
   if (job.expires_at <= now) return;
   await db.query(`
     INSERT INTO push_jobs(subscription_id, member_id, category, tag, payload, deliver_at, expires_at, available_at)
     SELECT p.id, p.member_id, ?, ?, ?, ?, ?, ?
     ${deviceJoins} WHERE p.member_id = ? AND ${activeDevice}
       AND EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = ?)
+      AND NOT EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = ?)
     ON CONFLICT(subscription_id, category, tag) WHERE ${groupedDeviceJob} DO UPDATE SET
       payload = excluded.payload,
       deliver_at = CASE WHEN push_jobs.attempts = 0 AND push_jobs.expires_at > ? THEN push_jobs.deliver_at ELSE excluded.deliver_at END,
       available_at = CASE WHEN push_jobs.attempts = 0 AND push_jobs.expires_at > ? THEN push_jobs.available_at ELSE excluded.available_at END,
       expires_at = excluded.expires_at, attempts = 0, version = push_jobs.version + 1
   `, [job.category, job.tag, job.payload, job.deliver_at, job.expires_at, Math.max(now, job.deliver_at),
-    job.member_id, now, now, job.category, now, now]);
+    job.member_id, now, now, job.category, excludedCategory, now, now]);
 }
 
 export async function queueNotification(
   db: EntityManager, memberId: number, category: NotificationCategory, payload: NotificationPayload, deliverAt?: number,
+  excludedCategory: NotificationCategory | null = null,
 ) {
   const now = Date.now();
   const at = deliverAt ?? (now + (category === 'crew' || category === 'rsvp' ? groupWindow : 0));
@@ -116,7 +118,7 @@ export async function queueNotification(
     deliver_at: at,
     expires_at: at + hour,
   };
-  if (category !== 'reminder') return queueDevices(db, job, now);
+  if (category !== 'reminder') return queueDevices(db, job, now, excludedCategory);
   if (job.expires_at <= now) return;
   // Resolve the subscribed devices when the reminder is due.
   await db.query(`
@@ -126,6 +128,17 @@ export async function queueNotification(
       payload = excluded.payload, deliver_at = excluded.deliver_at, expires_at = excluded.expires_at,
       available_at = excluded.available_at
   `, [category, job.tag, job.payload, at, job.expires_at, at, memberId]);
+}
+
+export async function queueCrewChatNotification(db: EntityManager, memberId: number, messageId: number, mentioned: boolean) {
+  if (mentioned) {
+    await queueNotification(db, memberId, 'mention', {
+      title: 'New Crew chat mention', body: 'Open Crew chat to catch up.', url: '/chat', tag: `mention-${messageId}`,
+    });
+  }
+  return queueNotification(db, memberId, 'crew', {
+    title: 'New Crew chat activity', body: 'Open Crew chat to catch up.', url: '/chat', tag: 'crew-chat',
+  }, undefined, mentioned ? 'mention' : null);
 }
 
 export async function invalidateNotifications(db: EntityManager, tag: string, cancel: readonly NotificationCategory[]) {

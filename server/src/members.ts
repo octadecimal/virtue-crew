@@ -11,6 +11,7 @@ import { ChatNotices } from './chat';
 import { newToken, tokenHash } from './credentials';
 import { displayName, flag, id, object, trimmed } from './input';
 import { removeOrganizedMeetups } from './meetups';
+import { assignMentionHandle } from './mention-handles';
 import { Notifications } from './notifications';
 import { aboutMeMaxLength } from './profile-limits';
 import { photoUrl, profilePhoto, storePhoto } from './profile-photo';
@@ -187,7 +188,7 @@ async function crewMembers(db: EntityManager, viewerId: number, target?: number 
   const selection = target === undefined ? 'ORDER BY m.display_name COLLATE NOCASE, m.id'
     : target === rootUsername ? 'AND m.username = ? AND m.root_credential_id IS NOT NULL' : 'AND m.id = ?';
   const rows = await db.query<{
-    id: number; displayName: string; phone: string | null; email: string | null; aboutMe?: string;
+    id: number; displayName: string; mentionHandle?: string | null; phone: string | null; email: string | null; aboutMe?: string;
     share_chat: number; weekly_availability: string; version: string | null;
   }[]>(`
     WITH viewer(id) AS (VALUES (?))
@@ -201,16 +202,17 @@ async function crewMembers(db: EntityManager, viewerId: number, target?: number 
           WHERE g.owner_id = m.id AND g.field = 'email' AND g.member_id = viewer.id)
       ) THEN NULLIF(m.email, '') END AS email,
       m.share_chat, m.weekly_availability, p.version
-      ${target === undefined ? '' : ', m.about_me AS aboutMe'}
+      ${target === undefined ? ', m.mention_handle AS mentionHandle' : ', m.about_me AS aboutMe'}
     FROM members m CROSS JOIN viewer LEFT JOIN member_photos p ON p.member_id = m.id
     WHERE m.active = 1 ${selection}
   `, target === undefined ? [viewerId] : [viewerId, target]);
   const chatMembers = rows.filter(row => row.share_chat);
   const bounds = { start: now, end: now + 1 };
   const free = chatMembers.length ? availableMembers(await activeAvailability(db, chatMembers, bounds), bounds) : new Set<number>();
-  return rows.map(({ id, displayName, phone, email, version, aboutMe }) => ({
+  return rows.map(({ id, displayName, mentionHandle, phone, email, version, aboutMe }) => ({
     id, displayName, phone: phone ? displayPhone(phone) || null : null, email, availableToChat: free.has(id),
     photoUrl: photoUrl(id, version), ...(aboutMe === undefined ? {} : { aboutMe }),
+    ...(mentionHandle === undefined ? {} : { mentionHandle }),
   }));
 }
 
@@ -276,6 +278,7 @@ export class MemberController {
       if (setupNamePending && (body.setupStep === 0 || ('setupStep' in body && setupStep > 2))) {
         throw new BadRequestException('Choose a display name to continue setup.');
       }
+      if (member.mention_handle === null && 'displayName' in body) await assignMentionHandle(db, member.id, display);
       if (body.setupStep === 0) displayName(display);
       const skippedFreeTime = 'setupSkippedFreeTime' in body
         ? Number(flag(body.setupSkippedFreeTime, 'Skip free time')) : member.setup_skipped_free_time;
@@ -500,9 +503,18 @@ export class AdminController {
   @Get('members')
   members(@Req() request: Request) {
     return this.accounts.asMember(request, async db => {
-      const members = await db.query<Member[]>('SELECT * FROM members ORDER BY username COLLATE NOCASE');
+      const members = await db.query<(Member & { schedule_set: number })[]>(`
+        SELECT m.*, (json_array_length(m.weekly_availability) > 0 OR EXISTS (
+          SELECT 1 FROM member_availability a WHERE a.member_id = m.id AND a.end > ?
+        )) AS schedule_set
+        FROM members m ORDER BY m.username COLLATE NOCASE
+      `, [Date.now()]);
       const enabled = await this.notifications.enabledMembers(db);
-      return members.map(member => ({ ...adminMember(member), notificationsEnabled: enabled.has(member.id) }));
+      return members.map(member => ({
+        ...adminMember(member),
+        notificationsEnabled: enabled.has(member.id),
+        scheduleSet: Boolean(member.schedule_set),
+      }));
     }, { admin: true });
   }
 
