@@ -58,7 +58,7 @@ jobs:
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          version=$(node scripts/app-version.cjs)
+          version=$(node scripts/app-version.mts)
           if [[ -n "$PR_NUMBER" ]]; then
             version="$version-pr.$PR_NUMBER"
           fi

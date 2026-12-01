@@ -44,7 +44,7 @@ Use **Admin → Developer → Remove seeded data** to clear tracked demo data an
 From the repository root, build one image for the app and API. Generate the changelog from the current checkout before each image build so the Docker context can exclude Git metadata. Use a named volume for the SQLite database so the data survives container replacement. These commands publish the app on the host’s loopback address.
 
 ```sh
-node scripts/app-version.cjs --changelog changelog.json
+node scripts/app-version.mts --changelog changelog.json
 docker build --tag virtue-crew .
 docker volume create virtue-crew-data
 docker run --detach --name virtue-crew --publish 127.0.0.1:8080:8080 --mount type=volume,source=virtue-crew-data,target=/data virtue-crew
