@@ -641,6 +641,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
   const phone = { viewport: { width: 320, height: 660 }, hasTouch: true, isMobile: true };
   const mobile = await browser.newContext(phone);
   const moderator = await browser.newContext(phone);
+  await mobile.addInitScript(() => { Math.random = () => .99; });
   const { origin } = app;
 
   async function expectActionRow(sheet: Locator, labels: string[]) {
@@ -717,6 +718,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     // Use a fresh page so compositor momentum from the swipe cannot affect the hold.
     const touchPage = await mobile.newPage();
     await touchPage.goto(`${origin}/chat/dm/${admin.id}`);
+    await expect(touchPage.getByRole('region', { name: 'Add a bio' })).toBeVisible();
     await expect(touchPage.getByText('Press and hold a message for actions.')).toBeVisible();
     await expect(touchPage.getByText('Reconnecting to chat…')).toHaveCount(0);
     const log = touchPage.getByRole('log');
@@ -1162,6 +1164,7 @@ app('Crew Chat keeps the mention list inside a short mobile chat panel', async (
   const phone = await browser.newPage({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 700 } });
   try {
     await phone.addInitScript(() => {
+      Math.random = () => 0;
       Object.defineProperty(Notification, 'permission', { value: 'denied' });
     });
     await expect(await phone.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
@@ -1199,6 +1202,21 @@ app('Crew Chat keeps the mention list inside a short mobile chat panel', async (
     await expect(draft).toHaveText(selectedHandle);
     await phone.locator('#root').evaluate(shell => shell.style.removeProperty('--chat-viewport-height'));
     await expect(reminder).toBeVisible();
+
+    await draft.fill('');
+    await reminder.getByRole('button', { name: 'Dismiss notification tip' }).click();
+    const bio = phone.getByRole('region', { name: 'Add a bio' });
+    await expect(bio).toBeVisible();
+    await phone.locator('#root').evaluate(shell => shell.style.setProperty('--chat-viewport-height', '300px'));
+    await draft.fill('@');
+    await expect(bio).toBeHidden();
+    await expect(list.getByRole('option', { name: /Aly/ })).toBeVisible();
+    await expect.poll(() => list.evaluate(node => {
+      const panel = node.closest('.chat-surface')!.getBoundingClientRect();
+      return Math.floor(node.getBoundingClientRect().top - panel.top);
+    })).toBeGreaterThanOrEqual(0);
+    await phone.locator('#root').evaluate(shell => shell.style.removeProperty('--chat-viewport-height'));
+    await expect(bio).toBeVisible();
   } finally {
     await phone.close();
   }
