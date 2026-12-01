@@ -1043,6 +1043,84 @@ app('crew profile controls share my selected contact details from the page and c
   }
 });
 
+app('chat photos can be removed and viewed without overflow', async ({ app, page, context }) => {
+  await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto(`${app.origin}/chat`);
+  const attach = page.getByRole('button', { name: 'Attach photo' });
+  await expect(attach).toHaveAttribute('title', 'Attach photo');
+  await expect(attach).toHaveText('');
+  const send = page.getByRole('button', { name: 'Send', exact: true });
+  await expect(send).toHaveAttribute('title', 'Send');
+  await expect(send).toHaveText('');
+  await expect(send.locator('svg')).toBeVisible();
+  for (const size of [{ width: 1440, height: 900 }, { width: 844, height: 390 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(size);
+    const editor = (await page.getByRole('textbox', { name: 'Message' }).boundingBox())!;
+    expect((await attach.boundingBox())!.x).toBeLessThan(editor.x);
+    expect((await page.getByRole('button', { name: 'Send', exact: true }).boundingBox())!.x).toBeGreaterThan(editor.x + editor.width);
+  }
+  for (const [index, [width, height]] of [[400, 1600], [1600, 400]].entries()) {
+    const data = await page.evaluate(([w, h]) => {
+      const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
+      canvas.getContext('2d')!.fillRect(0, 0, w, h);
+      return canvas.toDataURL('image/png').split(',')[1];
+    }, [width, height]);
+    const input = page.locator('input[type=file]');
+    await input.setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(data, 'base64') });
+    await expect(page.getByAltText('Photo to send')).toBeVisible();
+    await page.getByRole('button', { name: 'Remove photo' }).click();
+    await expect(page.getByAltText('Photo to send')).toHaveCount(0);
+    await input.setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(data, 'base64') });
+    if (index === 0) {
+      await page.route('**/api/chat/crew/messages', route => route.request().method() === 'POST'
+        ? route.fulfill({ status: 503, json: { message: 'Upload failed' } }) : route.fallback());
+      await page.getByRole('button', { name: 'Send', exact: true }).click();
+      await expect(page.getByRole('alert')).toContainText('Upload failed');
+      await expect(page.getByAltText('Photo to send')).toBeVisible();
+      await page.unroute('**/api/chat/crew/messages');
+    }
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'View photo' })).toHaveCount(index + 1);
+    const trigger = page.getByRole('button', { name: 'View photo' }).last();
+    await expect(trigger).toBeVisible();
+    await trigger.click();
+    const viewer = page.getByRole('dialog', { name: 'Photo viewer' });
+    const enlarged = viewer.getByAltText('Chat attachment enlarged');
+    await expect(enlarged).toBeVisible();
+    expect(await page.evaluate(() => document.body.style.overflow)).toBe('hidden');
+    for (const size of [{ width: 1440, height: 900 }, { width: 844, height: 390 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(size);
+      const dimensions = await enlarged.evaluate(element => {
+        const rect = element.getBoundingClientRect();
+        const dialog = element.closest('dialog')!;
+        return { width: rect.width, height: rect.height, left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, scroll: dialog.scrollWidth > dialog.clientWidth || dialog.scrollHeight > dialog.clientHeight };
+      });
+      expect.soft(dimensions.left).toBeGreaterThanOrEqual(size.width * .05 - 1);
+      expect.soft(dimensions.top).toBeGreaterThanOrEqual(size.height * .05 - 1);
+      expect.soft(dimensions.right).toBeLessThanOrEqual(size.width * .95 + 1);
+      expect.soft(dimensions.bottom).toBeLessThanOrEqual(size.height * .95 + 1);
+      expect.soft((dimensions.left + dimensions.right) / 2).toBeCloseTo(size.width / 2, 0);
+      expect.soft((dimensions.top + dimensions.bottom) / 2).toBeCloseTo(size.height / 2, 0);
+      expect(dimensions.width).toBeLessThanOrEqual(size.width * .9 + 1);
+      expect(dimensions.height).toBeLessThanOrEqual(size.height * .9 + 1);
+      expect(dimensions.width / dimensions.height).toBeCloseTo(width / height, 2);
+      expect(dimensions.scroll).toBe(false);
+    }
+    await enlarged.click();
+    await expect(viewer).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(viewer).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await viewer.click({ position: { x: 2, y: 2 } });
+    await expect(viewer).toHaveCount(0);
+    await trigger.click();
+    await page.getByRole('button', { name: 'Close photo' }).click();
+    await expect(viewer).toHaveCount(0);
+  }
+});
+
 app('the chat composer keeps plain-text edits through a retry and sends a message once', async ({ app, page, context }) => {
   await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(`${app.origin}/chat`);
