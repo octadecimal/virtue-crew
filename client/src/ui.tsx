@@ -1,5 +1,6 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as Switch from '@radix-ui/react-switch';
+import { Eye, EyeOff } from 'lucide-react';
 import { forwardRef, useEffect, useId, useState, type ComponentPropsWithoutRef, type FocusEvent, type ReactNode } from 'react';
 import { Link, type To } from 'react-router-dom';
 import { version } from '../../package.json';
@@ -78,7 +79,8 @@ export function Field({ label, optional, hint, ...control }: FieldProps) {
               autoCapitalize="none" autoCorrect="off" spellCheck={false} />
             <Button variant="password-toggle" aria-controls={inputId} disabled={props.disabled}
               onClick={() => setPasswordVisible((visible) => !visible)}>
-              {passwordVisible ? 'Hide' : 'Show'}<span className="sr-only"> {typeof label === 'string' ? label.toLowerCase() : 'password'}</span>
+              {passwordVisible ? <EyeOff size={20} aria-hidden="true" /> : <Eye size={20} aria-hidden="true" />}
+              <span className="sr-only">{passwordVisible ? 'Hide' : 'Show'} {typeof label === 'string' ? label.toLowerCase() : 'password'}</span>
             </Button>
           </div>
           {hintContent}
