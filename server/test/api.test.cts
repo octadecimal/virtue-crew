@@ -1102,6 +1102,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
       const expectedMembers = legacyMembers.map(member => ({
         ...member, setup_required: 0, setup_step: 0, setup_skipped_free_time: 0, setup_name_pending: 0,
         setup_on_next_open: 0, setup_at_crew_code: 0, last_active_at: null, mention_handle: member.id === 1 ? 'root' : 'alex',
+        notification_prompt_at: null,
       }));
       const expectedMessages = legacyMessages.map(message => ({
         ...message, edited_at: null, deleted_at: null, deleted_by_name: null, original_body_hash: null, kind: 'message',
@@ -1153,12 +1154,12 @@ test('upgrading chat and released databases applies only their missing migration
   const photos = 'ChatPhotos1760000000020';
   const reactions = 'ChatReactions1760000000020';
   const released = [setup, chat, push, crewCode, notificationSetup];
-  const recent = [...released, joinNotices, activity, mentions, lastActive, photos, reactions];
+  const recent = [...released, joinNotices, activity, mentions, lastActive, photos, reactions, 'NotificationReminders1760000000021'];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
     [...released, joinNotices, activity, mentions, photos], [...released, joinNotices, activity, reactions],
-    [...released, joinNotices, activity, mentions, photos, reactions], [...released, joinNotices, activity, lastActive]]) {
+    [...released, joinNotices, activity, mentions, photos, reactions], [...released, joinNotices, activity, lastActive], recent.slice(0, -1)]) {
     const missing = recent.filter(name => !applied.includes(name));
     const database = join(directory, applied.length + '-' + applied.at(-1) + '.sqlite');
     const branch = await new DataSource({
@@ -1188,6 +1189,8 @@ test('upgrading chat and released databases applies only their missing migration
         }]);
         assert.deepEqual(await db.query('SELECT public_key FROM push_identity'),
           applied.includes(push) ? [{ public_key: 'saved-public-key' }] : []);
+        assert.deepEqual(await db.query('SELECT notification_prompt_at FROM members'), [{ notification_prompt_at: null }]);
+        assert.deepEqual(await db.query('SELECT id FROM push_checkin_schedule'), []);
         assert.deepEqual(await db.query('SELECT body, deleted_at, deleted_by_name, kind FROM chat_messages'), [applied.includes(chat)
           ? { body: '', deleted_at: 2, deleted_by_name: 'Member', kind: 'message' }
           : { body: 'Message', deleted_at: null, deleted_by_name: null, kind: 'message' }]);

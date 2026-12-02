@@ -1,6 +1,7 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { requestError, requireJson, useAction, type ApiRequest } from './api';
-import { Button, Feedback, Setting } from './ui';
+import { automaticDialogBlockers, Button, Feedback, Setting } from './ui';
 
 const workerPath = '/notification-worker.js';
 export const notificationSummary = 'Want a heads-up when someone messages you, needs your RSVP, or a meetup is about to start? Choose what you’d like to hear about. You can change these anytime in Profile Settings.';
@@ -14,11 +15,80 @@ const settings = [
   ['confirmed', 'Confirmed meetup updates', 'When a meetup is confirmed or canceled, or its time or meeting spot changes.'],
   ['rsvp', 'RSVPs for meetups I organize', 'When someone adds, changes, or removes an RSVP for a meetup you organize.'],
   ['reminder', 'Starting-soon reminders (1 hour)', 'One hour before confirmed meetups you organize or mark as “Can make it” or “Maybe”.'],
+  ['checkin', 'Daily check-in reminders', 'A reminder at 8:30 am and 6:30 pm Las Vegas time to check in with your crew.'],
 ] as const;
 
 type NotificationCategory = typeof settings[number][0];
 type NotificationStatus = { categories: NotificationCategory[]; occupied?: boolean };
 type NotificationDevice = { publicKey: string; registration: ServiceWorkerRegistration; subscription: PushSubscription | null };
+
+const minute = 60_000;
+const hour = 60 * minute;
+const week = 7 * 24 * hour;
+
+export function NotificationPrompt({ api, memberId, paused }: { api: ApiRequest; memberId: number; paused: boolean }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const schedule = useRef({ nextCheck: 0, claimed: false });
+
+  useEffect(() => {
+    const node = dialog.current;
+    if (paused || !node) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const prompt = schedule.current;
+    let checking = false;
+    const canShow = () => document.visibilityState === 'visible' && !document.querySelector(automaticDialogBlockers);
+    const check = async () => {
+      if (checking || (!prompt.claimed && Date.now() < prompt.nextCheck) || !canShow()) return;
+      if (!prompt.claimed) {
+        checking = true;
+        const now = Date.now();
+        try {
+          const result = await api<{ show: boolean }>('/notifications/prompt', {
+            method: 'POST', headers: { 'X-Notification-Member-Id': String(memberId) }, signal,
+          });
+          if (signal.aborted) return;
+          prompt.claimed = Boolean(result?.show);
+          prompt.nextCheck = now + (prompt.claimed ? week : hour);
+        } catch {
+          if (!signal.aborted) prompt.nextCheck = now + minute;
+        } finally {
+          checking = false;
+        }
+      }
+      if (prompt.claimed && canShow()) {
+        prompt.claimed = false;
+        node.showModal();
+      }
+    };
+    const observer = new MutationObserver(check);
+    observer.observe(document.body, {
+      subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'data-state', 'data-release-editing'],
+    });
+    window.addEventListener('focus', check, { signal });
+    document.addEventListener('visibilitychange', check, { signal });
+    const interval = window.setInterval(check, minute);
+    void check();
+    return () => {
+      controller.abort();
+      observer.disconnect();
+      window.clearInterval(interval);
+    };
+  }, [api, memberId, paused]);
+
+  return paused ? null : (
+    <dialog className="dialog" ref={dialog} aria-labelledby="notification-prompt-title" aria-describedby="notification-prompt-copy">
+      <h2 id="notification-prompt-title" className="text-lg font-semibold">Stay in touch</h2>
+      <p id="notification-prompt-copy" className="mt-2">
+        Turn on notifications to keep up with your crew. Choose what you’d like to hear about in your profile.
+      </p>
+      <form method="dialog" className="dialog-actions">
+        <Button type="submit" variant="quiet">Not now</Button>
+        <Link className="button primary" to="/profile#notifications" onClick={() => dialog.current?.close()}>Choose notifications</Link>
+      </form>
+    </dialog>
+  );
+}
 
 declare global {
   interface Navigator {

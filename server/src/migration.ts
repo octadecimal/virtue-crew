@@ -628,3 +628,19 @@ export class ChatReactions1760000000020 implements MigrationInterface {
     await db.query('ALTER TABLE chat_messages DROP COLUMN reaction_revision');
   }
 }
+
+export class NotificationReminders1760000000021 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE members ADD COLUMN notification_prompt_at INTEGER');
+    await db.query(`CREATE TABLE push_checkin_schedule (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      last_slot INTEGER NOT NULL
+    )`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query("DELETE FROM push_jobs WHERE category = 'checkin'");
+    await db.query('DROP TABLE push_checkin_schedule');
+    await db.query('ALTER TABLE members DROP COLUMN notification_prompt_at');
+  }
+}

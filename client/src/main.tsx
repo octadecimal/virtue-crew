@@ -15,6 +15,7 @@ import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from 
 import { FreeTime } from './free-time';
 import { Meetup, Meetups, NewMeetup } from './meetups';
 import { revealNavigationLink, setupRedirect } from './navigation.ts';
+import { NotificationPrompt } from './notifications';
 import { PrivacyPolicy } from './privacy-policy';
 import { Profile } from './profile';
 import { SetupWizard } from './setup';
@@ -227,6 +228,8 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
         setBetaDismissed(true);
         focusContent();
       }} />}
+      <NotificationPrompt api={api} memberId={member.id} paused={member.setupRequired || member.setupOnNextOpen ||
+        (pathname === '/profile' && hash === '#notifications')} />
     </>
   );
 }

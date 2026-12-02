@@ -7,6 +7,8 @@ import { version } from '../../package.json';
 import { useAction } from './api';
 
 export const appVersion = import.meta.env.VITE_APP_VERSION || `${version}-dev`;
+export const formEditing = '[data-release-editing]';
+export const automaticDialogBlockers = `dialog[open], [role="alertdialog"][data-state="open"], ${formEditing}`;
 
 export function Brand({ to }: { to?: To }) {
   const name = <><span className="brand-mark" aria-hidden="true">✳</span>Virtue Crew</>;

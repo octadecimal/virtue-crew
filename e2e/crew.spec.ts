@@ -139,9 +139,14 @@ async function dismissBetaNotice(context: BrowserContext) {
   });
 }
 
+async function skipNotificationPrompt(context: BrowserContext) {
+  await context.route('**/api/notifications/prompt', route => route.fulfill({ json: { show: false } }));
+}
+
 const app = withApp.extend<{ appBrowser: Pick<Browser, 'newContext' | 'newPage'> }>({
   context: async ({ context }, use) => {
     await dismissBetaNotice(context);
+    await skipNotificationPrompt(context);
     await use(context);
   },
   appBrowser: async ({ browser }, use) => {
@@ -149,11 +154,13 @@ const app = withApp.extend<{ appBrowser: Pick<Browser, 'newContext' | 'newPage'>
       async newContext(options) {
         const context = await browser.newContext(options);
         await dismissBetaNotice(context);
+        await skipNotificationPrompt(context);
         return context;
       },
       async newPage(options) {
         const page = await browser.newPage(options);
         await dismissBetaNotice(page.context());
+        await skipNotificationPrompt(page.context());
         return page;
       },
     });
@@ -294,6 +301,7 @@ app('account deletion keeps confirmation open on errors and signs out after succ
 });
 
 withApp('the beta notice opens after setup, links to Dylan, and remembers only the current member’s opt-out', async ({ app, page }) => {
+  await skipNotificationPrompt(page.context());
   const origin = await app.configureRoot();
   const login = (name: string) => page.request.post(`${origin}/api/auth/login`, { data: { username: name, password } });
   const patchProfile = (data: { setupStep?: number; displayName?: string; aboutMe?: string }) => page.request.patch(`${origin}/api/me`, { data });
@@ -360,6 +368,32 @@ withApp('the beta notice opens after setup, links to Dylan, and remembers only t
   await expect(await login('dylanh')).toBeOK();
   await page.reload();
   await expect(notice).toBeVisible();
+});
+
+withApp('the weekly notification prompt waits for the beta notice and opens check-in settings', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${origin}/crew`);
+  const beta = page.getByRole('dialog', { name: 'Virtue Crew is in beta' });
+  const prompt = page.getByRole('dialog', { name: 'Stay in touch' });
+  await expect(beta).toBeVisible();
+  await expect(prompt).toBeHidden();
+  await beta.getByRole('checkbox', { name: 'Don’t show again' }).check();
+  await beta.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(prompt).toBeVisible();
+  await expect(prompt.getByRole('button', { name: 'Not now' })).toBeVisible();
+  await prompt.getByRole('link', { name: 'Choose notifications' }).click();
+  await expect(page).toHaveURL(`${origin}/profile#notifications`);
+  await expect(prompt).toBeHidden();
+  await expect(page.getByRole('heading', { name: 'Notifications', exact: true })).toBeFocused();
+  const checkIn = page.getByRole('switch', { name: 'Daily check-in reminders' });
+  await expect(checkIn).not.toBeChecked();
+  await expect(checkIn).toHaveAccessibleDescription(/8:30 am and 6:30 pm.*Las Vegas time/i);
+
+  const response = page.waitForResponse(`${origin}/api/notifications/prompt`);
+  await page.goto(`${origin}/crew`);
+  expect(await (await response).json()).toEqual({ show: false });
+  await expect(prompt).toBeHidden();
 });
 
 app('chat delivers messages live, fills gaps after reconnect, and opens private threads from profiles', async ({ app, appBrowser: browser }) => {
@@ -2102,6 +2136,7 @@ async function expectNotificationDescriptions(page: Page, settings: Locator) {
     ['Confirmed meetup updates', /confirmed or canceled.*time or meeting spot changes/i],
     ['RSVPs for meetups I organize', /adds, changes, or removes an RSVP/i],
     ['Starting-soon reminders (1 hour)', /one hour before confirmed meetups you organize.*can make it.*maybe/i],
+    ['Daily check-in reminders', /8:30 am and 6:30 pm.*Las Vegas time/i],
   ] as const) {
     await expect(settings.getByRole('switch', { name: label, exact: true })).toHaveAccessibleDescription(description);
     await expect(settings.getByText(description)).toBeVisible();
@@ -2383,7 +2418,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await resume.click();
   await expect(heading).toHaveText('Notifications');
   await expect(heading).toHaveAccessibleDescription('Step 9 of 9');
-  await expect(page.getByRole('switch')).toHaveCount(8);
+  await expect(page.getByRole('switch')).toHaveCount(9);
   await expectNotificationDescriptions(page, page.getByRole('region', { name: 'Notifications', exact: true }));
   await expect(page.getByRole('switch', { checked: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Finish setup', exact: true }).click();
@@ -2823,7 +2858,7 @@ app('notification switches request permission only when enabled and save device 
   const direct = settings.getByRole('switch', { name: 'Direct messages', exact: true });
   const reminders = settings.getByRole('switch', { name: 'Starting-soon reminders (1 hour)', exact: true });
   const mentions = settings.getByRole('switch', { name: 'Chat mentions', exact: true });
-  await expect(settings.getByRole('switch')).toHaveCount(8, { timeout: 3000 });
+  await expect(settings.getByRole('switch')).toHaveCount(9, { timeout: 3000 });
   await expectNotificationDescriptions(page, settings);
   await expect(settings.getByRole('switch', { checked: true })).toHaveCount(0);
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
@@ -2883,6 +2918,16 @@ app('notification switches request permission only when enabled and save device 
   await page.reload();
   await expect(mentions).toBeChecked();
   await expect(crew).not.toBeChecked();
+
+  const checkIn = settings.getByRole('switch', { name: 'Daily check-in reminders' });
+  await checkIn.click();
+  await expect(checkIn).toBeChecked();
+  expect(categories).toEqual(['reminder', 'mention', 'checkin']);
+  await page.reload();
+  await expect(checkIn).toBeChecked();
+  await checkIn.click();
+  await expect(checkIn).not.toBeChecked();
+  expect(categories).toEqual(['reminder', 'mention']);
 
   await openProfileTab(page, 'Account');
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
