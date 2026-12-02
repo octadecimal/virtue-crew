@@ -1,6 +1,6 @@
 import { useHookstate, type Immutable, type State } from '@hookstate/core';
-import { Plus, X } from 'lucide-react';
-import { useId, useRef, useState, type ChangeEvent, type ChangeEventHandler, type FormEvent } from 'react';
+import { Lock, Plus, X } from 'lucide-react';
+import { useId, useRef, useState, type ChangeEvent, type ChangeEventHandler, type ComponentPropsWithoutRef, type FormEvent } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { useAction, useResource, type ApiRequest } from './api';
 import type { AppContext } from './app-types';
@@ -37,7 +37,15 @@ export function FreeTime() {
   return (
     <>
       <Intro title="My Free Time"
-        summary="Set the hours you’re usually free and add extra windows for specific dates. Meetups use your saved hours to find times that work for the crew." />
+        summary="Set the hours you’re usually free and add extra windows for specific dates. Meetups use your saved hours to find times that work for the crew.">
+        <div className="mt-4 flex items-start gap-3 rounded-xl border border-primary/25 bg-primary/10 px-4 py-3">
+          <Lock aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
+          <div>
+            <h2>Your schedule is private</h2>
+            <p className="mt-1 text-xs text-muted">No one else can see your saved hours.</p>
+          </div>
+        </div>
+      </Intro>
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
       {data && <FreeTimeEditor data={data} api={api} save={save} onZoneSave={(homeTimeZone) => {
@@ -54,6 +62,7 @@ type FreeTimeEditorProps = {
 };
 
 export function FreeTimeEditor({ data, api, save, onSave, onZoneSave, formId }: FreeTimeEditorProps) {
+  const { showSaveSuccess } = useOutletContext<AppContext>();
   // Keep an open draft in its original zone so travel cannot reinterpret unsaved hours.
   const [inputTimeZone] = useState(deviceTimeZone);
   const [homeTimeZone, setHomeTimeZone] = useState(data.homeTimeZone);
@@ -104,7 +113,7 @@ export function FreeTimeEditor({ data, api, save, onSave, onZoneSave, formId }: 
       const add = [...current.windows].filter(([key]) => !previous.windows.has(key)).map(([, window]) => window);
       const remove = [...previous.windows].filter(([key]) => !current.windows.has(key)).map(([, window]) => window);
       const weeklyChanged = current.weekly !== previous.weekly;
-      if (add.length || remove.length || weeklyChanged || zoneChanged) {
+      if (!inSetup || add.length || remove.length || weeklyChanged || zoneChanged) {
         await api('/me/availability', { method: 'PATCH', body: {
           add, remove, weekly: weeklyChanged ? rules : undefined, ...(zoneChanged && { homeTimeZone }),
         } });
@@ -113,7 +122,8 @@ export function FreeTimeEditor({ data, api, save, onSave, onZoneSave, formId }: 
       }
       baseline.current = draft;
       await onSave?.(rules.length > 0 || dates.some(({ end }) => Date.parse(end) > Date.now()));
-    }, onSave ? '' : 'Free time saved.');
+      if (!inSetup) showSaveSuccess('Free time saved.');
+    });
   }
 
   return (
@@ -160,10 +170,9 @@ export function FreeTimeEditor({ data, api, save, onSave, onZoneSave, formId }: 
       {!onSave && (
         <div>
           <div className="form-actions mt-0">
-            <Button type="submit" disabled={save.pending}>Save free time</Button>
-            <p className="hint">Your exact hours stay private. The crew sees suggested times.</p>
+            <Button type="submit" disabled={save.pending}>{save.pending ? 'Saving…' : 'Save free time'}</Button>
           </div>
-          <Feedback action={save} />
+          <Feedback action={save} showPending={false} />
         </div>
       )}
     </form>

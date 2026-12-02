@@ -15,10 +15,11 @@ import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from 
 import { FreeTime } from './free-time';
 import { Meetup, Meetups, NewMeetup } from './meetups';
 import { revealNavigationLink, setupRedirect } from './navigation.ts';
+import { NotificationPrompt } from './notifications';
 import { PrivacyPolicy } from './privacy-policy';
 import { Profile } from './profile';
 import { SetupWizard } from './setup';
-import { Avatar, Brand, Button, Intro, Loading, RequestError } from './ui';
+import { Avatar, Brand, Button, Intro, Loading, RequestError, SaveToast, type SaveNotice } from './ui';
 import './styles.css';
 
 const navigation = [
@@ -127,12 +128,51 @@ function Protected({ member, ...props }: Pick<AppContext, 'api' | 'setMember'> &
 function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMember' | 'api'>) {
   const { pathname, hash, state }: { pathname: string; hash: string; state: unknown } = useLocation();
   const setupComplete = state !== null && typeof state === 'object' && 'setupComplete' in state && Boolean(state.setupComplete);
-  const setup = useMatch('/setup');
+  const setup = Boolean(useMatch('/setup'));
   const section = pathname.split('/')[1].toLowerCase() || 'meetups';
   const crew = useResource<CrewPerson[]>('/crew', api);
   const [betaDismissed, setBetaDismissed] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<SaveNotice | null>(null);
+  const showSaveSuccess = useCallback((message: string) => {
+    setSaveNotice(previous => ({ message, id: (previous?.id ?? 0) + 1 }));
+  }, []);
+  const dismissSaveNotice = useCallback((notice: SaveNotice) => {
+    setSaveNotice(current => current === notice ? null : current);
+  }, []);
   const main = useRef<HTMLElement>(null);
   const focusContent = () => main.current?.focus({ preventScroll: true });
+
+  useEffect(() => {
+    setSaveNotice(null);
+  }, [setup]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let lastReport = -Infinity;
+    function reportActivity() {
+      const now = performance.now();
+      if (document.visibilityState !== 'visible' || !document.hasFocus() || now - lastReport < 60_000) return;
+      lastReport = now;
+      void request('/auth/activity', {
+        method: 'POST', keepalive: true, headers: { 'X-Activity-Member-Id': String(member.id) },
+      }).catch(() => {
+        // A missed activity report should never interrupt app use.
+      });
+    }
+    function onInteraction(event: Event) {
+      if (event.isTrusted) reportActivity();
+    }
+
+    document.addEventListener('visibilitychange', reportActivity, { signal });
+    window.addEventListener('focus', reportActivity, { signal });
+    window.addEventListener('pageshow', reportActivity, { signal });
+    for (const type of ['pointerdown', 'click', 'keydown', 'wheel']) {
+      window.addEventListener(type, onInteraction, { signal, capture: true, passive: true });
+    }
+    reportActivity();
+    return () => controller.abort();
+  }, [member.id]);
 
   useEffect(() => {
     main.current?.focus({ preventScroll: true });
@@ -162,8 +202,8 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
     };
   }, [section]);
 
-  const context: AppContext = { member, setMember, api, crew, focusContent };
-  const releaseUpdate = <ReleaseUpdate paused={Boolean(setup)} />;
+  const context: AppContext = { member, setMember, api, crew, focusContent, showSaveSuccess };
+  const releaseUpdate = <ReleaseUpdate paused={setup} />;
   if (setup) return <>{releaseUpdate}<Outlet context={context} /></>;
 
   return (
@@ -183,10 +223,13 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
         <Outlet context={context} />
       </main>
       <Navigation className="mobile-tabbar" section={section} isAdmin={member.isAdmin} mobile />
+      <SaveToast notice={saveNotice} onDismiss={dismissSaveNotice} aboveProfileSave={section === 'profile'} />
       {!betaDismissed && <BetaNotice member={member} onClose={() => {
         setBetaDismissed(true);
         focusContent();
       }} />}
+      <NotificationPrompt api={api} memberId={member.id} paused={member.setupRequired || member.setupOnNextOpen ||
+        (pathname === '/profile' && hash === '#notifications')} />
     </>
   );
 }

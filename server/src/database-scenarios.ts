@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { EntityManager } from 'typeorm';
 import { partitionWeeklyRules } from './availability';
 import { hashPassword } from './credentials';
+import { assignMentionHandle } from './mention-handles';
 import { storePhoto } from './profile-photo';
 import { day, legacyTimeZone, minute, zonedDate, zonedTime } from './schedule';
 
@@ -100,6 +101,7 @@ async function prepareCrewDemo(password: string) {
         JSON.stringify(member.weekly), Number(Boolean(member.admin)), Number(!member.inactive),
         JSON.stringify(Object.keys(seedFieldDefaults(''))), JSON.stringify(member.weekly), legacyTimeZone,
       ]);
+      await assignMentionHandle(db, inserted.id, member.name);
       ids.push(inserted.id);
       if (member.photo) {
         await storePhoto(db, inserted.id, await readFile(join(__dirname, 'assets', `${member.photo}.jpg`)), true);

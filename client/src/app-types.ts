@@ -32,6 +32,7 @@ export interface Member {
 export interface CrewMember {
   id: number;
   displayName: string;
+  mentionHandle?: string | null;
   photoUrl: string | null;
   phone: string | null;
   email: string | null;
@@ -47,4 +48,5 @@ export interface AppContext {
   api: ApiRequest;
   crew: ReturnType<typeof useResource<CrewMember[]>>;
   focusContent: () => void;
+  showSaveSuccess: (message: string) => void;
 }
