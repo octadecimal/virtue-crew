@@ -249,16 +249,13 @@ function MeetupFields({ form, disabled }: { form: State<MeetupForm>; disabled?: 
   return <>
     <Field label="Title" name="title" required maxLength={120} disabled={disabled} value={form.title.get()}
       onChange={(event) => form.title.set(event.target.value)} />
-    <Field as="textarea" label="Description" name="description" optional rows={4} maxLength={meetupDescriptionMaxLength}
-      className="resize-y" disabled={disabled} value={form.description.get()}
-      onChange={(event) => form.description.set(event.target.value)} />
     <fieldset disabled={disabled} className="min-w-0">
       <legend className="mb-1.5 text-xs font-semibold">Meetup Type</legend>
-      <div className="inline-grid grid-cols-2 rounded-lg border border-input bg-card p-0.5">
-        {(['inPerson', 'virtual'] as const).map(type => <label key={type}>
+      <div className="grid w-full grid-cols-2 rounded-lg border border-input bg-card p-0.5">
+        {(['inPerson', 'virtual'] as const).map(type => <label key={type} className="min-w-0">
           <input className="peer sr-only" type="radio" name="meetupType" value={type}
             checked={form.meetupType.get() === type} onChange={() => form.meetupType.set(type)} />
-          <span className="button cursor-pointer text-muted hover:text-foreground peer-checked:bg-secondary
+          <span className="button w-full cursor-pointer text-muted hover:text-foreground peer-checked:bg-secondary
             peer-checked:text-foreground peer-focus-visible:outline peer-focus-visible:outline-2
             peer-focus-visible:outline-ring peer-disabled:cursor-not-allowed peer-disabled:opacity-60">
             {meetupTypeLabels[type]}
@@ -266,6 +263,9 @@ function MeetupFields({ form, disabled }: { form: State<MeetupForm>; disabled?: 
         </label>)}
       </div>
     </fieldset>
+    <Field as="textarea" label="Description" name="description" optional rows={4} maxLength={meetupDescriptionMaxLength}
+      className="resize-y" disabled={disabled} value={form.description.get()}
+      onChange={(event) => form.description.set(event.target.value)} />
     {form.meetupType.get() === 'inPerson'
       ? <Field label="Location" name="meetingSpot" optional maxLength={200} disabled={disabled} value={form.meetingSpot.get()}
           onChange={(event) => form.meetingSpot.set(event.target.value)} />
