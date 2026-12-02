@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 
 type Commit = { subject: string; message: string };
-type Release = { version: string; date: string; changes: string[] };
+type Release = { version: string; date: string; changes: string[] } & ({ prNumber: number } | { commitSha: string });
 
 const [argument, changelogPath, changelogBaseline] = process.argv.slice(2);
 const writeChangelog = argument === '--changelog';
@@ -36,10 +36,15 @@ function commitsIn(revisions: string) {
 }
 
 function addRelease(commit: string, commits: Commit[]) {
+  const [date, parents, subject] = git('show', '-s', '--format=%cs%x00%P%x00%s', commit).split('\0');
+  const pr = parents.includes(' ')
+    ? /^Merge pull request #([1-9]\d*)(?=$|[ :])/.exec(subject)
+    : / \(#([1-9]\d*)\)$/.exec(subject);
   changelog.push({
     version: version.join('.'),
-    date: git('show', '-s', '--format=%cs', commit),
+    date,
     changes: commits.map(({ subject }) => subject),
+    ...(pr ? { prNumber: Number(pr[1]) } : { commitSha: commit }),
   });
 }
 
