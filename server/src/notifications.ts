@@ -10,7 +10,7 @@ import { Accounts, sessionHash } from './auth';
 import { Database } from './database';
 import { flag, object } from './input';
 import { rootUsername } from './root-admin';
-import { day, minute, optionalTimeZone, pacificZone, wallMinute } from './schedule';
+import { day, legacyTimeZone, minute, optionalTimeZone, wallMinute } from './schedule';
 
 const categories = ['direct', 'crew', 'mention', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin'] as const;
 export type NotificationCategory = typeof categories[number];
@@ -485,7 +485,7 @@ export class NotificationController {
         ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth,
           categories = excluded.categories, expires_at = excluded.expires_at, time_zone = excluded.time_zone RETURNING id
       `, [incoming.endpoint, member.id, hash, incoming.p256dh, incoming.auth, JSON.stringify(selected), incoming.expiresAt,
-        timeZone ?? previous?.time_zone ?? pacificZone]);
+        timeZone ?? previous?.time_zone ?? legacyTimeZone]);
       await db.query("DELETE FROM push_jobs WHERE subscription_id = ? AND category <> 'test' AND category NOT IN (SELECT value FROM json_each(?))",
         [saved.id, JSON.stringify(selected)]);
       return { categories: selected };

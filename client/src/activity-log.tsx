@@ -3,7 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import { requireJson, useAction, useResource, type RequestOptions } from './api';
 import type { AppContext } from './app-types';
 import { moderationReasons } from './moderation';
-import { pacificTimestamp } from './time.ts';
+import { localTimestamp } from './time.ts';
 import { Button, Field, Loading, RequestError } from './ui';
 
 const eventTitles = {
@@ -83,7 +83,7 @@ function ActivityResults({ name }: { name: string }) {
           <li key={event.id} className="panel">
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
               <h3>{eventTitles[event.type]}</h3>
-              <time className="hint" dateTime={new Date(event.createdAt).toISOString()}>{pacificTimestamp(event.createdAt)}</time>
+              <time className="hint" dateTime={new Date(event.createdAt).toISOString()}>{localTimestamp(event.createdAt)}</time>
             </div>
             <dl className="invite-meta">
               <div><dt>Account ID</dt> <dd>{event.accountId}</dd></div>

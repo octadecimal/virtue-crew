@@ -223,6 +223,7 @@ test('check-in reminders follow each device’s wall time and send once per loca
     { name: 'expired-subscription', categories: ['checkin'], expires: Date.now() },
   ].map(device => ({ ...device, push: subscription(device.name), token: newToken() }));
   await db.run(async tx => {
+    await tx.query("UPDATE members SET home_time_zone = 'America/New_York' WHERE id = 1");
     for (const device of devices) {
       const hash = tokenHash(device.token);
       await tx.query('INSERT INTO sessions VALUES (?, 1, ?)', [hash, device.sessionExpires ?? at('2026-03-11T00:00:00Z')]);
@@ -365,7 +366,7 @@ test('upgrading check-in reminders retains the previous slot for opted-in device
   const path = join(directory, 'legacy.sqlite');
   const legacy = await new DataSource({
     type: 'better-sqlite3', database: path, migrationsRun: true,
-    migrations: Object.values(migrations).filter(migration => migration.name !== 'DeviceCheckinTimeZones1760000000023'),
+    migrations: Object.values(migrations).filter(migration => migration !== migrations.DeviceCheckinTimeZones1760000000024),
   }).initialize();
   const devices = [subscription('previous-checkin'), subscription('new-checkin')];
   try {
@@ -489,7 +490,7 @@ test('admins see opted-in members and can queue a test for just the selected mem
 test('upgrading either branch preserves setup progress, sessions and existing push keys', async t => {
   const {
     MemberSetupOnNextOpen1760000000015, MemberSetupCrewCode1760000000016,
-    PushNotifications1760000000015, MemberNotificationSetup1760000000016, DeviceCheckinTimeZones1760000000023,
+    PushNotifications1760000000015, MemberNotificationSetup1760000000016, DeviceCheckinTimeZones1760000000024,
   } = migrations;
   for (const setupFirst of [true, false]) {
     await t.test(setupFirst ? 'existing setup improvements' : 'existing notifications', async sub => {
@@ -497,7 +498,7 @@ test('upgrading either branch preserves setup progress, sessions and existing pu
       sub.after(() => rm(directory, { recursive: true, force: true }));
       const path = join(directory, 'setup.sqlite');
       const pending: (new () => MigrationInterface)[] = setupFirst
-        ? [PushNotifications1760000000015, MemberNotificationSetup1760000000016, DeviceCheckinTimeZones1760000000023]
+        ? [PushNotifications1760000000015, MemberNotificationSetup1760000000016, DeviceCheckinTimeZones1760000000024]
         : [MemberSetupOnNextOpen1760000000015, MemberSetupCrewCode1760000000016];
       const legacy = await new DataSource({
         type: 'better-sqlite3', database: path, migrationsRun: true,

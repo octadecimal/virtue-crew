@@ -5,7 +5,7 @@ import { partitionWeeklyRules } from './availability';
 import { hashPassword } from './credentials';
 import { assignMentionHandle } from './mention-handles';
 import { storePhoto } from './profile-photo';
-import { day, minute, pacificDate, pacificTime } from './schedule';
+import { day, legacyTimeZone, minute, zonedDate, zonedTime } from './schedule';
 
 const [sun, mon, tue, wed, thu, fri, sat] = [0, 1, 2, 3, 4, 5, 6];
 const [northwest, southwest, eastside, henderson] = ['Northwest', 'Southwest', 'Eastside', 'Henderson'];
@@ -15,13 +15,13 @@ const seedFieldDefaults = (username: string) => ({
 });
 
 function crewDemo(now: number) {
-  const today = pacificDate(now);
+  const today = zonedDate(now, legacyTimeZone);
   const monday = today + (7 - ((new Date(today).getUTCDay() + 6) % 7)) * day;
   const wallDate = (weekday: number) => monday + ((weekday + 6) % 7) * day;
   const date = (weekday: number) => new Date(wallDate(weekday)).toISOString().slice(0, 10);
   const time = (weekday: number, clock: string) => {
     const [hours, minutes] = clock.split(':').map(Number);
-    return pacificTime(wallDate(weekday) + (hours * 60 + minutes) * minute);
+    return zonedTime(wallDate(weekday) + (hours * 60 + minutes) * minute, legacyTimeZone);
   };
   const weekly = (days: number[], start: string, end: string, exceptions: {
     date: string; start: string | null; end: string | null;
@@ -92,14 +92,14 @@ async function prepareCrewDemo(password: string) {
       const number = String(index + 1).padStart(2, '0');
       const [inserted] = await db.query<{ id: number }[]>(`
         INSERT INTO members(username, password_hash, display_name, phone, email, phone_audience, share_phone, share_chat, areas,
-          weekly_availability, is_admin, active, has_edited_profile, is_seeded, seed_password, seed_fields, seed_weekly_rules)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, ?, ?) RETURNING id
+          weekly_availability, is_admin, active, has_edited_profile, is_seeded, seed_password, seed_fields, seed_weekly_rules, home_time_zone)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, ?, ?, ?) RETURNING id
       `, [
         'demo' + number, hashes[index], member.name, member.phone === 'blank' ? '' : '+170255501' + number,
         member.email ?? '', member.phone === undefined ? 'everyone' : 'onlyMe', Number(member.phone === undefined),
         Number(!member.chatOff), JSON.stringify(member.areas),
         JSON.stringify(member.weekly), Number(Boolean(member.admin)), Number(!member.inactive),
-        JSON.stringify(Object.keys(seedFieldDefaults(''))), JSON.stringify(member.weekly),
+        JSON.stringify(Object.keys(seedFieldDefaults(''))), JSON.stringify(member.weekly), legacyTimeZone,
       ]);
       await assignMentionHandle(db, inserted.id, member.name);
       ids.push(inserted.id);

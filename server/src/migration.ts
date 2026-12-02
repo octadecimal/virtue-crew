@@ -1,7 +1,7 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 import { backfillMentionHandles } from './mention-handles';
 import { rootUsername } from './root-admin';
-import { formatMeetupTime, minute, wallMinute } from './schedule';
+import { formatMeetupTime, legacyTimeZone, minute, wallMinute } from './schedule';
 
 export class InitialSchema1760000000000 implements MigrationInterface {
   async up(db: QueryRunner) {
@@ -497,7 +497,7 @@ export class PushNotifications1760000000015 implements MigrationInterface {
       const tag = `meetup-${reminder.meetup_id}`;
       const at = reminder.confirmed_start - 60 * minute;
       const payload = JSON.stringify({
-        title: 'Meetup reminder', body: `${reminder.title} starts at ${formatMeetupTime(reminder.confirmed_start)}.`,
+        title: 'Meetup reminder', body: `${reminder.title} starts at ${formatMeetupTime(reminder.confirmed_start, legacyTimeZone)}.`,
         url: `/meetups/${reminder.meetup_id}`, tag, memberId: reminder.member_id,
       });
       await db.query(`
@@ -662,7 +662,20 @@ export class MemberReminders1760000000022 implements MigrationInterface {
   }
 }
 
-export class DeviceCheckinTimeZones1760000000023 implements MigrationInterface {
+export class ScheduleTimeZones1760000000023 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE members ADD COLUMN home_time_zone TEXT');
+    await db.query("UPDATE members SET home_time_zone = 'America/Los_Angeles'");
+    await db.query("ALTER TABLE meetups ADD COLUMN planning_time_zone TEXT NOT NULL DEFAULT 'America/Los_Angeles'");
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE meetups DROP COLUMN planning_time_zone');
+    await db.query('ALTER TABLE members DROP COLUMN home_time_zone');
+  }
+}
+
+export class DeviceCheckinTimeZones1760000000024 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query("ALTER TABLE push_subscriptions ADD COLUMN time_zone TEXT NOT NULL DEFAULT 'America/Los_Angeles'");
     await db.query(`CREATE TABLE push_checkin_slots (
@@ -682,7 +695,7 @@ export class DeviceCheckinTimeZones1760000000023 implements MigrationInterface {
         INSERT INTO push_checkin_slots(session_hash, slot)
         SELECT p.session_hash, ? FROM push_subscriptions p
         WHERE EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = 'checkin')
-      `, [wallMinute(previous.last_slot, 'America/Los_Angeles')]);
+      `, [wallMinute(previous.last_slot, legacyTimeZone)]);
     }
   }
 

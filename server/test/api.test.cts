@@ -20,7 +20,7 @@ const {
   InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
   MemberLastLogin1760000000003, MemberProfileEdited1760000000004, MemberEmail1760000000005,
 }: typeof import('../src/migration.js') = require('../dist/migration.js');
-const { day, minute, pacificTime }: typeof import('../src/schedule.js') = require('../dist/schedule.js');
+const { day, legacyTimeZone, minute, zonedTime }: typeof import('../src/schedule.js') = require('../dist/schedule.js');
 
 const migrationTypes: typeof import('../src/migration.js') = require('../dist/migration.js');
 
@@ -304,7 +304,9 @@ test('meetup push follows the invitation, votes, confirmation, and reminder life
   const recipients = async (category: string) => (await inCategory(category)).map(row => row.member_id);
   const write = <P extends string, M extends string = 'POST'>(path: P, cookie: Session, body: unknown, method?: M) => call(path, { method: method ?? 'POST' as M, cookie, body });
   const dates = { startDate: '2026-11-01', endDate: '2026-11-01' };
-  const created = await write('/meetups', admin, { ...dates, title: 'Crew coffee', description: 'Private notes', durationMinutes: 60 });
+  const created = await write('/meetups', admin, {
+    ...dates, title: 'Crew coffee', description: 'Private notes', durationMinutes: 60, planningTimeZone: 'America/New_York',
+  });
   assert.equal(created.status, 201);
   const meetup = `/meetups/${created.data.id}` as const;
   assert.deepEqual(await recipients('invitation'), [2, 3, 4]);
@@ -318,7 +320,7 @@ test('meetup push follows the invitation, votes, confirmation, and reminder life
   const confirm = (proposalVersion: number) => write(`${meetup}/confirm`, admin, { proposalVersion, meetingSpot: 'Library lobby' });
   assert.equal((await propose(first, 0)).status, 204);
   assert.deepEqual(await recipients('proposal'), [2, 3, 4]);
-  assert.ok((await inCategory('proposal')).every(row => /Crew coffee.*11:00 AM/.test(row.payload.body)));
+  assert.ok((await inCategory('proposal')).every(row => /Crew coffee.*2:00 PM.*America\/New_York/.test(row.payload.body)));
   assert.equal((await vote(yes, 'maybe', 1)).status, 204);
   assert.equal((await vote(no, 'no', 1)).status, 204);
   assert.equal((await vote(yes, 'maybe', 1)).status, 204);
@@ -331,7 +333,8 @@ test('meetup push follows the invitation, votes, confirmation, and reminder life
   assert.equal((await vote(no, 'no', 2)).status, 204);
   assert.equal((await confirm(2)).status, 204);
   assert.deepEqual(await recipients('confirmed'), [2, 4]);
-  assert.ok((await inCategory('confirmed')).every(row => /Crew coffee.*12:00 PM.*Library lobby/.test(row.payload.body)));
+  assert.ok((await inCategory('confirmed')).every(row => /Crew coffee.*3:00 PM.*America\/New_York.*Library lobby/.test(row.payload.body)));
+  assert.ok((await inCategory('reminder')).every(row => /3:00 PM.*America\/New_York/.test(row.payload.body)));
   assert.deepEqual((await inCategory('reminder')).map(row => [row.member_id, row.deliver_at, row.payload.url]),
     [[1, Date.parse(second) - 3_600_000, meetup], [2, Date.parse(second) - 3_600_000, meetup]]);
   assert.doesNotMatch(JSON.stringify(await jobs()), /Private notes/);
@@ -610,12 +613,14 @@ test('the operator verifier provisions root on populated and recreated databases
 
   await t.test('provisions a separate administrator using only the operator password', async sub => {
     const call = await start(sub, path, undefined, verifierPath);
-    const auth = await login(call, root);
+    const auth = await login(call, { ...root, deviceTimeZone: 'Asia/Tokyo' });
     assert.equal(auth.status, 204);
     rootSession = auth.cookie;
-    const admin = await login(call, adminCredentials);
+    assert.equal((await call('/me', { cookie: rootSession })).data.homeTimeZone, 'Asia/Tokyo');
+    const admin = await login(call, { ...adminCredentials, deviceTimeZone: 'America/New_York' });
     assert.equal(admin.status, 204);
     adminSession = admin.cookie;
+    assert.equal((await call('/me', { cookie: adminSession })).data.homeTimeZone, 'America/New_York');
     const { data: members } = await call('/admin/members', { cookie: rootSession });
     const provisioned = members.find(member => member.username === 'dylanh');
     assert.ok(provisioned);
@@ -636,6 +641,7 @@ test('the operator verifier provisions root on populated and recreated databases
     const me = await call('/me', { cookie: rootSession });
     assert.equal(me.status, 200);
     assert.equal(me.data.id, rootId);
+    assert.equal(me.data.homeTimeZone, 'Asia/Tokyo');
     const db = await openDatabase(path);
     try {
       const [member] = await db.run(sql => sql.query('SELECT * FROM members WHERE id = ?', [rootId]));
@@ -888,11 +894,12 @@ test('admins can create ordinary members without an invitation or session', asyn
   assert.equal((await create(admin, { ...valid, username: 'MANUAL-USER' })).status, 409);
   assert.deepEqual((await call('/admin/links', { cookie: admin })).data, beforeLinks);
   assert.equal((await call('/me', { cookie: admin })).status, 200);
-  const login = await call('/auth/login', { method: 'POST', body });
+  const login = await call('/auth/login', { method: 'POST', body: { ...body, deviceTimeZone: 'Asia/Tokyo' } });
   assert.equal(login.status, 204);
   const member = (await call('/me', { cookie: login.cookie })).data;
   assert.equal(member.username, body.username);
   assert.equal(member.displayName, 'Manual Member');
+  assert.equal(member.homeTimeZone, 'Asia/Tokyo');
   assert.equal(member.isAdmin, false);
   const { data: crew } = await call('/crew', { cookie: peer });
   assert.deepEqual(crew.find(person => person.id === member.id), {
@@ -1157,8 +1164,10 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
       const expectedMembers = legacyMembers.map(member => ({
         ...member, setup_required: 0, setup_step: 0, setup_skipped_free_time: 0, setup_name_pending: 0,
         setup_on_next_open: 0, setup_at_crew_code: 0, last_active_at: null, mention_handle: member.id === 1 ? 'root' : 'alex',
-        notification_prompt_at: null,
+        notification_prompt_at: null, home_time_zone: legacyTimeZone,
       }));
+      const meetupsIndex = tables.indexOf('meetups') - 1;
+      linkedRecords[meetupsIndex] = linkedRecords[meetupsIndex].map(meetup => ({ ...meetup, planning_time_zone: legacyTimeZone }));
       const expectedMessages = legacyMessages.map(message => ({
         ...message, edited_at: null, deleted_at: null, deleted_by_name: null, original_body_hash: null, kind: 'message',
         mentions_json: '[]', photo_hash: null, reaction_revision: 0,
@@ -1212,14 +1221,17 @@ test('upgrading chat and released databases applies only their missing migration
   const masterMigrations = [...released, joinNotices, activity, mentions, lastActive, photos, reactions, 'NotificationReminders1760000000021'];
   const legacyReminders = 'MemberReminders1760000000019';
   const reminders = 'MemberReminders1760000000022';
-  const recent = [...masterMigrations, reminders, 'DeviceCheckinTimeZones1760000000023'];
+  const recent = [...masterMigrations, reminders];
+  const scheduleTimeZones = 'ScheduleTimeZones1760000000023';
+  const scheduleRelease = [...recent, scheduleTimeZones];
+  const current = [...scheduleRelease, 'DeviceCheckinTimeZones1760000000024'];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
     [...released, joinNotices, activity, mentions, photos], [...released, joinNotices, activity, reactions],
     [...released, joinNotices, activity, mentions, photos, reactions], [...released, joinNotices, activity, lastActive], masterMigrations.slice(0, -1), masterMigrations,
-    [...released, joinNotices, activity, legacyReminders]]) {
-    const missing = recent.filter(name => !applied.includes(name));
+    recent, scheduleRelease, current, [...released, joinNotices, activity, legacyReminders]]) {
+    const missing = current.filter(name => !applied.includes(name));
     const hasLegacyReminders = applied.includes(legacyReminders);
     class PreviewMemberReminders extends migrationTypes.MemberReminders1760000000022 { name = legacyReminders; }
     const database = join(directory, applied.length + '-' + applied.at(-1) + '.sqlite');
@@ -1239,6 +1251,7 @@ test('upgrading chat and released databases applies only their missing migration
       if (applied.includes(push)) await branch.query("INSERT INTO push_identity VALUES (1, 'saved-public-key', 'saved-private-key')");
       if (applied.includes(notificationSetup)) await branch.query('UPDATE members SET setup_step = 8');
       if (applied.includes(lastActive)) await branch.query('UPDATE members SET last_active_at = 123');
+      if (applied.includes(scheduleTimeZones)) await branch.query("UPDATE members SET home_time_zone = 'America/Chicago'");
       if (hasLegacyReminders) await branch.query("INSERT INTO member_reminders(id, member_id, kind) VALUES (42, 1, 'schedule')");
     } finally {
       await branch.destroy();
@@ -1256,6 +1269,9 @@ test('upgrading chat and released databases applies only their missing migration
           applied.includes(push) ? [{ public_key: 'saved-public-key' }] : []);
         assert.deepEqual(await db.query('SELECT notification_prompt_at FROM members'), [{ notification_prompt_at: null }]);
         assert.deepEqual(await db.query('SELECT id FROM push_checkin_schedule'), []);
+        assert.deepEqual(await db.query('SELECT session_hash FROM push_checkin_slots'), []);
+        assert.deepEqual(await db.query('SELECT home_time_zone FROM members'),
+          [{ home_time_zone: applied.includes(scheduleTimeZones) ? 'America/Chicago' : 'America/Los_Angeles' }]);
         assert.deepEqual(await db.query('SELECT id, member_id, kind FROM member_reminders'),
           hasLegacyReminders ? [{ id: 42, member_id: 1, kind: 'schedule' }] : []);
         assert.deepEqual(await db.query('SELECT body, deleted_at, deleted_by_name, kind FROM chat_messages'), [applied.includes(chat)
@@ -1271,6 +1287,47 @@ test('upgrading chat and released databases applies only their missing migration
     } finally {
       await upgraded.onApplicationShutdown();
     }
+  }
+});
+
+test('the zone migration preserves released reminders, weekly rules, meetup dates, and UTC instants', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-zone-migration-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const database = join(directory, 'crew.sqlite');
+  const legacy = await new DataSource({
+    type: 'better-sqlite3', database, migrationsRun: true,
+    migrations: Object.values(migrationTypes).filter(migration => Number(migration.name.slice(-13)) <= 1760000000022),
+  }).initialize();
+  const rule = JSON.stringify([{ days: [1], start: '09:00', end: '12:00', exceptions: [] }]);
+  const confirmed = Date.parse('2026-07-07T06:30:00Z'); // July 6, 11:30 PM Pacific.
+  try {
+    await legacy.query("INSERT INTO members(id, username, password_hash, display_name, weekly_availability) VALUES (1, 'member', '', 'Member', ?)", [rule]);
+    await legacy.query("INSERT INTO member_reminders(id, member_id, kind) VALUES (42, 1, 'schedule'), (43, 1, 'notifications')");
+    await legacy.query(`INSERT INTO meetups(title, start_date, end_date, duration_minutes, organizer_id, confirmed_start)
+      VALUES ('Legacy meetup', '2026-07-06', '2026-07-07', 30, 1, ?)`, [confirmed]);
+    await legacy.query('INSERT INTO member_availability(member_id, start, end) VALUES (1, ?, ?)', [confirmed, confirmed + minute]);
+  } finally {
+    await legacy.destroy();
+  }
+  const upgraded = await openDatabase(database);
+  try {
+    await upgraded.run(async db => {
+      assert.deepEqual(await db.query('SELECT home_time_zone, weekly_availability FROM members'),
+        [{ home_time_zone: 'America/Los_Angeles', weekly_availability: rule }]);
+      assert.deepEqual(await db.query('SELECT id, member_id, kind FROM member_reminders ORDER BY id'),
+        [{ id: 42, member_id: 1, kind: 'schedule' }, { id: 43, member_id: 1, kind: 'notifications' }]);
+      assert.deepEqual(await db.query(
+        "INSERT INTO members(username, password_hash, display_name) VALUES ('new-member', '', 'New Member') RETURNING home_time_zone",
+      ), [{ home_time_zone: null }]);
+      const [event] = await db.query('SELECT * FROM meetups');
+      assert.equal(event.planning_time_zone, 'America/Los_Angeles');
+      assert.equal(event.start_date, '2026-07-06');
+      assert.equal(event.end_date, '2026-07-07');
+      assert.equal(event.confirmed_start, confirmed);
+      assert.deepEqual(await db.query('SELECT start, end FROM member_availability'), [{ start: confirmed, end: confirmed + minute }]);
+    });
+  } finally {
+    await upgraded.onApplicationShutdown();
   }
 });
 
@@ -1464,6 +1521,7 @@ test('invite claims are atomic and directory responses respect profile sharing',
     phoneMemberIds: [],
     emailMemberIds: [],
     shareChat: false,
+    homeTimeZone: legacyTimeZone,
     areas: [],
     isAdmin: false,
     hasEditedProfile: false,
@@ -1975,8 +2033,8 @@ test('Pacific availability finds distinct full-duration suggestions and confirms
 
   const { data: organizer } = await call(path, { cookie: admin });
   const { data: emptyGuest } = await call(path, { cookie: guest });
-  assert.deepEqual((await call('/me/availability', { cookie: admin })).data, { windows: organizerWindows, weekly: [] });
-  assert.deepEqual((await call('/me/availability', { cookie: guest })).data, { windows: [], weekly: [] });
+  assert.deepEqual((await call('/me/availability', { cookie: admin })).data, { windows: organizerWindows, weekly: [], homeTimeZone: legacyTimeZone });
+  assert.deepEqual((await call('/me/availability', { cookie: guest })).data, { windows: [], weekly: [], homeTimeZone: legacyTimeZone });
   assert.equal('windows' in organizer, false);
   assert.equal(organizer.responded, 2);
   assert.equal(organizer.total, 3);
@@ -2595,7 +2653,7 @@ test('weekly rules stay on Pacific wall time and a dated exception replaces one 
   ]) {
     assert.equal((await save({ ...availability, weekly: [{ ...availability.weekly[0], exceptions: [exception] }] })).status, 400);
   }
-  assert.deepEqual((await call('/me/availability', { cookie: admin })).data, availability);
+  assert.deepEqual((await call('/me/availability', { cookie: admin })).data, { ...availability, homeTimeZone: legacyTimeZone });
   const { data: event } = await call('/meetups', {
     method: 'POST',
     cookie: admin,
@@ -2607,6 +2665,81 @@ test('weekly rules stay on Pacific wall time and a dated exception replaces one 
     '2026-03-08T16:00:00.000Z',
     '2026-03-15T23:00:00.000Z',
   ]);
+});
+
+test('weekly home zones match in UTC across DST, fixed offsets, and non-hour offsets', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-02-28T10:00:00Z') });
+  const { call, admin } = await fixture(t);
+  const newMember = async (username: string, homeTimeZone: string) => {
+    const token = await invite(call, admin);
+    const response = await call('/auth/register', {
+      method: 'POST', body: { token, username, password: peerPassword, homeTimeZone },
+    });
+    assert.equal(response.status, 204);
+    return response.cookie;
+  };
+  const eastern = await newMember('eastern', 'America/New_York');
+  const utc = await newMember('utc-member', 'UTC');
+  const nepal = await newMember('nepal', 'Asia/Kathmandu');
+  const phoenix = await newMember('phoenix', 'America/Phoenix');
+  const profile = (await call('/me', { cookie: eastern })).data;
+  assert.equal(profile.homeTimeZone, 'America/New_York');
+  assert.equal(new Date(zonedTime(Date.parse('2026-03-08T02:30Z'), 'America/New_York')).toISOString(),
+    '2026-03-08T07:30:00.000Z');
+  assert.equal(new Date(zonedTime(Date.parse('2026-11-01T01:30Z'), 'America/New_York')).toISOString(),
+    '2026-11-01T05:30:00.000Z');
+  assert.equal((await call('/auth/register', {
+    method: 'POST', body: { token: await invite(call, admin), username: 'bad-zone', password: peerPassword, homeTimeZone: 'Mars/Base' },
+  })).status, 400);
+  const weekly = (start: string, end: string) => [{ days: [0], start, end, exceptions: [] }];
+  const windows = [{ start: '2026-03-12T07:30:00.000Z', end: '2026-03-12T08:30:00.000Z' }];
+  for (const [cookie, start, end] of [[eastern, '09:00', '10:00'], [utc, '14:00', '15:00'],
+    [nepal, '19:45', '20:45'], [phoenix, '07:00', '08:00']] as const) {
+    assert.equal((await call('/me/availability', {
+      method: 'PUT', cookie, body: { windows: cookie === eastern ? windows : [], weekly: weekly(start, end) },
+    })).status, 204);
+  }
+  const body = { title: 'Spring hours', startDate: '2026-03-01', endDate: '2026-03-08', durationMinutes: 60 };
+  const create = (changes: object = {}) => call('/meetups', { method: 'POST', cookie: eastern, body: { ...body, ...changes } });
+  for (const invalid of [null, '+05:45', 'Mars/Base']) {
+    assert.equal((await create({ planningTimeZone: invalid })).status, 400);
+    assert.equal((await call('/me/availability', {
+      method: 'PATCH', cookie: eastern, body: { add: [], remove: [], homeTimeZone: invalid },
+    })).status, 400);
+  }
+  const { data: { id } } = await create();
+  const path = `/meetups/${id}` as const;
+  const detail = async () => (await call(path, { cookie: eastern })).data;
+  const created = await detail();
+  assert.equal(created.planningTimeZone, 'America/New_York');
+  assert.deepEqual((await detail()).suggestions.map(({ start, count }) => [start, count]),
+    [['2026-03-01T14:00:00.000Z', 4], ['2026-03-08T13:00:00.000Z', 1]]);
+  assert.equal((await call('/auth/login', {
+    method: 'POST', body: { username: 'eastern', password: peerPassword, deviceTimeZone: 'Asia/Tokyo' },
+  })).status, 204);
+  assert.deepEqual((await call('/me/availability', { cookie: eastern })).data,
+    { homeTimeZone: 'America/New_York', windows, weekly: weekly('09:00', '10:00') });
+  assert.equal((await call('/me/availability', {
+    method: 'PATCH', cookie: eastern, body: { add: [], remove: [], homeTimeZone: 'UTC' },
+  })).status, 204);
+  assert.deepEqual((await call('/me/availability', { cookie: eastern })).data,
+    { homeTimeZone: 'UTC', windows, weekly: weekly('09:00', '10:00') });
+  const updated = await detail();
+  assert.equal(updated.planningTimeZone, 'America/New_York');
+  assert.equal((await detail()).suggestions[0].start, '2026-03-01T09:00:00.000Z');
+
+  const boundary = await create({ startDate: '2026-03-08', endDate: '2026-03-08', planningTimeZone: 'America/New_York' });
+  assert.equal((await call('/me/availability', {
+    method: 'PATCH', cookie: eastern, body: { add: [
+      { start: '2026-03-08T04:00:00.000Z', end: '2026-03-09T04:00:00.000Z' },
+    ], remove: [] },
+  })).status, 204);
+  const propose = (start: string) => call(`/meetups/${boundary.data.id}/proposal`, {
+    method: 'POST', cookie: eastern, body: { start, proposalVersion: 0 },
+  });
+  assert.equal((await propose('2026-03-08T04:59:00.000Z')).status, 400);
+  assert.equal((await propose('2026-03-09T03:01:00.000Z')).status, 400);
+  assert.equal((await propose('2026-03-08T05:00:00.000Z')).status, 204);
 });
 
 test('a weekly entry covers several weekdays and exceptions affect only their dates', async t => {
@@ -2623,7 +2756,7 @@ test('a weekly entry covers several weekdays and exceptions affect only their da
   for (const days of [[], [1, 3, 3], [1, 3, 7], [2, 3]]) {
     assert.equal((await save({ ...rule, days })).status, 400);
   }
-  assert.deepEqual((await call('/me/availability', { cookie: admin })).data, { windows: [], weekly: [rule] });
+  assert.deepEqual((await call('/me/availability', { cookie: admin })).data, { windows: [], weekly: [rule], homeTimeZone: legacyTimeZone });
   const starts = async (startDate: string, endDate: string) => {
     const { status, data: { id } } = await call('/meetups', {
       method: 'POST', cookie: admin, body: { title: 'Work week', startDate, endDate, durationMinutes: 60 },
@@ -2725,7 +2858,7 @@ test('upgrading preserves legacy invites and confirmed meetups and deduplicates 
     patch({ add: [], remove: [], weekly }),
   ]);
   assert.deepEqual(results.map(result => result.status), [204, 204, 204]);
-  const expected = { windows: [edited, ...data.windows.slice(1), unrelated], weekly };
+  const expected = { windows: [edited, ...data.windows.slice(1), unrelated], weekly, homeTimeZone: legacyTimeZone };
   assert.deepEqual((await call('/me/availability', { cookie })).data, expected);
   assert.equal((await patch({ add: [], remove: [edited], weekly: null })).status, 400);
   assert.deepEqual((await call('/me/availability', { cookie })).data, expected);
@@ -2976,7 +3109,7 @@ test('demo scenario discovery and reset require the root admin and seed a comple
       const shift = 8 * 60 * minute;
       const shifts: Parameters<typeof proposalScheduleFits>[2] = [];
       for (let wall = weekStart; wall < weekStart + 7 * day; wall += shift) {
-        shifts.push({ id: wall, start: pacificTime(wall), end: pacificTime(wall + shift) });
+        shifts.push({ id: wall, start: zonedTime(wall, legacyTimeZone), end: zonedTime(wall + shift, legacyTimeZone) });
       }
       const coverage = await db.run(sql => Promise.all(chatMembers.map(member => proposalScheduleFits(sql, member, [...shifts]))));
       for (const { id, start } of shifts) {
@@ -2986,7 +3119,7 @@ test('demo scenario discovery and reset require the root admin and seed a comple
     }
     const newRoot = await login('dylanh', rootPassword);
     assert.equal(newRoot.status, 204);
-    assert.deepEqual((await call('/me/availability', { cookie: newRoot.cookie })).data, { windows: [], weekly: [] });
+    assert.deepEqual((await call('/me/availability', { cookie: newRoot.cookie })).data, { windows: [], weekly: [], homeTimeZone: legacyTimeZone });
   } finally { await db.onApplicationShutdown(); }
   assert.equal((await login('demo20', 'test')).status, 401);
   assert.equal((await login('demo01', ' test ')).status, 401);
@@ -3208,8 +3341,8 @@ test('root can remove tracked demo data while preserving user data and its depen
     assert.equal((await reopened('/auth/login', {
       method: 'POST', body: { username: 'demo13', password: resetPassword },
     })).status, 204);
-    assert.deepEqual((await reopened('/me/availability', { cookie: root })).data, { windows, weekly });
-    assert.deepEqual((await reopened('/me/availability', { cookie: quinnAfterReset })).data, { windows, weekly });
+    assert.deepEqual((await reopened('/me/availability', { cookie: root })).data, { windows, weekly, homeTimeZone: legacyTimeZone });
+    assert.deepEqual((await reopened('/me/availability', { cookie: quinnAfterReset })).data, { windows, weekly, homeTimeZone: legacyTimeZone });
     assert.equal((await reopened(`/links/${rootInvite}`)).status, 200);
     assert.equal((await reopened('/admin/links', { cookie: root })).data.find(link => link.createdBy === 'demo01')?.usedBy, 'Crew member');
     const remainingMembers = (await reopened('/admin/members', { cookie: root })).data;
@@ -3239,9 +3372,9 @@ test('root can remove tracked demo data while preserving user data and its depen
     assert.equal((await reopened(`/crew/${priyaProfile.id}`, { cookie: root })).data.phone, null);
     const recoveredJordan = await resetMember(reopened, 'demo02', resetPassword);
     assert.deepEqual((await reopened('/me/availability', { cookie: recoveredJordan })).data,
-      { windows: [], weekly: [jordanWeekly[0], modified] });
+      { windows: [], weekly: [jordanWeekly[0], modified], homeTimeZone: legacyTimeZone });
     const recoveredAvery = await resetMember(reopened, 'demo09', resetPassword);
-    assert.deepEqual((await reopened('/me/availability', { cookie: recoveredAvery })).data, { windows: [], weekly: [] });
+    assert.deepEqual((await reopened('/me/availability', { cookie: recoveredAvery })).data, { windows: [], weekly: [], homeTimeZone: legacyTimeZone });
     const replies = (await reopened(`/meetups/${pending.id}`, { cookie: recoveredAvery })).data.rsvpTally;
     assert.ok(replies);
     assert.equal(replies.canMakeIt, 1);

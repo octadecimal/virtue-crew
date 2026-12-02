@@ -4,6 +4,7 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-r
 import { request, requireJson, useAction, useResource } from './api';
 import type { Member, SetMember } from './app-types';
 import { signInDestination } from './navigation.ts';
+import { deviceTimeZone } from './time.ts';
 import { AppVersion, Brand, Button, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
 type LinkKind = 'invite' | 'reset';
@@ -65,9 +66,12 @@ function Credentials({ kind, token, setMember, params }: { kind: LinkKind | 'log
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     action.run(async () => {
-      const body: { password: string; username?: string; token?: string } = { password: form.password.get() };
-      if (kind !== 'reset') body.username = form.username.get().trim();
-      if (!login) body.token = token;
+      const body = {
+        password: form.password.get(),
+        ...(kind === 'invite' ? { homeTimeZone: deviceTimeZone() } : { deviceTimeZone: deviceTimeZone() }),
+        ...(kind !== 'reset' && { username: form.username.get().trim() }),
+        ...(!login && { token }),
+      };
       await request(`/auth/${actionPath}`, { method: 'POST', body });
       const member = requireJson(await request<Member>('/me'));
       setMember(member, { signedIn: true });

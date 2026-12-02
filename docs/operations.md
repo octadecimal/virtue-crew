@@ -2,7 +2,9 @@
 
 ## Using Virtue Crew
 
-Virtue Crew is an invite-only app for finding meetup times and staying in touch. In **My Free Time**, members save weekly hours and one-time windows. A weekly entry can cover several days, such as Monday through Friday from 5–9 pm. Suggested times fit the organizer’s saved availability for the full meetup and are ranked by how many crew members can attend. Organizers propose one time for invitees to reply to in Meetups, then confirm or replace it. Dates and times use Las Vegas time.
+Virtue Crew is an invite-only app for finding meetup times and staying in touch. In **My Free Time**, members save weekly hours in their home time zone, such as Monday through Friday from 5–9 pm. The app detects that zone once for new members. Changing **Home Time Zone** keeps the entered weekly hours and changes when they occur. One-time windows keep their saved instants and display in the device time zone.
+
+Suggested times fit the organizer’s saved availability for the full meetup and are ranked by how many crew members can attend. Meetup dates use the planning zone selected at creation, which defaults to the organizer’s home time zone. Suggestions and confirmed times display in the viewer’s device time zone. Calendar exports keep the confirmed UTC instants. Existing weekly schedules and meetup dates retain Las Vegas time after the upgrade.
 
 Open **Chat** for the shared Crew Chat and your direct messages. Select a message author’s avatar or name to see their crew profile without leaving the conversation. Choose **Send Private Message** on a crew profile to open a private conversation. Chat history is stored in SQLite. Socket.IO uses the existing app server and public hostname.
 
