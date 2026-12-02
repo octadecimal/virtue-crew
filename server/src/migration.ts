@@ -675,7 +675,18 @@ export class ScheduleTimeZones1760000000023 implements MigrationInterface {
   }
 }
 
-export class DeviceCheckinTimeZones1760000000024 implements MigrationInterface {
+export class ChatReplies1760000000024 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    // Keep the original's non-reusable ID after removal for tombstones and safe retries.
+    await db.query('ALTER TABLE chat_messages ADD COLUMN reply_to_id INTEGER');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_messages DROP COLUMN reply_to_id');
+  }
+}
+
+export class DeviceCheckinTimeZones1760000000025 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query("ALTER TABLE push_subscriptions ADD COLUMN time_zone TEXT NOT NULL DEFAULT 'America/Los_Angeles'");
     await db.query(`CREATE TABLE push_checkin_slots (
