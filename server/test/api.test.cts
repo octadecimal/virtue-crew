@@ -1160,21 +1160,21 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
   const upgraded = await openDatabase(database);
   try {
     await upgraded.run(async db => {
-      const [legacyMembers, ...linkedRecords] = before;
-      const legacyMessages = linkedRecords.pop();
-      assert.ok(legacyMessages);
+      const [legacyMembers, sessions, links, availability, photos, meetups, rsvps, grants, legacyMessages] = before;
       const expectedMembers = legacyMembers.map(member => ({
         ...member, setup_required: 0, setup_step: 0, setup_skipped_free_time: 0, setup_name_pending: 0,
         setup_on_next_open: 0, setup_at_crew_code: 0, last_active_at: null, mention_handle: member.id === 1 ? 'root' : 'alex',
         notification_prompt_at: null, home_time_zone: legacyTimeZone, chat_read_baseline: 1,
       }));
-      const meetupsIndex = tables.indexOf('meetups') - 1;
-      linkedRecords[meetupsIndex] = linkedRecords[meetupsIndex].map(meetup => ({ ...meetup, planning_time_zone: legacyTimeZone }));
       const expectedMessages = legacyMessages.map(message => ({
         ...message, edited_at: null, deleted_at: null, deleted_by_name: null, original_body_hash: null, kind: 'message',
         mentions_json: '[]', photo_hash: null, reaction_revision: 0, reply_to_id: null, shared_meetup_id: null,
       }));
-      assert.deepEqual(await snapshot(db), [expectedMembers, ...linkedRecords, expectedMessages]);
+      const expectedMeetups = meetups.map(meetup => ({
+        ...meetup, planning_time_zone: legacyTimeZone, meetup_type: 'inPerson', daily_room_name: null, daily_room_url: null,
+      }));
+      assert.deepEqual(await snapshot(db),
+        [expectedMembers, sessions, links, availability, photos, expectedMeetups, rsvps, grants, expectedMessages]);
       assert.deepEqual(await db.query('PRAGMA foreign_keys'), [{ foreign_keys: 1 }]);
       assert.deepEqual(await db.query('PRAGMA foreign_key_check'), []);
       await assert.rejects(db.query("INSERT INTO members(username, password_hash, display_name) VALUES ('alexr', '', 'Duplicate')"),
@@ -1216,12 +1216,14 @@ test('upgrading chat and released databases applies only their missing migration
   const notificationSetup = 'MemberNotificationSetup1760000000016';
   const joinNotices = 'ChatJoinNotices1760000000017';
   const activity = 'AdminActivity1760000000018';
+  const virtualMeetups = 'VirtualMeetups1760000000019';
   const mentions = 'ChatMentions1760000000019';
   const lastActive = 'MemberLastActive1760000000019';
   const photos = 'ChatPhotos1760000000020';
   const reactions = 'ChatReactions1760000000020';
   const released = [setup, chat, push, crewCode, notificationSetup];
-  const masterMigrations = [...released, joinNotices, activity, mentions, lastActive, photos, reactions, 'NotificationReminders1760000000021'];
+  const activityRelease = [...released, joinNotices, activity];
+  const masterMigrations = [...activityRelease, mentions, lastActive, photos, reactions, 'NotificationReminders1760000000021'];
   const legacyReminders = 'MemberReminders1760000000019';
   const reminders = 'MemberReminders1760000000022';
   const recent = [...masterMigrations, reminders];
@@ -1232,13 +1234,16 @@ test('upgrading chat and released databases applies only their missing migration
   const checkinZones = 'DeviceCheckinTimeZones1760000000025';
   const preview = [...scheduleRelease, chatDetails];
   const deviceCheckinRelease = [...chatRepliesRelease, checkinZones];
-  const current = [...chatRepliesRelease, chatDetails, checkinZones];
+  const masterRelease = [...chatRepliesRelease, chatDetails, checkinZones];
+  const featurePreview = [...activityRelease, virtualMeetups];
+  const current = [...featurePreview, ...masterRelease.slice(activityRelease.length)];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
     [...released, joinNotices, activity, mentions, photos], [...released, joinNotices, activity, reactions],
     [...released, joinNotices, activity, mentions, photos, reactions], [...released, joinNotices, activity, lastActive], masterMigrations.slice(0, -1), masterMigrations,
-    recent, scheduleRelease, chatRepliesRelease, preview, deviceCheckinRelease, current, [...released, joinNotices, activity, legacyReminders]]) {
+    recent, scheduleRelease, chatRepliesRelease, preview, deviceCheckinRelease, masterRelease, featurePreview, current,
+    [...activityRelease, legacyReminders]]) {
     const missing = current.filter(name => !applied.includes(name));
     const hasLegacyReminders = applied.includes(legacyReminders);
     class PreviewMemberReminders extends migrationTypes.MemberReminders1760000000022 { name = legacyReminders; }
@@ -1260,6 +1265,17 @@ test('upgrading chat and released databases applies only their missing migration
       if (applied.includes(notificationSetup)) await branch.query('UPDATE members SET setup_step = 8');
       if (applied.includes(lastActive)) await branch.query('UPDATE members SET last_active_at = 123');
       if (applied.includes(scheduleTimeZones)) await branch.query("UPDATE members SET home_time_zone = 'America/Chicago'");
+      await branch.query(`
+        INSERT INTO meetups(id, title, start_date, end_date, duration_minutes, organizer_id)
+        VALUES (1, 'Existing meetup', '2026-11-02', '2026-11-02', 30, 1)
+      `);
+      if (applied.includes(virtualMeetups)) {
+        await branch.query(`
+          UPDATE meetups SET meetup_type = 'virtual', daily_room_name = 'saved-room',
+            daily_room_url = 'https://crew-test.daily.co/saved-room' WHERE id = 1
+        `);
+      }
+      if (applied.includes(scheduleTimeZones)) await branch.query("UPDATE meetups SET planning_time_zone = 'Asia/Tokyo'");
       if (hasLegacyReminders) await branch.query("INSERT INTO member_reminders(id, member_id, kind) VALUES (42, 1, 'schedule')");
     } finally {
       await branch.destroy();
@@ -1280,6 +1296,12 @@ test('upgrading chat and released databases applies only their missing migration
         assert.deepEqual(await db.query('SELECT session_hash FROM push_checkin_slots'), []);
         assert.deepEqual(await db.query('SELECT home_time_zone FROM members'),
           [{ home_time_zone: applied.includes(scheduleTimeZones) ? 'America/Chicago' : 'America/Los_Angeles' }]);
+        assert.deepEqual(await db.query('SELECT meetup_type, daily_room_name, daily_room_url, planning_time_zone FROM meetups'), [{
+          meetup_type: applied.includes(virtualMeetups) ? 'virtual' : 'inPerson',
+          daily_room_name: applied.includes(virtualMeetups) ? 'saved-room' : null,
+          daily_room_url: applied.includes(virtualMeetups) ? 'https://crew-test.daily.co/saved-room' : null,
+          planning_time_zone: applied.includes(scheduleTimeZones) ? 'Asia/Tokyo' : 'America/Los_Angeles',
+        }]);
         assert.deepEqual(await db.query('SELECT id, member_id, kind FROM member_reminders'),
           hasLegacyReminders ? [{ id: 42, member_id: 1, kind: 'schedule' }] : []);
         assert.deepEqual(await db.query('SELECT body, deleted_at, deleted_by_name, kind FROM chat_messages'), [applied.includes(chat)
@@ -2077,6 +2099,231 @@ test('Pacific availability finds distinct full-duration suggestions and confirms
   assert.equal((await call('/meetups', { cookie: guest })).data[0].confirmedStart, chosen);
 });
 
+test('virtual meetup confirmation and join use one private room per proposal', async t => {
+  const startTime = Date.parse('2026-11-01T19:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: startTime - 30 * minute });
+  const previousKey = process.env.DAILY_API_KEY;
+  delete process.env.DAILY_API_KEY;
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.DAILY_API_KEY;
+    else process.env.DAILY_API_KEY = previousKey;
+  });
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-daily-'));
+  const path = join(directory, 'test.sqlite');
+  const verifierPath = join(directory, 'root.verifier');
+  const hash = await hashPassword('test');
+  await writeFile(verifierPath, hash);
+  const db = await openDatabase(path);
+  try {
+    await db.run(sql => sql.query(`
+      INSERT INTO members(username, display_name, password_hash, is_admin)
+      VALUES ('daily-host', 'Daily Host', ?, 0), ('daily-admin', 'Daily Admin', ?, 1),
+             ('daily-peer', 'Daily Peer', ?, 0)
+    `, [hash, hash, hash]));
+  } finally {
+    await db.onApplicationShutdown();
+  }
+  const call = await start(t, path, directory, verifierPath, true);
+  const login = async (username: string) =>
+    required((await call('/auth/login', { method: 'POST', body: { username, password: 'test' } })).cookie);
+  const [host, admin, peer, root] = await Promise.all(['daily-host', 'daily-admin', 'daily-peer', 'dylanh'].map(login));
+  const realFetch = globalThis.fetch;
+  let failCreate = true;
+  let loseCreateResponse = true;
+  let unsafeRoomUrl = false;
+  let failToken = false;
+  let failDelete = false;
+  const rooms = new Map<string, { name: string; privacy: string; url: string; config: Record<string, unknown> }>();
+  const deleted: string[] = [];
+  const tokens: Record<string, unknown>[] = [];
+  let creations = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url).startsWith(call.origin + '/api/')) return realFetch(url, init);
+    const target = new URL(String(url));
+    assert.equal(target.origin, 'https://api.daily.co');
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer mocked-key');
+    assert.ok(init?.signal);
+    if (target.pathname === '/v1/rooms' && init.method === 'POST') {
+      creations++;
+      if (failCreate) return new Response(null, { status: 503 });
+      const { name, privacy, properties } = JSON.parse(String(init.body));
+      if (rooms.has(name)) return new Response(null, { status: 400 });
+      const room = { name, privacy, url: `https://crew-test.daily.co/${name}`, config: properties };
+      rooms.set(name, room);
+      if (loseCreateResponse) throw new Error('Response lost after Daily created the room');
+      return Response.json(room);
+    }
+    if (target.pathname === '/v1/meeting-tokens' && init.method === 'POST') {
+      tokens.push(JSON.parse(String(init.body)).properties);
+      return failToken ? Response.json({ token: [] }) : Response.json({ token: 'mocked.meeting.token' });
+    }
+    const name = target.pathname.replace('/v1/rooms/', '');
+    if (init.method === 'DELETE') {
+      deleted.push(name);
+      if (failDelete) return new Response(null, { status: 503 });
+      const present = rooms.delete(name);
+      return new Response(null, { status: present ? 200 : 404 });
+    }
+    const room = rooms.get(name);
+    if (!room) return new Response(null, { status: 404 });
+    return Response.json(unsafeRoomUrl ? { ...room, url: `https://crew-test.daily.co.example.test/${name}` } : room);
+  });
+
+  const write = <P extends string>(endpoint: P, cookie: Session, body?: unknown) =>
+    call(endpoint, { method: 'POST', cookie, body });
+  const form = { title: 'Virtual crew chat', startDate: '2026-11-01', endDate: '2026-11-01', durationMinutes: 30 };
+  const legacy = await write('/meetups', host, form);
+  assert.equal(legacy.status, 201);
+  const legacyPath = `/meetups/${legacy.data.id}` as const;
+  const legacyDetail = (await call(legacyPath, { cookie: peer })).data;
+  assert.equal(legacyDetail.meetingSpot, null);
+  assert.equal(legacyDetail.meetupType, 'inPerson');
+  assert.equal((await write(`${legacyPath}/join`, host)).status, 409);
+  assert.equal((await write('/meetups', host, { ...form, meetupType: 'other' })).status, 400);
+  // The proposed UTC instant falls on November 2 in the meetup's planning zone.
+  const created = await write('/meetups', host, { ...form, startDate: '2026-11-02', endDate: '2026-11-02',
+    planningTimeZone: 'Asia/Tokyo', meetupType: 'virtual', meetingSpot: 'Old physical location' });
+  assert.equal(created.status, 201);
+  const meetup = `/meetups/${created.data.id}` as const;
+  const read = (cookie: Session = host) => call(meetup, { cookie });
+  const propose = (start: number, proposalVersion: number) =>
+    write(`${meetup}/proposal`, host, { start: new Date(start).toISOString(), proposalVersion });
+  const confirm = (proposalVersion: number, cookie: Session = host) =>
+    write(`${meetup}/confirm`, cookie, { proposalVersion });
+  const joinCall = (cookie?: Session, body?: unknown) => write(`${meetup}/join`, cookie, body);
+  assert.equal((await read()).data.meetingSpot, null);
+  assert.equal((await read()).data.planningTimeZone, 'Asia/Tokyo');
+  assert.equal((await call('/meetups', { cookie: host })).data.length, 2);
+  assert.equal((await joinCall()).status, 401);
+  assert.equal((await joinCall(host)).status, 409);
+  assert.equal((await call('/me/availability', {
+    method: 'PUT', cookie: host, body: { weekly: [], windows: [
+      { start: new Date(startTime).toISOString(), end: new Date(startTime + 210 * minute).toISOString() },
+    ] },
+  })).status, 204);
+  assert.equal((await propose(startTime, 0)).status, 204);
+  assert.equal((await write(`${meetup}/rsvp`, peer, { proposalVersion: 1, answer: 'yes' })).status, 204);
+  assert.equal((await confirm(1, admin)).status, 403);
+  const missing = await confirm(1);
+  assert.equal(missing.status, 503);
+  assert.match(errorMessage(missing.data), /not configured/i);
+  process.env.DAILY_API_KEY = 'mocked-key';
+  assert.equal((await confirm(1)).status, 503);
+  assert.equal((await read(peer)).data.rsvp, 'yes');
+  assert.equal((await read()).data.confirmedStart, null);
+  failCreate = false;
+  assert.equal((await confirm(1)).status, 503);
+  loseCreateResponse = false;
+  unsafeRoomUrl = true;
+  assert.equal((await confirm(1)).status, 503);
+  assert.equal((await read()).data.confirmedStart, null);
+  unsafeRoomUrl = false;
+  const concurrent = await Promise.all([confirm(1), confirm(1)]);
+  assert.ok(concurrent.some(result => result.status === 204));
+  assert.equal(creations, 4);
+  assert.equal(rooms.size, 1);
+  const room = required([...rooms.values()][0]);
+  assert.equal(room.privacy, 'private');
+  assert.equal(room.config.enable_knocking, false);
+  assert.equal(room.config.nbf, (startTime - 15 * minute) / 1000);
+  assert.equal(room.config.exp, (startTime + 90 * minute) / 1000);
+  assert.equal(room.config.eject_at_room_exp, true);
+  assert.equal((await joinCall(host)).status, 409);
+  assert.equal(tokens.length, 0);
+  const opensAt = startTime - 15 * minute;
+  t.mock.timers.setTime(opensAt);
+  assert.equal((await joinCall(undefined)).status, 401);
+  failToken = true;
+  assert.equal((await joinCall(host)).status, 503);
+  failToken = false;
+  const organizer = await joinCall(host);
+  const member = await joinCall(admin, { is_owner: true, room_name: 'another-room' });
+  const ordinaryMember = await joinCall(peer);
+  assert.equal((await call('/admin/members/3', { cookie: admin, method: 'PATCH', body: { active: false } })).status, 200);
+  assert.equal((await joinCall(peer)).status, 401);
+  for (const response of [organizer, member, ordinaryMember]) {
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(response.data, { url: room.url + '?t=mocked.meeting.token' });
+  }
+  assert.deepEqual(tokens.slice(-3).map(token => token.is_owner), [true, false, false]);
+  assert.deepEqual(tokens.slice(-3).map(token => token.permissions), [undefined, { canAdmin: false }, { canAdmin: false }]);
+  assert.deepEqual(tokens.slice(-3).map(token => token.user_name), ['Daily Host', 'Daily Admin', 'Daily Peer']);
+  for (const token of tokens) {
+    assert.equal(token.room_name, room.name);
+    assert.ok(Number(token.exp) > opensAt / 1000 && Number(token.exp) <= opensAt / 1000 + 300);
+  }
+  for (const response of [await read(), await call('/meetups', { cookie: admin })]) {
+    assert.doesNotMatch(JSON.stringify(response.data), /daily\.co|mocked\.meeting\.token|daily_room|mocked-key/);
+    assert.match(JSON.stringify(response.data), /"meetupType":"virtual"/);
+  }
+  t.mock.timers.setTime(startTime + 90 * minute);
+  assert.equal((await joinCall(host)).status, 409);
+
+  assert.equal((await call(meetup, { method: 'PATCH', cookie: host, body: { durationMinutes: 45 } })).status, 204);
+  assert.deepEqual(deleted, [room.name]);
+  assert.equal((await read()).data.planningTimeZone, 'Asia/Tokyo');
+  assert.equal((await joinCall(host)).status, 409);
+  assert.equal((await propose(startTime + 130 * minute, 2)).status, 204);
+  assert.equal((await confirm(3)).status, 204);
+  const replacement = required([...rooms.values()][0]);
+  assert.notEqual(replacement.name, room.name);
+  assert.equal((await call(meetup, { method: 'PATCH', cookie: host, body: { meetupType: 'inPerson' } })).status, 204);
+  assert.equal((await read()).data.confirmedStart, null);
+  assert.equal((await joinCall(host)).status, 409);
+  assert.deepEqual(deleted, [room.name, replacement.name]);
+  assert.equal((await call(meetup, { method: 'PATCH', cookie: host, body: { meetupType: 'virtual' } })).status, 204);
+  assert.equal((await propose(startTime + 145 * minute, 5)).status, 204);
+  assert.equal((await confirm(6)).status, 204);
+  const canceled = required([...rooms.values()][0]);
+  const log = t.mock.method(console, 'warn', () => {});
+  failDelete = true;
+  assert.equal((await call(meetup, { method: 'DELETE', cookie: host })).status, 204);
+  assert.equal((await joinCall(host)).status, 404);
+  assert.deepEqual(deleted, [room.name, replacement.name, canceled.name]);
+  assert.equal(log.mock.callCount(), 1);
+
+  failDelete = false;
+  async function createConfirmed(cookie: string) {
+    const next = await write('/meetups', cookie, { ...form, meetupType: 'virtual' });
+    assert.equal(next.status, 201);
+    const nextPath = `/meetups/${next.data.id}` as const;
+    const start = new Date(startTime + 150 * minute).toISOString();
+    const end = new Date(startTime + 200 * minute).toISOString();
+    assert.equal((await call('/me/availability', {
+      method: 'PUT', cookie, body: { weekly: [], windows: [{ start, end }] },
+    })).status, 204);
+    assert.equal((await write(`${nextPath}/proposal`, cookie, { start, proposalVersion: 0 })).status, 204);
+    assert.equal((await write(`${nextPath}/confirm`, cookie, { proposalVersion: 1 })).status, 204);
+    return { nextPath, room: required([...rooms.values()].at(-1)) };
+  }
+  const organized = await createConfirmed(host);
+  assert.equal((await call('/admin/members/1', {
+    method: 'DELETE', cookie: root, body: { reason: 'impersonation' },
+  })).status, 204);
+  assert.equal((await write(`${organized.nextPath}/join`, admin)).status, 404);
+  assert.equal(deleted.at(-1), organized.room.name);
+  assert.equal((await call('/admin/members/3', { cookie: admin, method: 'PATCH', body: { active: true } })).status, 200);
+  const self = await login('daily-peer');
+  const selfOrganized = await createConfirmed(self);
+  assert.equal((await call('/me', { method: 'DELETE', cookie: self, body: { currentPassword: 'test' } })).status, 204);
+  assert.equal((await call('/me', { cookie: self })).status, 401);
+  assert.equal((await write(`${selfOrganized.nextPath}/join`, admin)).status, 404);
+  assert.equal(deleted.at(-1), selfOrganized.room.name);
+  assert.equal(rooms.has(selfOrganized.room.name), false);
+  const reset = await createConfirmed(admin);
+  const previousDemoFlag = process.env.DEMO_SCENARIOS;
+  process.env.DEMO_SCENARIOS = '1';
+  t.after(() => {
+    if (previousDemoFlag === undefined) delete process.env.DEMO_SCENARIOS;
+    else process.env.DEMO_SCENARIOS = previousDemoFlag;
+  });
+  assert.equal((await write('/admin/database/reset', root, { currentPassword: 'test', scenario: 'crew-demo' })).status, 204);
+  assert.equal(deleted.at(-1), reset.room.name);
+  assert.equal((await write(`${reset.nextPath}/join`, await login('dylanh'))).status, 404);
+  assert.equal(rooms.size, 1);
+});
+
 test('meetup descriptions are optional plain text and persist for crew members', async t => {
   const { call, admin, path } = await fixture(t);
   const { cookie: peer } = await register(call, await invite(call, admin), 'description-peer');
@@ -2408,8 +2655,12 @@ test('upgrading meetup management keeps descriptions, meetup IDs, and replies wh
   try {
     await db.run(async sql => {
       assert.deepEqual(await sql.query('PRAGMA foreign_key_check'), []);
-      assert.deepEqual(await sql.query('SELECT id, title, is_seeded, proposal_version, description FROM meetups'),
-        [{ id: 41, title: 'Original', is_seeded: 1, proposal_version: 3, description: 'Bring a mug.' }]);
+      assert.deepEqual(await sql.query(`
+        SELECT id, title, is_seeded, proposal_version, description, meetup_type, daily_room_name, daily_room_url FROM meetups
+      `), [{
+        id: 41, title: 'Original', is_seeded: 1, proposal_version: 3, description: 'Bring a mug.',
+        meetup_type: 'inPerson', daily_room_name: null, daily_room_url: null,
+      }]);
       assert.deepEqual(await sql.query('SELECT id FROM chat_messages'), []);
       assert.deepEqual(await sql.query('SELECT * FROM meetup_rsvps'),
         [{ meetup_id: 41, proposal_version: 3, member_id: 2, answer: 'yes' }]);

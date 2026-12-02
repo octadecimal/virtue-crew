@@ -14,7 +14,7 @@ import {
   InviteRecipient1760000000012, AdminRecordIdSequences1760000000013, MemberSetup1760000000013, MemberSetupName1760000000014,
   MemberSetupOnNextOpen1760000000015, ChatMessageActions1760000000015, PushNotifications1760000000015,
   MemberSetupCrewCode1760000000016, MemberNotificationSetup1760000000016, ChatJoinNotices1760000000017,
-  AdminActivity1760000000018, ChatMentions1760000000019, MemberLastActive1760000000019,
+  AdminActivity1760000000018, VirtualMeetups1760000000019, ChatMentions1760000000019, MemberLastActive1760000000019,
   ChatPhotos1760000000020, ChatReactions1760000000020, NotificationReminders1760000000021,
   MemberReminders1760000000022, ScheduleTimeZones1760000000023, ChatReplies1760000000024, ChatConversationDetails1760000000024,
   DeviceCheckinTimeZones1760000000025,
@@ -67,7 +67,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       // Each recorded migration keeps its original name even when timestamps coincide.
       MemberSetupOnNextOpen1760000000015, ChatMessageActions1760000000015, PushNotifications1760000000015,
       MemberSetupCrewCode1760000000016, MemberNotificationSetup1760000000016, ChatJoinNotices1760000000017,
-      AdminActivity1760000000018, ChatMentions1760000000019, MemberLastActive1760000000019,
+      AdminActivity1760000000018, VirtualMeetups1760000000019, ChatMentions1760000000019, MemberLastActive1760000000019,
       ChatPhotos1760000000020, ChatReactions1760000000020, NotificationReminders1760000000021,
       MemberReminders1760000000022, ScheduleTimeZones1760000000023, ChatReplies1760000000024, ChatConversationDetails1760000000024,
       DeviceCheckinTimeZones1760000000025,
