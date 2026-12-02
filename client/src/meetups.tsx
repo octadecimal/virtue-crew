@@ -357,6 +357,7 @@ function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, err
 function EditMeetup({ api, meetup, path, refresh, onClose }: {
   api: ApiRequest; meetup: MeetupDetails; path: string; refresh: () => void; onClose: () => void;
 }) {
+  const { showSaveSuccess } = useOutletContext<AppContext>();
   const [original] = useState(() => ({
     title: meetup.title, description: meetup.description, meetingSpot: meetup.meetingSpot,
     date: meetup.startDate, durationMinutes: meetup.durationMinutes,
@@ -389,9 +390,10 @@ function EditMeetup({ api, meetup, path, refresh, onClose }: {
         ...(dateChanged && { startDate: values.date, endDate: values.date }),
         ...(durationChanged && { durationMinutes: Number(values.durationMinutes) }),
       };
-      if (Object.keys(body).length) await api(path, { method: 'PATCH', body });
+      await api(path, { method: 'PATCH', body });
       dialog.current?.close();
       refresh();
+      showSaveSuccess('Meetup saved.');
     });
   }
 
@@ -405,9 +407,9 @@ function EditMeetup({ api, meetup, path, refresh, onClose }: {
       </p>}
       <div className="dialog-actions mt-0">
         <Button variant="quiet" disabled={action.pending} onClick={() => dialog.current?.close()}>Cancel</Button>
-        <Button type="submit" disabled={action.pending}>Save changes</Button>
+        <Button type="submit" disabled={action.pending}>{action.pending ? 'Saving…' : 'Save changes'}</Button>
       </div>
-      {(action.error || action.pending) && <Feedback action={action} />}
+      <Feedback action={action} showPending={false} className="empty:absolute" />
     </form>
   </dialog>;
 }

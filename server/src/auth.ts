@@ -10,9 +10,11 @@ import { hashPassword, newToken, tokenHash, tokenPattern, verifyPassword } from 
 import { Database } from './database';
 import { databaseScenarios, removeSeededData } from './database-scenarios';
 import { displayName, object, password, username } from './input';
+import { assignMentionHandle } from './mention-handles';
 import { isRootUsername, provisionRootAdmin, rootUsername } from './root-admin';
+import { minute } from './schedule';
 
-const cookieName = 'virtue_session';
+export const cookieName = 'virtue_session';
 const sessionLifetime = 30 * 24 * 60 * 60 * 1000;
 const loginInterval = 15 * 60 * 1000;
 const loginLimit = 15;
@@ -24,6 +26,7 @@ export interface Member {
   username: string;
   password_hash: string;
   display_name: string;
+  mention_handle: string | null;
   phone: string;
   email: string;
   about_me: string;
@@ -42,6 +45,7 @@ export interface Member {
   is_admin: number;
   active: number;
   last_login_at: number | null;
+  last_active_at: number | null;
   root_credential_id: string | null;
   seed_fields: string;
   seed_weekly_rules: string;
@@ -86,6 +90,7 @@ async function insertMember(db: EntityManager, login: string, hash: string, disp
     VALUES (?, ?, ?, 1, 1, ?, 'onlyMe', 0, 'onlyMe', 0, 0) ON CONFLICT(username) DO NOTHING RETURNING id
   `, [login, hash, display, Number(setupNamePending)]);
   if (!member) throw new ConflictException('That username is already in use.');
+  if (!setupNamePending) await assignMentionHandle(db, member.id, display);
   await recordActivity(db, { type: 'registered', accountId: member.id, actorId, displayName: display });
   return member.id;
 }
@@ -94,13 +99,13 @@ async function issueSession(db: EntityManager, request: Request, memberId: numbe
   const token = newToken();
   const now = Date.now();
   await db.query('DELETE FROM sessions WHERE expires_at <= ? OR token_hash = ?', [now, sessionHash(request)]);
-  await db.query('UPDATE members SET last_login_at = ? WHERE id = ?', [now, memberId]);
+  await db.query('UPDATE members SET last_login_at = ?, last_active_at = ? WHERE id = ?', [now, now, memberId]);
   await db.query('INSERT INTO sessions(token_hash, member_id, expires_at) VALUES (?, ?, ?)',
     [tokenHash(token), memberId, now + sessionLifetime]);
   return token;
 }
 
-function cookieOptions(request: Request) {
+export function cookieOptions(request: Request) {
   return { httpOnly: true, sameSite: 'lax' as const, path: '/', secure: request.secure };
 }
 
@@ -214,7 +219,7 @@ export class Accounts {
     return databaseScenarios().map(({ id, title, requiresDemoPassword }) => ({ id, title, requiresDemoPassword }));
   }
 
-  private async verifyDatabasePassword(request: Request, raw: unknown, hash: string) {
+  async verifyDatabasePassword(request: Request, raw: unknown, hash: string) {
     const currentPassword = password(raw, 1);
     this.limitLogin(request.ip ?? request.socket.remoteAddress ?? 'unknown');
     const valid = await this.passwordWork(() => verifyPassword(currentPassword, hash));
@@ -346,6 +351,19 @@ export class AuthController {
   async logout(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     await this.accounts.logout(request);
     response.clearCookie(cookieName, cookieOptions(request));
+  }
+
+  @Post('auth/activity')
+  @HttpCode(204)
+  markActive(@Req() request: Request) {
+    return this.accounts.asMember(request, async (db, member) => {
+      if (request.get('x-activity-member-id') !== String(member.id)) {
+        throw new ConflictException('Your signed-in account changed.');
+      }
+      const now = Date.now();
+      await db.query(`UPDATE members SET last_active_at = ? WHERE id = ?
+        AND COALESCE(last_active_at, last_login_at, 0) <= ?`, [now, member.id, now - minute]);
+    });
   }
 
   @Get('links/:token')

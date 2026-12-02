@@ -56,6 +56,7 @@ export function FreeTime() {
 type FreeTimeEditorProps = { data: Availability; api: ApiRequest; save: ReturnType<typeof useAction>; onSave?: (hasFreeTime: boolean) => void | Promise<void>; formId?: string };
 
 export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEditorProps) {
+  const { showSaveSuccess } = useOutletContext<AppContext>();
   const windows = useHookstate<TimeWindowRow[]>(() => data.windows.map((window) => ({ ...availabilityInput(window), id: ++nextRow })));
   const weekly = useHookstate<WeeklyRuleRow[]>(() => data.weekly.map((rule) => ({
     ...rule, id: ++nextRow, exceptions: rule.exceptions.map((change) => ({ ...change, id: ++nextRow })),
@@ -99,13 +100,14 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
       const add = [...current.windows].filter(([key]) => !previous.windows.has(key)).map(([, window]) => window);
       const remove = [...previous.windows].filter(([key]) => !current.windows.has(key)).map(([, window]) => window);
       const weeklyChanged = current.weekly !== previous.weekly;
-      if (add.length || remove.length || weeklyChanged) {
+      if (!inSetup || add.length || remove.length || weeklyChanged) {
         await api('/me/availability', { method: 'PATCH', body: { add, remove, weekly: weeklyChanged ? rules : undefined } });
         saved.current = current;
       }
       baseline.current = draft;
       await onSave?.(rules.length > 0 || dates.some(({ end }) => Date.parse(end) > Date.now()));
-    }, onSave ? '' : 'Free time saved.');
+      if (!inSetup) showSaveSuccess('Free time saved.');
+    });
   }
 
   return (
@@ -141,9 +143,9 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
       {!onSave && (
         <div>
           <div className="form-actions mt-0">
-            <Button type="submit" disabled={save.pending}>Save free time</Button>
+            <Button type="submit" disabled={save.pending}>{save.pending ? 'Saving…' : 'Save free time'}</Button>
           </div>
-          <Feedback action={save} />
+          <Feedback action={save} showPending={false} />
         </div>
       )}
     </form>
