@@ -51,6 +51,7 @@ type ResponseData<P, M> =
   P extends '/admin/database/remove-seeded' ? ResponseOf<AuthController['removeSeededData']> :
   P extends '/changelog' | '/admin/changelog' ? ResponseOf<MemberController['changelog']> :
   P extends '/me' | '/me/setup/start' ? ResponseOf<MemberController['me']> :
+  P extends '/me/reminders' ? ResponseOf<MemberController['reminders']> :
   P extends '/me/availability' ? ResponseOf<MemberController['availability']> :
   P extends `/me/contact-grants/${number}/${string}` ? ResponseOf<MemberController['setContactGrant']> :
   P extends '/crew' ? ResponseOf<MemberController['crew']> :
@@ -200,6 +201,60 @@ async function pushOutbox(path: string, cookies: (string | undefined)[], categor
     return rows.map(row => ({ ...row, payload: JSON.parse(row.payload) as NotificationPayload }));
   };
 }
+
+test('admin reminders are validated, deduplicated, and acknowledged only by the recipient', async t => {
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const peer = required((await register(call, await invite(call, admin), 'reminder-peer')).cookie);
+  const { id } = (await call('/me', { cookie: peer })).data;
+  const queue = (memberId: number | string, kind: unknown, cookie: Session = admin) =>
+    call(`/admin/members/${memberId}/reminders`, { method: 'POST', body: { kind }, cookie });
+  const read = (cookie: Session = peer) => call('/me/reminders', { cookie });
+  const ack = (reminderId: number, cookie: Session = peer) =>
+    call(`/me/reminders/${reminderId}`, { method: 'DELETE', cookie });
+
+  assert.equal((await queue(id, 'schedule', null)).status, 401);
+  assert.equal((await queue(id, 'schedule', peer)).status, 403);
+  assert.equal((await queue('bad', 'schedule')).status, 400);
+  assert.equal((await queue(id, 'invalid')).status, 400);
+  assert.equal((await queue(id + 1, 'notifications')).status, 404);
+  assert.equal((await read(null)).status, 401);
+  assert.equal((await ack(1, null)).status, 401);
+  assert.deepEqual((await read()).data, { reminder: null });
+
+  await pushOutbox(path, [peer], ['direct']);
+  assert.equal((await call('/me/availability', { method: 'PUT', cookie: peer, body: {
+    windows: [], weekly: [{ days: [1], start: '09:00', end: '10:00', exceptions: [] }],
+  } })).status, 204);
+  assert.equal((await call('/admin/members', { cookie: admin })).data.find(member => member.id === id)?.notificationsEnabled, true);
+  const queued = await Promise.all([queue(id, 'notifications'), queue(id, 'notifications')]);
+  assert.deepEqual(queued.map(result => result.status), [200, 200]);
+  assert.deepEqual(queued.map(result => JSON.stringify(result.data)).sort(), ['{"queued":false}', '{"queued":true}']);
+  assert.deepEqual((await queue(id, 'schedule')).data, { queued: true });
+  assert.deepEqual((await read(admin)).data, { reminder: null });
+  const notifications = required((await read()).data.reminder);
+  assert.equal(notifications.kind, 'notifications');
+  assert.equal((await ack(notifications.id, admin)).status, 204);
+  assert.deepEqual((await read()).data, { reminder: notifications });
+  assert.equal((await ack(notifications.id)).status, 204);
+  assert.equal((await ack(notifications.id)).status, 204);
+
+  const schedule = required((await read()).data.reminder);
+  assert.equal(schedule.kind, 'schedule');
+  await t.test('acknowledgment survives opening the database with a fresh app', async sub => {
+    const reopened = await start(sub, path);
+    assert.deepEqual((await reopened('/me/reminders', { cookie: peer })).data, { reminder: schedule });
+  });
+  assert.equal((await ack(schedule.id)).status, 204);
+  assert.deepEqual((await read()).data, { reminder: null });
+  assert.deepEqual((await queue(id, 'schedule')).data, { queued: true });
+  assert.equal((await ack(schedule.id)).status, 204);
+  const replacement = required((await read()).data.reminder);
+  assert.equal(replacement.kind, 'schedule');
+  assert.notEqual(replacement.id, schedule.id);
+  assert.equal((await call(`/admin/members/${id}`, { cookie: admin, method: 'PATCH', body: { active: false } })).status, 200);
+  assert.deepEqual((await queue(id, 'notifications')).data, { queued: true });
+  assert.equal((await read()).status, 401);
+});
 
 test('chat push addresses the DM recipient, groups a crew burst, and omits message text', async t => {
   const { call, admin, path } = await fixture(t, { pausePush: true });
@@ -983,10 +1038,11 @@ test('upgrading chat and released databases applies only their missing migration
   const joinNotices = 'ChatJoinNotices1760000000017';
   const activity = 'AdminActivity1760000000018';
   const released = [setup, chat, push, crewCode, notificationSetup];
-  const recent = [...released, joinNotices, activity];
+  const reminders = 'MemberReminders1760000000019';
+  const recent = [...released, joinNotices, activity, reminders];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
-    released, [...released, joinNotices]]) {
+    released, [...released, joinNotices], [...released, joinNotices, activity]]) {
     const missing = recent.filter(name => !applied.includes(name));
     const database = join(directory, applied.length + '-' + applied.at(-1) + '.sqlite');
     const branch = await new DataSource({

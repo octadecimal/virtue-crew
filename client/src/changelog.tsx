@@ -2,7 +2,7 @@ import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { request, useResource, type ResourceRequest } from './api';
 import { dateRange } from './time.ts';
-import { appVersion, Button, Loading, RequestError } from './ui';
+import { appVersion, Button, Loading, modalBlockers, RequestError } from './ui';
 
 type ChangelogData = { version: string; date: string; changes: string[] }[];
 
@@ -11,7 +11,7 @@ const loadedRelease = appVersion.replace(/-pr\.\d+$/, '');
 const versionOrder = new Intl.Collator('en', { numeric: true });
 const releaseCheckInterval = 3 * 60_000;
 const editing = '[data-release-editing]';
-const releaseBlockers = `dialog[open], [role="alertdialog"][data-state="open"], ${editing}`;
+const releaseBlockers = `${modalBlockers}, ${editing}`;
 
 function ReleaseEntries({ entries }: { entries: ChangelogData }) {
   return (

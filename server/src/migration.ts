@@ -564,3 +564,18 @@ export class AdminActivity1760000000018 implements MigrationInterface {
     await db.query('DROP TABLE admin_activity');
   }
 }
+
+export class MemberReminders1760000000019 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE member_reminders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('schedule', 'notifications')),
+      UNIQUE (member_id, kind)
+    )`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE member_reminders');
+  }
+}

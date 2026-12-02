@@ -13,6 +13,7 @@ import { HeaderChangelog, ReleaseUpdate } from './changelog';
 import { Chat, ChatConversation } from './chat';
 import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
 import { FreeTime } from './free-time';
+import { MemberReminder } from './member-reminder';
 import { Meetup, Meetups, NewMeetup } from './meetups';
 import { revealNavigationLink, setupRedirect } from './navigation.ts';
 import { PrivacyPolicy } from './privacy-policy';
@@ -125,7 +126,7 @@ function Protected({ member, ...props }: Pick<AppContext, 'api' | 'setMember'> &
 }
 
 function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMember' | 'api'>) {
-  const { pathname, hash, state }: { pathname: string; hash: string; state: unknown } = useLocation();
+  const { pathname, hash, key, state }: { pathname: string; hash: string; key: string; state: unknown } = useLocation();
   const setupComplete = state !== null && typeof state === 'object' && 'setupComplete' in state && Boolean(state.setupComplete);
   const setup = useMatch('/setup');
   const section = pathname.split('/')[1].toLowerCase() || 'meetups';
@@ -145,7 +146,7 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
       heading?.focus({ preventScroll: true });
       heading?.scrollIntoView({ block: 'center' });
     }
-  }, [pathname, hash]);
+  }, [pathname, hash, key]);
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -187,6 +188,7 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
         setBetaDismissed(true);
         focusContent();
       }} />}
+      {!member.setupRequired && !member.setupOnNextOpen && <MemberReminder api={api} memberId={member.id} focusContent={focusContent} />}
     </>
   );
 }

@@ -6,6 +6,7 @@ import { version } from '../../package.json';
 import { useAction } from './api';
 
 export const appVersion = import.meta.env.VITE_APP_VERSION || `${version}-dev`;
+export const modalBlockers = 'dialog[open], :is([role="dialog"], [role="alertdialog"])[data-state="open"]';
 
 export function Brand({ to }: { to?: To }) {
   const name = <><span className="brand-mark" aria-hidden="true">✳</span>Virtue Crew</>;

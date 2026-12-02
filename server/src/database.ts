@@ -13,7 +13,7 @@ import {
   InviteRecipient1760000000012, AdminRecordIdSequences1760000000013, MemberSetup1760000000013, MemberSetupName1760000000014,
   MemberSetupOnNextOpen1760000000015, ChatMessageActions1760000000015, PushNotifications1760000000015,
   MemberSetupCrewCode1760000000016, MemberNotificationSetup1760000000016, ChatJoinNotices1760000000017,
-  AdminActivity1760000000018,
+  AdminActivity1760000000018, MemberReminders1760000000019,
 } from './migration';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
 
@@ -63,7 +63,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       // Each recorded migration keeps its original name even when timestamps coincide.
       MemberSetupOnNextOpen1760000000015, ChatMessageActions1760000000015, PushNotifications1760000000015,
       MemberSetupCrewCode1760000000016, MemberNotificationSetup1760000000016, ChatJoinNotices1760000000017,
-      AdminActivity1760000000018,
+      AdminActivity1760000000018, MemberReminders1760000000019,
     ],
     migrationsRun: true,
   });

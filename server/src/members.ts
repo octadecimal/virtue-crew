@@ -25,6 +25,7 @@ const linkLifetime = 24 * 60 * 60 * 1000;
 const readChangelog = async () => require('./changelog.json');
 
 type ContactField = 'phone' | 'email';
+type ReminderKind = 'schedule' | 'notifications';
 const contactFields = ['phone', 'email'] as const;
 
 async function contactGrants(db: EntityManager, ownerId: number) {
@@ -211,6 +212,24 @@ export class MemberController {
   @Get('me')
   me(@Req() request: Request) {
     return this.accounts.asMember(request, profile);
+  }
+
+  @Get('me/reminders')
+  reminders(@Req() request: Request) {
+    return this.accounts.asMember(request, async (db, member) => {
+      const [reminder] = await db.query<{ id: number; kind: ReminderKind; memberId: number }[]>(
+        'SELECT id, kind, member_id AS memberId FROM member_reminders WHERE member_id = ? ORDER BY id LIMIT 1', [member.id],
+      );
+      return { reminder: reminder ?? null };
+    });
+  }
+
+  @Delete('me/reminders/:id')
+  @HttpCode(204)
+  acknowledgeReminder(@Req() request: Request, @Param('id') reminderId: string) {
+    return this.accounts.asMember(request, async (db, member) => {
+      await db.query('DELETE FROM member_reminders WHERE id = ? AND member_id = ?', [id(reminderId), member.id]);
+    });
   }
 
   @Post('me/setup/start')
@@ -476,6 +495,22 @@ export class AdminController {
       const enabled = await this.notifications.enabledMembers(db);
       return members.map(member => ({ ...adminMember(member), notificationsEnabled: enabled.has(member.id) }));
     }, { admin: true });
+  }
+
+  @Post('members/:id/reminders')
+  @HttpCode(200)
+  queueReminder(@Req() request: Request, @Param('id') memberId: string, @Body() raw: unknown) {
+    return this.accounts.asMember(request, async db => {
+      const { kind } = object(raw);
+      if (kind !== 'schedule' && kind !== 'notifications') throw new BadRequestException('Choose a valid reminder kind.');
+      const [member] = await db.query<{ id: number }[]>('SELECT id FROM members WHERE id = ?', [id(memberId)]);
+      if (!member) throw new NotFoundException('Member not found.');
+      const [reminder] = await db.query<{ id: number }[]>(`
+        INSERT INTO member_reminders(member_id, kind) VALUES (?, ?)
+        ON CONFLICT(member_id, kind) DO NOTHING RETURNING id
+      `, [member.id, kind]);
+      return { queued: Boolean(reminder) };
+    }, { admin: true, transaction: true });
   }
 
   @Post('members/:id/test-notification')

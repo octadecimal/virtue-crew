@@ -2,6 +2,7 @@ import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useHookstate } from '@hookstate/core';
 import { NavLink, useOutletContext } from 'react-router-dom';
+import type { ReminderKind } from './member-reminder';
 import { ActivityLog } from './activity-log';
 import { requireJson, useAction, useResource } from './api';
 import type { AppContext } from './app-types';
@@ -438,6 +439,31 @@ function TestNotification({ person, disabled, refresh }: { person: AdminMember; 
   );
 }
 
+function MemberReminderActions({ person, disabled }: { person: AdminMember; disabled: boolean }) {
+  const { api } = useOutletContext<AppContext>();
+  const action = useAction();
+
+  function queue(kind: ReminderKind, label: string) {
+    void action.run(async () => requireJson(await api<{ queued: boolean }>(`/admin/members/${person.id}/reminders`, {
+      method: 'POST', body: { kind },
+    })), ({ queued }) => `${label} reminder ${queued ? 'queued' : 'already queued'}.`);
+  }
+
+  return (
+    <div className="mt-2">
+      <div className="member-actions">
+        <Button variant="quiet" disabled={disabled || action.pending} onClick={() => queue('notifications', 'Notifications')}>
+          Remind About Notifications
+        </Button>
+        <Button variant="quiet" disabled={disabled || action.pending} onClick={() => queue('schedule', 'Schedule')}>
+          Remind About Schedule
+        </Button>
+      </div>
+      <Feedback action={action} className="empty:mt-0 empty:min-h-0" />
+    </div>
+  );
+}
+
 function Members({ generate, generating, onDeleted }: { generate: (details: LinkDetails) => void; generating: boolean; onDeleted: (id: number) => void }) {
   const { api, member, crew } = useOutletContext<AppContext>();
   const { data, error, refresh, refreshing } = useResource<AdminMember[]>('/admin/members', api);
@@ -532,6 +558,7 @@ function Members({ generate, generating, onDeleted }: { generate: (details: Link
                   )}
                 </div>
               )}
+              <MemberReminderActions person={person} disabled={refreshing || Boolean(error) || generating || action.pending} />
               <TestNotification person={person} refresh={refresh} disabled={refreshing || Boolean(error) || generating || action.pending} />
             </li>
           ))}
