@@ -2,11 +2,19 @@
 
 ## Using Virtue Crew
 
-Virtue Crew is an invite-only app for finding meetup times and staying in touch. In **My Free Time**, members save weekly hours and one-time windows. A weekly entry can cover several days, such as Monday through Friday from 5–9 pm. Suggested times fit the organizer’s saved availability for the full meetup and are ranked by how many crew members can attend. Organizers propose one time for invitees to reply to in Meetups, then confirm or replace it. Dates and times use Las Vegas time.
+Virtue Crew is an invite-only app for finding meetup times and staying in touch. In **My Free Time**, members save weekly hours in their home time zone, such as Monday through Friday from 5–9 pm. The app detects that zone once for new members. Changing **Home Time Zone** keeps the entered weekly hours and changes when they occur. One-time windows keep their saved instants and display in the device time zone.
+
+Suggested times fit the organizer’s saved availability for the full meetup and are ranked by how many crew members can attend. Meetup dates use the planning zone selected at creation, which defaults to the organizer’s home time zone. Suggestions and confirmed times display in the viewer’s device time zone. Calendar exports keep the confirmed UTC instants. Existing weekly schedules and meetup dates retain Las Vegas time after the upgrade.
 
 Open **Chat** for the shared Crew Chat and your direct messages. Select a message author’s avatar or name to see their crew profile without leaving the conversation. Choose **Send Private Message** on a crew profile to open a private conversation. Chat history is stored in SQLite. Socket.IO uses the existing app server and public hostname.
 
+In Crew Chat, type `@` and part of a name or public handle. Click a suggestion, or use the arrow keys to highlight one and press Tab or Enter to insert it. Once the list closes, Enter sends the message. You can also type a complete handle directly. Selecting a mention in a sent message opens that member’s profile. Handles come from display names and stay with the member after a name change. Admins can use `@all` to mention the crew.
+
 Use **My Profile → Notifications** to choose which updates this browser receives. Each device needs its own opt-in. Signing out or resetting a password removes the affected device registrations. A device also stops receiving notifications when its sign-in expires.
+
+Enable **Chat mentions** to receive alerts for your handle and `@all`. You can leave **Crew chat** off to receive only mentions from the shared chat.
+
+Enable **Daily check-in reminders** for two reminders each day at 8:30 am and 6:30 pm Las Vegas time. Reminders expire 10 minutes after their scheduled time. If you have no active notification settings on any device, Virtue Crew can show you a **Stay in touch** prompt once a week.
 
 ## Run locally
 

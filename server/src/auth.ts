@@ -10,9 +10,11 @@ import { hashPassword, newToken, tokenHash, tokenPattern, verifyPassword } from 
 import { Database } from './database';
 import { databaseScenarios, removeSeededData } from './database-scenarios';
 import { displayName, object, password, username } from './input';
+import { assignMentionHandle } from './mention-handles';
 import { isRootUsername, provisionRootAdmin, rootUsername } from './root-admin';
+import { minute, parseTimeZone } from './schedule';
 
-const cookieName = 'virtue_session';
+export const cookieName = 'virtue_session';
 const sessionLifetime = 30 * 24 * 60 * 60 * 1000;
 const loginInterval = 15 * 60 * 1000;
 const loginLimit = 15;
@@ -24,6 +26,7 @@ export interface Member {
   username: string;
   password_hash: string;
   display_name: string;
+  mention_handle: string | null;
   phone: string;
   email: string;
   about_me: string;
@@ -39,9 +42,11 @@ export interface Member {
   setup_name_pending: number;
   setup_skipped_free_time: number;
   weekly_availability: string;
+  home_time_zone: string | null;
   is_admin: number;
   active: number;
   last_login_at: number | null;
+  last_active_at: number | null;
   root_credential_id: string | null;
   seed_fields: string;
   seed_weekly_rules: string;
@@ -79,28 +84,31 @@ function linkHash(token: unknown) {
 }
 
 async function insertMember(db: EntityManager, login: string, hash: string, display: string,
-  setupNamePending = false, actorId?: number) {
+  setupNamePending = false, actorId?: number, homeTimeZone: string | null = null) {
   const [member] = await db.query<{ id: number }[]>(`
     INSERT INTO members(username, password_hash, display_name, setup_step, setup_required, setup_name_pending,
-      phone_audience, share_phone, email_audience, share_email, share_chat)
-    VALUES (?, ?, ?, 1, 1, ?, 'onlyMe', 0, 'onlyMe', 0, 0) ON CONFLICT(username) DO NOTHING RETURNING id
-  `, [login, hash, display, Number(setupNamePending)]);
+      phone_audience, share_phone, email_audience, share_email, share_chat, home_time_zone)
+    VALUES (?, ?, ?, 1, 1, ?, 'onlyMe', 0, 'onlyMe', 0, 0, ?) ON CONFLICT(username) DO NOTHING RETURNING id
+  `, [login, hash, display, Number(setupNamePending), homeTimeZone]);
   if (!member) throw new ConflictException('That username is already in use.');
+  if (!setupNamePending) await assignMentionHandle(db, member.id, display);
   await recordActivity(db, { type: 'registered', accountId: member.id, actorId, displayName: display });
   return member.id;
 }
 
-async function issueSession(db: EntityManager, request: Request, memberId: number) {
+async function issueSession(db: EntityManager, request: Request, memberId: number, deviceTimeZone?: unknown) {
   const token = newToken();
   const now = Date.now();
+  const initialTimeZone = deviceTimeZone === undefined ? null : parseTimeZone(deviceTimeZone);
   await db.query('DELETE FROM sessions WHERE expires_at <= ? OR token_hash = ?', [now, sessionHash(request)]);
-  await db.query('UPDATE members SET last_login_at = ? WHERE id = ?', [now, memberId]);
+  await db.query('UPDATE members SET last_login_at = ?, last_active_at = ?, home_time_zone = COALESCE(home_time_zone, ?) WHERE id = ?',
+    [now, now, initialTimeZone, memberId]);
   await db.query('INSERT INTO sessions(token_hash, member_id, expires_at) VALUES (?, ?, ?)',
     [tokenHash(token), memberId, now + sessionLifetime]);
   return token;
 }
 
-function cookieOptions(request: Request) {
+export function cookieOptions(request: Request) {
   return { httpOnly: true, sameSite: 'lax' as const, path: '/', secure: request.secure };
 }
 
@@ -161,7 +169,7 @@ export class Accounts {
     }
   }
 
-  async login(request: Request, login: string, secret: string) {
+  async login(request: Request, login: string, secret: string, deviceTimeZone: unknown) {
     this.limitLogin(request.ip ?? request.socket.remoteAddress ?? 'unknown');
     const root = isRootUsername(login) ? this.database.rootCredential : undefined;
     const [candidate] = await this.database.run(db => db.query<Member[]>(`
@@ -176,7 +184,7 @@ export class Accounts {
         [candidate.id, login, candidate.password_hash, candidate.root_credential_id],
       );
       if (!current) throw new UnauthorizedException('Username or password is incorrect.');
-      return issueSession(tx, request, current.id);
+      return issueSession(tx, request, current.id, current.home_time_zone === null ? deviceTimeZone : undefined);
     }));
   }
 
@@ -214,7 +222,7 @@ export class Accounts {
     return databaseScenarios().map(({ id, title, requiresDemoPassword }) => ({ id, title, requiresDemoPassword }));
   }
 
-  private async verifyDatabasePassword(request: Request, raw: unknown, hash: string) {
+  async verifyDatabasePassword(request: Request, raw: unknown, hash: string) {
     const currentPassword = password(raw, 1);
     this.limitLogin(request.ip ?? request.socket.remoteAddress ?? 'unknown');
     const valid = await this.passwordWork(() => verifyPassword(currentPassword, hash));
@@ -264,7 +272,7 @@ export class Accounts {
       return scenario.prepare(demoPassword);
     });
     await this.databaseTransaction(request, authorization, async (db, member) => {
-      for (const table of ['push_jobs', 'member_availability', 'meetups', 'chat_messages', 'access_links', 'sessions', 'admin_activity']) {
+      for (const table of ['push_jobs', 'member_availability', 'meetups', 'chat_messages', 'access_links', 'sessions', 'admin_activity', 'member_reminders']) {
         await db.query(`DELETE FROM ${table}`);
       }
       if (seed) {
@@ -288,25 +296,26 @@ export class Accounts {
     return { kind: link.kind };
   }
 
-  async claimLink(request: Request, token: unknown, secret: string, registration?: string) {
+  async claimLink(request: Request, token: unknown, secret: string,
+    registration?: { username: string; homeTimeZone: string | null }, deviceTimeZone?: unknown) {
     const hash = linkHash(token);
     const kind = registration ? 'invite' : 'reset';
     await this.database.run(db => activeLink(db, hash, kind));
-    if (registration && isRootUsername(registration)) throw new ConflictException('That username is reserved.');
+    if (registration && isRootUsername(registration.username)) throw new ConflictException('That username is reserved.');
     const passwordHash = await this.passwordWork(() => hashPassword(secret));
 
     return this.database.run(db => db.transaction(async tx => {
       const link = await activeLink(tx, hash, kind);
       let memberId: number;
       if (registration) {
-        memberId = await insertMember(tx, registration, passwordHash, 'Crew member', true);
+        memberId = await insertMember(tx, registration.username, passwordHash, 'Crew member', true, undefined, registration.homeTimeZone);
       } else {
         memberId = link.target_id!;
         await tx.query('UPDATE members SET password_hash = ?, seed_password = 0 WHERE id = ?', [passwordHash, memberId]);
         await tx.query('DELETE FROM sessions WHERE member_id = ?', [memberId]);
       }
       await tx.query('UPDATE access_links SET used_at = ?, used_by = ? WHERE id = ?', [Date.now(), memberId, link.id]);
-      return issueSession(tx, request, memberId);
+      return issueSession(tx, request, memberId, deviceTimeZone);
     }));
   }
 }
@@ -319,7 +328,7 @@ export class AuthController {
   @HttpCode(204)
   async login(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() raw: unknown) {
     const body = object(raw);
-    const token = await this.accounts.login(request, username(body.username), password(body.password, 1));
+    const token = await this.accounts.login(request, username(body.username), password(body.password, 1), body.deviceTimeZone);
     response.cookie(cookieName, token, { ...cookieOptions(request), maxAge: sessionLifetime });
   }
 
@@ -348,6 +357,19 @@ export class AuthController {
     response.clearCookie(cookieName, cookieOptions(request));
   }
 
+  @Post('auth/activity')
+  @HttpCode(204)
+  markActive(@Req() request: Request) {
+    return this.accounts.asMember(request, async (db, member) => {
+      if (request.get('x-activity-member-id') !== String(member.id)) {
+        throw new ConflictException('Your signed-in account changed.');
+      }
+      const now = Date.now();
+      await db.query(`UPDATE members SET last_active_at = ? WHERE id = ?
+        AND COALESCE(last_active_at, last_login_at, 0) <= ?`, [now, member.id, now - minute]);
+    });
+  }
+
   @Get('links/:token')
   inspectLink(@Param('token') token: string) {
     return this.accounts.inspectLink(token);
@@ -357,7 +379,10 @@ export class AuthController {
   @HttpCode(204)
   async register(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() raw: unknown) {
     const body = object(raw);
-    const token = await this.accounts.claimLink(request, body.token, password(body.password), username(body.username));
+    const token = await this.accounts.claimLink(request, body.token, password(body.password), {
+      username: username(body.username),
+      homeTimeZone: body.homeTimeZone === undefined ? null : parseTimeZone(body.homeTimeZone),
+    });
     response.cookie(cookieName, token, { ...cookieOptions(request), maxAge: sessionLifetime });
   }
 
@@ -365,7 +390,7 @@ export class AuthController {
   @HttpCode(204)
   async reset(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() raw: unknown) {
     const body = object(raw);
-    const token = await this.accounts.claimLink(request, body.token, password(body.password));
+    const token = await this.accounts.claimLink(request, body.token, password(body.password), undefined, body.deviceTimeZone);
     response.cookie(cookieName, token, { ...cookieOptions(request), maxAge: sessionLifetime });
   }
 }

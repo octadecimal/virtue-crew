@@ -1,6 +1,7 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
+import { backfillMentionHandles } from './mention-handles';
 import { rootUsername } from './root-admin';
-import { formatMeetupTime, minute } from './schedule';
+import { formatMeetupTime, legacyTimeZone, minute } from './schedule';
 
 export class InitialSchema1760000000000 implements MigrationInterface {
   async up(db: QueryRunner) {
@@ -496,7 +497,7 @@ export class PushNotifications1760000000015 implements MigrationInterface {
       const tag = `meetup-${reminder.meetup_id}`;
       const at = reminder.confirmed_start - 60 * minute;
       const payload = JSON.stringify({
-        title: 'Meetup reminder', body: `${reminder.title} starts at ${formatMeetupTime(reminder.confirmed_start)}.`,
+        title: 'Meetup reminder', body: `${reminder.title} starts at ${formatMeetupTime(reminder.confirmed_start, legacyTimeZone)}.`,
         url: `/meetups/${reminder.meetup_id}`, tag, memberId: reminder.member_id,
       });
       await db.query(`
@@ -562,5 +563,114 @@ export class AdminActivity1760000000018 implements MigrationInterface {
 
   async down(db: QueryRunner) {
     await db.query('DROP TABLE admin_activity');
+  }
+}
+
+export class ChatMentions1760000000019 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query("ALTER TABLE chat_messages ADD COLUMN mentions_json TEXT NOT NULL DEFAULT '[]'");
+    await db.query(`ALTER TABLE members ADD COLUMN mention_handle TEXT COLLATE NOCASE CHECK (
+      length(mention_handle) BETWEEN 1 AND 64 AND mention_handle NOT GLOB '*[^a-z0-9-]*' AND mention_handle <> 'all'
+    )`);
+    await db.query('CREATE UNIQUE INDEX members_by_mention_handle ON members(mention_handle)');
+    await backfillMentionHandles(db);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP INDEX members_by_mention_handle');
+    await db.query('ALTER TABLE members DROP COLUMN mention_handle');
+    await db.query('ALTER TABLE chat_messages DROP COLUMN mentions_json');
+  }
+}
+
+export class MemberLastActive1760000000019 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE members ADD COLUMN last_active_at INTEGER');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE members DROP COLUMN last_active_at');
+  }
+}
+
+export class ChatPhotos1760000000020 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_messages ADD COLUMN photo_hash TEXT');
+    await db.query('CREATE TABLE chat_photos (message_id INTEGER PRIMARY KEY REFERENCES chat_messages(id) ON DELETE CASCADE, jpeg BLOB NOT NULL)');
+  }
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE chat_photos');
+    await db.query('ALTER TABLE chat_messages DROP COLUMN photo_hash');
+  }
+}
+
+export class ChatReactions1760000000020 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_messages ADD COLUMN reaction_revision INTEGER NOT NULL DEFAULT 0');
+    await db.query(`CREATE TABLE chat_reactions (
+      message_id INTEGER NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+      member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      emoji TEXT NOT NULL,
+      PRIMARY KEY (message_id, member_id, emoji)
+    )`);
+    await db.query('CREATE INDEX chat_reactions_by_member ON chat_reactions(member_id)');
+    // Cascades from member deletion also advance the message snapshot revision.
+    await db.query(`CREATE TRIGGER chat_reaction_added AFTER INSERT ON chat_reactions BEGIN
+      UPDATE chat_messages SET reaction_revision = reaction_revision + 1 WHERE id = NEW.message_id;
+    END`);
+    await db.query(`CREATE TRIGGER chat_reaction_removed AFTER DELETE ON chat_reactions BEGIN
+      UPDATE chat_messages SET reaction_revision = reaction_revision + 1 WHERE id = OLD.message_id;
+    END`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE chat_reactions');
+    await db.query('ALTER TABLE chat_messages DROP COLUMN reaction_revision');
+  }
+}
+
+export class NotificationReminders1760000000021 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE members ADD COLUMN notification_prompt_at INTEGER');
+    await db.query(`CREATE TABLE push_checkin_schedule (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      last_slot INTEGER NOT NULL
+    )`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query("DELETE FROM push_jobs WHERE category = 'checkin'");
+    await db.query('DROP TABLE push_checkin_schedule');
+    await db.query('ALTER TABLE members DROP COLUMN notification_prompt_at');
+  }
+}
+
+export class MemberReminders1760000000022 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    // The reminder preview already used this schema under an earlier migration name.
+    await db.query(`CREATE TABLE IF NOT EXISTS member_reminders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('schedule', 'notifications')),
+      UNIQUE (member_id, kind)
+    )`);
+  }
+
+  async down(db: QueryRunner) {
+    const previous = await db.query('SELECT 1 FROM migrations WHERE name = ?', ['MemberReminders1760000000019']);
+    if (!previous.length) await db.query('DROP TABLE member_reminders');
+  }
+}
+
+export class ScheduleTimeZones1760000000023 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE members ADD COLUMN home_time_zone TEXT');
+    await db.query("UPDATE members SET home_time_zone = 'America/Los_Angeles'");
+    await db.query("ALTER TABLE meetups ADD COLUMN planning_time_zone TEXT NOT NULL DEFAULT 'America/Los_Angeles'");
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE meetups DROP COLUMN planning_time_zone');
+    await db.query('ALTER TABLE members DROP COLUMN home_time_zone');
   }
 }

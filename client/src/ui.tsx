@@ -1,11 +1,14 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as Switch from '@radix-ui/react-switch';
-import { forwardRef, useEffect, useId, useState, type ComponentPropsWithoutRef, type FocusEvent, type ReactNode } from 'react';
+import { Check, Eye, EyeOff, X } from 'lucide-react';
+import { forwardRef, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef, type FocusEvent, type ReactNode } from 'react';
 import { Link, type To } from 'react-router-dom';
 import { version } from '../../package.json';
 import { useAction } from './api';
 
 export const appVersion = import.meta.env.VITE_APP_VERSION || `${version}-dev`;
+export const formEditing = '[data-release-editing]';
+export const automaticDialogBlockers = `dialog[open], :is([role="dialog"], [role="alertdialog"])[data-state="open"], ${formEditing}`;
 
 export function Brand({ to }: { to?: To }) {
   const name = <><span className="brand-mark" aria-hidden="true">✳</span>Virtue Crew</>;
@@ -53,25 +56,50 @@ export function Intro({ eyebrow, title, children, summary }: IntroProps) {
 
 type FieldProps = { label: ReactNode; optional?: boolean; hint?: ReactNode } & (
   ({ as?: 'input' } & ComponentPropsWithoutRef<'input'>) |
-  ({ as: 'textarea' } & ComponentPropsWithoutRef<'textarea'>)
+  ({ as: 'textarea' } & ComponentPropsWithoutRef<'textarea'>) |
+  ({ as: 'select' } & ComponentPropsWithoutRef<'select'>)
 );
 
 export function Field({ label, optional, hint, ...control }: FieldProps) {
   const id = useId();
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const description = { 'aria-labelledby': `${id}-label`, 'aria-describedby': hint ? id : undefined };
+  const labelContent = <span><span id={`${id}-label`}>{label}</span>{optional && <span className="optional">Optional</span>}</span>;
+  const hintContent = hint && <span id={id} className="hint">{hint}</span>;
   let input;
   if (control.as === 'textarea') {
     const { as, ...props } = control;
     input = <textarea {...props} {...description} />;
+  } else if (control.as === 'select') {
+    const { as, ...props } = control;
+    input = <select className="control" {...props} {...description} />;
   } else {
     const { as, ...props } = control;
+    if (props.type === 'password') {
+      const inputId = props.id ?? `${id}-input`;
+      return (
+        <div className="field">
+          <label htmlFor={inputId}>{labelContent}</label>
+          <div className="password-control">
+            <input {...props} {...description} id={inputId} type={passwordVisible ? 'text' : 'password'}
+              autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+            <Button variant="password-toggle" aria-controls={inputId} disabled={props.disabled}
+              onClick={() => setPasswordVisible((visible) => !visible)}>
+              {passwordVisible ? <EyeOff size={20} aria-hidden="true" /> : <Eye size={20} aria-hidden="true" />}
+              <span className="sr-only">{passwordVisible ? 'Hide' : 'Show'} {typeof label === 'string' ? label.toLowerCase() : 'password'}</span>
+            </Button>
+          </div>
+          {hintContent}
+        </div>
+      );
+    }
     input = <input {...props} {...description} />;
   }
   return (
     <label className="field">
-      <span><span id={`${id}-label`}>{label}</span>{optional && <span className="optional">Optional</span>}</span>
+      {labelContent}
       {input}
-      {hint && <span id={id} className="hint">{hint}</span>}
+      {hintContent}
     </label>
   );
 }
@@ -100,10 +128,52 @@ export function Setting({ title, description, checked, onCheckedChange, disabled
 
 type ActionFeedback = { pending: boolean; feedback: string; error: string };
 
-export function Feedback({ action, className = '' }: { action: ActionFeedback; className?: string }) {
+export function Feedback({ action, className = '', showPending = true }: { action: ActionFeedback; className?: string; showPending?: boolean }) {
   return <p className={`feedback ${action.error ? 'text-error' : ''} ${className}`} role="status">
-    {action.error || action.feedback || (action.pending ? 'Working…' : '')}
+    {action.error || action.feedback || (showPending && action.pending ? 'Working…' : '')}
   </p>;
+}
+
+export type SaveNotice = { message: string; id: number };
+
+export function SaveToast({ notice, onDismiss, aboveProfileSave }: {
+  notice: SaveNotice | null; onDismiss: (notice: SaveNotice) => void; aboveProfileSave: boolean;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const countdown = useRef<{ notice: SaveNotice; remaining: number }>();
+  const paused = hovered || focused;
+
+  useEffect(() => {
+    if (!notice || paused) return;
+    if (countdown.current?.notice !== notice) countdown.current = { notice, remaining: 5000 };
+    const timer = countdown.current;
+    const started = performance.now();
+    const timeout = window.setTimeout(() => onDismiss(notice), timer.remaining);
+    return () => {
+      window.clearTimeout(timeout);
+      timer.remaining -= performance.now() - started;
+    };
+  }, [notice, onDismiss, paused]);
+
+  return <div className={notice ? `save-toast${aboveProfileSave ? ' above-profile-save' : ''}` : undefined}
+    onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}>
+    <div role="status">
+      {notice && <span key={notice.id} className="flex items-center gap-2">
+        <Check size={16} className="shrink-0 text-primary" aria-hidden="true" />
+        {notice.message}
+      </span>}
+    </div>
+    {notice && <Button variant="quiet icon" className="border-0" aria-label="Dismiss notification"
+      onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+      onClick={() => {
+        setHovered(false);
+        setFocused(false);
+        onDismiss(notice);
+      }}>
+      <X size={16} aria-hidden="true" />
+    </Button>}
+  </div>;
 }
 
 export function Loading() {

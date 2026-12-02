@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { DataSource, type EntityManager } from 'typeorm';
 import { normalizeActivityName, pruneActivity } from './admin-activity';
+import { backfillMentionHandles } from './mention-handles';
 import {
   InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
   MemberLastLogin1760000000003, MemberProfileEdited1760000000004, MeetupSpot1760000000005,
@@ -13,7 +14,9 @@ import {
   InviteRecipient1760000000012, AdminRecordIdSequences1760000000013, MemberSetup1760000000013, MemberSetupName1760000000014,
   MemberSetupOnNextOpen1760000000015, ChatMessageActions1760000000015, PushNotifications1760000000015,
   MemberSetupCrewCode1760000000016, MemberNotificationSetup1760000000016, ChatJoinNotices1760000000017,
-  AdminActivity1760000000018,
+  AdminActivity1760000000018, ChatMentions1760000000019, MemberLastActive1760000000019,
+  ChatPhotos1760000000020, ChatReactions1760000000020, NotificationReminders1760000000021,
+  MemberReminders1760000000022, ScheduleTimeZones1760000000023,
 } from './migration';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
 
@@ -63,13 +66,19 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       // Each recorded migration keeps its original name even when timestamps coincide.
       MemberSetupOnNextOpen1760000000015, ChatMessageActions1760000000015, PushNotifications1760000000015,
       MemberSetupCrewCode1760000000016, MemberNotificationSetup1760000000016, ChatJoinNotices1760000000017,
-      AdminActivity1760000000018,
+      AdminActivity1760000000018, ChatMentions1760000000019, MemberLastActive1760000000019,
+      ChatPhotos1760000000020, ChatReactions1760000000020, NotificationReminders1760000000021,
+      MemberReminders1760000000022, ScheduleTimeZones1760000000023,
     ],
     migrationsRun: true,
   });
   await source.initialize();
   try {
-    if (rootCredential) await source.transaction(db => provisionRootAdmin(db, rootCredential.id));
+    await source.transaction(async db => {
+      if (rootCredential) await provisionRootAdmin(db, rootCredential.id);
+      // An older deployed binary can add members after the migration has run.
+      await backfillMentionHandles(db);
+    });
     await pruneActivity(source.manager);
     return new Database(source, rootCredential);
   } catch (error) {
