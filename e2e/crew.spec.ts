@@ -958,6 +958,93 @@ app('message actions preserve a draft and reconcile older messages after reconne
   }
 });
 
+app('quoted replies keep their draft and follow older messages through edits and deletion', async ({ app, page, context, appBrowser: browser }) => {
+  const { origin } = app;
+  const peer = await browser.newContext();
+  try {
+    await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await createViewer(context, peer, origin, 'chat-reply-peer', 'Sam');
+    const path = `${origin}/api/chat/crew/messages`;
+    const post = (body: string, clientId: string, replyToId?: number, photo?: string) =>
+      context.request.post(path, { data: { body, clientId, replyToId, photo } });
+    const photo = await page.evaluate(() => document.createElement('canvas').toDataURL('image/jpeg').split(',')[1]);
+    const original = await post('Old original', 'old', undefined, photo);
+    await expect(original).toBeOK();
+    const { id } = await original.json();
+    for (let index = 0; index < 50; index++) {
+      await expect(await post(`Filler ${index}`, `filler-${index}`)).toBeOK();
+    }
+    await expect(await post('An existing reply', 'existing-reply', id)).toBeOK();
+    const previous = await post('Reply to this message', 'recent');
+    await expect(previous).toBeOK();
+    const { id: recentId } = await previous.json();
+
+    const viewer = await peer.newPage();
+    await viewer.goto(`${origin}/chat`);
+    const log = viewer.getByRole('log');
+    const recentRow = log.getByRole('listitem').filter({ hasText: 'Reply to this message' });
+    const composer = viewer.getByRole('textbox', { name: 'Message', exact: true });
+    await composer.fill('A new reply');
+    await recentRow.hover();
+    const replyAction = recentRow.getByRole('button', { name: 'Reply to message', exact: true });
+    await replyAction.click({ timeout: 3000 });
+    await expect(composer).toBeFocused();
+    await expect(viewer.getByText(`Replying to ${username}`, { exact: true })).toBeVisible();
+    await viewer.getByRole('button', { name: 'Cancel reply' }).click();
+    await expect(viewer.getByText(`Replying to ${username}`, { exact: true })).toHaveCount(0);
+    await expect(composer).toHaveText('A new reply');
+    await recentRow.hover();
+    await replyAction.click();
+
+    const failPost = (route: Route) => route.request().method() === 'POST'
+      ? route.fulfill({ status: 503, json: { message: 'Try again shortly.' } })
+      : route.continue();
+    await viewer.route(path, failPost);
+    await composer.press('Enter');
+    await expect(viewer.getByText('Try again shortly.')).toBeVisible();
+    await expect(composer).toHaveText('A new reply');
+    await expect(viewer.getByText(`Replying to ${username}`, { exact: true })).toBeVisible();
+    await viewer.unroute(path, failPost);
+    await composer.press('Enter');
+    const newRow = log.getByRole('listitem').filter({ hasText: 'A new reply' });
+    await expect(composer).toHaveText('');
+    await expect(viewer.getByRole('button', { name: 'Cancel reply' })).toHaveCount(0);
+    const newQuote = newRow.getByRole('button', { name: `Jump to message from ${username}` });
+    await expect(newQuote).toContainText('Reply to this message');
+    await expect(await context.request.delete(`${path}/${recentId}`)).toBeOK();
+    await expect(newRow.getByText('Message deleted', { exact: true })).toBeVisible();
+    await expect(newQuote).toHaveCount(0);
+    await expect(newRow).not.toContainText('Reply to this message');
+
+    const existing = log.getByRole('listitem').filter({ hasText: 'An existing reply' });
+    const oldQuote = existing.getByRole('button', { name: `Jump to message from ${username}` });
+    await expect(viewer.getByText('Reconnecting to chat…')).toHaveCount(0);
+    await expect(oldQuote).toContainText('Old original');
+    await expect(oldQuote.locator('img')).toHaveJSProperty('naturalWidth', 300);
+    const originalRow = log.getByRole('listitem').filter({ has: viewer.locator('p').filter({ hasText: /^Edited old original$/ }) });
+    await expect(originalRow).toHaveCount(0);
+    await expect(await context.request.patch(`${path}/${id}`, { data: { body: 'Edited old original' } })).toBeOK();
+    await expect(oldQuote).toContainText('Edited old original');
+    await oldQuote.click();
+    await expect(originalRow).toBeFocused();
+    await expect(originalRow).toBeInViewport();
+
+    await viewer.reload();
+    await expect(oldQuote).toContainText('Edited old original');
+    await expect(originalRow).toHaveCount(0);
+    await expect(viewer.getByText('Reconnecting to chat…')).toHaveCount(0);
+    await peer.setOffline(true);
+    await expect(viewer.getByText('Reconnecting to chat…')).toBeVisible();
+    await expect(await context.request.delete(`${path}/${id}`)).toBeOK();
+    await peer.setOffline(false);
+    await expect(existing.getByText('Message deleted', { exact: true })).toBeVisible();
+    await expect(existing).not.toContainText('Edited old original');
+    await expect(existing.locator('img[src^="/api/chat/photos/"]')).toHaveCount(0);
+  } finally {
+    await peer.close();
+  }
+});
+
 app('desktop chat reactions stay live and show who reacted', async ({ app, page, context, appBrowser: browser }) => {
   const { origin } = app;
   const member = await browser.newContext();
@@ -1191,7 +1278,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await holdMessage(holdSession, body, sheet);
     await expect(sheet.getByText(/A direct message/)).toHaveCount(0);
     await expect(sheet).not.toHaveAttribute('aria-describedby');
-    await expectActionRow(sheet, ['Edit', 'Delete', 'Cancel']);
+    await expectActionRow(sheet, ['Reply', 'Edit', 'Delete', 'Cancel']);
     const sheetBox = await boundingBox(sheet);
     expect(sheetBox.y + sheetBox.height).toBeCloseTo(660, 0);
     const heart = sheet.getByRole('button', { name: 'Heart', exact: true });
@@ -1270,7 +1357,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await expect(page.getByRole('log').getByText('Edited in the DM', { exact: true })).toBeVisible();
     const moderationSheet = page.getByRole('dialog', { name: 'Message actions' });
     await holdMessage(await moderator.newCDPSession(page), page.getByText('Edited in the DM', { exact: true }), moderationSheet);
-    await expectActionRow(moderationSheet, ['Delete', 'Cancel']);
+    await expectActionRow(moderationSheet, ['Reply', 'Delete', 'Cancel']);
     await expect(moderationSheet.getByText('Edited in the DM', { exact: true })).toHaveCount(0);
     await page.touchscreen.tap(10, 10);
     await expect(moderationSheet).toHaveCount(0);
@@ -1285,6 +1372,16 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await touchPage.reload();
     await expect(touchPage.getByRole('log').getByText('Edited in the DM', { exact: true })).toBeVisible();
     await expect(touchPage.getByText('Press and hold a message for actions.')).toHaveCount(0);
+    await holdMessage(holdSession, touchPage.getByText('Edited in the DM', { exact: true }), sheet);
+    await sheet.getByRole('button', { name: 'Reply', exact: true }).tap();
+    await expect(sheet).toHaveCount(0);
+    const composer = touchPage.getByRole('textbox', { name: 'Message', exact: true });
+    await expect(composer).toBeFocused();
+    await expect(touchPage.getByText('Replying to Morgan', { exact: true })).toBeVisible();
+    await composer.fill('My mobile reply');
+    await touchPage.getByRole('button', { name: 'Send', exact: true }).tap();
+    const reply = touchPage.getByRole('listitem').filter({ hasText: 'My mobile reply' });
+    await expect(reply.getByRole('button', { name: 'Jump to message from Morgan' })).toContainText('Edited in the DM');
   } finally {
     await Promise.all([mobile.close(), moderator.close()]);
   }

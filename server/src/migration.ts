@@ -674,3 +674,14 @@ export class ScheduleTimeZones1760000000023 implements MigrationInterface {
     await db.query('ALTER TABLE members DROP COLUMN home_time_zone');
   }
 }
+
+export class ChatReplies1760000000024 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    // Keep the original's non-reusable ID after removal for tombstones and safe retries.
+    await db.query('ALTER TABLE chat_messages ADD COLUMN reply_to_id INTEGER');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_messages DROP COLUMN reply_to_id');
+  }
+}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, SetStateAction, UIEvent, WheelEvent } from 'react';
+import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, RefObject, SetStateAction, UIEvent, WheelEvent } from 'react';
 import { Link, NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
-import { Ellipsis, ImagePlus, Pencil, Send, SmilePlus, Trash2, X } from 'lucide-react';
+import { Ellipsis, ImagePlus, Pencil, Reply, Send, SmilePlus, Trash2, X } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
 import { requestError, requireJson, sessionChangeKey, useResource, type ApiRequest, type RequestOptions } from './api';
 import type { AppContext, CrewMember, Member, SetMember } from './app-types';
@@ -24,6 +24,9 @@ type Emoji = typeof reactionOptions[number][0];
 type Reaction = { emoji: Emoji; members: { memberId: number; displayName: string }[] };
 
 type Mention = { start: number; end: number; memberId: number | null };
+type ReplyQuote = { id: number; deleted: true } | {
+  id: number; deleted: false; displayName: string; excerpt: string; editedAt: number | null; photoUrl?: string;
+};
 type Message = {
   id: number;
   senderId: number;
@@ -37,6 +40,7 @@ type Message = {
   mentions?: Mention[];
   reactionRevision?: number;
   reactions?: Reaction[];
+  replyTo?: ReplyQuote;
   kind?: never;
 };
 type JoinNotice = Pick<Message, 'id' | 'displayName' | 'createdAt'> & {
@@ -316,14 +320,38 @@ export function ChatConversation() {
     showActionsHint={showActionsHint} dismissActionsHint={dismissActionsHint} />;
 }
 
-function newerMessage(previous: ChatRow | undefined, incoming: ChatRow) {
+function quoteOf(message: Message): ReplyQuote {
+  const { id, displayName, body, deletedAt, editedAt, photoUrl } = message;
+  if (deletedAt !== null) return { id, deleted: true };
+  const characters = Array.from(body);
+  const excerpt = characters.length > 160 ? `${characters.slice(0, 160).join('').trimEnd()}…` : body;
+  return { id, deleted: false, displayName, excerpt, editedAt, photoUrl };
+}
+
+function newerQuote(previous: ReplyQuote, incoming: ReplyQuote) {
+  if (previous.deleted || (!incoming.deleted && (previous.editedAt ?? 0) > (incoming.editedAt ?? 0))) return previous;
+  return incoming;
+}
+
+function updateQuote(row: ChatRow, original: ChatRow | undefined) {
+  if (row.kind === 'member-joined' || !row.replyTo || !original || original.kind === 'member-joined') return row;
+  const replyTo = newerQuote(row.replyTo, quoteOf(original));
+  return replyTo === row.replyTo ? row : { ...row, replyTo };
+}
+
+function newerMessage(previous: ChatRow | undefined, incoming: ChatRow): ChatRow {
   if (!previous) return incoming;
   if (previous.deletedAt && !incoming.deletedAt) return previous;
   if (incoming.deletedAt && !previous.deletedAt) return incoming;
   // Snapshots contain both states. A newer reaction revision also includes all prior edits.
   const reactionOrder = (previous.reactionRevision ?? 0) - (incoming.reactionRevision ?? 0);
   const editOrder = (previous.deletedAt ?? previous.editedAt ?? 0) - (incoming.deletedAt ?? incoming.editedAt ?? 0);
-  return (reactionOrder || editOrder) > 0 ? previous : incoming;
+  const row = (reactionOrder || editOrder) > 0 ? previous : incoming;
+  if (previous.kind !== 'member-joined' && incoming.kind !== 'member-joined' && row.kind !== 'member-joined'
+    && !row.deletedAt && previous.replyTo && incoming.replyTo) {
+    return { ...row, replyTo: newerQuote(previous.replyTo, incoming.replyTo) };
+  }
+  return row;
 }
 
 function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: boolean, editingId?: number) {
@@ -340,10 +368,10 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
   const touchEditId = editingId !== undefined && matchMedia('(hover: none), (pointer: coarse)').matches
     ? editingId : undefined;
 
-  function followLatest(value: boolean) {
+  const followLatest = useCallback((value: boolean) => {
     follow.current = value;
     setFollowing(value);
-  }
+  }, []);
 
   const restorePosition = useCallback((node: HTMLDivElement, { smooth = false, alignEdit = true } = {}) => {
     const previous = lastScroll.current;
@@ -428,10 +456,10 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
     if (event.deltaY < 0) interruptSmooth(event.currentTarget);
   }
 
-  function rememberOldest() {
+  const rememberOldest = useCallback(() => {
     const element = oldest.current;
     if (!follow.current && element) anchor.current = { element, top: element.offsetTop };
-  }
+  }, []);
 
   const rememberViewport = useCallback((force = false) => {
     const node = history.current;
@@ -449,6 +477,15 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
     node.focus({ preventScroll: true });
   }
 
+  const jumpTo = useCallback((row: HTMLLIElement) => {
+    const node = history.current;
+    if (!node) return;
+    smoothTarget.current = null;
+    row.scrollIntoView({ block: 'center', behavior: 'instant' });
+    followLatest(node.scrollHeight - node.clientHeight - node.scrollTop <= 2);
+    row.focus({ preventScroll: true });
+  }, [followLatest]);
+
   function onHistoryKey(event: KeyboardEvent<HTMLDivElement>) {
     const node = event.currentTarget;
     if (event.target !== node) return;
@@ -464,8 +501,8 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
     }
   }
 
-  return { history, messageList, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump,
-    pause: () => followLatest(false) };
+  const pause = useCallback(() => followLatest(false), [followLatest]);
+  return { history, messageList, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, jumpTo, pause };
 }
 
 function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, viewerId, peerId, isAdmin,
@@ -478,18 +515,24 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
   const [sendError, setSendError] = useState('');
   const [draft, setDraft] = useState('');
   const [photo, setPhoto] = useState<string | null>(null);
+  const [replyToId, setReplyToId] = useState<number | null>(null);
+  const [jumpTarget, setJumpTarget] = useState<number | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
   const [sending, setSending] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [author, setAuthor] = useState<Author | null>(null);
   const controller = useRef<AbortController | null>(null);
-  const attempt = useRef<{ body: string; photo?: string; clientId: string } | null>(null);
+  const composer = useRef<HTMLDivElement>(null);
+  const attempt = useRef<{ body: string; photo?: string; replyToId?: number; clientId: string } | null>(null);
   const newestId = useRef<number | null>(null);
   const oldestId = useRef<number | null>(null);
   const inFlightReads = useRef(new Set<Map<number, ChatRow>>());
   const loadedRevision = useRef(historyRevision);
   const editingId = edit?.id;
-  const { history, messageList, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, pause } =
+  const original = replyToId !== null && messages?.find(message => message.id === replyToId);
+  const replyDraft: ReplyQuote | null = replyToId === null ? null
+    : original && original.kind !== 'member-joined' ? quoteOf(original) : { id: replyToId, deleted: true };
+  const { history, messageList, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, jumpTo, pause } =
     useChatScroll(messages, hasOlder, verified, editingId);
   const notify = useCallback(() => updates.dispatchEvent(new Event('change')), [updates]);
 
@@ -510,6 +553,8 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
     setMessages(null);
     setDraft('');
     setPhoto(null);
+    setReplyToId(null);
+    setJumpTarget(null);
     setEdit(null);
     refreshCrew();
     notify();
@@ -523,7 +568,8 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
       // A socket notice may arrive before a page containing that message.
       return page.map(message => {
         const change = changes.get(message.id);
-        return change ? newerMessage(message, change) : message;
+        const row = change ? newerMessage(message, change) : message;
+        return row.kind !== 'member-joined' && row.replyTo ? updateQuote(row, changes.get(row.replyTo.id)) : row;
       });
     } finally {
       inFlightReads.current.delete(changes);
@@ -535,7 +581,8 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
       changes.set(message.id, newerMessage(changes.get(message.id), message));
     }
     rememberViewport(preservePosition);
-    setMessages(previous => previous?.map(row => row.id === message.id ? newerMessage(row, message) : row) ?? previous);
+    setMessages(previous => previous?.map(row => row.id === message.id ? newerMessage(row, message)
+      : row.kind !== 'member-joined' && row.replyTo?.id === message.id ? updateQuote(row, message) : row) ?? previous);
   }, [rememberViewport]);
 
   useEffect(() => {
@@ -546,6 +593,8 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
       oldestId.current = null;
       setMessages(null);
       setEdit(null);
+      setReplyToId(null);
+      setJumpTarget(null);
       setHasOlder(false);
       setSyncError('');
       setOlderError('');
@@ -641,14 +690,15 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
     };
   }, [applyMessage, historyRevision, makeUnavailable, peerId, readPage, rememberViewport, updates, verified, viewerId]);
 
-  async function loadOlder() {
+  const loadOlder = useCallback(async () => {
     const signal = controller.current?.signal;
-    if (!signal || !messages?.length) return;
+    const cursor = oldestId.current;
+    if (!signal || cursor === null) return;
     pause();
     setLoadingOlder(true);
     setOlderError('');
     try {
-      const page = await readPage(`?before=${messages[0].id}`, signal);
+      const page = await readPage(`?before=${cursor}`, signal);
       if (signal.aborted) return;
       rememberOldest();
       oldestId.current = page[0]?.id ?? oldestId.current;
@@ -663,6 +713,30 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
     } finally {
       if (!signal.aborted) setLoadingOlder(false);
     }
+  }, [pause, readPage, rememberOldest, makeUnavailable]);
+
+  useLayoutEffect(() => {
+    if (jumpTarget === null || loadingOlder || !messages?.length || !verified) return;
+    const row = messageList.current?.querySelector<HTMLLIElement>(`[data-message-id="${jumpTarget}"]`);
+    if (row) {
+      jumpTo(row);
+      setJumpTarget(null);
+    } else if (hasOlder && messages[0].id > jumpTarget && !olderError) {
+      void loadOlder();
+    } else {
+      if (!olderError) setOlderError('Original message is unavailable.');
+      setJumpTarget(null);
+    }
+  }, [jumpTarget, loadingOlder, messages, verified, messageList, jumpTo, hasOlder, olderError, loadOlder]);
+
+  function startReply(messageId: number) {
+    setReplyToId(messageId);
+    composer.current?.focus({ preventScroll: true });
+  }
+
+  function jumpToReply(messageId: number) {
+    setOlderError('');
+    setJumpTarget(messageId);
   }
 
   const mutate: Mutate = async (id, method, body) => {
@@ -685,11 +759,13 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
     const body = draft.trim();
     const signal = controller.current?.signal;
     if (!verified || (!body && !photo) || sending || !signal) return;
-    if (attempt.current?.body !== body || attempt.current?.photo !== (photo?.slice(photoPrefix.length) ?? undefined)) {
+    const attachment = photo?.slice(photoPrefix.length);
+    const target = replyToId ?? undefined;
+    if (attempt.current?.body !== body || attempt.current?.photo !== attachment || attempt.current?.replyToId !== target) {
       const clientId = crypto.randomUUID?.() ?? Array.from(
         crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0'),
       ).join('');
-      attempt.current = { body, ...(photo && { photo: photo.slice(photoPrefix.length) }), clientId };
+      attempt.current = { body, photo: attachment, replyToId: target, clientId };
     }
     setSending(true);
     setSendError('');
@@ -699,6 +775,7 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
       attempt.current = null;
       setDraft('');
       setPhoto(null);
+      setReplyToId(null);
       notify();
     } catch (error) {
       if (!signal.aborted) {
@@ -737,6 +814,7 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
                   message={message} photo={photos.get(message.senderId)} viewerId={viewerId} isAdmin={isAdmin}
                   isCrewChat={!peerId}
                   onAuthor={setAuthor} mutate={mutate} reactToMessage={reactToMessage} onSheetOpen={dismissActionsHint}
+                  onReply={startReply} onJumpToReply={jumpToReply} sending={sending}
                   edit={editingId === message.id ? edit : null} setEdit={setEdit} />
               ))}
             </ul>
@@ -752,6 +830,10 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
         </div>
       )}
       {messages && <ChatComposer draft={draft} setDraft={setDraft} photo={photo} setPhoto={setPhoto} send={send} sending={sending} error={sendError}
+        editor={composer} replyDraft={replyDraft} cancelReply={() => {
+          setReplyToId(null);
+          composer.current?.focus({ preventScroll: true });
+        }}
         crewChat={!peerId} crewMembers={crewMembers} refreshCrew={refreshCrew} isAdmin={isAdmin} />}
       {author && <ChatAuthorProfile author={author} api={api} viewerId={viewerId} peerId={peerId}
         onClose={() => {
@@ -777,7 +859,21 @@ function messageBody(body: string, mentions?: Mention[]) {
   return [...parts, body.slice(offset)];
 }
 
-function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, onAuthor, mutate, reactToMessage, onSheetOpen, edit, setEdit }: {
+function ChatQuoteText({ quote, composing = false, excerptId }: { quote: ReplyQuote; composing?: boolean; excerptId?: string }) {
+  if (quote.deleted) return <span className="chat-message-tombstone">Message deleted</span>;
+  return (
+    <>
+      {quote.photoUrl && <img src={quote.photoUrl} alt="" />}
+      <span className="chat-quote-text">
+        <strong>{composing ? `Replying to ${quote.displayName}` : quote.displayName}</strong>
+        <span id={excerptId} dir="auto">{quote.excerpt || 'Photo'}</span>
+      </span>
+    </>
+  );
+}
+
+function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, onAuthor, mutate, reactToMessage, onSheetOpen,
+  onReply, onJumpToReply, sending, edit, setEdit }: {
   message: Message;
   rowRef?: Ref<HTMLLIElement>;
   photo?: string | null;
@@ -788,10 +884,13 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
   mutate: Mutate;
   reactToMessage: ReactToMessage;
   onSheetOpen: () => void;
+  onReply: (id: number) => void;
+  onJumpToReply: (id: number) => void;
+  sending: boolean;
   edit: Edit | null;
   setEdit: Dispatch<SetStateAction<Edit | null>>;
 }) {
-  const { id, senderId, displayName, createdAt, body, editedAt, deletedAt, deletedByName, reactions } = message;
+  const { id, senderId, displayName, createdAt, body, editedAt, deletedAt, deletedByName, reactions, replyTo } = message;
   const owned = senderId === viewerId;
   const actionable = !deletedAt;
   const canEdit = owned && actionable;
@@ -820,6 +919,7 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
   const backdropPressed = useRef(false);
   const heading = useId();
   const excerpt = useId();
+  const quoteExcerpt = useId();
 
   useLayoutEffect(() => {
     if (active === 'edit') {
@@ -905,6 +1005,12 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
     setAction(null);
   }
 
+  function reply() {
+    trigger.current = null;
+    close();
+    onReply(id);
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const editing = active === 'edit';
@@ -957,7 +1063,8 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
     </Button>
   );
   return (
-    <li ref={rowRef} className={`chat-message${owned ? ' own-message' : ''}${actionable ? ' chat-message-actionable' : ''}${sheet ? ' chat-message-selected' : ''}`}
+    <li ref={rowRef} data-message-id={id} tabIndex={-1}
+      className={`chat-message${owned ? ' own-message' : ''}${actionable ? ' chat-message-actionable' : ''}${sheet ? ' chat-message-selected' : ''}`}
       onPointerDown={startHold} onPointerMove={moveHold} onPointerUp={stopHold} onPointerCancel={stopHold}
       onContextMenu={event => { if (gesture.current || sheet) event.preventDefault(); }}>
       <div className="chat-message-heading">
@@ -968,6 +1075,8 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
         </button>
         {actionable && <>
           <div className="chat-message-desktop-actions" hidden={active === 'edit'}>
+            <Button variant="quiet" aria-label="Reply to message" title="Reply to message" disabled={sending}
+              onClick={reply}><Reply aria-hidden="true" /></Button>
             <Button ref={picker} variant="quiet" aria-label="Add reaction" title="Add reaction" aria-haspopup="dialog"
               onClick={event => open('picker', event.currentTarget)}><SmilePlus aria-hidden="true" /></Button>
             {canEdit && <Button ref={editButton} variant="quiet" aria-label="Edit message" title="Edit message"
@@ -979,6 +1088,14 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
             aria-haspopup="dialog" onClick={event => open('sheet', event.currentTarget)}><Ellipsis aria-hidden="true" /></Button>
         </>}
       </div>
+      {actionable && replyTo && (replyTo.deleted ? (
+        <div className="chat-quote"><ChatQuoteText quote={replyTo} /></div>
+      ) : (
+        <button type="button" className="chat-quote" aria-label={`Jump to message from ${replyTo.displayName}`}
+          aria-describedby={quoteExcerpt} onClick={() => onJumpToReply(replyTo.id)}>
+          <ChatQuoteText quote={replyTo} excerptId={quoteExcerpt} />
+        </button>
+      ))}
       {active === 'edit' && edit ? (
         <form className="chat-message-edit" data-release-editing onSubmit={submit} onKeyDown={event => {
           if (event.key === 'Escape' && !event.nativeEvent.isComposing) close();
@@ -1076,6 +1193,7 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
                 <Button variant="quiet" className="chat-view-reactions" onClick={() => open('reactions')}>View reactions</Button>
               )}
               <div className="dialog-actions">
+                {sheet && <Button variant="quiet" disabled={sending} onClick={reply}><Reply aria-hidden="true" />Reply</Button>}
                 {sheet && canEdit && <Button variant="quiet" onClick={() => open('edit')}>
                   <Pencil aria-hidden="true" />Edit
                 </Button>}
@@ -1244,7 +1362,8 @@ type MentionPicker = {
   selectedHandle?: string;
 };
 
-function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, crewChat, crewMembers, refreshCrew, isAdmin }: {
+function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, crewChat, crewMembers, refreshCrew, isAdmin,
+  editor, replyDraft, cancelReply }: {
   draft: string;
   setDraft: (draft: string) => void;
   photo: string | null;
@@ -1256,9 +1375,11 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, 
   crewMembers: CrewMember[] | null;
   refreshCrew: () => void;
   isAdmin: boolean;
+  editor: RefObject<HTMLDivElement>;
+  replyDraft: ReplyQuote | null;
+  cancelReply: () => void;
 }) {
   const label = useId();
-  const editor = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
   const popup = useRef<HTMLUListElement>(null);
   const [picker, setPicker] = useState<MentionPicker | null>(null);
@@ -1431,6 +1552,12 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, 
         send(event);
       }
     }}>
+      {replyDraft && <div className="chat-reply-draft">
+        <div className="chat-quote" role="status"><ChatQuoteText quote={replyDraft} composing /></div>
+        <Button variant="quiet" aria-label="Cancel reply" title="Cancel reply" disabled={sending} onClick={cancelReply}>
+          <X aria-hidden="true" />
+        </Button>
+      </div>}
       {photo && <div className="chat-photo-draft"><img src={photo} alt="Photo to send" /><Button variant="quiet" aria-label="Remove photo" title="Remove photo" disabled={sending} onClick={() => setPhoto(null)}><X aria-hidden="true" /></Button></div>}
       <Button variant="quiet" aria-label="Attach photo" title="Attach photo" disabled={sending || preparing} onClick={() => fileInput.current?.click()}><ImagePlus aria-hidden="true" /></Button>
       <div className="field relative">
