@@ -1,10 +1,12 @@
+import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useHookstate, type Immutable, type State } from '@hookstate/core';
-import { Lock } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, useLocation, useOutletContext } from 'react-router-dom';
+import { Lock, X } from 'lucide-react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
 import { request, requireJson, useAction } from './api';
 import type { AppContext, ContactAudience, CrewMember, Member } from './app-types';
+import { revealNavigationLink } from './navigation';
 import { clearDeviceNotifications, NotificationSettings, useNotifications } from './notifications';
 import { photoPrefix, photoTypes, preparePhoto } from './profile-photo.ts';
 import { Avatar, Button, Feedback, Field, Intro, Loading, RequestError, Setting } from './ui';
@@ -12,6 +14,9 @@ import { Avatar, Button, Feedback, Field, Intro, Loading, RequestError, Setting 
 const areas = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin', 'Virtual'];
 const contactFields = ['phone', 'email'] as const;
 const memberNames = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
+const profileTabs = { about: 'About you', privacy: 'Privacy', notifications: 'Notifications', account: 'Account' } as const;
+type ProfileTab = keyof typeof profileTabs;
+const tabOrder = Object.keys(profileTabs) as ProfileTab[];
 
 type ContactFieldName = typeof contactFields[number];
 type ProfileValues = Pick<Member, 'displayName' | 'phone' | 'email' | 'aboutMe' | 'areas' | 'phoneAudience' | 'emailAudience'
@@ -51,27 +56,90 @@ export function profileChanges(values: ProfileChanges, member: ProfileValues): P
   return body;
 }
 
+function profileSections({ displayName, aboutMe, areas, ...privacy }: ProfileValues) {
+  return { about: { displayName, aboutMe, areas }, privacy };
+}
+
 export function Profile() {
-  const { member, setMember, api, crew } = useOutletContext<AppContext>();
-  const { state } = useLocation();
+  const { member, setMember, api, crew, showSaveSuccess } = useOutletContext<AppContext>();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const requestedTab = tabOrder.find((section) => location.hash === `#${section}`) ?? (location.hash ? null : 'about');
+  const [tab, setTab] = useState<ProfileTab>(() => requestedTab ?? 'about');
+  const lastLocation = useRef(location);
+  const [destination, setDestination] = useState<ProfileTab | null>(null);
+  const tabs = useRef<HTMLDivElement>(null);
+  const formElement = useRef<HTMLFormElement>(null);
   const form = useHookstate(profileForm(member));
   const [initial, setInitial] = useState(() => profileForm(member));
   const save = useAction();
   const logout = useAction();
-  const notifications = useNotifications(api, member.id);
+  const deletion = useAction();
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const notifications = useNotifications(api, member.id, true, () => showSaveSuccess('Notification settings saved.'));
   const photoAction = useAction();
   const [draftPhoto, setDraftPhoto] = useState<DraftPhoto>();
   const [nameEdited, setNameEdited] = useState(false);
-  const photoBusy = save.pending || logout.pending || photoAction.pending;
-  const editing = photoBusy || draftPhoto !== undefined || JSON.stringify(form.get({ noproxy: true })) !== JSON.stringify(initial);
+  const photoBusy = save.pending || logout.pending || photoAction.pending || deletion.pending;
+  const values = profileSections(form.get({ noproxy: true }));
+  const saved = profileSections(initial);
+  const aboutChanges: ProfileChanges = {};
+  if (values.about.displayName !== saved.about.displayName || (member.setupNamePending && nameEdited)) {
+    aboutChanges.displayName = values.about.displayName;
+  }
+  if (values.about.aboutMe !== saved.about.aboutMe) aboutChanges.aboutMe = values.about.aboutMe;
+  if (values.about.areas.length !== saved.about.areas.length
+    || values.about.areas.some((area) => !saved.about.areas.includes(area))) aboutChanges.areas = values.about.areas;
+  if (draftPhoto !== undefined && draftPhoto !== member.photoUrl) aboutChanges.photo = draftPhoto?.slice(photoPrefix.length) ?? null;
+  const privacyChanges = profileChanges(values.privacy, initial);
+  if (values.privacy.shareChat === saved.privacy.shareChat) delete privacyChanges.shareChat;
+  const changes = tab === 'about' ? aboutChanges : tab === 'privacy' ? privacyChanges : null;
+  const dirty = Boolean(changes && Object.keys(changes).length);
+  const replaceTabHash = useCallback((next: ProfileTab) => {
+    const { pathname, search, state } = location;
+    navigate({ pathname, search, hash: next === 'about' ? '' : `#${next}` }, { replace: true, state });
+  }, [location, navigate]);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  useEffect(() => {
+    if (photoBusy || lastLocation.current === location) return;
+    lastLocation.current = location;
+    if (!requestedTab || requestedTab === tab) return;
+    if (dirty) {
+      setDestination(requestedTab);
+      replaceTabHash(tab);
+    } else setTab(requestedTab);
+  }, [dirty, location, photoBusy, replaceTabHash, requestedTab, tab]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  function showTab(next: ProfileTab) {
+    setDestination(null);
+    setTab(next);
+    replaceTabHash(next);
+  }
+
+  function selectTab(next: ProfileTab) {
+    if (tab === next || photoBusy) return;
+    save.clear();
+    if (dirty) setDestination(next);
+    else showTab(next);
+  }
+
+  function saveProfile(next?: ProfileTab) {
     if (photoBusy) return;
-    save.run(async () => {
-      const body = profileChanges(form.get({ noproxy: true }), initial);
-      if (member.setupNamePending && !nameEdited) delete body.displayName;
-      if (draftPhoto !== undefined) body.photo = draftPhoto?.slice(photoPrefix.length) ?? null;
+    void save.run(async () => {
+      const invalid = formElement.current?.querySelector<HTMLInputElement>('input:invalid, textarea:invalid');
+      if (invalid) throw new Error(invalid.validationMessage);
+      const body = { ...changes };
       const updated = requireJson(await api<Member>('/me', { method: 'PATCH', body }));
       form.set(profileForm(updated));
       setInitial(profileForm(updated));
@@ -79,76 +147,181 @@ export function Profile() {
       setDraftPhoto(undefined);
       setNameEdited(false);
       crew.refresh();
-    }, 'Profile saved.');
+      showSaveSuccess('Profile saved.');
+      if (next) showTab(next);
+    });
   }
 
   return (
-    <div className="profile-page">
+    <div className={changes ? 'profile-page' : undefined} data-release-editing={photoBusy || dirty || undefined}>
       <Intro eyebrow="A little about you" title="Your profile">
         <p className="subtitle max-w-none">Help the crew recognize you. Choose how you’d like to stay in touch.</p>
-        <div className="mt-4 flex items-start gap-3 rounded-xl border border-primary/25 bg-primary/10 px-4 py-3">
-          <Lock aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
-          <div>
-            <h2>Only Virtue Crew members can see your profile</h2>
-            <p className="mt-1 text-xs text-muted">
-              Virtue Crew is invite-only. Under <strong className="text-foreground">What you share</strong>, choose who can see your phone number and email address.
-            </p>
-            <p className="mt-2 text-xs text-muted">
-              If you share call availability, members see you’re open to calls for help or a chat only during your saved free time.
-            </p>
-            <p className="mt-2">
-              <Link className="text-link" to="/privacy">Read the privacy policy</Link>
-            </p>
-          </div>
-        </div>
+        <p className="mt-4 flex items-center gap-2 rounded-xl border border-primary/25 bg-primary/10 px-4 py-3 text-xs">
+          <Lock aria-hidden="true" className="size-4 shrink-0 text-primary" />
+          Only Virtue Crew members can see your profile.
+        </p>
       </Intro>
-      <form onSubmit={submit} data-release-editing={editing || undefined}>
-        <div className="profile-fields">
-          <ProfilePhotoPicker displayName={form.displayName.get()} savedPhoto={member.photoUrl}
-            draftPhoto={draftPhoto} setDraftPhoto={setDraftPhoto} photoAction={photoAction} disabled={photoBusy} />
-          <div className="col-span-full">
-            <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80}
-              hint="A first name or familiar nickname is enough." disabled={save.pending}
-              value={form.displayName.get()} onChange={(event) => {
-                form.displayName.set(event.target.value);
-                setNameEdited(true);
-              }} />
+      <div className="subnav" role="tablist" aria-label="Profile sections" ref={tabs}
+        onFocus={({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
+        {tabOrder.map((section, index) => (
+          <button key={section} id={`profile-tab-${section}`} type="button" role="tab" aria-selected={tab === section}
+            aria-controls={`profile-panel-${section}`} tabIndex={tab === section ? 0 : -1} disabled={photoBusy}
+            onClick={() => selectTab(section)} onKeyDown={(event) => {
+              const last = tabOrder.length - 1;
+              const positions = { ArrowLeft: index === 0 ? last : index - 1, ArrowRight: index === last ? 0 : index + 1, Home: 0, End: last };
+              const position = positions[event.key as keyof typeof positions];
+              if (typeof position !== 'number') return;
+              event.preventDefault();
+              tabs.current?.querySelectorAll('button')[position]?.focus();
+            }}>{profileTabs[section]}</button>
+        ))}
+      </div>
+      {tabOrder.filter((section) => section !== tab).map((section) => (
+        <section key={section} role="tabpanel" hidden id={`profile-panel-${section}`} aria-labelledby={`profile-tab-${section}`} />
+      ))}
+      <section role="tabpanel" id={`profile-panel-${tab}`} aria-labelledby={`profile-tab-${tab}`} tabIndex={0}>
+        {changes && (
+          <form ref={formElement} onSubmit={(event) => { event.preventDefault(); saveProfile(); }}>
+            {tab === 'about' ? (
+              <div className="profile-fields">
+                <ProfilePhotoPicker displayName={form.displayName.get()} savedPhoto={member.photoUrl}
+                  draftPhoto={draftPhoto} setDraftPhoto={setDraftPhoto} photoAction={photoAction} disabled={photoBusy} />
+                <div className="col-span-full">
+                  <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80}
+                    hint="A first name or familiar nickname is enough." disabled={save.pending}
+                    value={form.displayName.get()} onChange={(event) => {
+                      form.displayName.set(event.target.value);
+                      setNameEdited(true);
+                    }} />
+                </div>
+                <div className="col-span-full">
+                  <Field as="textarea" label="About Me" name="aboutMe" optional rows={4} maxLength={aboutMeMaxLength}
+                    hint="A short introduction is encouraged but optional. Only crew members can see it." disabled={save.pending}
+                    className="resize-y" value={form.aboutMe.get()} onChange={(event) => form.aboutMe.set(event.target.value)} />
+                </div>
+                <MeetupAreas form={form} disabled={save.pending} />
+              </div>
+            ) : (
+              <>
+                <div className="note mb-4">
+                  <p>Virtue Crew is invite-only. Choose who can see each of your contact details.</p>
+                  <p className="mt-2">If you share call availability, members see a badge only during your saved free time. Your exact free-time windows stay private.</p>
+                  <Link className="text-link mt-2 inline-block" to="/privacy">Read the privacy policy</Link>
+                </div>
+                <SharingFields form={form} crew={crew} member={member} disabled={save.pending} withContactFields />
+              </>
+            )}
+            <div className="form-actions profile-save">
+              <Button type="submit" disabled={photoBusy}>{save.pending ? 'Saving…' : 'Save changes'}</Button>
+              <Feedback action={save} showPending={false} />
+            </div>
+          </form>
+        )}
+        {tab === 'notifications' && <NotificationSettings notifications={notifications} title disabled={logout.pending} />}
+        {tab === 'account' && <footer className="mt-5 divide-y divide-border border-t border-border text-sm text-muted">
+          <div className="py-6">
+            <div className="grid gap-3">
+              <p id="profile-sign-out-description">Sign out on this device. You can sign back in whenever you’re ready.</p>
+              <Button variant="quiet" disabled={photoBusy || notifications.action.pending} aria-describedby="profile-sign-out-description"
+                onClick={() => logout.run(async () => {
+                  await request('/auth/logout', { method: 'POST' }).catch((error) => {
+                    if (error.status !== 401) throw error;
+                  });
+                  await clearDeviceNotifications().catch(() => {});
+                  window.location.replace('/login');
+                })}>Sign out</Button>
+            </div>
+            <Feedback action={logout} className="empty:mt-0 empty:min-h-0" />
           </div>
-          <ContactField field="phone" form={form} disabled={save.pending} hint="Choose who can see your phone number below." />
-          <ContactField field="email" form={form} disabled={save.pending} hint="Choose who can see your email address below." />
-          <MeetupAreas form={form} disabled={save.pending} />
-        </div>
-        <section className="mt-6" aria-labelledby="sharing-title">
-          <h2 className="mb-3" id="sharing-title">What you share</h2>
-          <SharingFields form={form} crew={crew} member={member} disabled={save.pending} />
-        </section>
-        <p className="note">Your exact free-time windows stay private. The badge lets the crew know when it’s a good time to call.</p>
-        <div className="mt-6">
-          <Field as="textarea" label="About Me" name="aboutMe" optional rows={4} maxLength={aboutMeMaxLength}
-            hint="A short introduction is encouraged but optional. Only crew members can see it." disabled={save.pending}
-            className="resize-y" value={form.aboutMe.get()} onChange={(event) => form.aboutMe.set(event.target.value)} />
-        </div>
-        <div className="form-actions profile-save">
-          <Button type="submit" disabled={photoBusy}>Save profile</Button>
-          <Feedback action={save} />
-        </div>
-      </form>
-      <NotificationSettings notifications={notifications} title disabled={logout.pending} />
-      <footer className="footer">
-        <div className="flex flex-wrap items-start gap-2">
-          <Button variant="quiet" disabled={photoBusy || notifications.action.pending} onClick={() => logout.run(async () => {
-            await request('/auth/logout', { method: 'POST' }).catch((error) => {
-              if (error.status !== 401) throw error;
-            });
-            await clearDeviceNotifications().catch(() => {});
-            window.location.replace('/login');
-          })}>Sign out</Button>
-          <Link to={{ pathname: '/setup', search: state?.setupSearch }} className="button quiet ml-auto">
-            {member.setupStep ? 'Resume setup' : 'Rerun Setup Wizard'}
-          </Link>
-        </div>
-        <Feedback action={logout} />
-      </footer>
+          <div className="grid gap-3 py-6">
+            <p id="profile-setup-description">
+              {member.setupStep ? 'Continue the setup wizard from where you left off.' : 'Walk through your profile, sharing preferences, and availability again.'}
+            </p>
+            <Link to={{ pathname: '/setup', search: location.state?.setupSearch }} className="button quiet" aria-describedby="profile-setup-description">
+              {member.setupStep ? 'Resume setup' : 'Rerun Setup Wizard'}
+            </Link>
+          </div>
+          <AlertDialog.Root open={deleteOpen} onOpenChange={(open) => {
+            if (deletion.pending) return;
+            setDeleteOpen(open);
+            if (!open) { setCurrentPassword(''); deletion.clear(); }
+          }}>
+            <div className="grid gap-3 py-6">
+              <div>
+                <p id="profile-delete-description">Your account and associated data will be deleted. You’ll review the details and confirm with your password.</p>
+                <p id="profile-delete-warning" className="mt-1 text-[11px] font-semibold text-error">
+                  WARNING: Deleting your account is permanent and cannot be undone.
+                </p>
+              </div>
+              <AlertDialog.Trigger asChild>
+                <Button variant="danger-quiet" disabled={photoBusy || notifications.action.pending}
+                  aria-describedby="profile-delete-description profile-delete-warning">Delete my account</Button>
+              </AlertDialog.Trigger>
+            </div>
+            <AlertDialog.Portal>
+              <AlertDialog.Overlay className="dialog-overlay" />
+              <AlertDialog.Content className="dialog" onEscapeKeyDown={(event) => { if (deletion.pending) event.preventDefault(); }}>
+                <AlertDialog.Title asChild><h2>Delete my account?</h2></AlertDialog.Title>
+                <AlertDialog.Description className="subtitle">This cannot be undone. Your profile, availability, RSVPs, access links, sessions, notifications, and Crew Chat messages will be deleted. Meetups you organized and their RSVPs will be deleted. Your entire direct conversations, including the other person's messages, will be deleted for both people. Recent activity log entries remain for up to 90 days, and earlier backups may retain copies.</AlertDialog.Description>
+                <form onSubmit={(event) => {
+                  event.preventDefault();
+                  void deletion.run(async () => {
+                    await request('/me', { method: 'DELETE', body: { currentPassword } });
+                    await clearDeviceNotifications().catch(() => {});
+                    window.location.replace('/login');
+                  });
+                }}>
+                  <div className="mt-4"><Field label="Your current password" type="password" autoComplete="current-password" required maxLength={128} disabled={deletion.pending} value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></div>
+                  <Feedback action={deletion} />
+                  <div className="dialog-actions">
+                    <AlertDialog.Cancel asChild><Button variant="quiet" disabled={deletion.pending}>Cancel</Button></AlertDialog.Cancel>
+                    <Button type="submit" variant="danger" disabled={deletion.pending}>{deletion.pending ? 'Deleting…' : 'Delete my account'}</Button>
+                  </div>
+                </form>
+              </AlertDialog.Content>
+            </AlertDialog.Portal>
+          </AlertDialog.Root>
+        </footer>}
+      </section>
+      <AlertDialog.Root open={destination !== null} onOpenChange={(open) => {
+        if (!open && !save.pending) setDestination(null);
+      }}>
+        <AlertDialog.Portal>
+          <AlertDialog.Overlay className="dialog-overlay" />
+          <AlertDialog.Content className="dialog" onEscapeKeyDown={(event) => { if (save.pending) event.preventDefault(); }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              tabs.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
+            }}>
+            <AlertDialog.Title asChild><h2 className="pr-10">You have unsaved changes</h2></AlertDialog.Title>
+            <AlertDialog.Cancel asChild>
+              <Button variant="quiet" className="absolute right-2 top-2 !min-h-11 !min-w-11 !px-2" aria-label="Close" disabled={save.pending}>
+                <X aria-hidden="true" className="size-5" />
+              </Button>
+            </AlertDialog.Cancel>
+            <AlertDialog.Description className="subtitle mt-2">
+              Save or discard your changes before switching to {destination && profileTabs[destination]}.
+            </AlertDialog.Description>
+            <Feedback action={save} showPending={false} />
+            <div className="dialog-actions">
+              <Button disabled={save.pending} onClick={() => { if (destination) saveProfile(destination); }}>
+                {save.pending ? 'Saving…' : 'Save and continue'}
+              </Button>
+              <Button variant="quiet" disabled={save.pending} onClick={() => {
+                if (!destination || (tab !== 'about' && tab !== 'privacy')) return;
+                form.merge(saved[tab]);
+                if (tab === 'about') {
+                  setDraftPhoto(undefined);
+                  setNameEdited(false);
+                  photoAction.clear();
+                }
+                save.clear();
+                showTab(destination);
+              }}>Discard changes</Button>
+            </div>
+          </AlertDialog.Content>
+        </AlertDialog.Portal>
+      </AlertDialog.Root>
     </div>
   );
 }

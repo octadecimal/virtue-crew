@@ -1,30 +1,33 @@
 import {
   BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException,
-  Get, Header, HttpCode, NotFoundException, Param, Patch, Post, Put, Req, StreamableFile,
+  Get, Header, HttpCode, NotFoundException, Param, Patch, Post, Put, Req, Res, StreamableFile,
 } from '@nestjs/common';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import type { EntityManager } from 'typeorm';
 import { moderationReason, recordActivity, removalReason, searchActivity } from './admin-activity';
 import { activeAvailability, availableMembers, parseWeekly, parseWindows, partitionWeeklyRules } from './availability';
-import { Accounts, type ContactAudience, type LinkKind, type Member } from './auth';
+import { Accounts, cookieName, cookieOptions, type ContactAudience, type LinkKind, type Member } from './auth';
 import { ChatNotices } from './chat';
 import { newToken, tokenHash } from './credentials';
 import { displayName, flag, id, object, trimmed } from './input';
 import { removeOrganizedMeetups } from './meetups';
+import { assignMentionHandle } from './mention-handles';
 import { Notifications } from './notifications';
 import { aboutMeMaxLength } from './profile-limits';
 import { photoUrl, profilePhoto, storePhoto } from './profile-photo';
 import { isRootUsername, rootUsername } from './root-admin';
-import { isoWindow, type Window } from './schedule';
+import { isoWindow, legacyTimeZone, parseTimeZone, type Window } from './schedule';
 
 const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin', 'Virtual'];
 const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'phoneAudience', 'emailAudience',
   'phoneMemberIds', 'emailMemberIds', 'phoneExpectedMemberIds', 'emailExpectedMemberIds',
   'shareChat', 'areas', 'photo', 'aboutMe', 'setupStep', 'setupAtCrewCode', 'setupSkippedFreeTime'];
-const linkLifetime = 24 * 60 * 60 * 1000;
+const inviteLifetime = 7 * 24 * 60 * 60 * 1000;
+const resetLifetime = 24 * 60 * 60 * 1000;
 const readChangelog = async () => require('./changelog.json');
 
 type ContactField = 'phone' | 'email';
+type ReminderKind = 'schedule' | 'notifications';
 const contactFields = ['phone', 'email'] as const;
 
 async function contactGrants(db: EntityManager, ownerId: number) {
@@ -114,6 +117,7 @@ async function profile(db: EntityManager, member: Member) {
     phoneMemberIds: grants.phone,
     emailMemberIds: grants.email,
     shareChat: Boolean(member.share_chat),
+    homeTimeZone: member.home_time_zone ?? legacyTimeZone,
     areas: JSON.parse(member.areas) as string[],
     isAdmin: Boolean(member.is_admin),
     hasEditedProfile: Boolean(member.has_edited_profile),
@@ -127,6 +131,7 @@ async function profile(db: EntityManager, member: Member) {
 }
 
 function adminMember(member: Member) {
+  const lastActiveAt = member.last_active_at ?? member.last_login_at;
   return {
     id: member.id,
     username: member.username,
@@ -134,12 +139,23 @@ function adminMember(member: Member) {
     isAdmin: Boolean(member.is_admin),
     active: Boolean(member.active),
     lastLoginAt: member.last_login_at === null ? null : new Date(member.last_login_at).toISOString(),
+    lastActiveAt: lastActiveAt === null ? null : new Date(lastActiveAt).toISOString(),
     operatorManaged: isOperatorManaged(member),
   };
 }
 
 function isOperatorManaged(member: Member) {
   return isRootUsername(member.username) || member.root_credential_id !== null;
+}
+
+async function deleteAccount(db: EntityManager, targetId: number, actorId: number, reason: ReturnType<typeof moderationReason>) {
+  await db.query('DELETE FROM sessions WHERE member_id = ?', [targetId]);
+  await db.query('DELETE FROM access_links WHERE ? IN (created_by, target_id, used_by)', [targetId]);
+  await db.query('DELETE FROM member_availability WHERE member_id = ?', [targetId]);
+  await db.query('DELETE FROM meetup_rsvps WHERE member_id = ?', [targetId]);
+  await removeOrganizedMeetups(db, targetId, actorId);
+  await db.query('DELETE FROM members WHERE id = ?', [targetId]);
+  await recordActivity(db, { type: 'deleted', accountId: targetId, actorId, reason });
 }
 
 function displayPhone(phone: string) {
@@ -177,8 +193,8 @@ async function crewMembers(db: EntityManager, viewerId: number, target?: number 
   const selection = target === undefined ? 'ORDER BY m.display_name COLLATE NOCASE, m.id'
     : target === rootUsername ? 'AND m.username = ? AND m.root_credential_id IS NOT NULL' : 'AND m.id = ?';
   const rows = await db.query<{
-    id: number; displayName: string; phone: string | null; email: string | null; aboutMe?: string;
-    share_chat: number; weekly_availability: string; version: string | null;
+    id: number; displayName: string; mentionHandle?: string | null; phone: string | null; email: string | null; aboutMe?: string;
+    share_chat: number; weekly_availability: string; home_time_zone: string | null; version: string | null;
   }[]>(`
     WITH viewer(id) AS (VALUES (?))
     SELECT m.id, m.display_name AS displayName,
@@ -190,17 +206,18 @@ async function crewMembers(db: EntityManager, viewerId: number, target?: number 
         m.email_audience = 'selected' AND EXISTS (SELECT 1 FROM member_contact_grants g
           WHERE g.owner_id = m.id AND g.field = 'email' AND g.member_id = viewer.id)
       ) THEN NULLIF(m.email, '') END AS email,
-      m.share_chat, m.weekly_availability, p.version
-      ${target === undefined ? '' : ', m.about_me AS aboutMe'}
+      m.share_chat, m.weekly_availability, m.home_time_zone, p.version
+      ${target === undefined ? ', m.mention_handle AS mentionHandle' : ', m.about_me AS aboutMe'}
     FROM members m CROSS JOIN viewer LEFT JOIN member_photos p ON p.member_id = m.id
     WHERE m.active = 1 ${selection}
   `, target === undefined ? [viewerId] : [viewerId, target]);
   const chatMembers = rows.filter(row => row.share_chat);
   const bounds = { start: now, end: now + 1 };
   const free = chatMembers.length ? availableMembers(await activeAvailability(db, chatMembers, bounds), bounds) : new Set<number>();
-  return rows.map(({ id, displayName, phone, email, version, aboutMe }) => ({
+  return rows.map(({ id, displayName, mentionHandle, phone, email, version, aboutMe }) => ({
     id, displayName, phone: phone ? displayPhone(phone) || null : null, email, availableToChat: free.has(id),
     photoUrl: photoUrl(id, version), ...(aboutMe === undefined ? {} : { aboutMe }),
+    ...(mentionHandle === undefined ? {} : { mentionHandle }),
   }));
 }
 
@@ -208,9 +225,45 @@ async function crewMembers(db: EntityManager, viewerId: number, target?: number 
 export class MemberController {
   constructor(private readonly accounts: Accounts, private readonly chatNotices: ChatNotices) {}
 
+  @Delete('me')
+  @HttpCode(204)
+  async deleteSelf(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() raw: unknown) {
+    const body = object(raw);
+    if (Object.keys(body).some(field => field !== 'currentPassword')) throw new BadRequestException('Unknown deletion field.');
+    const candidate = await this.accounts.asMember(request, async (_db, member) => member);
+    if (isOperatorManaged(candidate)) throw new ForbiddenException('Operator-managed accounts cannot be deleted here.');
+    await this.accounts.verifyDatabasePassword(request, body.currentPassword, candidate.password_hash);
+    await this.accounts.asMember(request, async (db, member) => {
+      if (member.id !== candidate.id || member.password_hash !== candidate.password_hash || isOperatorManaged(member)) {
+        throw new ForbiddenException('Your account changed. Try again.');
+      }
+      await deleteAccount(db, member.id, member.id, 'account_request');
+    }, { transaction: true });
+    response.clearCookie(cookieName, cookieOptions(request));
+    await this.chatNotices.publishMemberDeletion();
+  }
+
   @Get('me')
   me(@Req() request: Request) {
     return this.accounts.asMember(request, profile);
+  }
+
+  @Get('me/reminders')
+  reminders(@Req() request: Request) {
+    return this.accounts.asMember(request, async (db, member) => {
+      const [reminder] = await db.query<{ id: number; kind: ReminderKind; memberId: number }[]>(
+        'SELECT id, kind, member_id AS memberId FROM member_reminders WHERE member_id = ? ORDER BY id LIMIT 1', [member.id],
+      );
+      return { reminder: reminder ?? null };
+    });
+  }
+
+  @Delete('me/reminders/:id')
+  @HttpCode(204)
+  acknowledgeReminder(@Req() request: Request, @Param('id') reminderId: string) {
+    return this.accounts.asMember(request, async (db, member) => {
+      await db.query('DELETE FROM member_reminders WHERE id = ? AND member_id = ?', [id(reminderId), member.id]);
+    });
   }
 
   @Post('me/setup/start')
@@ -248,6 +301,7 @@ export class MemberController {
       if (setupNamePending && (body.setupStep === 0 || ('setupStep' in body && setupStep > 2))) {
         throw new BadRequestException('Choose a display name to continue setup.');
       }
+      if (member.mention_handle === null && 'displayName' in body) await assignMentionHandle(db, member.id, display);
       if (body.setupStep === 0) displayName(display);
       const skippedFreeTime = 'setupSkippedFreeTime' in body
         ? Number(flag(body.setupSkippedFreeTime, 'Skip free time')) : member.setup_skipped_free_time;
@@ -311,7 +365,10 @@ export class MemberController {
       const rows = await db.query<Window[]>(`
         SELECT start, end FROM member_availability WHERE member_id = ? ORDER BY start, end
       `, [member.id]);
-      return { windows: rows.map(isoWindow), weekly: JSON.parse(member.weekly_availability) };
+      return {
+        windows: rows.map(isoWindow), weekly: JSON.parse(member.weekly_availability),
+        homeTimeZone: member.home_time_zone ?? legacyTimeZone,
+      };
     });
   }
 
@@ -363,13 +420,18 @@ export class MemberController {
       const windows = parseWindows(replace ? body.windows : body.add);
       const remove = replace ? [] : parseWindows(body.remove);
       const weekly = replace || 'weekly' in body ? parseWeekly(body.weekly) : undefined;
-      if (weekly) {
-        const saved = JSON.stringify(weekly);
-        const seeded = partitionWeeklyRules(JSON.parse(member.seed_weekly_rules), weekly).matched;
+      const previousZone = member.home_time_zone ?? legacyTimeZone;
+      const homeTimeZone = 'homeTimeZone' in body ? parseTimeZone(body.homeTimeZone) : previousZone;
+      const saved = weekly ? JSON.stringify(weekly) : member.weekly_availability;
+      const zoneChanged = homeTimeZone !== previousZone;
+      if (saved !== member.weekly_availability || zoneChanged) {
+        const seeded = zoneChanged ? [] : partitionWeeklyRules(JSON.parse(member.seed_weekly_rules), weekly ?? []).matched;
         await db.query(`
-          UPDATE members SET weekly_availability = ?, seed_weekly_edited = is_seeded, seed_weekly_rules = ?
-          WHERE id = ? AND weekly_availability <> ?
-        `, [saved, JSON.stringify(seeded), member.id, saved]);
+          UPDATE members SET weekly_availability = ?, seed_weekly_edited = is_seeded, seed_weekly_rules = ?, home_time_zone = ?
+          WHERE id = ?
+        `, [saved, JSON.stringify(seeded), homeTimeZone, member.id]);
+      } else if (member.home_time_zone === null && 'homeTimeZone' in body) {
+        await db.query('UPDATE members SET home_time_zone = ? WHERE id = ?', [homeTimeZone, member.id]);
       }
       if (replace) {
         await db.query('DELETE FROM member_availability WHERE member_id = ?', [member.id]);
@@ -472,10 +534,35 @@ export class AdminController {
   @Get('members')
   members(@Req() request: Request) {
     return this.accounts.asMember(request, async db => {
-      const members = await db.query<Member[]>('SELECT * FROM members ORDER BY username COLLATE NOCASE');
+      const members = await db.query<(Member & { schedule_set: number })[]>(`
+        SELECT m.*, (json_array_length(m.weekly_availability) > 0 OR EXISTS (
+          SELECT 1 FROM member_availability a WHERE a.member_id = m.id AND a.end > ?
+        )) AS schedule_set
+        FROM members m ORDER BY m.username COLLATE NOCASE
+      `, [Date.now()]);
       const enabled = await this.notifications.enabledMembers(db);
-      return members.map(member => ({ ...adminMember(member), notificationsEnabled: enabled.has(member.id) }));
+      return members.map(member => ({
+        ...adminMember(member),
+        notificationsEnabled: enabled.has(member.id),
+        scheduleSet: Boolean(member.schedule_set),
+      }));
     }, { admin: true });
+  }
+
+  @Post('members/:id/reminders')
+  @HttpCode(200)
+  queueReminder(@Req() request: Request, @Param('id') memberId: string, @Body() raw: unknown) {
+    return this.accounts.asMember(request, async db => {
+      const { kind } = object(raw);
+      if (kind !== 'schedule' && kind !== 'notifications') throw new BadRequestException('Choose a valid reminder kind.');
+      const [member] = await db.query<{ id: number }[]>('SELECT id FROM members WHERE id = ?', [id(memberId)]);
+      if (!member) throw new NotFoundException('Member not found.');
+      const [reminder] = await db.query<{ id: number }[]>(`
+        INSERT INTO member_reminders(member_id, kind) VALUES (?, ?)
+        ON CONFLICT(member_id, kind) DO NOTHING RETURNING id
+      `, [member.id, kind]);
+      return { queued: Boolean(reminder) };
+    }, { admin: true, transaction: true });
   }
 
   @Post('members/:id/test-notification')
@@ -557,13 +644,7 @@ export class AdminController {
       }
       const reason = removalReason(raw);
 
-      await db.query('DELETE FROM sessions WHERE member_id = ?', [targetId]);
-      await db.query('DELETE FROM access_links WHERE ? IN (created_by, target_id, used_by)', [targetId]);
-      await db.query('DELETE FROM member_availability WHERE member_id = ?', [targetId]);
-      await db.query('DELETE FROM meetup_rsvps WHERE member_id = ?', [targetId]);
-      await removeOrganizedMeetups(db, targetId, actor.id);
-      await db.query('DELETE FROM members WHERE id = ?', [targetId]);
-      await recordActivity(db, { type: 'deleted', accountId: targetId, actorId: actor.id, reason });
+      await deleteAccount(db, targetId, actor.id, reason);
     }, { root: true, transaction: true });
     await this.chatNotices.publishMemberDeletion();
   }
@@ -616,7 +697,8 @@ export class AdminController {
       await db.query(`
         INSERT INTO access_links(token_hash, kind, recipient_name, target_id, created_by, created_at, expires_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
-      `, [tokenHash(token), body.kind, recipientName, targetId, creator.id, now, now + linkLifetime]);
+      `, [tokenHash(token), body.kind, recipientName, targetId, creator.id,
+        now, now + (body.kind === 'invite' ? inviteLifetime : resetLifetime)]);
       return recipientName === null ? { token } : { token, recipientName };
     }, { admin: true, transaction: true });
   }

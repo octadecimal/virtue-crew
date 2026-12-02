@@ -22,6 +22,12 @@ export function requireJson<T>(data: T | null): T {
   return data;
 }
 
+export function newClientId() {
+  return crypto.randomUUID?.() ?? Array.from(
+    crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0'),
+  ).join('');
+}
+
 export function requestError(error: unknown) {
   return {
     message: error instanceof Error ? error.message : 'Something went wrong. Try again.',
@@ -45,7 +51,7 @@ export async function request<T = unknown>(path: string, { body, headers, ...opt
     const message = Array.isArray(failure?.message) ? failure.message.join(' ') : failure?.message;
     throw Object.assign(new Error(message || 'Something went wrong. Try again.'), { status: response.status, code: failure?.code });
   }
-  if (options.method === 'POST' && sessionWrites.has(path)) {
+  if ((options.method === 'POST' && sessionWrites.has(path)) || (options.method === 'DELETE' && path === '/me')) {
     try {
       localStorage.setItem(sessionChangeKey, String(performance.timeOrigin + performance.now()));
     } catch {

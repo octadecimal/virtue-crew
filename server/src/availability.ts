@@ -3,8 +3,8 @@ import { setImmediate } from 'node:timers/promises';
 import type { EntityManager } from 'typeorm';
 import { object } from './input';
 import {
-  bestSuggestion, day, isoWindow, mergeWindows, minute, pacificDate, pacificTime, suggestionSegments, timestamp,
-  utcDate, type Suggestion, type Window,
+  bestSuggestion, day, isoWindow, legacyTimeZone, mergeWindows, minute, suggestionSegments, timestamp,
+  utcDate, zonedDate, zonedTime, type Suggestion, type Window,
 } from './schedule';
 
 interface Exception {
@@ -93,6 +93,7 @@ export function partitionWeeklyRules(rules: Rule[], comparison: Rule[]) {
 interface WeeklyRecord {
   id: number;
   weekly_availability: string;
+  home_time_zone: string | null;
 }
 
 function clockOffset(clock: string) {
@@ -115,19 +116,19 @@ function compileRule(rule: Rule) {
 }
 
 type CompiledRule = ReturnType<typeof compileRule>[number];
-type Schedules = Map<number, { dated: Window[]; weekly: CompiledRule[] }>;
+type Schedules = Map<number, { dated: Window[]; weekly: CompiledRule[]; timeZone: string }>;
 
-function* weeklyWindows(weekly: CompiledRule[], bounds: Window) {
-  const first = pacificDate(bounds.start) - day;
-  const last = pacificDate(bounds.end - 1);
+function* weeklyWindows(weekly: CompiledRule[], bounds: Window, timeZone: string) {
+  const first = zonedDate(bounds.start, timeZone) - day;
+  const last = zonedDate(bounds.end - 1, timeZone);
   const weekday = new Date(first).getUTCDay();
   for (const rule of weekly) {
     for (let date = first + ((rule.day - weekday + 7) % 7) * day; date <= last; date += 7 * day) {
       const hours = rule.exceptions.get(date);
       const occurrence = hours === undefined ? rule.hours : hours;
       if (occurrence === null) continue;
-      const start = Math.max(bounds.start, pacificTime(date + occurrence.start));
-      const end = Math.min(bounds.end, pacificTime(date + occurrence.end));
+      const start = Math.max(bounds.start, zonedTime(date + occurrence.start, timeZone));
+      const end = Math.min(bounds.end, zonedTime(date + occurrence.end, timeZone));
       if (start < end) yield { start, end };
     }
   }
@@ -139,8 +140,9 @@ export async function activeAvailability(db: EntityManager, members: WeeklyRecor
     FROM member_availability a JOIN members m ON m.id = a.member_id
     WHERE m.active = 1 AND a.start < ? AND a.end > ?
   `, [bounds.end, bounds.start]);
-  const schedules: Schedules = new Map(members.map(({ id, weekly_availability }) =>
-    [id, { dated: [], weekly: (JSON.parse(weekly_availability) as Rule[]).flatMap(compileRule) }]));
+  const schedules: Schedules = new Map(members.map(({ id, weekly_availability, home_time_zone }) => [id, {
+    dated: [], weekly: (JSON.parse(weekly_availability) as Rule[]).flatMap(compileRule), timeZone: home_time_zone ?? legacyTimeZone,
+  }]));
   for (const { member_id, start, end } of rows) {
     schedules.get(member_id)?.dated.push({ start, end });
   }
@@ -162,7 +164,7 @@ export async function proposalScheduleFits(db: EntityManager, member: WeeklyReco
   let firstDated = 0;
   for (const proposal of ordered) {
     while (firstDated < dated.length && dated[firstDated].end <= proposal.start) firstDated++;
-    const windows = [...weeklyWindows(weekly, proposal)];
+    const windows = weekly.length ? [...weeklyWindows(weekly, proposal, member.home_time_zone ?? legacyTimeZone)] : [];
     for (let index = firstDated; index < dated.length && dated[index].start < proposal.end; index++) {
       windows.push(dated[index]);
     }
@@ -175,9 +177,10 @@ export async function proposalScheduleFits(db: EntityManager, member: WeeklyReco
 
 export function availableMembers(schedules: Schedules, bounds: Window) {
   const available = new Set<number>();
-  for (const [id, { dated, weekly }] of schedules) {
+  if (bounds.start >= bounds.end) return available;
+  for (const [id, { dated, weekly, timeZone }] of schedules) {
     if (dated.some(window => window.start < bounds.end && window.end > bounds.start) ||
-      (weekly.length && !weeklyWindows(weekly, bounds).next().done)) {
+      (weekly.length && !weeklyWindows(weekly, bounds, timeZone).next().done)) {
       available.add(id);
     }
   }
@@ -186,8 +189,8 @@ export function availableMembers(schedules: Schedules, bounds: Window) {
 
 function windowsDuring(schedules: Schedules, bounds: Window) {
   const windows = new Map<number, Window[]>();
-  for (const [id, { dated, weekly }] of schedules) {
-    const entries = weekly.length ? [...weeklyWindows(weekly, bounds)] : [];
+  for (const [id, { dated, weekly, timeZone }] of schedules) {
+    const entries = weekly.length ? [...weeklyWindows(weekly, bounds, timeZone)] : [];
     for (const window of dated) {
       const start = Math.max(window.start, bounds.start);
       const end = Math.min(window.end, bounds.end);
@@ -208,36 +211,7 @@ export function suggestionDetails({ start, end, count, includesMe }: Suggestion)
   return { ...isoWindow({ start, end }), count, includesMe };
 }
 
-function suggestionCeiling(schedules: Schedules, bounds: Window, organizer: number, duration: number) {
-  const week = 7 * day;
-  const repeating = new Map<number, Window[]>();
-  let datedCount = 0;
-  for (const [id, { dated, weekly }] of schedules) {
-    if (dated.some(window => window.start < bounds.end && window.end > bounds.start)) {
-      datedCount++;
-      continue;
-    }
-    const entries: Window[] = [];
-    for (const rule of weekly) {
-      for (const hours of [rule.hours, ...rule.exceptions.values()]) {
-        if (!hours) continue;
-        const start = rule.day * day + hours.start;
-        // Pacific offsets range from UTC−8 to UTC−7, so this also covers DST transitions.
-        const end = rule.day * day + hours.end + 60 * minute;
-        entries.push({ start, end }, { start: start + week, end: end + week });
-        if (end > week) entries.push({ start: 0, end: end - week });
-      }
-    }
-    if (entries.length) repeating.set(id, entries);
-  }
-  const needsWeeklyOrganizer = repeating.has(organizer);
-  const overlap = suggestionSegments(repeating, organizer, duration, -minute)
-    .filter(segment => !needsWeeklyOrganizer || segment.includesMe)
-    .reduce((most, segment) => Math.max(most, segment.count), 0);
-  return needsWeeklyOrganizer && !overlap ? 0 : datedCount + overlap;
-}
-
-export async function meetupSuggestions(schedules: Schedules, bounds: Window, organizer: number, duration: number, now: number) {
+export async function meetupSuggestions(schedules: Schedules, bounds: Window, organizer: number, duration: number, now: number, availableCount: number) {
   const schedule = schedules.get(organizer);
   if (!schedule?.weekly.length && !schedule?.dated.length) return [];
   if (!schedule.weekly.length) {
@@ -254,8 +228,6 @@ export async function meetupSuggestions(schedules: Schedules, bounds: Window, or
   const chunkDuration = 28 * day;
   const useChunks = [...schedules.values()].some(schedule => schedule.weekly.length > 0);
   const firstStop = useChunks ? Math.min(first + chunkDuration, last) : last;
-  const limit = firstStop < last ? suggestionCeiling(schedules, { start: first, end: bounds.end }, organizer, duration) : 0;
-  if (firstStop < last && !limit) return [];
   const segments = (start: number, stop: number) => suggestionSegments(
     windowsDuring(schedules, { start, end: Math.min(stop + duration, bounds.end) }), organizer, duration, now,
   ).filter(segment => segment.includesMe);
@@ -263,7 +235,8 @@ export async function meetupSuggestions(schedules: Schedules, bounds: Window, or
   while (choices.length < 3) {
     const taken = [...choices].sort((a, b) => a.start - b.start);
     let best = bestSuggestion(firstSegments, taken, duration, firstStop);
-    for (let start = firstStop; start < last && best?.count !== limit; start += chunkDuration) {
+    // shortcut: very wide API date ranges scan every chunk; add a zone-safe overlap bound if these become common.
+    for (let start = firstStop; start < last && best?.count !== availableCount; start += chunkDuration) {
       // Keep memory bounded and let other requests run while unusually long spans are scanned.
       await setImmediate();
       const stop = Math.min(start + chunkDuration, last);

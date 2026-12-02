@@ -1,3 +1,4 @@
+import type { Request } from 'express';
 import type { MigrationInterface } from 'typeorm';
 import type { Headers as PushHeaders } from 'web-push';
 import type { NotificationCategory, NotificationPayload } from '../src/notifications.js';
@@ -9,11 +10,12 @@ const { tmpdir }: typeof import('node:os') = require('node:os');
 const { join }: typeof import('node:path') = require('node:path');
 const { test }: typeof import('node:test') = require('node:test');
 const { DataSource }: typeof import('typeorm') = require('typeorm');
+const { Accounts, AuthController }: typeof import('../src/auth.js') = require('../dist/auth.js');
 const { newToken, tokenHash }: typeof import('../src/credentials.js') = require('../dist/credentials.js');
 const { Database, openDatabase }: typeof import('../src/database.js') = require('../dist/database.js');
 const { createApp }: typeof import('../src/main.js') = require('../dist/main.js');
 const migrations: typeof import('../src/migration.js') = require('../dist/migration.js');
-const { Notifications, queueNotification }: typeof import('../src/notifications.js') = require('../dist/notifications.js');
+const { Notifications, queueCrewChatNotification, queueNotification }: typeof import('../src/notifications.js') = require('../dist/notifications.js');
 
 type DeliveryRequest = { body: Uint8Array; headers: PushHeaders; redirect: RequestRedirect };
 
@@ -81,16 +83,57 @@ test('push settings are opt-in, account and device scoped, and removed on logout
   assert.equal((await request('notifications/preferences', first, options, '2')).status, 409);
   assert.deepEqual((await request('notifications/preferences', first, options)).data, { categories: ['direct'] });
   assert.deepEqual((await request('notifications/status', first, status)).data, { categories: ['direct'] });
-  const setCategory = (category: NotificationCategory, enabled: boolean) => request('notifications/preferences', first, { ...options, category, enabled });
+  const setCategory = (category: NotificationCategory | 'all', enabled: boolean) =>
+    request('notifications/preferences', first, { ...options, category, enabled });
   assert.deepEqual((await setCategory('proposal', true)).data, { categories: ['direct', 'proposal'] });
   assert.deepEqual((await setCategory('direct', false)).data, { categories: ['proposal'] });
   // A tab holding the earlier settings can enable Crew chat without restoring Direct messages.
   assert.deepEqual((await setCategory('crew', true)).data, { categories: ['crew', 'proposal'] });
   assert.deepEqual((await request('notifications/status', first, status)).data, { categories: ['crew', 'proposal'] });
+  assert.deepEqual(await setCategory('mention', true), { status: 200, data: { categories: ['crew', 'mention', 'proposal'] } });
+  assert.deepEqual((await setCategory('crew', false)).data, { categories: ['mention', 'proposal'] });
+  assert.deepEqual((await request('notifications/status', first, status)).data, { categories: ['mention', 'proposal'] });
+  assert.deepEqual((await setCategory('mention', false)).data, { categories: ['proposal'] });
   assert.deepEqual((await request('notifications/status', first, { endpoint: subscription('device-two').endpoint })).data,
     { categories: [] });
   assert.deepEqual((await request('notifications/status', second, status)).data, { categories: [], occupied: true });
   assert.equal((await request('notifications/preferences', second, options, '2')).status, 409);
+  const bulk = { ...options, category: 'all' };
+  const allCategories = ['direct', 'crew', 'mention', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin'];
+  for (const timeZone of ['+05:45', 'Unknown/Zone', null]) {
+    assert.equal((await request('notifications/preferences', first, { ...bulk, timeZone })).status, 400);
+  }
+  assert.equal((await request('notifications/preferences', first, { ...bulk, enabled: 'true' })).status, 400);
+  assert.equal((await request('notifications/preferences', first, bulk, '2')).status, 409);
+  assert.equal((await request('notifications/preferences', second, { ...bulk, enabled: false }, '2')).status, 409);
+  assert.deepEqual(await request('notifications/preferences', first, { ...bulk, timeZone: 'America/Chicago' }),
+    { status: 200, data: { categories: allCategories } });
+  assert.deepEqual((await request('notifications/status', first, status)).data, { categories: allCategories });
+  const appDb = app.get<InstanceType<typeof Database>>(Database);
+  assert.deepEqual(await setCategory('all', true), { status: 200, data: { categories: allCategories } });
+  assert.deepEqual(await appDb.run(tx => tx.query('SELECT time_zone FROM push_subscriptions')), [{ time_zone: 'America/Chicago' }]);
+  const reportZone = (timeZone: string, token = first, memberId = '1') => fetch(`${origin}/api/auth/activity`, {
+    method: 'POST',
+    headers: { Origin: origin, Cookie: `virtue_session=${token}`, 'X-Activity-Member-Id': memberId, 'X-Notification-Time-Zone': timeZone },
+  });
+  assert.equal((await reportZone('+05:45')).status, 400);
+  assert.equal((await reportZone('America/Denver', second)).status, 409);
+  assert.equal((await reportZone('America/Denver', second, '2')).status, 204);
+  assert.deepEqual(await appDb.run(tx => tx.query('SELECT time_zone FROM push_subscriptions')), [{ time_zone: 'America/Chicago' }]);
+  const replacement = await request('notifications/preferences', first, { ...bulk, subscription: subscription('device-replacement') });
+  assert.equal(replacement.status, 200);
+  assert.deepEqual(await appDb.run(tx => tx.query('SELECT time_zone FROM push_subscriptions')), [{ time_zone: 'America/Chicago' }]);
+  assert.deepEqual(await setCategory('all', true), { status: 200, data: { categories: allCategories } });
+  await appDb.run(tx => queueNotification(tx, 1, 'direct', {
+    title: 'New message', body: 'Hello', url: '/chat/dm/2', tag: 'direct-queued',
+  }, Date.now() + 60_000));
+  const queued = () => appDb.run(tx => tx.query("SELECT tag FROM push_jobs WHERE tag = 'direct-queued'"));
+  assert.deepEqual(await queued(), [{ tag: 'direct-queued' }]);
+  assert.deepEqual(await setCategory('all', false), { status: 200, data: { categories: [] } });
+  assert.deepEqual(await setCategory('all', false), { status: 200, data: { categories: [] } });
+  assert.deepEqual((await request('notifications/status', first, status)).data, { categories: [] });
+  assert.deepEqual(await queued(), []);
+  assert.deepEqual((await setCategory('proposal', true)).data, { categories: ['proposal'] });
   assert.equal((await request('auth/logout', first, {}, '1')).status, 204);
   assert.deepEqual((await request('notifications/status', second, status)).data, { categories: [] });
   assert.equal((await request('notifications/preferences', second, options, '2')).status, 200);
@@ -114,6 +157,244 @@ test('the same Web Push key survives a server restart', async t => {
     }
   };
   assert.equal(await keyAfterStart(), await keyAfterStart());
+});
+
+test('only one device can claim the notification prompt per member each week', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  const start = Date.now();
+  const week = 7 * 24 * 60 * 60 * 1000;
+  const app = await createApp(':memory:');
+  t.after(() => app.close());
+  const db = app.get<InstanceType<typeof Database>>(Database);
+  const [first, duringSetup] = await seed(db);
+  const second = newToken();
+  await db.run(async tx => {
+    await tx.query('INSERT INTO sessions VALUES (?, 1, ?)', [tokenHash(second), start + 2 * week]);
+    await tx.query('UPDATE sessions SET expires_at = ? WHERE token_hash = ?', [start + 2 * week, tokenHash(first)]);
+    await tx.query('UPDATE members SET setup_required = 1 WHERE id = 2');
+  });
+  await app.listen(0, '127.0.0.1');
+  const origin = await app.getUrl();
+  const post = (path: string, token: string, memberId: number, body?: unknown) => fetch(`${origin}/api/notifications/${path}`, {
+    method: 'POST',
+    headers: { Origin: origin, Cookie: `virtue_session=${token}`, 'X-Notification-Member-Id': String(memberId), 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const prompt = async (token: string, memberId = 1) => {
+    const response = await post('prompt', token, memberId);
+    assert.equal(response.status, 200);
+    return (await response.json() as { show: boolean }).show;
+  };
+
+  assert.deepEqual(await Promise.all([prompt(first), prompt(second)]).then(results => results.sort()), [false, true]);
+  assert.equal(await prompt(duringSetup, 2), false);
+  assert.equal((await post('prompt', first, 2)).status, 409);
+  assert.equal((await post('prompt', 'invalid', 1)).status, 401);
+
+  t.mock.timers.setTime(start + week - 1);
+  assert.equal(await prompt(first), false);
+  const device = subscription('checkin-prompt');
+  const save = await post('preferences', second, 1, { subscription: device, category: 'checkin', enabled: true });
+  assert.equal(save.status, 200);
+  assert.deepEqual(await save.json(), { categories: ['checkin'] });
+  t.mock.timers.setTime(start + week);
+  assert.equal(await prompt(first), false);
+  await db.run(tx => tx.query('UPDATE sessions SET expires_at = ? WHERE token_hash = ?', [Date.now(), tokenHash(second)]));
+  assert.equal(await prompt(first), true);
+  assert.equal(await prompt(first), false);
+});
+
+test('check-in reminders follow each device’s wall time and send once per local slot', async t => {
+  const at = (time: string) => Date.parse(time);
+  t.mock.timers.enable({ apis: ['Date'], now: at('2026-03-07T02:44:59Z') });
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-checkin-'));
+  const path = join(directory, 'checkin.sqlite');
+  let db = await openDatabase(path);
+  t.after(async () => {
+    await db.onApplicationShutdown();
+    await rm(directory, { recursive: true, force: true });
+  });
+  await seed(db, [1]);
+  const devices = [
+    { name: 'pacific', categories: ['checkin'] },
+    { name: 'kathmandu', categories: ['checkin'] },
+    { name: 'direct', categories: ['direct'] },
+    { name: 'expired-session', categories: ['checkin'], sessionExpires: Date.now() },
+    { name: 'expired-subscription', categories: ['checkin'], expires: Date.now() },
+  ].map(device => ({ ...device, push: subscription(device.name), token: newToken() }));
+  await db.run(async tx => {
+    await tx.query("UPDATE members SET home_time_zone = 'America/New_York' WHERE id = 1");
+    for (const device of devices) {
+      const hash = tokenHash(device.token);
+      await tx.query('INSERT INTO sessions VALUES (?, 1, ?)', [hash, device.sessionExpires ?? at('2026-03-11T00:00:00Z')]);
+      await tx.query('INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories, expires_at) VALUES (?, 1, ?, ?, ?, ?, ?)',
+        [device.push.endpoint, hash, device.push.keys.p256dh, device.push.keys.auth, JSON.stringify(device.categories), device.expires ?? null]);
+    }
+  });
+  const [pacific, kathmandu] = devices;
+  const reportZone = (token: string, timeZone: string) => {
+    const headers = {
+      cookie: `virtue_session=${token}`, 'x-activity-member-id': '1', 'x-notification-time-zone': timeZone,
+    };
+    return new AuthController(new Accounts(db)).markActive({
+      headers, get: (name: keyof typeof headers) => headers[name],
+    } as unknown as Request);
+  };
+  await reportZone(kathmandu.token, 'Asia/Kathmandu');
+  const deliveries: { url: string; topic: string | null }[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: DeliveryRequest) => {
+    const [job] = await db.run(tx => tx.query<{ payload: string }[]>("SELECT payload FROM push_jobs WHERE category = 'checkin'"));
+    const payload: NotificationPayload & { memberId: number } = JSON.parse(job.payload);
+    assert.equal(payload.url, '/chat');
+    assert.equal(payload.memberId, 1);
+    assert.match(payload.title, /daily check-in/i);
+    deliveries.push({ url, topic: init.headers.Topic ?? null });
+    return new Response(null, { status: 201 });
+  });
+  let worker = new Notifications(db);
+  const pollAt = async (instant: string, count: number) => {
+    t.mock.timers.setTime(at(instant));
+    await worker.deliverPending();
+    assert.equal(deliveries.length, count, instant);
+  };
+  await pollAt('2026-03-07T02:44:59Z', 0);
+  await pollAt('2026-03-07T02:45:01Z', 1);
+  assert.equal(deliveries[0].url, kathmandu.push.endpoint);
+  await pollAt('2026-03-07T16:29:59Z', 1);
+  await pollAt('2026-03-07T16:30:01Z', 2);
+  assert.deepEqual(await db.run(tx => tx.query('SELECT id FROM push_jobs')), []);
+  await db.onApplicationShutdown();
+  db = await openDatabase(path);
+  worker = new Notifications(db);
+  await pollAt('2026-03-07T16:30:09Z', 2);
+  await pollAt('2026-03-08T02:30:00Z', 3);
+  await reportZone(pacific.token, 'Pacific/Honolulu');
+  await pollAt('2026-03-08T04:30:00Z', 3);
+  await reportZone(pacific.token, 'America/Los_Angeles');
+  await pollAt('2026-03-08T12:45:00Z', 4);
+  await pollAt('2026-03-08T15:29:59Z', 4);
+  await pollAt('2026-03-08T15:30:00Z', 5);
+  await pollAt('2026-03-09T01:40:00Z', 5);
+  await db.run(tx => tx.query('DELETE FROM sessions WHERE token_hash = ?', [tokenHash(kathmandu.token)]));
+  await pollAt('2026-03-09T12:45:00Z', 5);
+  await pollAt('2026-03-09T15:30:00Z', 6);
+  assert.deepEqual(deliveries.map(delivery => delivery.url), [kathmandu, pacific, pacific, kathmandu, pacific, pacific].map(device => device.push.endpoint));
+  assert.equal(new Set(deliveries.map(delivery => delivery.topic)).size, 6);
+  await db.run(tx => tx.query('UPDATE push_subscriptions SET categories = ? WHERE endpoint = ?', ['["direct"]', pacific.push.endpoint]));
+  await pollAt('2026-03-10T01:30:00Z', 6);
+
+  await db.run(async tx => {
+    await tx.query('UPDATE sessions SET expires_at = ? WHERE token_hash = ?', [at('2026-11-04T00:00:00Z'), tokenHash(pacific.token)]);
+    await tx.query('UPDATE push_subscriptions SET categories = ? WHERE endpoint = ?', ['["checkin"]', pacific.push.endpoint]);
+  });
+  await pollAt('2026-10-31T15:30:00Z', 7);
+  await pollAt('2026-11-01T15:30:00Z', 7);
+  await pollAt('2026-11-01T16:30:00Z', 8);
+  await reportZone(pacific.token, 'Asia/Tokyo');
+  await pollAt('2026-11-02T09:30:00Z', 9);
+  await reportZone(pacific.token, 'America/Los_Angeles');
+  await pollAt('2026-11-02T16:30:00Z', 10);
+  await pollAt('2026-11-02T16:30:09Z', 10);
+  await pollAt('2026-11-03T02:30:00Z', 10);
+});
+
+for (const route of ['activity', 'preferences'] as const) {
+  test(`time zone changes through ${route} cancel only this device's pending check-ins`, async t => {
+    const slot = Date.parse('2026-07-02T15:30:00Z');
+    t.mock.timers.enable({ apis: ['Date'], now: slot });
+    const app = await createApp(':memory:');
+    t.after(() => app.close());
+    const db = app.get<InstanceType<typeof Database>>(Database);
+    const worker = app.get<InstanceType<typeof Notifications>>(Notifications);
+    t.mock.method(worker, 'onApplicationBootstrap', () => {});
+    const [first, second] = await seed(db);
+    const device = subscription('timezone-change');
+    const other = subscription('timezone-unchanged');
+    await app.listen(0, '127.0.0.1');
+    const origin = await app.getUrl();
+    const fetchLocal = globalThis.fetch;
+    const post = (path: string, token: string, memberId: string, timeZone: string, body?: unknown) => fetchLocal(`${origin}/api/${path}`, {
+      method: 'POST',
+      headers: {
+        Origin: origin, Cookie: `virtue_session=${token}`, 'Content-Type': 'application/json',
+        'X-Activity-Member-Id': memberId, 'X-Notification-Member-Id': memberId, 'X-Notification-Time-Zone': timeZone,
+      },
+      body: JSON.stringify(body),
+    });
+    const prefs = (token: string, memberId: string, push: typeof device, timeZone: string) =>
+      post('notifications/preferences', token, memberId, timeZone, { subscription: push, category: 'all', enabled: true, timeZone });
+    const updateZone = (timeZone: string) => route === 'activity'
+      ? post('auth/activity', first, '1', timeZone)
+      : prefs(first, '1', device, timeZone);
+    assert.equal((await prefs(first, '1', device, 'America/Los_Angeles')).status, 200);
+    assert.equal((await prefs(second, '2', other, 'America/Los_Angeles')).status, 200);
+    await db.run(tx => queueNotification(tx, 1, 'direct', {
+      title: 'New message', body: 'Hello', url: '/chat/dm/2', tag: 'direct-queued',
+    }, slot + 60_000));
+
+    const attempted: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      attempted.push(url);
+      return new Response(null, { status: 503 });
+    });
+    await worker.deliverPending();
+    assert.deepEqual(attempted.sort(), [device.endpoint, other.endpoint].sort());
+    const pending = () => db.run(tx => tx.query(`
+      SELECT p.endpoint, j.category FROM push_jobs j JOIN push_subscriptions p ON p.id = j.subscription_id
+      ORDER BY p.endpoint, j.category
+    `));
+    const direct = { endpoint: device.endpoint, category: 'direct' };
+    const otherCheckin = { endpoint: other.endpoint, category: 'checkin' };
+    assert.ok((await updateZone('America/Los_Angeles')).ok);
+    assert.deepEqual(await pending(), [{ endpoint: device.endpoint, category: 'checkin' }, direct, otherCheckin]);
+    assert.ok((await updateZone('America/New_York')).ok);
+    assert.deepEqual(await pending(), [direct, otherCheckin]);
+    assert.ok((await updateZone('America/Los_Angeles')).ok);
+    attempted.length = 0;
+    t.mock.timers.setTime(slot + 15_000);
+    await worker.deliverPending();
+    assert.deepEqual(attempted, [other.endpoint]);
+    assert.deepEqual(await pending(), [direct, otherCheckin]);
+  });
+}
+
+test('upgrading check-in reminders retains the previous slot for opted-in devices', async t => {
+  const slot = Date.parse('2026-07-02T01:30:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: slot + 60_000 });
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-checkin-upgrade-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'legacy.sqlite');
+  const legacy = await new DataSource({
+    type: 'better-sqlite3', database: path, migrationsRun: true,
+    migrations: Object.values(migrations).filter(migration => migration !== migrations.DeviceCheckinTimeZones1760000000025),
+  }).initialize();
+  const devices = [subscription('previous-checkin'), subscription('new-checkin')];
+  try {
+    await seed(new Database(legacy), [1]);
+    for (const [index, device] of devices.entries()) {
+      const hash = tokenHash(newToken());
+      await legacy.query('INSERT INTO sessions VALUES (?, 1, ?)', [hash, slot + 3_600_000]);
+      await legacy.query('INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories) VALUES (?, 1, ?, ?, ?, ?)',
+        [device.endpoint, hash, device.keys.p256dh, device.keys.auth, JSON.stringify(index === 0 ? ['checkin'] : ['direct'])]);
+    }
+    await legacy.query('INSERT INTO push_checkin_schedule VALUES (1, ?)', [slot]);
+  } finally {
+    await legacy.destroy();
+  }
+  const db = await openDatabase(path);
+  try {
+    // An existing device turning on check-in after the upgrade can use the current slot.
+    await db.run(tx => tx.query("UPDATE push_subscriptions SET categories = '[\"checkin\"]'"));
+    const delivered: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      delivered.push(url);
+      return new Response(null, { status: 201 });
+    });
+    await new Notifications(db).deliverPending();
+    assert.deepEqual(delivered, [devices[1].endpoint]);
+  } finally {
+    await db.onApplicationShutdown();
+  }
 });
 
 test('admins see opted-in members and can queue a test for just the selected member’s eligible devices', async t => {
@@ -209,7 +490,7 @@ test('admins see opted-in members and can queue a test for just the selected mem
 test('upgrading either branch preserves setup progress, sessions and existing push keys', async t => {
   const {
     MemberSetupOnNextOpen1760000000015, MemberSetupCrewCode1760000000016,
-    PushNotifications1760000000015, MemberNotificationSetup1760000000016,
+    PushNotifications1760000000015, MemberNotificationSetup1760000000016, DeviceCheckinTimeZones1760000000025,
   } = migrations;
   for (const setupFirst of [true, false]) {
     await t.test(setupFirst ? 'existing setup improvements' : 'existing notifications', async sub => {
@@ -217,7 +498,7 @@ test('upgrading either branch preserves setup progress, sessions and existing pu
       sub.after(() => rm(directory, { recursive: true, force: true }));
       const path = join(directory, 'setup.sqlite');
       const pending: (new () => MigrationInterface)[] = setupFirst
-        ? [PushNotifications1760000000015, MemberNotificationSetup1760000000016]
+        ? [PushNotifications1760000000015, MemberNotificationSetup1760000000016, DeviceCheckinTimeZones1760000000025]
         : [MemberSetupOnNextOpen1760000000015, MemberSetupCrewCode1760000000016];
       const legacy = await new DataSource({
         type: 'better-sqlite3', database: path, migrationsRun: true,
@@ -257,6 +538,46 @@ test('upgrading either branch preserves setup progress, sessions and existing pu
       }
     });
   }
+});
+
+test('Crew chat routes mentions and grouped activity independently for each eligible device', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  const start = Date.now();
+  const db = await openDatabase(':memory:');
+  t.after(() => db.onApplicationShutdown());
+  await seed(db, [1]);
+  await db.run(async tx => {
+    const devices: [id: number, categories: NotificationCategory[], expires?: number][] = [
+      [1, ['crew', 'mention']], [2, ['mention']], [3, ['crew']], [4, ['direct']], [5, ['mention'], start],
+    ];
+    for (const [id, categories, expires] of devices) {
+      const hash = tokenHash(newToken());
+      const device = subscription(`crew-device-${id}`);
+      await tx.query('INSERT INTO sessions VALUES (?, 1, ?)', [hash, expires ?? start + 3_600_000]);
+      await tx.query(`INSERT INTO push_subscriptions(id, endpoint, member_id, session_hash, p256dh, auth, categories)
+        VALUES (?, ?, 1, ?, ?, ?, ?)`, [id, device.endpoint, hash, device.keys.p256dh, device.keys.auth, JSON.stringify(categories)]);
+    }
+
+    await queueCrewChatNotification(tx, 1, 100, true);
+    const jobs = () => tx.query(`SELECT subscription_id, category, tag, available_at FROM push_jobs ORDER BY subscription_id, id`);
+    assert.deepEqual(await jobs(), [
+      { subscription_id: 1, category: 'mention', tag: 'mention-100', available_at: start },
+      { subscription_id: 2, category: 'mention', tag: 'mention-100', available_at: start },
+      { subscription_id: 3, category: 'crew', tag: 'crew-chat', available_at: start + 10_000 },
+    ]);
+
+    t.mock.timers.setTime(start + 1_000);
+    await queueCrewChatNotification(tx, 1, 101, true);
+    await queueCrewChatNotification(tx, 1, 102, false);
+    assert.deepEqual(await jobs(), [
+      { subscription_id: 1, category: 'mention', tag: 'mention-100', available_at: start },
+      { subscription_id: 1, category: 'mention', tag: 'mention-101', available_at: start + 1_000 },
+      { subscription_id: 1, category: 'crew', tag: 'crew-chat', available_at: start + 11_000 },
+      { subscription_id: 2, category: 'mention', tag: 'mention-100', available_at: start },
+      { subscription_id: 2, category: 'mention', tag: 'mention-101', available_at: start + 1_000 },
+      { subscription_id: 3, category: 'crew', tag: 'crew-chat', available_at: start + 10_000 },
+    ]);
+  });
 });
 
 test('deliveries group activity, suppress only the focused device, and retry without replaying successful sends', async t => {

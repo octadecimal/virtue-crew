@@ -1,8 +1,8 @@
 import { useHookstate } from '@hookstate/core';
 import { CalendarDays, Clock, MessageCircle, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useMatch, useOutletContext, useParams } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useMatch, useOutletContext, useParams } from 'react-router-dom';
 import { Admin } from './admin';
 import { request, requestError, useResource } from './api';
 import type { RequestOptions } from './api';
@@ -11,14 +11,17 @@ import { LinkLanding, SignIn } from './auth';
 import { BetaNotice } from './beta-notice';
 import { HeaderChangelog, ReleaseUpdate } from './changelog';
 import { Chat, ChatConversation } from './chat';
+import { crewCode, crewWelcome, StepContent } from './crew-information';
 import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
 import { FreeTime } from './free-time';
+import { MemberReminder } from './member-reminder';
 import { Meetup, Meetups, NewMeetup } from './meetups';
 import { revealNavigationLink, setupRedirect } from './navigation.ts';
+import { NotificationPrompt } from './notifications';
 import { PrivacyPolicy } from './privacy-policy';
 import { Profile } from './profile';
 import { SetupWizard } from './setup';
-import { Avatar, Brand, Button, Intro, Loading, RequestError } from './ui';
+import { Avatar, Brand, Button, Intro, Loading, RequestError, SaveToast, type SaveNotice } from './ui';
 import './styles.css';
 
 const navigation = [
@@ -87,6 +90,8 @@ function App() {
         <Route path="/meetups/:id" element={<Meetup />} />
         <Route path="/free-time" element={<FreeTime />} />
         <Route path="/crew" element={<Crew />} />
+        <Route path="/crew/about" element={<Crew section="about" />} />
+        <Route path="/crew/code" element={<Crew section="code" />} />
         <Route path="/crew/:id" element={<CrewMember />} />
         <Route path="/chat" element={<Chat />}>
           <Route index element={<ChatConversation />} />
@@ -125,14 +130,56 @@ function Protected({ member, ...props }: Pick<AppContext, 'api' | 'setMember'> &
 }
 
 function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMember' | 'api'>) {
-  const { pathname, hash, state }: { pathname: string; hash: string; state: unknown } = useLocation();
+  const { pathname, hash, key, state }: { pathname: string; hash: string; key: string; state: unknown } = useLocation();
   const setupComplete = state !== null && typeof state === 'object' && 'setupComplete' in state && Boolean(state.setupComplete);
-  const setup = useMatch('/setup');
+  const setup = Boolean(useMatch('/setup'));
   const section = pathname.split('/')[1].toLowerCase() || 'meetups';
   const crew = useResource<CrewPerson[]>('/crew', api);
   const [betaDismissed, setBetaDismissed] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<SaveNotice | null>(null);
+  const showSaveSuccess = useCallback((message: string) => {
+    setSaveNotice(previous => ({ message, id: (previous?.id ?? 0) + 1 }));
+  }, []);
+  const dismissSaveNotice = useCallback((notice: SaveNotice) => {
+    setSaveNotice(current => current === notice ? null : current);
+  }, []);
   const main = useRef<HTMLElement>(null);
   const focusContent = () => main.current?.focus({ preventScroll: true });
+
+  useEffect(() => {
+    setSaveNotice(null);
+  }, [setup]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let lastReport = -Infinity;
+    function reportActivity() {
+      const now = performance.now();
+      if (document.visibilityState !== 'visible' || !document.hasFocus() || now - lastReport < 60_000) return;
+      lastReport = now;
+      void request('/auth/activity', {
+        method: 'POST', keepalive: true, headers: {
+          'X-Activity-Member-Id': String(member.id),
+          'X-Notification-Time-Zone': Intl.DateTimeFormat().resolvedOptions().timeZone,
+        },
+      }).catch(() => {
+        // A missed activity report should never interrupt app use.
+      });
+    }
+    function onInteraction(event: Event) {
+      if (event.isTrusted) reportActivity();
+    }
+
+    document.addEventListener('visibilitychange', reportActivity, { signal });
+    window.addEventListener('focus', reportActivity, { signal });
+    window.addEventListener('pageshow', reportActivity, { signal });
+    for (const type of ['pointerdown', 'click', 'keydown', 'wheel']) {
+      window.addEventListener(type, onInteraction, { signal, capture: true, passive: true });
+    }
+    reportActivity();
+    return () => controller.abort();
+  }, [member.id]);
 
   useEffect(() => {
     main.current?.focus({ preventScroll: true });
@@ -145,7 +192,7 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
       heading?.focus({ preventScroll: true });
       heading?.scrollIntoView({ block: 'center' });
     }
-  }, [pathname, hash]);
+  }, [pathname, hash, key]);
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -162,8 +209,8 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
     };
   }, [section]);
 
-  const context: AppContext = { member, setMember, api, crew, focusContent };
-  const releaseUpdate = <ReleaseUpdate paused={Boolean(setup)} />;
+  const context: AppContext = { member, setMember, api, crew, focusContent, showSaveSuccess };
+  const releaseUpdate = <ReleaseUpdate paused={setup} />;
   if (setup) return <>{releaseUpdate}<Outlet context={context} /></>;
 
   return (
@@ -183,10 +230,14 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
         <Outlet context={context} />
       </main>
       <Navigation className="mobile-tabbar" section={section} isAdmin={member.isAdmin} mobile />
+      <SaveToast notice={saveNotice} onDismiss={dismissSaveNotice} aboveProfileSave={section === 'profile'} />
       {!betaDismissed && <BetaNotice member={member} onClose={() => {
         setBetaDismissed(true);
         focusContent();
       }} />}
+      {!member.setupRequired && !member.setupOnNextOpen && <MemberReminder api={api} memberId={member.id} focusContent={focusContent} />}
+      <NotificationPrompt api={api} memberId={member.id} paused={member.setupRequired || member.setupOnNextOpen ||
+        (pathname === '/profile' && hash === '#notifications')} />
     </>
   );
 }
@@ -207,7 +258,33 @@ function Navigation({ className, isAdmin, mobile, section }: { className: string
 
 const memberCount = (count: number) => `${count} ${count === 1 ? 'member' : 'members'}`;
 
-function Crew() {
+function Crew({ section }: { section?: 'about' | 'code' }) {
+  const tabs = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const activeTab = tabs.current?.querySelector<HTMLAnchorElement>('[aria-current="page"]');
+    if (activeTab) revealNavigationLink(activeTab);
+  }, [section]);
+
+  return (
+    <>
+      <Intro eyebrow="Your people, within reach" title="Crew" summary="A familiar name when you feel like calling someone." />
+      <nav className="subnav" aria-label="Crew sections" ref={tabs}
+        onFocus={({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
+        <NavLink to="/crew" end>The Crew</NavLink>
+        <NavLink to="/crew/about">About Virtue Crew</NavLink>
+        <NavLink to="/crew/code">{crewCode.title}</NavLink>
+      </nav>
+      {section ? (
+        <section className="[&_.subtitle]:max-w-none" aria-labelledby="crew-information-heading">
+          <h2 id="crew-information-heading" className="mb-3">{section === 'about' ? 'About Virtue Crew' : crewCode.title}</h2>
+          <StepContent data={section === 'about' ? crewWelcome : crewCode} nested />
+        </section>
+      ) : <CrewDirectory />}
+    </>
+  );
+}
+
+function CrewDirectory() {
   const { member, crew } = useOutletContext<AppContext>();
   const { data, error, refresh } = crew;
   useEffect(() => {
@@ -218,7 +295,6 @@ function Crew() {
 
   return (
     <>
-      <Intro eyebrow="Your people, within reach" title="Crew" summary="A familiar name when you feel like calling someone." />
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
       {data && !error && (
@@ -226,7 +302,7 @@ function Crew() {
           <div className="crew-summary">
             <div>
               <strong>{data.filter((person) => person.availableToChat).length} available to call</strong>
-              <p className="hint mt-1">Based on shared Pacific-time availability</p>
+              <p className="hint mt-1">Based on shared availability</p>
             </div>
             <span className="hint whitespace-nowrap">{memberCount(data.length)}</span>
           </div>

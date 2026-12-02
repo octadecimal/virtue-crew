@@ -1,4 +1,4 @@
-import { addDays, pacificInput, pacificInstants } from './time.ts';
+import { addDays, deviceTimeZone, zonedInput, zonedInstants } from './time.ts';
 
 interface AvailabilityDateInput {
   date: string;
@@ -17,9 +17,9 @@ export function availabilityEndDate({ date, endDate, start, end }: AvailabilityD
   return date && start && end && end < start ? addDays(date, 1) : date;
 }
 
-export function availabilityInput(window: { start: string | number | Date; end: string | number | Date }) {
-  const start = pacificInput(window.start);
-  const end = pacificInput(window.end);
+export function availabilityInput(window: { start: string | number | Date; end: string | number | Date }, timeZone = deviceTimeZone()) {
+  const start = zonedInput(window.start, timeZone);
+  const end = zonedInput(window.end, timeZone);
   const input = { date: start.date, start: start.time, end: end.time };
   return {
     ...input,
@@ -29,9 +29,9 @@ export function availabilityInput(window: { start: string | number | Date; end: 
   };
 }
 
-function chooseInstant(date: string, time: string, selection?: string) {
-  const options = pacificInstants(date, time);
-  if (!options.length) throw new Error('Choose a valid Pacific time. The clock skips an hour when daylight saving starts.');
+function chooseInstant(date: string, time: string, timeZone: string, selection?: string) {
+  const options = zonedInstants(date, time, timeZone);
+  if (!options.length) throw new Error(`Choose a valid local time in ${timeZone}. The clock can skip times when it changes.`);
   if (selection && selectedOccurrence(options, selection)) return selection;
   if (options.length === 1) return options[0];
   throw new Error('Choose the first or second occurrence of each repeated time.');
@@ -45,9 +45,9 @@ export function selectedOccurrence(options: readonly string[], selection?: strin
   });
 }
 
-export function availabilityWindow(input: AvailabilityInput) {
-  const start = chooseInstant(input.date, input.start, input.startInstant);
-  const end = chooseInstant(availabilityEndDate(input), input.end, input.endInstant);
+export function availabilityWindow(input: AvailabilityInput, timeZone = deviceTimeZone()) {
+  const start = chooseInstant(input.date, input.start, timeZone, input.startInstant);
+  const end = chooseInstant(availabilityEndDate(input), input.end, timeZone, input.endInstant);
   if (end <= start) throw new Error('The end of a window must be after its start.');
   return { start, end };
 }
