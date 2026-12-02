@@ -14,7 +14,7 @@
     "build": "npm run build --workspaces",
     "start": "node server/dist/main.js",
     "test": "tsc -p tsconfig.tooling.json && tsc -p e2e/tsconfig.json && node --test test/app-version.test.mts && npm test --workspaces",
-    "test:e2e": "playwright test --workers=1 e2e"
+    "test:e2e": "playwright test --config=e2e/playwright.config.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

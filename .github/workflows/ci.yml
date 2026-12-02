@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('virtue-crew-ci-pr-{0}', github.event.pull_request.number) || format('virtue-crew-ci-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   semantic-commits:
     if: github.event_name == 'pull_request'
@@ -37,8 +41,24 @@ jobs:
           done <<< "$commits"
           exit "$status"
 
+  unit-tests:
+    name: Unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
   production:
-    name: Native build, tests, and restart
+    name: Native build and release tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -64,7 +84,6 @@ jobs:
           fi
           printf 'VITE_APP_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
       - run: npm run build
-      - run: npm test
       - name: Package the Linux x64 release
         shell: bash
         run: |
@@ -103,9 +122,19 @@ jobs:
           retention-days: 7
           compression-level: 0
 
+  ci-result:
+    name: Native build, tests, and restart
+    needs: [unit-tests, production]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require both test jobs to pass
+        if: needs.unit-tests.result != 'success' || needs.production.result != 'success'
+        run: exit 1
+
   deploy:
     name: Deploy Virtue Crew
-    needs: production
+    needs: [unit-tests, production]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.VIRTUE_CREW_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
