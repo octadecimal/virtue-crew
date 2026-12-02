@@ -4,11 +4,11 @@ import type { Browser, BrowserContext, Locator, Page, Route } from '@playwright/
 import { execFileSync, spawn } from 'node:child_process';
 import type { ChildProcessByStdio, ExecFileSyncOptionsWithStringEncoding } from 'node:child_process';
 import { createECDH, randomBytes, randomUUID } from 'node:crypto';
-import { once } from 'node:events';
+import { on, once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 import packageJson from '../package.json';
 
@@ -47,14 +47,17 @@ function docker(args: string[], options?: Omit<ExecFileSyncOptionsWithStringEnco
   return execFileSync('docker', args, { encoding: 'utf8', timeout: 30_000, ...options }).trim();
 }
 
-async function localPort() {
-  const listener = createServer().listen(0, '127.0.0.1');
-  await once(listener, 'listening');
-  const address = listener.address();
-  await new Promise<void>((resolve, reject) => listener.close(error => error ? reject(error) : resolve()));
-  if (!address || typeof address === 'string') throw new Error('Expected a local TCP address');
-  const { port } = address;
-  return port;
+async function localAddress(stdout: Readable) {
+  const lines = createInterface({ input: stdout });
+  try {
+    for await (const [line] of on(lines, 'line', { close: ['close'], signal: AbortSignal.timeout(20_000) })) {
+      const match = /^Virtue Crew listening at http:\/\/(127\.0\.0\.1:\d+)$/.exec(line);
+      if (match) return match[1];
+    }
+    throw new Error('Server exited before reporting its listening address');
+  } finally {
+    lines.close();
+  }
 }
 
 const withApp = test.extend<{ app: AppFixture }>({
@@ -79,11 +82,11 @@ const withApp = test.extend<{ app: AppFixture }>({
           ...(env.ROOT_ADMIN_VERIFIER_FILE ? ['--env', 'ROOT_ADMIN_VERIFIER_FILE=/data/root.verifier'] : []), image]);
         address = docker(['port', container, '8080/tcp']);
       } else {
-        env.PORT = String(await localPort());
+        env.PORT = '0';
         child = spawn(process.execPath, ['server/dist/main.js'], { cwd: appDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
         child.stdout.pipe(process.stdout);
         child.stderr.pipe(process.stderr);
-        address = `127.0.0.1:${env.PORT}`;
+        address = await localAddress(child.stdout);
       }
       const origin = `http://${address}`;
       await expect.poll(async () => {
@@ -917,10 +920,12 @@ app('chat shows unread counts on both layouts and resumes a long direct conversa
   const jump = page.getByRole('button', { name: 'Jump to bottom' });
   await expect(jump).toContainText(/\d+ new/);
   await history.evaluate(node => { node.scrollTop = node.scrollHeight; });
-  await expect(history.getByText('Unread message 55', { exact: true })).toBeInViewport();
+  const lastReadMessage = history.getByText('Unread message 55', { exact: true });
+  await expect(lastReadMessage).toBeInViewport();
   await expect(threadLink(page)).toHaveAccessibleDescription('');
 
-  const bottom = await history.evaluate(node => node.scrollTop);
+  const messageTop = (await boundingBox(lastReadMessage)).y;
+  const afterDivider = history.getByRole('separator', { name: 'New Messages' }).locator('+ li');
   await page.evaluate(() => {
     // Chromium's headless focus emulation keeps every Playwright page focused.
     Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false });
@@ -930,13 +935,18 @@ app('chat shows unread counts on both layouts and resumes a long direct conversa
     await expect(await peer.request.post(`${origin}/api/chat/dm/${viewer.id}/messages`, {
       data: { body: `While away ${index}`, clientId: `away-${index}` },
     })).toBeOK();
+    if (index === 1) {
+      await expect(afterDivider).toContainText('While away 1');
+      // The scroll anchor uses rounded row offsets under CSS zoom.
+      expect(Math.abs((await boundingBox(lastReadMessage)).y - messageTop)).toBeLessThanOrEqual(1);
+    }
   }
   const final = history.getByText('While away 10', { exact: true });
   await expect(final).toBeAttached();
   await expect(threadLink(page)).toHaveAccessibleDescription('10 unread messages');
-  expect(await history.evaluate(node => node.scrollTop)).toBeCloseTo(bottom, 0);
+  expect(Math.abs((await boundingBox(lastReadMessage)).y - messageTop)).toBeLessThanOrEqual(1);
   await expect(final).not.toBeInViewport();
-  await expect(history.getByRole('separator', { name: 'New Messages' }).locator('+ li')).toContainText('While away 1');
+  await expect(afterDivider).toContainText('While away 1');
   await page.evaluate(() => {
     Reflect.deleteProperty(document, 'hasFocus');
     window.dispatchEvent(new Event('focus'));
@@ -1794,6 +1804,78 @@ app('chat uses 90% bubble width on mobile and desktop with compact desktop text'
     expect(await longBubble.locator('p').evaluate(node => node.clientWidth > 0 && node.scrollWidth <= node.clientWidth,
       undefined, { timeout: 1000 })).toBe(true);
   }).toPass({ timeout: 5000 });
+});
+
+app('Crew sections link to the directory, About Virtue Crew, and The Crew Code', async ({ app, page }) => {
+  const { origin } = app;
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto(`${origin}/crew`);
+  await signIn(page, username);
+  const sections = page.getByRole('navigation', { name: 'Crew sections' });
+  const directory = sections.getByRole('link', { name: 'The Crew', exact: true });
+  const about = sections.getByRole('link', { name: 'About Virtue Crew' });
+  const code = sections.getByRole('link', { name: 'The Crew Code' });
+  const member = page.getByRole('main').getByRole('link', { name: username, exact: true });
+  await expect(sections.getByRole('link')).toHaveText(['The Crew', 'About Virtue Crew', 'The Crew Code']);
+  await expect(directory).toHaveAttribute('aria-current', 'page');
+  await expect(member).toBeVisible();
+
+  await about.click();
+  await expect(page).toHaveURL(`${origin}/crew/about`);
+  await expect(about).toHaveAttribute('aria-current', 'page');
+  await expect(directory).not.toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'About Virtue Crew' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'What you can do with Virtue Crew' })).toBeVisible();
+  await expect(member).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+  await code.click();
+  await expect(page).toHaveURL(`${origin}/crew/code`);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'The Crew Code' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Keep it in the crew.' })).toBeVisible();
+  await expect(code).toHaveAttribute('aria-current', 'page');
+  await expect.poll(async () => {
+    const navBounds = await boundingBox(sections);
+    const codeBounds = await boundingBox(code);
+    return codeBounds.x + codeBounds.width - (navBounds.x + navBounds.width);
+  }).toBeLessThanOrEqual(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  for (const tab of [code, about]) {
+    await tab.click();
+    const information = page.getByRole('region', { name: await tab.innerText(), exact: true });
+    const sectionWidth = (await boundingBox(information)).width;
+    for (const paragraph of await information.locator('p.subtitle').all()) {
+      expect((await boundingBox(paragraph)).width).toBeCloseTo(sectionWidth);
+    }
+  }
+
+  await directory.click();
+  await member.click();
+  await expect(page.getByRole('heading', { name: username, exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Back to Crew' }).click();
+  await expect(page).toHaveURL(`${origin}/crew`);
+  await expect(directory).toHaveAttribute('aria-current', 'page');
+  await expect(member).toBeVisible();
+
+  await expect(await page.request.post(`${origin}/api/auth/logout`)).toBeOK();
+  await page.goto(`${origin}/crew/about`);
+  await signIn(page, username);
+  await expect(page).toHaveURL(`${origin}/crew/about`);
+  await expect(about).toHaveAttribute('aria-current', 'page');
+
+  const crewApi = `${origin}/api/crew`;
+  const failure = 'The crew directory is temporarily unavailable.';
+  await page.route(crewApi, route => route.fulfill({ status: 503, json: { message: failure } }));
+  await directory.click();
+  await expect(page.getByText(failure)).toBeVisible();
+  await about.click();
+  await expect(page.getByText(failure)).toHaveCount(0);
+  await page.unroute(crewApi);
+  await directory.click();
+  await expect(member).toBeVisible();
 });
 
 app('chat authors open crew profiles in place and can start a private message', async ({ app, page, context, appBrowser: browser }) => {
@@ -4637,7 +4719,7 @@ app('signed-in members can read and dismiss the header changelog on desktop and 
     await admin.close();
   }
   await page.goto(url);
-  const logo = page.getByRole('link', { name: 'Virtue Crew' });
+  const logo = page.getByRole('link', { name: 'Virtue Crew', exact: true });
   const tagline = page.getByText('One day at a time, together.', { exact: true });
   await expect(trigger).toHaveText(version);
   await expect(trigger).toHaveAccessibleName(`Open changelog, version ${version.slice(1)}`);
@@ -5799,7 +5881,7 @@ app('creators and admins can edit and delete a meetup without preserving stale s
     await expect(edit).toBeHidden();
     await expect(creator.getByRole('status').filter({ hasText: 'Meetup saved.' })).toBeVisible();
     await expect(creator.getByRole('heading', { name: 'Weekend board games' })).toBeVisible();
-    const editedDescription = creator.getByText('Bring your favorite board game.', { exact: true });
+    const editedDescription = creator.getByRole('paragraph').filter({ hasText: /^Bring your favorite board game\.$/ });
     await expect(editedDescription).toBeVisible();
     expect(await (await creator.request.get(api)).json()).toMatchObject({
       startDate, endDate, description: 'Bring your favorite board game.',
