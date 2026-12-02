@@ -564,3 +564,17 @@ export class AdminActivity1760000000018 implements MigrationInterface {
     await db.query('DROP TABLE admin_activity');
   }
 }
+
+export class VirtualMeetups1760000000019 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query("ALTER TABLE meetups ADD COLUMN meetup_type TEXT NOT NULL DEFAULT 'inPerson' CHECK (meetup_type IN ('inPerson', 'virtual'))");
+    await db.query('ALTER TABLE meetups ADD COLUMN daily_room_name TEXT');
+    await db.query('ALTER TABLE meetups ADD COLUMN daily_room_url TEXT');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE meetups DROP COLUMN daily_room_url');
+    await db.query('ALTER TABLE meetups DROP COLUMN daily_room_name');
+    await db.query('ALTER TABLE meetups DROP COLUMN meetup_type');
+  }
+}

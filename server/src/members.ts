@@ -9,6 +9,7 @@ import { activeAvailability, availableMembers, parseWeekly, parseWindows, partit
 import { Accounts, type ContactAudience, type LinkKind, type Member } from './auth';
 import { ChatNotices } from './chat';
 import { newToken, tokenHash } from './credentials';
+import { deleteDailyRooms } from './daily';
 import { displayName, flag, id, object, trimmed } from './input';
 import { removeOrganizedMeetups } from './meetups';
 import { Notifications } from './notifications';
@@ -548,7 +549,7 @@ export class AdminController {
   @Delete('members/:id')
   @HttpCode(204)
   async deleteMember(@Req() request: Request, @Param('id') memberId: string, @Body() raw: unknown) {
-    await this.accounts.asMember(request, async (db, actor) => {
+    const removedMeetups = await this.accounts.asMember(request, async (db, actor) => {
       const targetId = id(memberId);
       const [member] = await db.query<Member[]>('SELECT * FROM members WHERE id = ?', [targetId]);
       if (!member) throw new NotFoundException('Member not found.');
@@ -561,11 +562,13 @@ export class AdminController {
       await db.query('DELETE FROM access_links WHERE ? IN (created_by, target_id, used_by)', [targetId]);
       await db.query('DELETE FROM member_availability WHERE member_id = ?', [targetId]);
       await db.query('DELETE FROM meetup_rsvps WHERE member_id = ?', [targetId]);
-      await removeOrganizedMeetups(db, targetId, actor.id);
+      const meetups = await removeOrganizedMeetups(db, targetId, actor.id);
       await db.query('DELETE FROM members WHERE id = ?', [targetId]);
       await recordActivity(db, { type: 'deleted', accountId: targetId, actorId: actor.id, reason });
+      return meetups;
     }, { root: true, transaction: true });
     await this.chatNotices.publishMemberDeletion();
+    await deleteDailyRooms(removedMeetups);
   }
 
   @Get('links')
