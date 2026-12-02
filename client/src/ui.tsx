@@ -137,7 +137,7 @@ export function SaveToast({ notice, onDismiss, aboveProfileSave }: {
         {notice.message}
       </span>}
     </div>
-    {notice && <Button variant="quiet icon" aria-label="Dismiss notification"
+    {notice && <Button variant="quiet icon" className="border-0" aria-label="Dismiss notification"
       onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
       onClick={() => {
         setHovered(false);
