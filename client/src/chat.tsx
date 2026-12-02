@@ -1,37 +1,49 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, Ref, SetStateAction, UIEvent, WheelEvent } from 'react';
+import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, SetStateAction, UIEvent, WheelEvent } from 'react';
 import { Link, NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
-import { Ellipsis, Pencil, Trash2, X } from 'lucide-react';
+import { Ellipsis, ImagePlus, Pencil, Send, SmilePlus, Trash2, X } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
 import { requestError, requireJson, sessionChangeKey, useResource, type ApiRequest, type RequestOptions } from './api';
-import type { AppContext, Member, SetMember } from './app-types';
+import type { AppContext, CrewMember, Member, SetMember } from './app-types';
 import { BioReminder } from './bio-reminder';
 import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
 import { ModerationReason } from './moderation';
 import { pushUnavailable } from './notifications';
 import { useRandomReminder, useReminderDismissal } from './reminders';
+import { photoPrefix, photoTypes } from './profile-photo';
 import { pacificTimestamp } from './time.ts';
 import { Avatar, Button, Loading, RequestError } from './ui';
 
 const pageSize = 50;
 const maxMessageLength = 2000;
 const actionsHintKey = 'virtue-crew:chat-actions-hint';
+const reactionOptions = [
+  ['👍', 'Thumbs up'], ['❤️', 'Heart'], ['😂', 'Laugh'], ['🎉', 'Celebrate'], ['😮', 'Surprised'], ['🙏', 'Folded hands'],
+] as const;
+type Emoji = typeof reactionOptions[number][0];
+type Reaction = { emoji: Emoji; members: { memberId: number; displayName: string }[] };
 
+type Mention = { start: number; end: number; memberId: number | null };
 type Message = {
   id: number;
   senderId: number;
+  photoUrl?: string;
   displayName: string;
   body: string;
   createdAt: number;
   editedAt: number | null;
   deletedAt: number | null;
   deletedByName: string | null;
+  mentions?: Mention[];
+  reactionRevision?: number;
+  reactions?: Reaction[];
   kind?: never;
 };
 type JoinNotice = Pick<Message, 'id' | 'displayName' | 'createdAt'> & {
   kind: 'member-joined';
   editedAt?: never;
   deletedAt?: never;
+  reactionRevision?: never;
 };
 type ChatRow = Message | JoinNotice;
 type Conversation = { memberId: number; displayName: string };
@@ -45,6 +57,7 @@ type ChatClientEvents = { 'chat:focused-dm': (peerId: number | null) => void };
 type ChatContext = {
   api: ApiRequest;
   photos: Map<number, string | null>;
+  crewMembers: CrewMember[] | null;
   refreshCrew: () => void;
   historyRevision: string | null;
   updates: EventTarget;
@@ -58,6 +71,7 @@ type ChatContext = {
 type Edit = { id: number; text: string };
 type Author = Pick<Message, 'id' | 'displayName'> & { trigger: HTMLButtonElement };
 type Mutate = (id: number, method: 'PATCH' | 'DELETE', body?: { body?: string; reason?: string }) => Promise<void>;
+type ReactToMessage = (id: number, emoji: Emoji, selected: boolean) => Promise<void>;
 
 class ChatMessageEvent extends CustomEvent<ChatUpdate> {
   constructor(detail: ChatUpdate) { super('message', { detail }); }
@@ -241,7 +255,7 @@ export function Chat() {
       <div className="panel chat-surface">
         {!connected && <p className="hint" role="status">Reconnecting to chat…</p>}
         <ChatReminder member={member} onDismiss={focusContent} />
-        <Outlet context={{ api: chatApi, photos, refreshCrew, historyRevision, updates, verified, viewerId: memberId,
+        <Outlet context={{ api: chatApi, photos, crewMembers, refreshCrew, historyRevision, updates, verified, viewerId: memberId,
           isAdmin, setMember, showActionsHint, dismissActionsHint } satisfies ChatContext} />
       </div>
     </div>
@@ -294,21 +308,27 @@ function ChatReminder({ member, onDismiss }: { member: Member; onDismiss: () => 
 
 export function ChatConversation() {
   const { memberId } = useParams();
-  const { api, photos, refreshCrew, historyRevision, updates, verified, viewerId, isAdmin,
+  const { api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, viewerId, isAdmin,
     showActionsHint, dismissActionsHint } = useOutletContext<ChatContext>();
   const path = memberId ? `/chat/dm/${encodeURIComponent(memberId)}/messages` : '/chat/crew/messages';
   return <ChatThread key={`${viewerId}:${path}`} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
-    historyRevision={historyRevision} verified={verified} viewerId={viewerId} peerId={memberId} isAdmin={isAdmin}
+    historyRevision={historyRevision} verified={verified} viewerId={viewerId} peerId={memberId} isAdmin={isAdmin} crewMembers={crewMembers}
     showActionsHint={showActionsHint} dismissActionsHint={dismissActionsHint} />;
 }
 
 function newerMessage(previous: ChatRow | undefined, incoming: ChatRow) {
-  return previous && (previous.deletedAt ?? previous.editedAt ?? 0) > (incoming.deletedAt ?? incoming.editedAt ?? 0)
-    ? previous : incoming;
+  if (!previous) return incoming;
+  if (previous.deletedAt && !incoming.deletedAt) return previous;
+  if (incoming.deletedAt && !previous.deletedAt) return incoming;
+  // Snapshots contain both states. A newer reaction revision also includes all prior edits.
+  const reactionOrder = (previous.reactionRevision ?? 0) - (incoming.reactionRevision ?? 0);
+  const editOrder = (previous.deletedAt ?? previous.editedAt ?? 0) - (incoming.deletedAt ?? incoming.editedAt ?? 0);
+  return (reactionOrder || editOrder) > 0 ? previous : incoming;
 }
 
 function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: boolean, editingId?: number) {
   const history = useRef<HTMLDivElement>(null);
+  const messageList = useRef<HTMLUListElement>(null);
   const oldest = useRef<HTMLLIElement>(null);
   const anchor = useRef<{ element: HTMLLIElement; top: number } | null>(null);
   const lastScroll = useRef<{ node: HTMLDivElement; top: number; height: number; viewport: number } | null>(null);
@@ -316,6 +336,7 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
   const smoothTarget = useRef<number | null>(null);
   const follow = useRef(true);
   const [following, setFollowing] = useState(true);
+  const hasMessages = Boolean(messages?.length);
   const touchEditId = editingId !== undefined && matchMedia('(hover: none), (pointer: coarse)').matches
     ? editingId : undefined;
 
@@ -373,8 +394,9 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
       if (node.scrollHeight !== previous?.height || node.clientHeight !== previous?.viewport) restorePosition(node);
     });
     observer.observe(node);
+    if (messageList.current) observer.observe(messageList.current);
     return () => observer.disconnect();
-  }, [visible, restorePosition]);
+  }, [visible, hasMessages, restorePosition]);
 
   function onScroll({ currentTarget: node }: UIEvent<HTMLDivElement>) {
     const { scrollTop: top, scrollHeight: height, clientHeight: viewport } = node;
@@ -442,11 +464,11 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
     }
   }
 
-  return { history, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump,
+  return { history, messageList, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump,
     pause: () => followLatest(false) };
 }
 
-function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, verified, viewerId, peerId, isAdmin,
+function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, viewerId, peerId, isAdmin,
   showActionsHint, dismissActionsHint }: Omit<ChatContext, 'setMember'> & { path: string; peerId?: string }) {
   const [messages, setMessages] = useState<ChatRow[] | null>(null);
   const [hasOlder, setHasOlder] = useState(false);
@@ -455,18 +477,19 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
   const [olderError, setOlderError] = useState('');
   const [sendError, setSendError] = useState('');
   const [draft, setDraft] = useState('');
+  const [photo, setPhoto] = useState<string | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
   const [sending, setSending] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [author, setAuthor] = useState<Author | null>(null);
   const controller = useRef<AbortController | null>(null);
-  const attempt = useRef<{ body: string; clientId: string } | null>(null);
+  const attempt = useRef<{ body: string; photo?: string; clientId: string } | null>(null);
   const newestId = useRef<number | null>(null);
   const oldestId = useRef<number | null>(null);
   const inFlightReads = useRef(new Set<Map<number, ChatRow>>());
   const loadedRevision = useRef(historyRevision);
   const editingId = edit?.id;
-  const { history, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, pause } =
+  const { history, messageList, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, pause } =
     useChatScroll(messages, hasOlder, verified, editingId);
   const notify = useCallback(() => updates.dispatchEvent(new Event('change')), [updates]);
 
@@ -486,6 +509,7 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
     setUnavailable(true);
     setMessages(null);
     setDraft('');
+    setPhoto(null);
     setEdit(null);
     refreshCrew();
     notify();
@@ -648,16 +672,24 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
     if (!signal.aborted) applyMessage(message, true);
   };
 
+  const reactToMessage: ReactToMessage = async (id, emoji, selected) => {
+    const signal = controller.current?.signal;
+    if (!signal) return;
+    const message = requireJson(await api<Message>(`${path}/${id}/reactions/${encodeURIComponent(emoji)}`,
+      { method: selected ? 'DELETE' : 'PUT', signal }));
+    if (!signal.aborted) applyMessage(message);
+  };
+
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const body = draft.trim();
     const signal = controller.current?.signal;
-    if (!verified || !body || sending || !signal) return;
-    if (attempt.current?.body !== body) {
+    if (!verified || (!body && !photo) || sending || !signal) return;
+    if (attempt.current?.body !== body || attempt.current?.photo !== (photo?.slice(photoPrefix.length) ?? undefined)) {
       const clientId = crypto.randomUUID?.() ?? Array.from(
         crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0'),
       ).join('');
-      attempt.current = { body, clientId };
+      attempt.current = { body, ...(photo && { photo: photo.slice(photoPrefix.length) }), clientId };
     }
     setSending(true);
     setSendError('');
@@ -666,6 +698,7 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
       if (signal.aborted) return;
       attempt.current = null;
       setDraft('');
+      setPhoto(null);
       notify();
     } catch (error) {
       if (!signal.aborted) {
@@ -694,7 +727,7 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
           </Button>}
           {messages && olderError && <p className="mt-2 text-error" role="alert">{olderError}</p>}
           {messages && messages.length > 0 && (
-            <ul className="chat-messages">
+            <ul ref={messageList} className="chat-messages">
               {messages.map((message, index) => message.kind === 'member-joined' ? (
                 <li key={message.id} ref={index === 0 ? oldest : null} className="chat-join-notice">
                   {message.displayName} joined the crew.
@@ -703,7 +736,7 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
                 <ChatMessage key={message.id} rowRef={index === 0 ? oldest : undefined}
                   message={message} photo={photos.get(message.senderId)} viewerId={viewerId} isAdmin={isAdmin}
                   isCrewChat={!peerId}
-                  onAuthor={setAuthor} mutate={mutate} onSheetOpen={dismissActionsHint}
+                  onAuthor={setAuthor} mutate={mutate} reactToMessage={reactToMessage} onSheetOpen={dismissActionsHint}
                   edit={editingId === message.id ? edit : null} setEdit={setEdit} />
               ))}
             </ul>
@@ -712,14 +745,14 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
         </div>
         {messages && !following && <Button className="chat-jump" variant="quiet" onClick={jump}>Jump to bottom</Button>}
       </div>
-      {showActionsHint && messages?.some(message => message.kind !== 'member-joined' && !message.deletedAt
-        && (isAdmin || message.senderId === viewerId)) && (
+      {showActionsHint && messages?.some(message => message.kind !== 'member-joined' && !message.deletedAt) && (
         <div className="chat-action-hint">
           <span>Press and hold a message for actions.</span>
           <button type="button" className="underline" onClick={dismissActionsHint}>Got it</button>
         </div>
       )}
-      {messages && <ChatComposer draft={draft} setDraft={setDraft} send={send} sending={sending} error={sendError} />}
+      {messages && <ChatComposer draft={draft} setDraft={setDraft} photo={photo} setPhoto={setPhoto} send={send} sending={sending} error={sendError}
+        crewChat={!peerId} crewMembers={crewMembers} refreshCrew={refreshCrew} isAdmin={isAdmin} />}
       {author && <ChatAuthorProfile author={author} api={api} viewerId={viewerId} peerId={peerId}
         onClose={() => {
           setAuthor(null);
@@ -730,7 +763,21 @@ function ChatThread({ path, api, photos, refreshCrew, historyRevision, updates, 
   );
 }
 
-function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, onAuthor, mutate, onSheetOpen, edit, setEdit }: {
+function messageBody(body: string, mentions?: Mention[]) {
+  if (!mentions?.length) return body;
+  const parts: ReactNode[] = [];
+  let offset = 0;
+  for (const { start, end, memberId } of mentions) {
+    const text = body.slice(start, end);
+    parts.push(body.slice(offset, start), memberId === null
+      ? <strong key={start} className="chat-mention">{text}</strong>
+      : <Link key={start} className="chat-mention text-link" to={`/crew/${memberId}`}>{text}</Link>);
+    offset = end;
+  }
+  return [...parts, body.slice(offset)];
+}
+
+function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, onAuthor, mutate, reactToMessage, onSheetOpen, edit, setEdit }: {
   message: Message;
   rowRef?: Ref<HTMLLIElement>;
   photo?: string | null;
@@ -739,27 +786,36 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
   isCrewChat: boolean;
   onAuthor: (author: Author) => void;
   mutate: Mutate;
+  reactToMessage: ReactToMessage;
   onSheetOpen: () => void;
   edit: Edit | null;
   setEdit: Dispatch<SetStateAction<Edit | null>>;
 }) {
-  const { id, senderId, displayName, createdAt, body, editedAt, deletedAt, deletedByName } = message;
+  const { id, senderId, displayName, createdAt, body, editedAt, deletedAt, deletedByName, reactions } = message;
   const owned = senderId === viewerId;
-  const canEdit = owned && !deletedAt;
-  const canDelete = (owned || isAdmin) && !deletedAt;
+  const actionable = !deletedAt;
+  const canEdit = owned && actionable;
+  const canDelete = (owned || isAdmin) && actionable;
   const recordReason = isCrewChat && !owned && isAdmin;
   const reason = useRef<HTMLSelectElement>(null);
-  const [action, setAction] = useState<'sheet' | 'delete' | null>(null);
+  const [action, setAction] = useState<'sheet' | 'picker' | 'reactions' | 'delete' | null>(null);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
-  const active = canEdit && edit ? 'edit' : canDelete ? action : null;
+  const [reactionError, setReactionError] = useState('');
+  const [reactionPending, setReactionPending] = useState(false);
+  const [viewPhoto, setViewPhoto] = useState(false);
+  const photoTrigger = useRef<HTMLButtonElement>(null);
+  const active = canEdit && edit ? 'edit' : actionable ? action : null;
   const sender = useRef<HTMLButtonElement>(null);
   const more = useRef<HTMLButtonElement>(null);
+  const picker = useRef<HTMLButtonElement>(null);
+  const chip = useRef<HTMLButtonElement | null>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
+  const interaction = useRef(0);
   const gesture = useRef<{ timer: ReturnType<typeof setTimeout>; history: Element; pointerId: number; clientX: number; clientY: number } | null>(null);
   const backdropPressed = useRef(false);
   const heading = useId();
@@ -773,12 +829,22 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
       if (dialog.current && !dialog.current.open) dialog.current.showModal();
       back.current?.focus({ preventScroll: true });
     } else if (trigger.current) {
-      const target = [trigger.current, more.current, sender.current]
+      const target = [trigger.current, more.current, picker.current, sender.current]
         .find(element => element?.getClientRects().length);
       trigger.current = null;
       target?.focus({ preventScroll: true });
     }
   }, [active]);
+
+  useLayoutEffect(() => {
+    if (chip.current && !chip.current.isConnected) {
+      chip.current = null;
+      if (document.activeElement === document.body) {
+        [more.current, picker.current, sender.current].find(element => element?.getClientRects().length)
+          ?.focus({ preventScroll: true });
+      }
+    }
+  }, [reactions]);
 
   const stopHold = useCallback(() => {
     if (!gesture.current) return;
@@ -788,10 +854,12 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
   }, []);
   useEffect(() => stopHold, [stopHold]);
 
-  function open(mode: 'sheet' | 'delete' | 'edit', element?: HTMLButtonElement | null) {
+  function open(mode: NonNullable<typeof action> | 'edit', element?: HTMLButtonElement | null) {
+    interaction.current++;
     trigger.current = element ?? trigger.current;
     backdropPressed.current = false;
     setError('');
+    setReactionError('');
     if (mode === 'sheet') onSheetOpen();
     if (mode === 'edit') {
       dialog.current?.close();
@@ -803,7 +871,7 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
   }
 
   function startHold(event: PointerEvent<HTMLLIElement>) {
-    if (!canDelete || active || !event.isPrimary || event.pointerType === 'mouse'
+    if (!actionable || active || !event.isPrimary || event.pointerType === 'mouse'
       || (event.target instanceof Element && event.target.closest('button, a, input, textarea'))) return;
     stopHold();
     const history = event.currentTarget.closest('.chat-history');
@@ -831,6 +899,7 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
 
   function close() {
     if (pending) return;
+    interaction.current++;
     dialog.current?.close();
     if (active === 'edit') setEdit(current => current?.id === id ? null : current);
     setAction(null);
@@ -840,11 +909,11 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
     event.preventDefault();
     const editing = active === 'edit';
     const trimmed = edit?.text.trim();
-    if (pending || (editing && (!trimmed || trimmed.length > maxMessageLength))) return;
+    if (pending || (editing && ((!trimmed && !message.photoUrl) || (trimmed?.length ?? 0) > maxMessageLength))) return;
     setPending(true);
     setError('');
     try {
-      if (editing) await mutate(id, 'PATCH', { body: trimmed });
+      if (editing) await mutate(id, 'PATCH', { body: trimmed ?? '' });
       else await mutate(id, 'DELETE', recordReason ? { reason: reason.current?.value } : undefined);
       dialog.current?.close();
       if (editing) setEdit(current => current?.id === id ? null : current);
@@ -856,15 +925,39 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
     }
   }
 
+  async function toggleReaction(emoji: Emoji, selected: boolean, element?: HTMLButtonElement) {
+    if (reactionPending) return;
+    const started = interaction.current;
+    chip.current = element === document.activeElement ? element : null;
+    setReactionPending(true);
+    setReactionError('');
+    try {
+      await reactToMessage(id, emoji, selected);
+      if (!element && interaction.current === started) setAction(null);
+    } catch (error) {
+      if (element && document.activeElement === element && interaction.current === started) open('picker', element);
+      setReactionError(requestError(error).message);
+    } finally {
+      setReactionPending(false);
+    }
+  }
+
   const stamp = deletedAt ?? editedAt ?? createdAt;
   const sheet = active === 'sheet';
+  const picking = sheet || active === 'picker';
+  const viewing = active === 'reactions';
+  const deleting = active === 'delete';
+  const groups = reactionOptions.flatMap(([emoji, label]) => {
+    const reaction = reactions?.find(group => group.emoji === emoji);
+    return reaction ? [{ ...reaction, label, selected: reaction.members.some(member => member.memberId === viewerId) }] : [];
+  });
   const cancel = (
     <Button ref={back} variant="quiet" disabled={pending} onClick={close}>
-      {sheet && <X aria-hidden="true" />}Cancel
+      {sheet && <X aria-hidden="true" />}{viewing ? 'Close' : 'Cancel'}
     </Button>
   );
   return (
-    <li ref={rowRef} className={`chat-message${owned ? ' own-message' : ''}${canDelete ? ' chat-message-actionable' : ''}${sheet ? ' chat-message-selected' : ''}`}
+    <li ref={rowRef} className={`chat-message${owned ? ' own-message' : ''}${actionable ? ' chat-message-actionable' : ''}${sheet ? ' chat-message-selected' : ''}`}
       onPointerDown={startHold} onPointerMove={moveHold} onPointerUp={stopHold} onPointerCancel={stopHold}
       onContextMenu={event => { if (gesture.current || sheet) event.preventDefault(); }}>
       <div className="chat-message-heading">
@@ -873,12 +966,14 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
           <Avatar displayName={displayName} photoUrl={photo} lazy />
           <strong>{displayName}</strong>
         </button>
-        {canDelete && <>
+        {actionable && <>
           <div className="chat-message-desktop-actions" hidden={active === 'edit'}>
+            <Button ref={picker} variant="quiet" aria-label="Add reaction" title="Add reaction" aria-haspopup="dialog"
+              onClick={event => open('picker', event.currentTarget)}><SmilePlus aria-hidden="true" /></Button>
             {canEdit && <Button ref={editButton} variant="quiet" aria-label="Edit message" title="Edit message"
               onClick={event => open('edit', event.currentTarget)}><Pencil aria-hidden="true" /></Button>}
-            <Button variant="danger-quiet" aria-label="Delete message" title="Delete message"
-              onClick={event => open('delete', event.currentTarget)}><Trash2 aria-hidden="true" /></Button>
+            {canDelete && <Button variant="danger-quiet" aria-label="Delete message" title="Delete message"
+              onClick={event => open('delete', event.currentTarget)}><Trash2 aria-hidden="true" /></Button>}
           </div>
           <Button ref={more} className="chat-message-more" variant="quiet" aria-label="Message actions" hidden={active === 'edit'}
             aria-haspopup="dialog" onClick={event => open('sheet', event.currentTarget)}><Ellipsis aria-hidden="true" /></Button>
@@ -893,20 +988,42 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
           {error && <div className="text-error" role="alert">{error}</div>}
           <div className="chat-message-form-actions">
             <Button variant="quiet" disabled={pending} onClick={close}>Cancel</Button>
-            <Button type="submit" disabled={pending || !edit.text.trim()}>{pending ? 'Saving…' : 'Save'}</Button>
+            <Button type="submit" disabled={pending || (!edit.text.trim() && !message.photoUrl)}>{pending ? 'Saving…' : 'Save'}</Button>
           </div>
         </form>
       ) : (
-        <p className={deletedAt ? 'chat-message-tombstone' : 'whitespace-pre-wrap'}>{deletedAt ? 'Message Deleted' : body}</p>
+        <p className={deletedAt ? 'chat-message-tombstone' : 'whitespace-pre-wrap'}>
+          {deletedAt ? 'Message Deleted' : messageBody(body, isCrewChat ? message.mentions : undefined)}
+        </p>
       )}
+      {!deletedAt && message.photoUrl && <>
+        <button ref={photoTrigger} type="button" className="chat-photo-button" aria-label="View photo" onClick={() => setViewPhoto(true)}>
+          <img src={message.photoUrl} alt="Chat attachment" />
+        </button>
+        {viewPhoto && <PhotoViewer src={message.photoUrl} onClose={() => { setViewPhoto(false); requestAnimationFrame(() => photoTrigger.current?.focus({ preventScroll: true })); }} />}
+      </>}
       <time dateTime={new Date(stamp).toISOString()}>
         {deletedAt && `Deleted by ${deletedByName} · `}
         {pacificTimestamp(stamp, { showZone: false })}
         {editedAt && !deletedAt && ' (Edited)'}
       </time>
-      {(sheet || active === 'delete') && (
-        <dialog ref={dialog} className={`dialog chat-action-dialog${sheet ? ' chat-action-sheet' : ''}`}
-          role={sheet ? 'dialog' : 'alertdialog'} aria-labelledby={heading} aria-describedby={sheet ? undefined : excerpt}
+      {actionable && groups.length > 0 && (
+        <div className="chat-reaction-chips" role="group" aria-label="Reactions">
+          {groups.map(({ emoji, label, members, selected }) => (
+            <button key={emoji} type="button" aria-label={`${label}, ${members.length} ${members.length === 1 ? 'reaction' : 'reactions'}`}
+              title={members.map(member => member.displayName).join(', ')}
+              aria-pressed={selected} aria-disabled={reactionPending || undefined}
+              onFocus={event => { chip.current = event.currentTarget; }}
+              onClick={event => void toggleReaction(emoji, selected, event.currentTarget)}>
+              <span aria-hidden="true">{emoji}</span> {members.length}
+            </button>
+          ))}
+        </div>
+      )}
+      {reactionError && actionable && !picking && <div className="text-error" role="alert">{reactionError}</div>}
+      {(picking || viewing || deleting) && (
+        <dialog ref={dialog} className={`dialog chat-action-dialog${sheet ? ' chat-action-sheet' : active === 'picker' ? ' chat-reaction-picker' : ''}`}
+          role={deleting ? 'alertdialog' : 'dialog'} aria-labelledby={heading} aria-describedby={deleting ? excerpt : undefined}
           onCancel={event => { event.preventDefault(); close(); }}
           onPointerDown={event => { backdropPressed.current = isBackdrop(event); }}
           onPointerCancel={() => { backdropPressed.current = false; }}
@@ -916,42 +1033,103 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
             backdropPressed.current = false;
             if (clickedBackdrop) close();
           }}>
-          <h2 id={heading}>{sheet ? 'Message actions' : 'Delete message?'}</h2>
-          {!sheet && (
+          <h2 id={heading}>{sheet ? 'Message actions' : deleting ? 'Delete message?' : viewing ? 'Reactions' : 'Add reaction'}</h2>
+          {picking && (
+            <div className="chat-reaction-options" role="group" aria-label="Choose a reaction">
+              {reactionOptions.map(([emoji, label]) => {
+                const selected = groups.some(group => group.emoji === emoji && group.selected);
+                return (
+                  <button key={emoji} type="button" aria-label={label} aria-pressed={selected}
+                    aria-disabled={reactionPending || undefined} onClick={() => void toggleReaction(emoji, selected)}>
+                    <span aria-hidden="true">{emoji}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {picking && reactionError && <div className="text-error" role="alert">{reactionError}</div>}
+          {viewing && (groups.length ? (
+            <ul className="chat-reaction-names">
+              {groups.map(({ emoji, label, members }) => (
+                <li key={emoji}>
+                  <h3><span aria-hidden="true">{emoji}</span> {label}</h3>
+                  <ul>{members.map(member => <li key={member.memberId}>{member.displayName}</li>)}</ul>
+                </li>
+              ))}
+            </ul>
+          ) : <p>No reactions yet.</p>)}
+          {deleting && (
             <blockquote id={excerpt} className="chat-message-excerpt" dir="auto">
               {body.length > 160 ? `${limitText(body, 160).trimEnd()}…` : body}
             </blockquote>
           )}
-          {!sheet && recordReason && <div className="mt-4"><ModerationReason inputRef={reason} /></div>}
+          {deleting && recordReason && <div className="mt-4"><ModerationReason inputRef={reason} /></div>}
           {error && <div className="text-error" role="alert">{error}</div>}
-          <form className="dialog-actions" onSubmit={submit}>
-            {sheet ? (
-              <>
-                {canEdit && (
-                  <Button variant="quiet" onClick={() => open('edit')}>
-                    <Pencil aria-hidden="true" />Edit
-                  </Button>
-                )}
-                <Button variant="danger-quiet" onClick={event => {
+          {deleting ? (
+            <form className="dialog-actions" onSubmit={submit}>
+              {cancel}
+              <Button variant="danger" type="submit" disabled={pending}>{pending ? 'Deleting…' : 'Delete message'}</Button>
+            </form>
+          ) : (
+            <>
+              {picking && groups.length > 0 && (
+                <Button variant="quiet" className="chat-view-reactions" onClick={() => open('reactions')}>View reactions</Button>
+              )}
+              <div className="dialog-actions">
+                {sheet && canEdit && <Button variant="quiet" onClick={() => open('edit')}>
+                  <Pencil aria-hidden="true" />Edit
+                </Button>}
+                {sheet && canDelete && <Button variant="danger-quiet" onClick={event => {
                   // The confirmation can replace this button during the click.
                   event.preventDefault();
                   open('delete');
-                }}>
-                  <Trash2 aria-hidden="true" />Delete
-                </Button>
+                }}><Trash2 aria-hidden="true" />Delete</Button>}
                 {cancel}
-              </>
-            ) : (
-              <>
-                {cancel}
-                <Button variant="danger" type="submit" disabled={pending}>{pending ? 'Deleting…' : 'Delete message'}</Button>
-              </>
-            )}
-          </form>
+              </div>
+            </>
+          )}
         </dialog>
       )}
     </li>
   );
+}
+
+function PhotoViewer({ src, onClose }: { src: string; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    dialog.current?.showModal();
+    return () => { document.body.style.overflow = overflow; };
+  }, []);
+  return <dialog ref={dialog} className="chat-photo-viewer" aria-label="Photo viewer" onClose={onClose}
+    onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
+    <img src={src} alt="Chat attachment enlarged" />
+    <button type="button" className="chat-photo-close" aria-label="Close photo" title="Close photo" onClick={() => dialog.current?.close()}><X aria-hidden="true" /></button>
+  </dialog>;
+}
+
+async function prepareChatPhoto(file: File) {
+  if (!file.size || file.size > 15 * 1024 * 1024 || !photoTypes.split(',').includes(file.type)) throw new Error('Choose a JPEG, PNG, WebP, or AVIF photo under 15 MB.');
+  const bitmap = await createImageBitmap(file).catch(() => { throw new Error('This photo could not be opened.'); });
+  try {
+    if (bitmap.width * bitmap.height > 48_000_000) throw new Error('Choose a photo with 48 megapixels or less.');
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d', { alpha: false });
+    if (!context) throw new Error('This photo could not be resized.');
+    for (const max of [1200, 900, 675, 500]) {
+      const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      for (const quality of [0.82, 0.6, 0.4]) {
+        const result = canvas.toDataURL('image/jpeg', quality);
+        if (result.startsWith(photoPrefix) && result.length - photoPrefix.length <= 65536) return result;
+      }
+    }
+    throw new Error('This photo could not be compressed. Choose another file.');
+  } finally { bitmap.close(); }
 }
 
 function ChatLoading() {
@@ -1027,33 +1205,130 @@ function limitText(text: string, length: number) {
   return text.slice(0, Math.max(0, length)).replace(/[\uD800-\uDBFF]$/, '');
 }
 
-function ChatComposer({ draft, setDraft, send, sending, error }: {
-  draft: string; setDraft: (draft: string) => void; send: (event: FormEvent<HTMLFormElement>) => Promise<void>; sending: boolean; error: string;
+function mentionAtCaret(editor: HTMLElement | null, selection = document.getSelection()) {
+  if (!editor || document.activeElement !== editor || !selection?.isCollapsed
+    || !selection.anchorNode || !editor.contains(selection.anchorNode)) return null;
+
+  const { anchorNode, anchorOffset } = selection;
+  const preceding = anchorNode instanceof Text ? anchorNode : anchorNode.childNodes[anchorOffset - 1];
+  if (!(preceding instanceof Text)) return null;
+  let first = preceding;
+  let last = first;
+  let caret = first === anchorNode ? anchorOffset : first.length;
+  // Keep the range in the current text run. A line break separates tokens in the editor DOM.
+  while (first.previousSibling instanceof Text) {
+    first = first.previousSibling;
+    caret += first.length;
+  }
+  const text = first.wholeText;
+  const match = text.slice(0, caret).match(/(^|[\s([{'"‘“])@([\p{L}\p{M}\p{N}_-]*)$/u);
+  if (!match) return null;
+  const start = caret - match[2].length - 1;
+  let end = caret + (text.slice(caret).match(/^[\p{L}\p{M}\p{N}_-]+/u)?.[0].length ?? 0);
+  if (/^(@|\.[\p{L}\p{M}\p{N}])/u.test(text.slice(end))) return null;
+  const next = text[end] ?? '';
+  let separator = '';
+  if (/^[\t\p{Zs}]$/u.test(next)) {
+    separator = next;
+    end++;
+  } else if (!next) {
+    while (last.nextSibling instanceof Text) last = last.nextSibling;
+    if (!last.nextSibling && (last.parentNode === editor || !last.parentNode?.nextSibling)) separator = ' ';
+  }
+  return { first, start, end, caret, separator, query: match[2].normalize().toLowerCase() };
+}
+
+type MentionPicker = {
+  mention: NonNullable<ReturnType<typeof mentionAtCaret>>;
+  dismissed?: boolean;
+  selectedHandle?: string;
+};
+
+function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, crewChat, crewMembers, refreshCrew, isAdmin }: {
+  draft: string;
+  setDraft: (draft: string) => void;
+  photo: string | null;
+  setPhoto: (photo: string | null) => void;
+  send: (event: FormEvent<HTMLFormElement>) => Promise<void>;
+  sending: boolean;
+  error: string;
+  crewChat: boolean;
+  crewMembers: CrewMember[] | null;
+  refreshCrew: () => void;
+  isAdmin: boolean;
 }) {
   const label = useId();
   const editor = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
+  const popup = useRef<HTMLUListElement>(null);
+  const [picker, setPicker] = useState<MentionPicker | null>(null);
+  const options = useMemo(() => {
+    if (!picker || picker.dismissed || sending) return [];
+    const { query, start, end, separator } = picker.mention;
+    const available = maxMessageLength - draft.length + end - start;
+    const candidates = isAdmin
+      ? [{ displayName: 'Everyone', mentionHandle: 'all' }, ...(crewMembers ?? [])]
+      : crewMembers ?? [];
+    return candidates.flatMap(({ displayName, mentionHandle }) => mentionHandle
+      && mentionHandle.length + 1 + separator.length <= available
+      && (displayName.normalize().toLowerCase().includes(query) || mentionHandle.toLowerCase().includes(query))
+      ? [{ displayName, mentionHandle }] : []);
+  }, [picker, sending, draft.length, crewMembers, isAdmin]);
+  const active = options.length
+    ? Math.max(0, options.findIndex(option => option.mentionHandle === picker?.selectedHandle))
+    : -1;
+  const highlightedHandle = options[active]?.mentionHandle;
+  const listId = `${label}-mentions`;
+  const { first: mentionNode, start: mentionStart } = picker?.mention ?? {};
+
+  useEffect(() => {
+    if (mentionNode) refreshCrew();
+  }, [mentionNode, mentionStart, refreshCrew]);
+
+  const refreshPicker = useCallback(() => {
+    if (!crewChat || sending || composing.current) return;
+    const mention = mentionAtCaret(editor.current);
+    setPicker(previous => {
+      if (!mention) return null;
+      const last = previous?.mention;
+      if (last && last.first === mention.first && last.start === mention.start && last.end === mention.end
+        && last.caret === mention.caret && last.query === mention.query && last.separator === mention.separator) return previous;
+      return { mention };
+    });
+  }, [crewChat, sending]);
+
+  useEffect(() => {
+    if (!crewChat) return;
+    document.addEventListener('selectionchange', refreshPicker);
+    return () => document.removeEventListener('selectionchange', refreshPicker);
+  }, [crewChat, refreshPicker]);
+
+  useLayoutEffect(() => {
+    const list = popup.current;
+    const field = list?.parentElement;
+    const panel = field?.offsetParent;
+    const form = field?.parentElement;
+    if (!list || !field || !panel || !form) return;
+    const fitList = () => {
+      const option = list.children[active];
+      if (!(option instanceof HTMLElement)) return;
+      list.style.setProperty('--chat-mention-space', `${Math.max(0, field.offsetTop - 8)}px`);
+      const bottom = option.offsetTop + option.offsetHeight;
+      list.scrollTop = Math.max(Math.min(list.scrollTop, option.offsetTop), bottom - list.clientHeight);
+    };
+    fitList();
+    const observer = new ResizeObserver(fitList);
+    observer.observe(panel);
+    observer.observe(form);
+    return () => observer.disconnect();
+  }, [active, options.length]);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [photoError, setPhotoError] = useState('');
+  const [preparing, setPreparing] = useState(false);
 
   useLayoutEffect(() => {
     if (editor.current && editorText(editor.current) !== draft) writeEditor(editor.current, draft);
   }, [draft]);
-
-  useEffect(() => {
-    const node = editor.current;
-    if (!node) return;
-    const beforeInput = (event: InputEvent) => {
-      if (event.isComposing || composing.current) return;
-      if (event.inputType === 'insertParagraph') {
-        event.preventDefault();
-        node.closest('form')?.requestSubmit();
-      } else {
-        const length = event.data?.length ?? Number(event.inputType === 'insertLineBreak');
-        if (length > remainingCharacters(node)) event.preventDefault();
-      }
-    };
-    node.addEventListener('beforeinput', beforeInput);
-    return () => node.removeEventListener('beforeinput', beforeInput);
-  }, []);
 
   function readDraft(node: HTMLElement) {
     const text = editorText(node);
@@ -1063,23 +1338,124 @@ function ChatComposer({ draft, setDraft, send, sending, error }: {
       document.getSelection()?.collapse(node, node.childNodes.length);
     }
     setDraft(limited);
+    refreshPicker();
   }
 
+  const completeMention = useCallback((mentionHandle: string) => {
+    const node = editor.current;
+    const selection = document.getSelection();
+    if (!node || !selection) return;
+    const mention = mentionAtCaret(node, selection);
+    if (!mention) return;
+    const completed = `@${mentionHandle}${mention.separator}`;
+    if (editorText(node).length - mention.end + mention.start + completed.length > maxMessageLength) return;
+    const range = document.createRange();
+    let start = mention.start;
+    let length = mention.end - start;
+    let text = mention.first;
+    while (start >= text.length && text.nextSibling instanceof Text) {
+      start -= text.length;
+      text = text.nextSibling;
+    }
+    range.setStart(text, start);
+    length += start;
+    while (length > text.length && text.nextSibling instanceof Text) {
+      length -= text.length;
+      text = text.nextSibling;
+    }
+    range.setEnd(text, length);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.execCommand('insertText', false, completed);
+    const remaining = mentionAtCaret(node, selection);
+    setPicker(remaining && { mention: remaining, dismissed: true });
+  }, []);
+
+  const onEnter = useCallback((node: HTMLElement, useSuggestion = true) => {
+    if (useSuggestion && highlightedHandle) completeMention(highlightedHandle);
+    else node.closest('form')?.requestSubmit();
+  }, [completeMention, highlightedHandle]);
+
+  useLayoutEffect(() => {
+    const node = editor.current;
+    if (!node) return;
+    const beforeInput = (event: InputEvent) => {
+      if (event.isComposing || composing.current) return;
+      if (event.inputType === 'insertParagraph') {
+        event.preventDefault();
+        onEnter(node);
+      } else {
+        const length = event.data?.length ?? Number(event.inputType === 'insertLineBreak');
+        if (length > remainingCharacters(node)) event.preventDefault();
+      }
+    };
+    node.addEventListener('beforeinput', beforeInput);
+    return () => node.removeEventListener('beforeinput', beforeInput);
+  }, [onEnter]);
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    const unmodified = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+    if (highlightedHandle && unmodified) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const next = active + (event.key === 'ArrowDown' ? 1 : -1);
+        const selectedHandle = options[(next + options.length) % options.length].mentionHandle;
+        setPicker(current => current && { ...current, selectedHandle });
+        return;
+      }
+      if (event.key === 'Tab') {
+        event.preventDefault();
+        completeMention(highlightedHandle);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setPicker(current => current && { ...current, dismissed: true });
+        return;
+      }
+    }
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      onEnter(event.currentTarget, unmodified);
+    }
+  }
+
+  const hasDraft = Boolean(draft.trim());
   return (
-    <form className="chat-composer" data-release-editing={Boolean(draft || sending) || undefined}
-      onSubmit={event => composing.current ? event.preventDefault() : send(event)}>
-      <div className="field">
+    <form className="chat-composer" data-release-editing={Boolean(hasDraft || photo || sending) || undefined} onSubmit={event => {
+      if (composing.current || preparing) {
+        event.preventDefault();
+      } else {
+        setPicker(null);
+        send(event);
+      }
+    }}>
+      {photo && <div className="chat-photo-draft"><img src={photo} alt="Photo to send" /><Button variant="quiet" aria-label="Remove photo" title="Remove photo" disabled={sending} onClick={() => setPhoto(null)}><X aria-hidden="true" /></Button></div>}
+      <Button variant="quiet" aria-label="Attach photo" title="Attach photo" disabled={sending || preparing} onClick={() => fileInput.current?.click()}><ImagePlus aria-hidden="true" /></Button>
+      <div className="field relative">
         <span id={label} onClick={() => editor.current?.focus()}>Message</span>
-        <span id={`${label}-help`} className="sr-only">Enter sends. Shift+Enter adds a line break.</span>
+        <span id={`${label}-help`} className="sr-only">
+          {crewChat
+            ? 'Type @ to find a crew member. Use the arrow keys to choose a suggestion and Tab or Enter to insert it. Enter sends when suggestions are closed.'
+            : 'Enter sends.'}
+          {' Shift+Enter adds a line break.'}
+        </span>
         <div ref={editor} className="control chat-editor" role="textbox" aria-labelledby={label}
           aria-describedby={`${label}-help`} aria-multiline="true" aria-readonly={sending}
+          aria-autocomplete={crewChat ? 'list' : undefined}
+          aria-controls={options.length ? listId : undefined}
+          aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
           contentEditable={sending ? 'false' : 'plaintext-only'}
           tabIndex={0} enterKeyHint="send"
+          onFocus={refreshPicker}
+          onBlur={() => setPicker(null)}
           onInput={event => {
             if (!composing.current) readDraft(event.currentTarget);
           }}
           onCompositionStart={event => {
             composing.current = true;
+            setPicker(null);
             event.currentTarget.setAttribute('data-release-editing', '');
           }}
           onCompositionEnd={event => {
@@ -1087,11 +1463,7 @@ function ChatComposer({ draft, setDraft, send, sending, error }: {
             event.currentTarget.removeAttribute('data-release-editing');
             readDraft(event.currentTarget);
           }}
-          onKeyDown={event => {
-            if (event.key !== 'Enter' || event.shiftKey || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
-            event.preventDefault();
-            event.currentTarget.closest('form')?.requestSubmit();
-          }}
+          onKeyDown={onKeyDown}
           onPaste={event => {
             event.preventDefault();
             const text = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
@@ -1100,9 +1472,27 @@ function ChatComposer({ draft, setDraft, send, sending, error }: {
             if (inserted) document.execCommand('insertText', false, inserted);
           }}
           onDrop={event => event.preventDefault()} />
+        {options.length > 0 && (
+          <ul ref={popup} id={listId} className="chat-mention-picker" role="listbox" aria-label="Mention suggestions">
+            {options.map((option, index) => (
+              <li key={option.mentionHandle} id={`${listId}-${index}`} role="option" aria-selected={index === active}
+                onMouseDown={event => event.preventDefault()} onClick={() => completeMention(option.mentionHandle)}>
+                <span>{option.displayName}</span>
+                <span>@{option.mentionHandle}</span>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
-      <Button type="submit" disabled={!draft.trim() || sending}>{sending ? 'Sending…' : 'Send'}</Button>
-      {error && <p className="col-span-full text-error" role="alert">{error}</p>}
+      <input ref={fileInput} type="file" accept={photoTypes} hidden onChange={async event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (!file) return;
+        setPreparing(true); setPhotoError('');
+        try { setPhoto(await prepareChatPhoto(file)); } catch (error) { setPhotoError(requestError(error).message); } finally { setPreparing(false); }
+      }} />
+      <Button type="submit" aria-label={sending ? 'Sending…' : 'Send'} title={sending ? 'Sending…' : 'Send'} disabled={(!hasDraft && !photo) || sending || preparing}><Send aria-hidden="true" /></Button>
+      {(error || photoError) && <p className="col-span-full text-error" role="alert">{error || photoError}</p>}
     </form>
   );
 }

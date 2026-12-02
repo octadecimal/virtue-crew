@@ -1,1 +1,1 @@
-export const aboutMeMaxLength = 500;
+export const aboutMeMaxLength = 10_000;
