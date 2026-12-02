@@ -43,6 +43,7 @@ export interface Member {
   setup_skipped_free_time: number;
   weekly_availability: string;
   home_time_zone: string | null;
+  chat_read_baseline: number;
   is_admin: number;
   active: number;
   last_login_at: number | null;
@@ -272,12 +273,12 @@ export class Accounts {
       return scenario.prepare(demoPassword);
     });
     await this.databaseTransaction(request, authorization, async (db, member) => {
-      for (const table of ['push_jobs', 'member_availability', 'meetups', 'chat_messages', 'access_links', 'sessions', 'admin_activity', 'member_reminders']) {
+      for (const table of ['push_jobs', 'member_availability', 'meetups', 'chat_messages', 'chat_read_cursors', 'access_links', 'sessions', 'admin_activity', 'member_reminders']) {
         await db.query(`DELETE FROM ${table}`);
       }
       if (seed) {
         await db.query('DELETE FROM members WHERE id <> ?', [member.id]);
-        await db.query("UPDATE members SET weekly_availability = '[]' WHERE id = ?", [member.id]);
+        await db.query("UPDATE members SET weekly_availability = '[]', chat_read_baseline = 0 WHERE id = ?", [member.id]);
         await seed(db);
       } else {
         await db.query('DELETE FROM members');
