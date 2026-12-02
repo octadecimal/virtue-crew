@@ -1,7 +1,7 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as Switch from '@radix-ui/react-switch';
-import { Eye, EyeOff } from 'lucide-react';
-import { forwardRef, useEffect, useId, useState, type ComponentPropsWithoutRef, type FocusEvent, type ReactNode } from 'react';
+import { Check, Eye, EyeOff, X } from 'lucide-react';
+import { forwardRef, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef, type FocusEvent, type ReactNode } from 'react';
 import { Link, type To } from 'react-router-dom';
 import { version } from '../../package.json';
 import { useAction } from './api';
@@ -122,10 +122,52 @@ export function Setting({ title, description, checked, onCheckedChange, disabled
 
 type ActionFeedback = { pending: boolean; feedback: string; error: string };
 
-export function Feedback({ action, className = '' }: { action: ActionFeedback; className?: string }) {
+export function Feedback({ action, className = '', showPending = true }: { action: ActionFeedback; className?: string; showPending?: boolean }) {
   return <p className={`feedback ${action.error ? 'text-error' : ''} ${className}`} role="status">
-    {action.error || action.feedback || (action.pending ? 'Working…' : '')}
+    {action.error || action.feedback || (showPending && action.pending ? 'Working…' : '')}
   </p>;
+}
+
+export type SaveNotice = { message: string; id: number };
+
+export function SaveToast({ notice, onDismiss, aboveProfileSave }: {
+  notice: SaveNotice | null; onDismiss: (notice: SaveNotice) => void; aboveProfileSave: boolean;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const countdown = useRef<{ notice: SaveNotice; remaining: number }>();
+  const paused = hovered || focused;
+
+  useEffect(() => {
+    if (!notice || paused) return;
+    if (countdown.current?.notice !== notice) countdown.current = { notice, remaining: 5000 };
+    const timer = countdown.current;
+    const started = performance.now();
+    const timeout = window.setTimeout(() => onDismiss(notice), timer.remaining);
+    return () => {
+      window.clearTimeout(timeout);
+      timer.remaining -= performance.now() - started;
+    };
+  }, [notice, onDismiss, paused]);
+
+  return <div className={notice ? `save-toast${aboveProfileSave ? ' above-profile-save' : ''}` : undefined}
+    onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}>
+    <div role="status">
+      {notice && <span key={notice.id} className="flex items-center gap-2">
+        <Check size={16} className="shrink-0 text-primary" aria-hidden="true" />
+        {notice.message}
+      </span>}
+    </div>
+    {notice && <Button variant="quiet icon" className="border-0" aria-label="Dismiss notification"
+      onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+      onClick={() => {
+        setHovered(false);
+        setFocused(false);
+        onDismiss(notice);
+      }}>
+      <X size={16} aria-hidden="true" />
+    </Button>}
+  </div>;
 }
 
 export function Loading() {
