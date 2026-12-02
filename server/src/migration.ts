@@ -645,7 +645,24 @@ export class NotificationReminders1760000000021 implements MigrationInterface {
   }
 }
 
-export class ScheduleTimeZones1760000000022 implements MigrationInterface {
+export class MemberReminders1760000000022 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    // The reminder preview already used this schema under an earlier migration name.
+    await db.query(`CREATE TABLE IF NOT EXISTS member_reminders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('schedule', 'notifications')),
+      UNIQUE (member_id, kind)
+    )`);
+  }
+
+  async down(db: QueryRunner) {
+    const previous = await db.query('SELECT 1 FROM migrations WHERE name = ?', ['MemberReminders1760000000019']);
+    if (!previous.length) await db.query('DROP TABLE member_reminders');
+  }
+}
+
+export class ScheduleTimeZones1760000000023 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query('ALTER TABLE members ADD COLUMN home_time_zone TEXT');
     await db.query("UPDATE members SET home_time_zone = 'America/Los_Angeles'");

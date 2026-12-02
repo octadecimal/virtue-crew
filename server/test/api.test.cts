@@ -51,6 +51,7 @@ type ResponseData<P, M> =
   P extends '/admin/database/remove-seeded' ? ResponseOf<AuthController['removeSeededData']> :
   P extends '/changelog' | '/admin/changelog' ? ResponseOf<MemberController['changelog']> :
   P extends '/me' | '/me/setup/start' ? ResponseOf<MemberController['me']> :
+  P extends '/me/reminders' ? ResponseOf<MemberController['reminders']> :
   P extends '/me/availability' ? ResponseOf<MemberController['availability']> :
   P extends `/me/contact-grants/${number}/${string}` ? ResponseOf<MemberController['setContactGrant']> :
   P extends '/crew' ? ResponseOf<MemberController['crew']> :
@@ -207,6 +208,60 @@ async function pushOutbox(path: string, cookies: (string | undefined)[], categor
     return rows.map(row => ({ ...row, payload: JSON.parse(row.payload) as NotificationPayload }));
   };
 }
+
+test('admin reminders are validated, deduplicated, and acknowledged only by the recipient', async t => {
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const peer = required((await register(call, await invite(call, admin), 'reminder-peer')).cookie);
+  const { id } = (await call('/me', { cookie: peer })).data;
+  const queue = (memberId: number | string, kind: unknown, cookie: Session = admin) =>
+    call(`/admin/members/${memberId}/reminders`, { method: 'POST', body: { kind }, cookie });
+  const read = (cookie: Session = peer) => call('/me/reminders', { cookie });
+  const ack = (reminderId: number, cookie: Session = peer) =>
+    call(`/me/reminders/${reminderId}`, { method: 'DELETE', cookie });
+
+  assert.equal((await queue(id, 'schedule', null)).status, 401);
+  assert.equal((await queue(id, 'schedule', peer)).status, 403);
+  assert.equal((await queue('bad', 'schedule')).status, 400);
+  assert.equal((await queue(id, 'invalid')).status, 400);
+  assert.equal((await queue(id + 1, 'notifications')).status, 404);
+  assert.equal((await read(null)).status, 401);
+  assert.equal((await ack(1, null)).status, 401);
+  assert.deepEqual((await read()).data, { reminder: null });
+
+  await pushOutbox(path, [peer], ['direct']);
+  assert.equal((await call('/me/availability', { method: 'PUT', cookie: peer, body: {
+    windows: [], weekly: [{ days: [1], start: '09:00', end: '10:00', exceptions: [] }],
+  } })).status, 204);
+  assert.equal((await call('/admin/members', { cookie: admin })).data.find(member => member.id === id)?.notificationsEnabled, true);
+  const queued = await Promise.all([queue(id, 'notifications'), queue(id, 'notifications')]);
+  assert.deepEqual(queued.map(result => result.status), [200, 200]);
+  assert.deepEqual(queued.map(result => JSON.stringify(result.data)).sort(), ['{"queued":false}', '{"queued":true}']);
+  assert.deepEqual((await queue(id, 'schedule')).data, { queued: true });
+  assert.deepEqual((await read(admin)).data, { reminder: null });
+  const notifications = required((await read()).data.reminder);
+  assert.equal(notifications.kind, 'notifications');
+  assert.equal((await ack(notifications.id, admin)).status, 204);
+  assert.deepEqual((await read()).data, { reminder: notifications });
+  assert.equal((await ack(notifications.id)).status, 204);
+  assert.equal((await ack(notifications.id)).status, 204);
+
+  const schedule = required((await read()).data.reminder);
+  assert.equal(schedule.kind, 'schedule');
+  await t.test('acknowledgment survives opening the database with a fresh app', async sub => {
+    const reopened = await start(sub, path);
+    assert.deepEqual((await reopened('/me/reminders', { cookie: peer })).data, { reminder: schedule });
+  });
+  assert.equal((await ack(schedule.id)).status, 204);
+  assert.deepEqual((await read()).data, { reminder: null });
+  assert.deepEqual((await queue(id, 'schedule')).data, { queued: true });
+  assert.equal((await ack(schedule.id)).status, 204);
+  const replacement = required((await read()).data.reminder);
+  assert.equal(replacement.kind, 'schedule');
+  assert.notEqual(replacement.id, schedule.id);
+  assert.equal((await call(`/admin/members/${id}`, { cookie: admin, method: 'PATCH', body: { active: false } })).status, 200);
+  assert.deepEqual((await queue(id, 'notifications')).data, { queued: true });
+  assert.equal((await read()).status, 401);
+});
 
 test('chat push addresses the DM recipient, groups a crew burst, and omits message text', async t => {
   const { call, admin, path } = await fixture(t, { pausePush: true });
@@ -1163,18 +1218,27 @@ test('upgrading chat and released databases applies only their missing migration
   const photos = 'ChatPhotos1760000000020';
   const reactions = 'ChatReactions1760000000020';
   const released = [setup, chat, push, crewCode, notificationSetup];
-  const recent = [...released, joinNotices, activity, mentions, lastActive, photos, reactions, 'NotificationReminders1760000000021'];
-  const current = [...recent, 'ScheduleTimeZones1760000000022'];
+  const masterMigrations = [...released, joinNotices, activity, mentions, lastActive, photos, reactions, 'NotificationReminders1760000000021'];
+  const legacyReminders = 'MemberReminders1760000000019';
+  const reminders = 'MemberReminders1760000000022';
+  const recent = [...masterMigrations, reminders];
+  const current = [...recent, 'ScheduleTimeZones1760000000023'];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
     [...released, joinNotices, activity, mentions, photos], [...released, joinNotices, activity, reactions],
-    [...released, joinNotices, activity, mentions, photos, reactions], [...released, joinNotices, activity, lastActive], recent.slice(0, -1), recent]) {
+    [...released, joinNotices, activity, mentions, photos, reactions], [...released, joinNotices, activity, lastActive], masterMigrations.slice(0, -1), masterMigrations,
+    recent, [...released, joinNotices, activity, legacyReminders]]) {
     const missing = current.filter(name => !applied.includes(name));
+    const hasLegacyReminders = applied.includes(legacyReminders);
+    class PreviewMemberReminders extends migrationTypes.MemberReminders1760000000022 { name = legacyReminders; }
     const database = join(directory, applied.length + '-' + applied.at(-1) + '.sqlite');
     const branch = await new DataSource({
       type: 'better-sqlite3', database, migrationsRun: true,
-      migrations: migrations.filter(migration => !missing.includes(migration.name)),
+      migrations: [
+        ...migrations.filter(migration => !missing.includes(migration.name)),
+        ...(hasLegacyReminders ? [PreviewMemberReminders] : []),
+      ],
     }).initialize();
     try {
       await branch.query("INSERT INTO members(id, username, password_hash, display_name) VALUES (1, 'member', '', 'Member')");
@@ -1185,6 +1249,7 @@ test('upgrading chat and released databases applies only their missing migration
       if (applied.includes(push)) await branch.query("INSERT INTO push_identity VALUES (1, 'saved-public-key', 'saved-private-key')");
       if (applied.includes(notificationSetup)) await branch.query('UPDATE members SET setup_step = 8');
       if (applied.includes(lastActive)) await branch.query('UPDATE members SET last_active_at = 123');
+      if (hasLegacyReminders) await branch.query("INSERT INTO member_reminders(id, member_id, kind) VALUES (42, 1, 'schedule')");
     } finally {
       await branch.destroy();
     }
@@ -1201,6 +1266,8 @@ test('upgrading chat and released databases applies only their missing migration
           applied.includes(push) ? [{ public_key: 'saved-public-key' }] : []);
         assert.deepEqual(await db.query('SELECT notification_prompt_at FROM members'), [{ notification_prompt_at: null }]);
         assert.deepEqual(await db.query('SELECT id FROM push_checkin_schedule'), []);
+        assert.deepEqual(await db.query('SELECT id, member_id, kind FROM member_reminders'),
+          hasLegacyReminders ? [{ id: 42, member_id: 1, kind: 'schedule' }] : []);
         assert.deepEqual(await db.query('SELECT body, deleted_at, deleted_by_name, kind FROM chat_messages'), [applied.includes(chat)
           ? { body: '', deleted_at: 2, deleted_by_name: 'Member', kind: 'message' }
           : { body: 'Message', deleted_at: null, deleted_by_name: null, kind: 'message' }]);
@@ -1217,18 +1284,19 @@ test('upgrading chat and released databases applies only their missing migration
   }
 });
 
-test('the zone migration preserves existing weekly rules, meetup dates, and UTC instants', async t => {
+test('the zone migration preserves released reminders, weekly rules, meetup dates, and UTC instants', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'virtue-zone-migration-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const database = join(directory, 'crew.sqlite');
   const legacy = await new DataSource({
     type: 'better-sqlite3', database, migrationsRun: true,
-    migrations: Object.values(migrationTypes).filter(migration => Number(migration.name.slice(-13)) <= 1760000000021),
+    migrations: Object.values(migrationTypes).filter(migration => Number(migration.name.slice(-13)) <= 1760000000022),
   }).initialize();
   const rule = JSON.stringify([{ days: [1], start: '09:00', end: '12:00', exceptions: [] }]);
   const confirmed = Date.parse('2026-07-07T06:30:00Z'); // July 6, 11:30 PM Pacific.
   try {
     await legacy.query("INSERT INTO members(id, username, password_hash, display_name, weekly_availability) VALUES (1, 'member', '', 'Member', ?)", [rule]);
+    await legacy.query("INSERT INTO member_reminders(id, member_id, kind) VALUES (42, 1, 'schedule'), (43, 1, 'notifications')");
     await legacy.query(`INSERT INTO meetups(title, start_date, end_date, duration_minutes, organizer_id, confirmed_start)
       VALUES ('Legacy meetup', '2026-07-06', '2026-07-07', 30, 1, ?)`, [confirmed]);
     await legacy.query('INSERT INTO member_availability(member_id, start, end) VALUES (1, ?, ?)', [confirmed, confirmed + minute]);
@@ -1238,9 +1306,13 @@ test('the zone migration preserves existing weekly rules, meetup dates, and UTC 
   const upgraded = await openDatabase(database);
   try {
     await upgraded.run(async db => {
-      assert.deepEqual(await db.query('SELECT * FROM members').then(rows => rows.map(
-        ({ home_time_zone, weekly_availability }: { home_time_zone: string; weekly_availability: string }) => ({ home_time_zone, weekly_availability }),
-      )), [{ home_time_zone: 'America/Los_Angeles', weekly_availability: rule }]);
+      assert.deepEqual(await db.query('SELECT home_time_zone, weekly_availability FROM members'),
+        [{ home_time_zone: 'America/Los_Angeles', weekly_availability: rule }]);
+      assert.deepEqual(await db.query('SELECT id, member_id, kind FROM member_reminders ORDER BY id'),
+        [{ id: 42, member_id: 1, kind: 'schedule' }, { id: 43, member_id: 1, kind: 'notifications' }]);
+      assert.deepEqual(await db.query(
+        "INSERT INTO members(username, password_hash, display_name) VALUES ('new-member', '', 'New Member') RETURNING home_time_zone",
+      ), [{ home_time_zone: null }]);
       const [event] = await db.query('SELECT * FROM meetups');
       assert.equal(event.planning_time_zone, 'America/Los_Angeles');
       assert.equal(event.start_date, '2026-07-06');

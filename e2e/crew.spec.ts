@@ -310,6 +310,105 @@ async function createViewer(admin: Page | BrowserContext, viewer: Page | Browser
   await expect(await viewer.request.patch(`${origin}/api/me`, { data: { setupStep: 0 } })).toBeOK();
 }
 
+app('member reminders stay available after configuration and are acknowledged once', async ({ page, app, appBrowser }) => {
+  const admin = await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } });
+  await expect(admin).toBeOK();
+  await using member = await appBrowser.newPage();
+  await createViewer(page, member, app.origin, 'reminder-viewer', 'Reminder Viewer');
+
+  await page.goto(`${app.origin}/admin/members`);
+  const card = page.getByRole('listitem').filter({ hasText: '@reminder-viewer' });
+  const schedule = card.getByRole('button', { name: 'Remind About Schedule' });
+  const notifications = card.getByRole('button', { name: 'Remind About Notifications' });
+  const feedback = card.getByRole('status').filter({ hasText: /reminder/ });
+  await expect(schedule).toBeVisible();
+  await expect(notifications).toBeVisible();
+
+  await expect(await member.request.put(`${app.origin}/api/me/availability`, {
+    data: { windows: [], weekly: [{ days: [1], start: '09:00', end: '10:00', exceptions: [] }] },
+  })).toBeOK();
+  const profile = await member.request.get(`${app.origin}/api/me`);
+  const { id } = await profile.json();
+  const membersPath = `${app.origin}/api/admin/members`;
+  await page.route(membersPath, async route => {
+    const response = await route.fetch();
+    const members: { id: number }[] = await response.json();
+    await route.fulfill({ response, json: members.map(member =>
+      member.id === id ? { ...member, notificationsEnabled: true } : member,
+    ) });
+  }, { times: 1 });
+  await page.reload();
+  await expect(card.getByRole('button', { name: 'Send test notification' })).toBeEnabled();
+  await expect(schedule).toBeVisible();
+  await expect(notifications).toBeVisible();
+
+  const dialog = member.getByRole('dialog', { name: /^Review your / });
+  async function visit(path = '/') {
+    const checked = member.waitForResponse(response => response.url().endsWith('/api/me/reminders') && response.ok());
+    await member.goto(app.origin + path);
+    await checked;
+  }
+  await visit();
+  await expect(dialog).toHaveCount(0);
+  await schedule.click();
+  await expect(feedback).toHaveText('Schedule reminder queued.');
+  await schedule.click();
+  await expect(feedback).toHaveText('Schedule reminder already queued.');
+  await visit();
+  await expect(dialog).toHaveAccessibleName('Review your schedule');
+  await expect(dialog).toHaveAccessibleDescription('Keep your availability up to date so your crew can find meetup times that work for you.');
+  await dialog.getByRole('button', { name: 'Review My Free Time' }).click();
+  await expect(member).toHaveURL(/\/free-time$/);
+  await expect(member.getByRole('heading', { name: 'My Free Time', exact: true })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+
+  const homeTimeZone = member.getByLabel('Home Time Zone');
+  await homeTimeZone.selectOption('Asia/Tokyo');
+  await notifications.click();
+  await expect(feedback).toHaveText('Notifications reminder queued.');
+  const checked = member.waitForResponse('**/api/me/reminders', { timeout: 5000 });
+  await member.evaluate(() => window.dispatchEvent(new Event('focus')));
+  expect(await (await checked).json()).toMatchObject({ reminder: { kind: 'notifications' } });
+  await expect(dialog).toBeHidden();
+  await expect(homeTimeZone).toHaveValue('Asia/Tokyo');
+  await member.getByRole('button', { name: 'Save free time' }).click();
+  await expect(dialog).toHaveAccessibleName('Review your notifications');
+  await expect(dialog).toHaveAccessibleDescription('Check your notification settings so you don’t miss messages, meetup plans, and updates from your crew.');
+  await dialog.getByRole('button', { name: 'Review Notifications' }).click();
+  await expect(member).toHaveURL(/\/profile#notifications$/);
+  await expect(member.getByRole('heading', { name: 'Notifications', exact: true })).toBeFocused();
+  expect(await (await member.request.get(app.origin + '/api/me/availability')).json())
+    .toMatchObject({ homeTimeZone: 'Asia/Tokyo' });
+  await visit();
+  await expect(dialog).toHaveCount(0);
+
+  for (const dismiss of [
+    async () => {
+      const close = dialog.getByRole('button', { name: 'Close reminder' });
+      await close.hover();
+      await expect(close).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await close.click();
+    },
+    () => member.mouse.click(6, 6),
+    () => member.keyboard.press('Escape'),
+  ]) {
+    await schedule.click();
+    await expect(feedback).toHaveText('Schedule reminder queued.');
+    await visit();
+    await expect(dialog).toBeVisible();
+    await dismiss();
+    await expect(dialog).toBeHidden();
+    await visit();
+    await expect(dialog).toHaveCount(0);
+  }
+
+  await expect(await page.request.patch(`${app.origin}/api/admin/members/${id}`, { data: { active: false } })).toBeOK();
+  await page.reload();
+  await expect(card.getByText('Deactivated', { exact: true })).toBeVisible();
+  await expect(schedule).toBeVisible();
+  await expect(notifications).toBeVisible();
+});
+
 async function skipOptionalSetup(page: Page, startAt = 1) {
   const next = page.getByRole('button', { name: 'Continue', exact: true });
   const skip = page.getByRole('button', { name: 'Skip for now', exact: true });
@@ -331,6 +430,83 @@ async function expectFullWidth(action: Locator) {
 }
 
 withApp.describe.configure({ timeout: 90_000 });
+
+withApp('member reminders wait for setup and the beta notice, then check on return', async ({ app, page, browser }) => {
+  const { origin } = app;
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await using member = await browser.newPage();
+  await skipNotificationPrompt(member.context());
+  await createViewer(page, member, origin, 'reminder-return', 'Reminder Return');
+  const { id } = await (await member.request.get(`${origin}/api/me`)).json();
+  const adminPath = `${origin}/api/admin/members/${id}`;
+  await expect(await page.request.post(`${adminPath}/setup`)).toBeOK();
+  await expect(await page.request.post(`${adminPath}/reminders`, { data: { kind: 'schedule' } })).toBeOK();
+
+  const reminder = member.getByRole('dialog', { name: /^Review your / });
+  const beta = member.getByRole('dialog', { name: 'Virtue Crew is in beta' });
+  await member.goto(`${origin}/profile`);
+  const closeSetup = member.getByRole('link', { name: 'Close setup' });
+  await expect(closeSetup).toBeVisible();
+  await expect(reminder).toHaveCount(0);
+  const checked = member.waitForResponse(response => response.url().endsWith('/api/me/reminders') && response.ok());
+  await closeSetup.click();
+  await checked;
+  await expect(beta).toBeVisible();
+  await expect(reminder).toHaveCount(0);
+  await beta.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(reminder).toHaveAccessibleName('Review your schedule');
+  await member.keyboard.press('Escape');
+  await expect(reminder).toHaveCount(0);
+
+  const admin = await (await page.request.get(`${origin}/api/me`)).json();
+  await expect(await page.request.post(`${origin}/api/admin/members/${admin.id}/reminders`, { data: { kind: 'schedule' } })).toBeOK();
+  await expect(await member.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const checkOtherSession = member.waitForResponse(response => response.url().endsWith('/api/me/reminders') && response.ok());
+  await member.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await checkOtherSession;
+  await expect(reminder).toHaveCount(0);
+
+  await expect(await member.request.post(`${origin}/api/auth/login`, { data: { username: 'reminder-return', password } })).toBeOK();
+  await expect(await page.request.post(`${adminPath}/reminders`, { data: { kind: 'notifications' } })).toBeOK();
+  await member.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(reminder).toHaveAccessibleName('Review your notifications');
+});
+
+withApp('the weekly notification prompt waits for an open member reminder', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const { id } = await (await page.request.get(`${origin}/api/me`)).json();
+  await expect(await page.request.post(`${origin}/api/admin/members/${id}/reminders`, { data: { kind: 'schedule' } })).toBeOK();
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/notifications/prompt', async route => {
+    await held;
+    await route.continue();
+  });
+
+  const beta = page.getByRole('dialog', { name: 'Virtue Crew is in beta' });
+  const reminder = page.getByRole('dialog', { name: 'Review your schedule' });
+  const prompt = page.getByRole('dialog', { name: 'Stay in touch' });
+  const promptRequested = page.waitForRequest('**/api/notifications/prompt', { timeout: 5000 });
+  const promptResponse = page.waitForResponse('**/api/notifications/prompt', { timeout: 5000 });
+  await page.route('**/api/me/reminders', async route => {
+    await promptRequested;
+    await route.continue();
+  });
+  try {
+    await page.goto(`${origin}/crew`);
+    await beta.getByRole('button', { name: 'OK', exact: true }).click();
+    await promptRequested;
+    await expect(reminder).toBeVisible();
+  } finally {
+    release();
+  }
+  const claimed = await promptResponse;
+  expect(await claimed.json()).toEqual({ show: true });
+  await reminder.getByRole('button', { name: 'Close reminder' }).click({ timeout: 5000 });
+  await expect(reminder).toBeHidden();
+  await expect(prompt).toBeVisible();
+});
 
 app('account deletion keeps confirmation open on errors and signs out after success', async ({ app, page, appBrowser: browser }) => {
   await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } });
@@ -3719,6 +3895,38 @@ app('a newer release waits for unsaved edits and open dialogs, then refreshes th
   await expect(draft).toHaveValue('Unsaved update check');
 });
 
+app('member reminders and release updates wait for each other', async ({ app, page }) => {
+  const current = version.slice(1).replace(/-pr\.\d+$/, '');
+  test.skip(current.endsWith('-dev'), 'Requires a release-stamped build');
+  const nextMajor = Number(current.split('.')[0]) + 1;
+  let newest = `${nextMajor}.0.0`;
+  await page.route('**/api/changelog', route => route.fulfill({
+    json: [{ version: newest, date: '2026-11-30', changes: ['Release details'] }],
+  }));
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const { id } = await (await page.request.get(`${app.origin}/api/me`)).json();
+  const update = page.getByRole('dialog', { name: 'A new version is available' });
+  const reminder = page.getByRole('dialog', { name: 'Review your schedule' });
+  await page.goto(`${app.origin}/crew`);
+  await expect(update).toBeVisible();
+  await expect(await page.request.post(`${app.origin}/api/admin/members/${id}/reminders`, { data: { kind: 'schedule' } })).toBeOK();
+
+  const checked = page.waitForResponse('**/api/me/reminders', { timeout: 5000 });
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  expect(await (await checked).json()).toMatchObject({ reminder: { kind: 'schedule' } });
+  await expect(reminder).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(reminder).toBeVisible();
+
+  newest = `${nextMajor}.1.0`;
+  const release = page.waitForResponse('**/api/changelog', { timeout: 5000 });
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await release;
+  await reminder.getByRole('button', { name: 'Close reminder' }).click({ timeout: 5000 });
+  await expect(reminder).toBeHidden();
+  await expect(update.getByRole('heading', { name: `v${newest}` })).toBeVisible();
+});
+
 app('development builds can read newer release notes without prompting to refresh', async ({ app, page }) => {
   test.skip(!version.endsWith('-dev'), 'Requires a development build');
   await page.route('**/api/changelog', route => route.fulfill({
@@ -4111,7 +4319,7 @@ app('an admin can check notification status and queue a test from a member card'
   await targetButton.click();
   await expect(targetButton).toBeDisabled();
   waitForRelease.resolve();
-  const status = card('test-target').getByRole('status');
+  const status = card('test-target').getByRole('status').filter({ hasText: /Test notification for|No eligible devices/ });
   await expect(status).toHaveText('Test notification for Test Target queued on 2 devices.');
   await expect(targetButton).toBeEnabled();
 
@@ -4170,7 +4378,7 @@ app('a reactivated crew member can sign in with their existing admin access', as
   }
 });
 
-app('member actions evenly fill one row with the test notification below at phone and desktop widths', async ({ app, page }) => {
+app('member action rows fill the card evenly at phone and desktop widths', async ({ app, page }) => {
   const origin = await app.configureRoot();
   const login = (name: string) => page.request.post(`${origin}/api/auth/login`, { data: { username: name, password } });
   await expect(await login(username)).toBeOK();
@@ -4187,10 +4395,13 @@ app('member actions evenly fill one row with the test notification below at phon
 
   async function checkRow(name: string, count: number) {
     const card = page.getByRole('listitem').filter({ hasText: '@' + name });
-    await expect(card.locator('.member-actions').getByRole('button')).toHaveCount(count);
+    const actionRows = card.locator('.member-actions');
+    await expect(actionRows).toHaveCount(2);
+    await expect(actionRows.nth(0).getByRole('button')).toHaveCount(count);
+    await expect(actionRows.nth(1).getByRole('button')).toHaveCount(2);
     const testButton = card.getByRole('button', { name: 'Send test notification', exact: true });
     await expect(testButton).toBeVisible();
-    const { left, right, bottom, buttons } = await card.evaluate(node => {
+    const { left, right, bottom, rows } = await card.evaluate(node => {
       const panel = node.getBoundingClientRect();
       const styles = getComputedStyle(node);
       const zoom = node.currentCSSZoom;
@@ -4198,24 +4409,26 @@ app('member actions evenly fill one row with the test notification below at phon
         left: panel.left + (parseFloat(styles.paddingLeft) + parseFloat(styles.borderLeftWidth)) * zoom,
         right: panel.right - (parseFloat(styles.paddingRight) + parseFloat(styles.borderRightWidth)) * zoom,
         bottom: panel.bottom,
-        buttons: Array.from(node.querySelectorAll('.member-actions button'), button => ({
+        rows: Array.from(node.querySelectorAll('.member-actions'), row => Array.from(row.querySelectorAll('button'), button => ({
           ...button.getBoundingClientRect().toJSON(),
           fits: button.scrollWidth <= button.clientWidth,
-        })),
+        }))),
       };
     });
-    expect(buttons[0].left).toBeCloseTo(left, 0);
-    expect(buttons[buttons.length - 1].right).toBeCloseTo(right, 0);
-    for (const button of buttons) {
-      expect(button.top).toBeCloseTo(buttons[0].top);
-      expect(button.width).toBeCloseTo(buttons[0].width, 0);
-      expect(button.height).toBeGreaterThanOrEqual(44);
-      expect(button.fits).toBe(true);
+    for (const buttons of rows) {
+      expect(buttons[0].left).toBeCloseTo(left, 0);
+      expect(buttons[buttons.length - 1].right).toBeCloseTo(right, 0);
+      for (const button of buttons) {
+        expect(button.top).toBeCloseTo(buttons[0].top);
+        expect(button.width).toBeCloseTo(buttons[0].width, 0);
+        expect(button.height).toBeGreaterThanOrEqual(44);
+        expect(button.fits).toBe(true);
+      }
     }
     const notification = await testButton.evaluate(button => button.getBoundingClientRect().toJSON());
     expect(notification.left).toBeGreaterThanOrEqual(left - 0.5);
     expect(notification.right).toBeLessThanOrEqual(right + 0.5);
-    expect(notification.top).toBeGreaterThanOrEqual(Math.max(...buttons.map(button => button.bottom)));
+    expect(notification.top).toBeGreaterThanOrEqual(Math.max(...rows.flat().map(button => button.bottom)));
     expect(notification.bottom).toBeLessThanOrEqual(bottom);
   }
 
