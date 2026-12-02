@@ -889,7 +889,7 @@ app('chat shows unread counts on both layouts and resumes a long direct conversa
   await phone.goto(`${origin}/chat`);
   await expect(threadLink(phone)).toHaveAccessibleDescription('55 unread messages');
   await expect(threadLink(phone).getByText('Unread message 55')).toBeHidden();
-  await expect(phone.getByRole('button', { name: 'New Message' })).toBeHidden();
+  await expect(phone.getByRole('button', { name: 'New Message' })).toBeVisible();
 
   await page.goto(`${origin}/chat`);
   await page.bringToFront();
@@ -943,6 +943,60 @@ app('chat shows unread counts on both layouts and resumes a long direct conversa
   await expect(threadLink(page)).toHaveAccessibleDescription('');
 });
 
+app('mobile chat keeps New Message pinned beside scrolling conversations', async ({ app, context, appBrowser }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  for (const firstName of ['Alex', 'Morgan', 'Jordan', 'Casey']) {
+    await expect(await context.request.post(`${origin}/api/admin/members`, { data: {
+      username: `mobile-dm-${firstName.toLowerCase()}`, password,
+      displayName: `${firstName} Long Display Name For Mobile Conversations`,
+    } })).toBeOK();
+  }
+  const crew: { id: number; displayName: string }[] = await (await context.request.get(`${origin}/api/crew`)).json();
+  const longerNames = crew.filter(member => member.displayName.endsWith('For Mobile Conversations'));
+  expect(longerNames).toHaveLength(4);
+  for (const person of longerNames.filter(member => !member.displayName.startsWith('Casey'))) {
+    await expect(await context.request.post(`${origin}/api/chat/dm/${person.id}/messages`, { data: {
+      body: 'Existing conversation', clientId: `mobile-long-${person.id}`,
+    } })).toBeOK();
+  }
+  await using phone = await appBrowser.newPage({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 700 },
+    storageState: await context.storageState() });
+  await phone.goto(`${origin}/chat`);
+  const conversations = phone.getByRole('navigation', { name: 'Conversations' });
+  const open = phone.getByRole('button', { name: 'New Message', exact: true });
+  await expect(conversations.getByRole('link')).toHaveCount(4);
+  await expect(open).toBeVisible();
+  await expect(open).toHaveAttribute('title', 'New Message');
+
+  for (const width of [390, 320]) {
+    await phone.setViewportSize({ width, height: 700 });
+    const nav = await boundingBox(conversations);
+    const button = await boundingBox(open);
+    expect(button.width).toBeGreaterThanOrEqual(44);
+    expect(button.height).toBeGreaterThanOrEqual(44);
+    expect(button.x).toBeGreaterThanOrEqual(nav.x + nav.width - 1);
+    expect(button.x + button.width).toBeLessThanOrEqual(width);
+    expect(await conversations.evaluate(node => {
+      node.scrollLeft = node.scrollWidth;
+      return node.scrollLeft;
+    })).toBeGreaterThan(0);
+    expect(await boundingBox(open)).toEqual(button);
+  }
+
+  const recipient = longerNames.find(person => person.displayName.startsWith('Casey'))!;
+  await expect(conversations.getByRole('link', { name: recipient.displayName })).toHaveCount(0);
+  await open.tap();
+  const dialog = phone.getByRole('dialog', { name: 'New Message' });
+  const search = dialog.getByRole('searchbox');
+  await expect(search).toBeFocused();
+  await search.fill('Casey');
+  await dialog.getByRole('link', { name: recipient.displayName }).tap();
+  await expect(phone).toHaveURL(`${origin}/chat/dm/${recipient.id}`);
+  await expect(phone.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
+  await expect(dialog).toBeHidden();
+});
+
 app('chat links URLs alongside mentions and keeps shared meetup cards current', async ({ app, page, context, appBrowser }) => {
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
@@ -970,11 +1024,17 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   await expect(external).toHaveAttribute('rel', /noopener/);
   await expect(history.getByRole('link', { name: /javascript/ })).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Share Meetup' }).click();
-  await page.getByRole('dialog', { name: 'Share Meetup' }).getByRole('button', { name: /Saturday Coffee/ }).click();
-  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const shareMeetup = async (title: string, status: string) => {
+    await page.getByRole('button', { name: 'Share Meetup' }).click();
+    const option = page.getByRole('dialog', { name: 'Share Meetup' }).getByRole('button', { name: new RegExp(title) });
+    await expect(option).toContainText(`${status} · `);
+    await option.click();
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+  };
+  await shareMeetup('Saturday Coffee', 'Finding a Time');
   const card = history.getByRole('link', { name: 'Saturday Coffee', exact: true });
   await expect(card).toHaveAttribute('href', `/meetups/${id}`);
+  await expect(card).toContainText('Finding a Time · ');
   await expect(history.getByText('North Cafe', { exact: true })).toBeVisible();
   await expect(await context.request.patch(`${origin}/api/meetups/${id}`, { data: { title: 'Sunday Coffee', meetingSpot: 'South Cafe' } })).toBeOK();
   const updatedCard = history.getByRole('link', { name: 'Sunday Coffee', exact: true });
@@ -989,8 +1049,19 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   } })).toBeOK();
   await expect(updatedCard).toContainText('Proposed · ');
   await expect(updatedCard).toContainText('View Meetup / RSVP');
+  await shareMeetup('Sunday Coffee', 'Proposed');
+  await expect(updatedCard).toHaveCount(2);
+  await expect(updatedCard.last()).toContainText('Proposed · ');
+  await expect(updatedCard.last()).toHaveAttribute('href', `/meetups/${id}`);
+  await expect(await context.request.post(`${origin}/api/meetups/${id}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
+  await expect(updatedCard.first()).toContainText('Confirmed · ');
+  await expect(updatedCard.last()).toContainText('Confirmed · ');
+  await shareMeetup('Sunday Coffee', 'Confirmed');
+  await expect(updatedCard).toHaveCount(3);
+  await expect(updatedCard.last()).toContainText('Confirmed · ');
+  await expect(updatedCard.last()).toHaveAttribute('href', `/meetups/${id}`);
   await expect(await context.request.delete(`${origin}/api/meetups/${id}`)).toBeOK();
-  await expect(history.getByText('Meetup unavailable', { exact: true })).toBeVisible();
+  await expect(history.getByText('Meetup unavailable', { exact: true })).toHaveCount(3);
   await expect(history.getByRole('link', { name: 'Sunday Coffee', exact: true })).toHaveCount(0);
   const { createdAt }: { createdAt: number } = await linkMessage.json();
   const nextDay = await page.evaluate(timestamp => {

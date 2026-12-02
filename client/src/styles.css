@@ -244,6 +244,10 @@
     @apply flex min-h-0 min-w-0 flex-col gap-2;
   }
 
+  .chat-conversation-strip {
+    @apply flex min-h-0 flex-1 flex-col gap-2;
+  }
+
   .chat-conversations {
     @apply flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overscroll-contain rounded-xl border border-border bg-card p-2;
   }
@@ -1309,8 +1313,16 @@
     @apply grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-2;
   }
 
+  .chat-conversation-strip {
+    @apply flex-row items-center gap-1 rounded-xl border border-border bg-card p-1;
+  }
+
   .chat-conversations {
-    @apply flex-row overflow-x-auto overflow-y-hidden p-1;
+    @apply min-w-0 flex-row overflow-x-auto overflow-y-hidden rounded-none border-0 bg-transparent p-0;
+  }
+
+  .chat-conversation-strip .chat-new-message {
+    @apply order-last size-[44px] border-0 bg-transparent p-0 text-muted hover:bg-secondary hover:text-foreground focus-visible:-outline-offset-2;
   }
 
   .chat-conversations a {
@@ -1321,7 +1333,7 @@
     @apply block truncate;
   }
 
-  .chat-sidebar .chat-new-message, .chat-conversation-preview,
+  .chat-new-message span, .chat-conversation-preview,
   .chat-conversation-meta:not(:has(.chat-unread-badge)) {
     @apply hidden;
   }

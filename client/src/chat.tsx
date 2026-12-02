@@ -260,16 +260,18 @@ export function Chat() {
   return (
     <div className="chat-layout">
       <div className="chat-sidebar">
-        {verified && <Button className="chat-new-message" variant="quiet" aria-haspopup="dialog" onClick={() => {
-          refreshCrew();
-          setSearchMembers(true);
-        }}><Plus size={16} aria-hidden="true" />New Message</Button>}
-        <nav className="chat-conversations" aria-label="Conversations" ref={chooser}>
-          <ChatConversationLink to="/chat" name="Crew Chat" summary={overview?.crew} />
-          {conversations.map(conversation => (
-            <ChatConversationLink key={conversation.memberId} to={`/chat/dm/${conversation.memberId}`} name={conversation.displayName} summary={conversation} />
-          ))}
-        </nav>
+        <div className="chat-conversation-strip">
+          {verified && <Button className="chat-new-message" variant="quiet" aria-haspopup="dialog" aria-label="New Message" title="New Message" onClick={() => {
+            refreshCrew();
+            setSearchMembers(true);
+          }}><Plus size={16} aria-hidden="true" /><span>New Message</span></Button>}
+          <nav className="chat-conversations" aria-label="Conversations" ref={chooser}>
+            <ChatConversationLink to="/chat" name="Crew Chat" summary={overview?.crew} />
+            {conversations.map(conversation => (
+              <ChatConversationLink key={conversation.memberId} to={`/chat/dm/${conversation.memberId}`} name={conversation.displayName} summary={conversation} />
+            ))}
+          </nav>
+        </div>
         {verified && searchMembers && <ChatMemberSearch members={crewMembers} viewerId={memberId} error={crewError}
           refresh={refreshCrew} onClose={() => setSearchMembers(false)} />}
         {error && <RequestError onRetry={refresh}>{error}</RequestError>}
@@ -1051,19 +1053,20 @@ function messageBody(body: string, mentions?: Mention[]) {
 }
 
 function chatMeetupTime(meetup: MeetupSummary) {
-  if (meetup.confirmedStart) return localTimestamp(meetup.confirmedStart);
+  if (meetup.confirmedStart) return `Confirmed · ${localTimestamp(meetup.confirmedStart)}`;
   if (meetup.proposedStart) return `Proposed · ${localTimestamp(meetup.proposedStart)}`;
-  return dateRange(meetup.startDate, meetup.endDate);
+  return `Finding a Time · ${dateRange(meetup.startDate, meetup.endDate)}`;
 }
 
 function ChatMeetupCard({ meetup, loading }: { meetup?: MeetupSummary; loading: boolean }) {
+  const status = useId();
   if (!meetup) return <div className="chat-meetup-card">{loading ? 'Loading meetup…' : 'Meetup unavailable'}</div>;
   return (
-    <Link to={`/meetups/${meetup.id}`} className="chat-meetup-card" aria-label={meetup.title}>
+    <Link to={`/meetups/${meetup.id}`} className="chat-meetup-card" aria-label={meetup.title} aria-describedby={status}>
       <CalendarDays size={18} className="shrink-0" aria-hidden="true" />
       <div className="min-w-0">
         <strong className="text-foreground">{meetup.title}</strong>
-        <div>{chatMeetupTime(meetup)}</div>
+        <div id={status}>{chatMeetupTime(meetup)}</div>
         {meetup.meetingSpot && <div>{meetup.meetingSpot}</div>}
         <span className="text-link">{meetup.proposedStart && !meetup.confirmedStart ? 'View Meetup / RSVP' : 'View Meetup'}</span>
       </div>
