@@ -96,7 +96,7 @@ const steps: Step[] = [
   {
     id: 4,
     title: 'Add your free time',
-    summary: 'Times are shown in Pacific time. Your exact hours stay private. You can update your availability anytime in My Free Time.',
+    summary: 'Weekly hours follow your home time zone. Your exact hours stay private. You can update your availability anytime in My Free Time.',
   },
   {
     id: 5,

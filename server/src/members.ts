@@ -16,7 +16,7 @@ import { Notifications } from './notifications';
 import { aboutMeMaxLength } from './profile-limits';
 import { photoUrl, profilePhoto, storePhoto } from './profile-photo';
 import { isRootUsername, rootUsername } from './root-admin';
-import { isoWindow, type Window } from './schedule';
+import { isoWindow, legacyTimeZone, parseTimeZone, type Window } from './schedule';
 
 const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin', 'Virtual'];
 const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'phoneAudience', 'emailAudience',
@@ -117,6 +117,7 @@ async function profile(db: EntityManager, member: Member) {
     phoneMemberIds: grants.phone,
     emailMemberIds: grants.email,
     shareChat: Boolean(member.share_chat),
+    homeTimeZone: member.home_time_zone ?? legacyTimeZone,
     areas: JSON.parse(member.areas) as string[],
     isAdmin: Boolean(member.is_admin),
     hasEditedProfile: Boolean(member.has_edited_profile),
@@ -193,7 +194,7 @@ async function crewMembers(db: EntityManager, viewerId: number, target?: number 
     : target === rootUsername ? 'AND m.username = ? AND m.root_credential_id IS NOT NULL' : 'AND m.id = ?';
   const rows = await db.query<{
     id: number; displayName: string; mentionHandle?: string | null; phone: string | null; email: string | null; aboutMe?: string;
-    share_chat: number; weekly_availability: string; version: string | null;
+    share_chat: number; weekly_availability: string; home_time_zone: string | null; version: string | null;
   }[]>(`
     WITH viewer(id) AS (VALUES (?))
     SELECT m.id, m.display_name AS displayName,
@@ -205,7 +206,7 @@ async function crewMembers(db: EntityManager, viewerId: number, target?: number 
         m.email_audience = 'selected' AND EXISTS (SELECT 1 FROM member_contact_grants g
           WHERE g.owner_id = m.id AND g.field = 'email' AND g.member_id = viewer.id)
       ) THEN NULLIF(m.email, '') END AS email,
-      m.share_chat, m.weekly_availability, p.version
+      m.share_chat, m.weekly_availability, m.home_time_zone, p.version
       ${target === undefined ? ', m.mention_handle AS mentionHandle' : ', m.about_me AS aboutMe'}
     FROM members m CROSS JOIN viewer LEFT JOIN member_photos p ON p.member_id = m.id
     WHERE m.active = 1 ${selection}
@@ -364,7 +365,10 @@ export class MemberController {
       const rows = await db.query<Window[]>(`
         SELECT start, end FROM member_availability WHERE member_id = ? ORDER BY start, end
       `, [member.id]);
-      return { windows: rows.map(isoWindow), weekly: JSON.parse(member.weekly_availability) };
+      return {
+        windows: rows.map(isoWindow), weekly: JSON.parse(member.weekly_availability),
+        homeTimeZone: member.home_time_zone ?? legacyTimeZone,
+      };
     });
   }
 
@@ -416,13 +420,18 @@ export class MemberController {
       const windows = parseWindows(replace ? body.windows : body.add);
       const remove = replace ? [] : parseWindows(body.remove);
       const weekly = replace || 'weekly' in body ? parseWeekly(body.weekly) : undefined;
-      if (weekly) {
-        const saved = JSON.stringify(weekly);
-        const seeded = partitionWeeklyRules(JSON.parse(member.seed_weekly_rules), weekly).matched;
+      const previousZone = member.home_time_zone ?? legacyTimeZone;
+      const homeTimeZone = 'homeTimeZone' in body ? parseTimeZone(body.homeTimeZone) : previousZone;
+      const saved = weekly ? JSON.stringify(weekly) : member.weekly_availability;
+      const zoneChanged = homeTimeZone !== previousZone;
+      if (saved !== member.weekly_availability || zoneChanged) {
+        const seeded = zoneChanged ? [] : partitionWeeklyRules(JSON.parse(member.seed_weekly_rules), weekly ?? []).matched;
         await db.query(`
-          UPDATE members SET weekly_availability = ?, seed_weekly_edited = is_seeded, seed_weekly_rules = ?
-          WHERE id = ? AND weekly_availability <> ?
-        `, [saved, JSON.stringify(seeded), member.id, saved]);
+          UPDATE members SET weekly_availability = ?, seed_weekly_edited = is_seeded, seed_weekly_rules = ?, home_time_zone = ?
+          WHERE id = ?
+        `, [saved, JSON.stringify(seeded), homeTimeZone, member.id]);
+      } else if (member.home_time_zone === null && 'homeTimeZone' in body) {
+        await db.query('UPDATE members SET home_time_zone = ? WHERE id = ?', [homeTimeZone, member.id]);
       }
       if (replace) {
         await db.query('DELETE FROM member_availability WHERE member_id = ?', [member.id]);

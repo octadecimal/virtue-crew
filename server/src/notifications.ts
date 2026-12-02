@@ -10,7 +10,7 @@ import { Accounts, sessionHash } from './auth';
 import { Database } from './database';
 import { flag, object } from './input';
 import { rootUsername } from './root-admin';
-import { day, minute, pacificDate, pacificTime } from './schedule';
+import { day, legacyTimeZone, minute, zonedDate, zonedTime } from './schedule';
 
 const categories = ['direct', 'crew', 'mention', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin'] as const;
 export type NotificationCategory = typeof categories[number];
@@ -285,8 +285,8 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   private async queueCheckin(tx: EntityManager, now: number) {
-    const date = pacificDate(now);
-    const slot = checkinMinutes.map(time => pacificTime(date + time * minute))
+    const date = zonedDate(now, legacyTimeZone);
+    const slot = checkinMinutes.map(time => zonedTime(date + time * minute, legacyTimeZone))
       .find(time => now >= time && now < time + checkinWindow);
     if (slot === undefined) return;
     // Advance the schedule and enqueue together so a poll cannot repeat an already delivered slot.

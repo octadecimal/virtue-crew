@@ -1,29 +1,48 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addDays, pacificInput, pacificInstants, pacificTimestamp } from '../src/time.ts';
+import { addDays, dateRange, localTimestamp, meetupDate, meetupHours, zonedInput, zonedInstants } from '../src/time.ts';
 
-test('Las Vegas wall times map to UTC regardless of the browser time zone', () => {
-  assert.deepEqual(pacificInstants('2026-08-02', '09:17'), ['2026-08-02T16:17:00.000Z']);
-  assert.deepEqual(pacificInstants('2026-12-06', '23:30'), ['2026-12-07T07:30:00.000Z']);
-  assert.deepEqual(pacificInput('2026-12-07T07:30:00.000Z'), { date: '2026-12-06', time: '23:30' });
-  assert.equal(addDays('2026-12-31', 1), '2027-01-01');
-  assert.deepEqual(pacificInstants('2026-02-30', '09:00'), []);
-});
+const pacificZone = 'America/Los_Angeles';
+const easternZone = 'America/New_York';
 
-test('spring gaps and autumn repeats are represented explicitly', () => {
-  assert.deepEqual(pacificInstants('2026-03-08', '02:30'), []);
-  const repeated = ['2026-11-01T08:30:00.000Z', '2026-11-01T09:30:00.000Z'];
-  assert.deepEqual(pacificInstants('2026-11-01', '01:30'), repeated);
-  for (const instant of repeated) {
-    assert.deepEqual(pacificInput(instant), { date: '2026-11-01', time: '01:30' });
+test('local displays follow device zone changes without reloading the app', () => {
+  const previous = process.env.TZ;
+  try {
+    const start = '2027-01-01T20:00:00Z';
+    process.env.TZ = pacificZone;
+    assert.equal(zonedInput(start).time, '12:00');
+    process.env.TZ = 'Asia/Tokyo';
+    assert.deepEqual(zonedInput(start), { date: '2027-01-02', time: '05:00' });
+    assert.match(localTimestamp(start), /Jan 2, 2027, 5:00 AM/);
+    assert.match(meetupDate(start), /January 2/);
+    assert.match(meetupHours(start, '2027-01-01T21:00:00Z'), /5:00.*6:00/);
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
   }
 });
 
-test('Pacific timestamps can omit the zone while keeping winter and summer wall time', () => {
-  const winter = Date.parse('2026-01-15T07:30:00Z');
-  const summer = Date.parse('2026-07-15T07:30:00Z');
-  assert.equal(pacificTimestamp(winter), 'Jan 14, 2026, 11:30 PM PST');
-  assert.equal(pacificTimestamp(summer), 'Jul 15, 2026, 12:30 AM PDT');
-  assert.equal(pacificTimestamp(winter, { showZone: false }), 'Jan 14, 2026, 11:30 PM');
-  assert.equal(pacificTimestamp(summer, { showZone: false }), 'Jul 15, 2026, 12:30 AM');
+test('Las Vegas wall times map to UTC regardless of the browser time zone', () => {
+  assert.deepEqual(zonedInstants('2026-08-02', '09:17', pacificZone), ['2026-08-02T16:17:00.000Z']);
+  assert.deepEqual(zonedInstants('2026-12-06', '23:30', pacificZone), ['2026-12-07T07:30:00.000Z']);
+  assert.deepEqual(zonedInput('2026-12-07T07:30:00.000Z', pacificZone), { date: '2026-12-06', time: '23:30' });
+  assert.deepEqual(zonedInput('2026-12-07T07:30:00.000Z', easternZone), { date: '2026-12-07', time: '02:30' });
+  assert.equal(addDays('2026-12-31', 1), '2027-01-01');
+  assert.deepEqual(zonedInstants('2026-02-30', '09:00', pacificZone), []);
+  assert.equal(dateRange('2026-12-06', '2026-12-06'), 'Dec 6, 2026');
+});
+
+test('spring gaps and autumn repeats are represented explicitly', () => {
+  assert.deepEqual(zonedInstants('2026-03-08', '02:30', pacificZone), []);
+  assert.deepEqual(zonedInstants('2026-10-04', '02:15', 'Australia/Lord_Howe'), []);
+  const repeated = ['2026-11-01T08:30:00.000Z', '2026-11-01T09:30:00.000Z'];
+  assert.deepEqual(zonedInstants('2026-11-01', '01:30', pacificZone), repeated);
+  for (const instant of repeated) {
+    assert.deepEqual(zonedInput(instant, pacificZone), { date: '2026-11-01', time: '01:30' });
+  }
+});
+
+test('a chat timestamp can omit the device zone without changing the wall time', () => {
+  const instant = '2026-11-15T07:30:00Z';
+  assert.ok(localTimestamp(instant).startsWith(localTimestamp(instant, { showZone: false }) + ' '));
 });

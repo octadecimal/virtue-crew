@@ -16,7 +16,7 @@ import {
   MemberSetupCrewCode1760000000016, MemberNotificationSetup1760000000016, ChatJoinNotices1760000000017,
   AdminActivity1760000000018, ChatMentions1760000000019, MemberLastActive1760000000019,
   ChatPhotos1760000000020, ChatReactions1760000000020, NotificationReminders1760000000021,
-  MemberReminders1760000000022,
+  MemberReminders1760000000022, ScheduleTimeZones1760000000023,
 } from './migration';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
 
@@ -68,7 +68,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       MemberSetupCrewCode1760000000016, MemberNotificationSetup1760000000016, ChatJoinNotices1760000000017,
       AdminActivity1760000000018, ChatMentions1760000000019, MemberLastActive1760000000019,
       ChatPhotos1760000000020, ChatReactions1760000000020, NotificationReminders1760000000021,
-      MemberReminders1760000000022,
+      MemberReminders1760000000022, ScheduleTimeZones1760000000023,
     ],
     migrationsRun: true,
   });
