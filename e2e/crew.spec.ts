@@ -1637,11 +1637,15 @@ app('Crew Chat completes mentions at the caret and links to the mentioned profil
     const peerLogin = 'private-jordan-account';
     const mention = '@jordan-co';
     const directoryUrl = `${origin}/api/crew`;
-    const initialDirectory = page.waitForResponse(response => response.url() === directoryUrl && response.ok());
+    // Connecting to chat can abort the first directory request after its headers arrive.
+    const initialDirectory = page.waitForEvent('requestfinished', {
+      predicate: request => request.url() === directoryUrl && request.existingResponse()?.ok() === true,
+      timeout: 10_000,
+    });
     await page.goto(`${origin}/chat`);
     const draft = page.getByRole('textbox', { name: 'Message', exact: true });
     const suggestions = page.getByRole('listbox');
-    await (await initialDirectory).finished();
+    await initialDirectory;
     await expect(draft).toBeVisible();
     await expect(page.getByText('Reconnecting to chat…')).toHaveCount(0);
     await createViewer(context, peerContext, origin, peerLogin, 'Jördän & Co');
