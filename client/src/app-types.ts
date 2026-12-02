@@ -31,6 +31,7 @@ export interface Member {
 export interface CrewMember {
   id: number;
   displayName: string;
+  mentionHandle?: string | null;
   photoUrl: string | null;
   phone: string | null;
   email: string | null;

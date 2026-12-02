@@ -18,7 +18,7 @@ export function PrivacyPolicy() {
           <div className="space-y-2">
             <h2>Data privacy</h2>
             <p>Virtue Crew is an independent, invite-only community. The app stores your data in a database on its server.</p>
-            <p>Invitation links can be used once and expire after 24 hours. Administrators can see the name entered for an invite, who created it, when it expires, its status, and which account used it.</p>
+            <p>Invitation links can be used once and expire after seven days. Administrators can see the name entered for an invite, who created it, when it expires, its status, and which account used it.</p>
           </div>
           <div className="space-y-1">
             <h3>Your account</h3>
@@ -32,7 +32,7 @@ export function PrivacyPolicy() {
           </div>
           <div className="space-y-1">
             <h3>Your profile</h3>
-            <p>Crew members can see your display name, profile photo, and About Me. When you first finish setup, the app automatically announces your display name in Crew Chat. You can’t delete that notice from chat.</p>
+            <p>Crew members can see your display name, profile photo, and About Me. They can mention you using a public handle based on your display name. That handle stays the same if you change your display name. When you first finish setup, the app automatically announces your display name in Crew Chat. You can’t delete that notice from chat.</p>
             <p>Your phone number and email address are optional. You can keep either one private, share it with selected members, or share it with the whole crew. You choose the audience for each one separately.</p>
           </div>
           <div className="space-y-1">
@@ -48,7 +48,7 @@ export function PrivacyPolicy() {
           <div className="space-y-1">
             <h3>Browser notifications</h3>
             <p>Notifications are optional and turned on separately for each device. When you turn them on and allow browser notifications, we store the browser’s push address, subscription keys, and your choices with your sign-in session. Your browser’s push service delivers encrypted alerts to the device, even when Virtue Crew is closed.</p>
-            <p>You can choose alerts for direct messages, Crew Chat, meetup invitations, proposed times, confirmations and changes (including cancellations), RSVP activity for meetups you organize, and reminders an hour before a meetup. Chat alerts only say there’s new activity. Meetup alerts can show the meetup title, time, and meeting spot. Depending on your device settings, someone looking at your lock screen or using a shared device could see an alert and learn you’re part of Virtue Crew.</p>
+            <p>You can choose alerts for direct messages, Crew Chat activity, chat mentions, meetup invitations, proposed times, confirmations and changes (including cancellations), RSVP activity for meetups you organize, and reminders an hour before a meetup. A mention alert tells you that you were mentioned and leaves out the sender’s name and message text. Meetup alerts can show the meetup title, time, and meeting spot. Depending on your device settings, someone looking at your lock screen or using a shared device could see an alert and learn you’re part of Virtue Crew.</p>
             <p>Change your choices under Notifications in Profile. You can also block alerts in your browser or device settings.</p>
           </div>
           <div className="space-y-1">
@@ -57,8 +57,8 @@ export function PrivacyPolicy() {
           </div>
           <div className="space-y-1">
             <h3>Deactivation and deletion</h3>
-            <p>Contact a crew administrator if you have a privacy concern or want to close or delete your account. Deactivation signs you out, blocks sign-in, and hides your profile from the crew. Your data stays in the app, and your Crew Chat messages can still be seen.</p>
-            <p>The crew’s operator can permanently delete an account. This removes its profile, availability, RSVPs, access links tied to the account, Crew Chat messages, and direct conversations from the live database. It also removes meetups the member organized and the RSVPs for those meetups. Earlier backups may still contain copies of deleted data.</p>
+            <p>Contact a crew administrator if you have a privacy concern or want to deactivate your account. You can permanently delete your own account from Profile using your current password. Operator-managed accounts must be handled by the operator. Deactivation signs you out, blocks sign-in, and hides your profile from the crew. Your data stays in the app, and your Crew Chat messages can still be seen.</p>
+            <p>You or the crew’s operator can permanently delete your account. This removes its profile, availability, RSVPs, sessions, push data, access links tied to the account, and authored Crew Chat messages from the live database. It deletes entire direct conversations with you, including the other person’s messages, for both people. It also removes meetups the member organized and the RSVPs for those meetups. Earlier backups may still contain copies of deleted data.</p>
             <p>Recent activity log entries, including display names they already recorded and the deletion itself, remain until each entry’s 90-day retention period ends.</p>
           </div>
         </section>

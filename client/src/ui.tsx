@@ -1,5 +1,6 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as Switch from '@radix-ui/react-switch';
+import { Eye, EyeOff } from 'lucide-react';
 import { forwardRef, useEffect, useId, useState, type ComponentPropsWithoutRef, type FocusEvent, type ReactNode } from 'react';
 import { Link, type To } from 'react-router-dom';
 import { version } from '../../package.json';
@@ -58,20 +59,41 @@ type FieldProps = { label: ReactNode; optional?: boolean; hint?: ReactNode } & (
 
 export function Field({ label, optional, hint, ...control }: FieldProps) {
   const id = useId();
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const description = { 'aria-labelledby': `${id}-label`, 'aria-describedby': hint ? id : undefined };
+  const labelContent = <span><span id={`${id}-label`}>{label}</span>{optional && <span className="optional">Optional</span>}</span>;
+  const hintContent = hint && <span id={id} className="hint">{hint}</span>;
   let input;
   if (control.as === 'textarea') {
     const { as, ...props } = control;
     input = <textarea {...props} {...description} />;
   } else {
     const { as, ...props } = control;
+    if (props.type === 'password') {
+      const inputId = props.id ?? `${id}-input`;
+      return (
+        <div className="field">
+          <label htmlFor={inputId}>{labelContent}</label>
+          <div className="password-control">
+            <input {...props} {...description} id={inputId} type={passwordVisible ? 'text' : 'password'}
+              autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+            <Button variant="password-toggle" aria-controls={inputId} disabled={props.disabled}
+              onClick={() => setPasswordVisible((visible) => !visible)}>
+              {passwordVisible ? <EyeOff size={20} aria-hidden="true" /> : <Eye size={20} aria-hidden="true" />}
+              <span className="sr-only">{passwordVisible ? 'Hide' : 'Show'} {typeof label === 'string' ? label.toLowerCase() : 'password'}</span>
+            </Button>
+          </div>
+          {hintContent}
+        </div>
+      );
+    }
     input = <input {...props} {...description} />;
   }
   return (
     <label className="field">
-      <span><span id={`${id}-label`}>{label}</span>{optional && <span className="optional">Optional</span>}</span>
+      {labelContent}
       {input}
-      {hint && <span id={id} className="hint">{hint}</span>}
+      {hintContent}
     </label>
   );
 }

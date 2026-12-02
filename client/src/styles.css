@@ -212,13 +212,14 @@
     @apply size-11 min-h-11 border-transparent text-muted hover:text-foreground;
   }
 
-  .chat-notification-tip {
+  .chat-surface > .contextual-reminder {
     @apply shrink-0 items-center gap-1 px-2 py-0 pl-3 text-xs;
   }
 
   #root:has(> .chat-page) {
     @apply grid grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden;
     height: calc(min(100dvh, var(--chat-viewport-height, 100dvh)) / var(--shell-zoom, 1));
+    container: chat-viewport / size;
     padding-top: env(safe-area-inset-top, 0px);
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
@@ -257,7 +258,7 @@
   }
 
   .chat-surface {
-    @apply flex min-h-0 flex-col gap-2 overflow-hidden p-3;
+    @apply relative flex min-h-0 flex-col gap-2 overflow-hidden p-3;
   }
 
   .chat-timeline {
@@ -443,12 +444,38 @@
   }
 
   .chat-composer {
-    @apply grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2 border-t border-border pt-2;
+    @apply grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-2 border-t border-border pt-2;
   }
 
   .chat-editor {
     @apply h-[45px] overflow-y-auto whitespace-pre-wrap;
     overflow-wrap: anywhere;
+  }
+
+  .chat-mention {
+    @apply font-bold text-primary decoration-primary;
+  }
+
+  .chat-mention-picker {
+    @apply absolute inset-x-0 bottom-full z-[2] mb-1 overflow-y-auto overscroll-contain rounded-lg border border-border bg-card p-1 shadow-lg;
+    max-height: min(12rem, 34dvh, var(--chat-mention-space, 100%));
+  }
+
+  .chat-mention-picker [role="option"] {
+    @apply flex min-h-[44px] cursor-pointer items-center gap-2 rounded-md px-2 text-foreground;
+  }
+
+  .chat-mention-picker [role="option"][aria-selected="true"],
+  .chat-mention-picker [role="option"]:hover {
+    @apply bg-secondary;
+  }
+
+  .chat-mention-picker [role="option"] span {
+    @apply truncate;
+  }
+
+  .chat-mention-picker [role="option"] span + span {
+    @apply shrink-0 max-w-[50%] font-normal text-muted;
   }
 
   .section-heading {
@@ -539,6 +566,22 @@
     @apply block min-h-[45px] w-full min-w-0 rounded-lg border border-input bg-card px-3 py-2.5 text-base font-normal text-foreground disabled:opacity-60;
   }
 
+  .password-control {
+    @apply flex rounded-lg border border-input bg-card;
+  }
+
+  .password-control input {
+    @apply min-h-0 border-0 bg-transparent;
+  }
+
+  .password-control input::-ms-reveal {
+    display: none;
+  }
+
+  .password-toggle {
+    @apply w-14 shrink-0 px-0 text-muted enabled:hover:text-primary;
+  }
+
   .field input::-webkit-date-and-time-value {
     text-align: left;
   }
@@ -601,6 +644,10 @@
 
   .setting label {
     @apply max-w-[49ch] cursor-pointer;
+  }
+
+  .notification-settings .setting label {
+    @apply min-w-0 max-w-none flex-1;
   }
 
   .setting strong {
@@ -1127,6 +1174,13 @@
     position: static;
   }
 
+  @container chat-viewport (max-height: 22rem) {
+    .chat-page:has(.chat-editor:focus) .chat-surface > .contextual-reminder,
+    .chat-page:has(.chat-editor:focus) + .mobile-tabbar {
+      display: none;
+    }
+  }
+
   #root:has(> .chat-page) {
     padding-bottom: 0;
   }
@@ -1310,3 +1364,12 @@
     @apply row-start-3;
   }
 }
+
+.chat-photo-draft { grid-column: 1 / -1; display: flex; align-items: start; gap: .5rem; }
+.chat-photo-draft img { max-width: 100px; max-height: 100px; object-fit: contain; }
+.chat-photo-button img { max-width: min(100%, 320px); max-height: 240px; object-fit: contain; }
+.chat-photo-viewer { zoom: calc(1 / var(--shell-zoom, 1)); position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; overflow: hidden; }
+.chat-photo-viewer[open] { display: flex; align-items: center; justify-content: center; }
+.chat-photo-viewer::backdrop { background: rgba(0, 0, 0, .85); }
+.chat-photo-viewer img { max-width: 90vw; max-height: 90dvh; width: auto; height: auto; object-fit: contain; }
+.chat-photo-close { position: fixed; top: .5rem; right: .5rem; color: white; padding: .5rem; }

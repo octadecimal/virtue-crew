@@ -10,9 +10,10 @@ import { hashPassword, newToken, tokenHash, tokenPattern, verifyPassword } from 
 import { Database } from './database';
 import { databaseScenarios, removeSeededData } from './database-scenarios';
 import { displayName, object, password, username } from './input';
+import { assignMentionHandle } from './mention-handles';
 import { isRootUsername, provisionRootAdmin, rootUsername } from './root-admin';
 
-const cookieName = 'virtue_session';
+export const cookieName = 'virtue_session';
 const sessionLifetime = 30 * 24 * 60 * 60 * 1000;
 const loginInterval = 15 * 60 * 1000;
 const loginLimit = 15;
@@ -24,6 +25,7 @@ export interface Member {
   username: string;
   password_hash: string;
   display_name: string;
+  mention_handle: string | null;
   phone: string;
   email: string;
   about_me: string;
@@ -86,6 +88,7 @@ async function insertMember(db: EntityManager, login: string, hash: string, disp
     VALUES (?, ?, ?, 1, 1, ?, 'onlyMe', 0, 'onlyMe', 0, 0) ON CONFLICT(username) DO NOTHING RETURNING id
   `, [login, hash, display, Number(setupNamePending)]);
   if (!member) throw new ConflictException('That username is already in use.');
+  if (!setupNamePending) await assignMentionHandle(db, member.id, display);
   await recordActivity(db, { type: 'registered', accountId: member.id, actorId, displayName: display });
   return member.id;
 }
@@ -100,7 +103,7 @@ async function issueSession(db: EntityManager, request: Request, memberId: numbe
   return token;
 }
 
-function cookieOptions(request: Request) {
+export function cookieOptions(request: Request) {
   return { httpOnly: true, sameSite: 'lax' as const, path: '/', secure: request.secure };
 }
 
@@ -214,7 +217,7 @@ export class Accounts {
     return databaseScenarios().map(({ id, title, requiresDemoPassword }) => ({ id, title, requiresDemoPassword }));
   }
 
-  private async verifyDatabasePassword(request: Request, raw: unknown, hash: string) {
+  async verifyDatabasePassword(request: Request, raw: unknown, hash: string) {
     const currentPassword = password(raw, 1);
     this.limitLogin(request.ip ?? request.socket.remoteAddress ?? 'unknown');
     const valid = await this.passwordWork(() => verifyPassword(currentPassword, hash));
