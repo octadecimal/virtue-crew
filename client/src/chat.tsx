@@ -1380,6 +1380,7 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, 
   cancelReply: () => void;
 }) {
   const label = useId();
+  const touchKeyboard = matchMedia('(hover: none), (pointer: coarse)').matches;
   const composing = useRef(false);
   const popup = useRef<HTMLUListElement>(null);
   const [picker, setPicker] = useState<MentionPicker | null>(null);
@@ -1502,17 +1503,18 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, 
     if (!node) return;
     const beforeInput = (event: InputEvent) => {
       if (event.isComposing || composing.current) return;
-      if (event.inputType === 'insertParagraph') {
+      const paragraph = event.inputType === 'insertParagraph';
+      if (paragraph && !touchKeyboard) {
         event.preventDefault();
         onEnter(node);
       } else {
-        const length = event.data?.length ?? Number(event.inputType === 'insertLineBreak');
+        const length = event.data?.length ?? Number(paragraph || event.inputType === 'insertLineBreak');
         if (length > remainingCharacters(node)) event.preventDefault();
       }
     };
     node.addEventListener('beforeinput', beforeInput);
     return () => node.removeEventListener('beforeinput', beforeInput);
-  }, [onEnter]);
+  }, [onEnter, touchKeyboard]);
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -1536,7 +1538,7 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, 
         return;
       }
     }
-    if (event.key === 'Enter' && !event.shiftKey) {
+    if (!touchKeyboard && event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       onEnter(event.currentTarget, unmodified);
     }
@@ -1564,9 +1566,12 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, 
         <span id={label} onClick={() => editor.current?.focus()}>Message</span>
         <span id={`${label}-help`} className="sr-only">
           {crewChat
-            ? 'Type @ to find a crew member. Use the arrow keys to choose a suggestion and Tab or Enter to insert it. Enter sends when suggestions are closed.'
-            : 'Enter sends.'}
-          {' Shift+Enter adds a line break.'}
+            && (touchKeyboard
+              ? 'Type @ to find a crew member. Tap a suggestion to insert it. '
+              : 'Type @ to find a crew member. Use the arrow keys to choose a suggestion and Tab or Enter to insert it. ')}
+          {touchKeyboard
+            ? 'Enter adds a line break. Use the Send button to send.'
+            : `${crewChat ? 'Enter sends when suggestions are closed.' : 'Enter sends.'} Shift+Enter adds a line break.`}
         </span>
         <div ref={editor} className="control chat-editor" role="textbox" aria-labelledby={label}
           aria-describedby={`${label}-help`} aria-multiline="true" aria-readonly={sending}
@@ -1574,7 +1579,7 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, 
           aria-controls={options.length ? listId : undefined}
           aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
           contentEditable={sending ? 'false' : 'plaintext-only'}
-          tabIndex={0} enterKeyHint="send"
+          tabIndex={0} enterKeyHint={touchKeyboard ? 'enter' : 'send'}
           onFocus={refreshPicker}
           onBlur={() => setPicker(null)}
           onInput={event => {
