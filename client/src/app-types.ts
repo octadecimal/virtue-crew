@@ -46,4 +46,5 @@ export interface AppContext {
   api: ApiRequest;
   crew: ReturnType<typeof useResource<CrewMember[]>>;
   focusContent: () => void;
+  showSaveSuccess: (message: string) => void;
 }

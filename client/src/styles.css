@@ -535,6 +535,16 @@
     @apply bg-background;
   }
 
+  .save-toast {
+    @apply fixed z-20 flex max-w-[calc(100%-2rem)] items-center gap-2 rounded-xl border border-border bg-card py-1 pl-3 pr-1 text-sm text-foreground shadow-lg;
+    right: max(1rem, env(safe-area-inset-right, 0px));
+    bottom: 1rem;
+  }
+
+  .save-toast.above-profile-save {
+    bottom: 4.5rem;
+  }
+
   .profile-photo {
     @apply flex items-center gap-3;
   }
@@ -1158,6 +1168,14 @@
 
   .profile-save .feedback {
     @apply w-full bg-background px-4;
+  }
+
+  .save-toast {
+    bottom: calc(61px + 1rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .save-toast.above-profile-save {
+    bottom: calc(61px + 4.5rem + env(safe-area-inset-bottom, 0px));
   }
 
   .phone-link, .email-link {
