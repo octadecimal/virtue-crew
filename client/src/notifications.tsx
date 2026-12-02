@@ -6,19 +6,26 @@ import { automaticDialogBlockers, Button, Feedback, Setting } from './ui';
 const workerPath = '/notification-worker.js';
 export const notificationSummary = 'Want a heads-up when someone messages you, needs your RSVP, or a meetup is about to start? Choose what you’d like to hear about. You can change these anytime in Profile Settings.';
 
-const settings = [
-  ['direct', 'Direct messages', 'When someone sends you a direct message while you’re away from that conversation.'],
-  ['crew', 'Crew chat', 'New Crew chat messages, with one alert for messages sent close together.'],
-  ['mention', 'Chat mentions', 'Get notified when someone mentions you or uses @all in Crew chat.'],
-  ['invitation', 'Meetup invitations', 'When a new meetup is posted for the crew.'],
-  ['proposal', 'Meetup times to vote on', 'When you can vote on a new or changed meetup time.'],
-  ['confirmed', 'Confirmed meetup updates', 'When a meetup is confirmed or canceled, or its time or meeting spot changes.'],
-  ['rsvp', 'RSVPs for meetups I organize', 'When someone adds, changes, or removes an RSVP for a meetup you organize.'],
-  ['reminder', 'Starting-soon reminders (1 hour)', 'One hour before confirmed meetups you organize or mark as “Can make it” or “Maybe”.'],
-  ['checkin', 'Daily check-in reminders', 'A reminder at 8:30 am and 6:30 pm Las Vegas time to check in with your crew.'],
+const groups = [
+  ['Chat', [
+    ['direct', 'Direct messages', 'When someone sends you a direct message while you’re away from that conversation.'],
+    ['crew', 'Crew chat', 'New Crew chat messages, with one alert for messages sent close together.'],
+    ['mention', 'Chat mentions', 'Get notified when someone mentions you or uses @all in Crew chat.'],
+  ]],
+  ['Meetups', [
+    ['invitation', 'Meetup invitations', 'When a new meetup is posted for the crew.'],
+    ['proposal', 'Meetup times to vote on', 'When you can vote on a new or changed meetup time.'],
+    ['confirmed', 'Confirmed meetup updates', 'When a meetup is confirmed or canceled, or its time or meeting spot changes.'],
+    ['rsvp', 'RSVPs for meetups I organize', 'When someone adds, changes, or removes an RSVP for a meetup you organize.'],
+    ['reminder', 'Starting-soon reminders (1 hour)', 'One hour before confirmed meetups you organize or mark as “Can make it” or “Maybe”.'],
+  ]],
+  ['Daily Check-in', [
+    ['checkin', 'Daily check-in reminders', 'A reminder at 8:30 am and 6:30 pm Las Vegas time to check in with your crew.'],
+  ]],
 ] as const;
 
-type NotificationCategory = typeof settings[number][0];
+type NotificationCategory = typeof groups[number][1][number][0];
+type NotificationPreference = NotificationCategory | 'all';
 type NotificationStatus = { categories: NotificationCategory[]; occupied?: boolean };
 type NotificationDevice = { publicKey: string; registration: ServiceWorkerRegistration; subscription: PushSubscription | null };
 
@@ -121,7 +128,7 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
   const [categories, setCategories] = useState<NotificationCategory[]>([]);
   const [loadError, setLoadError] = useState('');
   const [revision, setRevision] = useState(0);
-  const [changedCategory, setChangedCategory] = useState<NotificationCategory>();
+  const [changedCategory, setChangedCategory] = useState<NotificationPreference>();
   const change = useAction();
 
   useEffect(() => {
@@ -149,10 +156,10 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
     return () => controller.abort();
   }, [active, api, unavailable, revision]);
 
-  function setCategory(category: NotificationCategory, enabled: boolean) {
+  function setCategory(category: NotificationPreference, enabled: boolean) {
     if (!device) return;
     change.run(async () => {
-      if (onSaved) setChangedCategory(category);
+      setChangedCategory(category);
       let subscription = device.subscription;
       if (enabled) {
         let permission = Notification.permission;
@@ -164,12 +171,13 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
           applicationServerKey: device.publicKey,
         });
       }
+      if (!subscription && category === 'all' && !enabled) return;
       if (!subscription) throw new Error('This browser has no active notification subscription.');
+      if (subscription !== device.subscription) setDevice({ ...device, subscription });
       const saved = requireJson(await api<NotificationStatus>('/notifications/preferences', {
         method: 'POST', headers: { 'X-Notification-Member-Id': String(memberId) },
         body: { subscription: subscription.toJSON(), category, enabled },
       }));
-      setDevice({ ...device, subscription });
       setCategories(saved.categories);
       onSaved?.();
     });
@@ -187,6 +195,8 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
 
 export function NotificationSettings({ notifications, title, disabled }: { notifications: ReturnType<typeof useNotifications>; title?: boolean; disabled?: boolean }) {
   const { categories, setCategory, changedCategory, action, unavailable, loadError, loading, retry } = notifications;
+  const controlsDisabled = disabled || Boolean(unavailable || loadError) || loading || action.pending;
+  const GroupHeading = title ? 'h3' : 'h2';
   return (
     <section className={title ? 'mt-6' : undefined} aria-labelledby={title ? 'notifications' : 'setup-title'}>
       {title && <>
@@ -199,15 +209,23 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
         <Button className="mt-2" variant="quiet" onClick={retry}>Try again</Button>
       </div>}
       <div className="notification-settings mt-3">
-        {settings.map(([category, label, description]) => <Fragment key={category}>
-          <Setting title={label}
-            description={title && action.pending && category === changedCategory ? `${description} Saving…` : description}
-            checked={categories.includes(category)} onCheckedChange={enabled => setCategory(category, enabled)}
-            disabled={disabled || Boolean(unavailable || loadError) || loading || action.pending} />
-          {title && category === changedCategory && <Feedback action={action} showPending={false} className="empty:mt-0 empty:min-h-0" />}
-        </Fragment>)}
+        <div className="flex flex-wrap gap-2">
+          <Button variant="quiet" disabled={controlsDisabled} onClick={() => setCategory('all', false)}>Disable all notifications</Button>
+          <Button disabled={controlsDisabled} onClick={() => setCategory('all', true)}>Enable all notifications</Button>
+        </div>
+        {changedCategory === 'all' && <Feedback action={action} className="empty:mt-0 empty:min-h-0" />}
+        {groups.map(([name, settings]) => <div key={name} role="group" aria-label={name} className="mt-4">
+          <GroupHeading className="mb-2">{name}</GroupHeading>
+          {settings.map(([category, label, description]) => <Fragment key={category}>
+            <Setting title={label}
+              description={title && action.pending && category === changedCategory ? `${description} Saving…` : description}
+              checked={categories.includes(category)} onCheckedChange={enabled => setCategory(category, enabled)}
+              disabled={controlsDisabled} />
+            {title && category === changedCategory && <Feedback action={action} showPending={false} className="empty:mt-0 empty:min-h-0" />}
+          </Fragment>)}
+        </div>)}
       </div>
-      {!title && <Feedback action={action} />}
+      {!title && changedCategory !== 'all' && <Feedback action={action} />}
     </section>
   );
 }

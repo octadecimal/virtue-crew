@@ -446,7 +446,7 @@ export class NotificationController {
         throw new ConflictException('The signed-in account changed.');
       }
       const body = object(raw);
-      const category = categories.find(option => option === body.category);
+      const category = body.category === 'all' ? 'all' : categories.find(option => option === body.category);
       if (!category) throw new BadRequestException('Choose a valid notification category.');
       const enabled = flag(body.enabled, 'Notification setting');
       const incoming = subscription(body.subscription);
@@ -456,7 +456,7 @@ export class NotificationController {
         throw new ConflictException('This browser has a push subscription for another session.');
       }
       const current = device ? JSON.parse(device.categories) as NotificationCategory[] : [];
-      const selected = categories.filter(option => option === category ? enabled : current.includes(option));
+      const selected = categories.filter(option => (category === 'all' || option === category) ? enabled : current.includes(option));
       if (!selected.length) {
         await db.query('DELETE FROM push_subscriptions WHERE session_hash = ? AND endpoint = ?', [hash, incoming.endpoint]);
         return { categories: selected };

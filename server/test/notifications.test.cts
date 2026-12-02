@@ -81,7 +81,8 @@ test('push settings are opt-in, account and device scoped, and removed on logout
   assert.equal((await request('notifications/preferences', first, options, '2')).status, 409);
   assert.deepEqual((await request('notifications/preferences', first, options)).data, { categories: ['direct'] });
   assert.deepEqual((await request('notifications/status', first, status)).data, { categories: ['direct'] });
-  const setCategory = (category: NotificationCategory, enabled: boolean) => request('notifications/preferences', first, { ...options, category, enabled });
+  const setCategory = (category: NotificationCategory | 'all', enabled: boolean) =>
+    request('notifications/preferences', first, { ...options, category, enabled });
   assert.deepEqual((await setCategory('proposal', true)).data, { categories: ['direct', 'proposal'] });
   assert.deepEqual((await setCategory('direct', false)).data, { categories: ['proposal'] });
   // A tab holding the earlier settings can enable Crew chat without restoring Direct messages.
@@ -95,6 +96,24 @@ test('push settings are opt-in, account and device scoped, and removed on logout
     { categories: [] });
   assert.deepEqual((await request('notifications/status', second, status)).data, { categories: [], occupied: true });
   assert.equal((await request('notifications/preferences', second, options, '2')).status, 409);
+  const bulk = { ...options, category: 'all' };
+  const allCategories = ['direct', 'crew', 'mention', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin'];
+  assert.equal((await request('notifications/preferences', first, { ...bulk, enabled: 'true' })).status, 400);
+  assert.equal((await request('notifications/preferences', first, bulk, '2')).status, 409);
+  assert.equal((await request('notifications/preferences', second, { ...bulk, enabled: false }, '2')).status, 409);
+  assert.deepEqual(await setCategory('all', true), { status: 200, data: { categories: allCategories } });
+  assert.deepEqual((await request('notifications/status', first, status)).data, { categories: allCategories });
+  const appDb = app.get<InstanceType<typeof Database>>(Database);
+  await appDb.run(tx => queueNotification(tx, 1, 'direct', {
+    title: 'New message', body: 'Hello', url: '/chat/dm/2', tag: 'direct-queued',
+  }, Date.now() + 60_000));
+  const queued = () => appDb.run(tx => tx.query("SELECT tag FROM push_jobs WHERE tag = 'direct-queued'"));
+  assert.deepEqual(await queued(), [{ tag: 'direct-queued' }]);
+  assert.deepEqual(await setCategory('all', false), { status: 200, data: { categories: [] } });
+  assert.deepEqual(await setCategory('all', false), { status: 200, data: { categories: [] } });
+  assert.deepEqual((await request('notifications/status', first, status)).data, { categories: [] });
+  assert.deepEqual(await queued(), []);
+  assert.deepEqual((await setCategory('proposal', true)).data, { categories: ['proposal'] });
   assert.equal((await request('auth/logout', first, {}, '1')).status, 204);
   assert.deepEqual((await request('notifications/status', second, status)).data, { categories: [] });
   assert.equal((await request('notifications/preferences', second, options, '2')).status, 200);
