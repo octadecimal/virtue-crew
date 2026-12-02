@@ -1584,7 +1584,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     // Use a fresh page so compositor momentum from the swipe cannot affect the hold.
     const touchPage = await mobile.newPage();
     await touchPage.goto(`${origin}/chat/dm/${admin.id}`);
-    await expect(touchPage.getByRole('region', { name: 'Add a bio' })).toBeVisible();
+    await expect(touchPage.getByRole('region', { name: 'Add a bio' })).toHaveCount(0);
     await expect(touchPage.getByText('Press and hold a message for actions.')).toBeVisible();
     await expect(touchPage.getByText('Reconnecting to chat…')).toHaveCount(0);
     const log = touchPage.getByRole('log');
@@ -2458,6 +2458,8 @@ app('Crew Chat keeps the mention list inside a short mobile chat panel', async (
     await draft.fill('');
     await reminder.getByRole('button', { name: 'Dismiss notification tip' }).click();
     const bio = phone.getByRole('region', { name: 'Add a bio' });
+    await expect(bio).toHaveCount(0);
+    await phone.reload();
     await expect(bio).toBeVisible();
     await phone.locator('#root').evaluate(shell => shell.style.setProperty('--chat-viewport-height', '300px'));
     await draft.fill('@');
@@ -2889,6 +2891,8 @@ app('the empty-bio reminder is shared between Meetups and Chat and returns after
   await expect(notification).toHaveCount(0);
   await bio.getByRole('button', { name: 'Dismiss bio reminder' }).click();
   await expect(bio).toHaveCount(0);
+  await expect(notification).toHaveCount(0);
+  await page.reload();
   await expect(notification).toBeVisible();
   await page.goto(`${origin}/meetups`);
   await expect(bio).toHaveCount(0);
@@ -3555,6 +3559,64 @@ app('signed-in header stays visible and its logo opens Meetups', async ({ app, p
 
   await header.getByRole('link', { name: /Virtue Crew/ }).click();
   await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
+});
+
+app('a Chat visit shows only one randomly selected reminder on touch devices', async ({ app, appBrowser, context }) => {
+  const { origin } = app;
+  const mobile = await appBrowser.newContext({ hasTouch: true, isMobile: true });
+  try {
+    await mobile.addInitScript(() => {
+      Math.random = () => Number(localStorage.getItem('reminder-roll'));
+      Object.defineProperty(Notification, 'permission', { value: 'default' });
+    });
+    await expect(await mobile.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await expect(await mobile.request.patch(`${origin}/api/me`, { data: { aboutMe: '' } })).toBeOK();
+    await createViewer(mobile, context, origin, 'chat-reminder-peer');
+    const { id, displayName } = await (await context.request.get(`${origin}/api/me`)).json();
+    await expect(await mobile.request.post(`${origin}/api/chat/crew/messages`, {
+      data: { body: 'A message with actions', clientId: 'reminder-actions' },
+    })).toBeOK();
+    await expect(await mobile.request.post(`${origin}/api/chat/dm/${id}/messages`, {
+      data: { body: 'A private message with actions', clientId: 'private-reminder-actions' },
+    })).toBeOK();
+    const page = await mobile.newPage();
+    const notification = page.getByRole('button', { name: 'Dismiss notification tip' });
+    const bio = page.getByRole('region', { name: 'Add a bio' });
+    const actions = page.getByText('Press and hold a message for actions.');
+    const history = page.getByRole('log', { name: 'Message history' });
+
+    await page.goto(`${origin}/chat`);
+    await expect(history.getByText('A message with actions')).toBeVisible();
+    await expect(notification).toBeVisible();
+    await expect(bio).toHaveCount(0);
+    await expect(actions).toHaveCount(0);
+    await notification.click();
+    await expect(notification).toHaveCount(0);
+    await expect(bio).toHaveCount(0);
+    await expect(actions).toHaveCount(0);
+
+    await page.evaluate(() => localStorage.setItem('reminder-roll', '.99'));
+    await page.getByRole('navigation', { name: 'Conversations' }).getByRole('link', { name: displayName }).click();
+    await expect(history.getByText('A private message with actions')).toBeVisible();
+    await expect(notification).toHaveCount(0);
+    await expect(bio).toHaveCount(0);
+    await expect(actions).toHaveCount(0);
+
+    await page.reload();
+    await expect(actions).toBeVisible();
+    await expect(notification).toHaveCount(0);
+    await expect(bio).toHaveCount(0);
+    await page.getByRole('button', { name: 'Got it', exact: true }).click();
+    await expect(actions).toHaveCount(0);
+    await expect(bio).toHaveCount(0);
+
+    await page.reload();
+    await expect(bio).toBeVisible();
+    await expect(notification).toHaveCount(0);
+    await expect(actions).toHaveCount(0);
+  } finally {
+    await mobile.close();
+  }
 });
 
 app('the Chat notification tip follows permission and keeps dismissals per member for seven days', async ({ app, page, context, appBrowser }) => {
