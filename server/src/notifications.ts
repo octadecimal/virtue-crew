@@ -10,8 +10,9 @@ import { Accounts, sessionHash } from './auth';
 import { Database } from './database';
 import { flag, object } from './input';
 import { rootUsername } from './root-admin';
+import { day, minute, pacificDate, pacificTime } from './schedule';
 
-const categories = ['direct', 'crew', 'mention', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder'] as const;
+const categories = ['direct', 'crew', 'mention', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin'] as const;
 export type NotificationCategory = typeof categories[number];
 type JobCategory = NotificationCategory | 'test';
 export interface NotificationPayload {
@@ -26,6 +27,8 @@ const groupWindow = 10_000;
 const maxAttempts = 4;
 const leaseDuration = 30_000;
 const requestTimeout = 8_000;
+const checkinMinutes = [8 * 60 + 30, 18 * 60 + 30];
+const checkinWindow = 10 * minute;
 
 const groupedDeviceJob = "category IN ('crew', 'rsvp', 'reminder') AND subscription_id IS NOT NULL";
 const activeDevice = `m.active = 1 AND s.expires_at > ?
@@ -198,6 +201,18 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
     return new Set(rows.map(row => row.member_id));
   }
 
+  async claimPrompt(db: EntityManager, memberId: number) {
+    const now = Date.now();
+    const [claimed] = await db.query<{ id: number }[]>(`
+      UPDATE members SET notification_prompt_at = ?
+      WHERE id = ? AND setup_required = 0 AND setup_on_next_open = 0
+        AND (notification_prompt_at IS NULL OR notification_prompt_at <= ?)
+        AND NOT EXISTS (SELECT 1 ${deviceJoins} WHERE p.member_id = members.id AND ${eligibleDevice} AND ${optedIn})
+      RETURNING id
+    `, [now, memberId, now - 7 * day, ...this.deviceParams(now)]);
+    return { show: Boolean(claimed) };
+  }
+
   async queueTest(db: EntityManager, memberId: number) {
     const now = Date.now();
     const tag = `test-${randomUUID()}`;
@@ -255,6 +270,7 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
       )`, this.deviceParams(now));
       await tx.query('DELETE FROM push_jobs WHERE expires_at <= ? OR (attempts >= ? AND available_at <= ?)',
         [now, maxAttempts, now]);
+      await this.queueCheckin(tx, now);
       const reminders = await tx.query<(JobContent & { id: number })[]>(`
         SELECT * FROM push_jobs WHERE subscription_id IS NULL AND available_at <= ? ORDER BY available_at LIMIT 100
       `, [now]);
@@ -266,6 +282,31 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
     const results = await Promise.allSettled(Array.from({ length: 4 }, () => this.drain()));
     const failure = results.find(result => result.status === 'rejected');
     if (failure) throw failure.reason;
+  }
+
+  private async queueCheckin(tx: EntityManager, now: number) {
+    const date = pacificDate(now);
+    const slot = checkinMinutes.map(time => pacificTime(date + time * minute))
+      .find(time => now >= time && now < time + checkinWindow);
+    if (slot === undefined) return;
+    // Advance the schedule and enqueue together so a poll cannot repeat an already delivered slot.
+    const [claimed] = await tx.query<{ id: number }[]>(`
+      INSERT INTO push_checkin_schedule(id, last_slot) VALUES (1, ?)
+      ON CONFLICT(id) DO UPDATE SET last_slot = excluded.last_slot WHERE last_slot < excluded.last_slot
+      RETURNING id
+    `, [slot]);
+    if (!claimed) return;
+
+    const tag = `checkin-${slot}`;
+    const payload: NotificationPayload = {
+      title: 'Daily check-in', body: 'Take a moment to check in with your crew.', url: '/chat', tag,
+    };
+    await tx.query(`
+      INSERT INTO push_jobs(subscription_id, member_id, category, tag, payload, deliver_at, expires_at, available_at)
+      SELECT p.id, p.member_id, 'checkin', ?, json_set(?, '$.memberId', p.member_id), ?, ?, ?
+      ${deviceJoins} WHERE ${eligibleDevice}
+        AND EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = 'checkin')
+    `, [tag, JSON.stringify(payload), slot, slot + checkinWindow, now, ...this.deviceParams(now)]);
   }
 
   private async drain() {
@@ -383,6 +424,17 @@ export class NotificationController {
       if (!device) return { categories: [] };
       if (device.session_hash !== sessionHash(request)) return { categories: [], occupied: true };
       return { categories: JSON.parse(device.categories) as NotificationCategory[] };
+    });
+  }
+
+  @Post('prompt')
+  @HttpCode(200)
+  prompt(@Req() request: Request) {
+    return this.accounts.asMember(request, async (db, member) => {
+      if (request.get('X-Notification-Member-Id') !== String(member.id)) {
+        throw new ConflictException('The signed-in account changed.');
+      }
+      return this.notifications.claimPrompt(db, member.id);
     });
   }
 

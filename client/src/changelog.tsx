@@ -2,7 +2,7 @@ import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { request, useResource, type ResourceRequest } from './api';
 import { dateRange } from './time.ts';
-import { appVersion, Button, Loading, RequestError } from './ui';
+import { appVersion, automaticDialogBlockers, Button, formEditing, Loading, RequestError } from './ui';
 
 type ChangelogData = { version: string; date: string; changes: string[] }[];
 
@@ -10,8 +10,6 @@ const releaseVersion = /^\d+\.\d+\.\d+$/;
 const loadedRelease = appVersion.replace(/-pr\.\d+$/, '');
 const versionOrder = new Intl.Collator('en', { numeric: true });
 const releaseCheckInterval = 3 * 60_000;
-const editing = '[data-release-editing]';
-const releaseBlockers = `dialog[open], [role="alertdialog"][data-state="open"], ${editing}`;
 
 function ReleaseEntries({ entries }: { entries: ChangelogData }) {
   return (
@@ -83,7 +81,7 @@ export function ReleaseUpdate({ paused }: { paused: boolean }) {
     if (paused || !latest || !node) return;
     const show = () => {
       if (node.open || dismissed.current === latest || document.visibilityState !== 'visible'
-        || document.querySelector(releaseBlockers)) return;
+        || document.querySelector(automaticDialogBlockers)) return;
       node.showModal();
     };
     show();
@@ -111,7 +109,7 @@ export function ReleaseUpdate({ paused }: { paused: boolean }) {
       </section>
       <div className="flex justify-end border-t border-border px-5 py-3">
         <Button onClick={() => {
-          if (document.querySelector(editing)) dialog.current?.close();
+          if (document.querySelector(formEditing)) dialog.current?.close();
           else window.location.reload();
         }}>OK, refresh</Button>
       </div>
