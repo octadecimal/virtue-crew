@@ -1,10 +1,10 @@
 import { useHookstate, type State } from '@hookstate/core';
 import { ArrowRight, CalendarDays, ChevronRight, Pencil, Plus, Trash2, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { meetupDescriptionMaxLength } from '../../server/src/meetup-limits.ts';
 import { AddToCalendar } from './add-to-calendar';
-import { requestError, requireJson, useAction, useResource, type ApiRequest } from './api';
+import { newClientId, requestError, requireJson, useAction, useResource, type ApiRequest } from './api';
 import type { AppContext, Member } from './app-types';
 import { BioReminder } from './bio-reminder';
 import type { Availability } from './free-time';
@@ -268,10 +268,12 @@ export function Meetup() {
 }
 
 function MeetupPage({ id }: { id?: string }) {
-  const { api, member } = useOutletContext<AppContext>();
+  const { api, member, crew } = useOutletContext<AppContext>();
   const resource = useMeetupResource<MeetupDetails>(id);
   const { path, data, error, errorStatus, refresh } = resource;
   const meetup = errorStatus === 404 ? null : data;
+  const [sharing, setSharing] = useState(false);
+  const shareButton = useRef<HTMLButtonElement>(null);
   const choosingReplacement = useHookstate(false);
   const update = useAction();
   const confirmed = meetup?.confirmedStart;
@@ -316,7 +318,17 @@ function MeetupPage({ id }: { id?: string }) {
         </div>
         {!confirmed && meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
       </Intro>
-      {!confirmed && <Link to="/free-time" className="button quiet mb-5">My Free Time</Link>}
+      <div className="mb-5 flex flex-wrap gap-2">
+        {!confirmed && <Link to="/free-time" className="button quiet">My Free Time</Link>}
+        <Button ref={shareButton} variant="quiet" aria-haspopup="dialog" onClick={() => {
+          crew.refresh();
+          setSharing(true);
+        }}>Share to Chat</Button>
+      </div>
+      {sharing && <ShareMeetupDialog meetupId={meetup.id} onClose={() => {
+        setSharing(false);
+        shareButton.current?.focus({ preventScroll: true });
+      }} />}
       {confirmed ? <ConfirmedMeetup path={path} meetup={meetup} start={confirmed} meetingSpot={meetup.meetingSpot} />
         : isOrganizer
           ? <OrganizerMeetup key={JSON.stringify([meetup.startDate, meetup.endDate, meetup.durationMinutes, meetup.meetingSpot])}
@@ -329,6 +341,60 @@ function MeetupPage({ id }: { id?: string }) {
       </footer>
     </>}
   </>;
+}
+
+function ShareMeetupDialog({ meetupId, onClose }: { meetupId: number; onClose: () => void }) {
+  const { api, member, crew } = useOutletContext<AppContext>();
+  const navigate = useNavigate();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useId();
+  const action = useAction();
+  const [destination, setDestination] = useState('crew');
+  const attempts = useRef(new Map<string, string>());
+  const recipients = crew.error ? [] : (crew.data ?? []).filter(person => person.id !== member.id);
+  const peer = recipients.find(person => String(person.id) === destination);
+  const conversation = destination === 'crew' ? 'crew' : peer ? `dm/${peer.id}` : null;
+
+  useLayoutEffect(() => {
+    if (!dialog.current?.open) dialog.current?.showModal();
+  }, []);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!conversation) return;
+    action.run(async () => {
+      const clientId = attempts.current.get(conversation) ?? newClientId();
+      attempts.current.set(conversation, clientId);
+      await api(`/chat/${conversation}/messages`, {
+        method: 'POST', body: { meetupId, clientId }, headers: { 'X-Chat-Member-Id': String(member.id) },
+      });
+      if (!dialog.current?.open) return;
+      dialog.current.close();
+      navigate(conversation === 'crew' ? '/chat' : `/chat/${conversation}`);
+    });
+  }
+
+  return <dialog className="dialog" ref={dialog} aria-labelledby={heading} onClose={onClose}
+    onCancel={event => { if (action.pending) event.preventDefault(); }}>
+    <h2 id={heading}>Share to Chat</h2>
+    <form className="mt-4 grid gap-4" onSubmit={submit}>
+      <Field as="select" label="Conversation" autoFocus value={destination} disabled={action.pending} onChange={event => {
+        setDestination(event.target.value);
+        action.clear();
+      }}>
+        <option value="crew">Crew Chat</option>
+        {recipients.map(person => <option key={person.id} value={person.id}>{person.displayName}</option>)}
+        {!conversation && <option value={destination} disabled>Conversation unavailable</option>}
+      </Field>
+      {!crew.data && !crew.error && <Loading />}
+      {crew.error && <RequestError onRetry={crew.refresh}>{crew.error}</RequestError>}
+      {action.error && <p className="text-error" role="alert">{action.error}</p>}
+      <div className="dialog-actions mt-0">
+        <Button variant="quiet" disabled={action.pending} onClick={() => dialog.current?.close()}>Cancel</Button>
+        <Button type="submit" disabled={!conversation || action.pending}>{action.pending ? 'Sharing…' : 'Share'}</Button>
+      </div>
+    </form>
+  </dialog>;
 }
 
 function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, error }, isOrganizer }: {

@@ -3,7 +3,7 @@ import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, Reac
 import { Link, NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
 import { CalendarDays, Ellipsis, ImagePlus, Pencil, Plus, Send, SmilePlus, Trash2, X } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
-import { requestError, requireJson, sessionChangeKey, useResource, type ApiRequest, type RequestOptions } from './api';
+import { newClientId, requestError, requireJson, sessionChangeKey, useResource, type ApiRequest, type RequestOptions } from './api';
 import type { AppContext, CrewMember, Member, SetMember } from './app-types';
 import { BioReminder } from './bio-reminder';
 import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
@@ -593,14 +593,12 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
   const [sendError, setSendError] = useState('');
   const [draft, setDraft] = useState('');
   const [photo, setPhoto] = useState<string | null>(null);
-  const [meetupId, setMeetupId] = useState<number | null>(null);
-  const [chooseMeetup, setChooseMeetup] = useState(false);
   const [edit, setEdit] = useState<Edit | null>(null);
   const [sending, setSending] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [author, setAuthor] = useState<Author | null>(null);
   const controller = useRef<AbortController | null>(null);
-  const attempt = useRef<{ body: string; photo?: string; meetupId?: number; clientId: string } | null>(null);
+  const attempt = useRef<{ body: string; photo?: string; clientId: string } | null>(null);
   const newestId = useRef<number | null>(null);
   const oldestId = useRef<number | null>(null);
   const inFlightReads = useRef(new Set<Map<number, ChatRow>>());
@@ -618,7 +616,7 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
       setLiveDividerId(null);
     }, editingId);
   const notify = useCallback(() => updates.dispatchEvent(new Event('change')), [updates]);
-  const showMeetups = verified && (chooseMeetup || meetupId !== null || Boolean(messages?.some(row => !row.kind && row.meetupId !== undefined)));
+  const showMeetups = verified && Boolean(messages?.some(row => !row.kind && row.meetupId !== undefined));
   const meetups = useResource<MeetupSummary[]>(showMeetups ? '/meetups' : null, api);
   const refreshMeetups = meetups.refresh;
   useMeetupEvents(refreshMeetups, viewerId, undefined, showMeetups);
@@ -715,8 +713,6 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
     setMessages(null);
     setDraft('');
     setPhoto(null);
-    setMeetupId(null);
-    setChooseMeetup(false);
     setEdit(null);
     refreshCrew();
     notify();
@@ -902,13 +898,9 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
     event.preventDefault();
     const body = draft.trim();
     const signal = controller.current?.signal;
-    if (!verified || (!body && !photo && meetupId === null) || sending || !signal) return;
-    if (attempt.current?.body !== body || attempt.current?.photo !== (photo?.slice(photoPrefix.length) ?? undefined) ||
-      attempt.current?.meetupId !== (meetupId ?? undefined)) {
-      const clientId = crypto.randomUUID?.() ?? Array.from(
-        crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0'),
-      ).join('');
-      attempt.current = { body, ...(photo && { photo: photo.slice(photoPrefix.length) }), ...(meetupId !== null && { meetupId }), clientId };
+    if (!verified || (!body && !photo) || sending || !signal) return;
+    if (attempt.current?.body !== body || attempt.current?.photo !== (photo?.slice(photoPrefix.length) ?? undefined)) {
+      attempt.current = { body, ...(photo && { photo: photo.slice(photoPrefix.length) }), clientId: newClientId() };
     }
     setSending(true);
     setSendError('');
@@ -918,7 +910,6 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
       attempt.current = null;
       setDraft('');
       setPhoto(null);
-      setMeetupId(null);
       notify();
     } catch (error) {
       if (!signal.aborted) {
@@ -947,7 +938,7 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
           onScroll={onScroll} onWheel={onWheel} onKeyDown={onHistoryKey}>
           {unavailable && <RequestError>This conversation is unavailable.</RequestError>}
           {!unavailable && syncError && <RequestError onRetry={notify}>{syncError}</RequestError>}
-          {!chooseMeetup && meetups.error && <RequestError onRetry={meetups.refresh}>{meetups.error}</RequestError>}
+          {meetups.error && <RequestError onRetry={meetups.refresh}>{meetups.error}</RequestError>}
           {!unavailable && !messages && !syncError && <ChatLoading />}
           {messages && hasOlder && <Button variant="quiet" disabled={loadingOlder} onClick={loadOlder}>
             {loadingOlder ? 'Loading…' : 'Load older messages'}
@@ -993,19 +984,7 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
         </div>
       )}
       {messages && <ChatComposer draft={draft} setDraft={setDraft} photo={photo} setPhoto={setPhoto} send={send} sending={sending} error={sendError}
-        meetupId={meetupId} meetup={meetupId === null ? undefined : meetupCards.get(meetupId)} clearMeetup={() => setMeetupId(null)}
-        openMeetups={() => setChooseMeetup(true)}
         crewChat={!peerId} crewMembers={crewMembers} refreshCrew={refreshCrew} isAdmin={isAdmin} />}
-      {chooseMeetup && <ChatChoiceDialog title="Share Meetup" onClose={() => setChooseMeetup(false)}>{close => <>
-        {meetups.error && <RequestError onRetry={meetups.refresh}>{meetups.error}</RequestError>}
-        {!meetups.data && !meetups.error && <Loading />}
-        {!meetups.error && meetups.data?.length === 0 && <p className="text-muted">No meetups to share.</p>}
-        {!meetups.error && meetups.data && meetups.data.length > 0 && <ul className="chat-choices">{meetups.data.map(meetup => (
-          <li key={meetup.id}><Button variant="quiet" onClick={() => { setMeetupId(meetup.id); close(); }}>
-            {meetup.title}<span className="text-muted">{chatMeetupTime(meetup)}</span>
-          </Button></li>
-        ))}</ul>}
-      </>}</ChatChoiceDialog>}
       {author && <ChatAuthorProfile author={author} api={api} viewerId={viewerId} peerId={peerId}
         onClose={() => {
           setAuthor(null);
@@ -1545,16 +1524,11 @@ type MentionPicker = {
   selectedHandle?: string;
 };
 
-function ChatComposer({ draft, setDraft, photo, setPhoto, meetupId, meetup, clearMeetup, openMeetups, send, sending, error,
-  crewChat, crewMembers, refreshCrew, isAdmin }: {
+function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, crewChat, crewMembers, refreshCrew, isAdmin }: {
   draft: string;
   setDraft: (draft: string) => void;
   photo: string | null;
   setPhoto: (photo: string | null) => void;
-  meetupId: number | null;
-  meetup?: MeetupSummary;
-  clearMeetup: () => void;
-  openMeetups: () => void;
   send: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   sending: boolean;
   error: string;
@@ -1729,7 +1703,7 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, meetupId, meetup, clea
 
   const hasDraft = Boolean(draft.trim());
   return (
-    <form className="chat-composer" data-release-editing={Boolean(hasDraft || photo || meetupId !== null || sending) || undefined} onSubmit={event => {
+    <form className="chat-composer" data-release-editing={Boolean(hasDraft || photo || sending) || undefined} onSubmit={event => {
       if (composing.current || preparing) {
         event.preventDefault();
       } else {
@@ -1738,14 +1712,7 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, meetupId, meetup, clea
       }
     }}>
       {photo && <div className="chat-photo-draft"><img src={photo} alt="Photo to send" /><Button variant="quiet" aria-label="Remove photo" title="Remove photo" disabled={sending} onClick={() => setPhoto(null)}><X aria-hidden="true" /></Button></div>}
-      {meetupId !== null && <div className="chat-meetup-draft">
-        <CalendarDays size={18} aria-hidden="true" /><span>{meetup?.title ?? 'Meetup attachment'}</span>
-        <Button variant="quiet" aria-label="Remove meetup" title="Remove meetup" disabled={sending} onClick={clearMeetup}><X aria-hidden="true" /></Button>
-      </div>}
-      <div className="chat-attachments">
-        <Button variant="quiet" aria-label="Attach photo" title="Attach photo" disabled={sending || preparing} onClick={() => fileInput.current?.click()}><ImagePlus aria-hidden="true" /></Button>
-        <Button variant="quiet" aria-label="Share Meetup" title="Share Meetup" aria-haspopup="dialog" disabled={sending} onClick={openMeetups}><CalendarDays aria-hidden="true" /></Button>
-      </div>
+      <Button variant="quiet" aria-label="Attach photo" title="Attach photo" disabled={sending || preparing} onClick={() => fileInput.current?.click()}><ImagePlus aria-hidden="true" /></Button>
       <div className="field relative">
         <span id={label} onClick={() => editor.current?.focus()}>Message</span>
         <span id={`${label}-help`} className="sr-only">
@@ -1805,7 +1772,7 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, meetupId, meetup, clea
         try { setPhoto(await prepareChatPhoto(file)); } catch (error) { setPhotoError(requestError(error).message); } finally { setPreparing(false); }
       }} />
       <Button type="submit" aria-label={sending ? 'Sending…' : 'Send'} title={sending ? 'Sending…' : 'Send'}
-        disabled={(!hasDraft && !photo && meetupId === null) || sending || preparing}><Send aria-hidden="true" /></Button>
+        disabled={(!hasDraft && !photo) || sending || preparing}><Send aria-hidden="true" /></Button>
       {(error || photoError) && <p className="col-span-full text-error" role="alert">{error || photoError}</p>}
     </form>
   );

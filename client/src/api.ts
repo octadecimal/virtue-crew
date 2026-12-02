@@ -22,6 +22,12 @@ export function requireJson<T>(data: T | null): T {
   return data;
 }
 
+export function newClientId() {
+  return crypto.randomUUID?.() ?? Array.from(
+    crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0'),
+  ).join('');
+}
+
 export function requestError(error: unknown) {
   return {
     message: error instanceof Error ? error.message : 'Something went wrong. Try again.',

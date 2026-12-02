@@ -1024,14 +1024,30 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   await expect(external).toHaveAttribute('rel', /noopener/);
   await expect(history.getByRole('link', { name: /javascript/ })).toHaveCount(0);
 
-  const shareMeetup = async (title: string, status: string) => {
-    await page.getByRole('button', { name: 'Share Meetup' }).click();
-    const option = page.getByRole('dialog', { name: 'Share Meetup' }).getByRole('button', { name: new RegExp(title) });
-    await expect(option).toContainText(`${status} · `);
-    await option.click();
-    await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const source = await context.newPage();
+  const shareButton = (tab: Page) => tab.getByRole('button', { name: 'Share to Chat', exact: true });
+  const shareDialog = (tab: Page) => tab.getByRole('dialog', { name: 'Share to Chat' });
+  const destination = (tab: Page) => shareDialog(tab).getByRole('combobox', { name: 'Conversation' });
+  const meetupUrl = `${origin}/meetups/${id}`;
+  await source.goto(meetupUrl);
+  await expect(shareButton(source)).toBeVisible();
+  await shareButton(source).click();
+  await expect(destination(source)).toBeFocused();
+  await expect(destination(source)).toHaveValue('crew');
+  await expect(destination(source).getByRole('option', { name: username, exact: true })).toHaveCount(0);
+  await shareDialog(source).getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(shareDialog(source)).toBeHidden();
+  await expect(shareButton(source)).toBeFocused();
+  const crewHistory = async () => (await (await context.request.get(`${origin}/api/chat/crew/messages`)).json()) as { meetupId?: number }[];
+  expect((await crewHistory()).filter(message => message.meetupId === id)).toHaveLength(0);
+
+  const shareToCrew = async () => {
+    await shareButton(source).click();
+    await shareDialog(source).getByRole('button', { name: 'Share', exact: true }).click();
+    await expect(source).toHaveURL(`${origin}/chat`);
   };
-  await shareMeetup('Saturday Coffee', 'Finding a Time');
+  await shareToCrew();
+  await expect(page.getByRole('button', { name: 'Share Meetup' })).toHaveCount(0);
   const card = history.getByRole('link', { name: 'Saturday Coffee', exact: true });
   await expect(card).toHaveAttribute('href', `/meetups/${id}`);
   await expect(card).toContainText('Finding a Time · ');
@@ -1049,19 +1065,66 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   } })).toBeOK();
   await expect(updatedCard).toContainText('Proposed · ');
   await expect(updatedCard).toContainText('View Meetup / RSVP');
-  await shareMeetup('Sunday Coffee', 'Proposed');
+  await source.goto(meetupUrl);
+  await shareToCrew();
   await expect(updatedCard).toHaveCount(2);
   await expect(updatedCard.last()).toContainText('Proposed · ');
   await expect(updatedCard.last()).toHaveAttribute('href', `/meetups/${id}`);
   await expect(await context.request.post(`${origin}/api/meetups/${id}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
   await expect(updatedCard.first()).toContainText('Confirmed · ');
   await expect(updatedCard.last()).toContainText('Confirmed · ');
-  await shareMeetup('Sunday Coffee', 'Confirmed');
-  await expect(updatedCard).toHaveCount(3);
-  await expect(updatedCard.last()).toContainText('Confirmed · ');
-  await expect(updatedCard.last()).toHaveAttribute('href', `/meetups/${id}`);
+  const admin: { id: number } = await (await context.request.get(`${origin}/api/me`)).json();
+  await using phone = await appBrowser.newPage({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 700 },
+    storageState: await peer.storageState() });
+  await phone.goto(meetupUrl);
+  const shareBounds = await boundingBox(shareButton(phone));
+  expect(shareBounds.x).toBeGreaterThanOrEqual(0);
+  expect(shareBounds.x + shareBounds.width).toBeLessThanOrEqual(320);
+  const dm = `/chat/dm/${admin.id}`;
+  const dmApi = `${origin}/api${dm}/messages`;
+  const accepted = Promise.withResolvers<void>();
+  const dropResponse = Promise.withResolvers<void>();
+  const attemptIds: string[] = [];
+  await phone.route(dmApi, async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const { clientId, ...body } = route.request().postDataJSON();
+    expect(body).toEqual({ meetupId: id });
+    expect(route.request().headers()['x-chat-member-id']).toBe(String(peerId));
+    attemptIds.push(clientId);
+    if (attemptIds.length > 1) return route.continue();
+    await expect(await route.fetch()).toBeOK();
+    accepted.resolve();
+    await dropResponse.promise;
+    await route.abort('failed');
+  });
+  await shareButton(phone).tap();
+  await destination(phone).selectOption({ label: username });
+  const share = shareDialog(phone).getByRole('button', { name: 'Share', exact: true });
+  try {
+    await share.tap();
+    await accepted.promise;
+    await expect(destination(phone)).toBeDisabled();
+    await expect(shareDialog(phone).getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled();
+    await phone.keyboard.press('Escape');
+    await expect(shareDialog(phone)).toBeVisible();
+  } finally {
+    dropResponse.resolve();
+  }
+  await expect(shareDialog(phone).getByRole('alert')).toBeVisible();
+  await expect(destination(phone)).toHaveValue(String(admin.id));
+  await share.tap();
+  await expect(phone).toHaveURL(`${origin}${dm}`);
+  expect(attemptIds).toHaveLength(2);
+  expect(attemptIds[0]).toBeTruthy();
+  expect(attemptIds[1]).toBe(attemptIds[0]);
+  const privateCard = phone.getByRole('log').getByRole('link', { name: 'Sunday Coffee', exact: true });
+  await expect(privateCard).toHaveCount(1);
+  await expect(privateCard).toContainText('Confirmed · ');
+  await expect(privateCard).toHaveAttribute('href', `/meetups/${id}`);
+  await expect(phone.getByRole('button', { name: 'Share Meetup' })).toHaveCount(0);
   await expect(await context.request.delete(`${origin}/api/meetups/${id}`)).toBeOK();
-  await expect(history.getByText('Meetup unavailable', { exact: true })).toHaveCount(3);
+  await expect(history.getByText('Meetup unavailable', { exact: true })).toHaveCount(2);
+  await expect(phone.getByRole('log').getByText('Meetup unavailable', { exact: true })).toHaveCount(1);
   await expect(history.getByRole('link', { name: 'Sunday Coffee', exact: true })).toHaveCount(0);
   const { createdAt }: { createdAt: number } = await linkMessage.json();
   const nextDay = await page.evaluate(timestamp => {

@@ -529,20 +529,8 @@
     @apply grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-2 border-t border-border pt-2;
   }
 
-  .chat-attachments {
-    @apply flex items-center gap-1;
-  }
-
-  .chat-attachments .button {
-    @apply min-w-[44px] px-2;
-  }
-
   .chat-meetup-card {
     @apply my-1 flex items-start gap-2 rounded-lg border border-border bg-card p-2 text-sm text-muted;
-  }
-
-  .chat-meetup-draft {
-    @apply col-span-full flex items-center gap-2 text-sm;
   }
 
   .chat-editor {
