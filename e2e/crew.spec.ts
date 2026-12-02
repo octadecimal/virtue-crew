@@ -579,9 +579,11 @@ app('message actions preserve a draft and reconcile older messages after reconne
     await member.setOffline(true);
     await expect(memberPage.getByText('Reconnecting to chat…')).toBeVisible();
     await expect(editor).toHaveCount(0);
+    await expect(await context.request.put(`${path}/${id}/reactions/${encodeURIComponent('🎉')}`)).toBeOK();
     await member.setOffline(false);
     await expect(editor).toHaveValue('Discard this edit');
     await expect(draft).toHaveText('Unsent draft');
+    await expect(row.getByRole('button', { name: 'Celebrate, 1 reaction' })).toHaveAttribute('aria-pressed', 'false');
     await row.getByRole('button', { name: 'Cancel' }).click();
     await expect(edit).toBeFocused();
     await memberPage.keyboard.press('Enter');
@@ -637,6 +639,139 @@ app('message actions preserve a draft and reconcile older messages after reconne
   }
 });
 
+app('desktop chat reactions stay live and show who reacted', async ({ app, page, context, appBrowser: browser }) => {
+  const { origin } = app;
+  const member = await browser.newContext();
+  const releaseEdit = Promise.withResolvers<void>();
+  const releaseReaction = Promise.withResolvers<void>();
+  const releaseFailure = Promise.withResolvers<void>();
+  try {
+    await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await createViewer(context, member, origin, 'desktop-reactions', 'Sam');
+    const path = `${origin}/api/chat/crew/messages`;
+    const sent = await context.request.post(path, { data: { body: 'React to this', clientId: 'react' } });
+    await expect(sent).toBeOK();
+    const { id } = await sent.json();
+    const peerPage = await member.newPage();
+    await Promise.all([page.goto(`${origin}/chat`), peerPage.goto(`${origin}/chat`)]);
+    const row = peerPage.getByRole('log').getByRole('listitem').filter({ hasText: 'React to this' });
+    const own = page.getByRole('log').getByRole('listitem').filter({ hasText: 'React to this' });
+    await expect(peerPage.getByText('Reconnecting to chat…')).toHaveCount(0);
+    await expect(page.getByText('Reconnecting to chat…')).toHaveCount(0);
+    const join = peerPage.getByRole('listitem').filter({ hasText: 'Sam joined the crew.' });
+    await expect(join).toBeVisible();
+    await expect(join.getByRole('button')).toHaveCount(0);
+    await expect(row.getByRole('button', { name: /Edit message|Delete message/ })).toHaveCount(0);
+
+    const open = row.getByRole('button', { name: 'Add reaction' });
+    await open.focus();
+    await peerPage.keyboard.press('Enter');
+    const picker = peerPage.getByRole('dialog', { name: 'Add reaction' });
+    const options = picker.getByRole('group', { name: 'Choose a reaction' });
+    const thumb = options.getByRole('button', { name: 'Thumbs up' });
+    await expect(options.getByRole('button')).toHaveText(['👍', '❤️', '😂', '🎉', '😮', '🙏']);
+    const [optionBox, emojiBox] = await Promise.all([boundingBox(thumb), boundingBox(thumb.locator('span'))]);
+    expect(Math.abs(optionBox.x + optionBox.width / 2 - emojiBox.x - emojiBox.width / 2)).toBeLessThanOrEqual(1);
+    expect(Math.abs(optionBox.y + optionBox.height / 2 - emojiBox.y - emojiBox.height / 2)).toBeLessThanOrEqual(1);
+    await peerPage.route('**/reactions/*', route => route.fulfill({ status: 503, json: { message: 'Reaction unavailable.' } }), { times: 1 });
+    await thumb.click();
+    await expect(picker.getByRole('alert')).toHaveText('Reaction unavailable.');
+    await expect(thumb).toHaveAttribute('aria-pressed', 'false');
+    await thumb.click();
+    await expect(picker).toHaveCount(0);
+    await expect(open).toBeFocused();
+    const single = { name: 'Thumbs up, 1 reaction', exact: true };
+    await expect(row.getByRole('button', single)).toHaveAttribute('aria-pressed', 'true');
+    await expect(own.getByRole('button', single)).toHaveAttribute('aria-pressed', 'false');
+    await expect(row.getByText(/\(Edited\)/)).toHaveCount(0);
+    await own.getByRole('button', single).click();
+    const double = { name: 'Thumbs up, 2 reactions', exact: true };
+    await expect(row.getByRole('button', double)).toHaveAttribute('aria-pressed', 'true');
+    await expect(row.getByRole('button', double)).toHaveAttribute('title', `${username}, Sam`);
+
+    await open.click();
+    await picker.getByRole('button', { name: 'View reactions' }).click();
+    const names = peerPage.getByRole('dialog', { name: 'Reactions', exact: true });
+    await expect(names.getByRole('heading', { name: 'Thumbs up' })).toBeVisible();
+    await expect(names.getByRole('list').last().getByRole('listitem')).toHaveText([username, 'Sam']);
+    await expect(names.getByRole('button', { name: 'Close' })).toBeFocused();
+    await peerPage.keyboard.press('Escape');
+    await expect(names).toHaveCount(0);
+    await expect(open).toBeFocused();
+    await row.getByRole('button', double).click();
+    await expect(row.getByRole('button', single)).toHaveAttribute('aria-pressed', 'false');
+    await expect(row.getByRole('button', single)).toHaveAttribute('title', username);
+    await expect(own.getByRole('button', single)).toHaveAttribute('aria-pressed', 'true');
+
+    const editPath = `${path}/${id}`;
+    await page.route(editPath, async route => {
+      const response = await route.fetch();
+      await releaseEdit.promise;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    await own.getByRole('button', { name: 'Edit message' }).click();
+    const editor = own.getByRole('textbox', { name: 'Edit message' });
+    await editor.fill('React to this, edited');
+    await own.getByRole('button', { name: 'Save' }).click();
+    await expect(row.getByText('React to this, edited', { exact: true })).toBeVisible();
+    await row.getByRole('button', single).click();
+    await expect(own.getByRole('button', double)).toBeVisible();
+    releaseEdit.resolve();
+    await expect(editor).toHaveCount(0);
+    await expect(own.getByRole('button', double)).toHaveAttribute('aria-pressed', 'true');
+
+    await peerPage.route('**/reactions/*', route => route.fulfill({ status: 503, json: { message: 'Reaction unavailable.' } }), { times: 1 });
+    await row.getByRole('button', double).click();
+    await expect(picker.getByRole('alert')).toHaveText('Reaction unavailable.');
+    await picker.getByRole('button', { name: 'Cancel' }).click();
+    await expect(row.getByRole('button', double)).toBeFocused();
+
+    const celebratePath = `${path}/${id}/reactions/${encodeURIComponent('🎉')}`;
+    await expect(await context.request.put(celebratePath)).toBeOK();
+    const celebrate = row.getByRole('button', { name: 'Celebrate, 1 reaction' });
+    await celebrate.focus();
+    await expect(await context.request.delete(celebratePath)).toBeOK();
+    await expect(celebrate).toHaveCount(0);
+    await expect(open).toBeFocused();
+
+    const reactionStarted = Promise.withResolvers<void>();
+    await peerPage.route('**/reactions/*', async route => {
+      reactionStarted.resolve();
+      await releaseReaction.promise;
+      await route.continue();
+    }, { times: 1 });
+    await open.click();
+    await picker.getByRole('button', { name: 'Celebrate', exact: true }).click();
+    await reactionStarted.promise;
+    await picker.getByRole('button', { name: 'Cancel' }).click();
+    await open.click();
+    releaseReaction.resolve();
+    await expect(row.getByRole('button', { name: 'Celebrate, 1 reaction' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(picker).toBeVisible();
+    await expect(picker.getByRole('button', { name: 'Celebrate', exact: true })).not.toHaveAttribute('aria-disabled', 'true');
+    await picker.getByRole('button', { name: 'Cancel' }).click();
+    const failureStarted = Promise.withResolvers<void>();
+    await peerPage.route('**/reactions/*', async route => {
+      failureStarted.resolve();
+      await releaseFailure.promise;
+      await route.fulfill({ status: 503, json: { message: 'Reaction unavailable.' } });
+    }, { times: 1 });
+    await row.getByRole('button', double).click();
+    await failureStarted.promise;
+    const composer = peerPage.getByRole('textbox', { name: 'Message', exact: true });
+    await composer.fill('Still typing');
+    releaseFailure.resolve();
+    await expect(row.getByRole('alert')).toHaveText('Reaction unavailable.');
+    await expect(picker).toHaveCount(0);
+    await expect(composer).toBeFocused();
+  } finally {
+    releaseEdit.resolve();
+    releaseReaction.resolve();
+    releaseFailure.resolve();
+    await member.close();
+  }
+});
+
 app('touch swipes leave DMs alone and a long press opens the message action sheet', async ({ app, appBrowser: browser }) => {
   const phone = { viewport: { width: 320, height: 660 }, hasTouch: true, isMobile: true };
   const mobile = await browser.newContext(phone);
@@ -645,7 +780,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
   const { origin } = app;
 
   async function expectActionRow(sheet: Locator, labels: string[]) {
-    const buttons = sheet.getByRole('button');
+    const buttons = sheet.locator('.dialog-actions').getByRole('button');
     await expect(buttons).toHaveText(labels);
     const boxes = await Promise.all(labels.map(label => boundingBox(sheet.getByRole('button', { name: label, exact: true }))));
     const first = boxes[0];
@@ -663,8 +798,8 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     }
   }
 
-  async function messagePoint(log: Locator) {
-    return log.getByText(/A direct message/).evaluate(body => {
+  async function messagePoint(body: Locator) {
+    return body.evaluate(body => {
       const message = body.getBoundingClientRect();
       const viewport = body.closest('.chat-history')!.getBoundingClientRect();
       const x = (message.left + message.right) / 2;
@@ -703,7 +838,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     const scrollTop = () => swipeLog.evaluate(node => node.scrollTop);
     await expect.poll(scrollTop).toBe(0);
     const swipeSession = await mobile.newCDPSession(swipePage);
-    const swipe = await messagePoint(swipeLog);
+    const swipe = await messagePoint(swipeLog.getByText(/A direct message/));
     await swipeSession.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [swipe] });
     await swipeSession.send('Input.dispatchTouchEvent', {
       type: 'touchMove', touchPoints: [{ x: swipe.x, y: swipe.y - 90 }],
@@ -722,19 +857,73 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await expect(touchPage.getByText('Press and hold a message for actions.')).toBeVisible();
     await expect(touchPage.getByText('Reconnecting to chat…')).toHaveCount(0);
     const log = touchPage.getByRole('log');
+    await log.press('Home');
+    const initialScroll = () => log.evaluate(node => node.scrollTop);
+    await expect.poll(initialScroll).toBe(0);
     const holdSession = await mobile.newCDPSession(touchPage);
     const sheet = touchPage.getByRole('dialog', { name: 'Message actions' });
-    await holdSession.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [await messagePoint(log)] });
-    await expect(sheet).toBeVisible();
-    await holdSession.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await expect(sheet).toBeVisible();
+    async function holdMessage(session: typeof holdSession, body: Locator, actionSheet: Locator) {
+      await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [await messagePoint(body)] });
+      await expect(actionSheet).toBeVisible();
+      await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(actionSheet).toBeVisible();
+    }
+    const body = log.getByText(/A direct message/);
+    await holdMessage(holdSession, body, sheet);
     await expect(sheet.getByText(/A direct message/)).toHaveCount(0);
     await expect(sheet).not.toHaveAttribute('aria-describedby');
     await expectActionRow(sheet, ['Edit', 'Delete', 'Cancel']);
-    const sheetEdit = sheet.getByRole('button', { name: 'Edit', exact: true });
     const sheetBox = await boundingBox(sheet);
     expect(sheetBox.y + sheetBox.height).toBeCloseTo(660, 0);
-    await sheetEdit.tap();
+    const heart = sheet.getByRole('button', { name: 'Heart', exact: true });
+    expect((await boundingBox(heart)).width).toBeGreaterThanOrEqual(44);
+    await heart.tap();
+    await expect(sheet).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Heart, 1 reaction' })).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(initialScroll).toBe(0);
+    await expect(touchPage.getByRole('textbox', { name: 'Message', exact: true })).not.toBeFocused();
+    const mobileMore = log.getByRole('button', { name: 'Message actions' });
+    expect((await boundingBox(mobileMore)).width).toBeLessThanOrEqual(1);
+    await holdMessage(holdSession, body, sheet);
+    const viewReactions = sheet.getByRole('button', { name: 'View reactions' });
+    const emojiRow = sheet.getByRole('group', { name: 'Choose a reaction' });
+    await expect(emojiRow.getByRole('button')).toHaveCount(6);
+    for (const width of [390, phone.viewport.width]) {
+      await touchPage.setViewportSize({ ...phone.viewport, width });
+      const row = await boundingBox(emojiRow);
+      const view = await boundingBox(viewReactions);
+      const options = await Promise.all((await emojiRow.getByRole('button').all()).map(boundingBox));
+      const first = options[0];
+      const last = options[options.length - 1];
+      expect(view.x).toBeCloseTo(row.x, 0);
+      expect(view.width).toBeCloseTo(row.width, 0);
+      expect(first.x).toBeCloseTo(row.x, 0);
+      expect(last.x + last.width).toBeCloseTo(row.x + row.width, 0);
+      const gap = options[1].x - first.x - first.width;
+      for (let index = 1; index < options.length; index++) {
+        const previous = options[index - 1];
+        expect(options[index].y).toBeCloseTo(first.y, 0);
+        expect(options[index].x - previous.x - previous.width).toBeCloseTo(gap, 0);
+      }
+    }
+    await viewReactions.tap();
+    const names = touchPage.getByRole('dialog', { name: 'Reactions', exact: true });
+    await expect(names.getByText('Morgan', { exact: true })).toBeVisible();
+    await names.getByRole('button', { name: 'Close' }).tap();
+    await expect(mobileMore).toBeFocused();
+    const chip = log.getByRole('button', { name: 'Heart, 1 reaction' });
+    await expect(chip).toHaveAttribute('aria-pressed', 'true');
+    const chipBox = await boundingBox(chip);
+    expect(chipBox.height).toBeLessThan(32);
+    expect(chipBox.width).toBeGreaterThan(chipBox.height);
+    await log.press('End');
+    await chip.tap();
+    await expect(chip).toHaveCount(0);
+    await expect.poll(() => log.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThanOrEqual(2);
+    await log.press('Home');
+    await expect.poll(initialScroll).toBe(0);
+    await holdMessage(holdSession, body, sheet);
+    await sheet.getByRole('button', { name: 'Edit', exact: true }).tap();
     const editor = log.getByRole('textbox', { name: 'Edit message' });
     await expect(editor).toBeFocused();
     const topGap = () => editor.evaluate(input =>
@@ -760,8 +949,8 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await expect(editor).toHaveCount(0);
     await expect.poll(() => log.evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
     await expect(page.getByRole('log').getByText('Edited in the DM', { exact: true })).toBeVisible();
-    await page.getByRole('log').getByRole('button', { name: 'Message actions' }).press('Enter');
     const moderationSheet = page.getByRole('dialog', { name: 'Message actions' });
+    await holdMessage(await moderator.newCDPSession(page), page.getByText('Edited in the DM', { exact: true }), moderationSheet);
     await expectActionRow(moderationSheet, ['Delete', 'Cancel']);
     await expect(moderationSheet.getByText('Edited in the DM', { exact: true })).toHaveCount(0);
     await page.touchscreen.tap(10, 10);
@@ -1119,6 +1308,31 @@ app('chat photos can be removed and viewed without overflow', async ({ app, page
     await page.getByRole('button', { name: 'Close photo' }).click();
     await expect(viewer).toHaveCount(0);
   }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const row = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'View photo' }) }).last();
+  const photo = row.getByRole('button', { name: 'View photo' });
+  await row.hover();
+  await row.getByRole('button', { name: 'Add reaction' }).click();
+  await page.getByRole('dialog', { name: 'Add reaction' }).getByRole('button', { name: 'Celebrate' }).click();
+  const reaction = row.getByRole('button', { name: 'Celebrate, 1 reaction' });
+  await expect(reaction).toHaveAttribute('aria-pressed', 'true');
+  await expect(photo).toBeVisible();
+  await row.hover();
+  await row.getByRole('button', { name: 'Edit message' }).click();
+  await row.getByRole('textbox', { name: 'Edit message' }).fill('Photo caption @all');
+  await row.getByRole('button', { name: 'Save' }).click();
+  const edited = page.getByRole('listitem').filter({ hasText: 'Photo caption @all' });
+  await expect(edited.getByText('@all', { exact: true })).toHaveJSProperty('tagName', 'STRONG');
+  await expect(edited.getByRole('button', { name: 'View photo' })).toBeVisible();
+  await expect(edited.getByRole('button', { name: 'Celebrate, 1 reaction' })).toHaveAttribute('aria-pressed', 'true');
+  await edited.hover();
+  await edited.getByRole('button', { name: 'Delete message' }).click();
+  await page.getByRole('alertdialog', { name: 'Delete message?' }).getByRole('button', { name: 'Delete message' }).click();
+  const removed = page.getByRole('listitem').filter({ hasText: 'Message Deleted' });
+  await expect(removed).toBeVisible();
+  await expect(removed.getByRole('button', { name: 'View photo' })).toHaveCount(0);
+  await expect(removed.getByRole('group', { name: 'Reactions' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'View photo' })).toHaveCount(1);
 });
 
 app('the chat composer keeps plain-text edits through a retry and sends a message once', async ({ app, page, context }) => {
