@@ -8,7 +8,8 @@ import { useAction } from './api';
 
 export const appVersion = import.meta.env.VITE_APP_VERSION || `${version}-dev`;
 export const formEditing = '[data-release-editing]';
-export const automaticDialogBlockers = `dialog[open], :is([role="dialog"], [role="alertdialog"])[data-state="open"], ${formEditing}`;
+export const openDialogs = 'dialog[open], :is([role="dialog"], [role="alertdialog"])[data-state="open"]';
+export const automaticDialogBlockers = `${openDialogs}, ${formEditing}`;
 
 export function Brand({ to }: { to?: To }) {
   const name = <><span className="brand-mark" aria-hidden="true">✳</span>Virtue Crew</>;
