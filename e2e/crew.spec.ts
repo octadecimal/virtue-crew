@@ -917,10 +917,12 @@ app('chat shows unread counts on both layouts and resumes a long direct conversa
   const jump = page.getByRole('button', { name: 'Jump to bottom' });
   await expect(jump).toContainText(/\d+ new/);
   await history.evaluate(node => { node.scrollTop = node.scrollHeight; });
-  await expect(history.getByText('Unread message 55', { exact: true })).toBeInViewport();
+  const lastReadMessage = history.getByText('Unread message 55', { exact: true });
+  await expect(lastReadMessage).toBeInViewport();
   await expect(threadLink(page)).toHaveAccessibleDescription('');
 
-  const bottom = await history.evaluate(node => node.scrollTop);
+  const messageTop = (await boundingBox(lastReadMessage)).y;
+  const afterDivider = history.getByRole('separator', { name: 'New Messages' }).locator('+ li');
   await page.evaluate(() => {
     // Chromium's headless focus emulation keeps every Playwright page focused.
     Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false });
@@ -930,13 +932,18 @@ app('chat shows unread counts on both layouts and resumes a long direct conversa
     await expect(await peer.request.post(`${origin}/api/chat/dm/${viewer.id}/messages`, {
       data: { body: `While away ${index}`, clientId: `away-${index}` },
     })).toBeOK();
+    if (index === 1) {
+      await expect(afterDivider).toContainText('While away 1');
+      // The scroll anchor uses rounded row offsets under CSS zoom.
+      expect(Math.abs((await boundingBox(lastReadMessage)).y - messageTop)).toBeLessThanOrEqual(1);
+    }
   }
   const final = history.getByText('While away 10', { exact: true });
   await expect(final).toBeAttached();
   await expect(threadLink(page)).toHaveAccessibleDescription('10 unread messages');
-  expect(await history.evaluate(node => node.scrollTop)).toBeCloseTo(bottom, 0);
+  expect(Math.abs((await boundingBox(lastReadMessage)).y - messageTop)).toBeLessThanOrEqual(1);
   await expect(final).not.toBeInViewport();
-  await expect(history.getByRole('separator', { name: 'New Messages' }).locator('+ li')).toContainText('While away 1');
+  await expect(afterDivider).toContainText('While away 1');
   await page.evaluate(() => {
     Reflect.deleteProperty(document, 'hasFocus');
     window.dispatchEvent(new Event('focus'));

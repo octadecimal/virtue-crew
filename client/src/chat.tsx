@@ -454,7 +454,7 @@ function canReadTimeline() {
 }
 
 function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: boolean, resumeId: number | null,
-  onJump: () => void, editingId?: number) {
+  dividerId: number | null, onJump: () => void, editingId?: number) {
   const history = useRef<HTMLDivElement>(null);
   const messageList = useRef<HTMLUListElement>(null);
   const oldest = useRef<HTMLLIElement>(null);
@@ -505,6 +505,7 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
     lastScroll.current = { node, top: node.scrollTop, height: node.scrollHeight, viewport: node.clientHeight };
   }, [touchEditId]);
 
+  // Moving the unread divider can shift rows without resizing the list.
   useLayoutEffect(() => {
     const node = history.current;
     const previous = previousMessages.current;
@@ -525,7 +526,7 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
       && lastScroll.current?.node === node);
     previousMessages.current = messages;
     if (node) restorePosition(node, { smooth });
-  }, [messages, hasOlder, visible, resumeId, restorePosition]);
+  }, [messages, hasOlder, visible, resumeId, dividerId, restorePosition]);
 
   useLayoutEffect(() => {
     const node = history.current;
@@ -651,11 +652,12 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
   const readPath = path.replace(/\/messages$/, '/read');
   const firstUnreadId = summary?.firstUnreadId;
   const unread = summary?.unreadCount ?? 0;
+  const dividerId = liveDividerId ?? resumeId;
   const original = replyToId !== null && messages?.find(message => message.id === replyToId);
   const replyDraft: ReplyQuote | null = replyToId === null ? null
     : original && original.kind !== 'member-joined' ? quoteOf(original) : { id: replyToId, deleted: true };
   const { history, messageList, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, jumpTo, pause } =
-    useChatScroll(messages, hasOlder, verified, resumeId, () => {
+    useChatScroll(messages, hasOlder, verified, resumeId, dividerId, () => {
       setResumeId(null);
       setLiveDividerId(null);
     }, editingId);
@@ -669,13 +671,12 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
   useLayoutEffect(() => {
     if (firstUnreadId === null && previousUnread.current !== null) rearmDivider.current = true;
     if (firstUnreadId !== undefined) previousUnread.current = firstUnreadId;
-    const divider = liveDividerId ?? resumeId;
-    if (following || (divider !== null && !rearmDivider.current) || firstUnreadId == null || divider === firstUnreadId ||
+    if (following || (dividerId !== null && !rearmDivider.current) || firstUnreadId == null || dividerId === firstUnreadId ||
       !messages?.some(message => message.id === firstUnreadId)) return;
     rememberViewport();
     rearmDivider.current = false;
     setLiveDividerId(firstUnreadId);
-  }, [firstUnreadId, following, liveDividerId, messages, rememberViewport, resumeId]);
+  }, [dividerId, firstUnreadId, following, messages, rememberViewport]);
 
   useEffect(() => {
     const node = history.current;
@@ -1007,7 +1008,6 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
   yesterday.setDate(today.getDate() - 1);
   const todayLabel = today.toDateString();
   const yesterdayLabel = yesterday.toDateString();
-  const dividerId = liveDividerId ?? resumeId;
   return (
     <>
       <div className="chat-timeline">
