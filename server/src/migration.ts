@@ -666,13 +666,20 @@ export class DeviceCheckinTimeZones1760000000023 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query("ALTER TABLE push_subscriptions ADD COLUMN time_zone TEXT NOT NULL DEFAULT 'America/Los_Angeles'");
     await db.query(`CREATE TABLE push_checkin_slots (
-      session_hash TEXT PRIMARY KEY REFERENCES sessions(token_hash) ON DELETE CASCADE,
-      last_slot INTEGER NOT NULL
+      session_hash TEXT NOT NULL REFERENCES sessions(token_hash) ON DELETE CASCADE,
+      slot INTEGER NOT NULL,
+      PRIMARY KEY (session_hash, slot)
     )`);
+    await db.query(`CREATE TRIGGER push_checkin_zone_changed AFTER UPDATE OF time_zone ON push_subscriptions
+      WHEN OLD.time_zone <> NEW.time_zone
+      BEGIN
+        DELETE FROM push_jobs WHERE subscription_id = NEW.id AND category = 'checkin';
+      END
+    `);
     const [previous]: { last_slot: number }[] = await db.query('SELECT last_slot FROM push_checkin_schedule WHERE id = 1');
     if (previous) {
       await db.query(`
-        INSERT INTO push_checkin_slots(session_hash, last_slot)
+        INSERT INTO push_checkin_slots(session_hash, slot)
         SELECT p.session_hash, ? FROM push_subscriptions p
         WHERE EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = 'checkin')
       `, [wallMinute(previous.last_slot, 'America/Los_Angeles')]);
@@ -680,6 +687,7 @@ export class DeviceCheckinTimeZones1760000000023 implements MigrationInterface {
   }
 
   async down(db: QueryRunner) {
+    await db.query('DROP TRIGGER push_checkin_zone_changed');
     await db.query('DROP TABLE push_checkin_slots');
     await db.query('ALTER TABLE push_subscriptions DROP COLUMN time_zone');
   }

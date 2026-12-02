@@ -283,13 +283,79 @@ test('check-in reminders follow each device’s wall time and send once per loca
   await pollAt('2026-03-10T01:30:00Z', 6);
 
   await db.run(async tx => {
-    await tx.query('UPDATE sessions SET expires_at = ? WHERE token_hash = ?', [at('2026-11-03T00:00:00Z'), tokenHash(pacific.token)]);
+    await tx.query('UPDATE sessions SET expires_at = ? WHERE token_hash = ?', [at('2026-11-04T00:00:00Z'), tokenHash(pacific.token)]);
     await tx.query('UPDATE push_subscriptions SET categories = ? WHERE endpoint = ?', ['["checkin"]', pacific.push.endpoint]);
   });
   await pollAt('2026-10-31T15:30:00Z', 7);
   await pollAt('2026-11-01T15:30:00Z', 7);
   await pollAt('2026-11-01T16:30:00Z', 8);
+  await reportZone(pacific.token, 'Asia/Tokyo');
+  await pollAt('2026-11-02T09:30:00Z', 9);
+  await reportZone(pacific.token, 'America/Los_Angeles');
+  await pollAt('2026-11-02T16:30:00Z', 10);
+  await pollAt('2026-11-02T16:30:09Z', 10);
+  await pollAt('2026-11-03T02:30:00Z', 10);
 });
+
+for (const route of ['activity', 'preferences'] as const) {
+  test(`time zone changes through ${route} cancel only this device's pending check-ins`, async t => {
+    const slot = Date.parse('2026-07-02T15:30:00Z');
+    t.mock.timers.enable({ apis: ['Date'], now: slot });
+    const app = await createApp(':memory:');
+    t.after(() => app.close());
+    const db = app.get<InstanceType<typeof Database>>(Database);
+    const worker = app.get<InstanceType<typeof Notifications>>(Notifications);
+    t.mock.method(worker, 'onApplicationBootstrap', () => {});
+    const [first, second] = await seed(db);
+    const device = subscription('timezone-change');
+    const other = subscription('timezone-unchanged');
+    await app.listen(0, '127.0.0.1');
+    const origin = await app.getUrl();
+    const fetchLocal = globalThis.fetch;
+    const post = (path: string, token: string, memberId: string, timeZone: string, body?: unknown) => fetchLocal(`${origin}/api/${path}`, {
+      method: 'POST',
+      headers: {
+        Origin: origin, Cookie: `virtue_session=${token}`, 'Content-Type': 'application/json',
+        'X-Activity-Member-Id': memberId, 'X-Notification-Member-Id': memberId, 'X-Notification-Time-Zone': timeZone,
+      },
+      body: JSON.stringify(body),
+    });
+    const prefs = (token: string, memberId: string, push: typeof device, timeZone: string) =>
+      post('notifications/preferences', token, memberId, timeZone, { subscription: push, category: 'all', enabled: true, timeZone });
+    const updateZone = (timeZone: string) => route === 'activity'
+      ? post('auth/activity', first, '1', timeZone)
+      : prefs(first, '1', device, timeZone);
+    assert.equal((await prefs(first, '1', device, 'America/Los_Angeles')).status, 200);
+    assert.equal((await prefs(second, '2', other, 'America/Los_Angeles')).status, 200);
+    await db.run(tx => queueNotification(tx, 1, 'direct', {
+      title: 'New message', body: 'Hello', url: '/chat/dm/2', tag: 'direct-queued',
+    }, slot + 60_000));
+
+    const attempted: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      attempted.push(url);
+      return new Response(null, { status: 503 });
+    });
+    await worker.deliverPending();
+    assert.deepEqual(attempted.sort(), [device.endpoint, other.endpoint].sort());
+    const pending = () => db.run(tx => tx.query(`
+      SELECT p.endpoint, j.category FROM push_jobs j JOIN push_subscriptions p ON p.id = j.subscription_id
+      ORDER BY p.endpoint, j.category
+    `));
+    const direct = { endpoint: device.endpoint, category: 'direct' };
+    const otherCheckin = { endpoint: other.endpoint, category: 'checkin' };
+    assert.ok((await updateZone('America/Los_Angeles')).ok);
+    assert.deepEqual(await pending(), [{ endpoint: device.endpoint, category: 'checkin' }, direct, otherCheckin]);
+    assert.ok((await updateZone('America/New_York')).ok);
+    assert.deepEqual(await pending(), [direct, otherCheckin]);
+    assert.ok((await updateZone('America/Los_Angeles')).ok);
+    attempted.length = 0;
+    t.mock.timers.setTime(slot + 15_000);
+    await worker.deliverPending();
+    assert.deepEqual(attempted, [other.endpoint]);
+    assert.deepEqual(await pending(), [direct, otherCheckin]);
+  });
+}
 
 test('upgrading check-in reminders retains the previous slot for opted-in devices', async t => {
   const slot = Date.parse('2026-07-02T01:30:00Z');

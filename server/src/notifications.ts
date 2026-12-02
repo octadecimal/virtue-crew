@@ -303,15 +303,14 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
         title: 'Daily check-in', body: 'Take a moment to check in with your crew.', url: '/chat', tag,
       };
       // Keep the local slot per session so time zone changes and subscription replacement cannot replay it.
-      const unclaimed = `FROM push_subscriptions p LEFT JOIN push_checkin_slots c ON c.session_hash = p.session_hash
-        WHERE p.time_zone = ? AND ${checkinOptedIn} AND (c.last_slot IS NULL OR c.last_slot < ?)`;
+      const unclaimed = `FROM push_subscriptions p WHERE p.time_zone = ? AND ${checkinOptedIn}
+        AND NOT EXISTS (SELECT 1 FROM push_checkin_slots c WHERE c.session_hash = p.session_hash AND c.slot = ?)`;
       await tx.query(`
         INSERT INTO push_jobs(subscription_id, member_id, category, tag, payload, deliver_at, expires_at, available_at)
         SELECT p.id, p.member_id, 'checkin', ?, json_set(?, '$.memberId', p.member_id), ?, ?, ? ${unclaimed}
       `, [tag, JSON.stringify(payload), slot, slot + checkinWindow, now, time_zone, localSlot]);
       await tx.query(`
-        INSERT INTO push_checkin_slots(session_hash, last_slot) SELECT p.session_hash, ? ${unclaimed}
-        ON CONFLICT(session_hash) DO UPDATE SET last_slot = excluded.last_slot
+        INSERT INTO push_checkin_slots(session_hash, slot) SELECT p.session_hash, ? ${unclaimed}
       `, [localSlot, time_zone, localSlot]);
     }
   }
