@@ -53,7 +53,8 @@ export function Intro({ eyebrow, title, children, summary }: IntroProps) {
 
 type FieldProps = { label: ReactNode; optional?: boolean; hint?: ReactNode } & (
   ({ as?: 'input' } & ComponentPropsWithoutRef<'input'>) |
-  ({ as: 'textarea' } & ComponentPropsWithoutRef<'textarea'>)
+  ({ as: 'textarea' } & ComponentPropsWithoutRef<'textarea'>) |
+  ({ as: 'select' } & ComponentPropsWithoutRef<'select'>)
 );
 
 export function Field({ label, optional, hint, ...control }: FieldProps) {
@@ -63,6 +64,9 @@ export function Field({ label, optional, hint, ...control }: FieldProps) {
   if (control.as === 'textarea') {
     const { as, ...props } = control;
     input = <textarea {...props} {...description} />;
+  } else if (control.as === 'select') {
+    const { as, ...props } = control;
+    input = <select className="control" {...props} {...description} />;
   } else {
     const { as, ...props } = control;
     input = <input {...props} {...description} />;

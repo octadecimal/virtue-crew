@@ -226,7 +226,7 @@ function Crew() {
           <div className="crew-summary">
             <div>
               <strong>{data.filter((person) => person.availableToChat).length} available to call</strong>
-              <p className="hint mt-1">Based on shared Pacific-time availability</p>
+              <p className="hint mt-1">Based on shared availability</p>
             </div>
             <span className="hint whitespace-nowrap">{memberCount(data.length)}</span>
           </div>

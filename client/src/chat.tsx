@@ -10,7 +10,7 @@ import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profi
 import { ModerationReason } from './moderation';
 import { pushUnavailable } from './notifications';
 import { useRandomReminder, useReminderDismissal } from './reminders';
-import { pacificTimestamp } from './time.ts';
+import { localTimestamp } from './time.ts';
 import { Avatar, Button, Loading, RequestError } from './ui';
 
 const pageSize = 50;
@@ -901,7 +901,7 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
       )}
       <time dateTime={new Date(stamp).toISOString()}>
         {deletedAt && `Deleted by ${deletedByName} · `}
-        {pacificTimestamp(stamp, { showZone: false })}
+        {localTimestamp(stamp, { showZone: false })}
         {editedAt && !deletedAt && ' (Edited)'}
       </time>
       {(sheet || active === 'delete') && (

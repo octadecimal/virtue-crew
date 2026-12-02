@@ -12,6 +12,9 @@ import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import packageJson from '../package.json';
 
+const pacificZone = 'America/Los_Angeles';
+test.use({ timezoneId: pacificZone });
+
 const image = process.env.E2E_DOCKER_IMAGE;
 const appDir = process.env.E2E_APP_DIR;
 const version = `v${process.env.VITE_APP_VERSION || `${packageJson.version}-dev`}`;
@@ -147,12 +150,12 @@ const app = withApp.extend<{ appBrowser: Pick<Browser, 'newContext' | 'newPage'>
   appBrowser: async ({ browser }, use) => {
     await use({
       async newContext(options) {
-        const context = await browser.newContext(options);
+        const context = await browser.newContext({ timezoneId: pacificZone, ...options });
         await dismissBetaNotice(context);
         return context;
       },
       async newPage(options) {
-        const page = await browser.newPage(options);
+        const page = await browser.newPage({ timezoneId: pacificZone, ...options });
         await dismissBetaNotice(page.context());
         return page;
       },
@@ -178,6 +181,70 @@ async function openFreeTime(page: Page) {
   await page.getByRole('main').getByRole('link', { name: 'My Free Time', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'My Free Time', exact: true })).toBeVisible();
 }
+
+app('travel displays local meetup and dated hours while keeping the saved weekly home zone', async ({ app, page, appBrowser }) => {
+  const navigateToFreeTime = (viewer: Page) => viewer.getByRole('navigation', { name: 'Main navigation' })
+    .getByRole('link', { name: 'My Free Time', exact: true }).click();
+  await page.goto(app.origin);
+  await signIn(page, username);
+  await navigateToFreeTime(page);
+  const future = new Date(Date.now() + 7 * 86_400_000);
+  const date = future.toISOString().slice(0, 10);
+  const start = `${date}T16:00:00.000Z`;
+  const end = `${date}T19:00:00.000Z`;
+  // Both American zones switch on the same dates. Compute the dated fixture's
+  // equivalent 09:00 Pacific instant for either season using the platform.
+  const offset = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', timeZoneName: 'short' })
+    .formatToParts(new Date(start)).find(part => part.type === 'timeZoneName')?.value === 'PST' ? 1 : 0;
+  const window = {
+    start: new Date(Date.parse(start) + offset * 3_600_000).toISOString(),
+    end: new Date(Date.parse(end) + offset * 3_600_000).toISOString(),
+  };
+  const api = `${app.origin}/api`;
+  const weekly = [{ days: [future.getUTCDay()], start: '09:00', end: '12:00', exceptions: [] }];
+  await expect(await page.request.put(`${api}/me/availability`, { data: { windows: [], weekly } })).toBeOK();
+  const created = await page.request.post(`${api}/meetups`, {
+    data: { title: 'Home hours meetup', startDate: date, endDate: date, durationMinutes: 180 },
+  });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  expect(await (await page.request.get(`${api}/meetups/${id}`)).json())
+    .toMatchObject({ suggestions: [{ ...window, count: 1, includesMe: true }] });
+  await expect(await page.request.post(`${api}/meetups/${id}/proposal`, {
+    data: { start: window.start, proposalVersion: 0 },
+  })).toBeOK();
+  await expect(await page.request.patch(`${api}/me/availability`, { data: { add: [window], remove: [] } })).toBeOK();
+
+  const traveling = await appBrowser.newContext({ timezoneId: 'America/New_York' });
+  try {
+    const viewer = await traveling.newPage();
+    await viewer.goto(app.origin);
+    await signIn(viewer, username);
+    await navigateToFreeTime(viewer);
+    const home = viewer.getByLabel('Home Time Zone', { exact: true });
+    const weeklyWindow = viewer.getByRole('group', { name: 'Weekly window 1', exact: true });
+    const datedWindow = viewer.getByRole('group', { name: 'Window 1', exact: true });
+    await expect(home).toHaveValue('America/Los_Angeles');
+    await expect(weeklyWindow.getByLabel('Start time')).toHaveValue('09:00');
+    await expect(weeklyWindow.getByLabel('End time')).toHaveValue('12:00');
+    await expect(datedWindow.getByLabel('From')).toHaveValue('12:00');
+    await expect(datedWindow.getByLabel('Until')).toHaveValue('15:00');
+    await viewer.goto(`${app.origin}/meetups/${id}`);
+    await expect(viewer.getByText(/12:00.*3:00.*PM.*E[DS]T/)).toBeVisible();
+    await navigateToFreeTime(viewer);
+    await home.selectOption('America/New_York');
+    await saveFreeTime(viewer);
+    await viewer.reload();
+    await expect(home).toHaveValue('America/New_York');
+    await expect(weeklyWindow.getByLabel('Start time')).toHaveValue('09:00');
+    expect(await (await viewer.request.get(`${api}/me/availability`)).json())
+      .toEqual({ homeTimeZone: 'America/New_York', windows: [window], weekly });
+    expect(await (await viewer.request.get(`${api}/meetups/${id}`)).json())
+      .toMatchObject({ planningTimeZone: 'America/Los_Angeles', proposedStart: window.start });
+  } finally {
+    await traveling.close();
+  }
+});
 
 async function signIn(page: Page, login: string, secret = password) {
   await page.getByLabel('Username').fill(login);

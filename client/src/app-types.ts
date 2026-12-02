@@ -17,6 +17,7 @@ export interface Member {
   phoneMemberIds: readonly number[];
   emailMemberIds: readonly number[];
   shareChat: boolean;
+  homeTimeZone: string;
   areas: readonly string[];
   isAdmin: boolean;
   hasEditedProfile: boolean;

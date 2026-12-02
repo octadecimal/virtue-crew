@@ -1,6 +1,6 @@
 # Virtue Crew
 
-Virtue Crew is an invite-only app for planning meetups and staying in touch. Members save weekly availability and one-time windows. Organizers use overlapping free time to suggest meetup times, collect RSVPs, and confirm plans. Meetup dates and times use Las Vegas time. Members can talk in Crew Chat or send direct messages.
+Virtue Crew is an invite-only app for planning meetups and staying in touch. Weekly availability follows each member’s saved home time zone. One-time windows and meetup times display in the viewer’s device time zone, while meetup date ranges use the planning zone saved at creation. Organizers use overlapping free time to suggest meetup times, collect RSVPs, and confirm plans. Members can talk in Crew Chat or send direct messages.
 
 ## Run locally
 

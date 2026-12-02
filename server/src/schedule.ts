@@ -3,17 +3,25 @@ import { BadRequestException } from '@nestjs/common';
 export const minute = 60_000;
 const hour = 60 * minute;
 export const day = 24 * hour;
-const pacificZone = 'America/Los_Angeles';
-const pacificOffset = new Intl.DateTimeFormat('en-US', {
-  timeZone: pacificZone,
-  timeZoneName: 'longOffset',
-});
-const meetupTime = new Intl.DateTimeFormat('en-US', {
-  timeZone: pacificZone, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
-});
+export const legacyTimeZone = 'America/Los_Angeles';
+const offsetFormats = new Map<string, Intl.DateTimeFormat>();
 
-export function formatMeetupTime(instant: number) {
-  return meetupTime.format(instant);
+export function parseTimeZone(value: unknown) {
+  if (typeof value === 'string' && /^[A-Za-z][A-Za-z0-9_+.\/-]{0,79}$/.test(value)) {
+    try {
+      return new Intl.DateTimeFormat('en-US', { timeZone: value }).resolvedOptions().timeZone;
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+    }
+  }
+  throw new BadRequestException('Choose a valid time zone.');
+}
+
+export function formatMeetupTime(instant: number, timeZone: string) {
+  const time = new Intl.DateTimeFormat('en-US', {
+    timeZone, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+  }).format(instant);
+  return `${time} (${timeZone})`;
 }
 
 export function utcDate(value: unknown) {
@@ -26,33 +34,39 @@ export function utcDate(value: unknown) {
   throw new BadRequestException('Enter a valid date.');
 }
 
-function offsetAt(instant: number) {
-  const offset = pacificOffset.formatToParts(instant).find(part => part.type === 'timeZoneName')?.value;
+function offsetAt(instant: number, timeZone: string) {
+  let format = offsetFormats.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longOffset' });
+    offsetFormats.set(timeZone, format);
+  }
+  const offset = format.formatToParts(instant).find(part => part.type === 'timeZoneName')?.value;
+  if (offset === 'GMT') return 0;
   const match = offset?.match(/^GMT([+-])(\d{2}):(\d{2})(?::(\d{2}))?$/);
-  if (!match) throw new Error('Pacific time offset could not be determined.');
+  if (!match) throw new Error(`Time offset could not be determined for ${timeZone}.`);
   const [, sign, hours, minutes, seconds = '0'] = match;
   return (sign === '-' ? -1 : 1) * (Number(hours) * hour + Number(minutes) * minute + Number(seconds) * 1000);
 }
 
-export function pacificTime(wallTime: number) {
-  const first = wallTime - offsetAt(wallTime);
-  const second = wallTime - offsetAt(wallTime + day);
+export function zonedTime(wallTime: number, timeZone: string) {
+  const first = wallTime - offsetAt(wallTime - day, timeZone);
+  const second = wallTime - offsetAt(wallTime + day, timeZone);
   if (first === second) return first;
   // Choose the first occurrence in a fall overlap and shift forward across a spring gap.
   const earlier = Math.min(first, second);
-  return earlier + offsetAt(earlier) === wallTime ? earlier : Math.max(first, second);
+  return earlier + offsetAt(earlier, timeZone) === wallTime ? earlier : Math.max(first, second);
 }
 
-export function pacificDate(instant: number) {
-  const wallTime = instant + offsetAt(instant);
+export function zonedDate(instant: number, timeZone: string) {
+  const wallTime = instant + offsetAt(instant, timeZone);
   return Math.floor(wallTime / day) * day;
 }
 
-export function dateBounds(startDate: unknown, endDate: unknown) {
+export function dateBounds(startDate: unknown, endDate: unknown, timeZone: string) {
   const start = utcDate(startDate);
   const end = utcDate(endDate);
   if (end < start) throw new BadRequestException('End date must be on or after the start date.');
-  return { start: pacificTime(start), end: pacificTime(end + day) };
+  return { start: zonedTime(start, timeZone), end: zonedTime(end + day, timeZone) };
 }
 
 export function timestamp(value: unknown) {

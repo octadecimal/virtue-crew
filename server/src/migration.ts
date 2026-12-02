@@ -1,6 +1,6 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 import { rootUsername } from './root-admin';
-import { formatMeetupTime, minute } from './schedule';
+import { formatMeetupTime, legacyTimeZone, minute } from './schedule';
 
 export class InitialSchema1760000000000 implements MigrationInterface {
   async up(db: QueryRunner) {
@@ -496,7 +496,7 @@ export class PushNotifications1760000000015 implements MigrationInterface {
       const tag = `meetup-${reminder.meetup_id}`;
       const at = reminder.confirmed_start - 60 * minute;
       const payload = JSON.stringify({
-        title: 'Meetup reminder', body: `${reminder.title} starts at ${formatMeetupTime(reminder.confirmed_start)}.`,
+        title: 'Meetup reminder', body: `${reminder.title} starts at ${formatMeetupTime(reminder.confirmed_start, legacyTimeZone)}.`,
         url: `/meetups/${reminder.meetup_id}`, tag, memberId: reminder.member_id,
       });
       await db.query(`
@@ -562,5 +562,18 @@ export class AdminActivity1760000000018 implements MigrationInterface {
 
   async down(db: QueryRunner) {
     await db.query('DROP TABLE admin_activity');
+  }
+}
+
+export class ScheduleTimeZones1760000000019 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE members ADD COLUMN home_time_zone TEXT');
+    await db.query("UPDATE members SET home_time_zone = 'America/Los_Angeles'");
+    await db.query("ALTER TABLE meetups ADD COLUMN planning_time_zone TEXT NOT NULL DEFAULT 'America/Los_Angeles'");
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE meetups DROP COLUMN planning_time_zone');
+    await db.query('ALTER TABLE members DROP COLUMN home_time_zone');
   }
 }

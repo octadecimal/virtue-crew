@@ -8,7 +8,7 @@ import type { AppContext } from './app-types';
 import { ChangelogEntries } from './changelog';
 import { ConfirmModeration } from './moderation';
 import { revealNavigationLink } from './navigation.ts';
-import { pacificTimestamp } from './time.ts';
+import { localTimestamp } from './time.ts';
 import { AppVersion, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
 const invitationMessage = 'You’re invited to join Virtue Crew! It’s a private, invite-only group for those of us in recovery who are at Virtue now or have spent time there.\n\nIt’s a place to stay in touch, plan get-togethers, and keep showing up for each other. We’d love to have you!';
@@ -269,7 +269,7 @@ function Users() {
             <thead><tr><th scope="col" className="p-2">Username</th><th scope="col" className="p-2">Last login</th><th scope="col" className="p-2">Role</th><th scope="col" className="p-2">Notifications</th></tr></thead>
             <tbody>{data.map(user => <tr key={user.id} className="border-t border-border">
               <th scope="row" className="p-2 break-all">{user.username}{!user.active && <span className="hint block">Deactivated</span>}</th>
-              <td className="p-2">{user.lastLoginAt ? pacificTimestamp(user.lastLoginAt) : 'No sign-in recorded'}</td>
+              <td className="p-2">{user.lastLoginAt ? localTimestamp(user.lastLoginAt) : 'No sign-in recorded'}</td>
               <td className="p-2">{user.isAdmin ? 'Admin' : 'Member'}</td>
               <td className="p-2">{user.notificationsEnabled ? 'Enabled' : 'Not enabled'}</td>
             </tr>)}</tbody>
@@ -368,8 +368,8 @@ function AdminSection({ section }: { section: LinkSection }) {
               <dl className="invite-meta">
                 {record.recipientName && <div><dt>Recipient</dt> <dd>{record.recipientName}</dd></div>}
                 <div><dt>Created by</dt> <dd>{record.createdBy}</dd></div>
-                <div><dt>Created</dt> <dd>{pacificTimestamp(record.createdAt)}</dd></div>
-                <div><dt>Expires</dt> <dd>{pacificTimestamp(record.expiresAt)}</dd></div>
+                <div><dt>Created</dt> <dd>{localTimestamp(record.createdAt)}</dd></div>
+                <div><dt>Expires</dt> <dd>{localTimestamp(record.expiresAt)}</dd></div>
                 {record.usedBy && <div><dt>Used by</dt> <dd>{record.usedBy}</dd></div>}
               </dl>
               {record.status === 'active' && (
