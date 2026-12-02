@@ -255,8 +255,8 @@ function MeetupFields({ form, disabled }: { form: State<MeetupForm>; disabled?: 
         {(['inPerson', 'virtual'] as const).map(type => <label key={type} className="min-w-0">
           <input className="peer sr-only" type="radio" name="meetupType" value={type}
             checked={form.meetupType.get() === type} onChange={() => form.meetupType.set(type)} />
-          <span className="button w-full cursor-pointer text-muted hover:text-foreground peer-checked:bg-secondary
-            peer-checked:text-foreground peer-focus-visible:outline peer-focus-visible:outline-2
+          <span className="button w-full cursor-pointer text-muted peer-[:not(:checked)]:hover:text-foreground peer-checked:bg-primary
+            peer-checked:text-primary-foreground peer-focus-visible:outline peer-focus-visible:outline-2
             peer-focus-visible:outline-ring peer-disabled:cursor-not-allowed peer-disabled:opacity-60">
             {meetupTypeLabels[type]}
           </span>
