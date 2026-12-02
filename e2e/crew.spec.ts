@@ -687,6 +687,7 @@ app('desktop chat reactions stay live and show who reacted', async ({ app, page,
     await own.getByRole('button', single).click();
     const double = { name: 'Thumbs up, 2 reactions', exact: true };
     await expect(row.getByRole('button', double)).toHaveAttribute('aria-pressed', 'true');
+    await expect(row.getByRole('button', double)).toHaveAttribute('title', `${username}, Sam`);
 
     await open.click();
     await picker.getByRole('button', { name: 'View reactions' }).click();
@@ -699,6 +700,7 @@ app('desktop chat reactions stay live and show who reacted', async ({ app, page,
     await expect(open).toBeFocused();
     await row.getByRole('button', double).click();
     await expect(row.getByRole('button', single)).toHaveAttribute('aria-pressed', 'false');
+    await expect(row.getByRole('button', single)).toHaveAttribute('title', username);
     await expect(own.getByRole('button', single)).toHaveAttribute('aria-pressed', 'true');
 
     const editPath = `${path}/${id}`;
@@ -875,10 +877,6 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     expect(sheetBox.y + sheetBox.height).toBeCloseTo(660, 0);
     const heart = sheet.getByRole('button', { name: 'Heart', exact: true });
     expect((await boundingBox(heart)).width).toBeGreaterThanOrEqual(44);
-    const emojiRow = sheet.getByRole('group', { name: 'Choose a reaction' }).getByRole('button');
-    const options = await Promise.all((await emojiRow.all()).map(boundingBox));
-    expect(options).toHaveLength(6);
-    expect(new Set(options.map(option => option.y)).size).toBe(1);
     await heart.tap();
     await expect(sheet).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Heart, 1 reaction' })).toHaveAttribute('aria-pressed', 'false');
@@ -887,7 +885,28 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     const mobileMore = log.getByRole('button', { name: 'Message actions' });
     expect((await boundingBox(mobileMore)).width).toBeLessThanOrEqual(1);
     await holdMessage(holdSession, body, sheet);
-    await sheet.getByRole('button', { name: 'View reactions' }).tap();
+    const viewReactions = sheet.getByRole('button', { name: 'View reactions' });
+    const emojiRow = sheet.getByRole('group', { name: 'Choose a reaction' });
+    await expect(emojiRow.getByRole('button')).toHaveCount(6);
+    for (const width of [390, phone.viewport.width]) {
+      await touchPage.setViewportSize({ ...phone.viewport, width });
+      const row = await boundingBox(emojiRow);
+      const view = await boundingBox(viewReactions);
+      const options = await Promise.all((await emojiRow.getByRole('button').all()).map(boundingBox));
+      const first = options[0];
+      const last = options[options.length - 1];
+      expect(view.x).toBeCloseTo(row.x, 0);
+      expect(view.width).toBeCloseTo(row.width, 0);
+      expect(first.x).toBeCloseTo(row.x, 0);
+      expect(last.x + last.width).toBeCloseTo(row.x + row.width, 0);
+      const gap = options[1].x - first.x - first.width;
+      for (let index = 1; index < options.length; index++) {
+        const previous = options[index - 1];
+        expect(options[index].y).toBeCloseTo(first.y, 0);
+        expect(options[index].x - previous.x - previous.width).toBeCloseTo(gap, 0);
+      }
+    }
+    await viewReactions.tap();
     const names = touchPage.getByRole('dialog', { name: 'Reactions', exact: true });
     await expect(names.getByText('Morgan', { exact: true })).toBeVisible();
     await names.getByRole('button', { name: 'Close' }).tap();

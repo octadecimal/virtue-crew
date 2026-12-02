@@ -1008,6 +1008,7 @@ function ChatMessage({ message, rowRef, photo, viewerId, isAdmin, isCrewChat, on
         <div className="chat-reaction-chips" role="group" aria-label="Reactions">
           {groups.map(({ emoji, label, members, selected }) => (
             <button key={emoji} type="button" aria-label={`${label}, ${members.length} ${members.length === 1 ? 'reaction' : 'reactions'}`}
+              title={members.map(member => member.displayName).join(', ')}
               aria-pressed={selected} aria-disabled={reactionPending || undefined}
               onFocus={event => { chip.current = event.currentTarget; }}
               onClick={event => void toggleReaction(emoji, selected, event.currentTarget)}>

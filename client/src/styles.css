@@ -434,8 +434,16 @@
       @apply not-sr-only size-[44px] shrink-0 p-0;
     }
 
+    .chat-reaction-options {
+      @apply justify-between;
+    }
+
     .chat-reaction-options button {
       @apply size-[44px];
+    }
+
+    .chat-view-reactions {
+      @apply w-full;
     }
 
     .chat-action-hint {
