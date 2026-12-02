@@ -1222,14 +1222,16 @@ test('upgrading chat and released databases applies only their missing migration
   const legacyReminders = 'MemberReminders1760000000019';
   const reminders = 'MemberReminders1760000000022';
   const recent = [...masterMigrations, reminders];
-  const timeZones = [...recent, 'ScheduleTimeZones1760000000023'];
-  const current = [...timeZones, 'ChatReplies1760000000024'];
+  const scheduleTimeZones = 'ScheduleTimeZones1760000000023';
+  const scheduleRelease = [...recent, scheduleTimeZones];
+  const chatRepliesRelease = [...scheduleRelease, 'ChatReplies1760000000024'];
+  const current = [...chatRepliesRelease, 'DeviceCheckinTimeZones1760000000025'];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
     [...released, joinNotices, activity, mentions, photos], [...released, joinNotices, activity, reactions],
     [...released, joinNotices, activity, mentions, photos, reactions], [...released, joinNotices, activity, lastActive], masterMigrations.slice(0, -1), masterMigrations,
-    recent, timeZones, [...released, joinNotices, activity, legacyReminders]]) {
+    recent, scheduleRelease, chatRepliesRelease, current, [...released, joinNotices, activity, legacyReminders]]) {
     const missing = current.filter(name => !applied.includes(name));
     const hasLegacyReminders = applied.includes(legacyReminders);
     class PreviewMemberReminders extends migrationTypes.MemberReminders1760000000022 { name = legacyReminders; }
@@ -1250,6 +1252,7 @@ test('upgrading chat and released databases applies only their missing migration
       if (applied.includes(push)) await branch.query("INSERT INTO push_identity VALUES (1, 'saved-public-key', 'saved-private-key')");
       if (applied.includes(notificationSetup)) await branch.query('UPDATE members SET setup_step = 8');
       if (applied.includes(lastActive)) await branch.query('UPDATE members SET last_active_at = 123');
+      if (applied.includes(scheduleTimeZones)) await branch.query("UPDATE members SET home_time_zone = 'America/Chicago'");
       if (hasLegacyReminders) await branch.query("INSERT INTO member_reminders(id, member_id, kind) VALUES (42, 1, 'schedule')");
     } finally {
       await branch.destroy();
@@ -1267,6 +1270,9 @@ test('upgrading chat and released databases applies only their missing migration
           applied.includes(push) ? [{ public_key: 'saved-public-key' }] : []);
         assert.deepEqual(await db.query('SELECT notification_prompt_at FROM members'), [{ notification_prompt_at: null }]);
         assert.deepEqual(await db.query('SELECT id FROM push_checkin_schedule'), []);
+        assert.deepEqual(await db.query('SELECT session_hash FROM push_checkin_slots'), []);
+        assert.deepEqual(await db.query('SELECT home_time_zone FROM members'),
+          [{ home_time_zone: applied.includes(scheduleTimeZones) ? 'America/Chicago' : 'America/Los_Angeles' }]);
         assert.deepEqual(await db.query('SELECT id, member_id, kind FROM member_reminders'),
           hasLegacyReminders ? [{ id: 42, member_id: 1, kind: 'schedule' }] : []);
         assert.deepEqual(await db.query('SELECT body, deleted_at, deleted_by_name, kind FROM chat_messages'), [applied.includes(chat)

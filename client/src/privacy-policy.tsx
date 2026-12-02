@@ -47,7 +47,7 @@ export function PrivacyPolicy() {
           </div>
           <div className="space-y-1">
             <h3>Browser notifications</h3>
-            <p>Notifications are optional and turned on separately for each device. When you turn them on and allow browser notifications, we store the browser’s push address, subscription keys, and your choices with your sign-in session. Your browser’s push service delivers encrypted alerts to the device, even when Virtue Crew is closed.</p>
+            <p>Notifications are optional and turned on separately for each device. When you turn them on and allow browser notifications, we store the browser’s push address, subscription keys, your choices, and the device’s time zone with your sign-in session. Your browser’s push service delivers encrypted alerts to the device, even when Virtue Crew is closed.</p>
             <p>You can choose alerts for direct messages, Crew Chat activity, chat mentions, meetup invitations, proposed times, confirmations and changes (including cancellations), RSVP activity for meetups you organize, and reminders an hour before a meetup. A mention alert tells you that you were mentioned and leaves out the sender’s name and message text. Meetup alerts can show the meetup title, time, and meeting spot. Depending on your device settings, someone looking at your lock screen or using a shared device could see an alert and learn you’re part of Virtue Crew.</p>
             <p>Change your choices under Notifications in Profile. You can also block alerts in your browser or device settings.</p>
           </div>
