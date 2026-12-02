@@ -22,7 +22,7 @@ export function PrivacyPolicy() {
           </div>
           <div className="space-y-1">
             <h3>Your account</h3>
-            <p>We store your username and a password hash. A session cookie keeps you signed in. We temporarily count sign-in attempts by IP address to limit repeated attempts. Administrators can see your username, display name, account status, and last sign-in time.</p>
+            <p>We store your username and a password hash. A session cookie keeps you signed in. We temporarily count sign-in attempts by IP address to limit repeated attempts. Administrators can see your username, display name, account status, and when you last opened or interacted with the app.</p>
           </div>
           <div className="space-y-1">
             <h3>Account activity log</h3>

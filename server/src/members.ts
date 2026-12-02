@@ -129,6 +129,7 @@ async function profile(db: EntityManager, member: Member) {
 }
 
 function adminMember(member: Member) {
+  const lastActiveAt = member.last_active_at ?? member.last_login_at;
   return {
     id: member.id,
     username: member.username,
@@ -136,6 +137,7 @@ function adminMember(member: Member) {
     isAdmin: Boolean(member.is_admin),
     active: Boolean(member.active),
     lastLoginAt: member.last_login_at === null ? null : new Date(member.last_login_at).toISOString(),
+    lastActiveAt: lastActiveAt === null ? null : new Date(lastActiveAt).toISOString(),
     operatorManaged: isOperatorManaged(member),
   };
 }

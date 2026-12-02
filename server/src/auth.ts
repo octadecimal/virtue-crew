@@ -12,6 +12,7 @@ import { databaseScenarios, removeSeededData } from './database-scenarios';
 import { displayName, object, password, username } from './input';
 import { assignMentionHandle } from './mention-handles';
 import { isRootUsername, provisionRootAdmin, rootUsername } from './root-admin';
+import { minute } from './schedule';
 
 export const cookieName = 'virtue_session';
 const sessionLifetime = 30 * 24 * 60 * 60 * 1000;
@@ -44,6 +45,7 @@ export interface Member {
   is_admin: number;
   active: number;
   last_login_at: number | null;
+  last_active_at: number | null;
   root_credential_id: string | null;
   seed_fields: string;
   seed_weekly_rules: string;
@@ -97,7 +99,7 @@ async function issueSession(db: EntityManager, request: Request, memberId: numbe
   const token = newToken();
   const now = Date.now();
   await db.query('DELETE FROM sessions WHERE expires_at <= ? OR token_hash = ?', [now, sessionHash(request)]);
-  await db.query('UPDATE members SET last_login_at = ? WHERE id = ?', [now, memberId]);
+  await db.query('UPDATE members SET last_login_at = ?, last_active_at = ? WHERE id = ?', [now, now, memberId]);
   await db.query('INSERT INTO sessions(token_hash, member_id, expires_at) VALUES (?, ?, ?)',
     [tokenHash(token), memberId, now + sessionLifetime]);
   return token;
@@ -349,6 +351,19 @@ export class AuthController {
   async logout(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     await this.accounts.logout(request);
     response.clearCookie(cookieName, cookieOptions(request));
+  }
+
+  @Post('auth/activity')
+  @HttpCode(204)
+  markActive(@Req() request: Request) {
+    return this.accounts.asMember(request, async (db, member) => {
+      if (request.get('x-activity-member-id') !== String(member.id)) {
+        throw new ConflictException('Your signed-in account changed.');
+      }
+      const now = Date.now();
+      await db.query(`UPDATE members SET last_active_at = ? WHERE id = ?
+        AND COALESCE(last_active_at, last_login_at, 0) <= ?`, [now, member.id, now - minute]);
+    });
   }
 
   @Get('links/:token')

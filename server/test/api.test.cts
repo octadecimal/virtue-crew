@@ -713,6 +713,62 @@ test('admin users include last successful sign-in and deactivated accounts', asy
   assert.equal(required((await users()).find(item => item.id === peerId)).lastLoginAt, new Date(now + 3000).toISOString());
 });
 
+test('existing sessions record explicit app activity without counting passive requests', async t => {
+  const now = Date.parse('2026-11-29T12:00:00.000Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const { call, admin, path } = await fixture(t);
+  const username = 'active-member';
+  const { cookie } = await register(call, await invite(call, admin), username);
+  assert.ok(cookie);
+  const members = async () => (await call('/admin/members', { cookie: admin })).data;
+  const member = async () => required((await members()).find(row => row.username === username));
+  const { id: memberId } = await member();
+  const markActive = ({ headers, ...options }: Omit<RequestOptions<'POST'>, 'method'> = {}) =>
+    call('/auth/activity', { method: 'POST', ...options, headers: { 'X-Activity-Member-Id': String(memberId), ...headers } });
+
+  const db = await openDatabase(path);
+  try {
+    // A session that predates the migration has a sign-in time only.
+    await db.run(tx => tx.query('UPDATE members SET last_active_at = NULL WHERE username = ?', [username]));
+  } finally {
+    await db.onApplicationShutdown();
+  }
+  assert.equal((await member()).lastActiveAt, new Date(now).toISOString());
+  t.mock.timers.tick(3_600_000);
+  assert.equal((await markActive({ cookie })).status, 204);
+  const firstActivity = new Date(now + 3_600_000).toISOString();
+  assert.equal((await member()).lastActiveAt, firstActivity);
+  assert.equal((await member()).lastLoginAt, new Date(now).toISOString());
+
+  t.mock.timers.tick(59_999);
+  assert.equal((await markActive({ cookie })).status, 204);
+  assert.equal((await member()).lastActiveAt, firstActivity);
+  t.mock.timers.tick(1);
+
+  assert.equal((await call('/me', { cookie })).status, 200);
+  assert.equal((await call('/chat/threads', { cookie })).status, 200);
+  const socket = chatSocket(t, call, cookie, { Origin: call.origin });
+  const ready = socketOnce(socket, 'connect', { signal: AbortSignal.timeout(3000) });
+  socket.connect();
+  await ready;
+  await call.chatNotices.publish([null, null]);
+  assert.equal((await markActive()).status, 401);
+  assert.equal((await markActive({ cookie, headers: { Origin: 'https://other.example' } })).status, 403);
+  const operator = required((await members()).find(row => row.username === 'crew-admin'));
+  assert.equal((await markActive({ cookie, headers: { 'X-Activity-Member-Id': String(operator.id) } })).status, 409);
+  assert.equal((await member()).lastActiveAt, firstActivity);
+
+  assert.equal((await markActive({ cookie, body: { memberId: operator.id, lastActiveAt: 0 } })).status, 204);
+  const latestActivity = new Date(now + 3_660_000).toISOString();
+  assert.equal((await member()).lastActiveAt, latestActivity);
+  assert.equal(required((await members()).find(row => row.id === operator.id)).lastActiveAt, new Date(now).toISOString());
+
+  assert.equal((await call('/auth/logout', { method: 'POST', cookie })).status, 204);
+  t.mock.timers.tick(60_000);
+  assert.equal((await markActive({ cookie })).status, 401);
+  assert.equal((await member()).lastActiveAt, latestActivity);
+});
+
 test('admin users list reports current saved schedule status without exposing availability', async t => {
   const now = new Date('2026-11-01T12:00:00.000Z');
   t.mock.timers.enable({ apis: ['Date'], now });
@@ -1045,7 +1101,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
       assert.ok(legacyMessages);
       const expectedMembers = legacyMembers.map(member => ({
         ...member, setup_required: 0, setup_step: 0, setup_skipped_free_time: 0, setup_name_pending: 0,
-        setup_on_next_open: 0, setup_at_crew_code: 0, mention_handle: member.id === 1 ? 'root' : 'alex',
+        setup_on_next_open: 0, setup_at_crew_code: 0, last_active_at: null, mention_handle: member.id === 1 ? 'root' : 'alex',
       }));
       const expectedMessages = legacyMessages.map(message => ({
         ...message, edited_at: null, deleted_at: null, deleted_by_name: null, original_body_hash: null, kind: 'message',
@@ -1093,14 +1149,16 @@ test('upgrading chat and released databases applies only their missing migration
   const joinNotices = 'ChatJoinNotices1760000000017';
   const activity = 'AdminActivity1760000000018';
   const mentions = 'ChatMentions1760000000019';
+  const lastActive = 'MemberLastActive1760000000019';
   const photos = 'ChatPhotos1760000000020';
   const reactions = 'ChatReactions1760000000020';
   const released = [setup, chat, push, crewCode, notificationSetup];
-  const recent = [...released, joinNotices, activity, mentions, photos, reactions];
+  const recent = [...released, joinNotices, activity, mentions, lastActive, photos, reactions];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
-    [...released, joinNotices, activity, mentions, photos], [...released, joinNotices, activity, reactions]]) {
+    [...released, joinNotices, activity, mentions, photos], [...released, joinNotices, activity, reactions],
+    [...released, joinNotices, activity, mentions, photos, reactions], [...released, joinNotices, activity, lastActive]]) {
     const missing = recent.filter(name => !applied.includes(name));
     const database = join(directory, applied.length + '-' + applied.at(-1) + '.sqlite');
     const branch = await new DataSource({
@@ -1115,6 +1173,7 @@ test('upgrading chat and released databases applies only their missing migration
       if (applied.includes(crewCode)) await branch.query('UPDATE members SET setup_at_crew_code = 1');
       if (applied.includes(push)) await branch.query("INSERT INTO push_identity VALUES (1, 'saved-public-key', 'saved-private-key')");
       if (applied.includes(notificationSetup)) await branch.query('UPDATE members SET setup_step = 8');
+      if (applied.includes(lastActive)) await branch.query('UPDATE members SET last_active_at = 123');
     } finally {
       await branch.destroy();
     }
@@ -1135,6 +1194,8 @@ test('upgrading chat and released databases applies only their missing migration
         assert.deepEqual(await db.query('SELECT mentions_json, photo_hash, reaction_revision FROM chat_messages'), [
           { mentions_json: '[]', photo_hash: null, reaction_revision: 0 },
         ]);
+        assert.deepEqual(await db.query('SELECT last_active_at FROM members'),
+          [{ last_active_at: applied.includes(lastActive) ? 123 : null }]);
         assert.deepEqual(await db.query('SELECT id FROM admin_activity'), []);
       });
     } finally {
@@ -2635,8 +2696,8 @@ test('upgrading the earlier Developer preview preserves login history and recogn
   }
   const migrated = await openDatabase(path);
   try {
-    assert.deepEqual(await migrated.run(db => db.query('SELECT last_login_at, root_credential_id FROM members WHERE id = 1')),
-      [{ last_login_at: lastLoginAt, root_credential_id: null }]);
+    assert.deepEqual(await migrated.run(db => db.query('SELECT last_login_at, last_active_at, root_credential_id FROM members WHERE id = 1')),
+      [{ last_login_at: lastLoginAt, last_active_at: null, root_credential_id: null }]);
     const members = await migrated.run(db => db.query<{ has_edited_profile: number; mention_handle: string | null }[]>(
       'SELECT * FROM members ORDER BY id',
     ));

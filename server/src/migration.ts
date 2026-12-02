@@ -583,6 +583,16 @@ export class ChatMentions1760000000019 implements MigrationInterface {
   }
 }
 
+export class MemberLastActive1760000000019 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE members ADD COLUMN last_active_at INTEGER');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE members DROP COLUMN last_active_at');
+  }
+}
+
 export class ChatPhotos1760000000020 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query('ALTER TABLE chat_messages ADD COLUMN photo_hash TEXT');

@@ -160,6 +160,43 @@ const app = withApp.extend<{ appBrowser: Pick<Browser, 'newContext' | 'newPage'>
   },
 });
 
+app('opening the app and interacting reports activity without idle reports', async ({ app, page }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.clock.install();
+  const activityPath = `${app.origin}/api/auth/activity`;
+  const reports: string[] = [];
+  page.on('request', request => {
+    if (request.url() === activityPath) reports.push(request.method());
+  });
+  const activityReport = () => page.waitForResponse(activityPath, { timeout: 5000 });
+
+  const opening = activityReport();
+  await page.goto(`${app.origin}/admin/users`);
+  assert.equal((await opening).status(), 204);
+  const heading = page.getByRole('heading', { name: 'Admin', exact: true });
+  await heading.click();
+  await page.clock.fastForward(61_000);
+  await expect(page.getByRole('columnheader', { name: 'Last active' })).toBeVisible();
+  assert.deepEqual(reports, ['POST']);
+
+  await page.evaluate(() => Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }));
+  await heading.click();
+  assert.deepEqual(reports, ['POST']);
+
+  const foreground = activityReport();
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, 'visibilityState');
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.equal((await foreground).status(), 204);
+
+  await page.clock.fastForward(61_000);
+  const interaction = activityReport();
+  await heading.click();
+  assert.equal((await interaction).status(), 204);
+  assert.deepEqual(reports, ['POST', 'POST', 'POST']);
+});
+
 async function saveWindow(page: Page, date: string, start: string, end: string) {
   await page.getByRole('button', { name: 'Add a window' }).click();
   const window = page.getByRole('group', { name: 'Window 1', exact: true });
@@ -1600,11 +1637,15 @@ app('Crew Chat completes mentions at the caret and links to the mentioned profil
     const peerLogin = 'private-jordan-account';
     const mention = '@jordan-co';
     const directoryUrl = `${origin}/api/crew`;
-    const initialDirectory = page.waitForResponse(response => response.url() === directoryUrl && response.ok());
+    // Connecting to chat can abort the first directory request after its headers arrive.
+    const initialDirectory = page.waitForEvent('requestfinished', {
+      predicate: request => request.url() === directoryUrl && request.existingResponse()?.ok() === true,
+      timeout: 10_000,
+    });
     await page.goto(`${origin}/chat`);
     const draft = page.getByRole('textbox', { name: 'Message', exact: true });
     const suggestions = page.getByRole('listbox');
-    await (await initialDirectory).finished();
+    await initialDirectory;
     await expect(draft).toBeVisible();
     await expect(page.getByText('Reconnecting to chat…')).toHaveCount(0);
     await createViewer(context, peerContext, origin, peerLogin, 'Jördän & Co');
@@ -3639,7 +3680,8 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     await tabs.getByRole('link', { name: 'Users' }).click();
     const table = admin.getByRole('table');
     const newUser = table.getByRole('row').filter({ hasText: 'direct-user' });
-    await expect(newUser).toContainText('No sign-in recorded');
+    await expect(table.getByRole('columnheader', { name: 'Last active' })).toBeVisible();
+    await expect(newUser).toContainText('No activity recorded');
     await expect(newUser).toContainText('Member');
     await expect(table.getByRole('row').filter({ hasText: username })).toContainText('Admin');
     await expect(admin).toHaveURL(`${app.origin}/admin/users`);
