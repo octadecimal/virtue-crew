@@ -14,7 +14,7 @@ import { dateRange, durationLabel, localTimestamp, meetupDate, meetupHours, time
 import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
 type Rsvp = 'yes' | 'maybe' | 'no';
-type MeetupSummary = {
+export type MeetupSummary = {
   id: number; title: string; startDate: string; endDate: string; durationMinutes: number; planningTimeZone: string;
   organizerId: number; organizerName: string; confirmedStart: string | null; meetingSpot: string | null;
   proposedStart: string | null; proposalVersion: number; rsvp: Rsvp | null; proposalFitsSchedule: boolean | null;
@@ -32,10 +32,13 @@ function useMeetupResource<T>(id?: string) {
   const { api, member } = useOutletContext<AppContext>();
   const path = id === undefined ? '/meetups' : `/meetups/${encodeURIComponent(id)}`;
   const resource = useResource<T>(path, api);
-  const { refresh } = resource;
-  const memberId = member.id;
+  useMeetupEvents(resource.refresh, member.id, id);
+  return { path, ...resource };
+}
 
+export function useMeetupEvents(refresh: () => void, memberId: number, id?: string, enabled = true) {
   useEffect(() => {
+    if (!enabled) return;
     const events = new EventSource('/api/meetups/events');
     events.onopen = () => refresh();
     events.onmessage = (event) => {
@@ -46,9 +49,7 @@ function useMeetupResource<T>(id?: string) {
       if (events.readyState === EventSource.CLOSED) refresh();
     };
     return () => events.close();
-  }, [id, memberId, refresh]);
-
-  return { path, ...resource };
+  }, [enabled, id, memberId, refresh]);
 }
 
 export function Meetups() {

@@ -436,8 +436,8 @@ export class MeetupController implements OnModuleDestroy {
 
   @Post(':id/proposal')
   @HttpCode(204)
-  propose(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
-    return this.accounts.asMember(request, async (db, member) => {
+  async propose(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
+    const proposedId = await this.accounts.asMember(request, async (db, member) => {
       const meetup = await findMeetup(db, meetupId);
       if (meetup.organizer_id !== member.id) throw new ForbiddenException('Only the organizer can propose a time.');
       requirePending(meetup);
@@ -462,7 +462,9 @@ export class MeetupController implements OnModuleDestroy {
         body: meetup.proposed_start === null ? `${meetup.title} is proposed for ${time}. Open Virtue Crew to vote.`
           : `The proposed time for ${meetup.title} changed from ${formatMeetupTime(meetup.proposed_start, meetup.planning_time_zone)} to ${time}. Vote again.`,
       });
+      return updated.id;
     }, { transaction: true });
+    this.publishChange(proposedId);
   }
 
   @Post(':id/rsvp')
