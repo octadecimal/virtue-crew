@@ -564,3 +564,13 @@ export class AdminActivity1760000000018 implements MigrationInterface {
     await db.query('DROP TABLE admin_activity');
   }
 }
+
+export class MemberLastActive1760000000019 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE members ADD COLUMN last_active_at INTEGER');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE members DROP COLUMN last_active_at');
+  }
+}

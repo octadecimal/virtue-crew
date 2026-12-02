@@ -135,6 +135,34 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
   const focusContent = () => main.current?.focus({ preventScroll: true });
 
   useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let lastReport = -Infinity;
+    function reportActivity() {
+      const now = performance.now();
+      if (document.visibilityState !== 'visible' || !document.hasFocus() || now - lastReport < 60_000) return;
+      lastReport = now;
+      void request('/auth/activity', {
+        method: 'POST', keepalive: true, headers: { 'X-Activity-Member-Id': String(member.id) },
+      }).catch(() => {
+        // A missed activity report should never interrupt app use.
+      });
+    }
+    function onInteraction(event: Event) {
+      if (event.isTrusted) reportActivity();
+    }
+
+    document.addEventListener('visibilitychange', reportActivity, { signal });
+    window.addEventListener('focus', reportActivity, { signal });
+    window.addEventListener('pageshow', reportActivity, { signal });
+    for (const type of ['pointerdown', 'click', 'keydown', 'wheel']) {
+      window.addEventListener(type, onInteraction, { signal, capture: true, passive: true });
+    }
+    reportActivity();
+    return () => controller.abort();
+  }, [member.id]);
+
+  useEffect(() => {
     main.current?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }, [pathname]);
