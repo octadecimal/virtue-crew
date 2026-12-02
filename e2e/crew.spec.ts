@@ -2534,12 +2534,20 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
   const open = () => rerun.click();
   await openProfileTab(page, 'Account');
-  await expect(rerun).toBeVisible();
-  const signOutBox = await boundingBox(signOut);
-  const rerunBox = await boundingBox(rerun);
-  expect(rerunBox.y).toBe(signOutBox.y);
-  expect(rerunBox.x).toBeGreaterThan(signOutBox.x + signOutBox.width);
-  expect(rerunBox.x + rerunBox.width).toBeLessThanOrEqual(320);
+  const account = page.getByRole('tabpanel', { name: 'Account', exact: true });
+  const deleteAccount = account.getByRole('button', { name: 'Delete my account', exact: true });
+  await expect(rerun).toHaveAccessibleDescription('Walk through your profile, sharing preferences, and availability again.');
+  await expect(deleteAccount).toHaveAccessibleDescription(/WARNING: Deleting your account is permanent and cannot be undone\./);
+  const [footerBox, signOutBox, rerunBox, deleteBox] = await Promise.all([
+    boundingBox(account.locator('footer')), boundingBox(signOut), boundingBox(rerun), boundingBox(deleteAccount),
+  ]);
+  expect(rerunBox.y).toBeGreaterThan(signOutBox.y + signOutBox.height);
+  expect(deleteBox.y).toBeGreaterThan(rerunBox.y + rerunBox.height);
+  for (const actionBox of [signOutBox, rerunBox, deleteBox]) {
+    expect(actionBox.x).toBeCloseTo(footerBox.x, 0);
+    expect(actionBox.width).toBeCloseTo(footerBox.width, 0);
+  }
+  expect(footerBox.x + footerBox.width).toBeLessThanOrEqual(320);
   await open();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(heading).toBeFocused();
@@ -2551,6 +2559,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await page.getByRole('link', { name: 'Close setup', exact: true }).click();
   await openProfileTab(page, 'Account');
   await expect(resume).toBeVisible();
+  await expect(resume).toHaveAccessibleDescription('Continue the setup wizard from where you left off.');
   await resume.click();
   await expect(heading).toHaveAccessibleDescription('Step 1 of 9');
   const closeSetup = page.getByRole('link', { name: 'Close setup', exact: true });
