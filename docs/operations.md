@@ -14,7 +14,7 @@ Use **My Profile → Notifications** to choose which updates this browser receiv
 
 Enable **Chat mentions** to receive alerts for your handle and `@all`. You can leave **Crew chat** off to receive only mentions from the shared chat.
 
-Enable **Daily check-in reminders** for two reminders each day at 8:30 am and 6:30 pm Las Vegas time. Reminders expire 10 minutes after their scheduled time. If you have no active notification settings on any device, Virtue Crew can show you a **Stay in touch** prompt once a week.
+Enable **Daily check-in reminders** for two reminders each day at 8:30 am and 6:30 pm in your device’s local time. Virtue Crew updates the reminder time zone when you open the app. Reminders expire 10 minutes after their scheduled time. If you have no active notification settings on any device, Virtue Crew can show you a **Stay in touch** prompt once a week.
 
 ## Run locally
 

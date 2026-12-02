@@ -12,7 +12,7 @@ import { databaseScenarios, removeSeededData } from './database-scenarios';
 import { displayName, object, password, username } from './input';
 import { assignMentionHandle } from './mention-handles';
 import { isRootUsername, provisionRootAdmin, rootUsername } from './root-admin';
-import { minute, parseTimeZone } from './schedule';
+import { minute, optionalTimeZone, parseTimeZone } from './schedule';
 
 export const cookieName = 'virtue_session';
 const sessionLifetime = 30 * 24 * 60 * 60 * 1000;
@@ -365,9 +365,14 @@ export class AuthController {
       if (request.get('x-activity-member-id') !== String(member.id)) {
         throw new ConflictException('Your signed-in account changed.');
       }
+      const timeZone = optionalTimeZone(request.get('x-notification-time-zone'));
       const now = Date.now();
       await db.query(`UPDATE members SET last_active_at = ? WHERE id = ?
         AND COALESCE(last_active_at, last_login_at, 0) <= ?`, [now, member.id, now - minute]);
+      if (timeZone) {
+        await db.query('UPDATE push_subscriptions SET time_zone = ? WHERE session_hash = ? AND time_zone <> ?',
+          [timeZone, sessionHash(request), timeZone]);
+      }
     });
   }
 

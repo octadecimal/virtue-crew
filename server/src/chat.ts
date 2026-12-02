@@ -27,6 +27,9 @@ type ChatNotice = ['chat:changed'] | ['chat:read'] | ['chat:history-revision', s
   | ['chat:updated', { memberIds: [number, number] | null; message: MessageSnapshot }];
 type Mention = { start: number; end: number; memberId: number | null };
 type StoredMentions = { hash: string; spans: Mention[] };
+type ReplyQuote = { id: number; deleted: true } | {
+  id: number; deleted: false; displayName: string; excerpt: string; editedAt: number | null; photoUrl?: string;
+};
 interface Message {
   id: number;
   photoUrl?: string;
@@ -39,6 +42,7 @@ interface Message {
   deletedAt: number | null;
   deletedByName: string | null;
   mentions?: Mention[];
+  replyTo?: ReplyQuote;
 }
 
 const reactionEmojis = ['👍', '❤️', '😂', '🎉', '😮', '🙏'] as const;
@@ -46,15 +50,24 @@ type Emoji = typeof reactionEmojis[number];
 type Reactor = { memberId: number; displayName: string };
 type Reaction = { emoji: Emoji; members: Reactor[] };
 type MessageSnapshot = Message & { reactionRevision?: number; reactions?: Reaction[] };
-type MessageRow = Omit<Message, 'mentions' | 'photoUrl' | 'meetupId'> & {
+type MessageRow = Omit<Message, 'mentions' | 'photoUrl' | 'meetupId' | 'replyTo'> & {
   mentions_json: string; photoUrl?: string | null; shared_meetup_id: number | null; reactionRevision: number;
+  replyToId: number | null;
+  quoteName?: string | null; quoteExcerpt?: string; quoteEditedAt?: number | null; quotePhotoUrl?: string | null;
 };
 
 const messageFields = `c.id, c.sender_id AS senderId, c.body, c.created_at AS createdAt, c.mentions_json,
   c.edited_at AS editedAt, c.deleted_at AS deletedAt, c.deleted_by_name AS deletedByName, c.shared_meetup_id,
-  c.reaction_revision AS reactionRevision,
+  c.reaction_revision AS reactionRevision, c.reply_to_id AS replyToId,
+  qm.display_name AS quoteName, q.edited_at AS quoteEditedAt,
+  CASE WHEN length(q.body) > 160 THEN rtrim(substr(q.body, 1, 160)) || '…'
+    WHEN q.body = '' AND q.shared_meetup_id IS NOT NULL THEN 'Shared a meetup' ELSE q.body END AS quoteExcerpt,
+  CASE WHEN EXISTS (SELECT 1 FROM chat_photos p WHERE p.message_id = q.id) THEN '/api/chat/photos/' || q.id END AS quotePhotoUrl,
   CASE WHEN EXISTS (SELECT 1 FROM chat_photos p WHERE p.message_id = c.id) THEN '/api/chat/photos/' || c.id END AS photoUrl`;
-const messageFrom = 'FROM chat_messages c JOIN members m ON m.id = c.sender_id';
+const messageFrom = `FROM chat_messages c JOIN members m ON m.id = c.sender_id
+  LEFT JOIN chat_messages q ON q.id = c.reply_to_id AND q.member_low IS c.member_low AND q.member_high IS c.member_high
+    AND q.kind = 'message' AND q.deleted_at IS NULL AND c.deleted_at IS NULL
+  LEFT JOIN members qm ON qm.id = q.sender_id`;
 const reactionRoutes = ['crew/messages/:messageId/reactions/:emoji', 'dm/:memberId/messages/:messageId/reactions/:emoji'];
 const readRoutes = ['crew/read', 'dm/:memberId/read'];
 const liveMessage = (table: string) => `${table}.kind = 'message' AND ${table}.deleted_at IS NULL`;
@@ -98,18 +111,25 @@ async function withReactions(db: EntityManager, messages: MessageRow[], thread: 
   });
 }
 
-async function findMessage(db: EntityManager, messageId: string, thread: Participants) {
+async function findMessage(db: EntityManager, messageId: number, thread: Participants) {
   const [message] = await db.query<MessageRow[]>(`
     SELECT ${messageFields}, m.display_name AS displayName ${messageFrom}
     WHERE c.id = ? AND c.member_low IS ? AND c.member_high IS ? AND c.kind = 'message'
-  `, [id(messageId), ...thread]);
+  `, [messageId, ...thread]);
   if (!message) throw new NotFoundException('Message not found.');
   return message;
 }
 
-function toMessage({ mentions_json, photoUrl, shared_meetup_id, reactionRevision, ...rest }: MessageRow, thread: Participants): Message {
-  const message = { ...rest, ...(photoUrl ? { photoUrl } : {}),
+function toMessage({ mentions_json, photoUrl, shared_meetup_id, reactionRevision, replyToId, quoteName, quoteExcerpt, quoteEditedAt,
+  quotePhotoUrl, ...rest }: MessageRow, thread: Participants): Message {
+  const message: Message = { ...rest, ...(photoUrl ? { photoUrl } : {}),
     ...(shared_meetup_id !== null && rest.deletedAt === null ? { meetupId: shared_meetup_id } : {}) };
+  if (replyToId && message.deletedAt === null) {
+    message.replyTo = quoteName == null ? { id: replyToId, deleted: true } : {
+      id: replyToId, deleted: false, displayName: quoteName, excerpt: quoteExcerpt ?? '', editedAt: quoteEditedAt ?? null,
+      ...(quotePhotoUrl ? { photoUrl: quotePhotoUrl } : {}),
+    };
+  }
   if (thread[0] !== null) return message;
   if (message.deletedAt !== null || mentions_json === '[]') return { ...message, mentions: [] };
   const { hash, spans } = JSON.parse(mentions_json) as StoredMentions;
@@ -386,7 +406,7 @@ export class ChatController {
     const { message, thread, inserted } = await this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
       const input = object(raw);
-      if (Object.keys(input).some(field => !['body', 'clientId', 'photo', 'meetupId'].includes(field))) {
+      if (Object.keys(input).some(field => !['body', 'clientId', 'photo', 'meetupId', 'replyToId'].includes(field))) {
         throw new BadRequestException('Unknown message field.');
       }
       const meetupId = input.meetupId === undefined ? null : id(input.meetupId);
@@ -394,6 +414,7 @@ export class ChatController {
       const body = trimmed(input.body ?? (minBody ? undefined : ''), 'Message', 2000, minBody);
       const jpeg = input.photo === undefined ? null : await chatPhoto(input.photo);
       const photoHash = jpeg ? bodyHash(String(input.photo)) : null;
+      const replyToId = input.replyToId === undefined ? null : id(input.replyToId);
       const clientId = input.clientId;
       if (typeof clientId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(clientId)) {
         throw new BadRequestException('Invalid client message ID.');
@@ -402,13 +423,14 @@ export class ChatController {
       const [existing] = await db.query<(MessageRow & {
         member_low: number | null; member_high: number | null; original_body_hash: string | null; photo_hash: string | null;
       })[]>(`
-        SELECT ${messageFields}, ? AS displayName, c.member_low, c.member_high, c.original_body_hash, c.photo_hash
-        FROM chat_messages c WHERE c.sender_id = ? AND c.client_id = ?
-      `, [member.display_name, member.id, clientId]);
+        SELECT ${messageFields}, m.display_name AS displayName, c.member_low, c.member_high, c.original_body_hash, c.photo_hash
+        ${messageFrom} WHERE c.sender_id = ? AND c.client_id = ?
+      `, [member.id, clientId]);
       if (existing) {
         const { member_low, member_high, original_body_hash, photo_hash, ...row } = existing;
         const matches = original_body_hash === null ? row.body === body : original_body_hash === bodyHash(body);
-        if (!matches || photo_hash !== photoHash || row.shared_meetup_id !== meetupId || member_low !== thread[0] || member_high !== thread[1]) {
+        if (!matches || photo_hash !== photoHash || row.shared_meetup_id !== meetupId || row.replyToId !== replyToId ||
+          member_low !== thread[0] || member_high !== thread[1]) {
           throw new ConflictException('This client message ID is already in use.');
         }
         return { message: (await withReactions(db, [row], thread))[0], thread, inserted: false };
@@ -417,18 +439,23 @@ export class ChatController {
         const [meetup] = await db.query<{ id: number }[]>('SELECT id FROM meetups WHERE id = ?', [meetupId]);
         if (!meetup) throw new BadRequestException('That meetup is no longer available.');
       }
+      if (replyToId !== null) {
+        const [target] = await db.query(`SELECT id FROM chat_messages
+          WHERE id = ? AND member_low IS ? AND member_high IS ? AND kind = 'message' AND deleted_at IS NULL`, [replyToId, ...thread]);
+        if (!target) throw new BadRequestException('Choose an available message to reply to.');
+      }
       const mentions = thread[0] === null ? await resolveMentions(db, body, Boolean(member.is_admin)) : [];
       const [row] = await db.query<MessageRow[]>(`
-        INSERT INTO chat_messages(sender_id, client_id, member_low, member_high, body, created_at, mentions_json, photo_hash, shared_meetup_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO chat_messages(sender_id, client_id, member_low, member_high, body, created_at, mentions_json, photo_hash, shared_meetup_id, reply_to_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         RETURNING id, sender_id AS senderId, ? AS displayName, body, created_at AS createdAt, mentions_json, reaction_revision AS reactionRevision,
-          edited_at AS editedAt, deleted_at AS deletedAt, deleted_by_name AS deletedByName, shared_meetup_id
-      `, [member.id, clientId, ...thread, body, Date.now(), serializeMentions(body, mentions), photoHash, meetupId, member.display_name]);
-      const message = toMessage(row, thread);
+          edited_at AS editedAt, deleted_at AS deletedAt, deleted_by_name AS deletedByName, shared_meetup_id, reply_to_id AS replyToId
+      `, [member.id, clientId, ...thread, body, Date.now(), serializeMentions(body, mentions), photoHash, meetupId, replyToId, member.display_name]);
       if (jpeg) {
-        await db.query('INSERT INTO chat_photos(message_id, jpeg) VALUES (?, ?)', [message.id, jpeg]);
-        message.photoUrl = `/api/chat/photos/${message.id}`;
+        await db.query('INSERT INTO chat_photos(message_id, jpeg) VALUES (?, ?)', [row.id, jpeg]);
+        row.photoUrl = `/api/chat/photos/${row.id}`;
       }
+      const message = toMessage(replyToId === null ? row : await findMessage(db, row.id, thread), thread);
       if (thread[0] === null) {
         const mentionedIds = new Set(mentions.map(mention => mention.memberId));
         const recipients = await db.query<{ id: number }[]>('SELECT id FROM members WHERE active = 1 AND id <> ?', [member.id]);
@@ -490,7 +517,7 @@ export class ChatController {
       requireCurrentMember(request, member.id);
       if (!reactionEmojis.some(allowed => allowed === emoji)) throw new BadRequestException('Invalid reaction.');
       const thread = await participants(db, member.id, memberId);
-      const message = await findMessage(db, messageId, thread);
+      const message = await findMessage(db, id(messageId), thread);
       if (message.deletedAt !== null) throw new NotFoundException('Message not found.');
       const changed = await db.query<{ message_id: number }[]>(add
         ? `INSERT INTO chat_reactions (message_id, member_id, emoji) VALUES (?, ?, ?)
@@ -509,7 +536,7 @@ export class ChatController {
     const { thread, message, changed } = await this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
       const thread = await participants(db, member.id, memberId);
-      const message = await findMessage(db, messageId, thread);
+      const message = await findMessage(db, id(messageId), thread);
       const snapshot = async (changed: boolean) => ({ thread, changed, message: (await withReactions(db, [message], thread))[0] });
       if (message.senderId !== member.id && (action === 'edit' || !member.is_admin)) {
         throw new ForbiddenException('You do not have permission to change this message.');

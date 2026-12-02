@@ -33,7 +33,7 @@ function ReleaseEntries({ entries }: { entries: ChangelogData }) {
             <time className="hint" dateTime={date}>{dateRange(date, date)}</time>
           </div>
           <ul className="mt-2 list-disc space-y-1 break-words pl-5 text-sm">
-            {changes.map((subject, index) => <li key={index}>{subject}</li>)}
+            {[...changes].reverse().map((subject, index) => <li key={index}>{subject}</li>)}
           </ul>
         </article>
       ))}

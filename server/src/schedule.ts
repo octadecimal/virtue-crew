@@ -62,6 +62,14 @@ export function zonedDate(instant: number, timeZone: string) {
   return Math.floor(wallTime / day) * day;
 }
 
+export function optionalTimeZone(value: unknown) {
+  return value === undefined ? undefined : parseTimeZone(value);
+}
+
+export function wallMinute(instant: number, timeZone: string) {
+  return Math.floor((instant + offsetAt(instant, timeZone)) / minute) * minute;
+}
+
 export function dateBounds(startDate: unknown, endDate: unknown, timeZone: string) {
   const start = utcDate(startDate);
   const end = utcDate(endDate);

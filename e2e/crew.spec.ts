@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 import type { Browser, BrowserContext, Locator, Page, Route } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
 import type { ChildProcessByStdio, ExecFileSyncOptionsWithStringEncoding } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createECDH, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -170,7 +170,8 @@ const app = withApp.extend<{ appBrowser: Pick<Browser, 'newContext' | 'newPage'>
   },
 });
 
-app('opening the app and interacting reports activity without idle reports', async ({ app, page }) => {
+app('opening the app and interacting reports activity without idle reports', async ({ app, appBrowser }) => {
+  const page = await appBrowser.newPage({ timezoneId: 'America/Chicago' });
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.clock.install();
   const activityPath = `${app.origin}/api/auth/activity`;
@@ -182,7 +183,9 @@ app('opening the app and interacting reports activity without idle reports', asy
 
   const opening = activityReport();
   await page.goto(`${app.origin}/admin/users`);
-  assert.equal((await opening).status(), 204);
+  const opened = await opening;
+  assert.equal(opened.status(), 204);
+  assert.equal(await opened.request().headerValue('x-notification-time-zone'), 'America/Chicago');
   const heading = page.getByRole('heading', { name: 'Admin', exact: true });
   await heading.click();
   await page.clock.fastForward(61_000);
@@ -205,6 +208,7 @@ app('opening the app and interacting reports activity without idle reports', asy
   await heading.click();
   assert.equal((await interaction).status(), 204);
   assert.deepEqual(reports, ['POST', 'POST', 'POST']);
+  await page.close();
 });
 
 async function saveWindow(page: Page, date: string, start: string, end: string) {
@@ -631,7 +635,7 @@ withApp('the weekly notification prompt waits for the beta notice and opens chec
   await expect(page.getByRole('heading', { name: 'Notifications', exact: true })).toBeFocused();
   const checkIn = page.getByRole('switch', { name: 'Daily check-in reminders' });
   await expect(checkIn).not.toBeChecked();
-  await expect(checkIn).toHaveAccessibleDescription(/8:30 am and 6:30 pm.*Las Vegas time/i);
+  await expect(checkIn).toHaveAccessibleDescription('Reminders to check in with your crew at 8:30 am and 6:30 pm in your local time.');
 
   const response = page.waitForResponse(`${origin}/api/notifications/prompt`);
   await page.goto(`${origin}/crew`);
@@ -1052,6 +1056,12 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   await expect(card).toHaveAttribute('href', `/meetups/${id}`);
   await expect(card).toContainText('Finding a Time · ');
   await expect(history.getByText('North Cafe', { exact: true })).toBeVisible();
+  const shared = history.getByRole('listitem').filter({ has: page.getByRole('link', { name: 'Saturday Coffee', exact: true }) });
+  await expect(shared).toBeVisible();
+  await shared.hover();
+  await shared.getByRole('button', { name: 'Reply to message', exact: true }).click();
+  await expect(page.locator('.chat-reply-draft')).toContainText('Shared a meetup');
+  await page.getByRole('button', { name: 'Cancel reply', exact: true }).click();
   await expect(await context.request.patch(`${origin}/api/meetups/${id}`, { data: { title: 'Sunday Coffee', meetingSpot: 'South Cafe' } })).toBeOK();
   const updatedCard = history.getByRole('link', { name: 'Sunday Coffee', exact: true });
   await expect(updatedCard).toBeVisible();
@@ -1257,6 +1267,94 @@ app('message actions preserve a draft and reconcile older messages after reconne
     await expect(removal).toContainText('Abuse');
   } finally {
     await member.close();
+  }
+});
+
+app('quoted replies keep their draft and follow older messages through edits and deletion', async ({ app, page, context, appBrowser: browser }) => {
+  const { origin } = app;
+  const peer = await browser.newContext();
+  try {
+    await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await createViewer(context, peer, origin, 'chat-reply-peer', 'Sam');
+    const path = `${origin}/api/chat/crew/messages`;
+    const post = (body: string, clientId: string, replyToId?: number, photo?: string) =>
+      context.request.post(path, { data: { body, clientId, replyToId, photo } });
+    const photo = await page.evaluate(() => document.createElement('canvas').toDataURL('image/jpeg').split(',')[1]);
+    const original = await post('Old original', 'old', undefined, photo);
+    await expect(original).toBeOK();
+    const { id } = await original.json();
+    for (let index = 0; index < 50; index++) {
+      await expect(await post(`Filler ${index}`, `filler-${index}`)).toBeOK();
+    }
+    await expect(await post('An existing reply', 'existing-reply', id)).toBeOK();
+    const previous = await post('Reply to this message', 'recent');
+    await expect(previous).toBeOK();
+    const { id: recentId } = await previous.json();
+    await expect(await peer.request.put(`${origin}/api/chat/crew/read`, { data: { messageId: recentId } })).toBeOK();
+
+    const viewer = await peer.newPage();
+    await viewer.goto(`${origin}/chat`);
+    const log = viewer.getByRole('log');
+    const recentRow = log.getByRole('listitem').filter({ hasText: 'Reply to this message' });
+    const composer = viewer.getByRole('textbox', { name: 'Message', exact: true });
+    await composer.fill('A new reply');
+    await recentRow.hover();
+    const replyAction = recentRow.getByRole('button', { name: 'Reply to message', exact: true });
+    await replyAction.click({ timeout: 3000 });
+    await expect(composer).toBeFocused();
+    await expect(viewer.getByText(`Replying to ${username}`, { exact: true })).toBeVisible();
+    await viewer.getByRole('button', { name: 'Cancel reply' }).click();
+    await expect(viewer.getByText(`Replying to ${username}`, { exact: true })).toHaveCount(0);
+    await expect(composer).toHaveText('A new reply');
+    await recentRow.hover();
+    await replyAction.click();
+
+    const failPost = (route: Route) => route.request().method() === 'POST'
+      ? route.fulfill({ status: 503, json: { message: 'Try again shortly.' } })
+      : route.continue();
+    await viewer.route(path, failPost);
+    await composer.press('Enter');
+    await expect(viewer.getByText('Try again shortly.')).toBeVisible();
+    await expect(composer).toHaveText('A new reply');
+    await expect(viewer.getByText(`Replying to ${username}`, { exact: true })).toBeVisible();
+    await viewer.unroute(path, failPost);
+    await composer.press('Enter');
+    const newRow = log.getByRole('listitem').filter({ hasText: 'A new reply' });
+    await expect(composer).toHaveText('');
+    await expect(viewer.getByRole('button', { name: 'Cancel reply' })).toHaveCount(0);
+    const newQuote = newRow.getByRole('button', { name: `Jump to message from ${username}` });
+    await expect(newQuote).toContainText('Reply to this message');
+    await expect(await context.request.delete(`${path}/${recentId}`)).toBeOK();
+    await expect(newRow.getByText('Message deleted', { exact: true })).toBeVisible();
+    await expect(newQuote).toHaveCount(0);
+    await expect(newRow).not.toContainText('Reply to this message');
+
+    const existing = log.getByRole('listitem').filter({ hasText: 'An existing reply' });
+    const oldQuote = existing.getByRole('button', { name: `Jump to message from ${username}` });
+    await expect(viewer.getByText('Reconnecting to chat…')).toHaveCount(0);
+    await expect(oldQuote).toContainText('Old original');
+    await expect(oldQuote.locator('img')).toHaveJSProperty('naturalWidth', 300);
+    const originalRow = log.getByRole('listitem').filter({ has: viewer.locator('p').filter({ hasText: /^Edited old original$/ }) });
+    await expect(originalRow).toHaveCount(0);
+    await expect(await context.request.patch(`${path}/${id}`, { data: { body: 'Edited old original' } })).toBeOK();
+    await expect(oldQuote).toContainText('Edited old original');
+    await oldQuote.click();
+    await expect(originalRow).toBeFocused();
+    await expect(originalRow).toBeInViewport();
+
+    await viewer.reload();
+    await expect(oldQuote).toContainText('Edited old original');
+    await expect(originalRow).toHaveCount(0);
+    await expect(viewer.getByText('Reconnecting to chat…')).toHaveCount(0);
+    await peer.setOffline(true);
+    await expect(viewer.getByText('Reconnecting to chat…')).toBeVisible();
+    await expect(await context.request.delete(`${path}/${id}`)).toBeOK();
+    await peer.setOffline(false);
+    await expect(existing.getByText('Message deleted', { exact: true })).toBeVisible();
+    await expect(existing).not.toContainText('Edited old original');
+    await expect(existing.locator('img[src^="/api/chat/photos/"]')).toHaveCount(0);
+  } finally {
+    await peer.close();
   }
 });
 
@@ -1495,7 +1593,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await holdMessage(holdSession, body, sheet);
     await expect(sheet.getByText(/A direct message/)).toHaveCount(0);
     await expect(sheet).not.toHaveAttribute('aria-describedby');
-    await expectActionRow(sheet, ['Edit', 'Delete', 'Cancel']);
+    await expectActionRow(sheet, ['Reply', 'Edit', 'Delete', 'Cancel']);
     const sheetBox = await boundingBox(sheet);
     expect(sheetBox.y + sheetBox.height).toBeCloseTo(660, 0);
     const heart = sheet.getByRole('button', { name: 'Heart', exact: true });
@@ -1574,7 +1672,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await expect(page.getByRole('log').getByText('Edited in the DM', { exact: true })).toBeVisible();
     const moderationSheet = page.getByRole('dialog', { name: 'Message actions' });
     await holdMessage(await moderator.newCDPSession(page), moderatorHistory.getByText('Edited in the DM', { exact: true }), moderationSheet);
-    await expectActionRow(moderationSheet, ['Delete', 'Cancel']);
+    await expectActionRow(moderationSheet, ['Reply', 'Delete', 'Cancel']);
     await expect(moderationSheet.getByText('Edited in the DM', { exact: true })).toHaveCount(0);
     await page.touchscreen.tap(10, 10);
     await expect(moderationSheet).toHaveCount(0);
@@ -1589,6 +1687,16 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await touchPage.reload();
     await expect(touchPage.getByRole('log').getByText('Edited in the DM', { exact: true })).toBeVisible();
     await expect(touchPage.getByText('Press and hold a message for actions.')).toHaveCount(0);
+    await holdMessage(holdSession, log.getByText('Edited in the DM', { exact: true }), sheet);
+    await sheet.getByRole('button', { name: 'Reply', exact: true }).tap();
+    await expect(sheet).toHaveCount(0);
+    const composer = touchPage.getByRole('textbox', { name: 'Message', exact: true });
+    await expect(composer).toBeFocused();
+    await expect(touchPage.getByText('Replying to Morgan', { exact: true })).toBeVisible();
+    await composer.fill('My mobile reply');
+    await touchPage.getByRole('button', { name: 'Send', exact: true }).tap();
+    const reply = touchPage.getByRole('listitem').filter({ hasText: 'My mobile reply' });
+    await expect(reply.getByRole('button', { name: 'Jump to message from Morgan' })).toContainText('Edited in the DM');
   } finally {
     await Promise.all([mobile.close(), moderator.close()]);
   }
@@ -2033,6 +2141,69 @@ for (const [device, conversation, photoChat] of [
   });
 }
 
+app('the touch chat composer adds a line with Enter and sends only when Send is tapped', async ({ app, appBrowser }) => {
+  const page = await appBrowser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  try {
+    await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await page.goto(`${app.origin}/chat`);
+    const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+    const attach = page.getByRole('button', { name: 'Attach photo', exact: true });
+    const send = page.getByRole('button', { name: 'Send', exact: true });
+    const [attachmentBox, draftBox, sendBox] = await Promise.all([attach, draft, send].map(boundingBox));
+    expect(attachmentBox.x + attachmentBox.width).toBeLessThan(draftBox.x);
+    expect(draftBox.x + draftBox.width).toBeLessThan(sendBox.x);
+    await expect(send.locator('svg')).toBeVisible();
+    await expect(send).toHaveText('');
+
+    await draft.fill('First line');
+    await draft.press('End');
+    await draft.press('Enter');
+    await page.keyboard.insertText('Second line');
+    await expect.poll(() => draft.innerText()).toBe('First line\nSecond line');
+    expect(await draft.evaluate(editor => editor.dispatchEvent(new InputEvent('beforeinput', {
+      inputType: 'insertParagraph', cancelable: true, bubbles: true,
+    })))).toBe(true);
+    await expect(draft).toHaveAttribute('enterkeyhint', 'enter');
+    await expect(page.getByText('No messages yet.', { exact: true })).toBeVisible();
+
+    await send.tap();
+    await expect(draft).toBeEmpty();
+    const messages = page.getByRole('log').locator('li p');
+    await expect(messages).toHaveCount(1);
+    await expect.poll(() => messages.first().textContent()).toBe('First line\nSecond line');
+  } finally {
+    await page.close();
+  }
+});
+
+for (const touch of [false, true]) {
+  app(`the ${touch ? 'touch' : 'desktop'} chat composer grows, scrolls at its limit, and shrinks after sending`, async ({ app, appBrowser }) => {
+    const page = await appBrowser.newPage({ viewport: { width: touch ? 390 : 900, height: 844 }, isMobile: touch, hasTouch: touch });
+    try {
+      await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+      await page.goto(`${app.origin}/chat`);
+      const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+      await expect(draft).toBeVisible();
+      const emptyHeight = (await boundingBox(draft)).height;
+      expect(await draft.evaluate(editor => getComputedStyle(editor).height)).toBe('45px');
+      await draft.fill('word '.repeat(touch ? 24 : 42).trim());
+      expect((await boundingBox(draft)).height).toBeGreaterThan(emptyHeight);
+      await draft.fill('First line\nSecond line\nThird line');
+      expect((await boundingBox(draft)).height).toBeGreaterThan(emptyHeight);
+
+      await draft.fill('word '.repeat(370).trim());
+      expect(await draft.evaluate(editor => getComputedStyle(editor).height)).toBe('160px');
+      expect(await draft.evaluate(editor => editor.scrollHeight - editor.clientHeight)).toBeGreaterThan(0);
+
+      await page.getByRole('button', { name: 'Send', exact: true }).click();
+      await expect(draft).toBeEmpty();
+      expect((await boundingBox(draft)).height).toBe(emptyHeight);
+    } finally {
+      await page.close();
+    }
+  });
+}
+
 app('the chat composer keeps plain-text edits through a retry and sends a message once', async ({ app, page, context }) => {
   await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(`${app.origin}/chat`);
@@ -2188,7 +2359,16 @@ app('Crew Chat keeps the mention list inside a short mobile chat panel', async (
       return Math.ceil(option.getBoundingClientRect().bottom - list.bottom);
     })).toBeLessThanOrEqual(0);
     const selectedHandle = await last.getByText(/^@/).innerText();
+    expect(await draft.evaluate(editor => editor.dispatchEvent(new InputEvent('beforeinput', {
+      inputType: 'insertParagraph', cancelable: true, bubbles: true,
+    })))).toBe(true);
     await draft.press('Enter');
+    await phone.keyboard.insertText('Next line');
+    await expect.poll(() => draft.innerText()).toBe('@\nNext line');
+    await expect(phone.getByText('No messages yet.', { exact: true })).toBeVisible();
+
+    await draft.fill('@');
+    await last.tap();
     await expect(draft).toHaveText(selectedHandle);
     await phone.locator('#root').evaluate(shell => shell.style.removeProperty('--chat-viewport-height'));
     await expect(reminder).toBeVisible();
@@ -2683,7 +2863,7 @@ async function expectNotificationDescriptions(page: Page, settings: Locator) {
     ['Confirmed meetup updates', /confirmed or canceled.*time or meeting spot changes/i],
     ['RSVPs for meetups I organize', /adds, changes, or removes an RSVP/i],
     ['Starting-soon reminders (1 hour)', /one hour before confirmed meetups you organize.*can make it.*maybe/i],
-    ['Daily check-in reminders', /8:30 am and 6:30 pm.*Las Vegas time/i],
+    ['Daily check-in reminders', /8:30 am and 6:30 pm in your local time/i],
   ] as const) {
     await expect(settings.getByRole('switch', { name: label, exact: true })).toHaveAccessibleDescription(description);
     await expect(settings.getByText(description)).toBeVisible();
@@ -2741,12 +2921,20 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
   const open = () => rerun.click();
   await openProfileTab(page, 'Account');
-  await expect(rerun).toBeVisible();
-  const signOutBox = await boundingBox(signOut);
-  const rerunBox = await boundingBox(rerun);
-  expect(rerunBox.y).toBe(signOutBox.y);
-  expect(rerunBox.x).toBeGreaterThan(signOutBox.x + signOutBox.width);
-  expect(rerunBox.x + rerunBox.width).toBeLessThanOrEqual(320);
+  const account = page.getByRole('tabpanel', { name: 'Account', exact: true });
+  const deleteAccount = account.getByRole('button', { name: 'Delete my account', exact: true });
+  await expect(rerun).toHaveAccessibleDescription('Walk through your profile, sharing preferences, and availability again.');
+  await expect(deleteAccount).toHaveAccessibleDescription(/WARNING: Deleting your account is permanent and cannot be undone\./);
+  const [footerBox, signOutBox, rerunBox, deleteBox] = await Promise.all([
+    boundingBox(account.locator('footer')), boundingBox(signOut), boundingBox(rerun), boundingBox(deleteAccount),
+  ]);
+  expect(rerunBox.y).toBeGreaterThan(signOutBox.y + signOutBox.height);
+  expect(deleteBox.y).toBeGreaterThan(rerunBox.y + rerunBox.height);
+  for (const actionBox of [signOutBox, rerunBox, deleteBox]) {
+    expect(actionBox.x).toBeCloseTo(footerBox.x, 0);
+    expect(actionBox.width).toBeCloseTo(footerBox.width, 0);
+  }
+  expect(footerBox.x + footerBox.width).toBeLessThanOrEqual(320);
   await open();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(heading).toBeFocused();
@@ -2758,6 +2946,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await page.getByRole('link', { name: 'Close setup', exact: true }).click();
   await openProfileTab(page, 'Account');
   await expect(resume).toBeVisible();
+  await expect(resume).toHaveAccessibleDescription('Continue the setup wizard from where you left off.');
   await resume.click();
   await expect(heading).toHaveAccessibleDescription('Step 1 of 9');
   const closeSetup = page.getByRole('link', { name: 'Close setup', exact: true });
@@ -3480,6 +3669,124 @@ app('notification switches request permission only when enabled and save device 
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(page).toHaveURL(`${app.origin}/login`);
   expect(await page.evaluate(() => localStorage.getItem('pushSubscribed'))).toBeNull();
+});
+
+app('bulk notification controls save grouped preferences in Profile and setup', async ({ app, appBrowser }) => {
+  const page = await appBrowser.newPage({ timezoneId: 'America/Chicago' });
+  const push = {
+    endpoint: 'https://fcm.googleapis.com/wp/virtue-crew-e2e-bulk',
+    keys: { auth: randomBytes(16).toString('base64url'), p256dh: createECDH('prime256v1').generateKeys().toString('base64url') },
+  };
+  await page.addInitScript(push => {
+    let permission = (localStorage.getItem('pushPermission') ?? 'default') as NotificationPermission;
+    const subscription: PushSubscription = {
+      endpoint: push.endpoint, expirationTime: null,
+      options: { applicationServerKey: null, userVisibleOnly: true },
+      getKey() { return null; },
+      toJSON() { return push; },
+      async unsubscribe() { localStorage.removeItem('pushSubscribed'); return true; },
+    };
+    Object.defineProperty(Notification, 'permission', { get: () => window.blockPush ? 'denied' : permission });
+    Notification.requestPermission = async () => {
+      if (!navigator.userActivation.isActive) throw new Error('Expected user activation.');
+      window.permissionRequested = (window.permissionRequested ?? 0) + 1;
+      if (window.allowPush) {
+        permission = 'granted';
+        localStorage.setItem('pushPermission', permission);
+      }
+      return permission;
+    };
+    PushManager.prototype.getSubscription = async () => localStorage.getItem('pushSubscribed') ? subscription : null;
+    PushManager.prototype.subscribe = async () => {
+      localStorage.setItem('pushSubscribed', 'yes');
+      return subscription;
+    };
+  }, push);
+  const preferenceRequests: unknown[] = [];
+  const respond = Promise.withResolvers<void>();
+  await page.route('**/api/notifications/preferences', async route => {
+    const { category, enabled, timeZone } = route.request().postDataJSON();
+    expect(timeZone).toBe('America/Chicago');
+    preferenceRequests.push({ category, enabled });
+    if (preferenceRequests.length === 1) {
+      await respond.promise;
+      await route.fulfill({ status: 503, json: { message: 'Could not save notifications.' } });
+    } else {
+      await route.continue();
+    }
+  });
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${app.origin}/profile#notifications`);
+  const settings = page.getByRole('region', { name: 'Notifications', exact: true });
+  const checked = settings.getByRole('switch', { checked: true });
+  const disable = settings.getByRole('button', { name: 'Disable all notifications', exact: true });
+  const enable = settings.getByRole('button', { name: 'Enable all notifications', exact: true });
+  for (const [name, rows] of [['Chat', 3], ['Meetups', 5], ['Daily Check-in', 1]] as const) {
+    const group = settings.getByRole('group', { name, exact: true });
+    await expect(group.getByRole('heading', { name, exact: true })).toBeVisible();
+    await expect(group.getByRole('switch')).toHaveCount(rows);
+  }
+  const [disableBounds, enableBounds, settingsBounds] = await Promise.all(
+    [disable, enable, settings].map(boundingBox),
+  );
+  expect(disableBounds.y).toBeCloseTo(enableBounds.y, 0);
+  expect(disableBounds.x + disableBounds.width).toBeLessThan(enableBounds.x);
+  expect(enableBounds.x + enableBounds.width).toBeLessThan(settingsBounds.x + settingsBounds.width);
+  const viewport = page.viewportSize();
+  assert.ok(viewport);
+  await page.setViewportSize({ width: 320, height: viewport.height });
+  const narrowSettings = await boundingBox(settings);
+  for (const button of [disable, enable]) {
+    const bounds = await boundingBox(button);
+    expect(bounds.x).toBeGreaterThanOrEqual(narrowSettings.x - 0.5);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(narrowSettings.x + narrowSettings.width + 0.5);
+  }
+  await page.setViewportSize(viewport);
+
+  await disable.click();
+  expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
+  expect(preferenceRequests).toEqual([]);
+  await enable.click();
+  await expect(settings.getByRole('status')).toContainText(/allow notifications when prompted/i);
+  await expect(checked).toHaveCount(0);
+  await page.evaluate(() => { window.blockPush = true; });
+  await enable.click();
+  await expect(settings.getByRole('status')).toContainText(/blocked/i);
+  expect(await page.evaluate(() => window.permissionRequested)).toBe(1);
+  expect(preferenceRequests).toEqual([]);
+  await page.evaluate(() => { window.blockPush = false; window.allowPush = true; });
+  try {
+    await enable.click();
+    await expect(settings.getByRole('status')).toHaveText('Working…');
+    await expect(disable).toBeDisabled();
+    await expect(settings.getByRole('switch', { name: 'Direct messages', exact: true })).toBeDisabled();
+    await expect(checked).toHaveCount(0);
+  } finally {
+    respond.resolve();
+  }
+  await expect(settings.getByRole('status')).toHaveText('Could not save notifications.');
+  await expect(checked).toHaveCount(0);
+  await enable.click();
+  await expect(checked).toHaveCount(9);
+  expect(await page.evaluate(() => window.permissionRequested)).toBe(2);
+  await page.reload();
+  await expect(checked).toHaveCount(9);
+  await disable.click();
+  await expect(checked).toHaveCount(0);
+  expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
+  expect(preferenceRequests).toEqual([
+    { category: 'all', enabled: true }, { category: 'all', enabled: true }, { category: 'all', enabled: false },
+  ]);
+
+  await expect(await page.request.patch(`${app.origin}/api/me`, { data: { setupStep: 8 } })).toBeOK();
+  await page.goto(`${app.origin}/setup`);
+  await expect(settings.getByRole('group', { name: 'Chat', exact: true }).getByRole('switch')).toHaveCount(3);
+  await enable.click();
+  await expect(checked).toHaveCount(9);
+  await settings.getByRole('switch', { name: 'Direct messages', exact: true }).click();
+  await expect(checked).toHaveCount(8);
+  expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
+  await page.close();
 });
 
 app('profile tabs let members keep, discard, or save a draft before switching sections', async ({ app, page }) => {
@@ -4351,6 +4658,10 @@ app('signed-in members can read and dismiss the header changelog on desktop and 
   const close = dialog.getByRole('button', { name: 'Close changelog' });
   const history = dialog.getByRole('region', { name: 'Release history' });
   const releases = history.getByRole('heading', { level: 3 });
+  const response = await page.request.get(`${app.origin}/api/changelog`);
+  await expect(response).toBeOK();
+  const entries: { version: string; changes: string[] }[] = await response.json();
+  const subjects = history.getByRole('listitem');
   for (const { width, height } of [
     { width: 320, height: 320 },
     { width: 760, height: 640 },
@@ -4378,13 +4689,17 @@ app('signed-in members can read and dismiss the header changelog on desktop and 
     const versions = await releases.allTextContents();
     expect(versions.length).toBeGreaterThan(10);
     expect(versions).toEqual([...versions].sort((a, b) => b.localeCompare(a, 'en', { numeric: true })));
+    expect(versions).toEqual(entries.map(({ version }) => `v${version}`));
+    const changesByRelease = await history.getByRole('list').evaluateAll(lists =>
+      lists.map(list => Array.from(list.querySelectorAll('li'), item => item.textContent)));
+    expect(changesByRelease).toEqual(entries.map(({ changes }) => [...changes].reverse()));
     await expect(history.locator('time').first()).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}$/);
     await logo.evaluate(link => link.focus());
     await expect(close).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(history).toBeFocused();
     await page.keyboard.press('End');
-    await expect(history.getByText('chore: initialize repository', { exact: true })).toBeInViewport();
+    await expect(subjects.last()).toBeInViewport();
     await expect(heading).toBeInViewport();
     await expect(close).toBeInViewport();
     await expect(releases.first()).not.toBeInViewport();
