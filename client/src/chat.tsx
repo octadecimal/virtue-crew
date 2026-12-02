@@ -9,7 +9,7 @@ import { BioReminder } from './bio-reminder';
 import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
 import { ModerationReason } from './moderation';
 import { pushUnavailable } from './notifications';
-import { useRandomReminder, useReminderDismissal } from './reminders';
+import { useReminderDismissal } from './reminders';
 import { photoPrefix, photoTypes } from './profile-photo';
 import { localTimestamp } from './time.ts';
 import { Avatar, Button, Loading, RequestError } from './ui';
@@ -69,7 +69,6 @@ type ChatContext = {
   viewerId: number;
   isAdmin: boolean;
   setMember: SetMember;
-  showActionsHint: boolean;
   dismissActionsHint: () => void;
 };
 type Edit = { id: number; text: string };
@@ -258,9 +257,10 @@ export function Chat() {
       </div>
       <div className="panel chat-surface">
         {!connected && <p className="hint" role="status">Reconnecting to chat…</p>}
-        <ChatReminder member={member} onDismiss={focusContent} />
+        <ChatReminder member={member} onDismiss={focusContent} showActionsHint={showActionsHint}
+          dismissActionsHint={dismissActionsHint} />
         <Outlet context={{ api: chatApi, photos, crewMembers, refreshCrew, historyRevision, updates, verified, viewerId: memberId,
-          isAdmin, setMember, showActionsHint, dismissActionsHint } satisfies ChatContext} />
+          isAdmin, setMember, dismissActionsHint } satisfies ChatContext} />
       </div>
     </div>
   );
@@ -270,14 +270,20 @@ function chatNotificationPermission() {
   return pushUnavailable() ? null : Notification.permission;
 }
 
-function ChatReminder({ member, onDismiss }: { member: Member; onDismiss: () => void }) {
+function ChatReminder({ member, onDismiss, showActionsHint, dismissActionsHint }: {
+  member: Member;
+  onDismiss: () => void;
+  showActionsHint: boolean;
+  dismissActionsHint: () => void;
+}) {
   const [permission, setPermission] = useState(chatNotificationPermission);
   const [notificationDismissed, dismissNotification] = useReminderDismissal('chat-notifications', member, 7);
   const [bioDismissed, dismissBio] = useReminderDismissal('bio', member, 7);
-  const eligible: ('notification' | 'bio')[] = [];
+  const eligible: ('notification' | 'bio' | 'actions')[] = [];
   if (!notificationDismissed && (permission === 'default' || permission === 'denied')) eligible.push('notification');
   if (!bioDismissed && !member.aboutMe.trim()) eligible.push('bio');
-  const reminder = useRandomReminder(eligible);
+  if (showActionsHint && window.matchMedia('(hover: none), (pointer: coarse)').matches) eligible.push('actions');
+  const [reminder] = useState(() => eligible[Math.floor(Math.random() * eligible.length)]);
 
   useEffect(() => {
     const refresh = () => setPermission(chatNotificationPermission());
@@ -289,10 +295,18 @@ function ChatReminder({ member, onDismiss }: { member: Member; onDismiss: () => 
     };
   }, []);
 
+  if (!eligible.includes(reminder)) return null;
   if (reminder === 'bio') {
     return <BioReminder onDismiss={() => { dismissBio(); onDismiss(); }} />;
   }
-  if (reminder !== 'notification') return null;
+  if (reminder === 'actions') {
+    return (
+      <div className="chat-action-hint">
+        <span>Press and hold a message for actions.</span>
+        <button type="button" className="underline" onClick={() => { dismissActionsHint(); onDismiss(); }}>Got it</button>
+      </div>
+    );
+  }
 
   return (
     <aside className="contextual-reminder chat-notification-tip" aria-label="Chat notifications">
@@ -313,11 +327,11 @@ function ChatReminder({ member, onDismiss }: { member: Member; onDismiss: () => 
 export function ChatConversation() {
   const { memberId } = useParams();
   const { api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, viewerId, isAdmin,
-    showActionsHint, dismissActionsHint } = useOutletContext<ChatContext>();
+    dismissActionsHint } = useOutletContext<ChatContext>();
   const path = memberId ? `/chat/dm/${encodeURIComponent(memberId)}/messages` : '/chat/crew/messages';
   return <ChatThread key={`${viewerId}:${path}`} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
     historyRevision={historyRevision} verified={verified} viewerId={viewerId} peerId={memberId} isAdmin={isAdmin} crewMembers={crewMembers}
-    showActionsHint={showActionsHint} dismissActionsHint={dismissActionsHint} />;
+    dismissActionsHint={dismissActionsHint} />;
 }
 
 function quoteOf(message: Message): ReplyQuote {
@@ -506,7 +520,7 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
 }
 
 function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, viewerId, peerId, isAdmin,
-  showActionsHint, dismissActionsHint }: Omit<ChatContext, 'setMember'> & { path: string; peerId?: string }) {
+  dismissActionsHint }: Omit<ChatContext, 'setMember'> & { path: string; peerId?: string }) {
   const [messages, setMessages] = useState<ChatRow[] | null>(null);
   const [hasOlder, setHasOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -823,12 +837,6 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
         </div>
         {messages && !following && <Button className="chat-jump" variant="quiet" onClick={jump}>Jump to bottom</Button>}
       </div>
-      {showActionsHint && messages?.some(message => message.kind !== 'member-joined' && !message.deletedAt) && (
-        <div className="chat-action-hint">
-          <span>Press and hold a message for actions.</span>
-          <button type="button" className="underline" onClick={dismissActionsHint}>Got it</button>
-        </div>
-      )}
       {messages && <ChatComposer draft={draft} setDraft={setDraft} photo={photo} setPhoto={setPhoto} send={send} sending={sending} error={sendError}
         editor={composer} replyDraft={replyDraft} cancelReply={() => {
           setReplyToId(null);
