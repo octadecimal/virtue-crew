@@ -1,4 +1,5 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
+import { backfillMentionHandles } from './mention-handles';
 import { rootUsername } from './root-admin';
 import { formatMeetupTime, minute } from './schedule';
 
@@ -562,5 +563,33 @@ export class AdminActivity1760000000018 implements MigrationInterface {
 
   async down(db: QueryRunner) {
     await db.query('DROP TABLE admin_activity');
+  }
+}
+
+export class ChatMentions1760000000019 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query("ALTER TABLE chat_messages ADD COLUMN mentions_json TEXT NOT NULL DEFAULT '[]'");
+    await db.query(`ALTER TABLE members ADD COLUMN mention_handle TEXT COLLATE NOCASE CHECK (
+      length(mention_handle) BETWEEN 1 AND 64 AND mention_handle NOT GLOB '*[^a-z0-9-]*' AND mention_handle <> 'all'
+    )`);
+    await db.query('CREATE UNIQUE INDEX members_by_mention_handle ON members(mention_handle)');
+    await backfillMentionHandles(db);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP INDEX members_by_mention_handle');
+    await db.query('ALTER TABLE members DROP COLUMN mention_handle');
+    await db.query('ALTER TABLE chat_messages DROP COLUMN mentions_json');
+  }
+}
+
+export class ChatPhotos1760000000020 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_messages ADD COLUMN photo_hash TEXT');
+    await db.query('CREATE TABLE chat_photos (message_id INTEGER PRIMARY KEY REFERENCES chat_messages(id) ON DELETE CASCADE, jpeg BLOB NOT NULL)');
+  }
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE chat_photos');
+    await db.query('ALTER TABLE chat_messages DROP COLUMN photo_hash');
   }
 }

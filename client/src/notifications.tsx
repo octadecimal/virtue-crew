@@ -6,13 +6,14 @@ const workerPath = '/notification-worker.js';
 export const notificationSummary = 'Want a heads-up when someone messages you, needs your RSVP, or a meetup is about to start? Choose what you’d like to hear about. You can change these anytime in Profile Settings.';
 
 const settings = [
-  ['direct', 'Direct messages'],
-  ['crew', 'Crew chat'],
-  ['invitation', 'Meetup invitations'],
-  ['proposal', 'Meetup times to vote on'],
-  ['confirmed', 'Confirmed meetup updates'],
-  ['rsvp', 'RSVPs for meetups I organize'],
-  ['reminder', 'Starting-soon reminders (1 hour)'],
+  ['direct', 'Direct messages', 'When someone sends you a direct message while you’re away from that conversation.'],
+  ['crew', 'Crew chat', 'New Crew chat messages, with one alert for messages sent close together.'],
+  ['mention', 'Chat mentions', 'Get notified when someone mentions you or uses @all in Crew chat.'],
+  ['invitation', 'Meetup invitations', 'When a new meetup is posted for the crew.'],
+  ['proposal', 'Meetup times to vote on', 'When you can vote on a new or changed meetup time.'],
+  ['confirmed', 'Confirmed meetup updates', 'When a meetup is confirmed or canceled, or its time or meeting spot changes.'],
+  ['rsvp', 'RSVPs for meetups I organize', 'When someone adds, changes, or removes an RSVP for a meetup you organize.'],
+  ['reminder', 'Starting-soon reminders (1 hour)', 'One hour before confirmed meetups you organize or mark as “Can make it” or “Maybe”.'],
 ] as const;
 
 type NotificationCategory = typeof settings[number][0];
@@ -127,10 +128,10 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
         <p role="alert" className="text-error">{loadError}</p>
         <Button className="mt-2" variant="quiet" onClick={retry}>Try again</Button>
       </div>}
-      <div className="mt-3">
-        {settings.map(([category, label]) => <Fragment key={category}>
+      <div className="notification-settings mt-3">
+        {settings.map(([category, label, description]) => <Fragment key={category}>
           <Setting title={label}
-            description={title && action.pending && category === changedCategory ? 'Saving…' : undefined}
+            description={title && action.pending && category === changedCategory ? `${description} Saving…` : description}
             checked={categories.includes(category)} onCheckedChange={enabled => setCategory(category, enabled)}
             disabled={disabled || Boolean(unavailable || loadError) || loading || action.pending} />
           {title && category === changedCategory && <Feedback action={action} showPending={false} className="empty:mt-0 empty:min-h-0" />}
