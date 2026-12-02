@@ -20,7 +20,7 @@ const groups = [
     ['reminder', 'Starting-soon reminders (1 hour)', 'One hour before confirmed meetups you organize or mark as “Can make it” or “Maybe”.'],
   ]],
   ['Daily Check-in', [
-    ['checkin', 'Daily check-in reminders', 'A reminder at 8:30 am and 6:30 pm Las Vegas time to check in with your crew.'],
+    ['checkin', 'Daily check-in reminders', 'Reminders to check in with your crew at 8:30 am and 6:30 pm in your local time.'],
   ]],
 ] as const;
 
@@ -176,7 +176,7 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
       if (subscription !== device.subscription) setDevice({ ...device, subscription });
       const saved = requireJson(await api<NotificationStatus>('/notifications/preferences', {
         method: 'POST', headers: { 'X-Notification-Member-Id': String(memberId) },
-        body: { subscription: subscription.toJSON(), category, enabled },
+        body: { subscription: subscription.toJSON(), category, enabled, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
       }));
       setCategories(saved.categories);
       onSaved?.();

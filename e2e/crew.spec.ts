@@ -167,7 +167,8 @@ const app = withApp.extend<{ appBrowser: Pick<Browser, 'newContext' | 'newPage'>
   },
 });
 
-app('opening the app and interacting reports activity without idle reports', async ({ app, page }) => {
+app('opening the app and interacting reports activity without idle reports', async ({ app, appBrowser }) => {
+  const page = await appBrowser.newPage({ timezoneId: 'America/Chicago' });
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.clock.install();
   const activityPath = `${app.origin}/api/auth/activity`;
@@ -179,7 +180,9 @@ app('opening the app and interacting reports activity without idle reports', asy
 
   const opening = activityReport();
   await page.goto(`${app.origin}/admin/users`);
-  assert.equal((await opening).status(), 204);
+  const opened = await opening;
+  assert.equal(opened.status(), 204);
+  assert.equal(await opened.request().headerValue('x-notification-time-zone'), 'America/Chicago');
   const heading = page.getByRole('heading', { name: 'Admin', exact: true });
   await heading.click();
   await page.clock.fastForward(61_000);
@@ -202,6 +205,7 @@ app('opening the app and interacting reports activity without idle reports', asy
   await heading.click();
   assert.equal((await interaction).status(), 204);
   assert.deepEqual(reports, ['POST', 'POST', 'POST']);
+  await page.close();
 });
 
 async function saveWindow(page: Page, date: string, start: string, end: string) {
@@ -556,7 +560,7 @@ withApp('the weekly notification prompt waits for the beta notice and opens chec
   await expect(page.getByRole('heading', { name: 'Notifications', exact: true })).toBeFocused();
   const checkIn = page.getByRole('switch', { name: 'Daily check-in reminders' });
   await expect(checkIn).not.toBeChecked();
-  await expect(checkIn).toHaveAccessibleDescription(/8:30 am and 6:30 pm.*Las Vegas time/i);
+  await expect(checkIn).toHaveAccessibleDescription('Reminders to check in with your crew at 8:30 am and 6:30 pm in your local time.');
 
   const response = page.waitForResponse(`${origin}/api/notifications/prompt`);
   await page.goto(`${origin}/crew`);
@@ -2304,7 +2308,7 @@ async function expectNotificationDescriptions(page: Page, settings: Locator) {
     ['Confirmed meetup updates', /confirmed or canceled.*time or meeting spot changes/i],
     ['RSVPs for meetups I organize', /adds, changes, or removes an RSVP/i],
     ['Starting-soon reminders (1 hour)', /one hour before confirmed meetups you organize.*can make it.*maybe/i],
-    ['Daily check-in reminders', /8:30 am and 6:30 pm.*Las Vegas time/i],
+    ['Daily check-in reminders', /8:30 am and 6:30 pm in your local time/i],
   ] as const) {
     await expect(settings.getByRole('switch', { name: label, exact: true })).toHaveAccessibleDescription(description);
     await expect(settings.getByText(description)).toBeVisible();
@@ -3103,7 +3107,8 @@ app('notification switches request permission only when enabled and save device 
   expect(await page.evaluate(() => localStorage.getItem('pushSubscribed'))).toBeNull();
 });
 
-app('bulk notification controls save grouped preferences in Profile and setup', async ({ app, page }) => {
+app('bulk notification controls save grouped preferences in Profile and setup', async ({ app, appBrowser }) => {
+  const page = await appBrowser.newPage({ timezoneId: 'America/Chicago' });
   const push = {
     endpoint: 'https://fcm.googleapis.com/wp/virtue-crew-e2e-bulk',
     keys: { auth: randomBytes(16).toString('base64url'), p256dh: createECDH('prime256v1').generateKeys().toString('base64url') },
@@ -3136,7 +3141,8 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   const preferenceRequests: unknown[] = [];
   const respond = Promise.withResolvers<void>();
   await page.route('**/api/notifications/preferences', async route => {
-    const { category, enabled } = route.request().postDataJSON();
+    const { category, enabled, timeZone } = route.request().postDataJSON();
+    expect(timeZone).toBe('America/Chicago');
     preferenceRequests.push({ category, enabled });
     if (preferenceRequests.length === 1) {
       await respond.promise;
@@ -3216,6 +3222,7 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await settings.getByRole('switch', { name: 'Direct messages', exact: true }).click();
   await expect(checked).toHaveCount(8);
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
+  await page.close();
 });
 
 app('profile tabs let members keep, discard, or save a draft before switching sections', async ({ app, page }) => {

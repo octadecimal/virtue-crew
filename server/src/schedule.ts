@@ -3,7 +3,7 @@ import { BadRequestException } from '@nestjs/common';
 export const minute = 60_000;
 const hour = 60 * minute;
 export const day = 24 * hour;
-const pacificZone = 'America/Los_Angeles';
+export const pacificZone = 'America/Los_Angeles';
 const pacificOffset = new Intl.DateTimeFormat('en-US', {
   timeZone: pacificZone,
   timeZoneName: 'longOffset',
@@ -46,6 +46,26 @@ export function pacificTime(wallTime: number) {
 export function pacificDate(instant: number) {
   const wallTime = instant + offsetAt(instant);
   return Math.floor(wallTime / day) * day;
+}
+
+export function optionalTimeZone(value: unknown) {
+  if (value === undefined) return undefined;
+  if (typeof value === 'string' && value.length <= 64 && /^[A-Za-z][A-Za-z0-9_+/-]*$/.test(value)) {
+    try {
+      return new Intl.DateTimeFormat('en-US', { timeZone: value }).resolvedOptions().timeZone;
+    } catch {
+      // Intl rejects unknown IANA identifiers.
+    }
+  }
+  throw new BadRequestException('Choose a valid time zone.');
+}
+
+export function wallMinute(instant: number, timeZone: string) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23',
+  }).formatToParts(instant);
+  const { year, month, day, hour, minute } = Object.fromEntries(parts.map(({ type, value }) => [type, Number(value)]));
+  return Date.UTC(year, month - 1, day, hour, minute);
 }
 
 export function dateBounds(startDate: unknown, endDate: unknown) {

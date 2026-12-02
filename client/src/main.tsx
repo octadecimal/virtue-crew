@@ -156,7 +156,10 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
       if (document.visibilityState !== 'visible' || !document.hasFocus() || now - lastReport < 60_000) return;
       lastReport = now;
       void request('/auth/activity', {
-        method: 'POST', keepalive: true, headers: { 'X-Activity-Member-Id': String(member.id) },
+        method: 'POST', keepalive: true, headers: {
+          'X-Activity-Member-Id': String(member.id),
+          'X-Notification-Time-Zone': Intl.DateTimeFormat().resolvedOptions().timeZone,
+        },
       }).catch(() => {
         // A missed activity report should never interrupt app use.
       });

@@ -1212,7 +1212,7 @@ test('upgrading chat and released databases applies only their missing migration
   const masterMigrations = [...released, joinNotices, activity, mentions, lastActive, photos, reactions, 'NotificationReminders1760000000021'];
   const legacyReminders = 'MemberReminders1760000000019';
   const reminders = 'MemberReminders1760000000022';
-  const recent = [...masterMigrations, reminders];
+  const recent = [...masterMigrations, reminders, 'DeviceCheckinTimeZones1760000000023'];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
