@@ -218,26 +218,46 @@ export function Profile() {
           </form>
         )}
         {tab === 'notifications' && <NotificationSettings notifications={notifications} title disabled={logout.pending} />}
-        {tab === 'account' && <footer className="footer">
-          <div className="flex flex-wrap items-start gap-2">
-            <Button variant="quiet" disabled={photoBusy || notifications.action.pending} onClick={() => logout.run(async () => {
-              await request('/auth/logout', { method: 'POST' }).catch((error) => {
-                if (error.status !== 401) throw error;
-              });
-              await clearDeviceNotifications().catch(() => {});
-              window.location.replace('/login');
-            })}>Sign out</Button>
-            <Link to={{ pathname: '/setup', search: location.state?.setupSearch }} className="button quiet ml-auto">
+        {tab === 'account' && <footer className="mt-5 divide-y divide-border border-t border-border text-sm text-muted">
+          <div className="py-6">
+            <div className="grid gap-3">
+              <p id="profile-sign-out-description">Sign out on this device. You can sign back in whenever you’re ready.</p>
+              <Button variant="quiet" disabled={photoBusy || notifications.action.pending} aria-describedby="profile-sign-out-description"
+                onClick={() => logout.run(async () => {
+                  await request('/auth/logout', { method: 'POST' }).catch((error) => {
+                    if (error.status !== 401) throw error;
+                  });
+                  await clearDeviceNotifications().catch(() => {});
+                  window.location.replace('/login');
+                })}>Sign out</Button>
+            </div>
+            <Feedback action={logout} className="empty:mt-0 empty:min-h-0" />
+          </div>
+          <div className="grid gap-3 py-6">
+            <p id="profile-setup-description">
+              {member.setupStep ? 'Continue the setup wizard from where you left off.' : 'Walk through your profile, sharing preferences, and availability again.'}
+            </p>
+            <Link to={{ pathname: '/setup', search: location.state?.setupSearch }} className="button quiet" aria-describedby="profile-setup-description">
               {member.setupStep ? 'Resume setup' : 'Rerun Setup Wizard'}
             </Link>
           </div>
-          <Feedback action={logout} />
           <AlertDialog.Root open={deleteOpen} onOpenChange={(open) => {
             if (deletion.pending) return;
             setDeleteOpen(open);
             if (!open) { setCurrentPassword(''); deletion.clear(); }
           }}>
-            <AlertDialog.Trigger asChild><Button variant="danger-quiet" disabled={photoBusy || notifications.action.pending}>Delete my account</Button></AlertDialog.Trigger>
+            <div className="grid gap-3 py-6">
+              <div>
+                <p id="profile-delete-description">Your account and associated data will be deleted. You’ll review the details and confirm with your password.</p>
+                <p id="profile-delete-warning" className="mt-1 text-[11px] font-semibold text-error">
+                  WARNING: Deleting your account is permanent and cannot be undone.
+                </p>
+              </div>
+              <AlertDialog.Trigger asChild>
+                <Button variant="danger-quiet" disabled={photoBusy || notifications.action.pending}
+                  aria-describedby="profile-delete-description profile-delete-warning">Delete my account</Button>
+              </AlertDialog.Trigger>
+            </div>
             <AlertDialog.Portal>
               <AlertDialog.Overlay className="dialog-overlay" />
               <AlertDialog.Content className="dialog" onEscapeKeyDown={(event) => { if (deletion.pending) event.preventDefault(); }}>
