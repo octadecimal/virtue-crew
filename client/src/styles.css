@@ -314,6 +314,35 @@
     @apply ring-2 ring-primary;
   }
 
+  .chat-message:focus {
+    @apply outline-2 outline-offset-[-2px] outline-primary;
+  }
+
+  .chat-quote {
+    @apply mb-1 flex w-full items-center gap-2 rounded-md border-l-[3px] border-primary bg-card/60 px-2 py-1 text-left text-xs;
+  }
+
+  button.chat-quote {
+    @apply hover:bg-card focus-visible:bg-card;
+  }
+
+  .chat-quote img {
+    @apply size-8 shrink-0 rounded object-cover;
+  }
+
+  .chat-quote-text {
+    @apply grid min-w-0 gap-0.5;
+  }
+
+  .chat-quote-text strong {
+    @apply truncate;
+  }
+
+  .chat-quote-text > span {
+    @apply line-clamp-2 text-muted;
+    overflow-wrap: anywhere;
+  }
+
   .chat-message-tombstone {
     @apply italic text-muted;
   }
@@ -419,6 +448,12 @@
     @apply size-[16px] shrink-0;
   }
 
+  @media (max-width: 380px) {
+    dialog.chat-action-sheet .dialog-actions:has(.button:nth-child(4)) .button {
+      @apply flex-col gap-0 px-1;
+    }
+  }
+
   @media (hover: none), (pointer: coarse) {
     .chat-history:has(.chat-message-edit)::after {
       content: '';
@@ -465,6 +500,18 @@
 
   .chat-composer {
     @apply grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-2 border-t border-border pt-2;
+  }
+
+  .chat-reply-draft {
+    @apply col-span-full flex items-center gap-1;
+  }
+
+  .chat-reply-draft .chat-quote {
+    @apply mb-0 min-w-0 bg-secondary;
+  }
+
+  .chat-reply-draft .button {
+    @apply size-9 shrink-0 p-0;
   }
 
   .chat-editor {
