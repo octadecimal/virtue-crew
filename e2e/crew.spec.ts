@@ -229,6 +229,10 @@ async function signIn(page: Page, login: string, secret = password) {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
+async function openProfileTab(page: Page, name: 'About you' | 'Privacy' | 'Notifications' | 'Account') {
+  await page.getByRole('tab', { name, exact: true }).click();
+}
+
 async function createViewer(admin: Page | BrowserContext, viewer: Page | BrowserContext, origin: string, login: string, displayName = login) {
   await expect(await admin.request.post(`${origin}/api/admin/members`, {
     data: { username: login, password, displayName },
@@ -268,6 +272,7 @@ app('account deletion keeps confirmation open on errors and signs out after succ
     await createViewer(page, context, app.origin, 'delete-self', 'Delete Self');
     const member = await context.newPage();
     await member.goto(`${app.origin}/profile`);
+    await openProfileTab(member, 'Account');
     await member.getByRole('button', { name: 'Delete my account' }).click();
     const dialog = member.getByRole('alertdialog');
     await expect(dialog).toContainText("including the other person's messages");
@@ -1259,9 +1264,10 @@ app('crew profile controls share my selected contact details from the page and c
     await expect(peer.getByRole('link', { name: email })).toHaveCount(0);
 
     await page.getByRole('link', { name: 'Profile', exact: true }).filter({ visible: true }).click();
+    await openProfileTab(page, 'Privacy');
     await expect(page.getByText('Shared with Jamie Crew', { exact: true })).toBeVisible();
-    const phoneAudience = page.getByRole('combobox', { name: 'Phone number audience', exact: true });
-    const save = page.getByRole('button', { name: 'Save profile' });
+    const phoneAudience = page.getByRole('combobox', { name: 'Who can see my phone number?', exact: true });
+    const save = page.getByRole('button', { name: 'Save changes' });
     const saved = page.getByText('Profile saved.', { exact: true });
     for (const audience of ['onlyMe', 'everyone', 'selected']) {
       await phoneAudience.selectOption(audience);
@@ -1820,6 +1826,7 @@ app('a stale chat tab verifies shared account changes and clears the previous ac
     await expect(page.getByText('First account only', { exact: true })).toBeVisible();
     const otherTab = await device.newPage();
     await otherTab.goto(`${app.origin}/profile`);
+    await openProfileTab(otherTab, 'Account');
     await otherTab.getByRole('button', { name: 'Sign out', exact: true }).click();
     await expect(page).toHaveURL(/\/login\?next=/);
     await expect(page.getByText('First account only', { exact: true })).toHaveCount(0);
@@ -1896,6 +1903,7 @@ app('members can open the privacy policy from Profile or a direct link', async (
   await main.getByRole('link', { name: 'Back to Profile' }).click();
   await expect(page).toHaveURL(`${app.origin}/profile`);
   await expect(main.getByRole('heading', { name: 'Your profile', level: 1 })).toBeVisible();
+  await openProfileTab(page, 'Privacy');
   await main.getByRole('link', { name: 'Read the privacy policy' }).click();
   await expect(page).toHaveURL(`${app.origin}/privacy`);
   await expect(main.getByRole('heading', { name: 'Privacy policy', level: 1 })).toBeVisible();
@@ -1953,7 +1961,7 @@ app('Meetups requires saved free time and the profile reminder can be dismissed 
   await expect(page).toHaveURL(`${app.origin}/profile`);
   await expect(reminder).toHaveCount(0);
   await page.getByLabel('Display name').fill('Crew Admin');
-  await page.getByRole('button', { name: 'Save profile' }).click();
+  await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
   await returnToMeetups();
   await expect(page.getByRole('heading', { name: 'When are you free?' })).toBeVisible();
@@ -2185,6 +2193,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   const resume = page.getByRole('link', { name: 'Resume setup', exact: true });
   const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
   const open = () => rerun.click();
+  await openProfileTab(page, 'Account');
   await expect(rerun).toBeVisible();
   const signOutBox = await boundingBox(signOut);
   const rerunBox = await boundingBox(rerun);
@@ -2200,6 +2209,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(progress).toHaveAttribute('max', '9');
   await expect(progress).toHaveAttribute('value', '1');
   await page.getByRole('link', { name: 'Close setup', exact: true }).click();
+  await openProfileTab(page, 'Account');
   await expect(resume).toBeVisible();
   await resume.click();
   await expect(heading).toHaveAccessibleDescription('Step 1 of 9');
@@ -2294,6 +2304,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(heading).toHaveText('Welcome to Virtue Crew.');
   await page.getByRole('link', { name: 'Close setup', exact: true }).click();
+  await openProfileTab(page, 'Account');
   await resume.click();
   await expect(heading).toHaveText('The Crew Code');
   await next.click();
@@ -2332,6 +2343,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await page.getByRole('link', { name: 'Close setup', exact: true }).click();
   await expect(page).toHaveURL(`${app.origin}/profile`);
   await expect(page.getByRole('textbox', { name: 'Display name' })).toHaveValue('Saved Name');
+  await openProfileTab(page, 'Account');
   await resume.click();
   await expect(heading).toHaveAccessibleDescription('Step 4 of 9');
   await expect(progress).toHaveAttribute('value', '4');
@@ -2402,6 +2414,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(heading).toHaveAccessibleDescription('Step 9 of 9');
   await expect(progress).toHaveAttribute('value', '9');
   await page.getByRole('link', { name: 'Close setup', exact: true }).click();
+  await openProfileTab(page, 'Account');
   await resume.click();
   await expect(heading).toHaveText('Notifications');
   await expect(heading).toHaveAccessibleDescription('Step 9 of 9');
@@ -2448,7 +2461,7 @@ app('an admin can show setup on a completed member’s next app open or sign-in'
     await expect(member.getByRole('heading', { name: 'Crew', exact: true })).toBeVisible();
 
     await member.getByRole('link', { name: 'Profile', exact: true }).filter({ visible: true }).click();
-    await member.getByRole('button', { name: 'Save profile' }).click();
+    await member.getByRole('button', { name: 'Save changes' }).click();
     await expect(member.getByRole('status').filter({ hasText: 'Profile saved.' })).toBeVisible();
     await expect(member).toHaveURL(`${origin}/profile`);
     const heading = member.getByRole('heading', { level: 1 });
@@ -2462,6 +2475,7 @@ app('an admin can show setup on a completed member’s next app open or sign-in'
     await member.getByRole('link', { name: 'Close setup' }).click();
     await expect(member).toHaveURL(`${origin}/profile`);
     await member.reload();
+    await openProfileTab(member, 'Account');
     const resume = member.getByRole('link', { name: 'Resume setup' });
     await resume.click();
     await expect(heading).toHaveAccessibleDescription('Step 3 of 9');
@@ -2594,6 +2608,7 @@ app('the Setup Wizard preloads a profile photo and saves changes when the bio st
   await expect(page).toHaveURL(app.origin + '/profile');
   expect(await profile()).toMatchObject({ photoUrl: original.photoUrl, aboutMe: 'Original bio' });
 
+  await openProfileTab(page, 'Account');
   await page.getByRole('link', { name: 'Resume setup', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Tell the crew a little about you' })).toBeFocused();
   await input.setInputFiles(replacement);
@@ -2700,7 +2715,7 @@ app('signed-in header stays visible and its logo opens Meetups', async ({ app, p
   await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: /Virtue Crew/ })).toHaveCount(0);
   await signIn(page, username);
-  await expect(page.getByRole('button', { name: 'Save profile' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save changes' })).toBeVisible();
 
   const header = page.getByRole('banner');
   const main = page.getByRole('main');
@@ -2758,6 +2773,7 @@ app('the Chat notification tip follows permission and keeps dismissals per membe
   await expect(settings).toBeVisible();
   await settings.click();
   await expect(page).toHaveURL(`${origin}/profile#notifications`);
+  await expect(page.getByRole('tab', { name: 'Notifications', selected: true })).toBeVisible();
   const heading = page.getByRole('heading', { name: 'Notifications', exact: true });
   await expect(heading).toBeFocused();
   await expect(heading).toBeInViewport();
@@ -2837,7 +2853,7 @@ app('notification switches request permission only when enabled and save device 
     await route.fulfill({ json: { categories } });
   });
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
-  await page.goto(`${app.origin}/profile`);
+  await page.goto(`${app.origin}/profile#notifications`);
   const settings = page.getByRole('region', { name: 'Notifications' });
   const direct = settings.getByRole('switch', { name: 'Direct messages', exact: true });
   const reminders = settings.getByRole('switch', { name: 'Starting-soon reminders (1 hour)', exact: true });
@@ -2865,7 +2881,7 @@ app('notification switches request permission only when enabled and save device 
   await expect(direct).toBeChecked();
   await expect(saved).toBeVisible();
   const other = await context.newPage();
-  await other.goto(`${app.origin}/profile`);
+  await other.goto(`${app.origin}/profile#notifications`);
   await expect(other.getByRole('switch', { name: 'Direct messages', exact: true })).toBeChecked();
   const otherCrew = other.getByRole('switch', { name: 'Crew chat', exact: true });
   await otherCrew.click();
@@ -2913,15 +2929,120 @@ app('notification switches request permission only when enabled and save device 
   await expect(checkIn).not.toBeChecked();
   expect(categories).toEqual(['reminder', 'mention']);
 
+  await openProfileTab(page, 'Account');
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(page).toHaveURL(`${app.origin}/login`);
   expect(await page.evaluate(() => localStorage.getItem('pushSubscribed'))).toBeNull();
 });
 
+app('profile tabs let members keep, discard, or save a draft before switching sections', async ({ app, page }) => {
+  const me = `${app.origin}/api/me`;
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${app.origin}/profile`);
+  const about = page.getByRole('tab', { name: 'About you', exact: true });
+  const privacy = page.getByRole('tab', { name: 'Privacy', exact: true });
+  const notifications = page.getByRole('tab', { name: 'Notifications', exact: true });
+  const account = page.getByRole('tab', { name: 'Account', exact: true });
+  const bio = page.getByRole('textbox', { name: 'About Me' });
+  const phone = page.getByRole('textbox', { name: 'Phone number', exact: true });
+  const dialog = page.getByRole('alertdialog', { name: 'You have unsaved changes' });
+
+  await expect(about).toHaveAttribute('aria-selected', 'true', { timeout: 3000 });
+  await about.press('ArrowRight');
+  await expect(privacy).toBeFocused();
+  await privacy.press('Enter');
+  await expect(privacy).toHaveAttribute('aria-selected', 'true');
+  await expect(phone).toBeEmpty();
+  await expect(bio).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+  await about.click();
+  await bio.fill('A bio draft');
+  await expect(page.getByRole('tablist').getByText(/unsaved/i)).toHaveCount(0);
+  await privacy.click();
+  await expect(dialog).toContainText('Privacy');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(about).toHaveAttribute('aria-selected', 'true');
+  await expect(bio).toHaveValue('A bio draft');
+  await notifications.click();
+  await expect(dialog).toContainText('Notifications');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(bio).toHaveValue('A bio draft');
+  await account.click();
+  await dialog.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(account).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await about.click();
+  await expect(bio).toBeEmpty();
+
+  await bio.fill('A saved bio');
+  await expect(await page.request.patch(me, { data: { phone: '415-555-0106' } })).toBeOK();
+  await page.route(me, route => route.fulfill({ status: 503, json: { message: 'Profile temporarily unavailable.' } }), { times: 1 });
+  await privacy.click();
+  const saveAndContinue = dialog.getByRole('button', { name: 'Save and continue' });
+  await saveAndContinue.click();
+  await expect(dialog.getByText('Profile temporarily unavailable.')).toBeVisible();
+  await expect(page.locator('textarea[name="aboutMe"]')).toHaveValue('A saved bio');
+  expect((await (await page.request.get(me)).json()).aboutMe).toBe('');
+  await saveAndContinue.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(privacy).toHaveAttribute('aria-selected', 'true');
+  await expect(phone).toHaveValue('415-555-0106');
+  expect(await (await page.request.get(me)).json()).toMatchObject({ aboutMe: 'A saved bio', phone: '415-555-0106' });
+
+  await phone.fill('415-555-0107');
+  await page.getByRole('link', { name: 'Skip to content' }).press('Enter');
+  await expect(page.getByRole('main')).toBeFocused();
+  await expect(privacy).toHaveAttribute('aria-selected', 'true');
+  await expect(phone).toHaveValue('415-555-0107');
+  await phone.fill('415-555-0106');
+  await about.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(bio).toHaveValue('A saved bio');
+});
+
+app('profile treats an explicitly accepted setup name as an unsaved edit', async ({ app, page }) => {
+  const me = `${app.origin}/api/me`;
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.route(me, async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), displayName: 'Crew member', setupNamePending: true } });
+  }, { times: 1 });
+  await page.goto(`${app.origin}/profile`);
+  const name = page.getByRole('textbox', { name: 'Display name' });
+  await name.fill('Temporary name');
+  await name.fill('Crew member');
+  await openProfileTab(page, 'Privacy');
+  const dialog = page.getByRole('alertdialog', { name: 'You have unsaved changes' });
+  await expect(dialog).toBeVisible();
+  const patch = page.waitForRequest(request => request.url() === me && request.method() === 'PATCH');
+  await dialog.getByRole('button', { name: 'Save and continue' }).click();
+  expect((await patch).postDataJSON()).toMatchObject({ displayName: 'Crew member' });
+  await expect(page.getByRole('tab', { name: 'Privacy', selected: true })).toBeVisible();
+});
+
+app('profile defers a hash change until an in-flight save finishes', async ({ app, page }) => {
+  const me = `${app.origin}/api/me`;
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${app.origin}/profile#privacy`);
+  await page.getByRole('textbox', { name: 'Phone number', exact: true }).fill('415-555-0109');
+  let pending: Route | undefined;
+  await page.route(me, route => { pending = route; }, { times: 1 });
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect.poll(() => Boolean(pending)).toBe(true);
+  await page.getByRole('link', { name: 'Profile', exact: true }).filter({ visible: true }).click();
+  await expect(page).toHaveURL(`${app.origin}/profile`);
+  await pending!.continue();
+  await expect(page.getByRole('tab', { name: 'About you', selected: true })).toBeVisible();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  expect((await (await page.request.get(me)).json()).phone).toBe('415-555-0109');
+});
+
 app('profile save feedback waits for the server and supports repeat, pause, timeout and dismissal', async ({ app, page }) => {
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(`${app.origin}/profile`);
-  const save = page.getByRole('button', { name: 'Save profile' });
+  const save = page.getByRole('button', { name: 'Save changes' });
   const saving = page.getByRole('button', { name: 'Saving…', exact: true });
   const saved = page.getByRole('status').filter({ hasText: 'Profile saved.' });
   const dismiss = page.getByRole('button', { name: 'Dismiss notification' });
@@ -2986,8 +3107,8 @@ app('profile save stays fixed without covering profile controls', async ({ app, 
   await signIn(page, username);
 
   const form = page.getByRole('main').locator('form');
-  const save = page.getByRole('button', { name: 'Save profile' });
-  const signOut = page.getByRole('button', { name: 'Sign out' });
+  const save = page.getByRole('button', { name: 'Save changes' });
+  const areaHelp = page.getByText('Choose any areas you’d like to meet in, or leave all unchecked. Your preferences are private.');
   const mobileToolbar = page.locator('.mobile-tabbar');
   await expect(save).toBeVisible();
   const box = (locator: Locator) => locator.evaluate(element => {
@@ -3000,10 +3121,10 @@ app('profile save stays fixed without covering profile controls', async ({ app, 
   expect(desktopBefore.x).toBeCloseTo(desktopForm.x, 0);
   expect(desktopBefore.width).toBeCloseTo(desktopForm.width, 0);
   expect(desktopBefore.bottom).toBeCloseTo(page.viewportSize()!.height, 0);
-  await signOut.scrollIntoViewIfNeeded();
+  await areaHelp.scrollIntoViewIfNeeded();
   const desktopAfter = await box(save);
   expect(desktopAfter).toEqual(desktopBefore);
-  expect((await box(signOut)).bottom).toBeLessThanOrEqual(desktopAfter.y);
+  expect((await box(areaHelp)).bottom).toBeLessThanOrEqual(desktopAfter.y);
   await save.click();
   const saved = page.getByText('Profile saved.', { exact: true });
   await expect(saved).toBeVisible();
@@ -3020,10 +3141,10 @@ app('profile save stays fixed without covering profile controls', async ({ app, 
   expect(mobileBefore.x).toBe(0);
   expect(mobileBefore.width).toBe(390);
   expect(mobileBefore.bottom).toBeCloseTo(toolbarBefore.y, 0);
-  await signOut.scrollIntoViewIfNeeded();
+  await areaHelp.scrollIntoViewIfNeeded();
   const mobileAfter = await box(save);
   expect(mobileAfter).toEqual(mobileBefore);
-  expect((await box(signOut)).bottom).toBeLessThanOrEqual(mobileAfter.y);
+  expect((await box(areaHelp)).bottom).toBeLessThanOrEqual(mobileAfter.y);
   expect((await box(dismiss)).bottom).toBeLessThanOrEqual(mobileAfter.y);
 });
 
@@ -3032,8 +3153,9 @@ app('profile contact selections stay private until saved and apply independently
   await page.goto(`${app.origin}/profile`);
   await signIn(page, username);
   await expect(page.getByRole('heading', { name: 'Your profile', exact: true })).toBeVisible();
-  const phoneAudience = page.getByRole('combobox', { name: 'Phone number audience', exact: true });
-  const emailAudience = page.getByRole('combobox', { name: 'Email address audience', exact: true });
+  await openProfileTab(page, 'Privacy');
+  const phoneAudience = page.getByRole('combobox', { name: 'Who can see my phone number?', exact: true });
+  const emailAudience = page.getByRole('combobox', { name: 'Who can see my email?', exact: true });
   await expect(phoneAudience).toHaveValue('everyone');
   await expect(emailAudience).toHaveValue('everyone');
 
@@ -3043,8 +3165,8 @@ app('profile contact selections stay private until saved and apply independently
   try {
     await createViewer(page, maya, app.origin, 'maya-chen', 'Maya Chen');
     await createViewer(page, jordan, app.origin, 'jordan-ellis', 'Jordan Ellis');
-    await staleProfile.goto(`${app.origin}/profile`);
-    const stalePhoneAudience = staleProfile.getByRole('combobox', { name: 'Phone number audience', exact: true });
+    await staleProfile.goto(`${app.origin}/profile#privacy`);
+    const stalePhoneAudience = staleProfile.getByRole('combobox', { name: 'Who can see my phone number?', exact: true });
     await expect(stalePhoneAudience).toHaveValue('everyone');
     await page.reload();
     const phone = '415-555-0106';
@@ -3069,7 +3191,7 @@ app('profile contact selections stay private until saved and apply independently
     await maya.goto(`${app.origin}/crew/1`);
     await expect(maya.getByRole('heading', { name: username })).toBeVisible();
     await expect(maya.getByRole('heading', { name: 'Contact' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Save profile' }).click();
+    await page.getByRole('button', { name: 'Save changes' }).click();
     await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
 
     await maya.reload();
@@ -3089,7 +3211,7 @@ app('profile contact selections stay private until saved and apply independently
     await page.getByRole('checkbox', { name: 'Maya Chen' }).uncheck();
     await page.getByRole('button', { name: 'Done', exact: true }).click();
     await expect(page.getByText('Only you can see this until you select someone.')).toBeVisible();
-    await page.getByRole('button', { name: 'Save profile' }).click();
+    await page.getByRole('button', { name: 'Save changes' }).click();
     await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
     await maya.reload();
     await expect(maya.getByRole('heading', { name: username })).toBeVisible();
@@ -3111,7 +3233,7 @@ app('profile contact selections stay private until saved and apply independently
     }
     await page.getByRole('checkbox', { name: `${sameName} · Member #${mayaId}`, exact: true }).check();
     await page.getByRole('button', { name: 'Done', exact: true }).click();
-    await page.getByRole('button', { name: 'Save profile' }).click();
+    await page.getByRole('button', { name: 'Save changes' }).click();
     await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
     await maya.reload();
     await expect(maya.getByRole('link', { name: phone })).toBeVisible();
@@ -3119,7 +3241,7 @@ app('profile contact selections stay private until saved and apply independently
     await stalePhoneAudience.selectOption('selected');
     await staleProfile.getByRole('button', { name: 'Done', exact: true }).click();
     await expect(staleProfile.getByText('Only you can see this until you select someone.')).toBeVisible();
-    await staleProfile.getByRole('button', { name: 'Save profile' }).click();
+    await staleProfile.getByRole('button', { name: 'Save changes' }).click();
     const conflict = staleProfile.getByText('Your phone sharing list changed. Reload this page before saving.', { exact: true });
     await expect(conflict).toBeVisible();
     await maya.reload();
@@ -3128,6 +3250,7 @@ app('profile contact selections stay private until saved and apply independently
     const saveOwner = (data: { phoneAudience: 'onlyMe' | 'selected'; phoneMemberIds?: number[]; setupStep?: number }) =>
       page.request.patch(`${app.origin}/api/me`, { data });
     await expect(await saveOwner({ phoneAudience: 'onlyMe' })).toBeOK();
+    staleProfile.on('dialog', dialog => dialog.accept());
     await staleProfile.reload();
     await expect(stalePhoneAudience).toHaveValue('onlyMe');
     const selected = await saveOwner({ phoneAudience: 'selected' });
@@ -3139,7 +3262,7 @@ app('profile contact selections stay private until saved and apply independently
     await stalePhoneAudience.selectOption('selected');
     await expect(staleProfile.getByRole('checkbox', { name: `${sameName} · Member #${mayaId}`, exact: true })).toBeChecked();
     await staleProfile.getByRole('button', { name: 'Done', exact: true }).click();
-    await staleProfile.getByRole('button', { name: 'Save profile' }).click();
+    await staleProfile.getByRole('button', { name: 'Save changes' }).click();
     await expect(conflict).toBeVisible();
     await maya.reload();
     await expect(maya.getByRole('heading', { name: username })).toBeVisible();
@@ -3168,9 +3291,10 @@ app('profile email can be shared with Crew, hidden, and cleared', async ({ app, 
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(`${app.origin}/profile`);
   await signIn(page, username);
+  await openProfileTab(page, 'Privacy');
   const email = page.getByLabel('Email address', { exact: true });
-  const emailAudience = page.getByRole('combobox', { name: 'Email address audience', exact: true });
-  const save = page.getByRole('button', { name: 'Save profile' });
+  const emailAudience = page.getByRole('combobox', { name: 'Who can see my email?', exact: true });
+  const save = page.getByRole('button', { name: 'Save changes' });
   const saved = page.getByText('Profile saved.', { exact: true });
   await expect(email).toBeEmpty();
   await expect(emailAudience).toHaveValue('everyone');
@@ -3225,12 +3349,15 @@ app('a Crew name opens a members-only page with their introduction and shared co
   await expect(aboutMe).toHaveAccessibleDescription('A short introduction is encouraged but optional. Only crew members can see it.');
   await expect(aboutMe).toBeEmpty();
   await page.getByLabel('Display name').fill('Crew Member');
-  await page.getByRole('textbox', { name: 'Phone number', exact: true }).fill('415-555-0106');
-  await page.getByRole('textbox', { name: 'Email address', exact: true }).fill('crew.member@example.com');
   const introduction = 'I enjoy trying new coffee shops.\n\nSee you at a meetup!';
   await aboutMe.fill(introduction);
-  const save = page.getByRole('button', { name: 'Save profile' });
+  const save = page.getByRole('button', { name: 'Save changes' });
   const saved = page.getByText('Profile saved.', { exact: true });
+  await save.click();
+  await expect(saved).toBeVisible();
+  await openProfileTab(page, 'Privacy');
+  await page.getByRole('textbox', { name: 'Phone number', exact: true }).fill('415-555-0106');
+  await page.getByRole('textbox', { name: 'Email address', exact: true }).fill('crew.member@example.com');
   await save.click();
   await expect(saved).toBeVisible();
 
@@ -3263,7 +3390,7 @@ app('profile photos preview, persist across restart, and return to initials when
     let page = await device.newPage();
     let profilePhoto = page.getByRole('group', { name: 'Profile photo' });
     const save = async () => {
-      await page.getByRole('button', { name: 'Save profile' }).click();
+      await page.getByRole('button', { name: 'Save changes' }).click();
       await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
     };
     await page.goto(`${app.origin}/profile`);
@@ -3485,7 +3612,7 @@ app('a newer release waits for unsaved edits and open dialogs, then refreshes th
   await history.getByRole('button', { name: 'Close changelog' }).click();
   await expect(update).toBeHidden();
   await expect(draft).toHaveValue('Unsaved update check');
-  await page.getByRole('button', { name: 'Save profile' }).click();
+  await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(update.getByRole('heading', { level: 3 })).toHaveText([`v${nextMajor}.10.0`, `v${nextMajor}.2.0`]);
   await expect(update.getByText('Release notes 1')).toBeVisible();
   await expect(update.getByText('Release notes 2')).toBeVisible();
@@ -3817,6 +3944,7 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     await expect(user.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
     await expect(user.getByText('You’re all set.', { exact: true })).toBeVisible();
     await user.getByRole('link', { name: 'Profile', exact: true }).click();
+    await openProfileTab(user, 'Account');
     await user.getByRole('button', { name: 'Sign out' }).click();
     await expect(user).toHaveURL(`${app.origin}/login`);
     await signInUser();
@@ -3941,6 +4069,7 @@ app('a reactivated crew member can sign in with their existing admin access', as
     await signIn(user, login);
     await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 1 of 9');
     await user.getByRole('link', { name: 'Close setup', exact: true }).click();
+    await openProfileTab(user, 'Account');
     await user.getByRole('link', { name: 'Resume setup', exact: true }).click();
     await skipOptionalSetup(user);
     await expect(user.getByRole('heading', { name: 'Crew members' })).toBeVisible();
@@ -4269,8 +4398,9 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(nameField).toBeFocused();
     await member.getByRole('link', { name: 'Close setup', exact: true }).click();
     await expect(nameField).toHaveValue('Crew member');
-    await member.getByRole('button', { name: 'Save profile' }).click();
+    await member.getByRole('button', { name: 'Save changes' }).click();
     await expect(member.getByText('Profile saved.', { exact: true })).toBeVisible();
+    await openProfileTab(member, 'Account');
     await member.getByRole('link', { name: 'Resume setup', exact: true }).click();
     await expect(setupHeading).toHaveAccessibleDescription('Step 3 of 9');
     await expect(nameField).toHaveValue('');
@@ -4282,25 +4412,31 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await member.getByRole('link', { name: 'Profile', exact: true }).click();
     await expect(member).toHaveURL(`${app.origin}/profile`);
     await expect(nameField).toHaveValue(displayName);
-    await expect(member.getByRole('link', { name: 'Rerun Setup Wizard', exact: true })).toBeVisible();
-    await member.getByLabel('Phone number', { exact: true }).fill('(415) 555-0106');
     await member.getByRole('checkbox', { name: 'Northwest' }).check();
     await member.getByRole('checkbox', { name: 'Summerlin' }).check();
     await member.getByRole('checkbox', { name: 'Virtual' }).check();
-    const sharing = member.getByRole('combobox', { name: 'Phone number audience', exact: true });
+    await member.getByRole('button', { name: 'Save changes' }).click();
+    await expect(member.getByText('Profile saved.', { exact: true })).toBeVisible();
+    await openProfileTab(member, 'Account');
+    await expect(member.getByRole('link', { name: 'Rerun Setup Wizard', exact: true })).toBeVisible();
+    await openProfileTab(member, 'Privacy');
+    await member.getByLabel('Phone number', { exact: true }).fill('(415) 555-0106');
+    const sharing = member.getByRole('combobox', { name: 'Who can see my phone number?', exact: true });
     await expect(sharing).toHaveValue('onlyMe');
     await sharing.selectOption('everyone');
-    await member.getByRole('button', { name: 'Save profile' }).click();
+    await member.getByRole('button', { name: 'Save changes' }).click();
     await expect(member.getByText('Profile saved.', { exact: true })).toBeVisible();
     await expect(member.getByLabel('Phone number', { exact: true })).toHaveValue('415-555-0106');
     await member.reload();
     await expect(member.getByLabel('Phone number', { exact: true })).toHaveValue('415-555-0106');
+    await openProfileTab(member, 'About you');
     await expect(member.getByRole('checkbox', { name: 'Summerlin' })).toBeChecked();
     await expect(member.getByRole('checkbox', { name: 'Virtual' })).toBeChecked();
     await admin.goto(`${app.origin}/crew`);
     await expect(admin.getByRole('link', { name: '415-555-0106' })).toHaveAttribute('href', 'tel:+14155550106');
+    await openProfileTab(member, 'Privacy');
     await sharing.selectOption('onlyMe');
-    await member.getByRole('button', { name: 'Save profile' }).click();
+    await member.getByRole('button', { name: 'Save changes' }).click();
     await expect(member.getByText('Profile saved.', { exact: true })).toBeVisible();
 
     await admin.goto(`${app.origin}/crew`);
@@ -4670,8 +4806,9 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(member.getByRole('heading', { name: meetup })).toBeVisible();
     await member.getByRole('link', { name: 'Profile', exact: true }).click();
     await expect(member.getByLabel('Display name')).toHaveValue(displayName);
-    await expect(member.getByRole('combobox', { name: 'Phone number audience', exact: true })).toHaveValue('onlyMe');
     await expect(member.getByRole('checkbox', { name: 'Northwest' })).toBeChecked();
+    await openProfileTab(member, 'Privacy');
+    await expect(member.getByRole('combobox', { name: 'Who can see my phone number?', exact: true })).toHaveValue('onlyMe');
     await member.goBack();
     await expect(member.getByRole('heading', { name: meetup })).toBeVisible();
     await member.goForward();
