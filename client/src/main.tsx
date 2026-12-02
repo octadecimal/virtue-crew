@@ -1,8 +1,8 @@
 import { useHookstate } from '@hookstate/core';
 import { CalendarDays, Clock, MessageCircle, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useMatch, useOutletContext, useParams } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useMatch, useOutletContext, useParams } from 'react-router-dom';
 import { Admin } from './admin';
 import { request, requestError, useResource } from './api';
 import type { RequestOptions } from './api';
@@ -11,6 +11,7 @@ import { LinkLanding, SignIn } from './auth';
 import { BetaNotice } from './beta-notice';
 import { HeaderChangelog, ReleaseUpdate } from './changelog';
 import { Chat, ChatConversation } from './chat';
+import { crewCode, crewWelcome, StepContent } from './crew-information';
 import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
 import { FreeTime } from './free-time';
 import { MemberReminder } from './member-reminder';
@@ -89,6 +90,8 @@ function App() {
         <Route path="/meetups/:id" element={<Meetup />} />
         <Route path="/free-time" element={<FreeTime />} />
         <Route path="/crew" element={<Crew />} />
+        <Route path="/crew/about" element={<Crew section="about" />} />
+        <Route path="/crew/code" element={<Crew section="code" />} />
         <Route path="/crew/:id" element={<CrewMember />} />
         <Route path="/chat" element={<Chat />}>
           <Route index element={<ChatConversation />} />
@@ -255,7 +258,33 @@ function Navigation({ className, isAdmin, mobile, section }: { className: string
 
 const memberCount = (count: number) => `${count} ${count === 1 ? 'member' : 'members'}`;
 
-function Crew() {
+function Crew({ section }: { section?: 'about' | 'code' }) {
+  const tabs = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const activeTab = tabs.current?.querySelector<HTMLAnchorElement>('[aria-current="page"]');
+    if (activeTab) revealNavigationLink(activeTab);
+  }, [section]);
+
+  return (
+    <>
+      <Intro eyebrow="Your people, within reach" title="Crew" summary="A familiar name when you feel like calling someone." />
+      <nav className="subnav" aria-label="Crew sections" ref={tabs}
+        onFocus={({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
+        <NavLink to="/crew" end>The Crew</NavLink>
+        <NavLink to="/crew/about">About Virtue Crew</NavLink>
+        <NavLink to="/crew/code">{crewCode.title}</NavLink>
+      </nav>
+      {section ? (
+        <section aria-labelledby="crew-information-heading">
+          <h2 id="crew-information-heading" className="mb-3">{section === 'about' ? 'About Virtue Crew' : crewCode.title}</h2>
+          <StepContent data={section === 'about' ? crewWelcome : crewCode} nested />
+        </section>
+      ) : <CrewDirectory />}
+    </>
+  );
+}
+
+function CrewDirectory() {
   const { member, crew } = useOutletContext<AppContext>();
   const { data, error, refresh } = crew;
   useEffect(() => {
@@ -266,7 +295,6 @@ function Crew() {
 
   return (
     <>
-      <Intro eyebrow="Your people, within reach" title="Crew" summary="A familiar name when you feel like calling someone." />
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
       {data && !error && (
