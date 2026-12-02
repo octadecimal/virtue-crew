@@ -215,7 +215,7 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
         </div>
         {changedCategory === 'all' && <Feedback action={action} className="empty:mt-0 empty:min-h-0" />}
         {groups.map(([name, settings]) => <div key={name} role="group" aria-label={name} className="mt-4">
-          <GroupHeading className="mb-2">{name}</GroupHeading>
+          <GroupHeading className="mb-2 text-primary">{name}</GroupHeading>
           {settings.map(([category, label, description]) => <Fragment key={category}>
             <Setting title={label}
               description={title && action.pending && category === changedCategory ? `${description} Saving…` : description}
