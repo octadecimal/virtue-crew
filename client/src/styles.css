@@ -407,7 +407,7 @@
   }
 
   .chat-editor {
-    @apply h-[45px] overflow-y-auto whitespace-pre-wrap;
+    @apply min-h-[45px] max-h-[160px] overflow-y-auto whitespace-pre-wrap;
     overflow-wrap: anywhere;
   }
 

@@ -1007,6 +1007,59 @@ app('crew profile controls share my selected contact details from the page and c
   }
 });
 
+app('the touch chat composer adds a line with Enter and sends only when Send is tapped', async ({ app, appBrowser }) => {
+  const page = await appBrowser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  try {
+    await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await page.goto(`${app.origin}/chat`);
+    const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+    await draft.fill('First line');
+    await draft.press('End');
+    await draft.press('Enter');
+    await page.keyboard.insertText('Second line');
+    await expect.poll(() => draft.innerText()).toBe('First line\nSecond line');
+    expect(await draft.evaluate(editor => editor.dispatchEvent(new InputEvent('beforeinput', {
+      inputType: 'insertParagraph', cancelable: true, bubbles: true,
+    })))).toBe(true);
+    await expect(draft).toHaveAttribute('enterkeyhint', 'enter');
+    await expect(page.getByText('No messages yet.', { exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Send', exact: true }).tap();
+    await expect(draft).toBeEmpty();
+    const messages = page.getByRole('log').locator('li p');
+    await expect(messages).toHaveCount(1);
+    await expect.poll(() => messages.first().textContent()).toBe('First line\nSecond line');
+  } finally {
+    await page.close();
+  }
+});
+
+for (const touch of [false, true]) {
+  app(`the ${touch ? 'touch' : 'desktop'} chat composer grows, scrolls at its limit, and shrinks after sending`, async ({ app, appBrowser }) => {
+    const page = await appBrowser.newPage({ viewport: { width: touch ? 390 : 900, height: 844 }, isMobile: touch, hasTouch: touch });
+    try {
+      await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+      await page.goto(`${app.origin}/chat`);
+      const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+      const emptyHeight = (await boundingBox(draft)).height;
+      await draft.fill('word '.repeat(touch ? 24 : 42).trim());
+      expect((await boundingBox(draft)).height).toBeGreaterThan(emptyHeight);
+      await draft.fill('First line\nSecond line\nThird line');
+      expect((await boundingBox(draft)).height).toBeGreaterThan(emptyHeight);
+
+      await draft.fill('word '.repeat(370).trim());
+      expect(await draft.evaluate(editor => getComputedStyle(editor).height)).toBe('160px');
+      expect(await draft.evaluate(editor => editor.scrollHeight - editor.clientHeight)).toBeGreaterThan(0);
+
+      await page.getByRole('button', { name: 'Send', exact: true }).click();
+      await expect(draft).toBeEmpty();
+      expect((await boundingBox(draft)).height).toBe(emptyHeight);
+    } finally {
+      await page.close();
+    }
+  });
+}
+
 app('the chat composer keeps plain-text edits through a retry and sends a message once', async ({ app, page, context }) => {
   await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(`${app.origin}/chat`);

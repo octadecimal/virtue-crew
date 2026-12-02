@@ -1031,6 +1031,7 @@ function ChatComposer({ draft, setDraft, send, sending, error }: {
   draft: string; setDraft: (draft: string) => void; send: (event: FormEvent<HTMLFormElement>) => Promise<void>; sending: boolean; error: string;
 }) {
   const label = useId();
+  const touchKeyboard = matchMedia('(hover: none), (pointer: coarse)').matches;
   const editor = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
 
@@ -1043,17 +1044,18 @@ function ChatComposer({ draft, setDraft, send, sending, error }: {
     if (!node) return;
     const beforeInput = (event: InputEvent) => {
       if (event.isComposing || composing.current) return;
-      if (event.inputType === 'insertParagraph') {
+      const paragraph = event.inputType === 'insertParagraph';
+      if (paragraph && !touchKeyboard) {
         event.preventDefault();
         node.closest('form')?.requestSubmit();
       } else {
-        const length = event.data?.length ?? Number(event.inputType === 'insertLineBreak');
+        const length = event.data?.length ?? Number(paragraph || event.inputType === 'insertLineBreak');
         if (length > remainingCharacters(node)) event.preventDefault();
       }
     };
     node.addEventListener('beforeinput', beforeInput);
     return () => node.removeEventListener('beforeinput', beforeInput);
-  }, []);
+  }, [touchKeyboard]);
 
   function readDraft(node: HTMLElement) {
     const text = editorText(node);
@@ -1070,11 +1072,13 @@ function ChatComposer({ draft, setDraft, send, sending, error }: {
       onSubmit={event => composing.current ? event.preventDefault() : send(event)}>
       <div className="field">
         <span id={label} onClick={() => editor.current?.focus()}>Message</span>
-        <span id={`${label}-help`} className="sr-only">Enter sends. Shift+Enter adds a line break.</span>
+        <span id={`${label}-help`} className="sr-only">{touchKeyboard
+          ? 'Enter adds a line break. Use the Send button to send.'
+          : 'Enter sends. Shift+Enter adds a line break.'}</span>
         <div ref={editor} className="control chat-editor" role="textbox" aria-labelledby={label}
           aria-describedby={`${label}-help`} aria-multiline="true" aria-readonly={sending}
           contentEditable={sending ? 'false' : 'plaintext-only'}
-          tabIndex={0} enterKeyHint="send"
+          tabIndex={0} enterKeyHint={touchKeyboard ? 'enter' : 'send'}
           onInput={event => {
             if (!composing.current) readDraft(event.currentTarget);
           }}
@@ -1088,7 +1092,7 @@ function ChatComposer({ draft, setDraft, send, sending, error }: {
             readDraft(event.currentTarget);
           }}
           onKeyDown={event => {
-            if (event.key !== 'Enter' || event.shiftKey || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (touchKeyboard || event.key !== 'Enter' || event.shiftKey || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
             event.preventDefault();
             event.currentTarget.closest('form')?.requestSubmit();
           }}
