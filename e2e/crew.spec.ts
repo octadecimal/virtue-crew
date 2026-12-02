@@ -1506,6 +1506,7 @@ app('Crew sections link to the directory, About Virtue Crew, and The Crew Code',
   await expect(page.getByRole('heading', { name: 'About Virtue Crew' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'What you can do with Virtue Crew' })).toBeVisible();
   await expect(member).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
   await code.click();
   await expect(page).toHaveURL(`${origin}/crew/code`);
@@ -1519,6 +1520,16 @@ app('Crew sections link to the directory, About Virtue Crew, and The Crew Code',
     return codeBounds.x + codeBounds.width - (navBounds.x + navBounds.width);
   }).toBeLessThanOrEqual(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  for (const tab of [code, about]) {
+    await tab.click();
+    const information = page.getByRole('region', { name: await tab.innerText(), exact: true });
+    const sectionWidth = (await boundingBox(information)).width;
+    for (const paragraph of await information.locator('p.subtitle').all()) {
+      expect((await boundingBox(paragraph)).width).toBeCloseTo(sectionWidth);
+    }
+  }
 
   await directory.click();
   await member.click();

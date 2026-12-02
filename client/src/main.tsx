@@ -275,7 +275,7 @@ function Crew({ section }: { section?: 'about' | 'code' }) {
         <NavLink to="/crew/code">{crewCode.title}</NavLink>
       </nav>
       {section ? (
-        <section aria-labelledby="crew-information-heading">
+        <section className="[&_.subtitle]:max-w-none" aria-labelledby="crew-information-heading">
           <h2 id="crew-information-heading" className="mb-3">{section === 'about' ? 'About Virtue Crew' : crewCode.title}</h2>
           <StepContent data={section === 'about' ? crewWelcome : crewCode} nested />
         </section>
