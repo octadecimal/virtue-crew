@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 import type { Browser, BrowserContext, Locator, Page, Route } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
 import type { ChildProcessByStdio, ExecFileSyncOptionsWithStringEncoding } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createECDH, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -170,7 +170,8 @@ const app = withApp.extend<{ appBrowser: Pick<Browser, 'newContext' | 'newPage'>
   },
 });
 
-app('opening the app and interacting reports activity without idle reports', async ({ app, page }) => {
+app('opening the app and interacting reports activity without idle reports', async ({ app, appBrowser }) => {
+  const page = await appBrowser.newPage({ timezoneId: 'America/Chicago' });
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.clock.install();
   const activityPath = `${app.origin}/api/auth/activity`;
@@ -182,7 +183,9 @@ app('opening the app and interacting reports activity without idle reports', asy
 
   const opening = activityReport();
   await page.goto(`${app.origin}/admin/users`);
-  assert.equal((await opening).status(), 204);
+  const opened = await opening;
+  assert.equal(opened.status(), 204);
+  assert.equal(await opened.request().headerValue('x-notification-time-zone'), 'America/Chicago');
   const heading = page.getByRole('heading', { name: 'Admin', exact: true });
   await heading.click();
   await page.clock.fastForward(61_000);
@@ -205,6 +208,7 @@ app('opening the app and interacting reports activity without idle reports', asy
   await heading.click();
   assert.equal((await interaction).status(), 204);
   assert.deepEqual(reports, ['POST', 'POST', 'POST']);
+  await page.close();
 });
 
 async function saveWindow(page: Page, date: string, start: string, end: string) {
@@ -631,7 +635,7 @@ withApp('the weekly notification prompt waits for the beta notice and opens chec
   await expect(page.getByRole('heading', { name: 'Notifications', exact: true })).toBeFocused();
   const checkIn = page.getByRole('switch', { name: 'Daily check-in reminders' });
   await expect(checkIn).not.toBeChecked();
-  await expect(checkIn).toHaveAccessibleDescription(/8:30 am and 6:30 pm.*Las Vegas time/i);
+  await expect(checkIn).toHaveAccessibleDescription('Reminders to check in with your crew at 8:30 am and 6:30 pm in your local time.');
 
   const response = page.waitForResponse(`${origin}/api/notifications/prompt`);
   await page.goto(`${origin}/crew`);
@@ -2548,7 +2552,7 @@ async function expectNotificationDescriptions(page: Page, settings: Locator) {
     ['Confirmed meetup updates', /confirmed or canceled.*time or meeting spot changes/i],
     ['RSVPs for meetups I organize', /adds, changes, or removes an RSVP/i],
     ['Starting-soon reminders (1 hour)', /one hour before confirmed meetups you organize.*can make it.*maybe/i],
-    ['Daily check-in reminders', /8:30 am and 6:30 pm.*Las Vegas time/i],
+    ['Daily check-in reminders', /8:30 am and 6:30 pm in your local time/i],
   ] as const) {
     await expect(settings.getByRole('switch', { name: label, exact: true })).toHaveAccessibleDescription(description);
     await expect(settings.getByText(description)).toBeVisible();
@@ -3354,6 +3358,124 @@ app('notification switches request permission only when enabled and save device 
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(page).toHaveURL(`${app.origin}/login`);
   expect(await page.evaluate(() => localStorage.getItem('pushSubscribed'))).toBeNull();
+});
+
+app('bulk notification controls save grouped preferences in Profile and setup', async ({ app, appBrowser }) => {
+  const page = await appBrowser.newPage({ timezoneId: 'America/Chicago' });
+  const push = {
+    endpoint: 'https://fcm.googleapis.com/wp/virtue-crew-e2e-bulk',
+    keys: { auth: randomBytes(16).toString('base64url'), p256dh: createECDH('prime256v1').generateKeys().toString('base64url') },
+  };
+  await page.addInitScript(push => {
+    let permission = (localStorage.getItem('pushPermission') ?? 'default') as NotificationPermission;
+    const subscription: PushSubscription = {
+      endpoint: push.endpoint, expirationTime: null,
+      options: { applicationServerKey: null, userVisibleOnly: true },
+      getKey() { return null; },
+      toJSON() { return push; },
+      async unsubscribe() { localStorage.removeItem('pushSubscribed'); return true; },
+    };
+    Object.defineProperty(Notification, 'permission', { get: () => window.blockPush ? 'denied' : permission });
+    Notification.requestPermission = async () => {
+      if (!navigator.userActivation.isActive) throw new Error('Expected user activation.');
+      window.permissionRequested = (window.permissionRequested ?? 0) + 1;
+      if (window.allowPush) {
+        permission = 'granted';
+        localStorage.setItem('pushPermission', permission);
+      }
+      return permission;
+    };
+    PushManager.prototype.getSubscription = async () => localStorage.getItem('pushSubscribed') ? subscription : null;
+    PushManager.prototype.subscribe = async () => {
+      localStorage.setItem('pushSubscribed', 'yes');
+      return subscription;
+    };
+  }, push);
+  const preferenceRequests: unknown[] = [];
+  const respond = Promise.withResolvers<void>();
+  await page.route('**/api/notifications/preferences', async route => {
+    const { category, enabled, timeZone } = route.request().postDataJSON();
+    expect(timeZone).toBe('America/Chicago');
+    preferenceRequests.push({ category, enabled });
+    if (preferenceRequests.length === 1) {
+      await respond.promise;
+      await route.fulfill({ status: 503, json: { message: 'Could not save notifications.' } });
+    } else {
+      await route.continue();
+    }
+  });
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${app.origin}/profile#notifications`);
+  const settings = page.getByRole('region', { name: 'Notifications', exact: true });
+  const checked = settings.getByRole('switch', { checked: true });
+  const disable = settings.getByRole('button', { name: 'Disable all notifications', exact: true });
+  const enable = settings.getByRole('button', { name: 'Enable all notifications', exact: true });
+  for (const [name, rows] of [['Chat', 3], ['Meetups', 5], ['Daily Check-in', 1]] as const) {
+    const group = settings.getByRole('group', { name, exact: true });
+    await expect(group.getByRole('heading', { name, exact: true })).toBeVisible();
+    await expect(group.getByRole('switch')).toHaveCount(rows);
+  }
+  const [disableBounds, enableBounds, settingsBounds] = await Promise.all(
+    [disable, enable, settings].map(boundingBox),
+  );
+  expect(disableBounds.y).toBeCloseTo(enableBounds.y, 0);
+  expect(disableBounds.x + disableBounds.width).toBeLessThan(enableBounds.x);
+  expect(enableBounds.x + enableBounds.width).toBeLessThan(settingsBounds.x + settingsBounds.width);
+  const viewport = page.viewportSize();
+  assert.ok(viewport);
+  await page.setViewportSize({ width: 320, height: viewport.height });
+  const narrowSettings = await boundingBox(settings);
+  for (const button of [disable, enable]) {
+    const bounds = await boundingBox(button);
+    expect(bounds.x).toBeGreaterThanOrEqual(narrowSettings.x - 0.5);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(narrowSettings.x + narrowSettings.width + 0.5);
+  }
+  await page.setViewportSize(viewport);
+
+  await disable.click();
+  expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
+  expect(preferenceRequests).toEqual([]);
+  await enable.click();
+  await expect(settings.getByRole('status')).toContainText(/allow notifications when prompted/i);
+  await expect(checked).toHaveCount(0);
+  await page.evaluate(() => { window.blockPush = true; });
+  await enable.click();
+  await expect(settings.getByRole('status')).toContainText(/blocked/i);
+  expect(await page.evaluate(() => window.permissionRequested)).toBe(1);
+  expect(preferenceRequests).toEqual([]);
+  await page.evaluate(() => { window.blockPush = false; window.allowPush = true; });
+  try {
+    await enable.click();
+    await expect(settings.getByRole('status')).toHaveText('Working…');
+    await expect(disable).toBeDisabled();
+    await expect(settings.getByRole('switch', { name: 'Direct messages', exact: true })).toBeDisabled();
+    await expect(checked).toHaveCount(0);
+  } finally {
+    respond.resolve();
+  }
+  await expect(settings.getByRole('status')).toHaveText('Could not save notifications.');
+  await expect(checked).toHaveCount(0);
+  await enable.click();
+  await expect(checked).toHaveCount(9);
+  expect(await page.evaluate(() => window.permissionRequested)).toBe(2);
+  await page.reload();
+  await expect(checked).toHaveCount(9);
+  await disable.click();
+  await expect(checked).toHaveCount(0);
+  expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
+  expect(preferenceRequests).toEqual([
+    { category: 'all', enabled: true }, { category: 'all', enabled: true }, { category: 'all', enabled: false },
+  ]);
+
+  await expect(await page.request.patch(`${app.origin}/api/me`, { data: { setupStep: 8 } })).toBeOK();
+  await page.goto(`${app.origin}/setup`);
+  await expect(settings.getByRole('group', { name: 'Chat', exact: true }).getByRole('switch')).toHaveCount(3);
+  await enable.click();
+  await expect(checked).toHaveCount(9);
+  await settings.getByRole('switch', { name: 'Direct messages', exact: true }).click();
+  await expect(checked).toHaveCount(8);
+  expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
+  await page.close();
 });
 
 app('profile tabs let members keep, discard, or save a draft before switching sections', async ({ app, page }) => {
