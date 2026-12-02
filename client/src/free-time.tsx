@@ -1,5 +1,5 @@
 import { useHookstate, type Immutable, type State } from '@hookstate/core';
-import { Plus, X } from 'lucide-react';
+import { Lock, Plus, X } from 'lucide-react';
 import { useId, useRef, type ChangeEvent, type ChangeEventHandler, type ComponentPropsWithoutRef, type FormEvent } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { useAction, useResource, type ApiRequest } from './api';
@@ -37,7 +37,15 @@ export function FreeTime() {
   return (
     <>
       <Intro title="My Free Time"
-        summary="Set the hours you’re usually free and add extra windows for specific dates. Meetups use your saved hours to find times that work for the crew." />
+        summary="Set the hours you’re usually free and add extra windows for specific dates. Meetups use your saved hours to find times that work for the crew.">
+        <div className="mt-4 flex items-start gap-3 rounded-xl border border-primary/25 bg-primary/10 px-4 py-3">
+          <Lock aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
+          <div>
+            <h2>Your schedule is private</h2>
+            <p className="mt-1 text-xs text-muted">No one else can see your saved hours.</p>
+          </div>
+        </div>
+      </Intro>
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
       {data && <FreeTimeEditor data={data} api={api} save={save} />}
@@ -48,6 +56,7 @@ export function FreeTime() {
 type FreeTimeEditorProps = { data: Availability; api: ApiRequest; save: ReturnType<typeof useAction>; onSave?: (hasFreeTime: boolean) => void | Promise<void>; formId?: string };
 
 export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEditorProps) {
+  const { showSaveSuccess } = useOutletContext<AppContext>();
   const windows = useHookstate<TimeWindowRow[]>(() => data.windows.map((window) => ({ ...availabilityInput(window), id: ++nextRow })));
   const weekly = useHookstate<WeeklyRuleRow[]>(() => data.weekly.map((rule) => ({
     ...rule, id: ++nextRow, exceptions: rule.exceptions.map((change) => ({ ...change, id: ++nextRow })),
@@ -91,13 +100,14 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
       const add = [...current.windows].filter(([key]) => !previous.windows.has(key)).map(([, window]) => window);
       const remove = [...previous.windows].filter(([key]) => !current.windows.has(key)).map(([, window]) => window);
       const weeklyChanged = current.weekly !== previous.weekly;
-      if (add.length || remove.length || weeklyChanged) {
+      if (!inSetup || add.length || remove.length || weeklyChanged) {
         await api('/me/availability', { method: 'PATCH', body: { add, remove, weekly: weeklyChanged ? rules : undefined } });
         saved.current = current;
       }
       baseline.current = draft;
       await onSave?.(rules.length > 0 || dates.some(({ end }) => Date.parse(end) > Date.now()));
-    }, onSave ? '' : 'Free time saved.');
+      if (!inSetup) showSaveSuccess('Free time saved.');
+    });
   }
 
   return (
@@ -133,10 +143,9 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
       {!onSave && (
         <div>
           <div className="form-actions mt-0">
-            <Button type="submit" disabled={save.pending}>Save free time</Button>
-            <p className="hint">Your exact hours stay private. The crew sees suggested times.</p>
+            <Button type="submit" disabled={save.pending}>{save.pending ? 'Saving…' : 'Save free time'}</Button>
           </div>
-          <Feedback action={save} />
+          <Feedback action={save} showPending={false} />
         </div>
       )}
     </form>

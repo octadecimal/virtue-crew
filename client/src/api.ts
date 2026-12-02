@@ -45,7 +45,7 @@ export async function request<T = unknown>(path: string, { body, headers, ...opt
     const message = Array.isArray(failure?.message) ? failure.message.join(' ') : failure?.message;
     throw Object.assign(new Error(message || 'Something went wrong. Try again.'), { status: response.status, code: failure?.code });
   }
-  if (options.method === 'POST' && sessionWrites.has(path)) {
+  if ((options.method === 'POST' && sessionWrites.has(path)) || (options.method === 'DELETE' && path === '/me')) {
     try {
       localStorage.setItem(sessionChangeKey, String(performance.timeOrigin + performance.now()));
     } catch {

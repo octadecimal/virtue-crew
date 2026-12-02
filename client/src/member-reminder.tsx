@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { useAction, useResource, type ApiRequest } from './api';
-import { Button, modalBlockers } from './ui';
+import { automaticDialogBlockers, Button } from './ui';
 
 export type ReminderKind = 'schedule' | 'notifications';
 type Reminder = { id: number; kind: ReminderKind; memberId: number };
@@ -52,7 +52,7 @@ export function MemberReminder({ api, memberId, focusContent }: { api: ApiReques
     let cancelled = false;
     const show = () => {
       if (cancelled || document.visibilityState !== 'visible'
-        || document.querySelector(`${modalBlockers}, [data-release-editing]`)) return;
+        || document.querySelector(automaticDialogBlockers)) return;
       observer.disconnect();
       shownId.current = candidate.id;
       followed.current = false;
