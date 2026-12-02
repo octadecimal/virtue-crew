@@ -1335,8 +1335,16 @@ app('chat photos can be removed and viewed without overflow', async ({ app, page
   await expect(page.getByRole('button', { name: 'View photo' })).toHaveCount(1);
 });
 
-for (const conversation of ['crew', 'direct'] as const) {
-  app(`desktop ${conversation} chat follows late photos until the reader scrolls up`, async ({ app, page, context, appBrowser }) => {
+const desktopPhotoChat = app.extend({ viewport: { width: 1280, height: 720 } });
+const mobilePhotoChat = app.extend({ viewport: { width: 390, height: 700 }, hasTouch: true, isMobile: true });
+
+for (const [device, conversation, photoChat] of [
+  ['desktop', 'crew', desktopPhotoChat],
+  ['desktop', 'direct', desktopPhotoChat],
+  ['mobile', 'crew', mobilePhotoChat],
+  ['mobile', 'direct', mobilePhotoChat],
+] as const) {
+  photoChat(`${device} ${conversation} chat follows late photos until the reader scrolls up`, async ({ app, page, context, appBrowser }) => {
     const { origin } = app;
     await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
     let thread = 'crew';
@@ -1379,7 +1387,6 @@ for (const conversation of ['crew', 'direct'] as const) {
     }
 
     try {
-      await page.setViewportSize({ width: 1280, height: 720 });
       await page.goto(`${origin}/chat${conversation === 'direct' ? `/${thread}` : ''}`, { waitUntil: 'domcontentloaded' });
       const history = page.getByRole('log', { name: 'Message history' });
       const images = history.getByRole('button', { name: 'View photo' }).locator('img');
@@ -1390,7 +1397,7 @@ for (const conversation of ['crew', 'direct'] as const) {
       await expect(images.first()).toHaveJSProperty('naturalHeight', 480);
       await expect.poll(distanceFromBottom).toBeLessThanOrEqual(2);
 
-      await history.press('Home');
+      await history.evaluate(log => { log.scrollTop = 0; });
       await expect(page.getByRole('button', { name: 'Jump to bottom' })).toBeVisible();
       releases[1].resolve();
       await expect(images.last()).toHaveJSProperty('naturalHeight', 480);
