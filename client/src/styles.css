@@ -359,15 +359,15 @@
   }
 
   .chat-reaction-chips button, .chat-reaction-options button {
-    @apply rounded-full border border-border bg-card px-2 hover:border-primary;
+    @apply rounded-full border border-border bg-card hover:border-primary;
   }
 
   .chat-reaction-chips button {
-    @apply min-h-7 min-w-7 text-xs;
+    @apply min-h-7 min-w-7 px-2 text-xs;
   }
 
   .chat-reaction-options button {
-    @apply size-9 text-lg;
+    @apply inline-flex size-9 items-center justify-center p-0 text-lg leading-none;
   }
 
   .chat-reaction-chips button[aria-pressed="true"], .chat-reaction-options button[aria-pressed="true"] {
@@ -427,11 +427,15 @@
     }
 
     .button.chat-message-more:not([hidden]) {
-      @apply inline-flex size-[44px] shrink-0 p-0;
+      @apply sr-only inline-flex;
     }
 
-    .chat-reaction-chips button, .chat-reaction-options button {
-      @apply min-h-[44px] min-w-[44px];
+    .button.chat-message-more:not([hidden]):focus-visible {
+      @apply not-sr-only size-[44px] shrink-0 p-0;
+    }
+
+    .chat-reaction-options button {
+      @apply size-[44px];
     }
 
     .chat-action-hint {

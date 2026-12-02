@@ -670,6 +670,9 @@ app('desktop chat reactions stay live and show who reacted', async ({ app, page,
     const options = picker.getByRole('group', { name: 'Choose a reaction' });
     const thumb = options.getByRole('button', { name: 'Thumbs up' });
     await expect(options.getByRole('button')).toHaveText(['👍', '❤️', '😂', '🎉', '😮', '🙏']);
+    const [optionBox, emojiBox] = await Promise.all([boundingBox(thumb), boundingBox(thumb.locator('span'))]);
+    expect(Math.abs(optionBox.x + optionBox.width / 2 - emojiBox.x - emojiBox.width / 2)).toBeLessThanOrEqual(1);
+    expect(Math.abs(optionBox.y + optionBox.height / 2 - emojiBox.y - emojiBox.height / 2)).toBeLessThanOrEqual(1);
     await peerPage.route('**/reactions/*', route => route.fulfill({ status: 503, json: { message: 'Reaction unavailable.' } }), { times: 1 });
     await thumb.click();
     await expect(picker.getByRole('alert')).toHaveText('Reaction unavailable.');
@@ -793,8 +796,8 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     }
   }
 
-  async function messagePoint(log: Locator) {
-    return log.getByText(/A direct message/).evaluate(body => {
+  async function messagePoint(body: Locator) {
+    return body.evaluate(body => {
       const message = body.getBoundingClientRect();
       const viewport = body.closest('.chat-history')!.getBoundingClientRect();
       const x = (message.left + message.right) / 2;
@@ -823,7 +826,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await expect(swipePage.getByText('Reconnecting to chat…')).toHaveCount(0);
     const swipeLog = swipePage.getByRole('log');
     const more = swipeLog.getByRole('button', { name: 'Message actions' });
-    expect((await boundingBox(more)).width).toBeGreaterThanOrEqual(44);
+    expect((await boundingBox(more)).width).toBeLessThanOrEqual(1);
     await swipeLog.focus();
     await swipePage.keyboard.press('Tab');
     await swipePage.keyboard.press('Tab');
@@ -833,7 +836,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     const scrollTop = () => swipeLog.evaluate(node => node.scrollTop);
     await expect.poll(scrollTop).toBe(0);
     const swipeSession = await mobile.newCDPSession(swipePage);
-    const swipe = await messagePoint(swipeLog);
+    const swipe = await messagePoint(swipeLog.getByText(/A direct message/));
     await swipeSession.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [swipe] });
     await swipeSession.send('Input.dispatchTouchEvent', {
       type: 'touchMove', touchPoints: [{ x: swipe.x, y: swipe.y - 90 }],
@@ -857,10 +860,14 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await expect.poll(initialScroll).toBe(0);
     const holdSession = await mobile.newCDPSession(touchPage);
     const sheet = touchPage.getByRole('dialog', { name: 'Message actions' });
-    await holdSession.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [await messagePoint(log)] });
-    await expect(sheet).toBeVisible();
-    await holdSession.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await expect(sheet).toBeVisible();
+    async function holdMessage(session: typeof holdSession, body: Locator, actionSheet: Locator) {
+      await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [await messagePoint(body)] });
+      await expect(actionSheet).toBeVisible();
+      await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(actionSheet).toBeVisible();
+    }
+    const body = log.getByText(/A direct message/);
+    await holdMessage(holdSession, body, sheet);
     await expect(sheet.getByText(/A direct message/)).toHaveCount(0);
     await expect(sheet).not.toHaveAttribute('aria-describedby');
     await expectActionRow(sheet, ['Edit', 'Delete', 'Cancel']);
@@ -878,7 +885,8 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await expect.poll(initialScroll).toBe(0);
     await expect(touchPage.getByRole('textbox', { name: 'Message', exact: true })).not.toBeFocused();
     const mobileMore = log.getByRole('button', { name: 'Message actions' });
-    await mobileMore.tap();
+    expect((await boundingBox(mobileMore)).width).toBeLessThanOrEqual(1);
+    await holdMessage(holdSession, body, sheet);
     await sheet.getByRole('button', { name: 'View reactions' }).tap();
     const names = touchPage.getByRole('dialog', { name: 'Reactions', exact: true });
     await expect(names.getByText('Morgan', { exact: true })).toBeVisible();
@@ -886,11 +894,16 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await expect(mobileMore).toBeFocused();
     const chip = log.getByRole('button', { name: 'Heart, 1 reaction' });
     await expect(chip).toHaveAttribute('aria-pressed', 'true');
+    const chipBox = await boundingBox(chip);
+    expect(chipBox.height).toBeLessThan(32);
+    expect(chipBox.width).toBeGreaterThan(chipBox.height);
     await log.press('End');
     await chip.tap();
     await expect(chip).toHaveCount(0);
     await expect.poll(() => log.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThanOrEqual(2);
-    await mobileMore.tap();
+    await log.press('Home');
+    await expect.poll(initialScroll).toBe(0);
+    await holdMessage(holdSession, body, sheet);
     await sheet.getByRole('button', { name: 'Edit', exact: true }).tap();
     const editor = log.getByRole('textbox', { name: 'Edit message' });
     await expect(editor).toBeFocused();
@@ -917,8 +930,8 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await expect(editor).toHaveCount(0);
     await expect.poll(() => log.evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
     await expect(page.getByRole('log').getByText('Edited in the DM', { exact: true })).toBeVisible();
-    await page.getByRole('log').getByRole('button', { name: 'Message actions' }).press('Enter');
     const moderationSheet = page.getByRole('dialog', { name: 'Message actions' });
+    await holdMessage(await moderator.newCDPSession(page), page.getByText('Edited in the DM', { exact: true }), moderationSheet);
     await expectActionRow(moderationSheet, ['Delete', 'Cancel']);
     await expect(moderationSheet.getByText('Edited in the DM', { exact: true })).toHaveCount(0);
     await page.touchscreen.tap(10, 10);
