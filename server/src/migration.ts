@@ -686,6 +686,31 @@ export class ChatReplies1760000000024 implements MigrationInterface {
   }
 }
 
+export class ChatConversationDetails1760000000024 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_messages ADD COLUMN shared_meetup_id INTEGER');
+    await db.query('ALTER TABLE members ADD COLUMN chat_read_baseline INTEGER NOT NULL DEFAULT 0');
+    await db.query('UPDATE members SET chat_read_baseline = COALESCE((SELECT MAX(id) FROM chat_messages), 0)');
+    await db.query(`CREATE TRIGGER initialize_chat_read_baseline AFTER INSERT ON members BEGIN
+      UPDATE members SET chat_read_baseline = COALESCE((SELECT MAX(id) FROM chat_messages), 0) WHERE id = NEW.id;
+    END`);
+    await db.query(`CREATE TABLE chat_read_cursors (
+      member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      peer_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      last_read_id INTEGER NOT NULL,
+      PRIMARY KEY (member_id, peer_id)
+    )`);
+    await db.query('CREATE INDEX chat_read_cursors_by_peer ON chat_read_cursors(peer_id)');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE chat_read_cursors');
+    await db.query('DROP TRIGGER initialize_chat_read_baseline');
+    await db.query('ALTER TABLE members DROP COLUMN chat_read_baseline');
+    await db.query('ALTER TABLE chat_messages DROP COLUMN shared_meetup_id');
+  }
+}
+
 export class DeviceCheckinTimeZones1760000000025 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query("ALTER TABLE push_subscriptions ADD COLUMN time_zone TEXT NOT NULL DEFAULT 'America/Los_Angeles'");
