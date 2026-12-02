@@ -1335,6 +1335,73 @@ app('chat photos can be removed and viewed without overflow', async ({ app, page
   await expect(page.getByRole('button', { name: 'View photo' })).toHaveCount(1);
 });
 
+for (const conversation of ['crew', 'direct'] as const) {
+  app(`desktop ${conversation} chat follows late photos until the reader scrolls up`, async ({ app, page, context, appBrowser }) => {
+    const { origin } = app;
+    await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    let thread = 'crew';
+    if (conversation === 'direct') {
+      const peer = await appBrowser.newContext();
+      try {
+        await createViewer(context, peer, origin, 'late-photo-peer');
+        const { id } = await (await peer.request.get(`${origin}/api/me`)).json();
+        thread = `dm/${id}`;
+      } finally {
+        await peer.close();
+      }
+    }
+
+    const photo = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 240;
+      canvas.height = 480;
+      canvas.getContext('2d')!.fillRect(0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL('image/jpeg').split(',')[1];
+    });
+    const send = (body: string, attachment?: string) => context.request.post(`${origin}/api/chat/${thread}/messages`, {
+      data: { body, clientId: randomUUID(), photo: attachment },
+    });
+    for (let index = 1; index <= 14; index++) {
+      await expect(await send(`Earlier message ${index}`)).toBeOK();
+    }
+
+    const releases = [];
+    for (const body of ['First photo', 'Latest photo']) {
+      const sent = await send(body, photo);
+      await expect(sent).toBeOK();
+      const { photoUrl } = await sent.json();
+      const release = Promise.withResolvers<void>();
+      releases.push(release);
+      await page.route(`${origin}${photoUrl}`, async route => {
+        await release.promise;
+        await route.continue();
+      });
+    }
+
+    try {
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.goto(`${origin}/chat${conversation === 'direct' ? `/${thread}` : ''}`, { waitUntil: 'domcontentloaded' });
+      const history = page.getByRole('log', { name: 'Message history' });
+      const images = history.getByRole('button', { name: 'View photo' }).locator('img');
+      await expect(history.getByText('Latest photo', { exact: true })).toBeInViewport();
+      const distanceFromBottom = () => history.evaluate(log => log.scrollHeight - log.clientHeight - log.scrollTop);
+      await expect.poll(distanceFromBottom).toBeLessThanOrEqual(2);
+      releases[0].resolve();
+      await expect(images.first()).toHaveJSProperty('naturalHeight', 480);
+      await expect.poll(distanceFromBottom).toBeLessThanOrEqual(2);
+
+      await history.press('Home');
+      await expect(page.getByRole('button', { name: 'Jump to bottom' })).toBeVisible();
+      releases[1].resolve();
+      await expect(images.last()).toHaveJSProperty('naturalHeight', 480);
+      await expect(history.getByText('Earlier message 1', { exact: true })).toBeInViewport();
+      expect(await distanceFromBottom()).toBeGreaterThan(2);
+    } finally {
+      for (const release of releases) release.resolve();
+    }
+  });
+}
+
 app('the chat composer keeps plain-text edits through a retry and sends a message once', async ({ app, page, context }) => {
   await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(`${app.origin}/chat`);

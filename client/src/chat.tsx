@@ -328,6 +328,7 @@ function newerMessage(previous: ChatRow | undefined, incoming: ChatRow) {
 
 function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: boolean, editingId?: number) {
   const history = useRef<HTMLDivElement>(null);
+  const messageList = useRef<HTMLUListElement>(null);
   const oldest = useRef<HTMLLIElement>(null);
   const anchor = useRef<{ element: HTMLLIElement; top: number } | null>(null);
   const lastScroll = useRef<{ node: HTMLDivElement; top: number; height: number; viewport: number } | null>(null);
@@ -335,6 +336,7 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
   const smoothTarget = useRef<number | null>(null);
   const follow = useRef(true);
   const [following, setFollowing] = useState(true);
+  const hasMessages = Boolean(messages?.length);
   const touchEditId = editingId !== undefined && matchMedia('(hover: none), (pointer: coarse)').matches
     ? editingId : undefined;
 
@@ -392,8 +394,9 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
       if (node.scrollHeight !== previous?.height || node.clientHeight !== previous?.viewport) restorePosition(node);
     });
     observer.observe(node);
+    if (messageList.current) observer.observe(messageList.current);
     return () => observer.disconnect();
-  }, [visible, restorePosition]);
+  }, [visible, hasMessages, restorePosition]);
 
   function onScroll({ currentTarget: node }: UIEvent<HTMLDivElement>) {
     const { scrollTop: top, scrollHeight: height, clientHeight: viewport } = node;
@@ -461,7 +464,7 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
     }
   }
 
-  return { history, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump,
+  return { history, messageList, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump,
     pause: () => followLatest(false) };
 }
 
@@ -486,7 +489,7 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
   const inFlightReads = useRef(new Set<Map<number, ChatRow>>());
   const loadedRevision = useRef(historyRevision);
   const editingId = edit?.id;
-  const { history, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, pause } =
+  const { history, messageList, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, pause } =
     useChatScroll(messages, hasOlder, verified, editingId);
   const notify = useCallback(() => updates.dispatchEvent(new Event('change')), [updates]);
 
@@ -724,7 +727,7 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
           </Button>}
           {messages && olderError && <p className="mt-2 text-error" role="alert">{olderError}</p>}
           {messages && messages.length > 0 && (
-            <ul className="chat-messages">
+            <ul ref={messageList} className="chat-messages">
               {messages.map((message, index) => message.kind === 'member-joined' ? (
                 <li key={message.id} ref={index === 0 ? oldest : null} className="chat-join-notice">
                   {message.displayName} joined the crew.
