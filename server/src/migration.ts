@@ -644,3 +644,20 @@ export class NotificationReminders1760000000021 implements MigrationInterface {
     await db.query('ALTER TABLE members DROP COLUMN notification_prompt_at');
   }
 }
+
+export class MemberReminders1760000000022 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    // The reminder preview already used this schema under an earlier migration name.
+    await db.query(`CREATE TABLE IF NOT EXISTS member_reminders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('schedule', 'notifications')),
+      UNIQUE (member_id, kind)
+    )`);
+  }
+
+  async down(db: QueryRunner) {
+    const previous = await db.query('SELECT 1 FROM migrations WHERE name = ?', ['MemberReminders1760000000019']);
+    if (!previous.length) await db.query('DROP TABLE member_reminders');
+  }
+}

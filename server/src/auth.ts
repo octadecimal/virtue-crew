@@ -269,7 +269,7 @@ export class Accounts {
       return scenario.prepare(demoPassword);
     });
     await this.databaseTransaction(request, authorization, async (db, member) => {
-      for (const table of ['push_jobs', 'member_availability', 'meetups', 'chat_messages', 'access_links', 'sessions', 'admin_activity']) {
+      for (const table of ['push_jobs', 'member_availability', 'meetups', 'chat_messages', 'access_links', 'sessions', 'admin_activity', 'member_reminders']) {
         await db.query(`DELETE FROM ${table}`);
       }
       if (seed) {
