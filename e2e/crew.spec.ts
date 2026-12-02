@@ -4153,6 +4153,10 @@ app('signed-in members can read and dismiss the header changelog on desktop and 
   const close = dialog.getByRole('button', { name: 'Close changelog' });
   const history = dialog.getByRole('region', { name: 'Release history' });
   const releases = history.getByRole('heading', { level: 3 });
+  const response = await page.request.get(`${app.origin}/api/changelog`);
+  await expect(response).toBeOK();
+  const entries: { version: string; changes: string[] }[] = await response.json();
+  const subjects = history.getByRole('listitem');
   for (const { width, height } of [
     { width: 320, height: 320 },
     { width: 760, height: 640 },
@@ -4180,13 +4184,17 @@ app('signed-in members can read and dismiss the header changelog on desktop and 
     const versions = await releases.allTextContents();
     expect(versions.length).toBeGreaterThan(10);
     expect(versions).toEqual([...versions].sort((a, b) => b.localeCompare(a, 'en', { numeric: true })));
+    expect(versions).toEqual(entries.map(({ version }) => `v${version}`));
+    const changesByRelease = await history.getByRole('list').evaluateAll(lists =>
+      lists.map(list => Array.from(list.querySelectorAll('li'), item => item.textContent)));
+    expect(changesByRelease).toEqual(entries.map(({ changes }) => [...changes].reverse()));
     await expect(history.locator('time').first()).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}$/);
     await logo.evaluate(link => link.focus());
     await expect(close).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(history).toBeFocused();
     await page.keyboard.press('End');
-    await expect(history.getByText('chore: initialize repository', { exact: true })).toBeInViewport();
+    await expect(subjects.last()).toBeInViewport();
     await expect(heading).toBeInViewport();
     await expect(close).toBeInViewport();
     await expect(releases.first()).not.toBeInViewport();
