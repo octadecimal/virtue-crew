@@ -1,4 +1,4 @@
-const icon = '/icons/virtue-crew-192.png';
+const icon = '/icons/virtue-crew-starburst-192.png';
 const notificationPath = /^\/(?:chat(?:\/dm\/[1-9][0-9]*)?|meetups(?:\/[1-9][0-9]*)?)$/;
 const worker = self as ServiceWorkerGlobalScope & typeof self;
 
