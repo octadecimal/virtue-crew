@@ -41,6 +41,10 @@ export function PrivacyPolicy() {
             <p>Crew members can see meetup details, including the organizer’s display name and any meeting spot. You can see your own RSVP. The organizer can see the totals for each response without a list of who answered what.</p>
           </div>
           <div className="space-y-1">
+            <h3>Video meetups</h3>
+            <p>Virtual meetups use Daily for video calls. When you join, we send Daily your crew display name and whether you are the organizer so it can provide host controls. You do not need to link a separate account. Daily processes the call and connection information under its <a className="text-link" href="https://www.daily.co/privacy">privacy policy</a>.</p>
+          </div>
+          <div className="space-y-1">
             <h3>Chat</h3>
             <p>The app stores messages with the sender and time. Crew Chat history is visible to signed-in members. Direct message history is available to the two people in the conversation while both accounts are active. You can edit or delete your own messages.</p>
             <p>Administrators can delete another member’s message in Crew Chat or in a direct conversation they’re part of. Deleting a message clears its text and leaves a notice showing who deleted it. If an administrator deletes someone else’s Crew Chat message, the administrator’s name can stay on that notice after their account is deleted.</p>

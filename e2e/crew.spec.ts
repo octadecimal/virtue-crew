@@ -71,6 +71,7 @@ const withApp = test.extend<{ app: AppFixture }>({
       DB_PATH: directory && join(directory, 'crew.sqlite'),
     };
     delete env.ROOT_ADMIN_VERIFIER_FILE;
+    delete env.DAILY_API_KEY;
     let child: ChildProcessByStdio<null, Readable, Readable> | undefined;
     let container: string | undefined;
 
@@ -5416,6 +5417,87 @@ app('an admin can name an invite recipient and copy an invitation with or withou
   await page.reload();
   const historyEntry = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: /^Invitation #/ }) });
   await expect(historyEntry.getByText(recipient, { exact: true })).toBeVisible();
+});
+
+app('virtual meetup fields, confirmation errors, and join retry', async ({ app, page }) => {
+  const { origin } = app;
+  await page.goto(`${origin}/meetups/new`);
+  await signIn(page, username);
+  await expect(page.getByRole('heading', { name: 'New meetup' })).toBeVisible();
+  const start = new Date(Date.now() + 24 * 60 * 60_000);
+  start.setUTCHours(20, 0, 0, 0);
+  const end = new Date(start.getTime() + 30 * 60_000);
+  const date = start.toLocaleDateString('sv-SE', { timeZone: 'America/Los_Angeles' });
+  const options = page.getByRole('group', { name: 'Meetup Type' });
+  const inPerson = options.getByRole('radio', { name: 'In Person' });
+  const virtual = options.getByRole('radio', { name: 'Virtual' });
+  await expect(inPerson).toBeChecked();
+  await expect(page.getByLabel('Location')).toBeVisible();
+  await inPerson.focus();
+  await inPerson.press('ArrowRight');
+  await expect(virtual).toBeChecked();
+  await expect(page.getByLabel('Location')).toHaveCount(0);
+  await expect(page.getByText('A private video link is created when you confirm a time.')).toBeVisible();
+  await page.getByLabel('Title', { exact: true }).fill('Virtual crew meetup');
+  await page.getByLabel('Date', { exact: true }).fill(date);
+  await page.getByLabel('Duration (minutes)').fill('30');
+  await page.getByRole('button', { name: 'Create meetup' }).click();
+  await expect(page).toHaveURL(/\/meetups\/\d+$/);
+  const meetupUrl = page.url();
+  const meetupApi = meetupUrl.replace('/meetups/', '/api/meetups/');
+  await page.getByRole('button', { name: 'Edit meetup' }).click();
+  const edit = page.getByRole('dialog', { name: 'Edit meetup' });
+  await expect(edit.getByRole('radio', { name: 'Virtual' })).toBeChecked();
+  await expect(edit.getByLabel('Location')).toHaveCount(0);
+  await edit.getByRole('button', { name: 'Cancel' }).click();
+
+  await expect(await page.request.put(`${origin}/api/me/availability`, {
+    headers: { Origin: origin }, data: { weekly: [], windows: [{ start: start.toISOString(), end: end.toISOString() }] },
+  })).toBeOK();
+  await expect(await page.request.post(`${meetupApi}/proposal`, {
+    headers: { Origin: origin }, data: { start: start.toISOString(), proposalVersion: 0 },
+  })).toBeOK();
+  await page.reload();
+  const confirm = page.getByRole('button', { name: 'Confirm this time' });
+  await confirm.click();
+  const confirmation = page.getByRole('alertdialog', { name: 'Confirm this time' });
+  await expect(confirmation.getByLabel('Location')).toHaveCount(0);
+  await confirmation.getByRole('button', { name: 'Confirm this time' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Daily video is not configured' })).toBeVisible();
+  await expect(confirm).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Join video call' })).toHaveCount(0);
+
+  await page.route(meetupApi, async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), confirmedStart: start.toISOString() } });
+  });
+  const callUrl = 'https://crew-test.daily.co/room?t=mock-token';
+  let attempts = 0;
+  await page.route(meetupApi + '/join', route => {
+    attempts++;
+    return attempts === 1
+      ? route.fulfill({ status: 503, json: { message: 'Daily video is temporarily unavailable. Try again.' } })
+      : route.fulfill({ json: { url: callUrl } });
+  });
+  await page.route(callUrl, route => route.fulfill({ body: 'Mocked Daily Prebuilt' }));
+  await page.clock.setFixedTime(new Date(start.getTime() - 20 * 60_000));
+  await page.reload();
+  const join = page.getByRole('button', { name: 'Join video call' });
+  await expect(join).toBeDisabled();
+  await page.clock.setFixedTime(new Date(start.getTime() - 15 * 60_000));
+  await page.reload();
+  await expect(join).toBeEnabled();
+  const google = new URL((await page.getByRole('link', { name: 'Add to Google Calendar' }).getAttribute('href'))!);
+  expect(google.searchParams.get('location')).toBe('Virtual');
+  expect(google.searchParams.get('details')).toBe(meetupUrl);
+  const calendar = decodeURIComponent((await page.getByRole('link', { name: 'Download for Apple Calendar' }).getAttribute('href'))!);
+  expect(calendar).toContain('LOCATION:Virtual');
+  expect(calendar).toContain('URL:' + meetupUrl);
+  expect(calendar).not.toMatch(/daily\.co|mock-token/);
+  await join.click();
+  await expect(page.getByRole('status').filter({ hasText: 'Daily video is temporarily unavailable' })).toBeVisible();
+  await join.click();
+  await expect(page).toHaveURL(callUrl);
 });
 
 app('two devices coordinate a meetup and keep their data after replacement', async ({ app, appBrowser: browser }) => {

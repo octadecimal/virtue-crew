@@ -7,6 +7,7 @@ import type { IncomingMessage } from 'node:http';
 import type { EntityManager } from 'typeorm';
 import { recordActivity } from './admin-activity';
 import { hashPassword, newToken, tokenHash, tokenPattern, verifyPassword } from './credentials';
+import { deleteDailyRooms } from './daily';
 import { Database } from './database';
 import { databaseScenarios, removeSeededData } from './database-scenarios';
 import { displayName, object, password, username } from './input';
@@ -272,7 +273,10 @@ export class Accounts {
       }
       return scenario.prepare(demoPassword);
     });
-    await this.databaseTransaction(request, authorization, async (db, member) => {
+    const rooms = await this.databaseTransaction(request, authorization, async (db, member) => {
+      const rooms = await db.query<{ daily_room_name: string }[]>(
+        'SELECT daily_room_name FROM meetups WHERE daily_room_name IS NOT NULL',
+      );
       for (const table of ['push_jobs', 'member_availability', 'meetups', 'chat_messages', 'chat_read_cursors', 'access_links', 'sessions', 'admin_activity', 'member_reminders']) {
         await db.query(`DELETE FROM ${table}`);
       }
@@ -284,7 +288,9 @@ export class Accounts {
         await db.query('DELETE FROM members');
         await provisionRootAdmin(db, credential.id);
       }
+      return rooms;
     });
+    await deleteDailyRooms(rooms);
   }
 
   async logout(request: Request) {
