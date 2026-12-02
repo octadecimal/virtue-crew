@@ -4325,7 +4325,7 @@ app('signed-in members can read and dismiss the header changelog on desktop and 
     await admin.close();
   }
   await page.goto(url);
-  const logo = page.getByRole('link', { name: 'Virtue Crew' });
+  const logo = page.getByRole('link', { name: 'Virtue Crew', exact: true });
   const tagline = page.getByText('One day at a time, together.', { exact: true });
   await expect(trigger).toHaveText(version);
   await expect(trigger).toHaveAccessibleName(`Open changelog, version ${version.slice(1)}`);
