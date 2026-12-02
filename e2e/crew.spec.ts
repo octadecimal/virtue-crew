@@ -2957,6 +2957,43 @@ app('profile tabs let members keep, discard, or save a draft before switching se
   await expect(bio).toHaveValue('A saved bio');
 });
 
+app('profile treats an explicitly accepted setup name as an unsaved edit', async ({ app, page }) => {
+  const me = `${app.origin}/api/me`;
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.route(me, async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), displayName: 'Crew member', setupNamePending: true } });
+  }, { times: 1 });
+  await page.goto(`${app.origin}/profile`);
+  const name = page.getByRole('textbox', { name: 'Display name' });
+  await name.fill('Temporary name');
+  await name.fill('Crew member');
+  await openProfileTab(page, 'Privacy');
+  const dialog = page.getByRole('alertdialog', { name: 'You have unsaved changes' });
+  await expect(dialog).toBeVisible();
+  const patch = page.waitForRequest(request => request.url() === me && request.method() === 'PATCH');
+  await dialog.getByRole('button', { name: 'Save and continue' }).click();
+  expect((await patch).postDataJSON()).toMatchObject({ displayName: 'Crew member' });
+  await expect(page.getByRole('tab', { name: 'Privacy', selected: true })).toBeVisible();
+});
+
+app('profile defers a hash change until an in-flight save finishes', async ({ app, page }) => {
+  const me = `${app.origin}/api/me`;
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${app.origin}/profile#privacy`);
+  await page.getByRole('textbox', { name: 'Phone number', exact: true }).fill('415-555-0109');
+  let pending: Route | undefined;
+  await page.route(me, route => { pending = route; }, { times: 1 });
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect.poll(() => Boolean(pending)).toBe(true);
+  await page.getByRole('link', { name: 'Profile', exact: true }).filter({ visible: true }).click();
+  await expect(page).toHaveURL(`${app.origin}/profile`);
+  await pending!.continue();
+  await expect(page.getByRole('tab', { name: 'About you', selected: true })).toBeVisible();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  expect((await (await page.request.get(me)).json()).phone).toBe('415-555-0109');
+});
+
 app('profile save feedback waits for the server and supports repeat, pause, timeout and dismissal', async ({ app, page }) => {
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(`${app.origin}/profile`);

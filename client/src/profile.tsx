@@ -85,7 +85,9 @@ export function Profile() {
   const values = profileSections(form.get({ noproxy: true }));
   const saved = profileSections(initial);
   const aboutChanges: ProfileChanges = {};
-  if (values.about.displayName !== saved.about.displayName) aboutChanges.displayName = values.about.displayName;
+  if (values.about.displayName !== saved.about.displayName || (member.setupNamePending && nameEdited)) {
+    aboutChanges.displayName = values.about.displayName;
+  }
   if (values.about.aboutMe !== saved.about.aboutMe) aboutChanges.aboutMe = values.about.aboutMe;
   if (values.about.areas.length !== saved.about.areas.length
     || values.about.areas.some((area) => !saved.about.areas.includes(area))) aboutChanges.areas = values.about.areas;
@@ -100,14 +102,14 @@ export function Profile() {
   }, [location, navigate]);
 
   useEffect(() => {
-    if (lastLocation.current === location) return;
+    if (photoBusy || lastLocation.current === location) return;
     lastLocation.current = location;
     if (!requestedTab || requestedTab === tab) return;
     if (dirty) {
       setDestination(requestedTab);
       replaceTabHash(tab);
     } else setTab(requestedTab);
-  }, [dirty, location, replaceTabHash, requestedTab, tab]);
+  }, [dirty, location, photoBusy, replaceTabHash, requestedTab, tab]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -138,7 +140,6 @@ export function Profile() {
       const invalid = formElement.current?.querySelector<HTMLInputElement>('input:invalid, textarea:invalid');
       if (invalid) throw new Error(invalid.validationMessage);
       const body = { ...changes };
-      if (tab === 'about' && member.setupNamePending && nameEdited) body.displayName = values.about.displayName;
       const updated = requireJson(await api<Member>('/me', { method: 'PATCH', body }));
       form.set(profileForm(updated));
       setInitial(profileForm(updated));
