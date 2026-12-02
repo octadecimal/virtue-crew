@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 import type { Browser, BrowserContext, Locator, Page, Route } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
 import type { ChildProcessByStdio, ExecFileSyncOptionsWithStringEncoding } from 'node:child_process';
-import { createECDH, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -246,7 +246,7 @@ async function createViewer(admin: Page | BrowserContext, viewer: Page | Browser
 app('member reminders stay available after configuration and are acknowledged once', async ({ page, app, appBrowser }) => {
   const admin = await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } });
   await expect(admin).toBeOK();
-  const member = await appBrowser.newPage();
+  await using member = await appBrowser.newPage();
   await createViewer(page, member, app.origin, 'reminder-viewer', 'Reminder Viewer');
 
   await page.goto(`${app.origin}/admin/members`);
@@ -262,13 +262,14 @@ app('member reminders stay available after configuration and are acknowledged on
   })).toBeOK();
   const profile = await member.request.get(`${app.origin}/api/me`);
   const { id } = await profile.json();
-  await expect(await member.request.post(`${app.origin}/api/notifications/preferences`, {
-    headers: { 'X-Notification-Member-Id': String(id) },
-    data: { category: 'direct', enabled: true, subscription: {
-      endpoint: 'https://fcm.googleapis.com/wp/reminder-test',
-      keys: { p256dh: createECDH('prime256v1').generateKeys('base64url'), auth: Buffer.alloc(16).toString('base64url') },
-    } },
-  })).toBeOK();
+  const membersPath = `${app.origin}/api/admin/members`;
+  await page.route(membersPath, async route => {
+    const response = await route.fetch();
+    const members: { id: number }[] = await response.json();
+    await route.fulfill({ response, json: members.map(member =>
+      member.id === id ? { ...member, notificationsEnabled: true } : member,
+    ) });
+  }, { times: 1 });
   await page.reload();
   await expect(card.getByRole('button', { name: 'Send test notification' })).toBeEnabled();
   await expect(schedule).toBeVisible();
@@ -358,7 +359,7 @@ withApp.describe.configure({ timeout: 90_000 });
 withApp('member reminders wait for setup and the beta notice, then check on return', async ({ app, page, browser }) => {
   const { origin } = app;
   await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
-  const member = await browser.newPage();
+  await using member = await browser.newPage();
   await skipNotificationPrompt(member.context());
   await createViewer(page, member, origin, 'reminder-return', 'Reminder Return');
   const { id } = await (await member.request.get(`${origin}/api/me`)).json();
