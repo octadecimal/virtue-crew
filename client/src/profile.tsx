@@ -53,7 +53,7 @@ export function profileChanges(values: ProfileChanges, member: ProfileValues): P
 }
 
 export function Profile() {
-  const { member, setMember, api, crew } = useOutletContext<AppContext>();
+  const { member, setMember, api, crew, showSaveSuccess } = useOutletContext<AppContext>();
   const { state } = useLocation();
   const form = useHookstate(profileForm(member));
   const [initial, setInitial] = useState(() => profileForm(member));
@@ -62,7 +62,7 @@ export function Profile() {
   const deletion = useAction();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
-  const notifications = useNotifications(api, member.id);
+  const notifications = useNotifications(api, member.id, true, () => showSaveSuccess('Notification settings saved.'));
   const photoAction = useAction();
   const [draftPhoto, setDraftPhoto] = useState<DraftPhoto>();
   const [nameEdited, setNameEdited] = useState(false);
@@ -83,7 +83,8 @@ export function Profile() {
       setDraftPhoto(undefined);
       setNameEdited(false);
       crew.refresh();
-    }, 'Profile saved.');
+      showSaveSuccess('Profile saved.');
+    });
   }
 
   return (
@@ -133,8 +134,8 @@ export function Profile() {
             className="resize-y" value={form.aboutMe.get()} onChange={(event) => form.aboutMe.set(event.target.value)} />
         </div>
         <div className="form-actions profile-save">
-          <Button type="submit" disabled={photoBusy}>Save profile</Button>
-          <Feedback action={save} />
+          <Button type="submit" disabled={photoBusy}>{save.pending ? 'Saving…' : 'Save profile'}</Button>
+          <Feedback action={save} showPending={false} />
         </div>
       </form>
       <NotificationSettings notifications={notifications} title disabled={logout.pending} />

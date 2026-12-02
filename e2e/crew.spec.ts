@@ -171,7 +171,7 @@ async function saveWindow(page: Page, date: string, start: string, end: string) 
 
 async function saveFreeTime(page: Page) {
   await page.getByRole('button', { name: 'Save free time' }).click();
-  await expect(page.getByText('Free time saved.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Free time saved.' })).toBeVisible();
 }
 
 async function openFreeTime(page: Page) {
@@ -1953,7 +1953,7 @@ app('Meetups waits for a successful schedule check', async ({ app, page }) => {
   try {
     await requested.promise;
     await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
-    await expect(page.getByRole('status')).toHaveText('Loading…');
+    await expect(page.getByRole('main').getByRole('status')).toHaveText('Loading…');
     await expect(schedule).toHaveCount(0);
     await expect(organize).toHaveCount(0);
     await expect(emptyList).toHaveCount(0);
@@ -2675,12 +2675,14 @@ app('notification switches request permission only when enabled and save device 
     };
   });
   let categories: string[] = [];
+  const respond = Promise.withResolvers<void>();
   await context.route(`${app.origin}/api/notifications/key`, route => route.fulfill({ json: { publicKey: 'AQID' } }));
   await context.route(`${app.origin}/api/notifications/status`, route => route.fulfill({ json: { categories } }));
   await context.route(`${app.origin}/api/notifications/preferences`, async route => {
     expect(route.request().headers()['x-notification-member-id']).toMatch(/^[1-9][0-9]*$/);
     const { subscription, category, enabled } = route.request().postDataJSON();
     expect(subscription.endpoint).toBe('https://push.example.test/virtue-crew-e2e');
+    if (category === 'direct' && enabled) await respond.promise;
     categories = enabled ? [...categories, category] : categories.filter(item => item !== category);
     await route.fulfill({ json: { categories } });
   });
@@ -2701,8 +2703,17 @@ app('notification switches request permission only when enabled and save device 
 
   await page.reload();
   await page.evaluate(() => { window.allowPush = true; });
-  await direct.click();
+  const saved = page.getByRole('status').filter({ hasText: 'Notification settings saved.' });
+  try {
+    await direct.click();
+    await expect(direct).toBeDisabled();
+    await expect(direct).toHaveAccessibleDescription('When someone sends you a direct message while you’re away from that conversation. Saving…');
+    await expect(saved).toHaveCount(0);
+  } finally {
+    respond.resolve();
+  }
   await expect(direct).toBeChecked();
+  await expect(saved).toBeVisible();
   const other = await context.newPage();
   await other.goto(`${app.origin}/profile`);
   await expect(other.getByRole('switch', { name: 'Direct messages', exact: true })).toBeChecked();
@@ -2747,6 +2758,68 @@ app('notification switches request permission only when enabled and save device 
   expect(await page.evaluate(() => localStorage.getItem('pushSubscribed'))).toBeNull();
 });
 
+app('profile save feedback waits for the server and supports repeat, pause, timeout and dismissal', async ({ app, page }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${app.origin}/profile`);
+  const save = page.getByRole('button', { name: 'Save profile' });
+  const saving = page.getByRole('button', { name: 'Saving…', exact: true });
+  const saved = page.getByRole('status').filter({ hasText: 'Profile saved.' });
+  const dismiss = page.getByRole('button', { name: 'Dismiss notification' });
+  const name = page.getByLabel('Display name');
+  await name.fill('Save feedback test');
+  let attempts = 0;
+  const respond = Promise.withResolvers<void>();
+  await page.route('**/api/me', async route => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    if (++attempts !== 1) return route.continue();
+    await respond.promise;
+    await route.fulfill({ status: 503, json: { message: 'Could not save your profile.' } });
+  });
+  try {
+    await save.click();
+    await expect(saving).toBeDisabled({ timeout: 2000 });
+    await page.getByRole('main').locator('form').evaluate(form => (form as HTMLFormElement).requestSubmit());
+    await expect(saved).toHaveCount(0);
+  } finally {
+    respond.resolve();
+  }
+  const error = page.getByRole('main').getByText('Could not save your profile.', { exact: true });
+  await expect(error).toBeVisible();
+  await expect(name).toHaveValue('Save feedback test');
+  await expect(saved).toHaveCount(0);
+  expect(attempts).toBe(1);
+
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now + 1000);
+  await save.click();
+  await expect(error).toHaveCount(0);
+  await expect(saved).toHaveCount(1);
+  await page.clock.runFor(4000);
+  await save.click();
+  await expect.poll(() => attempts).toBe(3);
+  await expect(save).toBeEnabled();
+  await page.clock.runFor(2000);
+  await expect(saved).toBeVisible();
+  await dismiss.hover();
+  await page.clock.runFor(5000);
+  await expect(saved).toBeVisible();
+  await dismiss.focus();
+  await page.mouse.move(0, 0);
+  await page.clock.runFor(5000);
+  await expect(saved).toBeVisible();
+  await name.focus();
+  await page.clock.runFor(2999);
+  await expect(saved).toBeVisible();
+  await page.clock.runFor(1);
+  await expect(saved).toHaveCount(0);
+
+  await save.click();
+  await expect(saved).toBeVisible();
+  await dismiss.click();
+  await expect(saved).toHaveCount(0);
+});
+
 app('profile save stays fixed without covering profile controls', async ({ app, page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(`${app.origin}/profile`);
@@ -2775,9 +2848,10 @@ app('profile save stays fixed without covering profile controls', async ({ app, 
   const saved = page.getByText('Profile saved.', { exact: true });
   await expect(saved).toBeVisible();
   expect(await box(save)).toEqual(desktopBefore);
-  const desktopFeedback = await box(saved);
+  const dismiss = page.getByRole('button', { name: 'Dismiss notification' });
+  const desktopFeedback = await box(dismiss);
   expect(desktopFeedback.bottom).toBeLessThanOrEqual(desktopBefore.y);
-  expect((await box(signOut)).bottom).toBeLessThanOrEqual(desktopFeedback.y);
+  expect(desktopFeedback.x).toBeGreaterThan(desktopForm.x + desktopForm.width);
 
   await page.setViewportSize({ width: 390, height: 700 });
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -2790,6 +2864,7 @@ app('profile save stays fixed without covering profile controls', async ({ app, 
   const mobileAfter = await box(save);
   expect(mobileAfter).toEqual(mobileBefore);
   expect((await box(signOut)).bottom).toBeLessThanOrEqual(mobileAfter.y);
+  expect((await box(dismiss)).bottom).toBeLessThanOrEqual(mobileAfter.y);
 });
 
 app('profile contact selections stay private until saved and apply independently to Crew viewers', async ({ app, page, appBrowser: browser }) => {
@@ -4486,6 +4561,8 @@ app('creators and admins can edit and delete a meetup without preserving stale s
     await edit.getByLabel('Title').fill('Weekend board games');
     await edit.getByLabel('Description').fill('  Bring your favorite board game.  ');
     await edit.getByRole('button', { name: 'Save changes' }).click();
+    await expect(edit).toBeHidden();
+    await expect(creator.getByRole('status').filter({ hasText: 'Meetup saved.' })).toBeVisible();
     await expect(creator.getByRole('heading', { name: 'Weekend board games' })).toBeVisible();
     const editedDescription = creator.getByText('Bring your favorite board game.', { exact: true });
     await expect(editedDescription).toBeVisible();

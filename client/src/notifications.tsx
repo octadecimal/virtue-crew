@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { requestError, requireJson, useAction, type ApiRequest } from './api';
 import { Button, Feedback, Setting } from './ui';
 
@@ -45,12 +45,13 @@ export async function clearDeviceNotifications() {
   ]);
 }
 
-export function useNotifications(api: ApiRequest, memberId: number, active = true) {
+export function useNotifications(api: ApiRequest, memberId: number, active = true, onSaved?: () => void) {
   const unavailable = active ? pushUnavailable() : '';
   const [device, setDevice] = useState<NotificationDevice | null>(null);
   const [categories, setCategories] = useState<NotificationCategory[]>([]);
   const [loadError, setLoadError] = useState('');
   const [revision, setRevision] = useState(0);
+  const [changedCategory, setChangedCategory] = useState<NotificationCategory>();
   const change = useAction();
 
   useEffect(() => {
@@ -81,6 +82,7 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
   function setCategory(category: NotificationCategory, enabled: boolean) {
     if (!device) return;
     change.run(async () => {
+      if (onSaved) setChangedCategory(category);
       let subscription = device.subscription;
       if (enabled) {
         let permission = Notification.permission;
@@ -99,11 +101,12 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
       }));
       setDevice({ ...device, subscription });
       setCategories(saved.categories);
+      onSaved?.();
     });
   }
 
   return {
-    categories, setCategory, action: change, unavailable, loadError,
+    categories, setCategory, changedCategory, action: change, unavailable, loadError,
     loading: !device && !unavailable && !loadError,
     retry() {
       setLoadError('');
@@ -113,7 +116,7 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
 }
 
 export function NotificationSettings({ notifications, title, disabled }: { notifications: ReturnType<typeof useNotifications>; title?: boolean; disabled?: boolean }) {
-  const { categories, setCategory, action, unavailable, loadError, loading, retry } = notifications;
+  const { categories, setCategory, changedCategory, action, unavailable, loadError, loading, retry } = notifications;
   return (
     <section className={title ? 'mt-6' : undefined} aria-labelledby={title ? 'notifications' : 'setup-title'}>
       {title && <>
@@ -126,11 +129,15 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
         <Button className="mt-2" variant="quiet" onClick={retry}>Try again</Button>
       </div>}
       <div className="notification-settings mt-3">
-        {settings.map(([category, label, description]) => <Setting key={category} title={label} description={description}
-          checked={categories.includes(category)} onCheckedChange={enabled => setCategory(category, enabled)}
-          disabled={disabled || Boolean(unavailable || loadError) || loading || action.pending} />)}
+        {settings.map(([category, label, description]) => <Fragment key={category}>
+          <Setting title={label}
+            description={title && action.pending && category === changedCategory ? `${description} Saving…` : description}
+            checked={categories.includes(category)} onCheckedChange={enabled => setCategory(category, enabled)}
+            disabled={disabled || Boolean(unavailable || loadError) || loading || action.pending} />
+          {title && category === changedCategory && <Feedback action={action} showPending={false} className="empty:mt-0 empty:min-h-0" />}
+        </Fragment>)}
       </div>
-      <Feedback action={action} />
+      {!title && <Feedback action={action} />}
     </section>
   );
 }
