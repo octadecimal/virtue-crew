@@ -3576,6 +3576,31 @@ app('Admin Changelog restores a deep link and renders release history for admins
   }
 });
 
+app('changelog links to GitHub when release metadata is available', async ({ app, page }) => {
+  const commitSha = '1234567890abcdef1234567890abcdef12345678';
+  const release = { date: '2025-01-01', changes: ['Release notes'] };
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.route('**/api/admin/changelog', route => route.fulfill({ json: [
+    { ...release, version: '1.0.2', prNumber: 20 },
+    { ...release, version: '1.0.1', commitSha },
+    { ...release, version: '1.0.0' },
+  ] }));
+  await page.goto(`${app.origin}/admin/changelog`);
+
+  const entries = page.getByRole('region', { name: 'Changelog' }).getByRole('article');
+  const pr = entries.nth(0).getByRole('link', { name: 'PR #20 (opens in a new tab)' });
+  const commit = entries.nth(1).getByRole('link', { name: 'Commit 1234567 (opens in a new tab)' });
+  const repo = 'https://github.com/octadecimal/virtue-crew';
+  await expect(pr).toHaveAttribute('href', `${repo}/pull/20`);
+  await expect(commit).toHaveAttribute('href', `${repo}/commit/${commitSha}`);
+  for (const link of [pr, commit]) {
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  }
+  await expect(entries.nth(2).getByRole('heading', { name: 'v1.0.0' })).toBeVisible();
+  await expect(entries.nth(2).getByRole('link')).toHaveCount(0);
+});
+
 app('a newer release waits for unsaved edits and open dialogs, then refreshes the current URL on confirmation', async ({ app, page }) => {
   const current = version.slice(1).replace(/-pr\.\d+$/, '');
   test.skip(current.endsWith('-dev'), 'Requires a release-stamped build');
