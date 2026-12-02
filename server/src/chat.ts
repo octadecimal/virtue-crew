@@ -1,6 +1,6 @@
 import {
-  BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Injectable,
-  NotFoundException, type OnModuleDestroy, Param, Patch, Post, Query, Req, Header, StreamableFile,
+  BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Header, Injectable,
+  NotFoundException, type OnModuleDestroy, Param, Patch, Post, Put, Query, Req, StreamableFile,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { createHash, randomUUID } from 'node:crypto';
@@ -24,7 +24,7 @@ function requireCurrentMember(request: Request, memberId: number) {
 
 type Participants = [number, number] | [null, null];
 type ChatNotice = ['chat:changed'] | ['chat:history-revision', string]
-  | ['chat:updated', { memberIds: [number, number] | null; message: Message }];
+  | ['chat:updated', { memberIds: [number, number] | null; message: MessageSnapshot }];
 type Mention = { start: number; end: number; memberId: number | null };
 type StoredMentions = { hash: string; spans: Mention[] };
 interface Message {
@@ -40,14 +40,62 @@ interface Message {
   mentions?: Mention[];
 }
 
-type MessageRow = Omit<Message, 'mentions' | 'photoUrl'> & { mentions_json: string; photoUrl?: string | null };
+const reactionEmojis = ['👍', '❤️', '😂', '🎉', '😮', '🙏'] as const;
+type Emoji = typeof reactionEmojis[number];
+type Reactor = { memberId: number; displayName: string };
+type Reaction = { emoji: Emoji; members: Reactor[] };
+type MessageSnapshot = Message & { reactionRevision?: number; reactions?: Reaction[] };
+type MessageRow = Omit<Message, 'mentions' | 'photoUrl'> & {
+  mentions_json: string; photoUrl?: string | null; reactionRevision: number;
+};
 
 const messageFields = `c.id, c.sender_id AS senderId, c.body, c.created_at AS createdAt, c.mentions_json,
   c.edited_at AS editedAt, c.deleted_at AS deletedAt, c.deleted_by_name AS deletedByName,
+  c.reaction_revision AS reactionRevision,
   CASE WHEN EXISTS (SELECT 1 FROM chat_photos p WHERE p.message_id = c.id) THEN '/api/chat/photos/' || c.id END AS photoUrl`;
 const messageFrom = 'FROM chat_messages c JOIN members m ON m.id = c.sender_id';
+const reactionRoutes = ['crew/messages/:messageId/reactions/:emoji', 'dm/:memberId/messages/:messageId/reactions/:emoji'];
 
-function toMessage({ mentions_json, photoUrl, ...rest }: MessageRow, thread: Participants): Message {
+async function withReactions(db: EntityManager, messages: MessageRow[], thread: Participants): Promise<MessageSnapshot[]> {
+  const ids = messages.filter(message => message.reactionRevision && message.deletedAt === null).map(message => message.id);
+  const grouped = new Map<number, Map<Emoji, Reactor[]>>();
+  if (ids.length) {
+    const rows = await db.query<(Reactor & { messageId: number; emoji: Emoji })[]>(`
+      SELECT r.message_id AS messageId, r.emoji, m.id AS memberId, m.display_name AS displayName
+      FROM chat_reactions r JOIN members m ON m.id = r.member_id
+      WHERE r.message_id IN (${ids.map(() => '?').join(', ')}) ORDER BY m.id
+    `, ids);
+    for (const { messageId, emoji, ...member } of rows) {
+      let groups = grouped.get(messageId);
+      if (!groups) grouped.set(messageId, groups = new Map());
+      let members = groups.get(emoji);
+      if (!members) groups.set(emoji, members = []);
+      members.push(member);
+    }
+  }
+  return messages.map(row => {
+    const { reactionRevision } = row;
+    const message = toMessage(row, thread);
+    if (!reactionRevision) return message;
+    const groups = grouped.get(message.id);
+    const reactions = reactionEmojis.flatMap(emoji => {
+      const members = groups?.get(emoji);
+      return members ? [{ emoji, members }] : [];
+    });
+    return { ...message, reactionRevision, ...(reactions.length ? { reactions } : {}) };
+  });
+}
+
+async function findMessage(db: EntityManager, messageId: string, thread: Participants) {
+  const [message] = await db.query<MessageRow[]>(`
+    SELECT ${messageFields}, m.display_name AS displayName ${messageFrom}
+    WHERE c.id = ? AND c.member_low IS ? AND c.member_high IS ? AND c.kind = 'message'
+  `, [id(messageId), ...thread]);
+  if (!message) throw new NotFoundException('Message not found.');
+  return message;
+}
+
+function toMessage({ mentions_json, photoUrl, reactionRevision, ...rest }: MessageRow, thread: Participants): Message {
   const message = { ...rest, ...(photoUrl ? { photoUrl } : {}) };
   if (thread[0] !== null) return message;
   if (message.deletedAt !== null || mentions_json === '[]') return { ...message, mentions: [] };
@@ -181,7 +229,7 @@ export class ChatNotices implements OnModuleDestroy {
     return this.notify(thread, ['chat:changed']);
   }
 
-  publishUpdate(thread: Participants, message: Message) {
+  publishUpdate(thread: Participants, message: MessageSnapshot) {
     return this.notify(thread, ['chat:updated', { memberIds: thread[0] === null ? null : thread, message }]);
   }
 
@@ -240,9 +288,10 @@ export class ChatController {
         ORDER BY c.id ${forward ? 'ASC' : 'DESC'} LIMIT 50
       `, cursor === undefined ? thread : [...thread, after === '0' ? 0 : id(cursor)]);
       if (!forward) messages.reverse();
-      return messages.map(({ kind, ...message }) => kind === 'member-joined'
-        ? { kind, id: message.id, displayName: message.displayName, createdAt: message.createdAt }
-        : toMessage(message, thread));
+      const snapshots = await withReactions(db, messages.map(({ kind, ...message }) => message), thread);
+      return snapshots.map((message, index) => messages[index].kind === 'member-joined'
+        ? { kind: 'member-joined' as const, id: message.id, displayName: message.displayName, createdAt: message.createdAt }
+        : message);
     });
   }
 
@@ -270,18 +319,17 @@ export class ChatController {
       `, [member.display_name, member.id, clientId]);
       if (existing) {
         const { member_low, member_high, original_body_hash, photo_hash, ...row } = existing;
-        const message = toMessage(row, thread);
-        const matches = original_body_hash === null ? message.body === body : original_body_hash === bodyHash(body);
+        const matches = original_body_hash === null ? row.body === body : original_body_hash === bodyHash(body);
         if (!matches || photo_hash !== photoHash || member_low !== thread[0] || member_high !== thread[1]) {
           throw new ConflictException('This client message ID is already in use.');
         }
-        return { message, thread, inserted: false };
+        return { message: (await withReactions(db, [row], thread))[0], thread, inserted: false };
       }
       const mentions = thread[0] === null ? await resolveMentions(db, body, Boolean(member.is_admin)) : [];
       const [row] = await db.query<MessageRow[]>(`
         INSERT INTO chat_messages(sender_id, client_id, member_low, member_high, body, created_at, mentions_json, photo_hash)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        RETURNING id, sender_id AS senderId, ? AS displayName, body, created_at AS createdAt, mentions_json,
+        RETURNING id, sender_id AS senderId, ? AS displayName, body, created_at AS createdAt, mentions_json, reaction_revision AS reactionRevision,
           edited_at AS editedAt, deleted_at AS deletedAt, deleted_by_name AS deletedByName
       `, [member.id, clientId, ...thread, body, Date.now(), serializeMentions(body, mentions), photoHash, member.display_name]);
       const message = toMessage(row, thread);
@@ -333,23 +381,50 @@ export class ChatController {
     return this.changeMessage(request, messageId, memberId, 'delete', raw);
   }
 
+  @Put(reactionRoutes)
+  addReaction(@Req() request: Request, @Param('messageId') messageId: string,
+    @Param('emoji') emoji: string, @Param('memberId') memberId?: string) {
+    return this.changeReaction(request, messageId, memberId, emoji, true);
+  }
+
+  @Delete(reactionRoutes)
+  removeReaction(@Req() request: Request, @Param('messageId') messageId: string,
+    @Param('emoji') emoji: string, @Param('memberId') memberId?: string) {
+    return this.changeReaction(request, messageId, memberId, emoji, false);
+  }
+
+  private async changeReaction(request: Request, messageId: string, memberId: string | undefined, emoji: string, add: boolean) {
+    const { thread, message, changed } = await this.accounts.asMember(request, async (db, member) => {
+      requireCurrentMember(request, member.id);
+      if (!reactionEmojis.some(allowed => allowed === emoji)) throw new BadRequestException('Invalid reaction.');
+      const thread = await participants(db, member.id, memberId);
+      const message = await findMessage(db, messageId, thread);
+      if (message.deletedAt !== null) throw new NotFoundException('Message not found.');
+      const changed = await db.query<{ message_id: number }[]>(add
+        ? `INSERT INTO chat_reactions (message_id, member_id, emoji) VALUES (?, ?, ?)
+           ON CONFLICT (message_id, member_id, emoji) DO NOTHING RETURNING message_id`
+        : 'DELETE FROM chat_reactions WHERE message_id = ? AND member_id = ? AND emoji = ? RETURNING message_id',
+      [message.id, member.id, emoji]);
+      if (changed.length) message.reactionRevision++;
+      return { thread, message: (await withReactions(db, [message], thread))[0], changed: changed.length > 0 };
+    }, { transaction: true });
+    if (changed) await this.notices.publishUpdate(thread, message);
+    return message;
+  }
+
   private async changeMessage(request: Request, messageId: string, memberId: string | undefined,
     action: 'edit' | 'delete', raw?: unknown) {
     const { thread, message, changed } = await this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
       const thread = await participants(db, member.id, memberId);
-      const [row] = await db.query<MessageRow[]>(`
-        SELECT ${messageFields}, m.display_name AS displayName ${messageFrom}
-        WHERE c.id = ? AND c.member_low IS ? AND c.member_high IS ? AND c.kind = 'message'
-      `, [id(messageId), ...thread]);
-      if (!row) throw new NotFoundException('Message not found.');
-      const message = toMessage(row, thread);
+      const message = await findMessage(db, messageId, thread);
+      const snapshot = async (changed: boolean) => ({ thread, changed, message: (await withReactions(db, [message], thread))[0] });
       if (message.senderId !== member.id && (action === 'edit' || !member.is_admin)) {
         throw new ForbiddenException('You do not have permission to change this message.');
       }
       if (message.deletedAt !== null) {
         if (action === 'edit') throw new ConflictException('This message has been deleted.');
-        return { thread, message, changed: false };
+        return snapshot(false);
       }
 
       const time = Math.max(Date.now(), (message.editedAt ?? message.createdAt) + 1);
@@ -358,25 +433,27 @@ export class ChatController {
         const input = object(raw);
         if (Object.keys(input).some(field => field !== 'body')) throw new BadRequestException('Unknown message field.');
         const body = trimmed(input.body, 'Message', 2000, message.photoUrl ? 0 : 1);
-        if (body === message.body) return { thread, message, changed: false };
+        if (body === message.body) return snapshot(false);
         const mentions = thread[0] === null ? await resolveMentions(db, body, Boolean(member.is_admin)) : [];
         const mentions_json = serializeMentions(body, mentions);
         await db.query(`UPDATE chat_messages SET body = ?, edited_at = ?, mentions_json = ?,
           original_body_hash = COALESCE(original_body_hash, ?) WHERE id = ?`, [body, time, mentions_json, originalBodyHash, message.id]);
-        return { thread, message: toMessage({ ...row, body, editedAt: time, mentions_json }, thread), changed: true };
+        Object.assign(message, { body, editedAt: time, mentions_json });
+        return snapshot(true);
       }
 
-      await db.query('DELETE FROM chat_photos WHERE message_id = ?', [message.id]);
-      delete message.photoUrl;
       const reason = thread[0] === null && message.senderId !== member.id ? removalReason(raw) : undefined;
+      await db.query('DELETE FROM chat_photos WHERE message_id = ?', [message.id]);
       await db.query(`UPDATE chat_messages SET body = '', mentions_json = '[]', deleted_at = ?, deleted_by_name = ?,
         original_body_hash = COALESCE(original_body_hash, ?) WHERE id = ?`, [time, member.display_name, originalBodyHash, message.id]);
+      const removed = await db.query<{ member_id: number }[]>(
+        'DELETE FROM chat_reactions WHERE message_id = ? RETURNING member_id', [message.id]);
+      message.reactionRevision += removed.length;
       if (reason) {
         await recordActivity(db, { type: 'message_removed', accountId: message.senderId, actorId: member.id, reason });
       }
-      return { thread, message: toMessage({
-        ...row, photoUrl: null, body: '', mentions_json: '[]', deletedAt: time, deletedByName: member.display_name,
-      }, thread), changed: true };
+      Object.assign(message, { body: '', deletedAt: time, deletedByName: member.display_name, mentions_json: '[]', photoUrl: null });
+      return snapshot(true);
     }, { transaction: true });
     if (changed) await this.notices.publishUpdate(thread, message);
     return message;

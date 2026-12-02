@@ -362,6 +362,46 @@
     overflow-wrap: anywhere;
   }
 
+  .chat-reaction-chips, .chat-reaction-options {
+    @apply mt-2 flex flex-wrap gap-1;
+  }
+
+  .chat-reaction-chips button, .chat-reaction-options button {
+    @apply rounded-full border border-border bg-card hover:border-primary;
+  }
+
+  .chat-reaction-chips button {
+    @apply min-h-7 min-w-7 px-2 text-xs;
+  }
+
+  .chat-reaction-options button {
+    @apply inline-flex size-9 items-center justify-center p-0 text-lg leading-none;
+  }
+
+  .chat-reaction-chips button[aria-pressed="true"], .chat-reaction-options button[aria-pressed="true"] {
+    @apply border-primary bg-primary/20;
+  }
+
+  dialog.dialog.chat-reaction-picker {
+    @apply w-max max-w-[calc(100%-2rem)];
+  }
+
+  .chat-view-reactions, .chat-reaction-names {
+    @apply mt-3;
+  }
+
+  .chat-reaction-names > li + li {
+    @apply mt-3;
+  }
+
+  .chat-reaction-names h3 {
+    @apply font-semibold;
+  }
+
+  .chat-reaction-names ul {
+    @apply pl-2;
+  }
+
   dialog.dialog.chat-action-sheet {
     @apply bottom-0 top-auto mb-0 max-h-[80%] w-full max-w-lg rounded-b-none rounded-t-2xl;
     padding-bottom: max(1.25rem, env(safe-area-inset-bottom, 0px));
@@ -400,6 +440,18 @@
 
     .button.chat-message-more:not([hidden]):focus-visible {
       @apply not-sr-only size-[44px] shrink-0 p-0;
+    }
+
+    .chat-reaction-options {
+      @apply justify-between;
+    }
+
+    .chat-reaction-options button {
+      @apply size-[44px];
+    }
+
+    .chat-view-reactions {
+      @apply w-full;
     }
 
     .chat-action-hint {

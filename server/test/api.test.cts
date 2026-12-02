@@ -63,6 +63,7 @@ type ResponseData<P, M> =
   P extends `${MeetupPath}/nearby` ? ResponseOf<MeetupController['nearby']> :
   P extends '/chat/threads' ? ResponseOf<ChatController['threads']> :
   P extends ChatPath | `${ChatPath}?${string}` ? M extends 'POST' ? ResponseOf<ChatController['send']> : ResponseOf<ChatController['history']> :
+  P extends `${ChatPath}/${number}/reactions/${string}` ? ResponseOf<ChatController['addReaction']> :
   P extends `${ChatPath}/${number}` ? ResponseOf<ChatController['edit']> :
   unknown;
 
@@ -220,6 +221,7 @@ test('chat push addresses the DM recipient, groups a crew burst, and omits messa
   const directJobs = await jobs();
   assert.deepEqual(directJobs.map(row => [row.member_id, row.category, row.payload.url]), [[2, 'direct', '/chat/dm/1']]);
   const message = dm + '/' + sent.data.id;
+  assert.equal((await call(`${message}/reactions/${encodeURIComponent('👍')}`, { method: 'PUT', cookie: admin })).status, 200);
   const edited = await call(message, { method: 'PATCH', cookie: admin, body: { body: 'Edited private text' } });
   assert.equal(edited.status, 200);
   assert.deepEqual((await send(dm, 'test-dm')).data, edited.data);
@@ -1047,7 +1049,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
       }));
       const expectedMessages = legacyMessages.map(message => ({
         ...message, edited_at: null, deleted_at: null, deleted_by_name: null, original_body_hash: null, kind: 'message',
-        mentions_json: '[]', photo_hash: null,
+        mentions_json: '[]', photo_hash: null, reaction_revision: 0,
       }));
       assert.deepEqual(await snapshot(db), [expectedMembers, ...linkedRecords, expectedMessages]);
       assert.deepEqual(await db.query('PRAGMA foreign_keys'), [{ foreign_keys: 1 }]);
@@ -1091,11 +1093,14 @@ test('upgrading chat and released databases applies only their missing migration
   const joinNotices = 'ChatJoinNotices1760000000017';
   const activity = 'AdminActivity1760000000018';
   const mentions = 'ChatMentions1760000000019';
+  const photos = 'ChatPhotos1760000000020';
+  const reactions = 'ChatReactions1760000000020';
   const released = [setup, chat, push, crewCode, notificationSetup];
-  const recent = [...released, joinNotices, activity, mentions, 'ChatPhotos1760000000020'];
+  const recent = [...released, joinNotices, activity, mentions, photos, reactions];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
-    released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions]]) {
+    released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
+    [...released, joinNotices, activity, mentions, photos], [...released, joinNotices, activity, reactions]]) {
     const missing = recent.filter(name => !applied.includes(name));
     const database = join(directory, applied.length + '-' + applied.at(-1) + '.sqlite');
     const branch = await new DataSource({
@@ -1127,7 +1132,9 @@ test('upgrading chat and released databases applies only their missing migration
         assert.deepEqual(await db.query('SELECT body, deleted_at, deleted_by_name, kind FROM chat_messages'), [applied.includes(chat)
           ? { body: '', deleted_at: 2, deleted_by_name: 'Member', kind: 'message' }
           : { body: 'Message', deleted_at: null, deleted_by_name: null, kind: 'message' }]);
-        assert.deepEqual(await db.query('SELECT mentions_json FROM chat_messages'), [{ mentions_json: '[]' }]);
+        assert.deepEqual(await db.query('SELECT mentions_json, photo_hash, reaction_revision FROM chat_messages'), [
+          { mentions_json: '[]', photo_hash: null, reaction_revision: 0 },
+        ]);
         assert.deepEqual(await db.query('SELECT id FROM admin_activity'), []);
       });
     } finally {
@@ -3178,6 +3185,7 @@ test('joining adds one live crew chat notice using the member’s public name', 
   for (const cookie of [joined.cookie, admin]) {
     assert.equal((await call(noticePath, { method: 'DELETE', cookie })).status, 404);
     assert.equal((await call(noticePath, { method: 'PATCH', cookie, body: { body: 'Edited notice' } })).status, 404);
+    assert.equal((await call(`${noticePath}/reactions/${encodeURIComponent('👍')}`, { method: 'PUT', cookie })).status, 404);
   }
 
   assert.equal((await update(added, { setupStep: 1 })).status, 200);
@@ -3359,6 +3367,73 @@ test('chat sockets authorize origin and sessions and only notify the conversatio
   assert.deepEqual(otherNotices, [[]]);
 });
 
+test('chat reactions are idempotent, private to the conversation, and survive edits', async t => {
+  const { call, admin, path } = await fixture(t);
+  const { cookie: peer } = await register(call, await invite(call, admin), 'reaction-peer');
+  const { cookie: outsider } = await register(call, await invite(call, admin), 'reaction-outsider');
+  const dm = '/chat/dm/2/messages';
+  const peerDm = '/chat/dm/1/messages';
+  const { data: message } = await call(dm, { method: 'POST', cookie: admin, body: { body: 'Original', clientId: 'reaction' } });
+  const newer = await call('/chat/dm/3/messages', {
+    method: 'POST', cookie: admin, body: { body: 'More recent conversation', clientId: 'newer' },
+  });
+  assert.equal(newer.status, 201);
+  const react = (cookie: Session, path: ChatPath, emoji: string, method: 'PUT' | 'DELETE' = 'PUT') =>
+    call(`${path}/${message.id}/reactions/${encodeURIComponent(emoji)}`, { cookie, method });
+  const socket = chatSocket(t, call, admin, { Origin: call.origin });
+  const ready = socketOnce(socket, 'connect', { signal: AbortSignal.timeout(3000) });
+  socket.connect();
+  await ready;
+  const update = socketOnce(socket, 'chat:updated', { signal: AbortSignal.timeout(3000) });
+  // Consume the timeout even if an earlier assertion fails.
+  void update.catch(() => undefined);
+  const added = await react(peer, peerDm, '👍');
+  assert.equal(added.status, 200);
+  assert.deepEqual(await update, [{ memberIds: [1, 2], message: added.data }]);
+  assert.deepEqual((await react(peer, peerDm, '👍')).data, added.data);
+  assert.equal((await react(admin, dm, '👍')).status, 200);
+  assert.equal((await react(peer, peerDm, '🎉')).status, 200);
+  assert.equal((await react(peer, peerDm, '🔥')).status, 400);
+  assert.equal((await react(null, peerDm, '👍')).status, 401);
+  assert.equal((await react(outsider, peerDm, '👍')).status, 404);
+  assert.equal((await react(admin, '/chat/crew/messages', '👍')).status, 404);
+  assert.deepEqual((await call(peerDm, { cookie: outsider })).data, [newer.data]);
+  assert.deepEqual((await call('/chat/threads', { cookie: admin })).data, [
+    { memberId: 3, displayName: 'Crew member' }, { memberId: 2, displayName: 'Crew member' },
+  ]);
+
+  const [history] = (await call(peerDm, { cookie: peer })).data;
+  assert.ok('body' in history);
+  assert.equal(history.editedAt, null);
+  const expected = [
+    { emoji: '👍', members: [{ memberId: 1, displayName: 'crew-admin' }, { memberId: 2, displayName: 'Crew member' }] },
+    { emoji: '🎉', members: [{ memberId: 2, displayName: 'Crew member' }] },
+  ];
+  assert.ok('reactions' in history);
+  assert.deepEqual(history.reactions, expected);
+  const edited = await call(`${dm}/${message.id}`, { method: 'PATCH', cookie: admin, body: { body: 'Edited' } });
+  assert.equal(edited.status, 200);
+  assert.deepEqual(edited.data.reactions, expected);
+  const removed = await react(peer, peerDm, '👍', 'DELETE');
+  assert.equal(removed.status, 200);
+  assert.deepEqual((await react(peer, peerDm, '👍', 'DELETE')).data, removed.data);
+  assert.deepEqual(removed.data.reactions, [
+    { emoji: '👍', members: [{ memberId: 1, displayName: 'crew-admin' }] }, expected[1],
+  ]);
+  const deleted = await call(`${dm}/${message.id}`, { method: 'DELETE', cookie: admin });
+  assert.equal(deleted.status, 200);
+  assert.equal(deleted.data.reactions, undefined);
+  assert.ok(required(deleted.data.reactionRevision) > required(removed.data.reactionRevision));
+  assert.equal((await react(peer, peerDm, '👍')).status, 404);
+  assert.deepEqual((await call(peerDm, { cookie: peer })).data, [deleted.data]);
+  const db = await openDatabase(path);
+  try {
+    assert.deepEqual(await db.run(sql => sql.query('SELECT * FROM chat_reactions')), []);
+  } finally {
+    await db.onApplicationShutdown();
+  }
+});
+
 test('chat edits and removals preserve chronology, permissions, and moderation attribution', async t => {
   const { call, admin } = await rootFixture(t);
   const { cookie: root } = await call('/auth/login', {
@@ -3411,9 +3486,18 @@ test('chat edits and removals preserve chronology, permissions, and moderation a
   assert.equal((await remove(`${dm(peerId)}/${privateMessage.id}`, author)).status, 200);
   const moderatedDm = (await send(dm(adminId), author, 'Direct message to admin', 'moderated')).data;
   assert.equal((await remove(`${dm(authorId)}/${moderatedDm.id}`, admin)).status, 200);
-  assert.equal((await remove(secondPath, author)).data.deletedByName, 'Message Author');
-
+  const reaction = `${secondPath}/reactions/${encodeURIComponent('👍')}` as const;
+  assert.equal((await call(reaction, { method: 'PUT', cookie: admin })).status, 200);
+  const saved = await call(reaction, { method: 'PUT', cookie: peer });
+  assert.equal(saved.data.reactions?.[0].members.length, 2);
   assert.equal((await call(`/admin/members/${adminId}`, { method: 'DELETE', cookie: root })).status, 204);
+  const [remaining] = (await call(`${crew}?from=${second.id}`, { cookie: peer })).data;
+  assert.ok('body' in remaining);
+  assert.deepEqual(remaining.reactions, [
+    { emoji: '👍', members: [{ memberId: peerId, displayName: 'Crew member' }] },
+  ]);
+  assert.ok(required(remaining.reactionRevision) > required(saved.data.reactionRevision));
+  assert.equal((await remove(secondPath, author)).data.deletedByName, 'Message Author');
   assert.deepEqual((await call(crew + '?before=' + second.id, { cookie: peer })).data, [deleted.data]);
 });
 
@@ -3555,7 +3639,7 @@ test('Crew Chat persists authorized @all spans through history, retries and edit
   assert.deepEqual(await jobs(), outbox);
 });
 
-test('Crew photo captions preserve mentions, retries, edits and deletion', async t => {
+test('Crew photo captions preserve mentions and reactions through edits and retries', async t => {
   const { call, admin, path } = await fixture(t, { pausePush: true });
   const { cookie: peer } = await register(call, await invite(call, admin), 'photo-mention-peer');
   const jobs = await pushOutbox(path, [admin, peer], ['mention']);
@@ -3569,13 +3653,28 @@ test('Crew photo captions preserve mentions, retries, edits and deletion', async
   const outbox = await jobs();
   assert.deepEqual(outbox.map(row => [row.member_id, row.category]), [[2, 'mention']]);
   const target = `${crew}/${sent.data.id}` as const;
+  const reaction = `${target}/reactions/${encodeURIComponent('🎉')}` as const;
+  const reacted = await call(reaction, { method: 'PUT', cookie: peer });
+  assert.equal(reacted.status, 200);
+  assert.equal(reacted.data.photoUrl, sent.data.photoUrl);
+  assert.deepEqual(reacted.data.mentions, sent.data.mentions);
+  const reactions = [{ emoji: '🎉', members: [{ memberId: 2, displayName: 'Crew member' }] }];
+  assert.deepEqual(reacted.data.reactions, reactions);
+  assert.deepEqual((await send('Hi @all', 'photo-mention')).data, reacted.data);
   const edited = await call(target, { method: 'PATCH', cookie: admin, body: { body: '' } });
   assert.equal(edited.status, 200);
   assert.equal(edited.data.photoUrl, sent.data.photoUrl);
   assert.deepEqual(edited.data.mentions, []);
+  assert.deepEqual(edited.data.reactions, reactions);
+  assert.deepEqual((await call(crew, { cookie: peer })).data.slice(-1), [edited.data]);
   assert.deepEqual((await send('Hi @all', 'photo-mention')).data, edited.data);
   const deleted = await call(target, { method: 'DELETE', cookie: admin });
+  assert.equal(deleted.status, 200);
   assert.equal(deleted.data.photoUrl, undefined);
+  assert.equal(deleted.data.reactions, undefined);
+  assert.ok(required(deleted.data.reactionRevision) > required(edited.data.reactionRevision));
+  assert.equal((await call(reaction, { method: 'PUT', cookie: peer })).status, 404);
+  assert.equal((await call(`/chat/photos/${sent.data.id}`, { cookie: peer })).status, 404);
   assert.deepEqual((await send('Hi @all', 'photo-mention')).data, deleted.data);
   assert.deepEqual(await jobs(), outbox);
   const photoOnly = await send('', 'photo-only-crew');
