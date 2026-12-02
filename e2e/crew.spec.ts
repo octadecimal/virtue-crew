@@ -4,11 +4,11 @@ import type { Browser, BrowserContext, Locator, Page, Route } from '@playwright/
 import { execFileSync, spawn } from 'node:child_process';
 import type { ChildProcessByStdio, ExecFileSyncOptionsWithStringEncoding } from 'node:child_process';
 import { createECDH, randomBytes, randomUUID } from 'node:crypto';
-import { once } from 'node:events';
+import { on, once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 import packageJson from '../package.json';
 
@@ -47,14 +47,17 @@ function docker(args: string[], options?: Omit<ExecFileSyncOptionsWithStringEnco
   return execFileSync('docker', args, { encoding: 'utf8', timeout: 30_000, ...options }).trim();
 }
 
-async function localPort() {
-  const listener = createServer().listen(0, '127.0.0.1');
-  await once(listener, 'listening');
-  const address = listener.address();
-  await new Promise<void>((resolve, reject) => listener.close(error => error ? reject(error) : resolve()));
-  if (!address || typeof address === 'string') throw new Error('Expected a local TCP address');
-  const { port } = address;
-  return port;
+async function localAddress(stdout: Readable) {
+  const lines = createInterface({ input: stdout });
+  try {
+    for await (const [line] of on(lines, 'line', { close: ['close'], signal: AbortSignal.timeout(20_000) })) {
+      const match = /^Virtue Crew listening at http:\/\/(127\.0\.0\.1:\d+)$/.exec(line);
+      if (match) return match[1];
+    }
+    throw new Error('Server exited before reporting its listening address');
+  } finally {
+    lines.close();
+  }
 }
 
 const withApp = test.extend<{ app: AppFixture }>({
@@ -79,11 +82,11 @@ const withApp = test.extend<{ app: AppFixture }>({
           ...(env.ROOT_ADMIN_VERIFIER_FILE ? ['--env', 'ROOT_ADMIN_VERIFIER_FILE=/data/root.verifier'] : []), image]);
         address = docker(['port', container, '8080/tcp']);
       } else {
-        env.PORT = String(await localPort());
+        env.PORT = '0';
         child = spawn(process.execPath, ['server/dist/main.js'], { cwd: appDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
         child.stdout.pipe(process.stdout);
         child.stderr.pipe(process.stderr);
-        address = `127.0.0.1:${env.PORT}`;
+        address = await localAddress(child.stdout);
       }
       const origin = `http://${address}`;
       await expect.poll(async () => {
@@ -5475,7 +5478,7 @@ app('creators and admins can edit and delete a meetup without preserving stale s
     await expect(edit).toBeHidden();
     await expect(creator.getByRole('status').filter({ hasText: 'Meetup saved.' })).toBeVisible();
     await expect(creator.getByRole('heading', { name: 'Weekend board games' })).toBeVisible();
-    const editedDescription = creator.getByText('Bring your favorite board game.', { exact: true });
+    const editedDescription = creator.getByRole('paragraph').filter({ hasText: /^Bring your favorite board game\.$/ });
     await expect(editedDescription).toBeVisible();
     expect(await (await creator.request.get(api)).json()).toMatchObject({
       startDate, endDate, description: 'Bring your favorite board game.',
