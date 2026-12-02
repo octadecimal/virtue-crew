@@ -11,7 +11,7 @@ import sharp from 'sharp';
 import { recordActivity, removalReason } from './admin-activity';
 import { Accounts, sessionHash } from './auth';
 import { id, object, trimmed } from './input';
-import { queueCrewChatNotification, queueNotification } from './notifications';
+import { invalidateNotifications, queueCrewChatNotification, queueNotification } from './notifications';
 
 const accountChanged = { code: 'CHAT_ACCOUNT_CHANGED', message: 'Your signed-in account changed.' };
 
@@ -524,7 +524,19 @@ export class ChatController {
            ON CONFLICT (message_id, member_id, emoji) DO NOTHING RETURNING message_id`
         : 'DELETE FROM chat_reactions WHERE message_id = ? AND member_id = ? AND emoji = ? RETURNING message_id',
       [message.id, member.id, emoji]);
-      if (changed.length) message.reactionRevision++;
+      if (changed.length) {
+        message.reactionRevision++;
+        const tag = `reaction-${message.id}-${member.id}-${emoji}`;
+        if (add && message.senderId !== member.id) {
+          await queueNotification(db, message.senderId, 'reaction', {
+            title: 'New chat reaction', body: `${member.display_name} reacted ${emoji} to your message.`,
+            url: thread[0] === null ? '/chat' : `/chat/dm/${member.id}`,
+            tag,
+          }, Date.now() + 20_000);
+        } else if (!add) {
+          await invalidateNotifications(db, tag, ['reaction']);
+        }
+      }
       return { thread, message: (await withReactions(db, [message], thread))[0], changed: changed.length > 0 };
     }, { transaction: true });
     if (changed) await this.notices.publishUpdate(thread, message);

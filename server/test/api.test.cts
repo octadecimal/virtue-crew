@@ -4047,6 +4047,68 @@ test('chat sockets authorize origin and sessions and only notify the conversatio
   assert.deepEqual(otherNotices, [[]]);
 });
 
+for (const conversation of ['crew', 'dm'] as const) {
+  test(`${conversation} reaction alerts notify only the author and respect opt-in`, async t => {
+    const { call, admin, path } = await fixture(t, { pausePush: true });
+    const peer = required((await register(call, await invite(call, admin), 'reaction-alert-peer')).cookie);
+    assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { displayName: 'Sam' } })).status, 200);
+    const outsider = required((await register(call, await invite(call, admin), 'reaction-alert-outsider')).cookie);
+    const jobs = await pushOutbox(path, [admin, peer, outsider], ['reaction']);
+    const authorPath: ChatPath = conversation === 'crew' ? '/chat/crew/messages' : '/chat/dm/2/messages';
+    const reactorPath: ChatPath = conversation === 'crew' ? authorPath : '/chat/dm/1/messages';
+    const message = (await call(authorPath, { method: 'POST', cookie: admin,
+      body: { body: 'React here', clientId: 'reaction-alert' } })).data;
+    const react = (cookie: Session, route: ChatPath = reactorPath, method: 'PUT' | 'DELETE' = 'PUT', emoji = '👍') =>
+      call(`${route}/${message.id}/reactions/${encodeURIComponent(emoji)}`, { method, cookie });
+    const start = Date.now();
+    t.mock.timers.enable({ apis: ['Date'], now: start });
+    assert.equal((await react(admin, authorPath)).status, 200);
+    assert.deepEqual(await jobs(), []);
+    assert.equal((await react(null)).status, 401);
+    assert.equal((await react(peer, reactorPath, 'PUT', '🔥')).status, 400);
+    if (conversation === 'dm') assert.equal((await react(outsider)).status, 404);
+    assert.deepEqual(await jobs(), []);
+    assert.equal((await react(peer)).status, 200);
+    const queued = await jobs();
+    assert.equal(queued.length, 1);
+    assert.equal(queued[0].member_id, 1);
+    assert.equal(queued[0].category, 'reaction');
+    assert.equal(queued[0].deliver_at, start + 20_000);
+    assert.equal(queued[0].payload.url, conversation === 'crew' ? '/chat' : '/chat/dm/2');
+    assert.match(queued[0].payload.body, /Sam.*👍/u);
+    t.mock.timers.setTime(start + 5_000);
+    assert.equal((await react(peer)).status, 200);
+    assert.deepEqual(await jobs(), queued);
+    assert.equal((await react(peer, reactorPath, 'DELETE')).status, 200);
+    assert.deepEqual(await jobs(), []);
+    t.mock.timers.setTime(start + 7_000);
+    assert.equal((await react(peer)).status, 200);
+    const readded = await jobs();
+    assert.equal(readded.length, 1);
+    assert.equal(readded[0].deliver_at, start + 27_000);
+    assert.equal((await react(peer, reactorPath, 'DELETE')).status, 200);
+    t.mock.timers.setTime(start + 9_000);
+    assert.equal((await react(peer, reactorPath, 'PUT', '❤️')).status, 200);
+    const replaced = await jobs();
+    assert.equal(replaced.length, 1);
+    assert.match(replaced[0].payload.body, /Sam.*❤️/u);
+    assert.equal(replaced[0].deliver_at, start + 29_000);
+    const db = await openDatabase(path);
+    try {
+      // Successful delivery consumes the outbox job; removal afterward must not enqueue one.
+      await db.run(sql => sql.query('DELETE FROM push_jobs'));
+      assert.equal((await react(peer, reactorPath, 'DELETE', '❤️')).status, 200);
+      assert.deepEqual(await jobs(), []);
+      await db.run(sql => sql.query('UPDATE push_subscriptions SET categories = ? WHERE member_id = 1',
+        [JSON.stringify(['direct', 'crew', 'mention'])]));
+    } finally {
+      await db.onApplicationShutdown();
+    }
+    assert.equal((await react(peer, reactorPath, 'PUT', '🎉')).status, 200);
+    assert.deepEqual(await jobs(), []);
+  });
+}
+
 test('chat reactions are idempotent, private to the conversation, and survive edits', async t => {
   const { call, admin, path } = await fixture(t);
   const { cookie: peer } = await register(call, await invite(call, admin), 'reaction-peer');

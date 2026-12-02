@@ -12,7 +12,7 @@ import { flag, object } from './input';
 import { rootUsername } from './root-admin';
 import { day, legacyTimeZone, minute, optionalTimeZone, wallMinute } from './schedule';
 
-const categories = ['direct', 'crew', 'mention', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin'] as const;
+const categories = ['direct', 'crew', 'mention', 'reaction', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin'] as const;
 export type NotificationCategory = typeof categories[number];
 type JobCategory = NotificationCategory | 'test';
 export interface NotificationPayload {
