@@ -2547,6 +2547,7 @@ async function expectNotificationDescriptions(page: Page, settings: Locator) {
     ['Direct messages', /someone sends you a direct message/i],
     ['Crew chat', /one alert for messages sent close together/i],
     ['Chat mentions', /mentions you or uses @all/i],
+    ['Chat reactions', /reacts to your message in Crew chat or a direct conversation/i],
     ['Meetup invitations', /new meetup.*posted for the crew/i],
     ['Meetup times to vote on', /vote on a new or changed meetup time/i],
     ['Confirmed meetup updates', /confirmed or canceled.*time or meeting spot changes/i],
@@ -2843,7 +2844,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await resume.click();
   await expect(heading).toHaveText('Notifications');
   await expect(heading).toHaveAccessibleDescription('Step 9 of 9');
-  await expect(page.getByRole('switch')).toHaveCount(9);
+  await expect(page.getByRole('switch')).toHaveCount(10);
   await expectNotificationDescriptions(page, page.getByRole('region', { name: 'Notifications', exact: true }));
   await expect(page.getByRole('switch', { checked: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Finish setup', exact: true }).click();
@@ -3283,7 +3284,7 @@ app('notification switches request permission only when enabled and save device 
   const direct = settings.getByRole('switch', { name: 'Direct messages', exact: true });
   const reminders = settings.getByRole('switch', { name: 'Starting-soon reminders (1 hour)', exact: true });
   const mentions = settings.getByRole('switch', { name: 'Chat mentions', exact: true });
-  await expect(settings.getByRole('switch')).toHaveCount(9, { timeout: 3000 });
+  await expect(settings.getByRole('switch')).toHaveCount(10, { timeout: 3000 });
   await expectNotificationDescriptions(page, settings);
   await expect(settings.getByRole('switch', { checked: true })).toHaveCount(0);
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
@@ -3410,7 +3411,7 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   const checked = settings.getByRole('switch', { checked: true });
   const disable = settings.getByRole('button', { name: 'Disable all notifications', exact: true });
   const enable = settings.getByRole('button', { name: 'Enable all notifications', exact: true });
-  for (const [name, rows] of [['Chat', 3], ['Meetups', 5], ['Daily Check-in', 1]] as const) {
+  for (const [name, rows] of [['Chat', 4], ['Meetups', 5], ['Daily Check-in', 1]] as const) {
     const group = settings.getByRole('group', { name, exact: true });
     await expect(group.getByRole('heading', { name, exact: true })).toBeVisible();
     await expect(group.getByRole('switch')).toHaveCount(rows);
@@ -3456,10 +3457,10 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await expect(settings.getByRole('status')).toHaveText('Could not save notifications.');
   await expect(checked).toHaveCount(0);
   await enable.click();
-  await expect(checked).toHaveCount(9);
+  await expect(checked).toHaveCount(10);
   expect(await page.evaluate(() => window.permissionRequested)).toBe(2);
   await page.reload();
-  await expect(checked).toHaveCount(9);
+  await expect(checked).toHaveCount(10);
   await disable.click();
   await expect(checked).toHaveCount(0);
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
@@ -3469,11 +3470,11 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
 
   await expect(await page.request.patch(`${app.origin}/api/me`, { data: { setupStep: 8 } })).toBeOK();
   await page.goto(`${app.origin}/setup`);
-  await expect(settings.getByRole('group', { name: 'Chat', exact: true }).getByRole('switch')).toHaveCount(3);
+  await expect(settings.getByRole('group', { name: 'Chat', exact: true }).getByRole('switch')).toHaveCount(4);
   await enable.click();
-  await expect(checked).toHaveCount(9);
+  await expect(checked).toHaveCount(10);
   await settings.getByRole('switch', { name: 'Direct messages', exact: true }).click();
-  await expect(checked).toHaveCount(8);
+  await expect(checked).toHaveCount(9);
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
   await page.close();
 });

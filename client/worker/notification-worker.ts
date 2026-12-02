@@ -1,4 +1,5 @@
 const icon = '/icons/virtue-crew-starburst-192.png';
+const badge = '/icons/virtue-crew-badge-96.png';
 const notificationPath = /^\/(?:chat(?:\/dm\/[1-9][0-9]*)?|meetups(?:\/[1-9][0-9]*)?)$/;
 const worker = self as ServiceWorkerGlobalScope & typeof self;
 
@@ -27,12 +28,12 @@ worker.addEventListener('push', event => {
     const currentMember = await notificationMember();
     if (currentMember === undefined) {
       await worker.registration.showNotification('Virtue Crew', {
-        body: 'Open Virtue Crew to check for updates.', icon, data: { url: '/' },
+        body: 'Open Virtue Crew to check for updates.', icon, badge, data: { url: '/' },
       });
     } else if (currentMember === memberId && typeof title === 'string') {
       await worker.registration.showNotification(title, {
         body: typeof body === 'string' ? body : undefined, tag: typeof tag === 'string' ? tag : undefined,
-        icon, data: { url, memberId },
+        icon, badge, data: { url, memberId },
       });
     }
   })());

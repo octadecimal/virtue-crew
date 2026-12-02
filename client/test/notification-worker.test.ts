@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import sharp from 'sharp';
+import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { notificationWorkerCode } from '../notification-worker.build.ts';
 
 type NotificationData = { url: string; memberId?: number };
-type NotificationOptions = { body: string; data: NotificationData; tag?: string };
+type NotificationOptions = { body: string; data: NotificationData; tag?: string; icon?: string; badge?: string };
 type EventName = 'push' | 'notificationclick';
 type EventDetails = { data: { json: () => unknown } } | { notification: { data: NotificationData; close: () => void } };
 type Listener = (event: EventDetails & { waitUntil: (work: Promise<unknown>) => void }) => void;
@@ -28,7 +30,7 @@ test('the notification worker displays and opens only the signed-in account’s 
     },
     self: {
       location: { origin },
-      registration: { showNotification: async (title: string, { body, data, tag }: NotificationOptions) => displayed.push({ title, body, data, tag }) },
+      registration: { showNotification: async (title: string, options: NotificationOptions) => displayed.push({ title, ...options }) },
       clients: { matchAll: async () => [], openWindow: async (url: string) => opened.push(url) },
       addEventListener: (name: EventName, listener: Listener) => listeners.set(name, listener),
     },
@@ -79,4 +81,25 @@ test('the notification worker displays and opens only the signed-in account’s 
     await click(notification.data);
   }
   assert.deepEqual(opened.slice(2), [`${origin}/`, `${origin}/`]);
+  for (const notification of displayed) {
+    assert.equal(notification.icon, '/icons/virtue-crew-starburst-192.png');
+    assert.equal(notification.badge, '/icons/virtue-crew-badge-96.png');
+  }
+});
+
+test('the notification badge is a transparent monochrome 96px starburst', async () => {
+  const { data, info } = await sharp(fileURLToPath(new URL('../public/icons/virtue-crew-badge-96.png', import.meta.url)))
+    .ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  assert.equal(info.width, 96);
+  assert.equal(info.height, 96);
+  let visible = 0;
+  let transparent = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] === 0) transparent++;
+    else {
+      visible++;
+      assert.deepEqual([...data.subarray(i, i + 3)], [255, 255, 255]);
+    }
+  }
+  assert.ok(visible > 500 && transparent > 500);
 });

@@ -94,12 +94,14 @@ test('push settings are opt-in, account and device scoped, and removed on logout
   assert.deepEqual((await setCategory('crew', false)).data, { categories: ['mention', 'proposal'] });
   assert.deepEqual((await request('notifications/status', first, status)).data, { categories: ['mention', 'proposal'] });
   assert.deepEqual((await setCategory('mention', false)).data, { categories: ['proposal'] });
+  assert.deepEqual((await request('notifications/preferences', first, { subscription: device, category: 'reaction', enabled: true })).data, { categories: ['reaction', 'proposal'] });
+  assert.deepEqual((await request('notifications/preferences', first, { subscription: device, category: 'reaction', enabled: false })).data, { categories: ['proposal'] });
   assert.deepEqual((await request('notifications/status', first, { endpoint: subscription('device-two').endpoint })).data,
     { categories: [] });
   assert.deepEqual((await request('notifications/status', second, status)).data, { categories: [], occupied: true });
   assert.equal((await request('notifications/preferences', second, options, '2')).status, 409);
   const bulk = { ...options, category: 'all' };
-  const allCategories = ['direct', 'crew', 'mention', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin'];
+  const allCategories = ['direct', 'crew', 'mention', 'reaction', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin'];
   for (const timeZone of ['+05:45', 'Unknown/Zone', null]) {
     assert.equal((await request('notifications/preferences', first, { ...bulk, timeZone })).status, 400);
   }
