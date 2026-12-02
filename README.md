@@ -16,7 +16,7 @@ node server/dist/admin.js crew-admin
 npm start
 ```
 
-Open [Virtue Crew](http://127.0.0.1:8080) and sign in as `crew-admin` with the password you entered. Open **Invites** to create links for new members. Each link can be used once and expires after 24 hours.
+Open [Virtue Crew](http://127.0.0.1:8080) and sign in as `crew-admin` with the password you entered. Open **Invites** to create links for new members. Each link can be used once and expires after seven days.
 
 The [developer and operator guide](docs/operations.md) covers Docker, tests, demo data, and deployment. The [GCE deployment runbook](deploy/gce/README.md) covers the existing production setup.
 

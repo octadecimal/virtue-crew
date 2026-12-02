@@ -1,4 +1,5 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
+import { backfillMentionHandles } from './mention-handles';
 import { rootUsername } from './root-admin';
 import { formatMeetupTime, minute } from './schedule';
 
@@ -565,6 +566,23 @@ export class AdminActivity1760000000018 implements MigrationInterface {
   }
 }
 
+export class ChatMentions1760000000019 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query("ALTER TABLE chat_messages ADD COLUMN mentions_json TEXT NOT NULL DEFAULT '[]'");
+    await db.query(`ALTER TABLE members ADD COLUMN mention_handle TEXT COLLATE NOCASE CHECK (
+      length(mention_handle) BETWEEN 1 AND 64 AND mention_handle NOT GLOB '*[^a-z0-9-]*' AND mention_handle <> 'all'
+    )`);
+    await db.query('CREATE UNIQUE INDEX members_by_mention_handle ON members(mention_handle)');
+    await backfillMentionHandles(db);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP INDEX members_by_mention_handle');
+    await db.query('ALTER TABLE members DROP COLUMN mention_handle');
+    await db.query('ALTER TABLE chat_messages DROP COLUMN mentions_json');
+  }
+}
+
 export class MemberLastActive1760000000019 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query('ALTER TABLE members ADD COLUMN last_active_at INTEGER');
@@ -572,5 +590,41 @@ export class MemberLastActive1760000000019 implements MigrationInterface {
 
   async down(db: QueryRunner) {
     await db.query('ALTER TABLE members DROP COLUMN last_active_at');
+  }
+}
+
+export class ChatPhotos1760000000020 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_messages ADD COLUMN photo_hash TEXT');
+    await db.query('CREATE TABLE chat_photos (message_id INTEGER PRIMARY KEY REFERENCES chat_messages(id) ON DELETE CASCADE, jpeg BLOB NOT NULL)');
+  }
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE chat_photos');
+    await db.query('ALTER TABLE chat_messages DROP COLUMN photo_hash');
+  }
+}
+
+export class ChatReactions1760000000020 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_messages ADD COLUMN reaction_revision INTEGER NOT NULL DEFAULT 0');
+    await db.query(`CREATE TABLE chat_reactions (
+      message_id INTEGER NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+      member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      emoji TEXT NOT NULL,
+      PRIMARY KEY (message_id, member_id, emoji)
+    )`);
+    await db.query('CREATE INDEX chat_reactions_by_member ON chat_reactions(member_id)');
+    // Cascades from member deletion also advance the message snapshot revision.
+    await db.query(`CREATE TRIGGER chat_reaction_added AFTER INSERT ON chat_reactions BEGIN
+      UPDATE chat_messages SET reaction_revision = reaction_revision + 1 WHERE id = NEW.message_id;
+    END`);
+    await db.query(`CREATE TRIGGER chat_reaction_removed AFTER DELETE ON chat_reactions BEGIN
+      UPDATE chat_messages SET reaction_revision = reaction_revision + 1 WHERE id = OLD.message_id;
+    END`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE chat_reactions');
+    await db.query('ALTER TABLE chat_messages DROP COLUMN reaction_revision');
   }
 }
