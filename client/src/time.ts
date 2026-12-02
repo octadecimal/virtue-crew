@@ -1,26 +1,24 @@
-const timeZone = 'America/Los_Angeles';
-const forInputs = new Intl.DateTimeFormat('en-US', {
-  timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-});
+export const deviceTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+const supportedTimeZones = Intl.supportedValuesOf('timeZone');
+
+export function timeZoneOptions(selected: string) {
+  return [...new Set(['UTC', deviceTimeZone(), selected, ...supportedTimeZones])].sort();
+}
+
 const calendar = new Intl.DateTimeFormat('en-US', {
   timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric',
 });
-const weekday = new Intl.DateTimeFormat('en-US', {
-  timeZone, weekday: 'long', month: 'long', day: 'numeric',
-});
-const clock = new Intl.DateTimeFormat('en-US', {
-  timeZone, hour: 'numeric', minute: '2-digit',
-});
-const clockWithZone = new Intl.DateTimeFormat('en-US', {
-  timeZone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
-});
+const weekdayOptions: Intl.DateTimeFormatOptions = {
+  weekday: 'long', month: 'long', day: 'numeric',
+};
+const clockOptions: Intl.DateTimeFormatOptions = {
+  hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+};
 const timestampOptions: Intl.DateTimeFormatOptions = {
-  timeZone, month: 'short', day: 'numeric', year: 'numeric',
+  month: 'short', day: 'numeric', year: 'numeric',
   hour: 'numeric', minute: '2-digit',
 };
-const timestamp = new Intl.DateTimeFormat('en-US', timestampOptions);
-const timestampWithZone = new Intl.DateTimeFormat('en-US', { ...timestampOptions, timeZoneName: 'short' });
+const inputFormats = new Map<string, Intl.DateTimeFormat>();
 
 const dayMs = 86_400_000;
 const midnight = (date: string) => new Date(`${date}T00:00:00Z`);
@@ -29,18 +27,26 @@ export function addDays(date: string, days: number) {
   return new Date(+midnight(date) + days * dayMs).toISOString().split('T')[0];
 }
 
-function wallTime(instant: string | number | Date) {
+function wallTime(instant: string | number | Date, timeZone: string) {
+  let forInputs = inputFormats.get(timeZone);
+  if (!forInputs) {
+    forInputs = new Intl.DateTimeFormat('en-US', {
+      timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    });
+    inputFormats.set(timeZone, forInputs);
+  }
   const parts = Object.fromEntries(forInputs.formatToParts(new Date(instant))
     .map(({ type, value }) => [type, value] as const));
   return `${parts.year.padStart(4, '0')}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
 }
 
-export function pacificInput(instant: string | number | Date) {
-  const [date, time] = wallTime(instant).split('T');
+export function zonedInput(instant: string | number | Date, timeZone = deviceTimeZone()) {
+  const [date, time] = wallTime(instant, timeZone).split('T');
   return { date, time: time.slice(0, 5) };
 }
 
-export function pacificInstants(date: string, time: string) {
+export function zonedInstants(date: string, time: string, timeZone = deviceTimeZone()) {
   const wall = `${date}T${time}:00`;
   const utc = Date.parse(`${wall}Z`);
   if (!Number.isFinite(utc)) return [];
@@ -48,10 +54,10 @@ export function pacificInstants(date: string, time: string) {
   // Bracket the wall clock to find both UTC offsets on clock-change dates.
   const offsets = new Set([-dayMs, dayMs].map((shift) => {
     const sample = utc + shift;
-    return Date.parse(`${wallTime(sample)}Z`) - sample;
+    return Date.parse(`${wallTime(sample, timeZone)}Z`) - sample;
   }));
   return [...offsets].map((offset) => utc - offset)
-    .filter((instant) => wallTime(instant) === wall)
+    .filter((instant) => wallTime(instant, timeZone) === wall)
     .sort((a, b) => a - b)
     .map((instant) => new Date(instant).toISOString());
 }
@@ -61,23 +67,28 @@ export function dateRange(start: string, end: string) {
 }
 
 export function meetupDate(instant: string | number | Date) {
-  return weekday.format(new Date(instant));
+  return new Intl.DateTimeFormat('en-US', weekdayOptions).format(new Date(instant));
 }
 
 export function meetupHours(start: string, end: string) {
-  const first = pacificInput(start);
-  const last = pacificInput(end);
-  const showZone = pacificInstants(first.date, first.time).length > 1
-    || pacificInstants(last.date, last.time).length > 1
-    || Date.parse(`${wallTime(end)}Z`) - Date.parse(`${wallTime(start)}Z`) !== Date.parse(end) - Date.parse(start);
-  const format = showZone ? clockWithZone : clock;
-  if (last.date !== first.date) return `${format.format(new Date(start))} – ${meetupDate(end)}, ${format.format(new Date(end))}`;
-  if (showZone) return `${format.format(new Date(start))} – ${format.format(new Date(end))}`;
-  return clock.formatRange(new Date(start), new Date(end));
+  const clockWithZone = new Intl.DateTimeFormat('en-US', clockOptions);
+  const first = new Date(start);
+  const last = new Date(end);
+  const firstZone = clockWithZone.formatToParts(first).find(part => part.type === 'timeZoneName')?.value;
+  const lastZone = clockWithZone.formatToParts(last).find(part => part.type === 'timeZoneName')?.value;
+  if (zonedInput(start).date !== zonedInput(end).date) {
+    return `${clockWithZone.format(first)} – ${meetupDate(end)}, ${clockWithZone.format(last)}`;
+  }
+  if (firstZone !== lastZone) return `${clockWithZone.format(first)} – ${clockWithZone.format(last)}`;
+  // Intl's compact range does not always include the zone.
+  const range = clockWithZone.formatRange(first, last);
+  return lastZone && !range.endsWith(lastZone) ? `${range} ${lastZone}` : range;
 }
 
-export function pacificTimestamp(instant: string | number | Date, { showZone = true } = {}) {
-  return (showZone ? timestampWithZone : timestamp).format(new Date(instant));
+export function localTimestamp(instant: string | number | Date, { showZone = true } = {}) {
+  return new Intl.DateTimeFormat('en-US', {
+    ...timestampOptions, ...(showZone && { timeZoneName: 'short' }),
+  }).format(new Date(instant));
 }
 
 export function durationLabel(minutes: number) {

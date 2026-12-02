@@ -10,8 +10,9 @@ import { Accounts, sessionHash } from './auth';
 import { Database } from './database';
 import { flag, object } from './input';
 import { rootUsername } from './root-admin';
+import { day, legacyTimeZone, minute, optionalTimeZone, wallMinute } from './schedule';
 
-const categories = ['direct', 'crew', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder'] as const;
+const categories = ['direct', 'crew', 'mention', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin'] as const;
 export type NotificationCategory = typeof categories[number];
 type JobCategory = NotificationCategory | 'test';
 export interface NotificationPayload {
@@ -26,6 +27,8 @@ const groupWindow = 10_000;
 const maxAttempts = 4;
 const leaseDuration = 30_000;
 const requestTimeout = 8_000;
+const checkinMinutes = [8 * 60 + 30, 18 * 60 + 30];
+const checkinWindow = 10 * minute;
 
 const groupedDeviceJob = "category IN ('crew', 'rsvp', 'reminder') AND subscription_id IS NOT NULL";
 const activeDevice = `m.active = 1 AND s.expires_at > ?
@@ -34,6 +37,7 @@ const deviceJoins = `FROM push_subscriptions p JOIN sessions s ON s.token_hash =
   JOIN members m ON m.id = p.member_id`;
 const eligibleDevice = `${activeDevice} AND (m.username <> ? OR m.root_credential_id = ?)`;
 const optedIn = `EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value IN (${categories.map(category => `'${category}'`).join(', ')}))`;
+const checkinOptedIn = "EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = 'checkin')";
 const eligibleJob = `${eligibleDevice} AND (CASE WHEN j.category = 'test' THEN ${optedIn}
   ELSE EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = j.category) END)`;
 
@@ -87,24 +91,26 @@ interface JobContent {
   expires_at: number;
 }
 
-async function queueDevices(db: EntityManager, job: JobContent, now: number) {
+async function queueDevices(db: EntityManager, job: JobContent, now: number, excludedCategory: NotificationCategory | null = null) {
   if (job.expires_at <= now) return;
   await db.query(`
     INSERT INTO push_jobs(subscription_id, member_id, category, tag, payload, deliver_at, expires_at, available_at)
     SELECT p.id, p.member_id, ?, ?, ?, ?, ?, ?
     ${deviceJoins} WHERE p.member_id = ? AND ${activeDevice}
       AND EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = ?)
+      AND NOT EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = ?)
     ON CONFLICT(subscription_id, category, tag) WHERE ${groupedDeviceJob} DO UPDATE SET
       payload = excluded.payload,
       deliver_at = CASE WHEN push_jobs.attempts = 0 AND push_jobs.expires_at > ? THEN push_jobs.deliver_at ELSE excluded.deliver_at END,
       available_at = CASE WHEN push_jobs.attempts = 0 AND push_jobs.expires_at > ? THEN push_jobs.available_at ELSE excluded.available_at END,
       expires_at = excluded.expires_at, attempts = 0, version = push_jobs.version + 1
   `, [job.category, job.tag, job.payload, job.deliver_at, job.expires_at, Math.max(now, job.deliver_at),
-    job.member_id, now, now, job.category, now, now]);
+    job.member_id, now, now, job.category, excludedCategory, now, now]);
 }
 
 export async function queueNotification(
   db: EntityManager, memberId: number, category: NotificationCategory, payload: NotificationPayload, deliverAt?: number,
+  excludedCategory: NotificationCategory | null = null,
 ) {
   const now = Date.now();
   const at = deliverAt ?? (now + (category === 'crew' || category === 'rsvp' ? groupWindow : 0));
@@ -116,7 +122,7 @@ export async function queueNotification(
     deliver_at: at,
     expires_at: at + hour,
   };
-  if (category !== 'reminder') return queueDevices(db, job, now);
+  if (category !== 'reminder') return queueDevices(db, job, now, excludedCategory);
   if (job.expires_at <= now) return;
   // Resolve the subscribed devices when the reminder is due.
   await db.query(`
@@ -126,6 +132,17 @@ export async function queueNotification(
       payload = excluded.payload, deliver_at = excluded.deliver_at, expires_at = excluded.expires_at,
       available_at = excluded.available_at
   `, [category, job.tag, job.payload, at, job.expires_at, at, memberId]);
+}
+
+export async function queueCrewChatNotification(db: EntityManager, memberId: number, messageId: number, mentioned: boolean) {
+  if (mentioned) {
+    await queueNotification(db, memberId, 'mention', {
+      title: 'New Crew chat mention', body: 'Open Crew chat to catch up.', url: '/chat', tag: `mention-${messageId}`,
+    });
+  }
+  return queueNotification(db, memberId, 'crew', {
+    title: 'New Crew chat activity', body: 'Open Crew chat to catch up.', url: '/chat', tag: 'crew-chat',
+  }, undefined, mentioned ? 'mention' : null);
 }
 
 export async function invalidateNotifications(db: EntityManager, tag: string, cancel: readonly NotificationCategory[]) {
@@ -185,6 +202,18 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
     return new Set(rows.map(row => row.member_id));
   }
 
+  async claimPrompt(db: EntityManager, memberId: number) {
+    const now = Date.now();
+    const [claimed] = await db.query<{ id: number }[]>(`
+      UPDATE members SET notification_prompt_at = ?
+      WHERE id = ? AND setup_required = 0 AND setup_on_next_open = 0
+        AND (notification_prompt_at IS NULL OR notification_prompt_at <= ?)
+        AND NOT EXISTS (SELECT 1 ${deviceJoins} WHERE p.member_id = members.id AND ${eligibleDevice} AND ${optedIn})
+      RETURNING id
+    `, [now, memberId, now - 7 * day, ...this.deviceParams(now)]);
+    return { show: Boolean(claimed) };
+  }
+
   async queueTest(db: EntityManager, memberId: number) {
     const now = Date.now();
     const tag = `test-${randomUUID()}`;
@@ -242,6 +271,7 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
       )`, this.deviceParams(now));
       await tx.query('DELETE FROM push_jobs WHERE expires_at <= ? OR (attempts >= ? AND available_at <= ?)',
         [now, maxAttempts, now]);
+      await this.queueCheckin(tx, now);
       const reminders = await tx.query<(JobContent & { id: number })[]>(`
         SELECT * FROM push_jobs WHERE subscription_id IS NULL AND available_at <= ? ORDER BY available_at LIMIT 100
       `, [now]);
@@ -253,6 +283,36 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
     const results = await Promise.allSettled(Array.from({ length: 4 }, () => this.drain()));
     const failure = results.find(result => result.status === 'rejected');
     if (failure) throw failure.reason;
+  }
+
+  private async queueCheckin(tx: EntityManager, now: number) {
+    // The current delivery transaction removed ineligible subscriptions before reaching this step.
+    const zones = await tx.query<{ time_zone: string }[]>(`
+      SELECT DISTINCT p.time_zone FROM push_subscriptions p WHERE ${checkinOptedIn}
+    `);
+    for (const { time_zone } of zones) {
+      const localNow = wallMinute(now, time_zone);
+      const date = Math.floor(localNow / day) * day;
+      const localSlot = checkinMinutes.map(time => date + time * minute)
+        .find(time => localNow >= time && localNow < time + checkinWindow);
+      if (localSlot === undefined) continue;
+
+      const slot = Math.floor(now / minute) * minute - (localNow - localSlot);
+      const tag = `checkin-${slot}`;
+      const payload: NotificationPayload = {
+        title: 'Daily check-in', body: 'Take a moment to check in with your crew.', url: '/chat', tag,
+      };
+      // Keep the local slot per session so time zone changes and subscription replacement cannot replay it.
+      const unclaimed = `FROM push_subscriptions p WHERE p.time_zone = ? AND ${checkinOptedIn}
+        AND NOT EXISTS (SELECT 1 FROM push_checkin_slots c WHERE c.session_hash = p.session_hash AND c.slot = ?)`;
+      await tx.query(`
+        INSERT INTO push_jobs(subscription_id, member_id, category, tag, payload, deliver_at, expires_at, available_at)
+        SELECT p.id, p.member_id, 'checkin', ?, json_set(?, '$.memberId', p.member_id), ?, ?, ? ${unclaimed}
+      `, [tag, JSON.stringify(payload), slot, slot + checkinWindow, now, time_zone, localSlot]);
+      await tx.query(`
+        INSERT INTO push_checkin_slots(session_hash, slot) SELECT p.session_hash, ? ${unclaimed}
+      `, [localSlot, time_zone, localSlot]);
+    }
   }
 
   private async drain() {
@@ -373,6 +433,17 @@ export class NotificationController {
     });
   }
 
+  @Post('prompt')
+  @HttpCode(200)
+  prompt(@Req() request: Request) {
+    return this.accounts.asMember(request, async (db, member) => {
+      if (request.get('X-Notification-Member-Id') !== String(member.id)) {
+        throw new ConflictException('The signed-in account changed.');
+      }
+      return this.notifications.claimPrompt(db, member.id);
+    });
+  }
+
   @Post('preferences')
   @HttpCode(200)
   update(@Req() request: Request, @Body() raw: unknown) {
@@ -381,9 +452,10 @@ export class NotificationController {
         throw new ConflictException('The signed-in account changed.');
       }
       const body = object(raw);
-      const category = categories.find(option => option === body.category);
+      const category = body.category === 'all' ? 'all' : categories.find(option => option === body.category);
       if (!category) throw new BadRequestException('Choose a valid notification category.');
       const enabled = flag(body.enabled, 'Notification setting');
+      const timeZone = optionalTimeZone(body.timeZone);
       const incoming = subscription(body.subscription);
       const hash = sessionHash(request);
       const device = await registeredDevice(db, incoming.endpoint);
@@ -391,7 +463,7 @@ export class NotificationController {
         throw new ConflictException('This browser has a push subscription for another session.');
       }
       const current = device ? JSON.parse(device.categories) as NotificationCategory[] : [];
-      const selected = categories.filter(option => option === category ? enabled : current.includes(option));
+      const selected = categories.filter(option => (category === 'all' || option === category) ? enabled : current.includes(option));
       if (!selected.length) {
         await db.query('DELETE FROM push_subscriptions WHERE session_hash = ? AND endpoint = ?', [hash, incoming.endpoint]);
         return { categories: selected };
@@ -399,17 +471,21 @@ export class NotificationController {
       if (incoming.expiresAt !== null && incoming.expiresAt <= Date.now()) {
         throw new BadRequestException('The browser push subscription has expired.');
       }
+      const [previous] = timeZone ? [] : await db.query<{ time_zone: string }[]>(
+        'SELECT time_zone FROM push_subscriptions WHERE session_hash = ?', [hash],
+      );
       await db.query('DELETE FROM push_subscriptions WHERE endpoint = ? AND session_hash <> ?', [incoming.endpoint, hash]);
       await db.query('DELETE FROM push_subscriptions WHERE session_hash = ? AND endpoint <> ?', [hash, incoming.endpoint]);
       await db.query(`DELETE FROM push_jobs WHERE subscription_id IN
         (SELECT id FROM push_subscriptions WHERE endpoint = ? AND (p256dh <> ? OR auth <> ?))`,
         [incoming.endpoint, incoming.p256dh, incoming.auth]);
       const [saved] = await db.query<{ id: number }[]>(`
-        INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories, expires_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories, expires_at, time_zone)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth,
-          categories = excluded.categories, expires_at = excluded.expires_at RETURNING id
-      `, [incoming.endpoint, member.id, hash, incoming.p256dh, incoming.auth, JSON.stringify(selected), incoming.expiresAt]);
+          categories = excluded.categories, expires_at = excluded.expires_at, time_zone = excluded.time_zone RETURNING id
+      `, [incoming.endpoint, member.id, hash, incoming.p256dh, incoming.auth, JSON.stringify(selected), incoming.expiresAt,
+        timeZone ?? previous?.time_zone ?? legacyTimeZone]);
       await db.query("DELETE FROM push_jobs WHERE subscription_id = ? AND category <> 'test' AND category NOT IN (SELECT value FROM json_each(?))",
         [saved.id, JSON.stringify(selected)]);
       return { categories: selected };

@@ -4,17 +4,21 @@ import { Writable } from 'node:stream';
 import { hashPassword } from './credentials';
 import { openDatabase, type Database } from './database';
 import { password, username } from './input';
+import { assignMentionHandle } from './mention-handles';
 import { isRootUsername } from './root-admin';
 
 export async function bootstrapAdmin(database: Database, name: string, secret: string) {
   const login = username(name);
   if (isRootUsername(login)) throw new Error('That username is reserved for the operator-provisioned root admin.');
   const hash = await hashPassword(password(secret));
-  const [member] = await database.run(db => db.query<{ id: number }[]>(`
-    INSERT INTO members(username, password_hash, display_name, is_admin)
-    SELECT ?, ?, ?, 1 WHERE NOT EXISTS (SELECT 1 FROM members) RETURNING id
-  `, [login, hash, login]));
-  return member?.id;
+  return database.run(db => db.transaction(async tx => {
+    const [member] = await tx.query<{ id: number }[]>(`
+      INSERT INTO members(username, password_hash, display_name, is_admin)
+      SELECT ?, ?, ?, 1 WHERE NOT EXISTS (SELECT 1 FROM members) RETURNING id
+    `, [login, hash, login]);
+    if (member) await assignMentionHandle(tx, member.id);
+    return member?.id;
+  }));
 }
 
 async function readPassword() {

@@ -2,13 +2,14 @@ import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useHookstate } from '@hookstate/core';
 import { NavLink, useOutletContext } from 'react-router-dom';
+import type { ReminderKind } from './member-reminder';
 import { ActivityLog } from './activity-log';
 import { requireJson, useAction, useResource } from './api';
 import type { AppContext } from './app-types';
 import { ChangelogEntries } from './changelog';
 import { ConfirmModeration } from './moderation';
 import { revealNavigationLink } from './navigation.ts';
-import { pacificTimestamp } from './time.ts';
+import { localTimestamp } from './time.ts';
 import { AppVersion, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
 const invitationMessage = 'You’re invited to join Virtue Crew! It’s a private, invite-only group for those of us in recovery who are at Virtue now or have spent time there.\n\nIt’s a place to stay in touch, plan get-togethers, and keep showing up for each other. We’d love to have you!';
@@ -34,9 +35,10 @@ type AdminMember = {
   displayName: string;
   isAdmin: boolean;
   active: boolean;
-  lastLoginAt: string | null;
+  lastActiveAt: string | null;
   operatorManaged: boolean;
   notificationsEnabled: boolean;
+  scheduleSet: boolean;
 };
 type DatabaseScenario = { id: string; title: string; requiresDemoPassword: boolean };
 type CleanupSummary = {
@@ -266,12 +268,19 @@ function Users() {
       {data && (data.length ? (
         <div className="overflow-x-auto mt-3">
           <table className="w-full text-left text-sm">
-            <thead><tr><th scope="col" className="p-2">Username</th><th scope="col" className="p-2">Last login</th><th scope="col" className="p-2">Role</th><th scope="col" className="p-2">Notifications</th></tr></thead>
+            <thead><tr>
+              <th scope="col" className="p-2">Username</th>
+              <th scope="col" className="p-2">Last active</th>
+              <th scope="col" className="p-2">Role</th>
+              <th scope="col" className="p-2">Notifications</th>
+              <th scope="col" className="p-2">Schedule</th>
+            </tr></thead>
             <tbody>{data.map(user => <tr key={user.id} className="border-t border-border">
               <th scope="row" className="p-2 break-all">{user.username}{!user.active && <span className="hint block">Deactivated</span>}</th>
-              <td className="p-2">{user.lastLoginAt ? pacificTimestamp(user.lastLoginAt) : 'No sign-in recorded'}</td>
+              <td className="p-2">{user.lastActiveAt ? localTimestamp(user.lastActiveAt) : 'No activity recorded'}</td>
               <td className="p-2">{user.isAdmin ? 'Admin' : 'Member'}</td>
               <td className="p-2">{user.notificationsEnabled ? 'Enabled' : 'Not enabled'}</td>
+              <td className="p-2">{user.scheduleSet ? 'Set' : 'Not set'}</td>
             </tr>)}</tbody>
           </table>
         </div>
@@ -330,7 +339,7 @@ function AdminSection({ section }: { section: LinkSection }) {
         <>
           <div className="facts mb-4 mt-0">
             <span className="fact">Single use</span>
-            <span className="fact">Expires after 24 hours</span>
+            <span className="fact">Expires after seven days</span>
             <span className="fact">No email required</span>
           </div>
           <div className="invite-create">
@@ -368,8 +377,8 @@ function AdminSection({ section }: { section: LinkSection }) {
               <dl className="invite-meta">
                 {record.recipientName && <div><dt>Recipient</dt> <dd>{record.recipientName}</dd></div>}
                 <div><dt>Created by</dt> <dd>{record.createdBy}</dd></div>
-                <div><dt>Created</dt> <dd>{pacificTimestamp(record.createdAt)}</dd></div>
-                <div><dt>Expires</dt> <dd>{pacificTimestamp(record.expiresAt)}</dd></div>
+                <div><dt>Created</dt> <dd>{localTimestamp(record.createdAt)}</dd></div>
+                <div><dt>Expires</dt> <dd>{localTimestamp(record.expiresAt)}</dd></div>
                 {record.usedBy && <div><dt>Used by</dt> <dd>{record.usedBy}</dd></div>}
               </dl>
               {record.status === 'active' && (
@@ -397,7 +406,7 @@ function NewLink({ current, invite }: { current: GeneratedLink; invite: boolean 
   return (
     <section className="panel mt-4" aria-label={invite ? 'New invitation' : 'New password reset'}>
       <h2>{invite ? 'Your new invite link' : 'Your new password reset link'}</h2>
-      <p className="hint mt-2">Expires after 24 hours. Copy the link before you leave this page.</p>
+      <p className="hint mt-2">Expires after {invite ? 'seven days' : '24 hours'}. Copy the link before you leave this page.</p>
       {invite && (
         <label className="mt-3 inline-flex min-h-10 cursor-pointer items-center gap-2 text-sm font-semibold">
           <input type="checkbox" checked={includeMessage} onChange={(event) => setIncludeMessage(event.target.checked)} />
@@ -433,6 +442,31 @@ function TestNotification({ person, disabled, refresh }: { person: AdminMember; 
       <Button variant="quiet" disabled={disabled || !person.notificationsEnabled || action.pending} onClick={send}>
         Send test notification
       </Button>
+      <Feedback action={action} className="empty:mt-0 empty:min-h-0" />
+    </div>
+  );
+}
+
+function MemberReminderActions({ person, disabled }: { person: AdminMember; disabled: boolean }) {
+  const { api } = useOutletContext<AppContext>();
+  const action = useAction();
+
+  function queue(kind: ReminderKind, label: string) {
+    void action.run(async () => requireJson(await api<{ queued: boolean }>(`/admin/members/${person.id}/reminders`, {
+      method: 'POST', body: { kind },
+    })), ({ queued }) => `${label} reminder ${queued ? 'queued' : 'already queued'}.`);
+  }
+
+  return (
+    <div className="mt-2">
+      <div className="member-actions">
+        <Button variant="quiet" disabled={disabled || action.pending} onClick={() => queue('notifications', 'Notifications')}>
+          Remind About Notifications
+        </Button>
+        <Button variant="quiet" disabled={disabled || action.pending} onClick={() => queue('schedule', 'Schedule')}>
+          Remind About Schedule
+        </Button>
+      </div>
       <Feedback action={action} className="empty:mt-0 empty:min-h-0" />
     </div>
   );
@@ -532,6 +566,7 @@ function Members({ generate, generating, onDeleted }: { generate: (details: Link
                   )}
                 </div>
               )}
+              <MemberReminderActions person={person} disabled={refreshing || Boolean(error) || generating || action.pending} />
               <TestNotification person={person} refresh={refresh} disabled={refreshing || Boolean(error) || generating || action.pending} />
             </li>
           ))}

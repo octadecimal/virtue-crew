@@ -77,27 +77,29 @@ test('changelog groups all non-merge subjects by integration and lists newest ve
     git('2025-01-02', 'switch', 'master');
     git('2025-01-03', 'merge', '--no-ff', '-m', 'feat!: baseline merge', 'baseline-changes');
     const baseline = git('2025-01-03', 'rev-parse', 'HEAD');
-    commit('2025-01-04', 'fix: allow sign-in');
+    commit('2025-01-04', 'fix: allow sign-in (#17)');
     git('2025-01-04', 'switch', '-c', 'feature');
     commit('2025-01-05', 'feat: schedule meetups');
     commit('2025-01-06', 'style: polish meetup cards');
     git('2025-01-06', 'switch', 'master');
-    commit('2025-01-07', 'docs: explain meetup setup');
+    commit('2025-01-07', 'docs: explain meetup setup (#18) in the guide');
+    const direct = git('2025-01-07', 'rev-parse', 'HEAD');
     git('2025-01-08', 'switch', 'feature');
-    git('2025-01-08', 'merge', '--no-ff', '-m', 'feat!: sync master', 'master');
+    git('2025-01-08', 'merge', '--no-ff', '-m', 'Merge pull request #19 from test/master', 'master');
     git('2025-01-08', 'switch', 'master');
-    git('2025-01-09', 'merge', '--no-ff', '-m', 'feat!: integrate the feature', 'feature');
+    git('2025-01-09', 'merge', '--no-ff', '-m', 'Merge pull request #20: integrate the feature', 'feature');
     commit('2025-01-10', 'style: wrap long subjects');
+    const latest = git('2025-01-10', 'rev-parse', 'HEAD');
 
     const output = join(cwd, 'changelog.json');
     const result = spawnSync(process.execPath, [script, '--changelog', output, baseline], { cwd, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(readFileSync(output, 'utf8')), [
-      { version: '1.1.1', date: '2025-01-10', changes: ['style: wrap long subjects'] },
-      { version: '1.1.0', date: '2025-01-09', changes: ['style: polish meetup cards', 'feat: schedule meetups'] },
-      { version: '1.0.2', date: '2025-01-07', changes: ['docs: explain meetup setup'] },
-      { version: '1.0.1', date: '2025-01-04', changes: ['fix: allow sign-in'] },
-      { version: '1.0.0', date: '2025-01-03', changes: ['style: use crew colors', 'feat!: initialize the crew'] },
+      { version: '1.1.1', date: '2025-01-10', changes: ['style: wrap long subjects'], commitSha: latest },
+      { version: '1.1.0', date: '2025-01-09', changes: ['style: polish meetup cards', 'feat: schedule meetups'], prNumber: 20 },
+      { version: '1.0.2', date: '2025-01-07', changes: ['docs: explain meetup setup (#18) in the guide'], commitSha: direct },
+      { version: '1.0.1', date: '2025-01-04', changes: ['fix: allow sign-in (#17)'], prNumber: 17 },
+      { version: '1.0.0', date: '2025-01-03', changes: ['style: use crew colors', 'feat!: initialize the crew'], commitSha: baseline },
     ]);
     const version = execFileSync(process.execPath, [script, baseline], { cwd, encoding: 'utf8' }).trim();
     assert.equal(version, '1.1.1');

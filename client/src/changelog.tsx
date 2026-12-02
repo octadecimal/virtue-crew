@@ -1,29 +1,39 @@
-import { X } from 'lucide-react';
+import { ExternalLink, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { request, useResource, type ResourceRequest } from './api';
 import { dateRange } from './time.ts';
-import { appVersion, Button, Loading, RequestError } from './ui';
+import { appVersion, automaticDialogBlockers, Button, formEditing, Loading, RequestError } from './ui';
 
-type ChangelogData = { version: string; date: string; changes: string[] }[];
+type ChangelogData = { version: string; date: string; changes: string[]; prNumber?: number; commitSha?: string }[];
 
+const repositoryUrl = 'https://github.com/octadecimal/virtue-crew';
 const releaseVersion = /^\d+\.\d+\.\d+$/;
 const loadedRelease = appVersion.replace(/-pr\.\d+$/, '');
 const versionOrder = new Intl.Collator('en', { numeric: true });
 const releaseCheckInterval = 3 * 60_000;
-const editing = '[data-release-editing]';
-const releaseBlockers = `dialog[open], [role="alertdialog"][data-state="open"], ${editing}`;
 
 function ReleaseEntries({ entries }: { entries: ChangelogData }) {
   return (
     <div className="changelog-entries">
-      {entries.map(({ version, date, changes }) => (
+      {entries.map(({ version, date, changes, prNumber, commitSha }) => (
         <article className="panel" key={version}>
           <div className="section-heading">
-            <h3>v{version}</h3>
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              <h3>v{version}</h3>
+              {(prNumber || commitSha) && (
+                <a className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-muted underline underline-offset-2 hover:text-foreground"
+                  href={prNumber ? `${repositoryUrl}/pull/${prNumber}` : `${repositoryUrl}/commit/${commitSha}`}
+                  target="_blank" rel="noopener noreferrer">
+                  {prNumber ? `PR #${prNumber}` : `Commit ${commitSha?.slice(0, 7)}`}
+                  <ExternalLink size={12} aria-hidden="true" />
+                  <span className="sr-only"> (opens in a new tab)</span>
+                </a>
+              )}
+            </div>
             <time className="hint" dateTime={date}>{dateRange(date, date)}</time>
           </div>
           <ul className="mt-2 list-disc space-y-1 break-words pl-5 text-sm">
-            {changes.map((subject, index) => <li key={index}>{subject}</li>)}
+            {[...changes].reverse().map((subject, index) => <li key={index}>{subject}</li>)}
           </ul>
         </article>
       ))}
@@ -83,7 +93,7 @@ export function ReleaseUpdate({ paused }: { paused: boolean }) {
     if (paused || !latest || !node) return;
     const show = () => {
       if (node.open || dismissed.current === latest || document.visibilityState !== 'visible'
-        || document.querySelector(releaseBlockers)) return;
+        || document.querySelector(automaticDialogBlockers)) return;
       node.showModal();
     };
     show();
@@ -111,7 +121,7 @@ export function ReleaseUpdate({ paused }: { paused: boolean }) {
       </section>
       <div className="flex justify-end border-t border-border px-5 py-3">
         <Button onClick={() => {
-          if (document.querySelector(editing)) dialog.current?.close();
+          if (document.querySelector(formEditing)) dialog.current?.close();
           else window.location.reload();
         }}>OK, refresh</Button>
       </div>

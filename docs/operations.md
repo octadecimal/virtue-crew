@@ -2,13 +2,21 @@
 
 ## Using Virtue Crew
 
-Virtue Crew is an invite-only app for finding meetup times and staying in touch. In **My Free Time**, members save weekly hours and one-time windows. A weekly entry can cover several days, such as Monday through Friday from 5–9 pm. Suggested times fit the organizer’s saved availability for the full meetup and are ranked by how many crew members can attend. Organizers propose one time for invitees to reply to in Meetups, then confirm or replace it. Dates and times use Las Vegas time.
+Virtue Crew is an invite-only app for finding meetup times and staying in touch. In **My Free Time**, members save weekly hours in their home time zone, such as Monday through Friday from 5–9 pm. The app detects that zone once for new members. Changing **Home Time Zone** keeps the entered weekly hours and changes when they occur. One-time windows keep their saved instants and display in the device time zone.
+
+Suggested times fit the organizer’s saved availability for the full meetup and are ranked by how many crew members can attend. Meetup dates use the planning zone selected at creation, which defaults to the organizer’s home time zone. Suggestions and confirmed times display in the viewer’s device time zone. Calendar exports keep the confirmed UTC instants. Existing weekly schedules and meetup dates retain Las Vegas time after the upgrade.
 
 Choose **Virtual** when creating a video meetup. Confirming the time creates a private Daily call. Open the meetup in Virtue Crew and choose **Join video call** from 15 minutes before the start until one hour after the scheduled end. The organizer receives Daily’s host controls. Members sign in to Virtue Crew to join, and Daily uses their crew display name in the call. Calendar entries link to the meetup page.
 
 Open **Chat** for the shared Crew Chat and your direct messages. Select a message author’s avatar or name to see their crew profile without leaving the conversation. Choose **Send Private Message** on a crew profile to open a private conversation. Chat history is stored in SQLite. Socket.IO uses the existing app server and public hostname.
 
+In Crew Chat, type `@` and part of a name or public handle. Click a suggestion, or use the arrow keys to highlight one and press Tab or Enter to insert it. Once the list closes, Enter sends the message. You can also type a complete handle directly. Selecting a mention in a sent message opens that member’s profile. Handles come from display names and stay with the member after a name change. Admins can use `@all` to mention the crew.
+
 Use **My Profile → Notifications** to choose which updates this browser receives. Each device needs its own opt-in. Signing out or resetting a password removes the affected device registrations. A device also stops receiving notifications when its sign-in expires.
+
+Enable **Chat mentions** to receive alerts for your handle and `@all`. You can leave **Crew chat** off to receive only mentions from the shared chat.
+
+Enable **Daily check-in reminders** for two reminders each day at 8:30 am and 6:30 pm in your device’s local time. Virtue Crew updates the reminder time zone when you open the app. Reminders expire 10 minutes after their scheduled time. If you have no active notification settings on any device, Virtue Crew can show you a **Stay in touch** prompt once a week.
 
 ## Run locally
 
@@ -20,7 +28,7 @@ Invited members register with a username and password. They appear as “Crew me
 
 Set `DAILY_API_KEY` in the server process environment using your installation’s secret store. Use a Daily domain with its standard `*.daily.co` room URLs and allow the server to reach `https://api.daily.co` over HTTPS. On the GCE installation, pass the key using a protected systemd environment file. Keep the key out of client builds, source control, and test configuration.
 
-Without a working key, the organizer sees a retryable error when confirming a virtual meetup. The proposal and replies remain available. When a meetup changes type or time, is deleted, or is cleared by a full database reset or demo load, the app revokes access and tries to delete its old Daily room. If Daily cleanup fails, the server logs the room names for manual cleanup and the rooms expire one hour after their original scheduled end. Previously issued links can still be used to join until their token expires, for up to five minutes after issuance. Participants already in a call can remain until the room expires.
+Without a working key, the organizer sees a retryable error when confirming a virtual meetup. The proposal and replies remain available. When a meetup changes type or time, is deleted (including through organizer account deletion), or is cleared by a full database reset or demo load, the app revokes access and tries to delete its old Daily room. If Daily cleanup fails, the server logs the room names for manual cleanup and the rooms expire one hour after their original scheduled end. Previously issued links can still be used to join until their token expires, for up to five minutes after issuance. Participants already in a call can remain until the room expires.
 
 ### Provision or rotate the local root admin
 
@@ -79,7 +87,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Playwright uses a temporary database and isolated browser sessions. It exercises invite redemption, phone and area privacy, overlapping availability, meetup proposals and RSVP editing, and confirmation. It restarts the production server and checks the saved session, profile, and confirmed meetup. The virtual meetup browser check uses a mocked join response. The API suite mocks Daily room and token requests and needs no provider credentials. CI runs the test against the extracted Node.js 24 release archive.
+Playwright runs with two workers. Each test gets its own temporary database and server. Use `npm run test:e2e -- --workers=1` for a serial run. The suite exercises invite redemption, phone and area privacy, overlapping availability, meetup proposals and RSVP editing, and confirmation. It restarts the production server and checks the saved session, profile, and confirmed meetup. The virtual meetup browser check uses a mocked join response. The API suite mocks Daily room and token requests and needs no provider credentials. CI runs the suite against the extracted Node.js 24 release archive.
 
 See the [GCE deployment runbook](../deploy/gce/README.md) for production setup and operations.
 
