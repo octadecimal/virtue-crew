@@ -996,6 +996,7 @@ app('Meetups prioritizes unanswered proposals and separates history at the meetu
   await page.goto(origin + '/meetups');
   const region = (name: string) => page.getByRole('region', { name, exact: true });
   await expect(region('Needs Attention')).toContainText('1 pending invitation');
+  await expect(region('Needs Attention')).not.toContainText('0 unread messages');
   await expect(region('Next Confirmed Meetup').getByRole('link')).toHaveText(/Next meetup/);
   await expect(region('Unanswered Proposals').getByRole('link')).toHaveText(/Needs my reply/);
   await expect(region('Unanswered Proposals').getByRole('button', { name: 'Maybe' })).toBeVisible();
@@ -1008,6 +1009,20 @@ app('Meetups prioritizes unanswered proposals and separates history at the meetu
   await expect(region('Meetup History').getByRole('link', { name: /Over in Tokyo.*Expired/ })).toBeVisible();
   await expect(region('Meetup History').getByRole('link', { name: /Proposal time passed.*Proposal Time Passed/i })).toBeVisible();
   await expect(page.getByRole('main').locator('.meetup-row')).toHaveCount(10);
+});
+
+app('Meetups hides Needs Attention when every proposal has an answered RSVP', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
+  const { id: viewerId } = await (await page.request.get(origin + '/api/me')).json();
+  await page.route('**/api/meetups', route => route.fulfill({ json: ['yes', 'maybe', 'no'].map((rsvp, index) => ({
+    id: index + 1, title: `Answered ${rsvp}`, organizerId: viewerId + 1, organizerName: 'Jordan',
+    meetupType: 'inPerson', startDate: '2026-12-04', endDate: '2026-12-04', planningTimeZone: pacificZone,
+    confirmedStart: null, proposedStart: '2026-12-05T07:45:00Z', proposalVersion: 1, rsvp,
+    proposalFitsSchedule: null, durationMinutes: 60, meetingSpot: null,
+  })) }));
+  await page.goto(origin + '/meetups');
+  await expect(page.getByRole('region', { name: 'Needs Attention' })).toHaveCount(0);
 });
 
 app('the main Chat badge follows unread activity on Meetups and clears after reading', async ({ app, page, appBrowser }) => {
@@ -1029,7 +1044,7 @@ app('the main Chat badge follows unread activity on Meetups and clears after rea
   await expect(viewer.getByRole('log').getByText('Hello from another member', { exact: true })).toBeInViewport();
   await expect(chat).not.toHaveAccessibleDescription('1 unread message');
   await viewer.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Meetups', exact: true }).click();
-  await expect(viewer.getByRole('region', { name: 'Needs Attention' })).toContainText('0 unread messages');
+  await expect(viewer.getByRole('region', { name: 'Needs Attention' })).toHaveCount(0);
 });
 
 app('chat shows unread counts on both layouts and resumes a long direct conversation', async ({ app, page, context, appBrowser }) => {
