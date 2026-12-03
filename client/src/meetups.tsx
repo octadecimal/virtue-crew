@@ -1,5 +1,5 @@
 import { useHookstate, type State } from '@hookstate/core';
-import { ArrowRight, CalendarDays, ChevronRight, Copy, Pencil, Plus, Share2, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, ChevronRight, Clock, Copy, Pencil, Plus, Share2, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { meetupDescriptionMaxLength, virtualMeetupWindow, type MeetupType } from '../../server/src/meetup-limits.ts';
@@ -391,25 +391,27 @@ function MeetupPage({ id }: { id?: string }) {
         </div>
         {!confirmed && meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
       </Intro>
-      <div className="mb-5 flex flex-wrap gap-2">
-        {!confirmed && <Link to="/free-time" className="button quiet">My Free Time</Link>}
-        <Button ref={shareButton} variant="quiet" aria-haspopup="dialog" onClick={() => {
-          crew.refresh();
-          setSharing(true);
-        }}>
-          <Share2 size={16} aria-hidden="true" className="shrink-0" />Share to Chat
-        </Button>
-        <Button variant="quiet" disabled={copyLink.pending} onClick={() => copyLink.run(async () => {
-          try {
-            await navigator.clipboard.writeText(new URL(path, window.location.origin).href);
-          } catch {
-            throw new Error('Could not copy the link. Copy the URL from your browser’s address bar.');
-          }
-          showSaveSuccess('Meetup link copied.');
-        })}>
-          <Copy size={16} aria-hidden="true" className="shrink-0" />Copy meetup link
-        </Button>
-        <Feedback action={copyLink} className="w-full empty:hidden" showPending={false} />
+      <div className="mb-5">
+        <div className="meetup-actions flex flex-nowrap gap-1.5">
+          {!confirmed && <Link to="/free-time" className="button quiet"><Clock size={16} aria-hidden="true" className="shrink-0" />My Free Time</Link>}
+          <Button ref={shareButton} variant="quiet" aria-haspopup="dialog" onClick={() => {
+            crew.refresh();
+            setSharing(true);
+          }}>
+            <Share2 size={16} aria-hidden="true" className="shrink-0" />Share to Chat
+          </Button>
+          <Button variant="quiet" disabled={copyLink.pending} onClick={() => copyLink.run(async () => {
+            try {
+              await navigator.clipboard.writeText(new URL(path, window.location.origin).href);
+            } catch {
+              throw new Error('Could not copy the link. Copy the URL from your browser’s address bar.');
+            }
+            showSaveSuccess('Meetup link copied.');
+          })}>
+            <Copy size={16} aria-hidden="true" className="shrink-0" />Copy meetup link
+          </Button>
+        </div>
+        <Feedback action={copyLink} className="mt-4 w-full empty:hidden" showPending={false} />
       </div>
       {sharing && <ShareMeetupDialog meetupId={meetup.id} onClose={() => {
         setSharing(false);
@@ -864,19 +866,38 @@ function ExactPreview({ path, api, preview, duration, action, onPropose }: Sugge
         : 'Choose a time that fits your saved availability for the full meetup.'}</p>
       {data.impact && <ScheduleChanges impact={data.impact} />}
     </div>}
-    <Button className="justify-self-start" disabled={!ready || action.pending}
+    <Button className="w-full" disabled={!ready || action.pending}
       onClick={() => { if (ready) onPropose(preview.start); }}>Propose this time</Button>
   </>;
 }
 
 function ScheduleChanges({ impact }: { impact: ScheduleImpact }) {
   const change = impact.gained - impact.lost;
-  return <div className="col-span-full border-t border-border pt-2 text-xs text-muted">
-    <p>Availability change: {change > 0 ? '+' : ''}{change} · {impact.gained} newly available · {impact.lost} no longer available</p>
-    <p className="mt-1">{impact.retainedYes} Yes {impact.retainedYes === 1 ? 'reply' : 'replies'} kept · {
-      impact.replyAgainYes
-    } Yes {impact.replyAgainYes === 1 ? 'reply needs' : 'replies need'} a new reply</p>
-    <p className="mt-1">{impact.replyAgain} awaiting a reply after the change</p>
+  const count = Math.abs(change);
+  const ChangeArrow = change < 0 ? ArrowDown : ArrowUp;
+  return <div className="col-span-full mt-2 border-t border-border pt-3 text-xs">
+    <p className={`flex items-center gap-2 text-sm font-semibold ${
+      change < 0 ? 'text-primary' : change > 0 ? 'text-success' : 'text-foreground'
+    }`}>
+      {change === 0 ? 'No change in availability' : <>
+        <ChangeArrow size={16} aria-hidden="true" className="shrink-0" />
+        {count} {change < 0 ? 'fewer' : 'more'} {count === 1 ? 'person' : 'people'} available
+      </>}
+    </p>
+    <p className="mb-3 mt-1 text-muted">{impact.gained} newly available · {impact.lost} no longer available</p>
+    <dl className="grid grid-cols-2 gap-2">
+      <div className="schedule-impact-metric">
+        <dt>Yes replies kept</dt>
+        <dd className={impact.retainedYes > 0 ? 'text-success' : 'text-muted'}>{impact.retainedYes}</dd>
+      </div>
+      <div className="schedule-impact-metric">
+        <dt>Yes replies need reconfirmation</dt>
+        <dd className={impact.replyAgainYes > 0 ? 'text-primary' : 'text-muted'}>{impact.replyAgainYes}</dd>
+      </div>
+    </dl>
+    <p className="mt-2.5 text-muted"><strong className="font-semibold text-foreground">
+      {impact.replyAgain} {impact.replyAgain === 1 ? 'person' : 'people'}
+    </strong> will need to reply in total</p>
   </div>;
 }
 
@@ -913,7 +934,7 @@ function Suggestion({ suggestion, total, first, onPropose, action }: SuggestionA
     {suggestion.impact && <ScheduleChanges impact={suggestion.impact} />}
     <div className="suggestion-actions">
       <p className="hint">Includes your availability</p>
-      <Button variant="quiet" disabled={action.pending} onClick={() => onPropose(suggestion.start)}>Propose this time</Button>
+      <Button variant="quiet" className="w-full" disabled={action.pending} onClick={() => onPropose(suggestion.start)}>Propose this time</Button>
     </div>
   </article>;
 }
