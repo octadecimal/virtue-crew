@@ -213,7 +213,7 @@ function MeetupRow({ meetup, resource, organizer, highlight }: {
           {' · '}{durationLabel(meetup.durationMinutes)}
           {' · '}{meetupTypeLabels[meetup.meetupType]}
         </span>
-        {!start && <span className="hint mt-1 block">Waiting for a proposed time</span>}
+        {!start && <span className="schedule-fit">Waiting for a proposed time</span>}
         {organizer && start && !meetup.confirmedStart && <span className="schedule-fit">Awaiting replies</span>}
       </span>
       {!canReply && <ChevronRight size={17} className="ml-auto shrink-0 text-muted" aria-hidden="true" />}

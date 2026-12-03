@@ -5503,7 +5503,12 @@ app('exact meetup time uses the latest full-duration count and returns to the li
   await expect(page).toHaveURL(`${app.origin}/meetups`);
   await expect(page.getByText('Meetup proposed. Give everyone a day or two to reply before confirming.')).toBeVisible();
   const row = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: new RegExp(title) }) });
-  await expect(row.getByText('Awaiting replies', { exact: true })).toBeVisible();
+  const awaiting = row.getByText('Awaiting replies', { exact: true });
+  await expect(awaiting).toBeVisible();
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect((await boundingBox(awaiting)).x).toBe((await boundingBox(row.getByText(title, { exact: true }))).x);
+  }
   await row.getByRole('link').click();
   await expect(page.getByRole('heading', { name: 'Replies', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirm this time' })).toHaveClass(/quiet/);
@@ -5752,7 +5757,9 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await member.goto(`${app.origin}/`);
     const meetupLink = member.getByRole('link', { name: new RegExp(meetup) });
     const meetupRow = member.getByRole('listitem').filter({ has: meetupLink });
-    await expect(meetupRow.getByText('Waiting for a proposed time', { exact: true })).toBeVisible();
+    const waiting = meetupRow.getByText('Waiting for a proposed time', { exact: true });
+    await expect(waiting).toHaveCSS('border-top-width', '1px');
+    expect((await boundingBox(waiting)).x).toBe((await boundingBox(meetupLink.getByText(meetup, { exact: true }))).x);
     await expect(meetupRow.getByRole('button')).toHaveCount(0);
     await meetupLink.click();
     await expect(member.getByRole('heading', { name: meetup })).toBeVisible();
