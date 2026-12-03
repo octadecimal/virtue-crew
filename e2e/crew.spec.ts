@@ -2782,7 +2782,7 @@ app('members can open the privacy policy from Profile or a direct link', async (
   await expect(main.getByRole('heading', { name: 'Privacy policy', level: 1 })).toBeVisible();
 });
 
-app('Meetups requires saved free time and the profile reminder can be dismissed for this tab', async ({ app, page, context }) => {
+app('Meetups keeps the list visible and the profile reminder can be dismissed for this tab', async ({ app, page, context }) => {
   await context.addInitScript(() => { Math.random = () => 0; });
   const reminder = page.getByRole('region', { name: 'Finish setting up your account' });
   const name = reminder.getByRole('link', { name: 'Add your display name in Profile' });
@@ -2808,8 +2808,8 @@ app('Meetups requires saved free time and the profile reminder can be dismissed 
   await expect(name).toBeVisible();
   await expect(page.getByRole('heading', { name: 'When are you free?' })).toHaveCount(0);
   await expect(schedule).toBeVisible();
-  await expect(organize).toHaveCount(0);
-  await expect(page.getByText('No meetups yet.', { exact: false })).toHaveCount(0);
+  await expect(organize).toBeVisible();
+  await expect(page.getByText('No meetups yet.', { exact: false })).toBeVisible();
   await expect(reminder.getByRole('link')).toHaveCount(1);
 
   const otherTab = await context.newPage();
@@ -2871,8 +2871,8 @@ app('Meetups requires saved free time and the profile reminder can be dismissed 
   await saveFreeTime(page);
   await returnToMeetups();
   await expect(schedule).toBeVisible();
-  await expect(organize).toHaveCount(0);
-  await expect(meetup).toHaveCount(0);
+  await expect(organize).toBeVisible();
+  await expect(meetup).toBeVisible();
 
   await schedule.click();
   await page.getByRole('button', { name: 'Add weekly window' }).click();
@@ -2891,8 +2891,8 @@ app('Meetups requires saved free time and the profile reminder can be dismissed 
   await saveFreeTime(page);
   await returnToMeetups();
   await expect(schedule).toBeVisible();
-  await expect(organize).toHaveCount(0);
-  await expect(meetup).toHaveCount(0);
+  await expect(organize).toBeVisible();
+  await expect(meetup).toBeVisible();
 });
 
 app('the Meetups free-time reminder returns after 24 hours and leaves the setup link available', async ({ app, page }) => {
@@ -2910,10 +2910,9 @@ app('the Meetups free-time reminder returns after 24 hours and leaves the setup 
   })).toBe(true);
   await page.getByRole('button', { name: 'Dismiss free time reminder' }).press('Enter');
   await expect(reminder).toHaveCount(0);
-  await expect(page.getByText('Add your free time to see meetups.', { exact: true })).toBeVisible();
   await expect(setupLink).toBeVisible();
   await expect(setupLink).toBeFocused();
-  await expect(page.getByRole('link', { name: 'Organize a meetup' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Organize a meetup' })).toBeVisible();
 
   await page.clock.setFixedTime(start + 24 * 60 * 60 * 1000 - 60_000);
   await page.reload();
@@ -2969,7 +2968,7 @@ app('the empty-bio reminder is shared between Meetups and Chat and returns after
   await expect(freeTime).toBeVisible();
 });
 
-app('Meetups waits for a successful schedule check', async ({ app, page }) => {
+app('Meetups stays usable during a delayed or failed schedule check', async ({ app, page }) => {
   const requested = Promise.withResolvers<void>();
   const respond = Promise.withResolvers<void>();
   await page.route('**/api/me/availability', async route => {
@@ -2985,18 +2984,17 @@ app('Meetups waits for a successful schedule check', async ({ app, page }) => {
   try {
     await requested.promise;
     await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
-    await expect(page.getByRole('main').getByRole('status')).toHaveText('Loading…');
     await expect(schedule).toHaveCount(0);
-    await expect(organize).toHaveCount(0);
-    await expect(emptyList).toHaveCount(0);
+    await expect(organize).toBeVisible();
+    await expect(emptyList).toBeVisible();
     respond.resolve();
     await expect(page.getByRole('alert')).toHaveText('Free time is temporarily unavailable.');
   } finally {
     respond.resolve();
   }
   await expect(schedule).toHaveCount(0);
-  await expect(organize).toHaveCount(0);
-  await expect(emptyList).toHaveCount(0);
+  await expect(organize).toBeVisible();
+  await expect(emptyList).toBeVisible();
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(schedule).toBeVisible();
 });
@@ -5480,6 +5478,92 @@ app('an admin can name an invite recipient and copy an invitation with or withou
   await expect(historyEntry.getByText(recipient, { exact: true })).toBeVisible();
 });
 
+app('a member with no saved free time can see and explicitly RSVP from the meetup list', async ({ app, page, appBrowser }) => {
+  const viewer = await appBrowser.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    const api = `${app.origin}/api`;
+    await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+    await createViewer(page, viewer, app.origin, 'no-free-time', 'No Free Time');
+    const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+    const start = `${date}T20:00:00.000Z`;
+    const title = 'Open to the crew';
+    await expect(await page.request.put(`${api}/me/availability`, {
+      data: { weekly: [], windows: [{ start, end: `${date}T22:00:00.000Z` }] },
+    })).toBeOK();
+    await expect(await page.request.post(`${api}/meetups`, {
+      data: { title, startDate: date, endDate: date, durationMinutes: 60, start },
+    })).toBeOK();
+    await viewer.goto(`${app.origin}/meetups`);
+    const row = viewer.getByRole('listitem').filter({ has: viewer.getByRole('link', { name: new RegExp(title) }) });
+    await expect(row).toBeVisible();
+    await expect(row.getByText('No saved availability')).toBeVisible();
+    const yes = row.getByRole('button', { name: 'Can make it' });
+    await expect(yes).toHaveAttribute('aria-pressed', 'false');
+    await yes.click();
+    await expect(yes).toHaveAttribute('aria-pressed', 'true');
+    await row.getByRole('link').click();
+    await expect(viewer.getByText('No saved availability')).toBeVisible();
+    await expect(viewer.getByRole('button', { name: 'Can make it' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(viewer.getByRole('link', { name: 'Duplicate meetup' })).toHaveCount(0);
+    const source = new URL(viewer.url()).pathname.split('/').pop();
+    await viewer.goto(`${app.origin}/meetups/new?duplicate=${source}`);
+    await expect(viewer.getByRole('alert')).toContainText('Only the organizer or an administrator can duplicate this meetup');
+  } finally {
+    await viewer.close();
+  }
+});
+
+app('duplicating a meetup opens a fresh editable draft and requires a date', async ({ app, page }) => {
+  const api = `${app.origin}/api`;
+  await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+  const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+  const start = `${date}T20:00:00.000Z`;
+  const title = 'Weekend coffee';
+  await expect(await page.request.put(`${api}/me/availability`, {
+    data: { weekly: [], windows: [{ start, end: `${date}T22:00:00.000Z` }] },
+  })).toBeOK();
+  const created = await page.request.post(`${api}/meetups`, {
+    data: { title, description: 'Bring a book', meetingSpot: 'Library', meetupType: 'inPerson',
+      startDate: date, endDate: date, durationMinutes: 75, start },
+  });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  await expect(await page.request.post(`${api}/meetups/${id}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
+  await page.goto(`${app.origin}/meetups/${id}`);
+  const duplicate = page.getByRole('link', { name: 'Duplicate meetup' });
+  await expect(duplicate).toBeVisible();
+  await duplicate.click();
+  await expect(page.getByRole('heading', { name: 'Duplicate Meetup', exact: true })).toBeVisible();
+  await expect(page.getByLabel('Title', { exact: true })).toHaveValue(title);
+  await expect(page.getByLabel('Description', { exact: true })).toHaveValue('Bring a book');
+  await expect(page.getByRole('radio', { name: 'In Person' })).toBeChecked();
+  await expect(page.getByLabel('Location', { exact: true })).toHaveValue('Library');
+  await expect(page.getByLabel('Duration (minutes)')).toHaveValue('75');
+  const draftDate = page.getByLabel('Date', { exact: true });
+  await expect(draftDate).toHaveValue('');
+  const create = page.getByRole('button', { name: 'Create without a time' });
+  await create.click();
+  await expect(draftDate).toBeFocused();
+  expect(await (await page.request.get(`${api}/meetups`)).json()).toHaveLength(1);
+  const newDate = new Date(Date.now() + 8 * 86_400_000).toISOString().slice(0, 10);
+  await draftDate.fill(newDate);
+  await page.getByLabel('Title', { exact: true }).fill('Another coffee');
+  const submitted = page.waitForRequest(request => request.url() === `${api}/meetups` && request.method() === 'POST');
+  await create.click();
+  expect((await submitted).postDataJSON()).toEqual({ title: 'Another coffee', description: 'Bring a book',
+    meetingSpot: 'Library', meetupType: 'inPerson', startDate: newDate, endDate: newDate,
+    durationMinutes: 75, planningTimeZone: pacificZone });
+  await expect(page.getByRole('heading', { name: 'Another coffee' })).toBeVisible();
+  const meetups = await (await page.request.get(`${api}/meetups`)).json();
+  expect(meetups).toHaveLength(2);
+  expect(meetups[0]).toMatchObject({ id, title, confirmedStart: start });
+  expect(meetups[1]).toMatchObject({ title: 'Another coffee', startDate: newDate, meetingSpot: 'Library',
+    meetupType: 'inPerson', durationMinutes: 75, proposedStart: null, confirmedStart: null, proposalVersion: 0, rsvp: null });
+  await page.goto(`${app.origin}/meetups/new?duplicate=9007199254740992`);
+  await expect(page.getByRole('alert')).toContainText('Invalid meetup to duplicate');
+  await expect(page.getByRole('button', { name: 'Create without a time' })).toHaveCount(0);
+});
+
 app('exact meetup time uses the latest full-duration count and returns to the list after proposing', async ({ app, page }) => {
   const api = app.origin + '/api';
   const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
@@ -5529,6 +5613,12 @@ app('exact meetup time uses the latest full-duration count and returns to the li
   await oldResponseFinished.promise;
   await expect(page.getByText('0 of 1 available for the full 1 hour')).toBeVisible();
   const propose = page.getByRole('button', { name: 'Propose this time' });
+  const acknowledgment = page.getByRole('checkbox', { name: 'I’m available for this meetup. Keep my saved free time as is.' });
+  await expect(propose).toBeDisabled();
+  await acknowledgment.check();
+  await expect(propose).toBeEnabled();
+  await time.fill('15:00');
+  await expect(acknowledgment).not.toBeChecked();
   await expect(propose).toBeDisabled();
   await time.fill('14:00');
   await expect(page.getByText('1 of 1 available for the full 1 hour')).toBeVisible();
@@ -5553,6 +5643,14 @@ app('exact meetup time uses the latest full-duration count and returns to the li
   await row.getByRole('link').click();
   await expect(page.getByRole('heading', { name: 'Replies', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirm this time' })).toHaveClass(/quiet/);
+  const saved = await (await page.request.get(`${api}/me/availability`)).json();
+  await page.getByRole('button', { name: 'Propose another time' }).click();
+  await exact.click();
+  await time.fill('14:30');
+  await acknowledgment.check();
+  await propose.click();
+  await expect(page).toHaveURL(`${app.origin}/meetups`);
+  expect(await (await page.request.get(`${api}/me/availability`)).json()).toEqual(saved);
 });
 
 app('virtual meetup fields, confirmation errors, and join retry', async ({ app, page }) => {

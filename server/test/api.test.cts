@@ -2435,6 +2435,69 @@ test('meetup change streams require an active session and only send meetup IDs',
   }
 });
 
+test('exact meetup proposals require a boolean availability acknowledgment and preserve saved hours', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-31T18:00:00.000Z') });
+  const { call, admin } = await fixture(t);
+  const invitee = (await register(call, await invite(call, admin), 'one-off-invitee')).cookie;
+  const organizerAvailability = { windows: [], weekly: [{ days: [1], start: '09:00', end: '11:00', exceptions: [] }] };
+  assert.equal((await call('/me/availability', { method: 'PUT', cookie: admin, body: organizerAvailability })).status, 204);
+  const saved = (await call('/me/availability', { cookie: admin })).data;
+  const body = { title: 'One-off meetup', startDate: '2026-11-01', endDate: '2026-11-01', durationMinutes: 60 };
+  const create = (changes: object = {}) => call('/meetups', {
+    method: 'POST', cookie: admin, body: { ...body, start: '2026-11-01T19:00:00.000Z', ...changes },
+  });
+  for (const changes of [{}, { acknowledgeAvailability: false }, { acknowledgeAvailability: 'true' }, { acknowledgeAvailability: null }]) {
+    assert.equal((await create(changes)).status, 400);
+  }
+  const created = await create({ acknowledgeAvailability: true });
+  assert.equal(created.status, 201);
+  assert.equal((await create({ start: undefined, acknowledgeAvailability: true })).status, 400);
+  assert.equal((await create({ start: '2026-11-02T18:00:00.000Z', startDate: '2026-11-02', endDate: '2026-11-02',
+    acknowledgeAvailability: 'true' })).status, 400);
+  const path = `/meetups/${created.data.id}` as const;
+  assert.equal((await call(path, { cookie: admin })).data.proposedStart, '2026-11-01T19:00:00.000Z');
+  const propose = (changes: object = {}, cookie = admin) => call(`${path}/proposal`, {
+    method: 'POST', cookie, body: { start: '2026-11-01T20:00:00.000Z', proposalVersion: 1, ...changes },
+  });
+  for (const changes of [{}, { acknowledgeAvailability: false }, { acknowledgeAvailability: 'true' }, { acknowledgeAvailability: null }]) {
+    assert.equal((await propose(changes)).status, 400);
+  }
+  assert.equal((await propose({ acknowledgeAvailability: true }, invitee)).status, 403);
+  assert.equal((await propose({ acknowledgeAvailability: true, start: '2026-11-03T20:00:00.000Z' })).status, 400);
+  assert.equal((await propose({ acknowledgeAvailability: true, start: '2026-11-03T20:00:00.000Z', nearby: true })).status, 400);
+  assert.equal((await propose({ acknowledgeAvailability: true })).status, 204);
+  const replacement = (await call(path, { cookie: admin })).data;
+  assert.equal(replacement.proposedStart, '2026-11-01T20:00:00.000Z');
+  assert.equal(replacement.proposalVersion, 2);
+  assert.deepEqual((await call('/me/availability', { cookie: admin })).data, saved);
+});
+
+test('meetup invitees without saved availability see an unknown fit and can RSVP explicitly', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-31T18:00:00.000Z') });
+  const { call, admin } = await fixture(t);
+  const invitee = (await register(call, await invite(call, admin), 'unknown-availability')).cookie;
+  const start = '2026-11-01T19:00:00.000Z';
+  const windows = [{ start, end: '2026-11-01T21:00:00.000Z' }];
+  assert.equal((await call('/me/availability', { method: 'PUT', cookie: admin, body: { windows, weekly: [] } })).status, 204);
+  const event = await call('/meetups', { method: 'POST', cookie: admin,
+    body: { title: 'Open invitation', startDate: '2026-11-01', endDate: '2026-11-01', durationMinutes: 60, start },
+  });
+  assert.equal(event.status, 201);
+  const path = `/meetups/${event.data.id}` as const;
+  const oldHours = [{ start: '2026-10-30T19:00:00.000Z', end: '2026-10-30T21:00:00.000Z' }];
+  assert.equal((await call('/me/availability', { method: 'PUT', cookie: invitee, body: { windows: oldHours, weekly: [] } })).status, 204);
+  const entry = async () => required((await call('/meetups', { cookie: invitee })).data.find(row => row.id === event.data.id));
+  assert.equal((await entry()).proposalFitsSchedule, null);
+  const detail = (await call(path, { cookie: invitee })).data;
+  assert.equal(detail.proposalFitsSchedule, null);
+  assert.equal(detail.rsvp, null);
+  assert.equal((await call(`${path}/rsvp`, { method: 'POST', cookie: invitee, body: { proposalVersion: 1, answer: 'yes' } })).status, 204);
+  assert.equal((await entry()).rsvp, 'yes');
+  const otherHours = [{ start: '2026-11-04T19:00:00.000Z', end: '2026-11-04T21:00:00.000Z' }];
+  assert.equal((await call('/me/availability', { method: 'PUT', cookie: invitee, body: { windows: otherHours, weekly: [] } })).status, 204);
+  assert.equal((await entry()).proposalFitsSchedule, false);
+});
+
 test('meetup proposals collect fresh editable RSVPs and reject stale or unauthorized writes', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-31T18:00:00.000Z') });
   const { call, admin } = await fixture(t);
@@ -2469,7 +2532,7 @@ test('meetup proposals collect fresh editable RSVPs and reject stale or unauthor
   const listEntry = async (cookie: Session) => (await call('/meetups', { cookie })).data.find(row => row.id === event.id);
   assert.equal(proposed.proposalFitsSchedule, true);
   assert.equal(required((await listEntry(yes))).proposalFitsSchedule, true);
-  assert.equal(required((await listEntry(maybe))).proposalFitsSchedule, false);
+  assert.equal(required((await listEntry(maybe))).proposalFitsSchedule, null);
   assert.equal(required((await listEntry(admin))).proposalFitsSchedule, null);
 
   const respond = (cookie: Session, answer: unknown, proposalVersion = 1) => call(path + '/rsvp', {

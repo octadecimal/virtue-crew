@@ -261,14 +261,18 @@ async function scheduleCoverage(db: EntityManager, organizer: number, bounds: Wi
   return { schedules, total: members.length, evaluate };
 }
 
-function requireOrganizerAvailability(fits: boolean) {
-  if (!fits) throw new BadRequestException('Choose a time that fits your saved availability for the full meetup.');
+function availabilityAcknowledged(body: Record<string, unknown>) {
+  return body.acknowledgeAvailability === undefined ? false : flag(body.acknowledgeAvailability, 'Availability acknowledgment');
 }
 
-async function saveProposal(db: EntityManager, meetup: Meetup, schedule: MeetupSchedule, window: Window) {
+function requireOrganizerAvailability(fits: boolean, acknowledged: boolean) {
+  if (!fits && !acknowledged) throw new BadRequestException('Choose a time that fits your saved availability for the full meetup.');
+}
+
+async function saveProposal(db: EntityManager, meetup: Meetup, schedule: MeetupSchedule, window: Window, acknowledged = false) {
   const { evaluate } = await scheduleCoverage(db, meetup.organizer_id, window, meetup);
   const { retained, preview } = evaluate(window);
-  requireOrganizerAvailability(preview.organizerFits);
+  requireOrganizerAvailability(preview.organizerFits, acknowledged);
   const version = meetup.proposal_version + 1;
   const roomName = meetup.meetup_type === 'virtual' ? randomUUID() : null;
   const [updated] = await db.query<{ id: number }[]>(`
@@ -391,10 +395,13 @@ export class MeetupController implements OnModuleDestroy {
       const title = trimmed(body.title, 'Title', 120);
       const description = optionalDescription(body.description);
       const schedule = meetupSchedule(body, organizer);
+      const acknowledged = availabilityAcknowledged(body);
       const window = body.start === undefined ? null : proposalWindow(schedule, body.start, undefined);
       if (window) {
         const { evaluate } = await scheduleCoverage(db, organizer.id, window);
-        requireOrganizerAvailability(evaluate(window).preview.organizerFits);
+        requireOrganizerAvailability(evaluate(window).preview.organizerFits, acknowledged);
+      } else if (acknowledged) {
+        throw new BadRequestException('Choose an exact time to acknowledge your availability.');
       }
       const type = body.meetupType === undefined ? 'inPerson' : meetupType(body.meetupType);
       const meetingSpot = type === 'virtual' ? null : optionalMeetingSpot(body.meetingSpot);
@@ -702,12 +709,16 @@ export class MeetupController implements OnModuleDestroy {
       const meetup = await findMeetup(db, meetupId);
       const body = object(raw);
       requireOrganizerVersion(meetup, member, body.proposalVersion);
+      const acknowledged = availabilityAcknowledged(body);
       const schedule = meetupSchedule(body, member, meetup);
       const window = proposalWindow(schedule, body.start, body.nearby);
+      if (acknowledged && body.nearby === true) {
+        throw new BadRequestException('Choose an exact time to acknowledge your availability.');
+      }
       if (window.start === currentTime(meetup) && schedule.duration_minutes === meetup.duration_minutes) {
         throw new ConflictException('This time is already scheduled.');
       }
-      await saveProposal(db, meetup, schedule, window);
+      await saveProposal(db, meetup, schedule, window, acknowledged);
       return meetup;
     }, { transaction: true });
     this.publishChange(previous.id);
