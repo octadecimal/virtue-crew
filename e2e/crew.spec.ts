@@ -1012,6 +1012,34 @@ app('mobile chat keeps New Message pinned beside scrolling conversations', async
   await expect(dialog).toBeHidden();
 });
 
+app('copies the canonical meetup link and reports clipboard rejection', async ({ app, page, context }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const created = await context.request.post(`${origin}/api/meetups`, {
+    data: { title: 'Saturday Coffee', startDate: '2099-01-03', endDate: '2099-01-03', durationMinutes: 60 },
+  });
+  await expect(created).toBeOK();
+  const { id }: { id: number } = await created.json();
+  const meetupUrl = `${origin}/meetups/${id}`;
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  await page.goto(`${meetupUrl}?from=chat#details`);
+  const copy = page.getByRole('button', { name: 'Copy meetup link' });
+  await expect(copy).toBeVisible();
+  await copy.click();
+  const toast = page.locator('.save-toast');
+  await expect(toast).toContainText('Meetup link copied.');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(meetupUrl);
+  await toast.getByRole('button', { name: 'Dismiss notification' }).click();
+  await expect(toast).toHaveCount(0);
+
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); };
+  });
+  await copy.click();
+  await expect(page.getByRole('status').filter({ hasText: 'Copy the URL from your browser’s address bar.' })).toBeVisible();
+  await expect(page.getByText('Meetup link copied.')).toHaveCount(0);
+});
+
 app('chat links URLs alongside mentions and keeps shared meetup cards current', async ({ app, page, context, appBrowser }) => {
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
@@ -5487,10 +5515,24 @@ app('virtual meetup fields, confirmation errors, and join retry', async ({ app, 
   await page.clock.setFixedTime(new Date(start.getTime() - 15 * 60_000));
   await page.reload();
   await expect(join).toBeEnabled();
-  const google = new URL((await page.getByRole('link', { name: 'Add to Google Calendar' }).getAttribute('href'))!);
+  const googleLink = page.getByRole('link', { name: 'Add to Google Calendar' });
+  const appleLink = page.getByRole('link', { name: 'Download for Apple Calendar' });
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const [googleBox, appleBox, row] = await Promise.all([
+      boundingBox(googleLink), boundingBox(appleLink), boundingBox(page.locator('.calendar-actions')),
+    ]);
+    expect(googleBox.y).toBeCloseTo(appleBox.y, 0);
+    expect(googleBox.width).toBeCloseTo(appleBox.width, 0);
+    expect(googleBox.height).toBeCloseTo(appleBox.height, 0);
+    expect(googleBox.x).toBeCloseTo(row.x, 0);
+    expect(appleBox.x + appleBox.width).toBeCloseTo(row.x + row.width, 0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  const google = new URL((await googleLink.getAttribute('href'))!);
   expect(google.searchParams.get('location')).toBe('Virtual');
   expect(google.searchParams.get('details')).toBe(meetupUrl);
-  const calendar = decodeURIComponent((await page.getByRole('link', { name: 'Download for Apple Calendar' }).getAttribute('href'))!);
+  const calendar = decodeURIComponent((await appleLink.getAttribute('href'))!);
   expect(calendar).toContain('LOCATION:Virtual');
   expect(calendar).toContain('URL:' + meetupUrl);
   expect(calendar).not.toMatch(/daily\.co|mock-token/);
