@@ -220,6 +220,23 @@
     @apply size-11 min-h-11 border-transparent bg-transparent text-amber-100 enabled:hover:bg-transparent hover:text-white;
   }
 
+  .meetup-reminders > :is(.contextual-reminder, .setup-reminder) {
+    @apply mt-0 items-center gap-2 py-2 pl-4 pr-1;
+  }
+
+  .meetup-reminders > :is(.contextual-reminder, .setup-reminder) > .button.icon {
+    @apply col-start-2 size-[44px] min-h-[44px] self-center;
+  }
+
+  .meetup-reminders > :is(.contextual-reminder[aria-labelledby], .setup-reminder) > .button.icon {
+    @apply row-span-2 row-start-1;
+  }
+
+  .meetup-reminders > .contextual-reminder > a,
+  .meetup-reminders > .setup-reminder > ul {
+    @apply col-span-1 col-start-1 row-start-2;
+  }
+
   .chat-surface > .contextual-reminder {
     @apply shrink-0 items-center gap-3 px-4 py-3 text-xs;
   }

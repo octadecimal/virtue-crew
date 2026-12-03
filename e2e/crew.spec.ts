@@ -37,6 +37,21 @@ async function boundingBox(locator: Locator) {
   return bounds;
 }
 
+async function checkMeetupReminder(card: Locator, dismiss: Locator, content?: Locator) {
+  const box = await card.boundingBox();
+  const button = await dismiss.boundingBox();
+  assert.ok(box && button);
+  expect(Math.abs(box.y + box.height / 2 - button.y - button.height / 2)).toBeLessThan(1);
+  const size = await dismiss.evaluate(node => ({ width: getComputedStyle(node).width, height: getComputedStyle(node).height }));
+  expect(box.x + box.width - button.x - button.width).toBeLessThan(7 * button.width / 44);
+  expect(size).toEqual({ width: '44px', height: '44px' });
+  if (content) {
+    const text = await content.boundingBox();
+    assert.ok(text);
+    expect(Math.abs(text.y + text.height / 2 - button.y - button.height / 2)).toBeLessThan(1);
+  }
+}
+
 interface AppFixture {
   origin: string;
   restart(): Promise<string>;
@@ -2964,6 +2979,7 @@ app('Meetups keeps the list visible and the profile reminder can be dismissed fo
   await page.route('**/api/me', blankProfile, { times: 1 });
   await signIn(page, username);
   await expect(name).toBeVisible();
+  await checkMeetupReminder(reminder, reminder.getByRole('button', { name: 'Dismiss setup reminder' }));
   await expect(page.getByRole('heading', { name: 'When are you free?' })).toHaveCount(0);
   await expect(schedule).toBeVisible();
   await expect(organize).toBeVisible();
@@ -3062,6 +3078,7 @@ app('the Meetups free-time reminder returns after 24 hours and leaves the setup 
   const reminder = page.getByRole('heading', { name: 'When are you free?' });
   const setupLink = page.getByRole('link', { name: 'Set up My Free Time', exact: true });
   await expect(reminder).toBeVisible();
+  await checkMeetupReminder(page.getByRole('region', { name: 'When are you free?' }), page.getByRole('button', { name: 'Dismiss free time reminder' }));
   expect(await reminder.evaluate((heading) => {
     const pageHeading = document.querySelector('main h1');
     return Boolean(pageHeading && pageHeading.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING);
@@ -3094,6 +3111,7 @@ app('the empty-bio reminder is shared between Meetups and Chat and returns after
   const bio = page.getByRole('region', { name: 'Add a bio' });
   const freeTime = page.getByRole('heading', { name: 'When are you free?' });
   await expect(bio).toBeVisible();
+  await checkMeetupReminder(bio, bio.getByRole('button', { name: 'Dismiss bio reminder' }), bio.locator('p'));
   await expect(freeTime).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Set up My Free Time', exact: true })).toBeVisible();
   await expect(bio.getByRole('link', { name: 'Add a bio in Profile' })).toHaveAttribute('href', '/profile');
@@ -6964,17 +6982,18 @@ app('installation reminder offers Android steps on Meetups', async ({ app, page 
   await page.goto(`${app.origin}/meetups`);
   const tip = page.getByRole('region', { name: 'Install Virtue Crew' });
   await expect(tip.getByText('You can install Virtue Crew on your device.')).toBeVisible();
+  await checkMeetupReminder(tip, tip.getByRole('button', { name: 'Dismiss installation tip' }), tip.getByRole('button', { name: 'You can install Virtue Crew on your device.' }));
   await expect(page.getByText(/Install and create shortcut/)).toBeHidden();
   const organize = page.getByRole('link', { name: 'Organize a meetup' });
   expect(await tip.evaluate((node) => Boolean(node.compareDocumentPosition(document.querySelector('a[href="/meetups/new"]')!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
   const metrics = await tip.evaluate(node => ({ padding: getComputedStyle(node).paddingTop, top: node.getBoundingClientRect().top - document.querySelector('main h1')!.getBoundingClientRect().bottom }));
-  expect(parseFloat(metrics.padding)).toBeGreaterThanOrEqual(17);
+  expect(parseFloat(metrics.padding)).toBe(7);
   expect(metrics.top).toBeGreaterThan(24);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect((await organize.boundingBox())!.y - ((await tip.boundingBox())!.y + (await tip.boundingBox())!.height)).toBeGreaterThanOrEqual(20);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  expect(parseFloat(await tip.evaluate(node => getComputedStyle(node).paddingTop))).toBeGreaterThanOrEqual(17);
+  expect(parseFloat(await tip.evaluate(node => getComputedStyle(node).paddingTop))).toBe(7);
   const show = tip.getByRole('button', { name: 'You can install Virtue Crew on your device.' });
   await show.focus();
   await show.press('Enter');

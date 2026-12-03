@@ -94,7 +94,7 @@ export function Meetups() {
     <>
       <Intro eyebrow="Find time together" title="Meetups"
         summary="See what’s coming up and find a time that works for the crew." />
-      {(reminder || (!refreshing && !error && !hasFreeTime)) && <div className={reminder ? 'mb-6' : undefined}>
+      {(reminder || (!refreshing && !error && !hasFreeTime)) && <div className={`meetup-reminders${reminder ? ' mb-6' : ''}`}>
         {reminder === 'setup' && <ProfileReminder memberId={member.id} onDismiss={() => {
           setSetupDismissed(true);
           focusContent();
