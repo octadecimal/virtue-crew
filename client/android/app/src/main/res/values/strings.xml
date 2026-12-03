@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Virtue Crew</string>
+    <string name="title_activity_main">Virtue Crew</string>
+    <string name="package_name">com.virtuecrew.app</string>
+    <string name="custom_url_scheme">com.virtuecrew.app</string>
+    <string name="notification_channel">Crew updates</string>
+    <string name="notification_body">Open Virtue Crew to check for updates.</string>
+</resources>

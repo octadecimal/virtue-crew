@@ -7,6 +7,7 @@ import type { BlockState, CrewMember, Member, SetMember } from './app-types';
 import { ConfirmAction, Feedback, Setting } from './ui';
 
 const contactLabels = [['phone', 'phone number'], ['email', 'email address']] as const;
+const sobrietyDateFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', dateStyle: 'long' });
 type ContactGrants = Partial<Record<typeof contactLabels[number][0], boolean>>;
 type CrewProfile = CrewMember & { contactSharing?: ContactGrants };
 type CrewProfileDetailsProps = {
@@ -57,6 +58,9 @@ export function CrewContact({ person, directory }: { person: CrewMember; directo
 export function CrewProfileDetails({ person, heading: Heading = 'h2', api, viewerId, setMember, refresh, refreshing }: CrewProfileDetailsProps) {
   return (
     <>
+      {person.sobrietyDate && <p className="mt-4">Sober since <time dateTime={person.sobrietyDate}>
+        {sobrietyDateFormat.format(new Date(person.sobrietyDate))}
+      </time></p>}
       {person.aboutMe && (
         <section className="panel mt-4">
           <Heading className="font-semibold">About Me</Heading>

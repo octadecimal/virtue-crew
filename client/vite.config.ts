@@ -20,14 +20,22 @@ const notificationWorker: Plugin = {
     });
   },
   async buildStart() {
-    if (this.environment.config.command !== 'build') return;
+    if (this.environment.config.command !== 'build' || this.environment.config.mode.startsWith('android')) return;
     this.addWatchFile(notificationWorkerSource);
     this.emitFile({ type: 'asset', fileName: workerName, source: await notificationWorkerCode() });
   },
 };
 
-export default defineConfig({
-  plugins: [react(), notificationWorker],
+export default defineConfig(({ command, mode }) => ({
+  plugins: [
+    react(),
+    notificationWorker,
+    command === 'build' && (mode === 'android' || mode === 'android-debug') && {
+      name: 'android-viewport',
+      // Capacitor passes system insets through to newer WebViews when the viewport uses cover.
+      transformIndexHtml: html => html.replace('viewport-fit=cover', 'viewport-fit=contain'),
+    },
+  ],
   css: { postcss: { plugins: [tailwindcss(), autoprefixer()] } },
   server: {
     proxy: {
@@ -35,4 +43,4 @@ export default defineConfig({
       '/api': 'http://localhost:3000',
     },
   },
-});
+}));

@@ -1,0 +1,103 @@
+apply plugin: 'com.android.application'
+apply plugin: 'com.google.gms.google-services'
+
+def appVersionCode = providers.environmentVariable('ANDROID_VERSION_CODE').getOrElse('1')
+if (!(appVersionCode ==~ /[1-9][0-9]{0,9}/) || appVersionCode.toLong() > 2_100_000_000L) {
+    throw new GradleException('ANDROID_VERSION_CODE must be an integer from 1 to 2100000000.')
+}
+def appVersionName = providers.environmentVariable('ANDROID_VERSION_NAME').getOrElse('1.0').trim()
+if (!appVersionName) throw new GradleException('ANDROID_VERSION_NAME must not be blank.')
+
+def uploadSigning = ['ANDROID_KEYSTORE_PATH', 'ANDROID_KEY_ALIAS', 'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_PASSWORD']
+    .collectEntries { [it, providers.environmentVariable(it).orNull] }
+def signRelease = uploadSigning.values().any { it != null }
+if (signRelease) {
+    def missing = uploadSigning.findAll { name, value -> !value?.trim() }.keySet()
+    if (missing) throw new GradleException("Incomplete Android upload signing. Set: ${missing.join(', ')}.")
+    if (!file(uploadSigning.ANDROID_KEYSTORE_PATH).isFile()) {
+        throw new GradleException('ANDROID_KEYSTORE_PATH must point to an existing upload keystore.')
+    }
+}
+
+android {
+    namespace = "com.virtuecrew.app"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "com.virtuecrew.app"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode appVersionCode.toInteger()
+        versionName appVersionName
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    signingConfigs {
+        if (signRelease) {
+            upload {
+                storeFile file(uploadSigning.ANDROID_KEYSTORE_PATH)
+                keyAlias uploadSigning.ANDROID_KEY_ALIAS
+                storePassword uploadSigning.ANDROID_KEYSTORE_PASSWORD
+                keyPassword uploadSigning.ANDROID_KEY_PASSWORD
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+        }
+        release {
+            if (signRelease) signingConfig signingConfigs.upload
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    implementation platform('com.google.firebase:firebase-bom:35.2.0')
+    implementation 'com.google.firebase:firebase-messaging'
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def debug = variant.buildType == 'debug'
+        def name = variant.name.capitalize()
+        def checkAssets = tasks.register("verify${name}WebAssets") {
+            doLast {
+                def configFile = file('src/main/assets/capacitor.config.json')
+                if (!configFile.isFile() || !file('src/main/assets/public/index.html').isFile()) {
+                    throw new GradleException('Build and sync the Android web assets first.')
+                }
+                def config = new groovy.json.JsonSlurper().parse(configFile)
+                if (config.webDir != (debug ? 'dist-android-debug' : 'dist-android') ||
+                    config.server.hostname != (debug ? 'localhost' : 'android.virtue-crew.com') ||
+                    config.server.androidScheme != (debug ? 'http' : 'https') ||
+                    config.server.url || config.server.allowNavigation || config.server.cleartext) {
+                    throw new GradleException("Sync bundled web assets for the ${variant.name} variant before building.")
+                }
+            }
+        }
+        tasks.matching { it.name == "merge${name}Assets" }.configureEach { dependsOn(checkAssets) }
+    }
+}

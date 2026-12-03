@@ -19,6 +19,9 @@ export interface Member {
   phoneMemberIds: readonly number[];
   emailMemberIds: readonly number[];
   shareChat: boolean;
+  sobrietyDate: string | null;
+  showSobrietyDate: boolean;
+  celebrateSobrietyMilestones: boolean;
   homeTimeZone: string;
   areas: readonly string[];
   isAdmin: boolean;
@@ -42,6 +45,7 @@ export interface CrewMember extends BlockState {
   email: string | null;
   availableToChat: boolean;
   aboutMe?: string;
+  sobrietyDate?: string;
 }
 
 export type SetMember = (member: Member | null, options?: { signedIn?: boolean }) => void;

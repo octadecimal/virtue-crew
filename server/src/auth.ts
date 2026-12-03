@@ -34,6 +34,9 @@ export interface Member {
   phone_audience: ContactAudience;
   email_audience: ContactAudience;
   share_chat: number;
+  sobriety_date: string | null;
+  show_sobriety_date: number;
+  celebrate_sobriety_milestones: number;
   areas: string;
   has_edited_profile: number;
   setup_step: number;
@@ -351,12 +354,6 @@ export class AuthController {
   async resetDatabase(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() raw: unknown) {
     await this.accounts.resetDatabase(request, raw);
     response.clearCookie(cookieName, cookieOptions(request));
-  }
-
-  @Post('admin/database/remove-seeded')
-  @HttpCode(200)
-  removeSeededData(@Req() request: Request, @Body() raw: unknown) {
-    return this.accounts.removeSeededData(request, raw);
   }
 
   @Post('auth/logout')

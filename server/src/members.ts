@@ -20,11 +20,13 @@ import { aboutMeMaxLength } from './profile-limits';
 import { photoUrl, profilePhoto, storePhoto } from './profile-photo';
 import { isRootUsername, rootUsername } from './root-admin';
 import { isoWindow, legacyTimeZone, parseTimeZone, type Window } from './schedule';
+import { parseSobrietyDate } from './sobriety';
 
 const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin', 'Virtual'];
 const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'phoneAudience', 'emailAudience',
   'phoneMemberIds', 'emailMemberIds', 'phoneExpectedMemberIds', 'emailExpectedMemberIds',
-  'shareChat', 'areas', 'photo', 'aboutMe', 'homeTimeZone', 'setupStep', 'setupAtCrewCode', 'setupSkippedFreeTime'];
+  'shareChat', 'areas', 'photo', 'aboutMe', 'homeTimeZone', 'setupStep', 'setupAtCrewCode', 'setupSkippedFreeTime',
+  'sobrietyDate', 'showSobrietyDate', 'celebrateSobrietyMilestones'];
 const inviteLifetime = 7 * 24 * 60 * 60 * 1000;
 const resetLifetime = 24 * 60 * 60 * 1000;
 const readChangelog = async () => require('./changelog.json');
@@ -48,6 +50,7 @@ async function saveAvailabilitySettings(db: EntityManager, member: Member, body:
   } else if (member.home_time_zone === null && 'homeTimeZone' in body) {
     await db.query('UPDATE members SET home_time_zone = ? WHERE id = ?', [homeTimeZone, member.id]);
   }
+  return homeTimeZone;
 }
 
 async function contactGrants(db: EntityManager, ownerId: number) {
@@ -142,6 +145,9 @@ async function profile(db: EntityManager, member: Member) {
     phoneMemberIds: grants.phone,
     emailMemberIds: grants.email,
     shareChat: Boolean(member.share_chat),
+    sobrietyDate: member.sobriety_date,
+    showSobrietyDate: Boolean(member.show_sobriety_date),
+    celebrateSobrietyMilestones: Boolean(member.celebrate_sobriety_milestones),
     homeTimeZone: member.home_time_zone ?? legacyTimeZone,
     areas: JSON.parse(member.areas) as string[],
     isAdmin: Boolean(member.is_admin),
@@ -221,6 +227,7 @@ async function crewMembers(db: EntityManager, viewerId: number, target?: number 
   const rows = await db.query<{
     id: number; displayName: string; mentionHandle?: string | null; phone: string | null; email: string | null; aboutMe?: string;
     share_chat: number; weekly_availability: string; home_time_zone: string | null; version: string | null;
+    sobrietyDate?: string | null;
     blocked: number; blockedByYou: number;
   }[]>(`
     WITH viewer(id) AS (VALUES (?))
@@ -236,18 +243,20 @@ async function crewMembers(db: EntityManager, viewerId: number, target?: number 
       m.share_chat, m.weekly_availability, m.home_time_zone, p.version,
       ${blockedPair('viewer.id', 'm.id')} AS blocked,
       EXISTS (SELECT 1 FROM member_blocks WHERE owner_id = viewer.id AND peer_id = m.id) AS blockedByYou
-      ${target === undefined ? ', m.mention_handle AS mentionHandle' : ', m.about_me AS aboutMe'}
+      ${target === undefined ? ', m.mention_handle AS mentionHandle' : `, m.about_me AS aboutMe,
+        CASE WHEN m.show_sobriety_date = 1 THEN m.sobriety_date END AS sobrietyDate`}
     FROM members m CROSS JOIN viewer LEFT JOIN member_photos p ON p.member_id = m.id
     WHERE m.active = 1 ${selection}
   `, target === undefined ? [viewerId] : [viewerId, target]);
   const chatMembers = rows.filter(row => row.share_chat && !row.blocked);
   const bounds = { start: now, end: now + 1 };
   const free = chatMembers.length ? availableMembers(await activeAvailability(db, chatMembers, bounds), bounds) : new Set<number>();
-  return rows.map(({ id, displayName, mentionHandle, phone, email, version, aboutMe, blocked, blockedByYou }) => ({
+  return rows.map(({ id, displayName, mentionHandle, phone, email, version, aboutMe, blocked, blockedByYou, sobrietyDate }) => ({
     id, displayName, phone: phone && !blocked ? displayPhone(phone) || null : null,
     email: blocked ? null : email, availableToChat: free.has(id),
     ...(blocked ? { blocked: true, ...(blockedByYou ? { blockedByYou: true } : {}) } : {}),
     photoUrl: photoUrl(id, version), ...(aboutMe === undefined ? {} : { aboutMe }),
+    ...(sobrietyDate ? { sobrietyDate } : {}),
     ...(mentionHandle === undefined ? {} : { mentionHandle }),
   }));
 }
@@ -317,7 +326,8 @@ export class MemberController {
       if (Object.keys(body).some(field => !profileFields.includes(field))) {
         throw new BadRequestException('Unknown profile field.');
       }
-      if ('homeTimeZone' in body) await saveAvailabilitySettings(db, member, body);
+      const homeTimeZone = 'homeTimeZone' in body ? await saveAvailabilitySettings(db, member, body)
+        : member.home_time_zone ?? legacyTimeZone;
       const display = 'displayName' in body ? displayName(body.displayName) : member.display_name;
       let setupStep = member.setup_step;
       if ('setupStep' in body) {
@@ -341,6 +351,11 @@ export class MemberController {
       const email = 'email' in body ? emailAddress(body.email) : member.email;
       const aboutMe = 'aboutMe' in body ? trimmed(body.aboutMe, 'About Me', aboutMeMaxLength, 0) : member.about_me;
       const shareChat = 'shareChat' in body ? Number(flag(body.shareChat, 'Chat sharing')) : member.share_chat;
+      const sobrietyDate = 'sobrietyDate' in body ? parseSobrietyDate(body.sobrietyDate, homeTimeZone) : member.sobriety_date;
+      const showSobrietyDate = 'showSobrietyDate' in body
+        ? Number(flag(body.showSobrietyDate, 'Sobriety date visibility')) : member.show_sobriety_date;
+      const celebrateSobriety = 'celebrateSobrietyMilestones' in body
+        ? Number(flag(body.celebrateSobrietyMilestones, 'Sobriety milestone celebrations')) : member.celebrate_sobriety_milestones;
       const areas = 'areas' in body ? memberAreas(body.areas) : member.areas;
       const grants = await contactGrants(db, member.id);
       const phoneSharing = await updateContactSharing(db, member, body, 'phone', grants.phone);
@@ -348,6 +363,7 @@ export class MemberController {
       const next = {
         display_name: display, phone, email, about_me: aboutMe,
         phone_audience: phoneSharing.audience, email_audience: emailSharing.audience, share_chat: shareChat, areas,
+        sobriety_date: sobrietyDate, show_sobriety_date: showSobrietyDate, celebrate_sobriety_milestones: celebrateSobriety,
       };
       const changed: string[] = (Object.keys(next) as (keyof typeof next)[]).filter(field => next[field] !== member[field]);
       const untouched: string[] = JSON.parse(member.seed_fields);
@@ -363,12 +379,14 @@ export class MemberController {
       const [updated] = await db.query<Member[]>(`
         UPDATE members SET display_name = ?, phone = ?, email = ?, about_me = ?,
           phone_audience = ?, email_audience = ?, share_phone = ?, share_email = ?,
-          share_chat = ?, areas = ?, has_edited_profile = has_edited_profile OR ?,
+          share_chat = ?, areas = ?, sobriety_date = ?, show_sobriety_date = ?, celebrate_sobriety_milestones = ?,
+          has_edited_profile = has_edited_profile OR ?,
           setup_step = ?, setup_at_crew_code = ?, setup_required = ?, setup_skipped_free_time = ?, setup_name_pending = ?,
           seed_profile_edited = seed_profile_edited OR (is_seeded AND ?), seed_fields = ?
         WHERE id = ? RETURNING *
       `, [display, phone, email, aboutMe, phoneSharing.audience, emailSharing.audience,
         Number(phoneSharing.audience === 'everyone'), Number(emailSharing.audience === 'everyone'), shareChat, areas,
+        sobrietyDate, showSobrietyDate, celebrateSobriety,
         Number(body.setupStep === 0 || !('setupStep' in body) || 'displayName' in body),
         setupStep, Number(setupAtCrewCode), body.setupStep === 0 ? 0 : member.setup_required, skippedFreeTime, setupNamePending,
         Number(changed.length > 0 || phoneSharing.grantsChanged || emailSharing.grantsChanged || 'photo' in body),
@@ -567,6 +585,14 @@ function linkStatus(link: Pick<LinkRecord, 'used_at' | 'revoked_at' | 'expires_a
 export class AdminController {
   constructor(private readonly accounts: Accounts, private readonly chatNotices: ChatNotices,
     private readonly notifications: Notifications) {}
+
+  @Post('database/remove-seeded')
+  @HttpCode(200)
+  async removeSeededData(@Req() request: Request, @Body() raw: unknown) {
+    const result = await this.accounts.removeSeededData(request, raw);
+    if (result.removed.members) await this.chatNotices.publishMemberDeletion();
+    return result;
+  }
 
   @Get('reports')
   reports(@Req() request: Request, @Query('status') status?: string, @Query('before') before?: string) {
