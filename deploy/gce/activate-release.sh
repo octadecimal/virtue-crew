@@ -61,16 +61,45 @@ service() {
   sudo -n /usr/bin/systemctl "$1" virtue-crew.service
 }
 
+uptime_centiseconds() {
+  local uptime
+  # Use elapsed VM time so wall-clock changes do not move the deadline.
+  uptime=$(cut -d ' ' -f 1 /proc/uptime)
+  printf '%s\n' "${uptime/./}"
+}
+
+remaining_time() {
+  local now remaining
+  now=$(uptime_centiseconds)
+  remaining=$(( $1 - 10#$now ))
+  if (( remaining <= 0 )); then return 1; fi
+  if (( remaining > $2 )); then remaining=$2; fi
+  printf '%d.%02d\n' "$((remaining / 100))" "$((remaining % 100))"
+}
+
 ready() {
   local endpoint=http://127.0.0.1:3081
-  local flags=(--fail --silent --noproxy '*' --max-time 2)
-  for ((attempt = 0; attempt < 20; attempt++)); do
-    if [[ $(curl "${flags[@]}" "$endpoint/api/health") == '{"status":"ok"}' ]] &&
-      curl "${flags[@]}" "$endpoint/" | cmp -s -- "$1/client/dist/index.html" -; then
-      return 0
+  local flags=(--fail --silent --noproxy '*')
+  local timeout_seconds=120 now deadline budget response
+  local last_failure='GET /api/health did not return the expected status'
+  now=$(uptime_centiseconds)
+  deadline=$(( 10#$now + timeout_seconds * 100 ))
+  while budget=$(remaining_time "$deadline" 200); do
+    if response=$(curl "${flags[@]}" --max-time "$budget" "$endpoint/api/health") &&
+      [[ $response == '{"status":"ok"}' ]]; then
+      last_failure='GET / did not return the expected release HTML'
+      budget=$(remaining_time "$deadline" 200) || break
+      if curl "${flags[@]}" --max-time "$budget" "$endpoint/" |
+        timeout "$budget" cmp -s -- "$1/client/dist/index.html" -; then
+        return 0
+      fi
+    else
+      last_failure='GET /api/health did not return the expected status'
     fi
-    sleep 1
+    budget=$(remaining_time "$deadline" 100) || break
+    sleep "$budget"
   done
+  printf 'Release %s readiness timed out after %s seconds. %s.\n' "$1" "$timeout_seconds" "$last_failure" >&2
   return 1
 }
 

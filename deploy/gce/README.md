@@ -148,7 +148,7 @@ If Actions reports `No space left on device` during SSH activation, check the re
 
 Before unpacking an archive, the activator removes older release directories while holding the deployment lock. It keeps the running release, the rollback target, and the requested release if already present. Allow room for an incoming release alongside the retained ones.
 
-On an existing VM, install the reviewed activator from the `deploy/gce` directory in an operator session before retrying deployment.
+On an existing VM, install the reviewed activator from the `deploy/gce` directory in an operator session before retrying deployment. GitHub deployment updates the app release only.
 
 ```sh
 sudo install -o root -g root -m 0644 activate-release.sh /usr/local/libexec/virtue-crew-activate
@@ -156,7 +156,7 @@ sudo install -o root -g root -m 0644 activate-release.sh /usr/local/libexec/virt
 
 The next activation reclaims obsolete releases before extraction. If space is still exhausted, check the filesystem usage again before retrying.
 
-The VM restores the previous release if the new process fails either the loopback database health check or the HTML comparison. A public HTTPS failure after loopback passes fails the Actions job. Check Caddy and DNS, then roll back if the release is responsible. To pause automatic deployments set `VIRTUE_CREW_DEPLOY_ENABLED=false` and let any active deployment finish. An operator can switch to the last healthy release with the following command.
+After each restart, the activator allows up to 120 seconds for both the loopback database health check and the release HTML comparison. This applies to deployments, manual rollbacks, and automatic recovery. A readiness timeout reports the release and the last failing check. The VM tries to restore the previous release when the new process fails readiness. A public HTTPS failure after loopback passes fails the Actions job. Check Caddy and DNS, then roll back if the release is responsible. To pause automatic deployments set `VIRTUE_CREW_DEPLOY_ENABLED=false` and let any active deployment finish. An operator can switch to the last healthy release with the following command.
 
 ```sh
 cd /opt/virtue-crew
