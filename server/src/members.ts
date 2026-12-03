@@ -566,6 +566,14 @@ export class AdminController {
   constructor(private readonly accounts: Accounts, private readonly chatNotices: ChatNotices,
     private readonly notifications: Notifications) {}
 
+  @Post('database/remove-seeded')
+  @HttpCode(200)
+  async removeSeededData(@Req() request: Request, @Body() raw: unknown) {
+    const result = await this.accounts.removeSeededData(request, raw);
+    if (result.removed.members) await this.chatNotices.publishMemberDeletion();
+    return result;
+  }
+
   @Get('reports')
   reports(@Req() request: Request, @Query('status') status?: string, @Query('before') before?: string) {
     return this.accounts.asMember(request, db => listMessageReports(db, status, before === undefined ? undefined : id(before)), { admin: true });

@@ -29,11 +29,14 @@ export async function submitMessageReport(db: EntityManager, reporter: { id: num
     SELECT COUNT(*) AS count FROM message_reports WHERE reporter_id = ? AND submitted_at > ?
   `, [reporter.id, now - day]);
   if (count >= 10) throw new HttpException('You can submit up to 10 new reports every 24 hours.', 429);
+  const [poll] = await db.query<{ options_json: string }[]>('SELECT options_json FROM chat_polls WHERE message_id = ?', [message.id]);
+  const body = poll ? `${message.body}\n\nPoll options\n${(JSON.parse(poll.options_json) as string[])
+    .map((label, index) => `${index + 1}. ${label}`).join('\n')}` : message.body;
   const [report] = await db.query<{ id: number }[]>(`
     INSERT INTO message_reports
       (reporter_id, sender_id, source_message_id, reporter_name, sender_name, is_direct, body, jpeg, reason, sent_at, submitted_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT jpeg FROM chat_photos WHERE message_id = ?), ?, ?, ?) RETURNING id
-  `, [reporter.id, message.senderId, message.id, reporter.display_name, message.displayName, Number(direct), message.body,
+  `, [reporter.id, message.senderId, message.id, reporter.display_name, message.displayName, Number(direct), body,
     message.id, reason, message.createdAt, now]);
   return report;
 }

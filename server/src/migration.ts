@@ -822,3 +822,36 @@ export class DeviceNotificationTiming1760000000027 implements MigrationInterface
     }
   }
 }
+
+export class ChatPolls1760000000028 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE chat_polls (
+      message_id INTEGER PRIMARY KEY REFERENCES chat_messages(id) ON DELETE CASCADE,
+      options_json TEXT NOT NULL,
+      closed_at INTEGER,
+      revision INTEGER NOT NULL DEFAULT 0
+    )`);
+    await db.query(`CREATE TABLE chat_poll_votes (
+      message_id INTEGER NOT NULL REFERENCES chat_polls(message_id) ON DELETE CASCADE,
+      member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      option_id INTEGER NOT NULL CHECK (option_id BETWEEN 1 AND 6),
+      PRIMARY KEY (message_id, member_id)
+    )`);
+    await db.query('CREATE INDEX chat_poll_votes_by_member ON chat_poll_votes(member_id)');
+    for (const [operation, row] of [['INSERT', 'NEW'], ['UPDATE', 'NEW'], ['DELETE', 'OLD']]) {
+      await db.query(`CREATE TRIGGER chat_poll_vote_${operation.toLowerCase()} AFTER ${operation} ON chat_poll_votes BEGIN
+        UPDATE chat_polls SET revision = revision + 1 WHERE message_id = ${row}.message_id;
+      END`);
+    }
+    await db.query(`CREATE TRIGGER chat_poll_message_removed AFTER UPDATE OF deleted_at ON chat_messages
+      WHEN NEW.deleted_at IS NOT NULL BEGIN
+        DELETE FROM chat_polls WHERE message_id = NEW.id;
+      END`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TRIGGER chat_poll_message_removed');
+    await db.query('DROP TABLE chat_poll_votes');
+    await db.query('DROP TABLE chat_polls');
+  }
+}
