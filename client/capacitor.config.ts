@@ -10,4 +10,10 @@ export default {
     hostname: debug ? 'localhost' : 'android.virtue-crew.com',
     androidScheme: debug ? 'http' : 'https',
   },
+  plugins: {
+    SystemBars: {
+      insetsHandling: 'native',
+      initialViewportFitValueHint: 'contain',
+    },
+  },
 } satisfies CapacitorConfig;
