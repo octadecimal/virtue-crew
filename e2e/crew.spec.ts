@@ -1116,7 +1116,7 @@ app('chat shows unread counts on both layouts and resumes a long direct conversa
   await expect(threadLink(page)).toHaveAccessibleDescription('');
 });
 
-app('mobile chat keeps New Message and Chat settings pinned beside scrolling conversations', async ({ app, context, appBrowser }) => {
+app('mobile chat keeps only New Message pinned beside scrolling conversations', async ({ app, context, appBrowser }) => {
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   for (const firstName of ['Alex', 'Morgan', 'Jordan', 'Casey']) {
@@ -1141,50 +1141,36 @@ app('mobile chat keeps New Message and Chat settings pinned beside scrolling con
   await expect(conversations.getByRole('link')).toHaveCount(4);
   await expect(open).toBeVisible();
   await expect(open).toHaveAttribute('title', 'New Message');
-  const settings = phone.getByRole('button', { name: 'Chat settings', exact: true });
-  await expect(settings).toHaveAttribute('aria-expanded', 'false');
+  const toolbarButtons = phone.locator('.chat-conversation-strip').getByRole('button');
+  await expect(toolbarButtons).toHaveCount(1);
+  await expect(phone.getByRole('button', { name: 'Chat settings', exact: true })).toHaveCount(0);
   await expect(phone.getByRole('button', { name: 'Conversation options' })).toHaveCount(0);
 
-  for (const width of [600, 900, 390, 320]) {
+  for (const width of [390, 320]) {
     await phone.setViewportSize({ width, height: 700 });
-    await settings.tap();
-    await expect(phone.getByRole('button', { name: 'Mute Notifications', exact: true })).toBeVisible();
-    const menu = await boundingBox(phone.locator('.chat-settings-menu'));
-    expect(menu.x).toBeGreaterThanOrEqual(0);
-    expect(menu.x + menu.width).toBeLessThanOrEqual(width);
-    await settings.tap();
-    if (width > 390) continue;
     const nav = await boundingBox(conversations);
     const button = await boundingBox(open);
     expect(button.width).toBeGreaterThanOrEqual(44);
     expect(button.height).toBeGreaterThanOrEqual(44);
     expect(button.x).toBeGreaterThanOrEqual(nav.x + nav.width - 1);
     expect(button.x + button.width).toBeLessThanOrEqual(width);
-    const cog = await boundingBox(settings);
-    expect(cog.width).toBe(button.width);
-    expect(cog.height).toBe(button.height);
-    expect(cog.x).toBeGreaterThanOrEqual(button.x + button.width - 1);
-    expect(cog.x + cog.width).toBeLessThanOrEqual(width);
     expect(await conversations.evaluate(node => {
       node.scrollLeft = node.scrollWidth;
       return node.scrollLeft;
     })).toBeGreaterThan(0);
     expect(await boundingBox(open)).toEqual(button);
-    expect(await boundingBox(settings)).toEqual(cog);
   }
 
   const recipient = longerNames.find(person => person.displayName.startsWith('Casey'))!;
   await expect(conversations.getByRole('link', { name: recipient.displayName })).toHaveCount(0);
-  await settings.tap();
-  await expect(phone.getByRole('button', { name: 'Mute Notifications', exact: true })).toBeVisible();
   await open.tap();
   const dialog = phone.getByRole('dialog', { name: 'New Message' });
   const search = dialog.getByRole('searchbox');
   await expect(search).toBeFocused();
   await search.fill('Casey');
   await dialog.getByRole('link', { name: recipient.displayName }).tap();
-  await expect(settings).toHaveAttribute('aria-expanded', 'false');
   await expect(phone).toHaveURL(`${origin}/chat/dm/${recipient.id}`);
+  await expect(toolbarButtons).toHaveCount(1);
   await expect(phone.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
   await expect(dialog).toBeHidden();
 });
@@ -6989,7 +6975,7 @@ app('members can block, mute, and report a selected private message', async ({ p
   })).toBeOK();
   await using otherTab = await page.context().newPage();
   await otherTab.goto(`${origin}/chat/dm/${id}`);
-  await expect(otherTab.getByRole('button', { name: 'Chat settings' })).toBeVisible();
+  await expect(otherTab.getByRole('log').getByText('One selected message')).toBeVisible();
   await page.goto(`${origin}/crew/${id}`);
   await expect(page.getByText('boundary@example.test')).toBeVisible();
   await page.getByRole('button', { name: 'Block', exact: true }).click();
@@ -6999,12 +6985,11 @@ app('members can block, mute, and report a selected private message', async ({ p
   await expect(otherTab.getByText(/Private messaging is blocked/)).toBeVisible();
   await page.goto(`${origin}/chat/dm/${id}`);
   await expect(page.getByRole('log').getByText('One selected message')).toBeVisible();
-  await page.getByRole('button', { name: 'Chat settings' }).click();
-  await page.getByRole('button', { name: 'Mute Notifications', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Unmute Notifications', exact: true })).toBeVisible();
-  await otherTab.getByRole('button', { name: 'Chat settings' }).click();
-  await expect(otherTab.getByRole('button', { name: 'Unmute Notifications', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Chat settings' }).click();
+  const mutePath = `${origin}/api/chat/dm/${id}/mute`;
+  await expect(await page.request.put(mutePath, { data: { ownerId: 1, muted: true } })).toBeOK();
+  const muted = await otherTab.request.get(mutePath);
+  await expect(muted).toBeOK();
+  expect(await muted.json()).toMatchObject({ muted: true, blocked: true });
   await page.getByRole('button', { name: 'Message actions' }).click();
   await page.getByRole('button', { name: 'Report Message', exact: true }).click();
   await expect(page.getByRole('dialog').getByText(/90 days/)).toBeVisible();
@@ -7014,10 +6999,14 @@ app('members can block, mute, and report a selected private message', async ({ p
   await expect(page.getByRole('alert')).toHaveText('Report limit reached.');
   await page.getByRole('button', { name: 'Submit Report', exact: true }).click();
   await expect(page.getByText('Report submitted.')).toBeVisible();
-  await page.getByRole('button', { name: 'Chat settings' }).click();
+  await page.goto(`${origin}/crew/${id}`);
   await page.getByRole('button', { name: 'Unblock', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Unblock', exact: true }).click();
   await expect(otherTab.getByText(/Private messaging is blocked/)).toHaveCount(0);
+  const unblocked = await otherTab.request.get(mutePath);
+  await expect(unblocked).toBeOK();
+  expect(await unblocked.json()).toMatchObject({ muted: true, blocked: false });
+  await expect(await page.request.put(mutePath, { data: { ownerId: 1, muted: false } })).toBeOK();
 
   await page.goto(`${origin}/admin/reports`);
   await page.getByRole('button', { name: /Boundaries Peer/ }).click();

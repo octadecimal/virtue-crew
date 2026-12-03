@@ -257,28 +257,8 @@
     overflow-wrap: anywhere;
   }
 
-  .chat-selection-actions {
-    @apply flex shrink-0 gap-1;
-  }
-
   .chat-new-message {
-    @apply min-w-0 flex-1;
-  }
-
-  .chat-settings {
-    @apply relative shrink-0;
-  }
-
-  .chat-settings-button {
-    @apply size-[44px] p-0;
-  }
-
-  .chat-settings-menu {
-    @apply absolute left-0 top-full z-20 mt-1 w-52 rounded-lg border border-border bg-card p-1 shadow-lg;
-  }
-
-  .chat-settings-menu > .button {
-    @apply w-full justify-start;
+    @apply shrink-0;
   }
 
   .chat-conversation-text {
@@ -1396,16 +1376,8 @@
     @apply min-w-0 flex-row overflow-x-auto overflow-y-hidden rounded-none border-0 bg-transparent p-0;
   }
 
-  .chat-conversation-strip .chat-selection-actions {
-    @apply order-last;
-  }
-
-  .chat-selection-actions > .chat-new-message, .chat-settings-button {
-    @apply size-[44px] flex-none border-0 bg-transparent p-0 text-muted hover:bg-secondary hover:text-foreground focus-visible:-outline-offset-2;
-  }
-
-  .chat-settings-menu {
-    @apply left-auto right-0;
+  .chat-conversation-strip .chat-new-message {
+    @apply order-last size-[44px] border-0 bg-transparent p-0 text-muted hover:bg-secondary hover:text-foreground focus-visible:-outline-offset-2;
   }
 
   .chat-conversations a {

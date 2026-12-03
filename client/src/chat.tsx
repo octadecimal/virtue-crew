@@ -1,20 +1,20 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, RefObject, SetStateAction, UIEvent, WheelEvent } from 'react';
 import { Link, NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
-import { CalendarDays, Ellipsis, ImagePlus, Pencil, Plus, Reply, Send, Flag, Settings, SmilePlus, Trash2, X } from 'lucide-react';
+import { CalendarDays, Ellipsis, ImagePlus, Pencil, Plus, Reply, Send, Flag, SmilePlus, Trash2, X } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
-import { newClientId, requestError, requireJson, sessionChangeKey, useAction, useResource, type ApiRequest, type RequestOptions } from './api';
+import { newClientId, requestError, requireJson, sessionChangeKey, useResource, type ApiRequest, type RequestOptions } from './api';
 import { isAndroid, nativeResume, urls } from './native';
 import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
 import { BioReminder } from './bio-reminder';
-import { BlockMember, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
+import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
 import { useMeetupEvents, type MeetupSummary } from './meetups';
 import { ModerationReason, reportEvidence } from './moderation';
 import { pushUnavailable } from './notifications';
 import { useReminderDismissal } from './reminders';
 import { photoPrefix, photoTypes } from './profile-photo';
 import { dateRange, localTimestamp } from './time.ts';
-import { Avatar, Button, Feedback, Loading, openDialogs, RequestError } from './ui';
+import { Avatar, Button, Loading, openDialogs, RequestError } from './ui';
 
 const pageSize = 50;
 const maxMessageLength = 2000;
@@ -319,14 +319,10 @@ export function Chat() {
     <div className="chat-layout">
       <div className="chat-sidebar">
         <div className="chat-conversation-strip">
-          {verified && <div className="chat-selection-actions">
-            <Button className="chat-new-message" variant="quiet" aria-haspopup="dialog" aria-label="New Message" title="New Message" onClick={() => {
-              refreshCrew();
-              setSearchMembers(true);
-            }}><Plus size={16} aria-hidden="true" /><span>New Message</span></Button>
-            <ConversationOptions key={settingsPath} path={settingsPath} state={settings.data} api={chatApi} peerId={peerId}
-              viewerId={memberId} refresh={refreshSettings} />
-          </div>}
+          {verified && <Button className="chat-new-message" variant="quiet" aria-haspopup="dialog" aria-label="New Message" title="New Message" onClick={() => {
+            refreshCrew();
+            setSearchMembers(true);
+          }}><Plus size={16} aria-hidden="true" /><span>New Message</span></Button>}
           <nav className="chat-conversations" aria-label="Conversations" ref={chooser}>
             <ChatConversationLink to="/chat" name="Crew Chat" summary={overview?.crew} />
             {conversations.map(conversation => (
@@ -485,28 +481,6 @@ export function ChatConversation() {
   return <ChatThread key={`${viewerId}:${path}`} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
     historyRevision={historyRevision} verified={verified} settings={settings} viewerId={viewerId} peerId={memberId} isAdmin={isAdmin} crewMembers={crewMembers}
     dismissActionsHint={dismissActionsHint} summary={summary} />;
-}
-
-function ConversationOptions({ path, state, api, peerId, viewerId, refresh }: {
-  path: string; state: ConversationSettings | null; api: ApiRequest; peerId?: string; viewerId: number; refresh: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const menu = useId();
-  const action = useAction();
-  return <div className="chat-settings">
-    <Button className="chat-settings-button" variant="quiet" aria-label="Chat settings" title="Chat settings" aria-controls={menu}
-      aria-expanded={open && Boolean(state)} disabled={!state} onClick={() => setOpen(!open)}><Settings size={16} aria-hidden="true" /></Button>
-    <div className="chat-settings-menu" id={menu} hidden={!open || !state}>
-      {state && <>
-        <Button variant="quiet" disabled={action.pending} onClick={() => action.run(async () => {
-          await api(path, { method: 'PUT', body: { ownerId: viewerId, muted: !state.muted } });
-          refresh();
-        })}>{state.muted ? 'Unmute Notifications' : 'Mute Notifications'}</Button>
-        {peerId && <BlockMember peerId={Number(peerId)} state={state} viewerId={viewerId} api={api} refresh={refresh} />}
-        <Feedback action={action} />
-      </>}
-    </div>
-  </div>;
 }
 
 function quoteOf(message: Message): ReplyQuote {
