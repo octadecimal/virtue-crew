@@ -1012,6 +1012,7 @@ app('Meetups prioritizes unanswered proposals and separates history at the meetu
 });
 
 app('Meetups hides Needs Attention when every proposal has an answered RSVP', async ({ app, page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-05T07:30:00Z'));
   const { origin } = app;
   await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
   const { id: viewerId } = await (await page.request.get(origin + '/api/me')).json();
@@ -1022,6 +1023,7 @@ app('Meetups hides Needs Attention when every proposal has an answered RSVP', as
     proposalFitsSchedule: null, durationMinutes: 60, meetingSpot: null,
   })) }));
   await page.goto(origin + '/meetups');
+  await expect(page.getByRole('region', { name: 'Upcoming Meetups', exact: true }).getByRole('link')).toHaveCount(3);
   await expect(page.getByRole('region', { name: 'Needs Attention' })).toHaveCount(0);
 });
 
