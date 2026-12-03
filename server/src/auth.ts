@@ -353,12 +353,6 @@ export class AuthController {
     response.clearCookie(cookieName, cookieOptions(request));
   }
 
-  @Post('admin/database/remove-seeded')
-  @HttpCode(200)
-  removeSeededData(@Req() request: Request, @Body() raw: unknown) {
-    return this.accounts.removeSeededData(request, raw);
-  }
-
   @Post('auth/logout')
   @HttpCode(204)
   async logout(@Req() request: Request, @Res({ passthrough: true }) response: Response) {

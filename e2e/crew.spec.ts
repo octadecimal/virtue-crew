@@ -950,7 +950,23 @@ app('Announcements joins the conversation order and updates the composer when a 
     await expect(row.getByRole('button', { name: 'Reply to message' })).toHaveCount(0);
     await row.getByRole('button', { name: 'Add reaction' }).click();
     await viewer.getByRole('button', { name: 'Thumbs up', exact: true }).click();
-    await expect(row.getByRole('button', { name: /Thumbs up/ })).toHaveAttribute('aria-pressed', 'true');
+    await expect(row.getByRole('button', { name: 'Thumbs up, 1 reaction', exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+    await expect(viewer.getByRole('button', { name: 'Chat actions' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Chat actions' }).click();
+    await page.getByRole('button', { name: 'Create Poll' }).click();
+    const pollForm = page.getByRole('dialog', { name: 'Create Poll' });
+    await pollForm.getByRole('textbox', { name: 'Question' }).fill('Keep the new time?');
+    await pollForm.getByRole('button', { name: 'Create Poll' }).click();
+    const poll = (client: Page) => client.getByRole('log').getByRole('listitem').filter({ hasText: 'Keep the new time?' });
+    await expect(poll(viewer).getByText('Results appear when the poll closes.')).toBeVisible();
+    await poll(viewer).getByRole('button', { name: 'Yes', exact: true }).click();
+    await expect(poll(viewer).getByRole('button', { name: 'Yes', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(poll(page).getByText('1 vote', { exact: true })).toBeVisible();
+    await expect(poll(page).getByRole('button', { name: 'Yes', exact: true })).toHaveAttribute('aria-pressed', 'false');
+    await poll(page).getByRole('button', { name: 'Close Poll' }).click();
+    await page.getByRole('alertdialog', { name: 'Close Poll?' }).getByRole('button', { name: 'Close Poll' }).click();
+    await expect(poll(viewer).getByRole('button', { name: 'Yes, 1 vote' })).toBeDisabled();
 
     const changeRole = (isAdmin: boolean) => context.request.patch(`${origin}/api/admin/members/${id}`, { data: { isAdmin } });
     await expect(await changeRole(true)).toBeOK();
@@ -2281,12 +2297,127 @@ app('crew profile controls share my selected contact details from the page and c
   }
 });
 
+app('chat polls preserve the draft, update privately on each device, and show final totals', async ({ app, page, context, appBrowser }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await using voter = await appBrowser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await createViewer(page, voter, origin, 'poll-ui-voter', 'Poll Voter');
+  await Promise.all([page.goto(`${origin}/chat`), voter.goto(`${origin}/chat`)]);
+  const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+  const actions = page.getByRole('button', { name: 'Chat actions' });
+  const dialog = page.getByRole('dialog', { name: 'Create Poll' });
+  const openPoll = async () => {
+    await actions.click();
+    await page.getByRole('button', { name: 'Create Poll', exact: true }).click();
+    await expect(dialog.getByRole('textbox', { name: 'Question' })).toBeFocused();
+  };
+  await draft.fill('A separate draft');
+  await actions.press('Enter');
+  const pollAction = page.getByRole('button', { name: 'Create Poll', exact: true });
+  const upload = page.getByRole('button', { name: 'Upload Image' });
+  await expect(pollAction).toBeFocused();
+  expect((await boundingBox(pollAction)).y).toBeLessThan((await boundingBox(upload)).y);
+  expect((await boundingBox(upload)).y).toBeLessThan((await boundingBox(actions)).y);
+  await pollAction.press('Tab');
+  await expect(upload).toBeFocused();
+  await upload.press('Escape');
+  await expect(upload).toBeHidden();
+  await expect(actions).toBeFocused();
+  await actions.click();
+  await draft.click();
+  await expect(upload).toBeHidden();
+
+  await openPoll();
+  await expect(dialog.getByRole('textbox', { name: 'Option 1' })).toHaveValue('Yes');
+  await expect(dialog.getByRole('textbox', { name: 'Option 2' })).toHaveValue('No');
+  const liveResults = dialog.getByRole('checkbox', { name: 'Show results while voting is open' });
+  await expect(liveResults).not.toBeChecked();
+  await expect(dialog.getByText('Individual votes aren’t shown to other members.')).toBeVisible();
+  await dialog.getByRole('textbox', { name: 'Question' }).fill('Meet on Saturday?');
+  await dialog.getByRole('button', { name: 'Create Poll', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(actions).toBeFocused();
+  await expect(draft).toHaveText('A separate draft');
+  const saturday = (client: Page) => client.getByRole('log').getByRole('listitem').filter({ hasText: 'Meet on Saturday?' });
+  await expect(saturday(voter).getByText('Results appear when the poll closes.')).toBeVisible();
+  await saturday(voter).getByRole('button', { name: 'Yes', exact: true }).click();
+  await expect(saturday(voter).getByRole('button', { name: 'Yes', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(saturday(page).getByRole('button', { name: 'Yes', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  for (const client of [page, voter]) {
+    await expect(saturday(client).getByText('1 vote', { exact: true })).toBeVisible();
+    await expect(saturday(client).locator('.chat-poll-bar, .chat-poll-count')).toHaveCount(0);
+  }
+  const confirmation = page.getByRole('alertdialog', { name: 'Close Poll?' });
+  await saturday(page).getByRole('button', { name: 'Close Poll' }).click();
+  await confirmation.getByRole('button', { name: 'Close Poll' }).click();
+  await expect(saturday(voter).getByRole('button', { name: 'Yes, 1 vote' })).toBeDisabled();
+  await expect(saturday(voter).getByRole('button', { name: 'No, 0 votes' })).toBeDisabled();
+  await expect(saturday(voter).getByText('Results appear when the poll closes.')).toHaveCount(0);
+
+  await openPoll();
+  await dialog.getByRole('textbox', { name: 'Question' }).fill('Pick a venue');
+  await dialog.getByRole('textbox', { name: 'Option 1' }).fill('Park');
+  const second = dialog.getByRole('textbox', { name: 'Option 2' });
+  await second.fill('  PARK ');
+  const create = dialog.getByRole('button', { name: 'Create Poll', exact: true });
+  await expect(create).toBeDisabled();
+  await second.fill('Beach');
+  await dialog.getByRole('button', { name: 'Add Option' }).click();
+  const third = dialog.getByRole('textbox', { name: 'Option 3' });
+  await expect(third).toBeFocused();
+  await expect(create).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Remove option 3' }).click();
+  await expect(third).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Add Option' }).click();
+  await third.fill('Trail');
+  await liveResults.check();
+
+  await page.route('**/api/chat/crew/messages', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    await expect(await route.fetch()).toBeOK();
+    await route.fulfill({ status: 503, json: { message: 'Try posting again' } });
+  });
+  await create.click();
+  await expect(dialog.getByText('Try posting again')).toBeVisible();
+  await page.unroute('**/api/chat/crew/messages');
+  await create.click();
+  await expect(dialog).toBeHidden();
+  await expect(draft).toHaveText('A separate draft');
+  const venue = (client: Page) => client.getByRole('log').getByRole('listitem').filter({ hasText: 'Pick a venue' });
+  await expect(venue(page)).toHaveCount(1);
+  await expect(venue(page).getByRole('button', { name: 'Edit message' })).toHaveCount(0);
+  await expect(venue(voter).getByRole('button', { name: 'Close Poll' })).toHaveCount(0);
+  await venue(voter).getByRole('button', { name: 'Trail, 0 votes' }).click();
+  await expect(venue(voter).getByRole('button', { name: 'Trail, 1 vote' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(venue(page).getByRole('button', { name: 'Trail, 1 vote' })).toHaveAttribute('aria-pressed', 'false');
+  await venue(voter).getByRole('button', { name: 'Park, 0 votes' }).click();
+  await expect(venue(page).getByRole('button', { name: 'Park, 1 vote' })).toBeVisible();
+  await venue(voter).getByRole('button', { name: 'Withdraw Vote' }).click();
+  await expect(venue(page).getByRole('button', { name: 'Park, 0 votes' })).toBeVisible();
+  await venue(voter).getByRole('button', { name: 'Beach, 0 votes' }).click();
+  await expect(venue(page).getByRole('button', { name: 'Beach, 1 vote' })).toBeVisible();
+  await voter.reload();
+  await expect(venue(voter).getByRole('button', { name: 'Beach, 1 vote' })).toHaveAttribute('aria-pressed', 'true');
+
+  await venue(page).getByRole('button', { name: 'Close Poll' }).click();
+  await confirmation.getByRole('button', { name: 'Cancel' }).click();
+  await expect(venue(page).getByRole('button', { name: 'Close Poll' })).toBeVisible();
+  await venue(page).getByRole('button', { name: 'Close Poll' }).click();
+  await confirmation.getByRole('button', { name: 'Close Poll' }).click();
+  await expect(venue(voter).getByText('Poll Closed · 1 vote')).toBeVisible();
+  await expect(venue(voter).getByRole('button', { name: 'Beach, 1 vote' })).toBeDisabled();
+  await expect(venue(voter).getByRole('button', { name: 'Withdraw Vote' })).toHaveCount(0);
+});
+
 app('chat keeps a pending photo selection through session verification', async ({ app, page, context }) => {
   await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(`${app.origin}/chat`);
-  const selection = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Attach photo' }).click();
-  const chooser = await selection;
+  const openUpload = async () => {
+    await page.getByRole('button', { name: 'Chat actions' }).click();
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Upload Image' }).click()]);
+    return chooser;
+  };
+  const chooser = await openUpload();
 
   const verifying = Promise.withResolvers<void>();
   const allowVerification = Promise.withResolvers<void>();
@@ -2316,9 +2447,7 @@ app('chat keeps a pending photo selection through session verification', async (
     username: 'picker-peer', password, displayName: 'Picker Peer',
   } });
   await expect(peerResponse).toBeOK();
-  const nextSelection = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Attach photo' }).click();
-  const previousInput = (await nextSelection).element();
+  const previousInput = (await openUpload()).element();
   await page.getByRole('button', { name: 'New Message' }).click();
   await page.getByRole('dialog', { name: 'New Message' }).getByRole('searchbox').fill('Picker Peer');
   await page.getByRole('dialog', { name: 'New Message' }).getByRole('link', { name: 'Picker Peer' }).click();
@@ -2326,9 +2455,7 @@ app('chat keeps a pending photo selection through session verification', async (
   await expect.poll(() => previousInput.evaluate(input => input.isConnected)).toBe(false);
   await expect(page.getByAltText('Photo to send')).toHaveCount(0);
 
-  const expiredSelection = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Attach photo' }).click();
-  const expiredInput = (await expiredSelection).element();
+  const expiredInput = (await openUpload()).element();
   await page.route('**/api/me', route => route.fulfill({ status: 401, json: { message: 'Sign in required.' } }), { times: 1 });
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
@@ -2340,8 +2467,8 @@ app('chat photos can be removed and viewed without overflow', async ({ app, page
   await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.setViewportSize({ width: 390, height: 700 });
   await page.goto(`${app.origin}/chat`);
-  const attach = page.getByRole('button', { name: 'Attach photo' });
-  await expect(attach).toHaveAttribute('title', 'Attach photo');
+  const attach = page.getByRole('button', { name: 'Chat actions' });
+  await expect(attach).toHaveAttribute('title', 'Chat actions');
   await expect(attach).toHaveText('');
   const send = page.getByRole('button', { name: 'Send', exact: true });
   await expect(send).toHaveAttribute('title', 'Send');
@@ -2359,12 +2486,13 @@ app('chat photos can be removed and viewed without overflow', async ({ app, page
       canvas.getContext('2d')!.fillRect(0, 0, w, h);
       return canvas.toDataURL('image/png').split(',')[1];
     }, [width, height]);
-    const input = page.locator('input[type=file]');
-    await input.setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(data, 'base64') });
+    await attach.click();
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Upload Image' }).click()]);
+    await chooser.setFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(data, 'base64') });
     await expect(page.getByAltText('Photo to send')).toBeVisible();
     await page.getByRole('button', { name: 'Remove photo' }).click();
     await expect(page.getByAltText('Photo to send')).toHaveCount(0);
-    await input.setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(data, 'base64') });
+    await page.locator('input[type=file]').setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(data, 'base64') });
     if (index === 0) {
       await page.route('**/api/chat/crew/messages', route => route.request().method() === 'POST'
         ? route.fulfill({ status: 503, json: { message: 'Upload failed' } }) : route.fallback());
@@ -2519,7 +2647,7 @@ app('the touch chat composer adds a line with Enter and sends only when Send is 
     await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
     await page.goto(`${app.origin}/chat`);
     const draft = page.getByRole('textbox', { name: 'Message', exact: true });
-    const attach = page.getByRole('button', { name: 'Attach photo', exact: true });
+    const attach = page.getByRole('button', { name: 'Chat actions', exact: true });
     const send = page.getByRole('button', { name: 'Send', exact: true });
     const [attachmentBox, draftBox, sendBox] = await Promise.all([attach, draft, send].map(boundingBox));
     expect(attachmentBox.x + attachmentBox.width).toBeLessThan(draftBox.x);
@@ -4272,6 +4400,13 @@ app('installed Android shows native notification help without browser installati
   await page.goto(`${app.origin}/chat`);
   await expect(page.getByRole('navigation', { name: 'Conversations' })).toBeVisible();
   await expect(install).toHaveCount(0);
+  await page.getByRole('button', { name: 'Chat actions' }).click();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Upload Image' }).click()]);
+  await chooser.setFiles({
+    name: 'starburst.png', mimeType: 'image/png',
+    buffer: await readFile(join(__dirname, '../client/public/icons/virtue-crew-starburst-32.png')),
+  });
+  await expect(page.getByAltText('Photo to send')).toBeVisible();
   await page.goto(`${app.origin}/profile#notifications`);
   const settings = page.getByRole('region', { name: 'Notifications', exact: true });
   await expect(settings).toContainText('Notifications are blocked in Android settings.');
