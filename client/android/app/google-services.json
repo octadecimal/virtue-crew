@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "943318165489",
+    "project_id": "virtue-crew",
+    "storage_bucket": "virtue-crew.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:943318165489:android:5535aa9442d60c8e720650",
+        "android_client_info": {
+          "package_name": "com.virtuecrew.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBzt_7Ck4OY-1yrH-ON4vkl9bp3u3b9b6Y"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:943318165489:android:7854d208645b2561720650",
+        "android_client_info": {
+          "package_name": "com.virtuecrew.app.debug"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBzt_7Ck4OY-1yrH-ON4vkl9bp3u3b9b6Y"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

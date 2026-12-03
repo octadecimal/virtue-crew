@@ -1125,7 +1125,7 @@ app('chat shows unread counts on both layouts and resumes a long direct conversa
   await expect(threadLink(page)).toHaveAccessibleDescription('');
 });
 
-app('mobile chat keeps New Message pinned beside scrolling conversations', async ({ app, context, appBrowser }) => {
+app('mobile chat keeps only New Message pinned beside scrolling conversations', async ({ app, context, appBrowser }) => {
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   for (const firstName of ['Alex', 'Morgan', 'Jordan', 'Casey']) {
@@ -1150,6 +1150,10 @@ app('mobile chat keeps New Message pinned beside scrolling conversations', async
   await expect(conversations.getByRole('link')).toHaveCount(5);
   await expect(open).toBeVisible();
   await expect(open).toHaveAttribute('title', 'New Message');
+  const toolbarButtons = phone.locator('.chat-conversation-strip').getByRole('button');
+  await expect(toolbarButtons).toHaveCount(1);
+  await expect(phone.getByRole('button', { name: 'Chat settings', exact: true })).toHaveCount(0);
+  await expect(phone.getByRole('button', { name: 'Conversation options' })).toHaveCount(0);
 
   for (const width of [390, 320]) {
     await phone.setViewportSize({ width, height: 700 });
@@ -1175,6 +1179,7 @@ app('mobile chat keeps New Message pinned beside scrolling conversations', async
   await search.fill('Casey');
   await dialog.getByRole('link', { name: recipient.displayName }).tap();
   await expect(phone).toHaveURL(`${origin}/chat/dm/${recipient.id}`);
+  await expect(toolbarButtons).toHaveCount(1);
   await expect(phone.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
   await expect(dialog).toBeHidden();
 });
@@ -2276,6 +2281,61 @@ app('crew profile controls share my selected contact details from the page and c
   }
 });
 
+app('chat keeps a pending photo selection through session verification', async ({ app, page, context }) => {
+  await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${app.origin}/chat`);
+  const selection = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Attach photo' }).click();
+  const chooser = await selection;
+
+  const verifying = Promise.withResolvers<void>();
+  const allowVerification = Promise.withResolvers<void>();
+  await page.route('**/api/me', async route => {
+    verifying.resolve();
+    await allowVerification.promise;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await verifying.promise;
+    await expect(page.getByRole('log', { name: 'Message history' })).toHaveCount(0);
+    expect(await chooser.element().evaluate(input => input.isConnected)).toBe(true);
+    await chooser.setFiles({
+      name: 'starburst.png', mimeType: 'image/png',
+      buffer: await readFile(join(__dirname, '../client/public/icons/virtue-crew-starburst-32.png')),
+    });
+    await expect(page.getByAltText('Photo to send')).toHaveCount(0);
+  } finally {
+    allowVerification.resolve();
+  }
+  await expect(page.getByAltText('Photo to send')).toBeVisible();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'View photo' })).toBeVisible();
+
+  const peerResponse = await context.request.post(`${app.origin}/api/admin/members`, { data: {
+    username: 'picker-peer', password, displayName: 'Picker Peer',
+  } });
+  await expect(peerResponse).toBeOK();
+  const nextSelection = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Attach photo' }).click();
+  const previousInput = (await nextSelection).element();
+  await page.getByRole('button', { name: 'New Message' }).click();
+  await page.getByRole('dialog', { name: 'New Message' }).getByRole('searchbox').fill('Picker Peer');
+  await page.getByRole('dialog', { name: 'New Message' }).getByRole('link', { name: 'Picker Peer' }).click();
+  await expect(page).toHaveURL(/\/chat\/dm\/[1-9]\d*$/);
+  await expect.poll(() => previousInput.evaluate(input => input.isConnected)).toBe(false);
+  await expect(page.getByAltText('Photo to send')).toHaveCount(0);
+
+  const expiredSelection = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Attach photo' }).click();
+  const expiredInput = (await expiredSelection).element();
+  await page.route('**/api/me', route => route.fulfill({ status: 401, json: { message: 'Sign in required.' } }), { times: 1 });
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  await expect.poll(() => expiredInput.evaluate(input => input.isConnected)).toBe(false);
+  await expect(page.getByAltText('Photo to send')).toHaveCount(0);
+});
+
 app('chat photos can be removed and viewed without overflow', async ({ app, page, context }) => {
   await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.setViewportSize({ width: 390, height: 700 });
@@ -2921,10 +2981,13 @@ app('a DM becomes unavailable when its recipient is deactivated', async ({ app, 
   }
 });
 
-app('members can open the privacy policy from Profile or a direct link', async ({ app, page }) => {
+app('privacy and account deletion are public even when session lookup fails', async ({ app, page }) => {
+  let sessionRequests = 0;
+  await page.route(`${app.origin}/api/me`, route => {
+    sessionRequests++;
+    return route.fulfill({ status: 503, json: { message: 'Session service unavailable.' } });
+  });
   await page.goto(`${app.origin}/privacy`);
-  await expect(page).toHaveURL(`${app.origin}/login?next=%2Fprivacy`);
-  await signIn(page, username);
   await expect(page).toHaveURL(`${app.origin}/privacy`);
   const main = page.getByRole('main');
   await expect(main.getByRole('heading', { name: 'Privacy policy', level: 1 })).toBeVisible();
@@ -2936,13 +2999,64 @@ app('members can open the privacy policy from Profile or a direct link', async (
   await expect(main.getByText(/main reason we keep this log is to help prevent abuse.*reports impersonation/i)).toBeVisible();
   await expect(main.getByText(/only crew administrators can review the last 90 days/i)).toBeVisible();
   await expect(main.getByRole('heading', { name: 'Privacy limitations', level: 2 })).toBeVisible();
-  await main.getByRole('link', { name: 'Back to Profile' }).click();
-  await expect(page).toHaveURL(`${app.origin}/profile`);
+  await expect(main.getByRole('link', { name: 'virtuecrewapp@gmail.com', exact: true })).toHaveAttribute('href', 'mailto:virtuecrewapp@gmail.com');
+  await main.getByRole('link', { name: 'Account deletion', exact: true }).click();
+  await expect(page).toHaveURL(`${app.origin}/account-deletion`);
+  await expect(main.getByRole('heading', { name: 'Delete your Virtue Crew account', level: 1 })).toBeVisible();
+  await expect(main.getByRole('link', { name: 'Sign in to delete your account' })).toHaveAttribute('href', '/login?next=%2Fprofile%23account');
+  await expect(main.getByRole('link', { name: 'Email a deletion request' })).toHaveAttribute('href',
+    'mailto:virtuecrewapp@gmail.com?subject=Virtue%20Crew%20account%20deletion');
+  await expect(main.getByText(/do not send your password/i)).toBeVisible();
+  await page.reload();
+  await expect(main.getByRole('heading', { name: 'Delete your Virtue Crew account', level: 1 })).toBeVisible();
+  expect(sessionRequests).toBe(0);
+  await page.unroute(`${app.origin}/api/me`);
+  await main.getByRole('link', { name: 'Back to Virtue Crew' }).click();
+  await expect(page).toHaveURL(`${app.origin}/login?next=%2F`);
+  await page.goto(`${app.origin}/account-deletion`);
+  await main.getByRole('link', { name: 'Sign in to delete your account' }).click();
+  await signIn(page, username);
+  await expect(page).toHaveURL(`${app.origin}/profile#account`);
   await expect(main.getByRole('heading', { name: 'Your profile', level: 1 })).toBeVisible();
+  await expect(main.getByRole('button', { name: 'Delete my account', exact: true })).toBeVisible();
   await openProfileTab(page, 'Privacy');
   await main.getByRole('link', { name: 'Read the privacy policy' }).click();
   await expect(page).toHaveURL(`${app.origin}/privacy`);
   await expect(main.getByRole('heading', { name: 'Privacy policy', level: 1 })).toBeVisible();
+});
+
+app('Android cold and warm app links retain their destination through sign-in', async ({ app, page }) => {
+  const website = 'https://www.virtue-crew.com';
+  const sessionLookup = Promise.withResolvers<void>();
+  await page.route(`${website}/api/**`, async route => {
+    if (route.request().url() === `${website}/api/me`) await sessionLookup.promise;
+    await route.fulfill({ status: 401, json: { message: 'Sign in to continue.' }, headers: {
+      'Access-Control-Allow-Origin': app.origin, 'Access-Control-Allow-Credentials': 'true',
+    } });
+  });
+  await page.addInitScript(launchUrl => {
+    let openLink: ((event: { url: string }) => void) | undefined;
+    window.addEventListener('test:android-app-link', event => openLink?.({ url: (event as CustomEvent<string>).detail }));
+    Object.assign(window, { androidBridge: {}, Capacitor: {
+      PluginHeaders: [{ name: 'App', methods: [
+        { name: 'getLaunchUrl', rtype: 'promise' }, { name: 'addListener' }, { name: 'removeListener', rtype: 'promise' },
+      ] }],
+      nativePromise: (_plugin: string, method: string) => Promise.resolve(method === 'getLaunchUrl' ? { url: launchUrl } : {}),
+      nativeCallback: (_plugin: string, _method: string, options: { eventName: string }, callback: typeof openLink) => {
+        if (options.eventName === 'appUrlOpen') openLink = callback;
+        return 'app-listener';
+      },
+    } });
+  }, `${website}/meetups/42`);
+  try {
+    await page.goto(app.origin);
+    await expect(page).toHaveURL(`${app.origin}/meetups/42`);
+  } finally {
+    sessionLookup.resolve();
+  }
+  await expect(page).toHaveURL(`${app.origin}/login?next=%2Fmeetups%2F42`);
+  await page.evaluate(url => window.dispatchEvent(new CustomEvent('test:android-app-link', { detail: url })), `${website}/chat/announcements`);
+  await expect(page).toHaveURL(`${app.origin}/login?next=%2Fchat%2Fannouncements`);
 });
 
 app('Meetups keeps the list visible and the profile reminder can be dismissed for this tab', async ({ app, page, context }) => {
@@ -4116,6 +4230,52 @@ app('notification guidance follows the device and available capabilities', async
   await page.goto(`${app.origin}/setup`);
   await expect(page.getByRole('heading', { name: 'Notifications', level: 1 })).toBeVisible();
   await expect(page.getByRole('main').getByRole('listitem')).toHaveCount(6);
+});
+
+app('installed Android shows native notification help without browser installation reminders', async ({ app, page }) => {
+  const website = 'https://www.virtue-crew.com';
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.route(`${website}/api/**`, async route => {
+    const { pathname, search } = new URL(route.request().url());
+    const method = route.request().method();
+    const cors = { 'Access-Control-Allow-Origin': app.origin, 'Access-Control-Allow-Credentials': 'true',
+      'Access-Control-Allow-Headers': 'content-type,x-notification-member-id,x-chat-member-id',
+      'Access-Control-Allow-Methods': 'GET, POST' };
+    if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    if (pathname === '/api/notifications/native/status') return route.fulfill({ headers: cors, json: { available: true, categories: [] } });
+    if (pathname === '/api/notifications/prompt') return route.fulfill({ headers: cors, json: { show: false } });
+    if (pathname.startsWith('/api/chat/socket.io') || pathname === '/api/meetups/events') {
+      return route.fulfill({ status: 503, headers: cors });
+    }
+    if (method !== 'GET') return route.fulfill({ status: 204, headers: cors });
+    const response = await page.request.get(app.origin + pathname + search);
+    await route.fulfill({ response, headers: { ...response.headers(), ...cors } });
+  });
+  await page.addInitScript(() => {
+    Math.random = () => .99;
+    Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Linux; Android 14)' });
+    Object.defineProperty(Notification, 'permission', { value: 'denied' });
+    Object.assign(window, { androidBridge: {}, Capacitor: {
+      PluginHeaders: [
+        { name: 'App', methods: [{ name: 'getLaunchUrl', rtype: 'promise' }, { name: 'addListener' }, { name: 'removeListener', rtype: 'promise' }] },
+        { name: 'NativeNotifications', methods: ['permission', 'getBinding', 'consumeTap'].map(name => ({ name, rtype: 'promise' })) },
+      ],
+      nativePromise: (_plugin: string, method: string) => Promise.resolve(method === 'permission' ? { state: 'denied' } : {}),
+      nativeCallback: () => 'test-native-listener',
+    } });
+  });
+
+  await page.goto(`${app.origin}/meetups`);
+  await expect(page.getByRole('link', { name: 'Organize a meetup' })).toBeVisible();
+  const install = page.getByRole('region', { name: 'Install Virtue Crew' });
+  await expect(install).toHaveCount(0);
+  await page.goto(`${app.origin}/chat`);
+  await expect(page.getByRole('navigation', { name: 'Conversations' })).toBeVisible();
+  await expect(install).toHaveCount(0);
+  await page.goto(`${app.origin}/profile#notifications`);
+  const settings = page.getByRole('region', { name: 'Notifications', exact: true });
+  await expect(settings).toContainText('Notifications are blocked in Android settings.');
+  await expect(settings).not.toContainText(/Chrome|Add to Home Screen|Site settings/);
 });
 
 app('notification switches request permission only when enabled and save device choices', async ({ app, page }) => {
@@ -6953,7 +7113,7 @@ app('members can block, mute, and report a selected private message', async ({ p
   })).toBeOK();
   await using otherTab = await page.context().newPage();
   await otherTab.goto(`${origin}/chat/dm/${id}`);
-  await expect(otherTab.getByRole('button', { name: 'Conversation options' })).toBeVisible();
+  await expect(otherTab.getByRole('log').getByText('One selected message')).toBeVisible();
   await page.goto(`${origin}/crew/${id}`);
   await expect(page.getByText('boundary@example.test')).toBeVisible();
   await page.getByRole('button', { name: 'Block', exact: true }).click();
@@ -6963,12 +7123,11 @@ app('members can block, mute, and report a selected private message', async ({ p
   await expect(otherTab.getByText(/Private messaging is blocked/)).toBeVisible();
   await page.goto(`${origin}/chat/dm/${id}`);
   await expect(page.getByRole('log').getByText('One selected message')).toBeVisible();
-  await page.getByRole('button', { name: 'Conversation options' }).click();
-  await page.getByRole('button', { name: 'Mute Notifications', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Unmute Notifications', exact: true })).toBeVisible();
-  await otherTab.getByRole('button', { name: 'Conversation options' }).click();
-  await expect(otherTab.getByRole('button', { name: 'Unmute Notifications', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Conversation options' }).click();
+  const mutePath = `${origin}/api/chat/dm/${id}/mute`;
+  await expect(await page.request.put(mutePath, { data: { ownerId: 1, muted: true } })).toBeOK();
+  const muted = await otherTab.request.get(mutePath);
+  await expect(muted).toBeOK();
+  expect(await muted.json()).toMatchObject({ muted: true, blocked: true });
   await page.getByRole('button', { name: 'Message actions' }).click();
   await page.getByRole('button', { name: 'Report Message', exact: true }).click();
   await expect(page.getByRole('dialog').getByText(/90 days/)).toBeVisible();
@@ -6978,10 +7137,14 @@ app('members can block, mute, and report a selected private message', async ({ p
   await expect(page.getByRole('alert')).toHaveText('Report limit reached.');
   await page.getByRole('button', { name: 'Submit Report', exact: true }).click();
   await expect(page.getByText('Report submitted.')).toBeVisible();
-  await page.getByRole('button', { name: 'Conversation options' }).click();
+  await page.goto(`${origin}/crew/${id}`);
   await page.getByRole('button', { name: 'Unblock', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Unblock', exact: true }).click();
   await expect(otherTab.getByText(/Private messaging is blocked/)).toHaveCount(0);
+  const unblocked = await otherTab.request.get(mutePath);
+  await expect(unblocked).toBeOK();
+  expect(await unblocked.json()).toMatchObject({ muted: true, blocked: false });
+  await expect(await page.request.put(mutePath, { data: { ownerId: 1, muted: false } })).toBeOK();
 
   await page.goto(`${origin}/admin/reports`);
   await page.getByRole('button', { name: /Boundaries Peer/ }).click();

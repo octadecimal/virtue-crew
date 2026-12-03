@@ -1,10 +1,13 @@
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { requestError, requireJson, useAction, type ApiRequest } from './api';
-import { deviceTimeZone } from './time';
+import { isAndroid, nativeResume } from './native';
+import { loadAndroidPreferences, loadNativeNotificationStatus, saveAndroidPreference, saveAndroidTiming } from './native-notifications';
 import { automaticDialogBlockers, Button, Feedback, Field, Setting } from './ui';
+import { deviceTimeZone } from './time';
 
 const workerPath = '/notification-worker.js';
+const androidNotificationsUnavailable = 'Android notifications are currently unavailable.';
 export const notificationSummary = 'Want a heads-up when someone messages you, needs your RSVP, or a meetup is about to start? Choose what you’d like to hear about. You can change these anytime in Profile Settings.';
 
 const groups = [
@@ -30,8 +33,8 @@ const groups = [
 type NotificationCategory = typeof groups[number][1][number][0];
 type NotificationPreference = NotificationCategory | 'all';
 type TimingSchedule = { quietHours: { from: string; until: string } | null; checkinTimes: [string, string] };
-type NotificationTiming = TimingSchedule & { snoozeUntil: number | null };
-type TimingUpdate = Partial<NotificationTiming> & { pauseHours?: 1 | 24 };
+export type NotificationTiming = TimingSchedule & { snoozeUntil: number | null };
+export type TimingUpdate = Partial<NotificationTiming> & { pauseHours?: 1 | 24 };
 type NotificationStatus = { categories: NotificationCategory[]; timing?: NotificationTiming; occupied?: boolean };
 const defaultTiming: NotificationTiming = { quietHours: null, checkinTimes: ['08:30', '18:30'], snoozeUntil: null };
 type NotificationDevice = { publicKey: string; registration: ServiceWorkerRegistration; subscription: PushSubscription | null };
@@ -58,6 +61,11 @@ export function NotificationPrompt({ api, memberId, paused }: { api: ApiRequest;
         checking = true;
         const now = Date.now();
         try {
+          if (isAndroid && !(await loadNativeNotificationStatus(api, memberId, signal)).available) {
+            if (!signal.aborted) prompt.nextCheck = now + hour;
+            return;
+          }
+          if (signal.aborted) return;
           const result = await api<{ show: boolean }>('/notifications/prompt', {
             method: 'POST', headers: { 'X-Notification-Member-Id': String(memberId) }, signal,
           });
@@ -127,6 +135,7 @@ function deniedGuidance() {
 }
 
 export function pushUnavailable() {
+  if (isAndroid) return '';
   if (!window.isSecureContext) return 'Notifications require a secure connection. Open this site using HTTPS and try again.';
   if (needsIosInstall()) return 'To get notifications on this device, add Virtue Crew to your Home Screen and open it from there.';
   if (!navigator.serviceWorker || !window.PushManager || !window.Notification) {
@@ -137,6 +146,7 @@ export function pushUnavailable() {
 }
 
 export async function clearDeviceNotifications() {
+  if (isAndroid) return;
   const registration = await navigator.serviceWorker?.getRegistration(workerPath);
   if (!registration) return;
   await Promise.allSettled([
@@ -146,7 +156,9 @@ export async function clearDeviceNotifications() {
 }
 
 export function useNotifications(api: ApiRequest, memberId: number, active = true, onSaved?: () => void) {
-  const unavailable = active ? pushUnavailable() : '';
+  const [android, setAndroid] = useState<{ available: boolean; bindingId?: string; permissionWarning: string }>();
+  const webUnavailable = active && !isAndroid ? pushUnavailable() : '';
+  const unavailable = active && android?.available === false ? androidNotificationsUnavailable : webUnavailable;
   const [device, setDevice] = useState<NotificationDevice | null>(null);
   const [categories, setCategories] = useState<NotificationCategory[]>([]);
   const [timing, setTiming] = useState(defaultTiming);
@@ -157,10 +169,19 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
   const timingAction = useAction();
 
   useEffect(() => {
-    if (!active || unavailable) return;
+    if (!active || webUnavailable) return;
     const controller = new AbortController();
     const { signal } = controller;
     async function load() {
+      if (isAndroid) {
+        const settings = await loadAndroidPreferences<NotificationCategory>(api, memberId, signal);
+        if (!signal.aborted && settings) {
+          setAndroid({ ...settings.status, permissionWarning: settings.permissionWarning });
+          setCategories(settings.categories);
+          setTiming(settings.status.timing ?? defaultTiming);
+        }
+        return;
+      }
       const [key, registration] = await Promise.all([
         api<{ publicKey: string }>('/notifications/key', { signal }),
         navigator.serviceWorker.register(workerPath).then(() => navigator.serviceWorker.ready),
@@ -180,12 +201,34 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
       if (!signal.aborted) setLoadError(requestError(error).message);
     });
     return () => controller.abort();
-  }, [active, api, unavailable, revision]);
+  }, [active, api, memberId, webUnavailable, revision]);
+
+  useEffect(() => {
+    if (!active || !isAndroid) return;
+    const refresh = () => { setLoadError(''); setRevision(value => value + 1); };
+    window.addEventListener(nativeResume, refresh);
+    return () => window.removeEventListener(nativeResume, refresh);
+  }, [active]);
 
   function setCategory(category: NotificationPreference, enabled: boolean) {
-    if (!device) return;
+    if (!device && !android) return;
     change.run(async () => {
       setChangedCategory(category);
+      if (android) {
+        try {
+          const saved = await saveAndroidPreference<NotificationCategory>(api, memberId, category, enabled, android.bindingId);
+          if (!enabled && !saved.categories.length) {
+            timingAction.clear();
+            return 'Notifications are off. Timing was reset.';
+          }
+          onSaved?.();
+          return '';
+        } finally {
+          setRevision(value => value + 1);
+        }
+        return;
+      }
+      if (!device) return;
       let subscription = device.subscription;
       if (enabled) {
         let permission = Notification.permission;
@@ -212,16 +255,17 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
       }
       onSaved?.();
       return '';
-    }, message => message);
+    }, message => message ?? '');
   }
 
   function saveTiming(update: TimingUpdate, feedback: string, onSave?: () => void) {
     const subscription = device?.subscription;
-    if (!subscription) return;
+    const bindingId = android?.bindingId;
+    if (!subscription && !bindingId) return;
     timingAction.run(async () => {
-      const saved = requireJson(await api<NotificationStatus>('/notifications/timing', {
+      const saved = bindingId ? await saveAndroidTiming(api, memberId, bindingId, update) : requireJson(await api<NotificationStatus>('/notifications/timing', {
         method: 'POST', headers: { 'X-Notification-Member-Id': String(memberId) },
-        body: { endpoint: subscription.endpoint, ...update },
+        body: { endpoint: subscription?.endpoint, ...update },
       }));
       setTiming(saved.timing ?? defaultTiming);
       onSave?.();
@@ -231,7 +275,9 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
   return {
     categories, setCategory, changedCategory, action: change, unavailable, loadError,
     timing, timingAction, saveTiming,
-    loading: !device && !unavailable && !loadError,
+    loading: !device && !android && !unavailable && !loadError,
+    permissionWarning: android?.permissionWarning,
+    canDisableUnavailable: Boolean(android?.bindingId),
     retry() {
       setLoadError('');
       setRevision(revision + 1);
@@ -240,8 +286,9 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
 }
 
 export function NotificationSettings({ notifications, title, disabled }: { notifications: ReturnType<typeof useNotifications>; title?: boolean; disabled?: boolean }) {
-  const { categories, setCategory, changedCategory, action, unavailable, loadError, loading, retry } = notifications;
-  const controlsDisabled = disabled || Boolean(unavailable || loadError) || loading || action.pending || notifications.timingAction.pending;
+  const { categories, setCategory, changedCategory, action, unavailable, loadError, loading, retry,
+    permissionWarning, canDisableUnavailable } = notifications;
+  const controlsDisabled = disabled || Boolean(loadError) || loading || action.pending || notifications.timingAction.pending;
   const GroupHeading = title ? 'h3' : 'h2';
   const resetDescription = useId();
   return (
@@ -252,7 +299,7 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
       </>}
       {unavailable && <div className="note mt-3">
         <p>{unavailable}</p>
-        {window.isSecureContext && needsIosInstall() && <>
+        {!isAndroid && window.isSecureContext && needsIosInstall() && <>
           <p className="mt-2">Notifications require iOS or iPadOS 16.4 or later.</p>
           <ol className="list-decimal ml-5 mt-2 space-y-1">
             <li>Open Virtue Crew in Safari.</li>
@@ -264,7 +311,8 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
           </ol>
         </>}
       </div>}
-      {!unavailable && window.Notification?.permission === 'denied' && <p className="note mt-3">{deniedGuidance()}</p>}
+      {permissionWarning && <p className="note mt-3">{permissionWarning}</p>}
+      {!isAndroid && !unavailable && window.Notification?.permission === 'denied' && <p className="note mt-3">{deniedGuidance()}</p>}
       {loadError && <div className="mt-3">
         <p role="alert" className="text-error">{loadError}</p>
         <Button className="mt-2" variant="quiet" onClick={retry}>Try again</Button>
@@ -272,9 +320,8 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
       <div className="notification-settings mt-3">
         <p id={resetDescription} className="text-sm text-muted mb-2">Turning off all notifications resets timing on this device.</p>
         <div className="flex flex-wrap gap-2">
-          <Button variant="quiet" disabled={controlsDisabled} aria-describedby={resetDescription}
-            onClick={() => setCategory('all', false)}>Disable all notifications</Button>
-          <Button disabled={controlsDisabled} onClick={() => setCategory('all', true)}>Enable all notifications</Button>
+          <Button variant="quiet" disabled={controlsDisabled || Boolean(unavailable && !canDisableUnavailable)} aria-describedby={resetDescription} onClick={() => setCategory('all', false)}>Disable all notifications</Button>
+          <Button disabled={controlsDisabled || Boolean(unavailable)} onClick={() => setCategory('all', true)}>Enable all notifications</Button>
         </div>
         {changedCategory === 'all' && <Feedback action={action} className="empty:mt-0 empty:min-h-0" />}
         {groups.map(([name, settings]) => <div key={name} role="group" aria-label={name} className="mt-4">
@@ -283,12 +330,12 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
             <Setting title={label}
               description={title && action.pending && category === changedCategory ? `${description} Saving…` : description}
               checked={categories.includes(category)} onCheckedChange={enabled => setCategory(category, enabled)}
-              disabled={controlsDisabled} />
+              disabled={controlsDisabled || Boolean(unavailable)} />
             {title && category === changedCategory && <Feedback action={action} showPending={false} className="empty:mt-0 empty:min-h-0" />}
           </Fragment>)}
         </div>)}
         <NotificationTimingSettings key={categories.length === 0 ? 'off' : 'on'} notifications={notifications}
-          heading={GroupHeading} disabled={controlsDisabled || !categories.length} />
+          heading={GroupHeading} disabled={controlsDisabled || Boolean(unavailable) || !categories.length} />
       </div>
       {!title && changedCategory !== 'all' && <Feedback action={action} />}
     </section>

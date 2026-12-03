@@ -750,6 +750,37 @@ test('verifier CLI emits a password verifier and startup rejects an unusable fil
   assert.equal(await verifyPassword(peerPassword, verifier), true);
 });
 
+test('Android app links serve only configured release certificates', async t => {
+  const previous = process.env.ANDROID_APP_SHA256_FINGERPRINTS;
+  t.after(() => {
+    if (previous === undefined) delete process.env.ANDROID_APP_SHA256_FINGERPRINTS;
+    else process.env.ANDROID_APP_SHA256_FINGERPRINTS = previous;
+  });
+  const path = '/.well-known/assetlinks.json';
+  delete process.env.ANDROID_APP_SHA256_FINGERPRINTS;
+  const unconfigured = await start(t, ':memory:');
+  assert.equal((await fetch(unconfigured.origin + path)).status, 404);
+
+  const first = Array(32).fill('ab').join(':');
+  const second = Array(32).fill('CD').join(':');
+  for (const invalid of [first.slice(3), `${first}:ab`, first.replace('ab', 'zz'), first.replace('ab', '\uFB00'), first.replaceAll(':', ''), `${first},`]) {
+    process.env.ANDROID_APP_SHA256_FINGERPRINTS = invalid;
+    await assert.rejects(async () => {
+      const app = await createApp(':memory:');
+      await app.close();
+    }, /ANDROID_APP_SHA256_FINGERPRINTS/);
+  }
+  process.env.ANDROID_APP_SHA256_FINGERPRINTS = ` ${first}, ${second} `;
+  const configured = await start(t, ':memory:');
+  const response = await fetch(configured.origin + path, { redirect: 'error' });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type') ?? '', /^application\/json\b/);
+  assert.deepEqual(await response.json(), [{
+    relation: ['delegate_permission/common.handle_all_urls'],
+    target: { namespace: 'android_app', package_name: 'com.virtuecrew.app', sha256_cert_fingerprints: [first.toUpperCase(), second] },
+  }]);
+});
+
 test('health is public and private routes reject unauthenticated requests', async (t) => {
   const call = await start(t, ':memory:');
   assert.equal((await call('/health')).status, 200);
@@ -1264,14 +1295,21 @@ test('upgrading chat and released databases applies only their missing migration
   const masterRelease = [...chatRepliesRelease, chatDetails, checkinZones];
   const featurePreview = [...activityRelease, virtualMeetups];
   const boundariesRelease = [...featurePreview, ...masterRelease.slice(activityRelease.length), 'MemberBoundaries1760000000026'];
-  const timingRelease = [...boundariesRelease, 'DeviceNotificationTiming1760000000027'];
-  const current = [...timingRelease, 'ChatAnnouncements1760000000028'];
+  const nativePush = 'NativePush1760000000026';
+  const deviceTiming = 'DeviceNotificationTiming1760000000027';
+  const timingRelease = [...boundariesRelease, deviceTiming];
+  const androidPreview = [...boundariesRelease.slice(0, -1), nativePush];
+  const chatAnnouncements = 'ChatAnnouncements1760000000028';
+  const announcementRelease = [...timingRelease, chatAnnouncements];
+  const androidTiming = [...boundariesRelease, nativePush, deviceTiming];
+  const current = [...androidTiming, chatAnnouncements];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
     [...released, joinNotices, activity, mentions, photos], [...released, joinNotices, activity, reactions],
     [...released, joinNotices, activity, mentions, photos, reactions], [...released, joinNotices, activity, lastActive], masterMigrations.slice(0, -1), masterMigrations,
-    recent, scheduleRelease, chatRepliesRelease, preview, deviceCheckinRelease, masterRelease, featurePreview, boundariesRelease, timingRelease, current,
+    recent, scheduleRelease, chatRepliesRelease, preview, deviceCheckinRelease, masterRelease, featurePreview,
+    boundariesRelease, timingRelease, announcementRelease, androidPreview, androidTiming, current,
     [...activityRelease, legacyReminders]]) {
     const missing = current.filter(name => !applied.includes(name));
     const hasLegacyReminders = applied.includes(legacyReminders);
@@ -3961,6 +3999,88 @@ function chatSocket(t: TestContext, call: Call, cookie: Session, headers = {}, t
   t.after(() => socket.disconnect());
   return socket;
 }
+
+test('configured Android origin receives credentialed HTTP, SSE, photo and chat access only with a valid session', async t => {
+  const native = 'https://android.virtue-crew.com';
+  const previous = process.env.NATIVE_APP_ORIGIN;
+  const previousTrust = process.env.TRUST_PROXY;
+  process.env.NATIVE_APP_ORIGIN = native;
+  process.env.TRUST_PROXY = '1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.NATIVE_APP_ORIGIN;
+    else process.env.NATIVE_APP_ORIGIN = previous;
+    if (previousTrust === undefined) delete process.env.TRUST_PROXY;
+    else process.env.TRUST_PROXY = previousTrust;
+  });
+  const { call } = await fixture(t);
+  const headers = { Origin: native, 'Sec-Fetch-Site': 'same-site', 'X-Forwarded-Proto': 'https' };
+  const preflight = { ...headers, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type,x-activity-member-id' };
+  const checkCors = (response: { headers: Headers }) => {
+    assert.equal(response.headers.get('access-control-allow-origin'), native);
+    assert.equal(response.headers.get('access-control-allow-credentials'), 'true');
+    assert.match(response.headers.get('vary') ?? '', /\bOrigin\b/i);
+  };
+  const options = await call('/auth/login', { method: 'OPTIONS', headers: preflight });
+  assert.equal(options.status, 204);
+  checkCors(options);
+  assert.match(options.headers.get('access-control-allow-methods') ?? '', /\bPOST\b/);
+  assert.match(options.headers.get('access-control-allow-headers') ?? '', /\bx-activity-member-id\b/i);
+  const login = await call('/auth/login', { method: 'POST', headers, body: adminCredentials });
+  assert.equal(login.status, 204);
+  checkCors(login);
+  const flags = login.headers.get('set-cookie') ?? '';
+  assert.match(flags, /HttpOnly; Secure; SameSite=Lax/i);
+  assert.doesNotMatch(flags, /\bDomain=/i);
+  const cookie = required(login.cookie);
+  for (const invalid of [undefined, 'virtue_session=invalid']) {
+    const denied = await call('/me', { headers, cookie: invalid });
+    assert.equal(denied.status, 401);
+    checkCors(denied);
+  }
+  assert.equal((await call('/me', { headers, cookie })).status, 200);
+  const events = await call('/meetups/events', { headers, cookie });
+  assert.equal(events.status, 200);
+  checkCors(events);
+  await events.data.cancel();
+  const photo = (await sharp({ create: { width: 80, height: 80, channels: 3, background: 'red' } }).jpeg().toBuffer()).toString('base64');
+  const posted = await call('/chat/crew/messages', { method: 'POST', headers, cookie, body: { photo, clientId: 'native-photo' } });
+  assert.equal(posted.status, 201);
+  const photoPath = required(posted.data.photoUrl).slice('/api'.length);
+  const image = await call(photoPath, { headers, cookie });
+  assert.equal(image.status, 200);
+  assert.equal(image.headers.get('cross-origin-resource-policy'), 'same-origin');
+  checkCors(image);
+  assert.equal((await call(photoPath, { headers })).status, 401);
+  for (const transport of ['websocket', 'polling']) {
+    const socket = chatSocket(t, call, cookie, headers, transport);
+    const connected = socketOnce(socket, 'connect', { signal: AbortSignal.timeout(3000) });
+    socket.connect();
+    await connected;
+    socket.disconnect();
+  }
+  const engine = await fetch(`${call.origin}${chatPath}/?EIO=4&transport=polling`, { headers: { ...headers, Cookie: cookie } });
+  assert.equal(engine.status, 200);
+  checkCors(engine);
+  await engine.text();
+  assert.equal((await call('/auth/logout', { method: 'POST', cookie, headers: { 'Sec-Fetch-Site': 'same-site' } })).status, 403);
+  for (const origin of ['https://other.virtue-crew.com', 'https://external.example', 'null', '']) {
+    const invalid = { ...headers, Origin: origin };
+    assert.equal((await call('/auth/login', { method: 'OPTIONS', headers: { ...preflight, ...invalid } })).status, 403);
+    const denied = await call('/auth/logout', { method: 'POST', cookie, headers: invalid });
+    assert.equal(denied.status, 403);
+    assert.equal(denied.headers.get('access-control-allow-origin'), null);
+    const socket = chatSocket(t, call, cookie, invalid);
+    const rejected = socketOnce(socket, 'connect_error', { signal: AbortSignal.timeout(3000) });
+    socket.connect();
+    await rejected;
+  }
+  const anonymous = chatSocket(t, call, undefined, headers);
+  const rejected = socketOnce(anonymous, 'connect_error', { signal: AbortSignal.timeout(3000) });
+  anonymous.connect();
+  await rejected;
+  assert.equal((await call('/auth/logout', { method: 'POST', cookie, headers })).status, 204);
+  assert.equal((await call('/me', { headers, cookie })).status, 401);
+});
 
 test('joining adds one live crew chat notice using the member’s public name', async t => {
   const { call, admin, path } = await fixture(t, { pausePush: true });

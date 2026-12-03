@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Body, ConflictException, Controller, Get, HttpCode, Injectable, Post, Req,
+  BadRequestException, Body, ConflictException, Controller, Get, HttpCode, Injectable, Post, Req, ServiceUnavailableException,
   type OnApplicationBootstrap, type OnModuleDestroy,
 } from '@nestjs/common';
 import type { Request } from 'express';
@@ -8,6 +8,7 @@ import type { EntityManager } from 'typeorm';
 import { generateRequestDetails, generateVAPIDKeys, type VapidKeys } from 'web-push';
 import { Accounts, sessionHash } from './auth';
 import { Database } from './database';
+import { configuredFcm, pushRequestTimeout, type PushResult } from './fcm';
 import { flag, object } from './input';
 import { blockedPair, isBlocked } from './member-boundaries';
 import { rootUsername } from './root-admin';
@@ -27,7 +28,6 @@ const hour = 60 * 60 * 1000;
 const groupWindow = 10_000;
 const maxAttempts = 4;
 const leaseDuration = 30_000;
-const requestTimeout = 8_000;
 const checkinWindow = 10 * minute;
 
 const groupedDeviceJob = "category IN ('crew', 'rsvp', 'reminder') AND subscription_id IS NOT NULL";
@@ -263,21 +263,89 @@ function deviceStatus(device: Device) {
 async function registeredDevice(db: EntityManager, url: string) {
   const now = Date.now();
   const [device] = await db.query<Device[]>(`
-    SELECT p.* ${deviceJoins} WHERE p.endpoint = ? AND ${activeDevice}
+    SELECT p.* ${deviceJoins} WHERE p.transport = 'web' AND p.endpoint = ? AND ${activeDevice}
   `, [url, now, now]);
   return device;
 }
 
-interface Delivery extends JobContent {
+interface NativeDevice extends Device {
+  binding_id: string;
+  fcm_token: string;
+  expires_at: number;
+}
+
+async function nativeDevice(db: EntityManager, hash: string | null) {
+  const now = Date.now();
+  const [device] = await db.query<NativeDevice[]>(`
+    SELECT p.id, p.session_hash, p.categories, p.binding_id, p.fcm_token,
+      p.time_zone, p.quiet_from, p.quiet_until, p.snooze_until, p.checkin_first, p.checkin_second,
+      MIN(s.expires_at, COALESCE(p.expires_at, s.expires_at)) AS expires_at
+    ${deviceJoins} WHERE p.transport = 'fcm' AND p.session_hash = ? AND ${activeDevice}
+  `, [hash, now, now]);
+  return device;
+}
+
+function registrationToken(token: unknown) {
+  if (typeof token !== 'string' || token.length > 4096 || !/^[A-Za-z0-9_.:-]+$/.test(token)) {
+    throw new BadRequestException('Invalid Android notification token.');
+  }
+  return token;
+}
+
+function preference(body: Record<string, unknown>) {
+  const category = body.category === 'all' ? 'all' as const : categories.find(option => option === body.category);
+  if (!category) throw new BadRequestException('Choose a valid notification category.');
+  return { category, enabled: flag(body.enabled, 'Notification setting'), timeZone: optionalTimeZone(body.timeZone) };
+}
+
+function selectedCategories(device: Device | undefined, category: NotificationCategory | 'all', enabled: boolean) {
+  const previous = device ? JSON.parse(device.categories) as NotificationCategory[] : [];
+  return categories.filter(option => (category === 'all' || option === category) ? enabled : previous.includes(option));
+}
+
+function sameNotificationMember(request: Request, memberId: number) {
+  if (request.get('X-Notification-Member-Id') !== String(memberId)) {
+    throw new ConflictException('The signed-in account changed.');
+  }
+}
+
+async function freeStaleNativeToken(db: EntityManager, token: string, hash: string | null) {
+  const now = Date.now();
+  const [owner] = await db.query<{ id: number }[]>(`
+    SELECT p.id ${deviceJoins} WHERE p.transport = 'fcm' AND p.fcm_token = ? AND p.session_hash <> ? AND ${activeDevice}
+  `, [token, hash, now, now]);
+  if (owner) throw new ConflictException('Android notifications are registered to another session.');
+  await db.query("DELETE FROM push_subscriptions WHERE transport = 'fcm' AND fcm_token = ? AND session_hash <> ?", [token, hash]);
+}
+
+async function updateNativeDevice(db: EntityManager, device: NativeDevice, token: string, timeZone?: string, selected?: NotificationCategory[]) {
+  if (device.fcm_token !== token) {
+    await freeStaleNativeToken(db, token, device.session_hash);
+    // In-flight jobs for the old token cannot acknowledge the new registration's jobs.
+    await db.query(`UPDATE push_jobs SET version = version + 1, available_at = MAX(?, deliver_at), attempts = 0
+      WHERE subscription_id = ? AND attempts > 0`, [Date.now(), device.id]);
+  }
+  const savedCategories = selected ? JSON.stringify(selected) : device.categories;
+  await db.query('UPDATE push_subscriptions SET fcm_token = ?, time_zone = COALESCE(?, time_zone), categories = ? WHERE id = ?',
+    [token, timeZone ?? null, savedCategories, device.id]);
+  if (selected) {
+    await db.query("DELETE FROM push_jobs WHERE subscription_id = ? AND category <> 'test' AND category NOT IN (SELECT value FROM json_each(?))",
+      [device.id, savedCategories]);
+  }
+  return { ...device, categories: savedCategories };
+}
+
+interface JobDelivery extends JobContent {
   id: number;
-  endpoint: string;
   session_hash: string;
   subscription_id: number;
-  p256dh: string;
-  auth: string;
   attempts: number;
   version: number;
 }
+
+type WebDelivery = JobDelivery & { transport: 'web'; endpoint: string; p256dh: string; auth: string };
+type FcmDelivery = JobDelivery & { transport: 'fcm'; fcm_token: string; binding_id: string };
+type Delivery = WebDelivery | FcmDelivery;
 
 function retryDelay(value: string | null, now: number) {
   if (value === null) return 0;
@@ -287,6 +355,7 @@ function retryDelay(value: string | null, now: number) {
 
 @Injectable()
 export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
+  private readonly fcm = configuredFcm();
   private keyPair?: Promise<VapidKeys>;
   private timer?: NodeJS.Timeout;
   private running?: Promise<void>;
@@ -294,6 +363,10 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
   isDirectFocused = (_sessionHash: string, _senderId: number) => false;
 
   constructor(private readonly database: Database) {}
+
+  get nativeAvailable() {
+    return Boolean(this.fcm);
+  }
 
   private deviceParams(now: number) {
     return [now, now, rootUsername, this.database.rootCredential?.id ?? null];
@@ -497,11 +570,11 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
     return this.database.run(db => db.transaction(async tx => {
       const now = Date.now();
       const [job] = await tx.query<Delivery[]>(`
-        SELECT j.*, p.endpoint, p.p256dh, p.auth, p.session_hash
+        SELECT j.*, p.transport, p.endpoint, p.p256dh, p.auth, p.session_hash, p.fcm_token, p.binding_id
         ${deviceJoins} JOIN push_jobs j ON j.subscription_id = p.id
-        WHERE j.available_at <= ? AND j.expires_at > ? AND ${eligibleJob}
+        WHERE j.available_at <= ? AND j.expires_at > ? AND ${eligibleJob} AND (p.transport = 'web' OR ?)
         ORDER BY j.available_at, j.id LIMIT 1
-      `, [now, now, ...this.deviceParams(now)]);
+      `, [now, now, ...this.deviceParams(now), Number(this.nativeAvailable)]);
       if (job) {
         await tx.query('UPDATE push_jobs SET available_at = ?, attempts = attempts + 1, version = version + 1 WHERE id = ?',
           [now + leaseDuration, job.id]);
@@ -514,9 +587,65 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
 
   private async deliver(job: Delivery) {
     const match = [job.id, job.version];
-    const keys = await this.keys();
-    const ttl = Math.floor((job.expires_at - Date.now()) / 1000);
-    if (ttl <= 0) return;
+    const keys = job.transport === 'web' ? await this.keys() : undefined;
+    const accessToken = job.transport === 'fcm' ? await this.fcm?.accessToken() : undefined;
+    const binding = job.transport === 'fcm' ? [job.fcm_token, job.binding_id] : [null, null];
+    const send = await this.database.run(async db => {
+      // Start the provider request under the same serialization as the final eligibility check.
+      const now = Date.now();
+      const [current] = await db.query<{ expires_at: number; matching_binding: number }[]>(`
+        SELECT MIN(j.expires_at, s.expires_at, COALESCE(p.expires_at, s.expires_at)) AS expires_at,
+          (p.fcm_token IS ? AND p.binding_id IS ?) AS matching_binding
+        ${deviceJoins} JOIN push_jobs j ON j.subscription_id = p.id AND j.member_id = p.member_id
+        WHERE j.id = ? AND j.version = ? AND p.transport = ? AND j.expires_at > ? AND ${eligibleJob}
+          AND ${chatEligible} AND NOT ${timingSuppressed}
+      `, [...binding, ...match, job.transport, now, ...this.deviceParams(now), now]);
+      if (this.stopping) return;
+      if (!current || (job.category === 'direct' && job.chat_peer_id != null &&
+        this.isDirectFocused(job.session_hash, job.chat_peer_id))) {
+        await db.query('DELETE FROM push_jobs WHERE id = ? AND version = ?', match);
+        return;
+      }
+      if (!current.matching_binding) return;
+      const expiresAt = job.transport === 'fcm' ? current.expires_at : job.expires_at;
+      const ttl = Math.floor((expiresAt - now) / 1000);
+      if (ttl <= 0) return;
+      if (job.transport === 'web') return { expiresAt, response: this.sendWeb(job, keys!, ttl) };
+      if (!accessToken || !this.fcm) return { expiresAt, response: Promise.resolve({ status: 0, retryAfter: null } as PushResult) };
+      const payload = JSON.parse(job.payload) as NotificationPayload;
+      const response = this.fcm.send(accessToken, job.fcm_token, {
+        bindingId: job.binding_id,
+        memberId: String(job.member_id),
+        expiresAt: String(expiresAt),
+        url: payload.url,
+        tag: payload.tag,
+        title: 'Virtue Crew',
+        body: 'Open Virtue Crew to check for updates.',
+      }, ttl);
+      return { expiresAt, response };
+    });
+    if (!send) return;
+    const result = await send.response;
+
+    await this.database.run(async db => {
+      if (result.unregistered && job.transport === 'fcm') {
+        await db.query("DELETE FROM push_subscriptions WHERE id = ? AND transport = 'fcm' AND fcm_token = ? AND binding_id = ?",
+          [job.subscription_id, job.fcm_token, job.binding_id]);
+      } else if (result.unregistered && job.transport === 'web') {
+        await db.query("DELETE FROM push_subscriptions WHERE id = ? AND transport = 'web' AND p256dh = ? AND auth = ?",
+          [job.subscription_id, job.p256dh, job.auth]);
+      } else if ((result.status === 0 || result.status === 429 || result.status >= 500) && job.attempts < maxAttempts) {
+        const now = Date.now();
+        const next = now + Math.max(15_000 * 2 ** (job.attempts - 1), retryDelay(result.retryAfter, now));
+        await db.query('UPDATE push_jobs SET available_at = ? WHERE id = ? AND version = ?',
+          [Math.min(next, send.expiresAt), ...match]);
+      } else {
+        await db.query('DELETE FROM push_jobs WHERE id = ? AND version = ?', match);
+      }
+    });
+  }
+
+  private async sendWeb(job: WebDelivery, keys: VapidKeys, ttl: number): Promise<PushResult> {
     const topic = createHash('sha256')
       .update(['crew', 'rsvp', 'reminder'].includes(job.category) ? `${job.category}:${job.tag}` : String(job.id))
       .digest('base64url').slice(0, 32);
@@ -530,56 +659,20 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
         topic,
       });
     } catch {
-      await this.database.run(db => db.query('DELETE FROM push_jobs WHERE id = ? AND version = ?', match));
-      return;
+      return { status: 400, retryAfter: null };
     }
 
-    let status = 0;
-    let retryAfter = null;
     try {
-      const send = await this.database.run(async db => {
-        // Start the external request under the same serialization as the final eligibility check.
-        const now = Date.now();
-        const [current] = await db.query<{ id: number }[]>(`
-          SELECT j.id ${deviceJoins} JOIN push_jobs j ON j.subscription_id = p.id
-          WHERE j.id = ? AND j.version = ? AND j.expires_at > ? AND ${eligibleJob} AND ${chatEligible}
-            AND NOT ${timingSuppressed}
-        `, [...match, now, ...this.deviceParams(now), now]);
-        if (this.stopping) return;
-        if (!current || (job.category === 'direct' && job.chat_peer_id != null &&
-          this.isDirectFocused(job.session_hash, job.chat_peer_id))) {
-          await db.query('DELETE FROM push_jobs WHERE id = ? AND version = ?', match);
-          return;
-        }
-        const response = fetch(request.endpoint, {
-          method: request.method, headers: request.headers, body: new Uint8Array(request.body),
-          redirect: 'error', signal: AbortSignal.timeout(requestTimeout),
-        }).catch(() => null);
-        return { response };
+      const response = await fetch(request.endpoint, {
+        method: request.method, headers: request.headers, body: new Uint8Array(request.body),
+        redirect: 'error', signal: AbortSignal.timeout(pushRequestTimeout),
       });
-      if (!send) return;
-      const response = await send.response;
-      if (!response) throw new Error('Push transport failed.');
-      status = response.status;
-      retryAfter = response.headers.get('retry-after');
+      const { status } = response;
       await response.body?.cancel();
+      return { status, retryAfter: response.headers.get('retry-after'), unregistered: status === 404 || status === 410 };
     } catch {
-      // A transport failure leaves the job eligible for a bounded retry.
+      return { status: 0, retryAfter: null };
     }
-
-    await this.database.run(async db => {
-      if (status === 404 || status === 410) {
-        await db.query(`DELETE FROM push_subscriptions WHERE id = ? AND p256dh = ? AND auth = ?`,
-          [job.subscription_id, job.p256dh, job.auth]);
-      } else if ((status === 0 || status === 429 || status >= 500) && job.attempts < maxAttempts) {
-        const now = Date.now();
-        const next = now + Math.max(15_000 * 2 ** (job.attempts - 1), retryDelay(retryAfter, now));
-        await db.query('UPDATE push_jobs SET available_at = ? WHERE id = ? AND version = ?',
-          [Math.min(next, job.expires_at), ...match]);
-      } else {
-        await db.query('DELETE FROM push_jobs WHERE id = ? AND version = ?', match);
-      }
-    });
   }
 }
 
@@ -614,9 +707,7 @@ export class NotificationController {
   @HttpCode(200)
   prompt(@Req() request: Request) {
     return this.accounts.asMember(request, async (db, member) => {
-      if (request.get('X-Notification-Member-Id') !== String(member.id)) {
-        throw new ConflictException('The signed-in account changed.');
-      }
+      sameNotificationMember(request, member.id);
       return this.notifications.claimPrompt(db, member.id);
     });
   }
@@ -641,14 +732,9 @@ export class NotificationController {
   @HttpCode(200)
   update(@Req() request: Request, @Body() raw: unknown) {
     return this.accounts.asMember(request, async (db, member) => {
-      if (request.get('X-Notification-Member-Id') !== String(member.id)) {
-        throw new ConflictException('The signed-in account changed.');
-      }
+      sameNotificationMember(request, member.id);
       const body = object(raw);
-      const category = body.category === 'all' ? 'all' : categories.find(option => option === body.category);
-      if (!category) throw new BadRequestException('Choose a valid notification category.');
-      const enabled = flag(body.enabled, 'Notification setting');
-      const timeZone = optionalTimeZone(body.timeZone);
+      const { category, enabled, timeZone } = preference(body);
       const incoming = subscription(body.subscription);
       const hash = sessionHash(request);
       const device = await registeredDevice(db, incoming.endpoint);
@@ -656,19 +742,20 @@ export class NotificationController {
         throw new ConflictException('This browser has a push subscription for another session.');
       }
       const [previous] = await db.query<Device[]>(
-        'SELECT * FROM push_subscriptions WHERE session_hash = ? AND member_id = ?', [hash, member.id],
+        "SELECT * FROM push_subscriptions WHERE transport = 'web' AND session_hash = ? AND member_id = ?", [hash, member.id],
       );
-      const current = previous ? JSON.parse(previous.categories) as NotificationCategory[] : [];
-      const selected = categories.filter(option => (category === 'all' || option === category) ? enabled : current.includes(option));
+      const selected = selectedCategories(previous, category, enabled);
       if (!selected.length) {
-        await db.query('DELETE FROM push_subscriptions WHERE session_hash = ? AND member_id = ?', [hash, member.id]);
+        await db.query("DELETE FROM push_subscriptions WHERE transport = 'web' AND session_hash = ? AND member_id = ?", [hash, member.id]);
         return { categories: selected };
       }
       if (incoming.expiresAt !== null && incoming.expiresAt <= Date.now()) {
         throw new BadRequestException('The browser push subscription has expired.');
       }
-      await db.query('DELETE FROM push_subscriptions WHERE endpoint = ? AND session_hash <> ?', [incoming.endpoint, hash]);
-      await db.query('DELETE FROM push_subscriptions WHERE session_hash = ? AND endpoint <> ?', [hash, incoming.endpoint]);
+      const [native] = await db.query("SELECT id FROM push_subscriptions WHERE transport = 'fcm' AND session_hash = ?", [hash]);
+      if (native) throw new ConflictException('This session already has an Android notification registration.');
+      await db.query("DELETE FROM push_subscriptions WHERE transport = 'web' AND endpoint = ? AND session_hash <> ?", [incoming.endpoint, hash]);
+      await db.query("DELETE FROM push_subscriptions WHERE transport = 'web' AND session_hash = ? AND endpoint <> ?", [hash, incoming.endpoint]);
       await db.query(`DELETE FROM push_jobs WHERE subscription_id IN
         (SELECT id FROM push_subscriptions WHERE endpoint = ? AND (p256dh <> ? OR auth <> ?))`,
         [incoming.endpoint, incoming.p256dh, incoming.auth]);
@@ -684,6 +771,79 @@ export class NotificationController {
       await db.query("DELETE FROM push_jobs WHERE subscription_id = ? AND category <> 'test' AND category NOT IN (SELECT value FROM json_each(?))",
         [saved.id, JSON.stringify(selected)]);
       return deviceStatus(saved);
+    }, { transaction: true });
+  }
+
+  private nativeResponse(device?: NativeDevice) {
+    const available = this.notifications.nativeAvailable;
+    return device ? {
+      available, ...deviceStatus(device),
+      bindingId: device.binding_id, expiresAt: device.expires_at,
+    } : { available, categories: [] };
+  }
+
+  @Get('native/status')
+  nativeStatus(@Req() request: Request) {
+    return this.accounts.asMember(request, async (db, member) => {
+      sameNotificationMember(request, member.id);
+      return this.nativeResponse(await nativeDevice(db, sessionHash(request)));
+    });
+  }
+
+  @Post('native/preferences')
+  @HttpCode(200)
+  nativePreferences(@Req() request: Request, @Body() raw: unknown) {
+    return this.accounts.asMember(request, async (db, member) => {
+      sameNotificationMember(request, member.id);
+      const body = object(raw);
+      const { category, enabled, timeZone } = preference(body);
+      if (enabled && !this.notifications.nativeAvailable) throw new ServiceUnavailableException('Android notifications are unavailable.');
+      const hash = sessionHash(request);
+      const device = await nativeDevice(db, hash);
+      if (device?.binding_id !== body.bindingId) throw new ConflictException('The Android notification registration changed.');
+      const selected = selectedCategories(device, category, enabled);
+      if (!selected.length) {
+        if (device) await db.query('DELETE FROM push_subscriptions WHERE id = ?', [device.id]);
+        return this.nativeResponse();
+      }
+      if (device) {
+        const token = body.token === undefined && !enabled ? device.fcm_token : registrationToken(body.token);
+        return this.nativeResponse(await updateNativeDevice(db, device, token, timeZone, selected));
+      }
+      const token = registrationToken(body.token);
+      const [web] = await db.query("SELECT id FROM push_subscriptions WHERE transport = 'web' AND session_hash = ?", [hash]);
+      if (web) throw new ConflictException('This session already has a browser push subscription.');
+      await freeStaleNativeToken(db, token, hash);
+      // A registration within this live session can be stale only if the device registration itself expired.
+      await db.query("DELETE FROM push_subscriptions WHERE transport = 'fcm' AND session_hash = ? AND expires_at <= ?", [hash, Date.now()]);
+      await db.query(`INSERT INTO push_subscriptions (transport, fcm_token, binding_id, member_id, session_hash, categories, time_zone)
+        VALUES ('fcm', ?, ?, ?, ?, ?, ?)`, [token, randomUUID(), member.id, hash, JSON.stringify(selected), timeZone ?? legacyTimeZone]);
+      return this.nativeResponse(await nativeDevice(db, hash));
+    }, { transaction: true });
+  }
+
+  @Post('native/refresh')
+  @HttpCode(200)
+  nativeRefresh(@Req() request: Request, @Body() raw: unknown) {
+    return this.accounts.asMember(request, async (db, member) => {
+      sameNotificationMember(request, member.id);
+      if (!this.notifications.nativeAvailable) throw new ServiceUnavailableException('Android notifications are unavailable.');
+      const body = object(raw);
+      const device = await nativeDevice(db, sessionHash(request));
+      if (!device || device.binding_id !== body.bindingId) throw new ConflictException('The Android notification registration changed.');
+      return this.nativeResponse(await updateNativeDevice(db, device, registrationToken(body.token), optionalTimeZone(body.timeZone)));
+    }, { transaction: true });
+  }
+
+  @Post('native/timing')
+  @HttpCode(200)
+  nativeTiming(@Req() request: Request, @Body() raw: unknown) {
+    return this.accounts.asMember(request, async (db, member) => {
+      sameNotificationMember(request, member.id);
+      const body = object(raw);
+      const device = await nativeDevice(db, sessionHash(request));
+      if (!device || device.binding_id !== body.bindingId) throw new ConflictException('The Android notification registration changed.');
+      return { ...this.nativeResponse(device), ...await this.notifications.updateTiming(db, device, body, Date.now()) };
     }, { transaction: true });
   }
 }

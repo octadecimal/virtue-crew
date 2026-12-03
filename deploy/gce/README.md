@@ -75,6 +75,8 @@ Check Medspread's existing HTTPS health after the reload. Caddy manages the Virt
 
 Set the **repository variable** `VIRTUE_CREW_DEPLOY_ENABLED=true` after setup. Push an approved change to master or use **Re-run all jobs** on the current master CI run to build and publish a fresh artifact. Check that the deploy job confirms HTTPS health and matches the public HTML to the tested archive. On the VM, `readlink /opt/virtue-crew/releases/current` shows the running release's commit SHA and Actions artifact ID.
 
+To enable verified Android App Links, set `ANDROID_APP_SHA256_FINGERPRINTS` in a `virtue-crew.service` drop-in using `sudo systemctl edit virtue-crew.service`. Use the release app signing certificate fingerprints as documented in [Android release configuration](../../docs/operations.md#android-release-configuration). After restarting the service, verify the [public association endpoint](https://www.virtue-crew.com/.well-known/assetlinks.json) returns JSON directly over HTTPS.
+
 ### Install or update browser push egress
 
 The unit requires `/usr/sbin/nft` and uses the `systemd-resolved` stub at `127.0.0.53` in `/etc/resolv.conf`. Its startup command atomically loads the dedicated `ip virtue_crew_egress` table before starting Node. The policy applies to the `virtue-crew` user and allows Caddy replies from port 3081, DNS to the stub, and TCP 443 to public IPv4 addresses. The app validates push provider hostnames separately. Keep the dedicated table in place during host firewall updates. If a host firewall reload replaces the whole ruleset, include the egress policy in that same transaction while the app is running.

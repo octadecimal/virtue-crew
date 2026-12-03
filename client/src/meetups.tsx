@@ -10,6 +10,7 @@ import { BioReminder } from './bio-reminder';
 import { InstallReminder, useInstallReminder } from './install-reminder';
 import type { Availability } from './free-time';
 import { ConfirmModeration } from './moderation';
+import { isAndroid, nativeResume, openExternal, urls } from './native';
 import { useRandomReminder, useReminderDismissal } from './reminders';
 import { canonicalTimeZone, dateRange, durationLabel, localTimestamp, meetupDate, meetupHours, zonedInput, zonedInstants } from './time.ts';
 import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError } from './ui';
@@ -51,16 +52,25 @@ function useMeetupResource<T>(id?: string) {
 export function useMeetupEvents(refresh: () => void, memberId: number, id?: string, enabled = true) {
   useEffect(() => {
     if (!enabled) return;
-    const events = new EventSource('/api/meetups/events');
-    events.onopen = () => refresh();
-    events.onmessage = (event) => {
-      if (id === undefined || event.data === id) refresh();
+    let events: EventSource;
+    function connect() {
+      events?.close();
+      const stream = events = new EventSource(urls.api('/api/meetups/events'), { withCredentials: isAndroid });
+      stream.onopen = () => refresh();
+      stream.onmessage = (event) => {
+        if (id === undefined || event.data === id) refresh();
+      };
+      stream.onerror = () => {
+        // A rejected connection can mean the session ended. Let the resource request handle the 401.
+        if (stream.readyState === EventSource.CLOSED) refresh();
+      };
+    }
+    connect();
+    if (isAndroid) window.addEventListener(nativeResume, connect);
+    return () => {
+      events.close();
+      if (isAndroid) window.removeEventListener(nativeResume, connect);
     };
-    events.onerror = () => {
-      // A rejected connection can mean the session ended. Let the resource request handle the 401.
-      if (events.readyState === EventSource.CLOSED) refresh();
-    };
-    return () => events.close();
   }, [enabled, id, memberId, refresh]);
 }
 
@@ -474,7 +484,7 @@ function MeetupPage({ id }: { id?: string }) {
           </Button>
           <Button variant="quiet" disabled={copyLink.pending} onClick={() => copyLink.run(async () => {
             try {
-              await navigator.clipboard.writeText(new URL(path, window.location.origin).href);
+              await navigator.clipboard.writeText(urls.share(path));
             } catch {
               throw new Error('Could not copy the link. Copy the URL from your browser’s address bar.');
             }
@@ -1046,7 +1056,7 @@ function Suggestion({ suggestion, total, first, onPropose, action }: SuggestionA
 
 function ConfirmedMeetup({ path, meetup, start, api }: { path: string; meetup: MeetupSummary; start: string; api: ApiRequest }) {
   const end = new Date(Date.parse(start) + meetup.durationMinutes * 60_000).toISOString();
-  const url = new URL(path, window.location.origin).href;
+  const url = urls.share(path);
   const virtual = meetup.meetupType === 'virtual';
   return (
     <section className="panel best-suggestion">
@@ -1084,7 +1094,7 @@ function JoinVirtualMeetup({ api, path, start, durationMinutes }: {
     <Button className="w-full" disabled={action.pending || now < opensAt || now >= closesAt} aria-describedby="video-call-window"
       onClick={() => action.run(async () => {
         const { url } = requireJson(await api<{ url: string }>(`${path}/join`, { method: 'POST' }));
-        window.location.assign(url);
+        await openExternal(url);
       })}>{action.pending ? 'Opening video call…' : 'Join video call'}</Button>
     <p id="video-call-window" className="hint mt-2">
       {now >= closesAt ? 'The video call has ended.' : 'The call opens 15 minutes before the meetup and closes one hour after it ends.'}
