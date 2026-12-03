@@ -690,7 +690,7 @@ function OrganizerMeetup({ path, meetup, action, choosingReplacement, api, onPro
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
         {!showChooser && <Button variant="quiet" onClick={() => choosingReplacement.set(true)}>Propose another time</Button>}
-        <ConfirmAction title="Confirm this time" action={action}
+        <ConfirmAction title="Confirm this time" variant="primary" action={action}
         onConfirm={() => {
           const spot = meetingSpot.get().trim() || null;
           const originalSpot = meetup.meetingSpot?.trim() || null;
