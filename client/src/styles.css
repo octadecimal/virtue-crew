@@ -964,7 +964,15 @@
   }
 
   .suggestion-actions {
-    @apply col-span-full flex flex-wrap items-center justify-between gap-2;
+    @apply col-span-full grid gap-2;
+  }
+
+  .schedule-impact-metric {
+    @apply flex flex-col-reverse justify-end gap-1 rounded-lg bg-background/40 px-2.5 py-2;
+  }
+
+  .schedule-impact-metric dd {
+    @apply text-base font-semibold leading-tight;
   }
 
   .rsvp-options {
