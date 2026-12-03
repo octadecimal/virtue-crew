@@ -205,7 +205,7 @@
   }
 
   .contextual-reminder {
-    @apply grid grid-cols-[minmax(0,1fr)_44px] items-start gap-2 rounded-xl border border-amber-700 bg-amber-900 p-3 text-amber-50;
+    @apply grid grid-cols-[minmax(0,1fr)_44px] items-start gap-3 rounded-xl border border-amber-700 bg-amber-900 p-5 text-amber-50;
   }
 
   .contextual-reminder .text-muted, .contextual-reminder .text-link {
@@ -221,7 +221,7 @@
   }
 
   .chat-surface > .contextual-reminder {
-    @apply shrink-0 items-center gap-1 px-2 py-0 pl-3 text-xs;
+    @apply shrink-0 items-center gap-3 px-4 py-3 text-xs;
   }
 
   #root:has(> .chat-page) {

@@ -6962,8 +6962,30 @@ app('installation reminder offers Android steps on Meetups', async ({ app, page 
   });
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(`${app.origin}/meetups`);
-  await expect(page.getByRole('heading', { name: 'Keep Virtue Crew Handy' })).toBeVisible();
-  await expect(page.getByText(/Install and create shortcut/)).toBeVisible();
+  const tip = page.getByRole('region', { name: 'Install Virtue Crew' });
+  await expect(tip.getByText('Tip: Install Virtue Crew on your device for quick access.')).toBeVisible();
+  await expect(page.getByText(/Install and create shortcut/)).toBeHidden();
+  const organize = page.getByRole('link', { name: 'Organize a meetup' });
+  expect(await tip.evaluate((node) => Boolean(node.compareDocumentPosition(document.querySelector('a[href="/meetups/new"]')!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+  const metrics = await tip.evaluate(node => ({ padding: getComputedStyle(node).paddingTop, top: node.getBoundingClientRect().top - document.querySelector('main h1')!.getBoundingClientRect().bottom }));
+  expect(parseFloat(metrics.padding)).toBeGreaterThanOrEqual(17);
+  expect(metrics.top).toBeGreaterThan(24);
+  expect((await organize.boundingBox())!.y - ((await tip.boundingBox())!.y + (await tip.boundingBox())!.height)).toBeGreaterThanOrEqual(20);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(parseFloat(await tip.evaluate(node => getComputedStyle(node).paddingTop))).toBeGreaterThanOrEqual(17);
+  const show = tip.getByRole('button', { name: 'Show me how' });
+  await show.click();
+  const dialog = page.getByRole('dialog', { name: 'Install Virtue Crew' });
+  await expect(dialog.getByText(/Install and create shortcut/)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(show).toBeFocused();
+  await show.click();
+  await page.keyboard.press('Escape');
+  await expect(show).toBeFocused();
+  await show.click();
+  await dialog.getByRole('link', { name: 'Notification settings' }).click();
+  await expect(page).toHaveURL(`${app.origin}/profile#notifications`);
+  await expect(dialog).toHaveCount(0);
 });
 
 app('installation tip is shared across pages, expires, and detects iPad desktop mode', async ({ app, page }) => {
@@ -6977,8 +6999,12 @@ app('installation tip is shared across pages, expires, and detects iPad desktop 
   });
   await page.goto(`${app.origin}/chat`);
   const tip = page.getByRole('region', { name: 'Install Virtue Crew' });
-  await expect(tip.getByText(/In Safari, tap Share/)).toBeVisible();
-  await expect(tip.getByRole('link', { name: 'Notification settings' })).toHaveAttribute('href', '/profile#notifications');
+  expect(parseFloat(await tip.evaluate(node => getComputedStyle(node).paddingTop))).toBeGreaterThanOrEqual(10);
+  await tip.getByRole('button', { name: 'Show me how' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Install Virtue Crew' });
+  await expect(dialog.getByText(/tap Share/)).toBeVisible();
+  await expect(dialog.getByRole('link', { name: 'Notification settings' })).toHaveAttribute('href', '/profile#notifications');
+  await dialog.getByRole('button', { name: 'Close' }).click();
   await tip.getByRole('button', { name: 'Dismiss installation tip' }).click();
   await page.goto(`${app.origin}/meetups`);
   await expect(tip).toHaveCount(0);
@@ -7005,7 +7031,9 @@ app('installation tip checks this device without requesting permission', async (
   await page.route('**/api/notifications/status', route => route.fulfill({ json: { categories: [] } }));
   await page.goto(`${app.origin}/meetups`);
   const tip = page.getByRole('region', { name: 'Install Virtue Crew' });
-  await expect(tip.getByText(/Install page as app/)).toBeVisible();
+  await tip.getByRole('button', { name: 'Show me how' }).click();
+  await expect(page.getByRole('dialog').getByText(/Install page as app/)).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
   await page.unroute('**/api/notifications/status');
   await page.route('**/api/notifications/status', route => route.fulfill({ json: { categories: ['crew'] } }));
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));

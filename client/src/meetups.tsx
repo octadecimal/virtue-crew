@@ -94,24 +94,26 @@ export function Meetups() {
     <>
       <Intro eyebrow="Find time together" title="Meetups"
         summary="See what’s coming up and find a time that works for the crew." />
+      {(reminder || (!refreshing && !error && !hasFreeTime)) && <div className={reminder ? 'my-6' : undefined}>
+        {reminder === 'setup' && <ProfileReminder memberId={member.id} onDismiss={() => {
+          setSetupDismissed(true);
+          focusContent();
+        }} />}
+        {reminder === 'install' && <InstallReminder onDismiss={() => { dismissInstall(); focusContent(); }} />}
+        {reminder === 'bio' && <BioReminder onDismiss={() => { dismissBio(); focusContent(); }} />}
+        {!refreshing && !error && !hasFreeTime && <FreeTimeReminder card={reminder === 'free-time'} afterCard={Boolean(reminder && reminder !== 'free-time')} dismiss={dismissFreeTime} />}
+      </div>}
       <MeetupList />
-      {reminder === 'setup' && <ProfileReminder memberId={member.id} onDismiss={() => {
-        setSetupDismissed(true);
-        focusContent();
-      }} />}
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
-      {!refreshing && !error && !hasFreeTime && <FreeTimeReminder card={reminder === 'free-time'} dismiss={dismissFreeTime} />}
-      {reminder === 'install' && <InstallReminder onDismiss={() => { dismissInstall(); focusContent(); }} />}
-      {reminder === 'bio' && <BioReminder onDismiss={() => { dismissBio(); focusContent(); }} />}
     </>
   );
 }
 
-function FreeTimeReminder({ card, dismiss }: { card: boolean; dismiss: () => void }) {
+function FreeTimeReminder({ card, afterCard, dismiss }: { card: boolean; afterCard: boolean; dismiss: () => void }) {
   const setupLink = useRef<HTMLAnchorElement>(null);
 
   return (
-    <section className={card ? 'contextual-reminder' : 'mb-4'}
+    <section className={card ? 'contextual-reminder' : afterCard ? 'mt-4' : 'mb-4'}
       aria-labelledby={card ? 'free-time-reminder-title' : undefined}>
       {card && (
         <>
