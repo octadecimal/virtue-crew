@@ -40,7 +40,7 @@ type WeeklyAvailability = ResponseOf<MemberController['availability']>['weekly']
 type Socket = import('socket.io-client').Socket;
 type ChatTransport = NonNullable<Parameters<typeof io>[1]>['transports'];
 type PushRow = { member_id: number; category: string; payload: string; deliver_at: number };
-type ChatPath = '/chat/crew/messages' | `/chat/dm/${number}/messages`;
+type ChatPath = '/chat/crew/messages' | '/chat/announcements/messages' | `/chat/dm/${number}/messages`;
 type MeetupPath = `/meetups/${number}`;
 type ResponseData<P, M> =
   P extends '/admin/activity/search' ? ResponseOf<AdminController['activity']> :
@@ -64,7 +64,8 @@ type ResponseData<P, M> =
   P extends `${MeetupPath}/nearby` ? ResponseOf<MeetupController['nearby']> :
   P extends '/chat/threads' ? ResponseOf<ChatController['threads']> :
   P extends '/chat/conversations' ? ResponseOf<ChatController['conversations']> :
-  P extends '/chat/crew/read' | `/chat/dm/${number}/read` ? ResponseOf<ChatController['readState']> :
+  P extends '/chat/crew/mute' | '/chat/announcements/mute' ? ResponseOf<ChatController['conversationSettings']> :
+  P extends '/chat/crew/read' | '/chat/announcements/read' | `/chat/dm/${number}/read` ? ResponseOf<ChatController['readState']> :
   P extends ChatPath | `${ChatPath}?${string}` ? M extends 'POST' ? ResponseOf<ChatController['send']> : ResponseOf<ChatController['history']> :
   P extends `${ChatPath}/${number}/reactions/${string}` ? ResponseOf<ChatController['addReaction']> :
   P extends `${ChatPath}/${number}` ? ResponseOf<ChatController['edit']> :
@@ -195,13 +196,13 @@ async function pushOutbox(path: string, cookies: (string | undefined)[], categor
     }
   };
   await query(async sql => {
-    for (const [index, cookie] of cookies.entries()) {
+    for (const cookie of cookies) {
       assert.ok(cookie);
       const session = tokenHash(cookie.split('=')[1]);
       await sql.query(`
         INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories)
         SELECT ?, member_id, token_hash, 'test-key', 'test-auth', ? FROM sessions WHERE token_hash = ?
-      `, [`https://push.example.test/${index}`, JSON.stringify(categories), session]);
+      `, [`https://push.example.test/${session}`, JSON.stringify(categories), session]);
     }
   });
   return async () => {
@@ -840,7 +841,7 @@ test('existing sessions record explicit app activity without counting passive re
   const ready = socketOnce(socket, 'connect', { signal: AbortSignal.timeout(3000) });
   socket.connect();
   await ready;
-  await call.chatNotices.publish([null, null]);
+  await call.chatNotices.publish([null, null, 0]);
   assert.equal((await markActive()).status, 401);
   assert.equal((await markActive({ cookie, headers: { Origin: 'https://other.example' } })).status, 403);
   const operator = required((await members()).find(row => row.username === 'crew-admin'));
@@ -1194,7 +1195,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
       }));
       const expectedMessages = legacyMessages.map(message => ({
         ...message, edited_at: null, deleted_at: null, deleted_by_name: null, original_body_hash: null, kind: 'message',
-        mentions_json: '[]', photo_hash: null, reaction_revision: 0, reply_to_id: null, shared_meetup_id: null,
+        mentions_json: '[]', photo_hash: null, reaction_revision: 0, reply_to_id: null, shared_meetup_id: null, announcement: 0,
       }));
       const expectedMeetups = meetups.map(meetup => ({
         ...meetup, planning_time_zone: legacyTimeZone, meetup_type: 'inPerson', daily_room_name: null, daily_room_url: null,
@@ -1263,13 +1264,14 @@ test('upgrading chat and released databases applies only their missing migration
   const masterRelease = [...chatRepliesRelease, chatDetails, checkinZones];
   const featurePreview = [...activityRelease, virtualMeetups];
   const boundariesRelease = [...featurePreview, ...masterRelease.slice(activityRelease.length), 'MemberBoundaries1760000000026'];
-  const current = [...boundariesRelease, 'DeviceNotificationTiming1760000000027'];
+  const timingRelease = [...boundariesRelease, 'DeviceNotificationTiming1760000000027'];
+  const current = [...timingRelease, 'ChatAnnouncements1760000000028'];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
     [...released, joinNotices, activity, mentions, photos], [...released, joinNotices, activity, reactions],
     [...released, joinNotices, activity, mentions, photos, reactions], [...released, joinNotices, activity, lastActive], masterMigrations.slice(0, -1), masterMigrations,
-    recent, scheduleRelease, chatRepliesRelease, preview, deviceCheckinRelease, masterRelease, featurePreview, boundariesRelease, current,
+    recent, scheduleRelease, chatRepliesRelease, preview, deviceCheckinRelease, masterRelease, featurePreview, boundariesRelease, timingRelease, current,
     [...activityRelease, legacyReminders]]) {
     const missing = current.filter(name => !applied.includes(name));
     const hasLegacyReminders = applied.includes(legacyReminders);
@@ -1346,6 +1348,74 @@ test('upgrading chat and released databases applies only their missing migration
       await upgraded.onApplicationShutdown();
     }
   }
+});
+
+test('the announcements migration preserves legacy messages, conversation cursors and mutes', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-announcements-migration-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const database = join(directory, 'crew.sqlite');
+  const migrations = Object.values(migrationTypes).filter(migration => migration.name !== 'ChatAnnouncements1760000000028');
+  const previous = await new DataSource({ type: 'better-sqlite3', database, migrationsRun: true, migrations }).initialize();
+  try {
+    await previous.query(`INSERT INTO members(id, username, password_hash, display_name)
+      VALUES (1, 'reader', '', 'Reader'), (2, 'sender', '', 'Sender')`);
+    await previous.query(`INSERT INTO chat_messages(id, sender_id, client_id, body, created_at, member_low, member_high)
+      VALUES (1, 2, 'crew', 'Crew message', 1, NULL, NULL), (2, 2, 'dm', 'Private message', 2, 1, 2)`);
+    await previous.query('INSERT INTO chat_read_cursors(member_id, peer_id, last_read_id) VALUES (1, 1, 1), (1, 2, 2)');
+    await previous.query('INSERT INTO chat_mutes(member_id, peer_id) VALUES (1, 1), (1, 2)');
+  } finally {
+    await previous.destroy();
+  }
+  const upgraded = await openDatabase(database);
+  try {
+    await upgraded.run(async db => {
+      assert.deepEqual(await db.query('SELECT body, member_low, member_high, announcement FROM chat_messages ORDER BY id'), [
+        { body: 'Crew message', member_low: null, member_high: null, announcement: 0 },
+        { body: 'Private message', member_low: 1, member_high: 2, announcement: 0 },
+      ]);
+      assert.deepEqual(await db.query('SELECT member_id, peer_id, last_read_id FROM chat_read_cursors ORDER BY peer_id'), [
+        { member_id: 1, peer_id: 1, last_read_id: 1 }, { member_id: 1, peer_id: 2, last_read_id: 2 },
+      ]);
+      assert.deepEqual(await db.query('SELECT member_id, peer_id FROM chat_mutes ORDER BY peer_id'), [
+        { member_id: 1, peer_id: 1 }, { member_id: 1, peer_id: 2 },
+      ]);
+      await db.query(`
+        INSERT INTO chat_read_cursors(member_id, peer_id, last_read_id) VALUES (1, 1, 3)
+        ON CONFLICT(member_id, peer_id) DO UPDATE SET last_read_id = excluded.last_read_id
+        WHERE excluded.last_read_id > chat_read_cursors.last_read_id RETURNING last_read_id
+      `);
+      assert.deepEqual(await db.query('SELECT last_read_id FROM chat_read_cursors WHERE peer_id = 1'), [{ last_read_id: 3 }]);
+      await db.query('INSERT INTO chat_mutes(member_id, peer_id) VALUES (1, 1) ON CONFLICT(member_id, peer_id) DO NOTHING');
+      await db.query('DELETE FROM members WHERE id = 2');
+      assert.deepEqual(await db.query('SELECT peer_id FROM chat_read_cursors'), [{ peer_id: 1 }]);
+      assert.deepEqual(await db.query('SELECT peer_id FROM chat_mutes'), [{ peer_id: 1 }]);
+      assert.deepEqual(await db.query('PRAGMA foreign_key_check'), []);
+    });
+  } finally {
+    await upgraded.onApplicationShutdown();
+  }
+});
+
+test('nontransactional announcements revert removes announcement photos and reactions with foreign keys off', async t => {
+  const db = await new DataSource({
+    type: 'better-sqlite3', database: ':memory:', migrationsRun: true, migrations: Object.values(migrationTypes),
+  }).initialize();
+  t.after(() => db.destroy());
+  await db.query("INSERT INTO members(id, username, password_hash, display_name) VALUES (1, 'admin', '', 'Admin')");
+  await db.query(`INSERT INTO chat_messages(id, sender_id, client_id, body, created_at, announcement)
+    VALUES (1, 1, 'crew', 'Keep', 1, 0), (2, 1, 'announcement', 'Remove', 2, 1)`);
+  await db.query("INSERT INTO chat_photos(message_id, jpeg) VALUES (1, x'01'), (2, x'02')");
+  await db.query("INSERT INTO chat_reactions(message_id, member_id, emoji) VALUES (1, 1, '👍'), (2, 1, '👍')");
+  await db.query('INSERT INTO announcement_read_cursors(member_id, last_read_id) VALUES (1, 2)');
+  await db.query('INSERT INTO announcement_mutes(member_id) VALUES (1)');
+  await db.query('PRAGMA foreign_keys = OFF');
+  assert.deepEqual(await db.query('PRAGMA foreign_keys'), [{ foreign_keys: 0 }]);
+  await db.undoLastMigration({ transaction: 'none' });
+  assert.deepEqual(await db.query('SELECT id FROM chat_messages'), [{ id: 1 }]);
+  assert.deepEqual(await db.query('SELECT message_id FROM chat_photos ORDER BY message_id'), [{ message_id: 1 }]);
+  assert.deepEqual(await db.query('SELECT message_id FROM chat_reactions ORDER BY message_id'), [{ message_id: 1 }]);
+  assert.deepEqual(await db.query("SELECT name FROM sqlite_schema WHERE name IN ('announcement_read_cursors', 'announcement_mutes')"), []);
+  assert.deepEqual(await db.query('PRAGMA foreign_key_check'), []);
 });
 
 test('the zone migration preserves released reminders, weekly rules, meetup dates, and UTC instants', async t => {
@@ -4144,8 +4214,10 @@ test('chat resumes at the first unread message and saves a private monotonic rea
   assert.equal(conversations.status, 200);
   assert.deepEqual(conversations.data, {
     crew: { unreadCount: 2, firstUnreadId: first.data.id, lastMessage: 'Second unread', lastMessageAt: second.data.createdAt },
+    announcements: { unreadCount: 0, firstUnreadId: null, lastMessage: null, lastMessageAt: null },
     direct: [{ memberId: 2, displayName: 'Crew member', unreadCount: 1, firstUnreadId: direct.data.id,
       lastMessage: 'Private preview', lastMessageAt: direct.data.createdAt }],
+    order: ['crew', 2, 'announcements'],
   });
   assert.deepEqual((await call(read, { cookie: admin })).data, { firstUnreadId: first.data.id, hasOlder: true });
   assert.equal((await mark(direct.data.id)).status, 404);
@@ -4165,6 +4237,149 @@ test('chat resumes at the first unread message and saves a private monotonic rea
     const reopened = await start(sub, path);
     assert.deepEqual((await reopened(read, { cookie: admin })).data, { firstUnreadId: second.data.id, hasOlder: true });
   });
+});
+
+test('announcements enforce current admin posting and isolate history, replies and reads', async t => {
+  const { call, admin } = await fixture(t);
+  const peer = required((await register(call, await invite(call, admin), 'announcement-member')).cookie);
+  const author = required((await register(call, await invite(call, admin), 'announcement-author')).cookie);
+  const announcements = '/chat/announcements/messages';
+  const crew = '/chat/crew/messages';
+  const read = '/chat/announcements/read';
+  const photo = (await sharp({ create: { width: 1, height: 1, channels: 3, background: 'red' } }).jpeg().toBuffer()).toString('base64');
+  const send = (cookie: Session, clientId: string, fields: object = { body: clientId }, target: ChatPath = announcements) =>
+    call(target, { method: 'POST', cookie, body: { clientId, ...fields } });
+  const mark = (route: typeof read | '/chat/crew/read', messageId: number) =>
+    call(route, { cookie: peer, method: 'PUT', body: { messageId } });
+  const changeRole = (isAdmin: boolean) => call('/admin/members/3', { cookie: admin, method: 'PATCH', body: { isAdmin } });
+  const socket = chatSocket(t, call, peer, { Origin: call.origin });
+  const ready = socketOnce(socket, 'connect', { signal: AbortSignal.timeout(3000) });
+  socket.connect();
+  await ready;
+
+  for (const fields of [{ body: 'Unauthorized' }, { photo }, { meetupId: 1 }]) {
+    assert.equal((await send(peer, 'forbidden', fields)).status, 403);
+  }
+  assert.equal((await call(announcements)).status, 401);
+  const crewMessage = await send(admin, 'crew', undefined, crew);
+  assert.equal((await changeRole(true)).status, 200);
+  const notice = socketOnce(socket, 'chat:changed', { signal: AbortSignal.timeout(3000) });
+  const posted = await send(author, 'announcement', { photo });
+  assert.equal(posted.status, 201);
+  assert.deepEqual(await notice, ['announcements']);
+  assert.equal((await call(`/chat/photos/${posted.data.id}`, { cookie: peer })).status, 200);
+  assert.equal((await call(`/chat/photos/${posted.data.id}`)).status, 401);
+  assert.equal((await send(author, 'announcement', { photo }, crew)).status, 409);
+  assert.equal((await send(admin, 'wrong-reply', { body: 'No', replyToId: crewMessage.data.id })).status, 400);
+  assert.equal((await send(admin, 'wrong-crew-reply', { body: 'No', replyToId: posted.data.id }, crew)).status, 400);
+  const reply = await send(admin, 'reply', { body: 'Yes', replyToId: posted.data.id });
+  assert.equal(reply.status, 201);
+  assert.equal(reply.data.replyTo?.id, posted.data.id);
+  assert.deepEqual((await call(`${announcements}?before=${reply.data.id}`, { cookie: peer })).data, [posted.data]);
+  assert.deepEqual((await call(`${announcements}?after=${posted.data.id}`, { cookie: peer })).data, [reply.data]);
+  assert.deepEqual((await call(crew, { cookie: peer })).data, [crewMessage.data]);
+  assert.equal((await call(read, { cookie: peer })).data.firstUnreadId, posted.data.id);
+  assert.equal((await mark(read, crewMessage.data.id)).status, 404);
+  assert.equal((await mark('/chat/crew/read', posted.data.id)).status, 404);
+  assert.equal((await mark(read, posted.data.id)).status, 204);
+  assert.equal((await call(read, { cookie: peer })).data.firstUnreadId, reply.data.id);
+  assert.equal((await call('/chat/crew/read', { cookie: peer })).data.firstUnreadId, crewMessage.data.id);
+  assert.equal((await mark(read, reply.data.id)).status, 204);
+  assert.equal((await mark(read, posted.data.id)).status, 204);
+  assert.equal((await call(read, { cookie: peer })).data.firstUnreadId, null);
+
+  const reaction = (method: 'PUT' | 'DELETE', target: ChatPath = announcements) =>
+    call(`${target}/${posted.data.id}/reactions/${encodeURIComponent('👍')}`, { cookie: peer, method });
+  const update = socketOnce(socket, 'chat:updated', { signal: AbortSignal.timeout(3000) });
+  assert.equal((await reaction('PUT', crew)).status, 404);
+  const reacted = await reaction('PUT');
+  assert.equal(reacted.status, 200);
+  assert.deepEqual(reacted.data.reactions?.[0].members.map(member => member.memberId), [2]);
+  assert.deepEqual(await update, [{ memberIds: null, announcement: true, message: reacted.data }]);
+  assert.equal((await reaction('DELETE')).data.reactions, undefined);
+  assert.equal((await call(`${crew}/${posted.data.id}/report`, { cookie: peer, method: 'POST' })).status, 404);
+  const report = await call(`${announcements}/${posted.data.id}/report`, { cookie: peer, method: 'POST' });
+  assert.equal(report.status, 201);
+  assert.equal((await call(`${announcements}/${posted.data.id}`, { cookie: peer, method: 'DELETE' })).status, 403);
+  assert.equal((await changeRole(false)).status, 200);
+  assert.equal((await send(author, 'announcement', { photo })).status, 403);
+  assert.equal((await send(author, 'new')).status, 403);
+  assert.equal((await call(`${announcements}/${posted.data.id}`, {
+    cookie: author, method: 'PATCH', body: { body: 'Demoted edit' },
+  })).status, 403);
+  assert.equal((await call(`${announcements}/${posted.data.id}`, { cookie: author, method: 'DELETE' })).status, 200);
+  assert.equal((await call(`/chat/photos/${posted.data.id}`, { cookie: peer })).status, 404);
+});
+
+test('announcements sort by message activity among DMs and retain separate push eligibility', async t => {
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const peer = required((await register(call, await invite(call, admin), 'announcement-viewer')).cookie);
+  const other = required((await register(call, await invite(call, admin), 'announcement-other')).cookie);
+  const jobs = await pushOutbox(path, [admin, peer], ['announcements', 'mention', 'reaction']);
+  await pushOutbox(path, [other], ['crew']);
+  const overview = async (cookie: Session = admin) => (await call('/chat/conversations', { cookie })).data;
+  const announce = '/chat/announcements/messages';
+  const crewMute = '/chat/crew/mute';
+  const announceMute = '/chat/announcements/mute';
+  const send = (route: ChatPath, clientId: string, body = clientId) => call(route, {
+    method: 'POST', cookie: admin, body: { clientId, body },
+  });
+  const mute = (route: typeof crewMute | typeof announceMute, cookie: Session, muted = true) =>
+    call(route, { method: 'PUT', cookie, body: { muted, ownerId: cookie === admin ? 1 : 2 } });
+  const react = (id: number) => call(`${announce}/${id}/reactions/${encodeURIComponent('❤️')}`, { method: 'PUT', cookie: peer });
+  const older = await send('/chat/dm/2/messages', 'older');
+  assert.deepEqual((await overview()).order, ['crew', 2, 'announcements']);
+  assert.equal((await mute(crewMute, peer)).status, 204);
+  const first = await send(announce, 'first-announcement');
+  assert.equal(first.status, 201);
+  const newer = await send('/chat/dm/3/messages', 'newer');
+  assert.deepEqual((await overview()).order, ['crew', 3, 'announcements', 2]);
+  assert.deepEqual((await jobs()).map(job => [job.member_id, job.category, job.payload.url]), [[2, 'announcements', '/chat/announcements']]);
+  assert.equal((await react(first.data.id)).status, 200);
+  assert.equal((await jobs()).find(job => job.category === 'reaction')?.payload.url, '/chat/announcements');
+  assert.equal((await overview(peer)).announcements.unreadCount, 1);
+  assert.equal((await call('/chat/announcements/read', {
+    cookie: peer, method: 'PUT', body: { messageId: first.data.id },
+  })).status, 204);
+  assert.equal((await overview(peer)).announcements.unreadCount, 0);
+  assert.deepEqual((await overview()).order, ['crew', 3, 'announcements', 2]);
+  assert.equal((await call(`/chat/dm/3/messages/${newer.data.id}`, { cookie: admin, method: 'DELETE' })).status, 200);
+  assert.equal((await call(`/chat/dm/2/messages/${older.data.id}`, { cookie: admin, method: 'DELETE' })).status, 200);
+  assert.deepEqual((await overview()).order, ['crew', 3, 'announcements', 2]);
+  assert.equal((await mute(announceMute, admin)).status, 204);
+  assert.equal((await mute(crewMute, peer, false)).status, 204);
+  assert.deepEqual((await jobs()).map(job => [job.member_id, job.category]), [[2, 'announcements']]);
+  const mentioned = await send(announce, 'mentioned', '@all');
+  assert.equal(mentioned.status, 201);
+  assert.deepEqual((await overview()).order, ['crew', 'announcements', 3, 2]);
+  assert.equal((await react(mentioned.data.id)).status, 200);
+  const crewMessage = await send('/chat/crew/messages', 'crew-mention', '@all');
+  assert.equal(crewMessage.status, 201);
+  assert.deepEqual((await jobs()).filter(job => job.member_id === 2).map(job => [job.category, job.payload.url]),
+    [['announcements', '/chat/announcements'], ['mention', '/chat/announcements'], ['mention', '/chat']]);
+  assert.equal((await mute(announceMute, peer)).status, 204);
+  assert.equal((await send(announce, 'muted', '@all')).status, 201);
+  assert.deepEqual((await jobs()).map(job => [job.member_id, job.category, job.payload.url]),
+    [[2, 'mention', '/chat'], [3, 'crew', '/chat']]);
+  assert.equal((await call(crewMute, { cookie: peer })).data.muted, false);
+  assert.equal((await call(announceMute, { cookie: peer })).data.muted, true);
+  assert.equal((await mute(announceMute, peer, false)).status, 204);
+  assert.equal((await call(announceMute, { cookie: peer })).data.muted, false);
+  assert.equal((await mute(announceMute, peer)).status, 204);
+  const db = await openDatabase(path);
+  try {
+    await db.run(async tx => {
+      assert.deepEqual(await tx.query('SELECT * FROM announcement_read_cursors'), [{ member_id: 2, last_read_id: first.data.id }]);
+      assert.deepEqual(await tx.query('SELECT * FROM announcement_mutes ORDER BY member_id'), [{ member_id: 1 }, { member_id: 2 }]);
+    });
+    assert.equal((await call('/me', { method: 'DELETE', cookie: peer, body: { currentPassword: peerPassword } })).status, 204);
+    await db.run(async tx => {
+      assert.deepEqual(await tx.query('SELECT * FROM announcement_read_cursors'), []);
+      assert.deepEqual(await tx.query('SELECT * FROM announcement_mutes'), [{ member_id: 1 }]);
+    });
+  } finally {
+    await db.onApplicationShutdown();
+  }
 });
 
 test('chat shares a meetup by reference and preserves attachment identity across retries', async t => {
@@ -4494,7 +4709,7 @@ test('focused direct-message suppression applies to the selected peer on one sig
   assert.equal(focused(onFocus, 1), false);
 });
 
-test('chat preserves referenced demo members on cleanup and clears messages on a scenario reset', async t => {
+test('chat preserves referenced demo members on cleanup and clears messages and announcement state on a scenario reset', async t => {
   const password = 'test';
   const { call, admin, path } = await rootFixture(t, password);
   const loginRoot = () => call('/auth/login', { method: 'POST', body: { username: 'dylanh', password } });
@@ -4510,9 +4725,10 @@ test('chat preserves referenced demo members on cleanup and clears messages on a
 
   const dm = `/chat/dm/${demoId}/messages` as const;
   const crew = '/chat/crew/messages';
-  for (const target of [dm, crew] as const) {
+  const announcements = '/chat/announcements/messages';
+  for (const [target, clientId] of [[dm, 'dm'], [crew, 'crew'], [announcements, 'announcement']] as const) {
     const message = await call(target, {
-      method: 'POST', cookie: root, body: { body: 'Preserve through cleanup', clientId: target === dm ? 'dm' : 'crew' },
+      method: 'POST', cookie: root, body: { body: 'Preserve through cleanup', clientId },
     });
     assert.equal(message.status, 201);
     assert.equal((await call(target.replace('/messages', '/read'), { method: 'PUT', cookie: root, body: { messageId: message.data.id } })).status, 204);
@@ -4522,6 +4738,7 @@ test('chat preserves referenced demo members on cleanup and clears messages on a
   const rootId = (await call('/me', { cookie: root })).data.id;
   assert.equal((await call(`/me/blocks/${demoId}`, { method: 'PUT', cookie: root, body: { ownerId: rootId } })).status, 204);
   assert.equal((await call('/chat/crew/mute', { method: 'PUT', cookie: root, body: { ownerId: rootId, muted: true } })).status, 204);
+  assert.equal((await call('/chat/announcements/mute', { method: 'PUT', cookie: root, body: { ownerId: rootId, muted: true } })).status, 204);
   const cleaned = await call('/admin/database/remove-seeded', { method: 'POST', cookie: root, body: { currentPassword: password } });
   assert.equal(cleaned.status, 200);
   assert.deepEqual(cleaned.data.retained.members, [{
@@ -4549,7 +4766,7 @@ test('chat preserves referenced demo members on cleanup and clears messages on a
   assert.deepEqual((await call('/chat/threads', { cookie: newRoot })).data, []);
   const reopened = await openDatabase(path);
   try {
-    for (const table of ['chat_read_cursors', 'chat_mutes', 'member_blocks', 'message_reports']) {
+    for (const table of ['chat_read_cursors', 'chat_mutes', 'announcement_read_cursors', 'announcement_mutes', 'member_blocks', 'message_reports']) {
       assert.deepEqual(await reopened.run(sql => sql.query(`SELECT * FROM ${table}`)), []);
     }
   } finally { await reopened.onApplicationShutdown(); }

@@ -90,7 +90,7 @@ export function BlockMember({ peerId, state, viewerId, api, refresh }: {
     <ConfirmAction title={unblocking ? 'Unblock Member?' : 'Block Member?'} action={action} confirmLabel={label}
       description={unblocking
         ? 'Any contact details shared with Everyone become visible again when neither person has a block in place. Selected sharing removed by the block must be set up again.'
-        : 'Neither of you will be able to send or edit private messages, add private reactions, or see each other’s contact details and call availability. Selected contact sharing is removed in both directions. You can still see your message history and each other’s posts in Crew Chat.'}
+        : 'Neither of you will be able to send or edit private messages, add private reactions, or see each other’s contact details and call availability. Selected contact sharing is removed in both directions. You can still see your message history and each other’s posts in Crew Chat and Announcements.'}
       onConfirm={() => action.run(async () => {
         await api(`/me/blocks/${peerId}`, { method: unblocking ? 'DELETE' : 'PUT', body: { ownerId: viewerId } });
         refresh();
