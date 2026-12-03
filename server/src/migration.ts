@@ -982,3 +982,35 @@ export class ChatAnnouncements1760000000028 implements MigrationInterface {
     await db.query('DROP TABLE announcement_mutes');
   }
 }
+
+export class SobrietyMilestones1760000000030 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE members ADD COLUMN sobriety_date TEXT');
+    await db.query('ALTER TABLE members ADD COLUMN show_sobriety_date INTEGER NOT NULL DEFAULT 1 CHECK (show_sobriety_date IN (0, 1))');
+    await db.query('ALTER TABLE members ADD COLUMN celebrate_sobriety_milestones INTEGER NOT NULL DEFAULT 1 CHECK (celebrate_sobriety_milestones IN (0, 1))');
+    await db.query(`ALTER TABLE chat_messages ADD COLUMN sobriety_milestone_day TEXT CHECK (
+      sobriety_milestone_day IS NULL OR (member_low IS NULL AND member_high IS NULL AND announcement = 0 AND kind = 'message'
+        AND client_id = 'sobriety:' || sobriety_milestone_day)
+    )`);
+    // Protect generated text even if an older binary handles requests after a rollback.
+    await db.query(`CREATE TRIGGER sobriety_celebration_immutable BEFORE UPDATE OF body, edited_at ON chat_messages
+      WHEN OLD.sobriety_milestone_day IS NOT NULL AND NEW.deleted_at IS NULL
+        AND (NEW.body IS NOT OLD.body OR NEW.edited_at IS NOT OLD.edited_at)
+      BEGIN SELECT RAISE(ABORT, 'Automated celebrations cannot be edited'); END`);
+  }
+
+  async down(db: QueryRunner) {
+    for (const table of ['chat_reactions', 'message_reports']) {
+      const column = table === 'chat_reactions' ? 'message_id' : 'source_message_id';
+      await db.query(`DELETE FROM ${table} WHERE ${column} IN (
+        SELECT id FROM chat_messages WHERE sobriety_milestone_day IS NOT NULL
+      )`);
+    }
+    await db.query('DELETE FROM chat_messages WHERE sobriety_milestone_day IS NOT NULL');
+    await db.query('DROP TRIGGER sobriety_celebration_immutable');
+    await db.query('ALTER TABLE chat_messages DROP COLUMN sobriety_milestone_day');
+    for (const column of ['celebrate_sobriety_milestones', 'show_sobriety_date', 'sobriety_date']) {
+      await db.query(`ALTER TABLE members DROP COLUMN ${column}`);
+    }
+  }
+}

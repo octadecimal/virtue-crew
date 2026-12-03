@@ -10,7 +10,7 @@ import { isAndroid } from './native';
 import { revealNavigationLink } from './navigation';
 import { clearDeviceNotifications, NotificationSettings, useNotifications } from './notifications';
 import { photoPrefix, photoTypes, preparePhoto } from './profile-photo.ts';
-import { timeZoneOptions } from './time.ts';
+import { timeZoneOptions, zonedInput } from './time.ts';
 import { rememberTimeZoneChoice } from './time-zone-prompt';
 import { Avatar, Button, Feedback, Field, Intro, Loading, RequestError, Setting } from './ui';
 
@@ -23,7 +23,8 @@ const tabOrder = Object.keys(profileTabs) as ProfileTab[];
 
 type ContactFieldName = typeof contactFields[number];
 type ProfileValues = Pick<Member, 'displayName' | 'phone' | 'email' | 'aboutMe' | 'areas' | 'phoneAudience' | 'emailAudience'
-  | 'phoneMemberIds' | 'emailMemberIds' | 'shareChat' | 'homeTimeZone'>;
+  | 'phoneMemberIds' | 'emailMemberIds' | 'shareChat' | 'homeTimeZone'
+  | 'sobrietyDate' | 'showSobrietyDate' | 'celebrateSobrietyMilestones'>;
 export type ProfileChanges = { [Key in keyof ProfileValues]?: Immutable<ProfileValues[Key]> } & {
   photo?: string | null;
   phoneExpectedMemberIds?: readonly number[];
@@ -34,13 +35,17 @@ type DraftPhoto = string | null | undefined;
 
 export function profileForm({
   displayName, phone, email, aboutMe, areas, phoneAudience, emailAudience, phoneMemberIds, emailMemberIds, shareChat, homeTimeZone,
+  sobrietyDate, showSobrietyDate, celebrateSobrietyMilestones,
 }: ProfileValues): ProfileValues {
-  return { displayName, phone, email, aboutMe, areas, phoneAudience, emailAudience, phoneMemberIds, emailMemberIds, shareChat, homeTimeZone };
+  return { displayName, phone, email, aboutMe, areas, phoneAudience, emailAudience, phoneMemberIds, emailMemberIds, shareChat, homeTimeZone,
+    sobrietyDate, showSobrietyDate, celebrateSobrietyMilestones };
 }
 
 export function profileChanges(values: ProfileChanges, member: ProfileValues): ProfileChanges {
   const body: ProfileChanges = { ...values };
-  if (body.homeTimeZone === member.homeTimeZone) delete body.homeTimeZone;
+  for (const key of ['homeTimeZone', 'shareChat', 'sobrietyDate', 'showSobrietyDate', 'celebrateSobrietyMilestones'] as const) {
+    if (body[key] === member[key]) delete body[key];
+  }
   for (const field of contactFields) {
     if (!(field in body)) continue;
     const audience = `${field}Audience` as const;
@@ -102,7 +107,6 @@ export function Profile() {
     || values.about.areas.some((area) => !saved.about.areas.includes(area))) aboutChanges.areas = values.about.areas;
   if (draftPhoto !== undefined && draftPhoto !== member.photoUrl) aboutChanges.photo = draftPhoto?.slice(photoPrefix.length) ?? null;
   const privacyChanges = profileChanges(values.privacy, initial);
-  if (values.privacy.shareChat === saved.privacy.shareChat) delete privacyChanges.shareChat;
   const changes = tab === 'about' ? aboutChanges : tab === 'privacy' ? privacyChanges : null;
   const dirty = Boolean(changes && Object.keys(changes).length);
   const replaceTabHash = useCallback((next: ProfileTab) => {
@@ -430,6 +434,7 @@ type SharingFieldsProps = { form: ProfileForm; crew: AppContext['crew']; member:
 
 export function SharingFields({ form, crew, member, disabled, withContactFields }: SharingFieldsProps) {
   const [editingMembers, setEditingMembers] = useState<ContactFieldName | null>(null);
+  const celebrationHelp = useId();
   const { refresh } = crew;
   const otherMembers = (crew.data ?? []).filter((person) => person.id !== member.id);
   const names = new Map<string, number>();
@@ -466,6 +471,23 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
       <Setting title="Show when I’m available to call"
         description="Use my saved availability to show a badge in Crew. No need to enter hours again."
         checked={form.shareChat.get()} onCheckedChange={(checked) => form.shareChat.set(checked)} disabled={disabled} />
+      <div className="grid gap-2">
+        <Field label="Sobriety date" name="sobrietyDate" type="date" optional disabled={disabled}
+          max={zonedInput(Date.now(), member.homeTimeZone).date} value={form.sobrietyDate.get() ?? ''}
+          onChange={event => form.sobrietyDate.set(event.target.value || null)} />
+        <label className="area-option">
+          <input type="checkbox" disabled={disabled} checked={form.showSobrietyDate.get()}
+            onChange={event => form.showSobrietyDate.set(event.target.checked)} />
+          Show my sobriety date on my crew profile
+        </label>
+        <label className="area-option">
+          <input type="checkbox" disabled={disabled} checked={form.celebrateSobrietyMilestones.get()} aria-describedby={celebrationHelp}
+            onChange={event => form.celebrateSobrietyMilestones.set(event.target.checked)} />
+          Celebrate my milestones in Crew Chat
+        </label>
+        <p id={celebrationHelp} className="hint">Celebrations share your display name and milestone, even if you hide your date.
+          Turning them off or clearing your date stops future celebrations. Past posts stay in chat.</p>
+      </div>
     </>
   );
 }

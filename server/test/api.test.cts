@@ -1225,10 +1225,12 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
         ...member, setup_required: 0, setup_step: 0, setup_skipped_free_time: 0, setup_name_pending: 0,
         setup_on_next_open: 0, setup_at_crew_code: 0, last_active_at: null, mention_handle: member.id === 1 ? 'root' : 'alex',
         notification_prompt_at: null, home_time_zone: legacyTimeZone, chat_read_baseline: 1,
+        sobriety_date: null, show_sobriety_date: 1, celebrate_sobriety_milestones: 1,
       }));
       const expectedMessages = legacyMessages.map(message => ({
         ...message, edited_at: null, deleted_at: null, deleted_by_name: null, original_body_hash: null, kind: 'message',
         mentions_json: '[]', photo_hash: null, reaction_revision: 0, reply_to_id: null, shared_meetup_id: null, announcement: 0,
+        sobriety_milestone_day: null,
       }));
       const expectedMeetups = meetups.map(meetup => ({
         ...meetup, planning_time_zone: legacyTimeZone, meetup_type: 'inPerson', daily_room_name: null, daily_room_url: null,
@@ -1310,7 +1312,8 @@ test('upgrading chat and released databases applies only their missing migration
   const pollsRelease = [...timingRelease, chatPolls];
   const pollVisibilityRelease = [...pollsRelease, pollVisibility];
   const pollsAndAnnouncementsRelease = [...pollsRelease, chatAnnouncements, pollVisibility];
-  const current = [...androidTiming, chatPolls, chatAnnouncements, pollVisibility];
+  const combinedRelease = [...androidTiming, chatPolls, chatAnnouncements, pollVisibility];
+  const current = [...combinedRelease, 'SobrietyMilestones1760000000030'];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -1318,7 +1321,7 @@ test('upgrading chat and released databases applies only their missing migration
     [...released, joinNotices, activity, mentions, photos, reactions], [...released, joinNotices, activity, lastActive], masterMigrations.slice(0, -1), masterMigrations,
     recent, scheduleRelease, chatRepliesRelease, preview, deviceCheckinRelease, masterRelease, featurePreview,
     boundariesRelease, timingRelease, announcementRelease, androidPreview, androidTiming, androidRelease,
-    pollsRelease, pollVisibilityRelease, pollsAndAnnouncementsRelease, current,
+    pollsRelease, pollVisibilityRelease, pollsAndAnnouncementsRelease, combinedRelease, current,
     [...activityRelease, legacyReminders]]) {
     const missing = current.filter(name => !applied.includes(name));
     const hasLegacyReminders = applied.includes(legacyReminders);
@@ -1368,6 +1371,8 @@ test('upgrading chat and released databases applies only their missing migration
         assert.deepEqual(await db.query('SELECT public_key FROM push_identity'),
           applied.includes(push) ? [{ public_key: 'saved-public-key' }] : []);
         assert.deepEqual(await db.query('SELECT notification_prompt_at FROM members'), [{ notification_prompt_at: null }]);
+        assert.deepEqual(await db.query('SELECT sobriety_date, show_sobriety_date, celebrate_sobriety_milestones FROM members'),
+          [{ sobriety_date: null, show_sobriety_date: 1, celebrate_sobriety_milestones: 1 }]);
         assert.deepEqual(await db.query('SELECT id FROM push_checkin_schedule'), []);
         assert.deepEqual(await db.query('SELECT session_hash FROM push_checkin_slots'), []);
         assert.deepEqual(await db.query('SELECT home_time_zone FROM members'),
@@ -1401,7 +1406,7 @@ test('the announcements migration preserves legacy messages, conversation cursor
   const directory = await mkdtemp(join(tmpdir(), 'virtue-announcements-migration-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const database = join(directory, 'crew.sqlite');
-  const migrations = Object.values(migrationTypes).filter(migration => migration.name !== 'ChatAnnouncements1760000000028');
+  const migrations = Object.values(migrationTypes).filter(migration => Number(migration.name.slice(-13)) < 1760000000028);
   const previous = await new DataSource({ type: 'better-sqlite3', database, migrationsRun: true, migrations }).initialize();
   try {
     await previous.query(`INSERT INTO members(id, username, password_hash, display_name)
@@ -1446,7 +1451,7 @@ test('the announcements migration preserves legacy messages, conversation cursor
 test('nontransactional announcements revert removes announcement attachments with foreign keys off', async t => {
   const db = await new DataSource({
     type: 'better-sqlite3', database: ':memory:', migrationsRun: true,
-    migrations: Object.values(migrationTypes).filter(migration => migration !== migrationTypes.ChatPollResultVisibility1760000000029),
+    migrations: Object.values(migrationTypes).filter(migration => Number(migration.name.slice(-13)) <= 1760000000028),
   }).initialize();
   t.after(() => db.destroy());
   await db.query("INSERT INTO members(id, username, password_hash, display_name) VALUES (1, 'admin', '', 'Admin')");
@@ -1701,6 +1706,9 @@ test('invite claims are atomic and directory responses respect profile sharing',
     phoneMemberIds: [],
     emailMemberIds: [],
     shareChat: false,
+    sobrietyDate: null,
+    showSobrietyDate: true,
+    celebrateSobrietyMilestones: true,
     homeTimeZone: legacyTimeZone,
     areas: [],
     isAdmin: false,
@@ -2028,6 +2036,132 @@ test('crew profiles show introductions and only currently shared details for act
   assert.equal((await call('/admin/members/2', { method: 'PATCH', cookie: admin, body: { active: false } })).status, 200);
   assert.equal((await read()).status, 404);
   assert.equal((await call('/crew/1', { cookie: peer })).status, 401);
+});
+
+test('sobriety profile defaults, validation and visibility are independent of chat celebrations', async t => {
+  const { call, admin } = await fixture(t);
+  const { cookie } = await register(call, await invite(call, admin), 'sober-member');
+  const save = (body: unknown) => call('/me', { method: 'PATCH', cookie, body });
+  const read = () => call('/crew/2', { cookie: admin });
+  const mine = () => call('/me', { cookie });
+  const initial = (await mine()).data;
+  assert.deepEqual([initial.sobrietyDate, initial.showSobrietyDate, initial.celebrateSobrietyMilestones], [null, true, true]);
+  assert.equal(Object.hasOwn((await read()).data, 'sobrietyDate'), false);
+  for (const invalid of ['2023-02-29', '2024-2-09', ' 2024-02-09', '2024-02-09T00:00:00Z', '9999-01-01', 20240209]) {
+    assert.equal((await save({ sobrietyDate: invalid })).status, 400);
+  }
+  assert.equal((await save({ showSobrietyDate: 1 })).status, 400);
+  assert.equal((await save({ celebrateSobrietyMilestones: 'false' })).status, 400);
+  t.mock.method(Date, 'now', () => Date.parse('2025-03-01T04:00:00Z'));
+  assert.equal((await save({ homeTimeZone: 'America/Los_Angeles', sobrietyDate: '2025-03-01' })).status, 400);
+  assert.equal((await save({ homeTimeZone: 'Asia/Tokyo', sobrietyDate: '2025-03-01' })).status, 200);
+  assert.equal((await read()).data.sobrietyDate, '2025-03-01');
+  assert.equal((await save({ sobrietyDate: '2024-02-29', showSobrietyDate: false })).status, 200);
+  assert.equal((await mine()).data.sobrietyDate, '2024-02-29');
+  assert.equal((await mine()).data.celebrateSobrietyMilestones, true);
+  assert.equal(Object.hasOwn((await read()).data, 'sobrietyDate'), false);
+  assert.equal((await save({ showSobrietyDate: true, celebrateSobrietyMilestones: false })).status, 200);
+  assert.equal((await read()).data.sobrietyDate, '2024-02-29');
+  assert.equal(Object.hasOwn((await read()).data, 'celebrateSobrietyMilestones'), false);
+  assert.equal((await save({ sobrietyDate: null })).status, 200);
+  assert.equal((await mine()).data.sobrietyDate, null);
+  assert.equal((await mine()).data.celebrateSobrietyMilestones, false);
+  assert.equal(Object.hasOwn((await read()).data, 'sobrietyDate'), false);
+});
+
+test('sobriety ticks celebrate civil anniversaries once and deliver reactable automated chat', async t => {
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const { cookie } = await register(call, await invite(call, admin), 'milestone-member');
+  const crew = '/chat/crew/messages' as const;
+  const save = (body: unknown) => call('/me', { method: 'PATCH', cookie, body });
+  const tick = (at: string, client = call) => client.chatNotices.celebrateSobriety(Date.parse(at));
+  const celebrations = async (client = call) => (await client(crew, { cookie: admin })).data.filter(row => row.kind && row.kind !== 'member-joined');
+  assert.equal((await save({ displayName: 'Jordan', setupStep: 0 })).status, 200);
+  assert.equal((await save({ sobrietyDate: '2023-01-31', homeTimeZone: 'America/Los_Angeles', showSobrietyDate: false })).status, 200);
+  await t.test('delivers the milestone to an open chat', async sub => {
+    const socket = chatSocket(sub, call, admin);
+    const signal = AbortSignal.timeout(5000);
+    const connected = socketOnce(socket, 'connect', { signal });
+    socket.connect();
+    await connected;
+    const notice = socketOnce(socket, 'chat:changed', { signal });
+    await tick('2023-02-08T01:00:00Z');
+    await notice;
+  });
+  assert.deepEqual((await celebrations()).map(messageBody), [
+    '🎉 Jordan is celebrating 1 week of sobriety today. One day at a time, and a whole crew cheering you on! 💛',
+  ]);
+  for (const at of ['2023-02-14T20:00Z', '2023-02-21T20:00Z', '2023-02-28T20:00Z', '2023-03-30T20:00Z',
+    '2023-03-31T20:00Z', '2023-04-30T20:00Z', '2023-12-31T20:00Z', '2024-01-31T20:00Z', '2025-01-31T20:00Z']) {
+    await tick(at);
+  }
+  assert.deepEqual((await celebrations()).map(row => messageBody(row).match(/celebrating (.*?) of sobriety/)?.[1]),
+    ['1 week', '2 weeks', '3 weeks', '1 month', '2 months', '3 months', '11 months', '1 year', '2 years']);
+  const [first] = await celebrations();
+  const rollbackDb = await openDatabase(path);
+  try {
+    await assert.rejects(rollbackDb.run(db => db.query(
+      'UPDATE chat_messages SET body = ?, edited_at = ? WHERE id = ?', ['Forged celebration', Date.now(), first.id],
+    )), /Automated celebrations cannot be edited/);
+  } finally {
+    await rollbackDb.onApplicationShutdown();
+  }
+  const target = `${crew}/${first.id}` as const;
+  assert.equal((await call('/chat/crew/read', { cookie: admin })).data.firstUnreadId, first.id);
+  const reacted = await call(`${target}/reactions/${encodeURIComponent('🎉')}`, { method: 'PUT', cookie: admin });
+  assert.equal(reacted.status, 200);
+  assert.equal(reacted.data.kind, 'sobriety-celebration');
+  assert.deepEqual(reacted.data.reactions?.map(group => group.emoji), ['🎉']);
+  const reply = await call(crew, { method: 'POST', cookie: admin, body: { body: 'Congratulations!', clientId: 'congrats', replyToId: first.id } });
+  assert.equal(reply.status, 201);
+  assert.equal(reply.data.replyTo && !reply.data.replyTo.deleted && reply.data.replyTo.displayName, 'Crew celebration');
+  for (const actor of [cookie, admin]) {
+    assert.equal((await call(target, { method: 'PATCH', cookie: actor, body: { body: 'Edited text' } })).status, 403);
+  }
+  assert.equal((await call(crew, { method: 'POST', cookie, body: { body: 'Fake', clientId: 'fake', kind: 'sobriety-celebration' } })).status, 400);
+  assert.equal((await call(crew, { method: 'POST', cookie, body: { body: 'Fake', clientId: 'sobriety:2023-02-07' } })).status, 400);
+  assert.equal((await save({ sobrietyDate: '2024-02-29', celebrateSobrietyMilestones: false })).status, 200);
+  await tick('2025-02-28T20:00Z');
+  assert.equal((await celebrations()).length, 9);
+  assert.equal((await save({ celebrateSobrietyMilestones: true })).status, 200);
+  await tick('2025-03-01T20:00Z');
+  assert.equal((await celebrations()).length, 9);
+  await tick('2025-02-28T20:00Z');
+  assert.match(messageBody((await celebrations()).at(-1)!), /celebrating 1 year/);
+  assert.equal((await save({ sobrietyDate: '2025-02-21' })).status, 200);
+  await t.test('dedupes across app instances, changed dates and deletion', async sub => {
+    const reopened = await start(sub, path, undefined, undefined, true);
+    const latest = required((await celebrations(reopened)).at(-1));
+    const removed = await call(`${crew}/${latest.id}`, { method: 'DELETE', cookie: admin, body: { reason: 'other' } });
+    assert.equal(removed.status, 200);
+    assert.equal(removed.data.kind, 'system');
+    assert.equal(removed.data.senderId, 0);
+    assert.equal(removed.data.displayName, 'Crew message');
+    await Promise.all([tick('2025-02-28T20:00Z'), tick('2025-02-28T20:00Z', reopened)]);
+    assert.equal((await save({ sobrietyDate: '2024-02-29' })).status, 200);
+    await tick('2025-02-28T20:00Z', reopened);
+    const posts = await celebrations(reopened);
+    assert.equal(posts.length, 10);
+    assert.equal(messageBody(required(posts.at(-1))), '');
+    assert.equal((await save({ sobrietyDate: '2025-02-28' })).status, 200);
+    await Promise.all([tick('2025-03-07T20:00Z'), tick('2025-03-07T20:00Z', reopened)]);
+    assert.equal((await celebrations(reopened)).length, 11);
+  });
+  assert.equal((await save({ sobrietyDate: null })).status, 200);
+  await tick('2026-02-28T20:00Z');
+  assert.equal((await celebrations()).length, 11);
+  assert.equal((await save({ sobrietyDate: '2024-02-29' })).status, 200);
+  assert.equal((await call('/admin/members/2', { method: 'PATCH', cookie: admin, body: { active: false, reason: 'other' } })).status, 200);
+  await tick('2026-02-28T20:00Z');
+  assert.equal((await celebrations()).length, 11);
+  assert.equal((await call('/admin/members/2', { method: 'PATCH', cookie: admin, body: { active: true, reason: 'other' } })).status, 200);
+  const signIn = await call('/auth/login', { method: 'POST', body: { username: 'milestone-member', password: peerPassword } });
+  assert.equal(signIn.status, 204);
+  assert.equal((await call('/me', { method: 'PATCH', cookie: signIn.cookie, body: { sobrietyDate: '2024-03-01' } })).status, 200);
+  await tick('2024-03-29T20:00Z');
+  assert.match(messageBody(required((await celebrations()).at(-1))), /celebrating 4 weeks/);
+  assert.equal((await call('/me', { method: 'DELETE', cookie: signIn.cookie, body: { currentPassword: peerPassword } })).status, 204);
+  assert.equal((await celebrations()).length, 0);
 });
 
 test('profile photos are bounded, private, and saved with the profile', async t => {
@@ -4770,7 +4904,7 @@ test('migrated chat polls keep live results and accept legacy retries', async t 
   const path = join(directory, 'test.sqlite');
   const previous = await new DataSource({
     type: 'better-sqlite3', database: path, migrationsRun: true,
-    migrations: Object.values(migrationTypes).filter(migration => migration !== migrationTypes.ChatPollResultVisibility1760000000029),
+    migrations: Object.values(migrationTypes).filter(migration => Number(migration.name.slice(-13)) < 1760000000029),
   }).initialize();
   const crew = '/chat/crew/messages';
   const body = { body: 'Existing poll?', clientId: 'existing-poll', pollOptions: ['Yes', 'No'] };

@@ -330,8 +330,8 @@ test('an Android preview database keeps FCM registrations when adding boundaries
   const path = join(directory, 'preview.sqlite');
   const legacy = await new DataSource({
     type: 'better-sqlite3', database: path, migrationsRun: true,
-    migrations: Object.values(migrations).filter(migration => migration !== migrations.MemberBoundaries1760000000026 &&
-      migration !== migrations.DeviceNotificationTiming1760000000027 && migration !== migrations.ChatAnnouncements1760000000028),
+    migrations: Object.values(migrations).filter(migration => Number(migration.name.slice(-13)) <= 1760000000026 &&
+      migration !== migrations.MemberBoundaries1760000000026),
   }).initialize();
   try {
     const [session] = await seed(new Database(legacy), [1]);
