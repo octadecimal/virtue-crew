@@ -1,5 +1,5 @@
 import { useHookstate, type State } from '@hookstate/core';
-import { ArrowRight, CalendarDays, ChevronRight, Copy, Pencil, Plus, Share2, Trash2, X } from 'lucide-react';
+import { ArrowRight, CalendarDays, ChevronRight, Clock, Copy, Pencil, Plus, Share2, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { meetupDescriptionMaxLength, virtualMeetupWindow, type MeetupType } from '../../server/src/meetup-limits.ts';
@@ -343,8 +343,8 @@ function MeetupPage({ id }: { id?: string }) {
         </div>
         {!confirmed && meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
       </Intro>
-      <div className="mb-5 flex flex-wrap gap-2">
-        {!confirmed && <Link to="/free-time" className="button quiet">My Free Time</Link>}
+      <div className="meetup-actions mb-5 flex flex-wrap gap-2">
+        {!confirmed && <Link to="/free-time" className="button quiet"><Clock size={16} aria-hidden="true" className="shrink-0" />My Free Time</Link>}
         <Button ref={shareButton} variant="quiet" aria-haspopup="dialog" onClick={() => {
           crew.refresh();
           setSharing(true);

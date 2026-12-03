@@ -651,6 +651,10 @@
     touch-action: manipulation;
   }
 
+  .meetup-actions > .button {
+    @apply w-fit;
+  }
+
   .button:disabled {
     @apply cursor-not-allowed opacity-60;
   }
