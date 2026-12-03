@@ -11,6 +11,7 @@ import { useMeetupEvents, type MeetupSummary } from './meetups';
 import { ModerationReason, reportEvidence } from './moderation';
 import { pushUnavailable } from './notifications';
 import { useReminderDismissal } from './reminders';
+import { InstallReminder, useInstallReminder } from './install-reminder';
 import { photoPrefix, photoTypes } from './profile-photo';
 import { dateRange, localTimestamp } from './time.ts';
 import { Avatar, Button, Feedback, Loading, openDialogs, RequestError } from './ui';
@@ -337,7 +338,7 @@ export function Chat() {
       </div>
       <div className="panel chat-surface">
         {!connected && <p className="hint" role="status">Reconnecting to chat…</p>}
-        {!announcement && <ChatReminder member={member} onDismiss={focusContent} showActionsHint={showActionsHint}
+        {!announcement && <ChatReminder api={chatApi} member={member} onDismiss={focusContent} showActionsHint={showActionsHint}
           dismissActionsHint={dismissActionsHint} />}
         <Outlet context={{ api: chatApi, photos, crewMembers, refreshCrew, historyRevision, updates, verified, viewerId: memberId,
           isAdmin, setMember, dismissActionsHint, announcement,
@@ -421,7 +422,8 @@ function chatNotificationPermission() {
   return pushUnavailable() ? null : Notification.permission;
 }
 
-function ChatReminder({ member, onDismiss, showActionsHint, dismissActionsHint }: {
+function ChatReminder({ api, member, onDismiss, showActionsHint, dismissActionsHint }: {
+  api: ApiRequest;
   member: Member;
   onDismiss: () => void;
   showActionsHint: boolean;
@@ -430,11 +432,16 @@ function ChatReminder({ member, onDismiss, showActionsHint, dismissActionsHint }
   const [permission, setPermission] = useState(chatNotificationPermission);
   const [notificationDismissed, dismissNotification] = useReminderDismissal('chat-notifications', member, 7);
   const [bioDismissed, dismissBio] = useReminderDismissal('bio', member, 7);
-  const eligible: ('notification' | 'bio' | 'actions')[] = [];
+  const [installDismissed, dismissInstall] = useReminderDismissal('install', member, 1);
+  const installEligible = useInstallReminder(api, member.id);
+  const eligible: ('notification' | 'bio' | 'actions' | 'install')[] = [];
   if (!notificationDismissed && (permission === 'default' || permission === 'denied')) eligible.push('notification');
   if (!bioDismissed && !member.aboutMe.trim()) eligible.push('bio');
   if (showActionsHint && window.matchMedia('(hover: none), (pointer: coarse)').matches) eligible.push('actions');
-  const [reminder] = useState(() => eligible[Math.floor(Math.random() * eligible.length)]);
+  if (installEligible && !installDismissed) eligible.push('install');
+  const selection = useRef<{ reminder: typeof eligible[number] | undefined } | null>(null);
+  if (installEligible !== null && !selection.current?.reminder && eligible.length) selection.current = { reminder: eligible[Math.floor(Math.random() * eligible.length)] };
+  const reminder = selection.current?.reminder;
 
   useEffect(() => {
     const refresh = () => setPermission(chatNotificationPermission());
@@ -446,7 +453,8 @@ function ChatReminder({ member, onDismiss, showActionsHint, dismissActionsHint }
     };
   }, []);
 
-  if (!eligible.includes(reminder)) return null;
+  if (!reminder || !eligible.includes(reminder)) return null;
+  if (reminder === 'install') return <InstallReminder onDismiss={() => { dismissInstall(); onDismiss(); }} />;
   if (reminder === 'bio') {
     return <BioReminder onDismiss={() => { dismissBio(); onDismiss(); }} />;
   }
