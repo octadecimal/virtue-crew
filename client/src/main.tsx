@@ -138,7 +138,7 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
   const section = pathname.split('/')[1].toLowerCase() || 'meetups';
   const crew = useResource<CrewPerson[]>('/crew', api);
   const chat = useChatConnection({ member, setMember, api, crew }, !setup);
-  const [betaDismissed, setBetaDismissed] = useState(false);
+  const [betaDismissed, setBetaDismissed] = useState(true); // Keep the notice available for a future beta launch.
   const [saveNotice, setSaveNotice] = useState<SaveNotice | null>(null);
   const showSaveSuccess = useCallback((message: string) => {
     setSaveNotice(previous => ({ message, id: (previous?.id ?? 0) + 1 }));
