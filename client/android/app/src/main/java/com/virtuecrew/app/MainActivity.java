@@ -17,6 +17,9 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void load() {
         super.load();
+        // Keep the browser's baseline text size while honoring larger Android font settings.
+        int fontScalePercent = Math.round(getResources().getConfiguration().fontScale * 100);
+        bridge.getWebView().getSettings().setTextZoom(Math.max(100, fontScalePercent));
         Uri app = Uri.parse(bridge.getAppUrl());
         bridge.setWebViewClient(new BridgeWebViewClient(bridge) {
             @Override
