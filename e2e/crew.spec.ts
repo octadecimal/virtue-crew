@@ -1879,9 +1879,9 @@ app('Crew sections link to the directory and all three information pages', async
   await page.reload();
   await expect(openSource).toHaveAttribute('aria-current', 'page');
   const openSourceInfo = page.getByRole('region', { name: 'Our Commitment', exact: true });
-  await expect(openSourceInfo.getByText('Virtue Crew is free, open-source software, built and maintained by volunteers', { exact: false })).toBeVisible();
+  await expect(openSourceInfo.getByText('Virtue Crew is here to help us support one another in our recovery.', { exact: false })).toBeVisible();
   await expect(openSourceInfo.getByRole('heading', { level: 3 })).toHaveText([
-    'Free, because connection matters', 'Built by volunteers', 'Open for everyone to improve', 'Privacy is part of the commitment',
+    'Support without a price tag', 'Built in a spirit of service', 'Open for everyone to improve', 'Privacy is part of the commitment',
   ]);
   await expect(openSourceInfo.getByText('MIT License', { exact: false })).toBeVisible();
   await expect(openSourceInfo.getByText('it doesn’t make members’ profiles or conversations public', { exact: false })).toBeVisible();

@@ -59,18 +59,18 @@ export const crewCode: StepCopy = {
 
 export const crewOpenSource: StepCopy = {
   title: 'Our Commitment',
-  summary: 'Virtue Crew is free, open-source software, built and maintained by volunteers to help us stay connected and support one another.',
+  summary: 'Virtue Crew is here to help us support one another in our recovery. It’s free, open-source software, built and maintained by volunteers who care about keeping our community connected.',
   rules: [
-    ['Free, because connection matters', 'Being part of the crew shouldn’t depend on what you can afford. This project is here to serve the community, not to make a profit.'],
-    ['Built by volunteers', 'People give their time and care to keep Virtue Crew going. It’s a shared effort, guided by what helps the crew.'],
+    ['Support without a price tag', 'Everyone deserves connection and encouragement in recovery, regardless of what they can afford. Virtue Crew is free because its purpose is to help us show up for one another, not to make a profit.'],
+    ['Built in a spirit of service', 'Volunteers give their time and care to keep this space going. That effort is one way we support the crew: making it easier to reach out, stay in touch, and be there for each other through the ups and downs of recovery.'],
     [
       'Open for everyone to improve',
-      'The code is shared under the MIT License so anyone can see how it works, learn from it, and help make it better. Bug reports, ideas, documentation, and code contributions are welcome.',
+      'We share the code under the MIT License so others can understand it, improve it, and use it to support their own communities. Bug reports, ideas, documentation, and code contributions all help us build something that serves people in recovery.',
       <a className="text-link" href="https://github.com/octadecimal/virtue-crew">View the project on GitHub</a>,
     ],
     [
       'Privacy is part of the commitment',
-      'We’re committed to treating members’ information with care, giving you control over what you share, and being clear about how the app uses your data and where its limits are. Open source means the software is public; it doesn’t make members’ profiles or conversations public.',
+      'Supporting one another in recovery takes trust. We’re committed to treating members’ information and experiences with care, giving you control over what you share, and being clear about how the app uses your data and where its limits are. Open source means the software is public; it doesn’t make members’ profiles or conversations public.',
       <Link className="text-link" to="/privacy">Read our Privacy Policy</Link>,
     ],
   ],
