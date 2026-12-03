@@ -13,7 +13,7 @@ import { Accounts, sessionHash } from './auth';
 import { flag, id, object, trimmed } from './input';
 import { activePeer, blockedPair, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
 import { submitMessageReport } from './message-reports';
-import { cancelMutedNotifications, invalidateNotifications, queueCrewChatNotification, queueNotification } from './notifications';
+import { cancelMutedNotifications, invalidateNotifications, queueGlobalChatNotification, queueNotification } from './notifications';
 
 const accountChanged = { code: 'CHAT_ACCOUNT_CHANGED', message: 'Your signed-in account changed.' };
 
@@ -24,9 +24,10 @@ function requireCurrentMember(request: Request, memberId: number) {
   }
 }
 
-type Participants = [number, number] | [null, null];
-type ChatNotice = ['chat:changed', ('block' | 'mute')?] | ['chat:read'] | ['chat:history-revision', string]
-  | ['chat:updated', { memberIds: [number, number] | null; message: MessageSnapshot }];
+type Participants = [low: number, high: number, announcement: 0] | [low: null, high: null, announcement: 0 | 1];
+type ChatNotice = ['chat:changed', ('block' | 'mute' | 'announcements')?, 'announcements'?] | ['chat:read'] | ['chat:history-revision', string]
+  | ['chat:role']
+  | ['chat:updated', { memberIds: [number, number] | null; announcement?: true; message: MessageSnapshot }];
 type Mention = { start: number; end: number; memberId: number | null };
 type StoredMentions = { hash: string; spans: Mention[] };
 type ReplyQuote = { id: number; deleted: true } | {
@@ -68,11 +69,15 @@ const messageFields = `c.id, c.sender_id AS senderId, c.body, c.created_at AS cr
   CASE WHEN EXISTS (SELECT 1 FROM chat_photos p WHERE p.message_id = c.id) THEN '/api/chat/photos/' || c.id END AS photoUrl`;
 const messageFrom = `FROM chat_messages c JOIN members m ON m.id = c.sender_id
   LEFT JOIN chat_messages q ON q.id = c.reply_to_id AND q.member_low IS c.member_low AND q.member_high IS c.member_high
+    AND q.announcement = c.announcement
     AND q.kind = 'message' AND q.deleted_at IS NULL AND c.deleted_at IS NULL
   LEFT JOIN members qm ON qm.id = q.sender_id`;
-const reactionRoutes = ['crew/messages/:messageId/reactions/:emoji', 'dm/:memberId/messages/:messageId/reactions/:emoji'];
-const readRoutes = ['crew/read', 'dm/:memberId/read'];
-const muteRoutes = ['crew/mute', 'dm/:memberId/mute'];
+const chatRoutes = (suffix: string) => ['crew', 'announcements', 'dm/:memberId'].map(prefix => `${prefix}/${suffix}`);
+const reactionRoutes = chatRoutes('messages/:messageId/reactions/:emoji');
+const readRoutes = chatRoutes('read');
+const muteRoutes = chatRoutes('mute');
+const messageRoutes = chatRoutes('messages');
+const messageActionRoutes = chatRoutes('messages/:messageId');
 const liveMessage = (table: string) => `${table}.kind = 'message' AND ${table}.deleted_at IS NULL`;
 const directActivity = `activity AS (
   SELECT member_high AS peer_id, MAX(id) AS latest FROM chat_messages WHERE member_low = ? GROUP BY member_high
@@ -117,7 +122,7 @@ async function withReactions(db: EntityManager, messages: MessageRow[], thread: 
 async function findMessage(db: EntityManager, messageId: number, thread: Participants) {
   const [message] = await db.query<MessageRow[]>(`
     SELECT ${messageFields}, m.display_name AS displayName ${messageFrom}
-    WHERE c.id = ? AND c.member_low IS ? AND c.member_high IS ? AND c.kind = 'message'
+    WHERE c.id = ? AND c.member_low IS ? AND c.member_high IS ? AND c.announcement = ? AND c.kind = 'message'
   `, [messageId, ...thread]);
   if (!message) throw new NotFoundException('Message not found.');
   return message;
@@ -176,13 +181,21 @@ function serializeMentions(body: string, spans: Mention[]) {
   return spans.length ? JSON.stringify({ hash: bodyHash(body), spans } satisfies StoredMentions) : '[]';
 }
 
-async function participants(db: EntityManager, senderId: number, memberId?: string): Promise<Participants> {
-  if (memberId === undefined) return [null, null];
+function announcementRoute(request: Request) {
+  return String(request.route.path).startsWith('/api/chat/announcements/') ? 1 : 0;
+}
+
+function requirePostingAccess(announcement: 0 | 1, admin: number) {
+  if (announcement && !admin) throw new ForbiddenException('Only admins can post announcements');
+}
+
+async function participants(db: EntityManager, request: Request, senderId: number, memberId?: string): Promise<Participants> {
+  if (memberId === undefined) return [null, null, announcementRoute(request)];
   const peerId = id(memberId);
   const [peer] = await db.query<{ id: number }[]>('SELECT id FROM members WHERE id = ? AND active = 1 AND id <> ?',
     [peerId, senderId]);
   if (!peer) throw new NotFoundException('Active member not found.');
-  return [Math.min(senderId, peerId), Math.max(senderId, peerId)];
+  return [Math.min(senderId, peerId), Math.max(senderId, peerId), 0];
 }
 
 @Injectable()
@@ -257,20 +270,24 @@ export class ChatNotices implements OnModuleDestroy {
   private async notify(thread: Participants, notice: ChatNotice) {
     const sockets = this.io?.sockets.sockets.values() ?? [];
     await Promise.all(Array.from(sockets, socket =>
-      thread[0] === null || thread.includes(socket.data.memberId) ? this.check(socket, notice) : undefined,
+      thread[0] === null || thread[0] === socket.data.memberId || thread[1] === socket.data.memberId
+        ? this.check(socket, notice) : undefined,
     ));
   }
 
   publish(thread: Participants) {
-    return this.notify(thread, ['chat:changed']);
+    return this.notify(thread, thread[2] ? ['chat:changed', 'announcements'] : ['chat:changed']);
   }
 
-  publishBoundaries(thread: [number, number], change: 'block' | 'mute') {
-    return this.notify(thread, ['chat:changed', change]);
+  publishBoundaries([low, high]: [number, number], change: 'block' | 'mute', announcement = false) {
+    return this.notify([low, high, 0], announcement ? ['chat:changed', change, 'announcements'] : ['chat:changed', change]);
   }
 
   publishUpdate(thread: Participants, message: MessageSnapshot) {
-    return this.notify(thread, ['chat:updated', { memberIds: thread[0] === null ? null : thread, message }]);
+    return this.notify(thread, ['chat:updated', {
+      memberIds: thread[0] === null ? null : [thread[0], thread[1]],
+      ...(thread[2] ? { announcement: true } : {}), message,
+    }]);
   }
 
   async publishRead(memberId: number) {
@@ -278,6 +295,10 @@ export class ChatNotices implements OnModuleDestroy {
     await Promise.all(Array.from(sockets, socket =>
       socket.data.memberId === memberId ? this.check(socket, ['chat:read']) : undefined,
     ));
+  }
+
+  publishRoleChange(memberId: number) {
+    return this.notify([memberId, memberId, 0], ['chat:role']);
   }
 
   isDirectFocused(hash: string, peerId: number) {
@@ -289,7 +310,7 @@ export class ChatNotices implements OnModuleDestroy {
 
   publishMemberDeletion() {
     this.historyRevision = randomUUID();
-    return this.notify([null, null], ['chat:history-revision', this.historyRevision]);
+    return this.notify([null, null, 0], ['chat:history-revision', this.historyRevision]);
   }
 }
 
@@ -314,30 +335,41 @@ export class ChatController {
   conversations(@Req() request: Request) {
     return this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
-      const rows = await db.query<(ChatSummary & { memberId: number | null; displayName: string | null })[]>(`
+      const rows = await db.query<(ChatSummary & { memberId: number | null; displayName: string | null; announcement: number })[]>(`
         WITH ${directActivity}, conversations AS (
-          SELECT NULL AS memberId, NULL AS displayName, NULL AS low, NULL AS high, NULL AS activityId
+          SELECT NULL AS memberId, NULL AS displayName, NULL AS low, NULL AS high, NULL AS activityId, 0 AS announcement
           UNION ALL
-          SELECT peer.id, peer.display_name, MIN(peer.id, ?), MAX(peer.id, ?), activity.latest
+          SELECT NULL, NULL, NULL, NULL, MAX(id), 1 FROM chat_messages
+            WHERE member_low IS NULL AND member_high IS NULL AND announcement = 1
+          UNION ALL
+          SELECT peer.id, peer.display_name, MIN(peer.id, ?), MAX(peer.id, ?), activity.latest, 0
           FROM activity JOIN members peer ON peer.id = activity.peer_id WHERE peer.active = 1
         )
-        SELECT t.memberId, t.displayName, COUNT(unread.id) AS unreadCount, MIN(unread.id) AS firstUnreadId,
+        SELECT t.memberId, t.displayName, t.announcement, COUNT(unread.id) AS unreadCount, MIN(unread.id) AS firstUnreadId,
           CASE WHEN latest.body <> '' THEN SUBSTR(latest.body, 1, 160)
             WHEN latest.shared_meetup_id IS NOT NULL THEN 'Shared a meetup'
             WHEN latest.id IS NOT NULL THEN 'Shared a photo' END AS lastMessage,
           latest.created_at AS lastMessageAt
         FROM conversations t
-        LEFT JOIN chat_read_cursors r ON r.member_id = ? AND r.peer_id = COALESCE(t.memberId, ?)
+        LEFT JOIN chat_read_cursors r ON t.announcement = 0 AND r.member_id = ? AND r.peer_id = COALESCE(t.memberId, ?)
+        LEFT JOIN announcement_read_cursors a ON t.announcement = 1 AND a.member_id = ?
         LEFT JOIN chat_messages latest ON latest.id = (
           SELECT c.id FROM chat_messages c WHERE c.member_low IS t.low AND c.member_high IS t.high
-            AND ${liveMessage('c')} ORDER BY c.id DESC LIMIT 1
+            AND c.announcement = t.announcement AND ${liveMessage('c')} ORDER BY c.id DESC LIMIT 1
         )
         LEFT JOIN chat_messages unread ON unread.member_low IS t.low AND unread.member_high IS t.high
-          AND unread.id > COALESCE(r.last_read_id, ?) AND unread.sender_id <> ? AND ${liveMessage('unread')}
-        GROUP BY t.memberId ORDER BY t.activityId IS NOT NULL, t.activityId DESC
-      `, [member.id, member.id, member.id, member.id, member.id, member.id, member.chat_read_baseline, member.id]);
-      const [{ memberId: _id, displayName: _name, ...crew }, ...direct] = rows;
-      return { crew, direct: direct as (ChatSummary & { memberId: number; displayName: string })[] };
+          AND unread.announcement = t.announcement AND unread.id > COALESCE(r.last_read_id, a.last_read_id, ?)
+          AND unread.sender_id <> ? AND ${liveMessage('unread')}
+        GROUP BY t.memberId, t.announcement
+        ORDER BY (t.memberId IS NOT NULL OR t.announcement = 1), t.activityId DESC, t.memberId
+      `, [member.id, member.id, member.id, member.id, member.id, member.id, member.id, member.chat_read_baseline, member.id]);
+      const globals = rows.filter(row => row.memberId === null);
+      const [crew, announcements] = globals.map(({ memberId, displayName, announcement, ...summary }) => summary);
+      const direct = rows.flatMap(({ memberId, displayName, announcement, ...summary }) =>
+        memberId !== null && displayName !== null ? [{ memberId, displayName, ...summary }] : []);
+      const order = rows.map<number | 'crew' | 'announcements'>(({ memberId, announcement }) =>
+        memberId ?? (announcement ? 'announcements' : 'crew'));
+      return { crew, announcements, direct, order };
     });
   }
 
@@ -346,9 +378,12 @@ export class ChatController {
     return this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
       const peer = memberId === undefined ? member.id : await activePeer(db, member.id, memberId);
+      const muteRow = announcementRoute(request)
+        ? 'SELECT 1 FROM announcement_mutes WHERE member_id = pair.owner_id'
+        : 'SELECT 1 FROM chat_mutes WHERE member_id = pair.owner_id AND peer_id = pair.peer_id';
       const [state] = await db.query<{ muted: number; blocked: number; blockedByYou: number }[]>(`
         WITH pair(owner_id, peer_id) AS (VALUES (?, ?))
-        SELECT EXISTS (SELECT 1 FROM chat_mutes WHERE member_id = pair.owner_id AND peer_id = pair.peer_id) AS muted,
+        SELECT EXISTS (${muteRow}) AS muted,
           ${blockedPair('pair.owner_id', 'pair.peer_id')} AS blocked,
           EXISTS (SELECT 1 FROM member_blocks WHERE owner_id = pair.owner_id AND peer_id = pair.peer_id) AS blockedByYou
         FROM pair
@@ -360,30 +395,36 @@ export class ChatController {
   @Put(muteRoutes)
   @HttpCode(204)
   async mute(@Req() request: Request, @Body() raw: unknown, @Param('memberId') memberId?: string) {
+    const announcement = announcementRoute(request);
     const memberIdChanged = await this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
       const body = object(raw);
       requireBoundaryOwner(body, member.id, ['muted']);
       const peer = memberId === undefined ? member.id : await activePeer(db, member.id, memberId);
+      const key = announcement ? [member.id] : [member.id, peer];
       if (flag(body.muted, 'Mute notifications')) {
-        await db.query('INSERT INTO chat_mutes(member_id, peer_id) VALUES (?, ?) ON CONFLICT DO NOTHING', [member.id, peer]);
-        await cancelMutedNotifications(db, member.id, peer);
+        await db.query(announcement
+          ? 'INSERT INTO announcement_mutes(member_id) VALUES (?) ON CONFLICT DO NOTHING'
+          : 'INSERT INTO chat_mutes(member_id, peer_id) VALUES (?, ?) ON CONFLICT DO NOTHING', key);
+        await cancelMutedNotifications(db, member.id, peer, announcement);
       } else {
-        await db.query('DELETE FROM chat_mutes WHERE member_id = ? AND peer_id = ?', [member.id, peer]);
+        await db.query(announcement
+          ? 'DELETE FROM announcement_mutes WHERE member_id = ?'
+          : 'DELETE FROM chat_mutes WHERE member_id = ? AND peer_id = ?', key);
       }
       return member.id;
     }, { transaction: true });
-    await this.notices.publishBoundaries([memberIdChanged, memberIdChanged], 'mute');
+    await this.notices.publishBoundaries([memberIdChanged, memberIdChanged], 'mute', Boolean(announcement));
   }
 
-  @Post(['crew/messages/:messageId/report', 'dm/:memberId/messages/:messageId/report'])
+  @Post(chatRoutes('messages/:messageId/report'))
   report(@Req() request: Request, @Param('messageId') messageId: string,
     @Body() raw: unknown, @Param('memberId') memberId?: string) {
     return this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
-      const thread = await participants(db, member.id, memberId);
+      const thread = await participants(db, request, member.id, memberId);
       const message = await findMessage(db, id(messageId), thread);
-      return submitMessageReport(db, member, message, thread[0] !== null, raw ?? {});
+      return submitMessageReport(db, member, message, thread[0] !== null, thread[2], raw ?? {});
     }, { transaction: true });
   }
 
@@ -391,15 +432,17 @@ export class ChatController {
   readState(@Req() request: Request, @Param('memberId') peerId?: string) {
     return this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
-      const thread = await participants(db, member.id, peerId);
+      const thread = await participants(db, request, member.id, peerId);
+      const cursor = thread[2] ? 'announcement_read_cursors WHERE member_id = ?'
+        : 'chat_read_cursors WHERE member_id = ? AND peer_id = ?';
+      const key = thread[2] ? [member.id] : [member.id, peerId ?? member.id];
       const [firstUnread] = await db.query<{ id: number; hasOlder: number }[]>(`
         SELECT c.id, EXISTS (SELECT 1 FROM chat_messages older WHERE older.member_low IS c.member_low
-          AND older.member_high IS c.member_high AND older.id < c.id) AS hasOlder
-        FROM chat_messages c WHERE c.member_low IS ? AND c.member_high IS ? AND ${liveMessage('c')}
-          AND c.sender_id <> ? AND c.id > COALESCE((SELECT last_read_id FROM chat_read_cursors
-            WHERE member_id = ? AND peer_id = ?), ?)
+          AND older.member_high IS c.member_high AND older.announcement = c.announcement AND older.id < c.id) AS hasOlder
+        FROM chat_messages c WHERE c.member_low IS ? AND c.member_high IS ? AND c.announcement = ? AND ${liveMessage('c')}
+          AND c.sender_id <> ? AND c.id > COALESCE((SELECT last_read_id FROM ${cursor}), ?)
         ORDER BY c.id LIMIT 1
-      `, [...thread, member.id, member.id, peerId ?? member.id, member.chat_read_baseline]);
+      `, [...thread, member.id, ...key, member.chat_read_baseline]);
       return { firstUnreadId: firstUnread?.id ?? null, hasOlder: Boolean(firstUnread?.hasOlder) };
     });
   }
@@ -409,26 +452,30 @@ export class ChatController {
   async markRead(@Req() request: Request, @Body() raw: unknown, @Param('memberId') peerId?: string) {
     const changed = await this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
-      const thread = await participants(db, member.id, peerId);
+      const thread = await participants(db, request, member.id, peerId);
       const input = object(raw);
       if (Object.keys(input).some(field => field !== 'messageId')) throw new BadRequestException('Unknown read field.');
       const messageId = id(input.messageId);
       const [message] = await db.query<{ id: number }[]>(`
-        SELECT id FROM chat_messages WHERE id = ? AND member_low IS ? AND member_high IS ?
+        SELECT id FROM chat_messages WHERE id = ? AND member_low IS ? AND member_high IS ? AND announcement = ?
       `, [messageId, ...thread]);
       if (!message) throw new NotFoundException('Message not found.');
       if (messageId <= member.chat_read_baseline) return;
+      const table = thread[2] ? 'announcement_read_cursors' : 'chat_read_cursors';
+      const columns = thread[2] ? 'member_id' : 'member_id, peer_id';
+      const values = thread[2] ? '?, ?' : '?, ?, ?';
+      const key = thread[2] ? [member.id] : [member.id, peerId ?? member.id];
       const [row] = await db.query<{ last_read_id: number }[]>(`
-        INSERT INTO chat_read_cursors(member_id, peer_id, last_read_id) VALUES (?, ?, ?)
-        ON CONFLICT(member_id, peer_id) DO UPDATE SET last_read_id = excluded.last_read_id
-        WHERE excluded.last_read_id > chat_read_cursors.last_read_id RETURNING last_read_id
-      `, [member.id, peerId ?? member.id, messageId]);
+        INSERT INTO ${table}(${columns}, last_read_id) VALUES (${values})
+        ON CONFLICT(${columns}) DO UPDATE SET last_read_id = excluded.last_read_id
+        WHERE excluded.last_read_id > ${table}.last_read_id RETURNING last_read_id
+      `, [...key, messageId]);
       if (row) return member.id;
     }, { transaction: true });
     if (changed) await this.notices.publishRead(changed);
   }
 
-  @Get(['crew/messages', 'dm/:memberId/messages'])
+  @Get(messageRoutes)
   history(@Req() request: Request, @Param('memberId') memberId?: string, @Query() query?: Record<string, unknown>) {
     return this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
@@ -439,10 +486,10 @@ export class ChatController {
       const cursor = before ?? after ?? from;
       const forward = after !== undefined || from !== undefined;
       const comparison = from !== undefined ? '>=' : forward ? '>' : '<';
-      const thread = await participants(db, member.id, memberId);
+      const thread = await participants(db, request, member.id, memberId);
       const messages = await db.query<(MessageRow & { kind: 'message' | 'member-joined' })[]>(`
         SELECT c.kind, ${messageFields}, m.display_name AS displayName ${messageFrom}
-        WHERE c.member_low IS ? AND c.member_high IS ?
+        WHERE c.member_low IS ? AND c.member_high IS ? AND c.announcement = ?
         ${cursor === undefined ? '' : `AND c.id ${comparison} ?`}
         ORDER BY c.id ${forward ? 'ASC' : 'DESC'} LIMIT 50
       `, cursor === undefined ? thread : [...thread, after === '0' ? 0 : id(cursor)]);
@@ -454,10 +501,11 @@ export class ChatController {
     });
   }
 
-  @Post(['crew/messages', 'dm/:memberId/messages'])
+  @Post(messageRoutes)
   async send(@Req() request: Request, @Body() raw: unknown, @Param('memberId') memberId?: string) {
     const { message, thread, inserted } = await this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
+      requirePostingAccess(announcementRoute(request), member.is_admin);
       const input = object(raw);
       if (Object.keys(input).some(field => !['body', 'clientId', 'photo', 'meetupId', 'replyToId'].includes(field))) {
         throw new BadRequestException('Unknown message field.');
@@ -472,19 +520,20 @@ export class ChatController {
       if (typeof clientId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(clientId)) {
         throw new BadRequestException('Invalid client message ID.');
       }
-      const thread = await participants(db, member.id, memberId);
+      const thread = await participants(db, request, member.id, memberId);
       if (thread[0] !== null) await requireOpenPair(db, thread[0], thread[1], 'Private messaging is blocked.');
       const [existing] = await db.query<(MessageRow & {
-        member_low: number | null; member_high: number | null; original_body_hash: string | null; photo_hash: string | null;
+        member_low: number | null; member_high: number | null; announcement: number;
+        original_body_hash: string | null; photo_hash: string | null;
       })[]>(`
-        SELECT ${messageFields}, m.display_name AS displayName, c.member_low, c.member_high, c.original_body_hash, c.photo_hash
+        SELECT ${messageFields}, m.display_name AS displayName, c.member_low, c.member_high, c.announcement, c.original_body_hash, c.photo_hash
         ${messageFrom} WHERE c.sender_id = ? AND c.client_id = ?
       `, [member.id, clientId]);
       if (existing) {
-        const { member_low, member_high, original_body_hash, photo_hash, ...row } = existing;
+        const { member_low, member_high, announcement, original_body_hash, photo_hash, ...row } = existing;
         const matches = original_body_hash === null ? row.body === body : original_body_hash === bodyHash(body);
         if (!matches || photo_hash !== photoHash || row.shared_meetup_id !== meetupId || row.replyToId !== replyToId ||
-          member_low !== thread[0] || member_high !== thread[1]) {
+          member_low !== thread[0] || member_high !== thread[1] || announcement !== thread[2]) {
           throw new ConflictException('This client message ID is already in use.');
         }
         return { message: (await withReactions(db, [row], thread))[0], thread, inserted: false };
@@ -495,13 +544,15 @@ export class ChatController {
       }
       if (replyToId !== null) {
         const [target] = await db.query(`SELECT id FROM chat_messages
-          WHERE id = ? AND member_low IS ? AND member_high IS ? AND kind = 'message' AND deleted_at IS NULL`, [replyToId, ...thread]);
+          WHERE id = ? AND member_low IS ? AND member_high IS ? AND announcement = ?
+            AND kind = 'message' AND deleted_at IS NULL`, [replyToId, ...thread]);
         if (!target) throw new BadRequestException('Choose an available message to reply to.');
       }
       const mentions = thread[0] === null ? await resolveMentions(db, body, Boolean(member.is_admin)) : [];
       const [row] = await db.query<MessageRow[]>(`
-        INSERT INTO chat_messages(sender_id, client_id, member_low, member_high, body, created_at, mentions_json, photo_hash, shared_meetup_id, reply_to_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO chat_messages(sender_id, client_id, member_low, member_high, announcement, body, created_at,
+          mentions_json, photo_hash, shared_meetup_id, reply_to_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         RETURNING id, sender_id AS senderId, ? AS displayName, body, created_at AS createdAt, mentions_json, reaction_revision AS reactionRevision,
           edited_at AS editedAt, deleted_at AS deletedAt, deleted_by_name AS deletedByName, shared_meetup_id, reply_to_id AS replyToId
       `, [member.id, clientId, ...thread, body, Date.now(), serializeMentions(body, mentions), photoHash, meetupId, replyToId, member.display_name]);
@@ -514,7 +565,8 @@ export class ChatController {
         const mentionedIds = new Set(mentions.map(mention => mention.memberId));
         const recipients = await db.query<{ id: number }[]>('SELECT id FROM members WHERE active = 1 AND id <> ?', [member.id]);
         for (const recipient of recipients) {
-          await queueCrewChatNotification(db, recipient.id, member.id, message.id, mentionedIds.has(null) || mentionedIds.has(recipient.id));
+          await queueGlobalChatNotification(db, recipient.id, member.id, message.id,
+            mentionedIds.has(null) || mentionedIds.has(recipient.id), thread[2]);
         }
       } else {
         const recipient = thread[0] === member.id ? thread[1] : thread[0];
@@ -542,13 +594,13 @@ export class ChatController {
     });
   }
 
-  @Patch(['crew/messages/:messageId', 'dm/:memberId/messages/:messageId'])
+  @Patch(messageActionRoutes)
   edit(@Req() request: Request, @Param('messageId') messageId: string,
     @Body() raw: unknown, @Param('memberId') memberId?: string) {
     return this.changeMessage(request, messageId, memberId, 'edit', raw);
   }
 
-  @Delete(['crew/messages/:messageId', 'dm/:memberId/messages/:messageId'])
+  @Delete(messageActionRoutes)
   remove(@Req() request: Request, @Param('messageId') messageId: string,
     @Body() raw: unknown, @Param('memberId') memberId?: string) {
     return this.changeMessage(request, messageId, memberId, 'delete', raw);
@@ -570,7 +622,7 @@ export class ChatController {
     const { thread, message, changed } = await this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
       if (!reactionEmojis.some(allowed => allowed === emoji)) throw new BadRequestException('Invalid reaction.');
-      const thread = await participants(db, member.id, memberId);
+      const thread = await participants(db, request, member.id, memberId);
       const message = await findMessage(db, id(messageId), thread);
       if (message.deletedAt !== null) throw new NotFoundException('Message not found.');
       if (add && thread[0] !== null) await requireOpenPair(db, thread[0], thread[1], 'Private messaging is blocked.');
@@ -585,9 +637,9 @@ export class ChatController {
         if (add && message.senderId !== member.id) {
           await queueNotification(db, message.senderId, 'reaction', {
             title: 'New chat reaction', body: `${member.display_name} reacted ${emoji} to your message.`,
-            url: thread[0] === null ? '/chat' : `/chat/dm/${member.id}`,
+            url: thread[0] === null ? (thread[2] ? '/chat/announcements' : '/chat') : `/chat/dm/${member.id}`,
             tag,
-          }, Date.now() + 20_000, null, { actorId: member.id, peerId: thread[0] === null ? null : member.id });
+          }, Date.now() + 20_000, null, { actorId: member.id, peerId: thread[0] === null ? null : member.id, announcement: thread[2] });
         } else if (!add) {
           await invalidateNotifications(db, tag, ['reaction']);
         }
@@ -602,7 +654,8 @@ export class ChatController {
     action: 'edit' | 'delete', raw?: unknown) {
     const { thread, message, changed } = await this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
-      const thread = await participants(db, member.id, memberId);
+      const thread = await participants(db, request, member.id, memberId);
+      if (action === 'edit') requirePostingAccess(thread[2], member.is_admin);
       const message = await findMessage(db, id(messageId), thread);
       const snapshot = async (changed: boolean) => ({ thread, changed, message: (await withReactions(db, [message], thread))[0] });
       if (message.senderId !== member.id && (action === 'edit' || !member.is_admin)) {
@@ -637,7 +690,10 @@ export class ChatController {
         'DELETE FROM chat_reactions WHERE message_id = ? RETURNING member_id', [message.id]);
       message.reactionRevision += removed.length;
       if (reason) {
-        await recordActivity(db, { type: 'message_removed', accountId: message.senderId, actorId: member.id, reason });
+        await recordActivity(db, {
+          type: thread[2] ? 'announcement_removed' : 'message_removed',
+          accountId: message.senderId, actorId: member.id, reason,
+        });
       }
       Object.assign(message, { body: '', deletedAt: time, deletedByName: member.display_name, mentions_json: '[]', photoUrl: null });
       return snapshot(true);
