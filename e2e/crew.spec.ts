@@ -1207,6 +1207,67 @@ app('copies the canonical meetup link and reports clipboard rejection', async ({
   await expect(page.getByText('Meetup link copied.')).toHaveCount(0);
 });
 
+app('chat renders Markdown after sending and preserves the source when editing', async ({ app, page, context, appBrowser }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await using peer = await appBrowser.newContext();
+  await createViewer(context, peer, origin, 'markdown-chat-peer', 'Jordan Kim');
+  const { id: peerId } = await (await peer.request.get(`${origin}/api/me`)).json();
+  await page.goto(`${origin}/chat`);
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+  const body = [
+    '👋 \\* &amp; **@jordan-kim** and *emphasis*', 'Next line', '', '- First', '- Second', '',
+    '> A quote with `@jordan-kim`', '', '```ts', 'const name = "@jordan-kim";', '```', '',
+    '[@jordan-kim](https://example.test/) [Unsafe](javascript:alert(1))',
+    '![Remote](https://example.test/remote.png) <img src="/raw.png">',
+  ].join('\n');
+  await composer.focus();
+  await composer.evaluate((node, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', text);
+    node.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  }, body);
+  await expect(composer).toContainText('**@jordan-kim**');
+  const posted = page.waitForResponse(response => response.url().endsWith('/api/chat/crew/messages') && response.request().method() === 'POST');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const response = await posted;
+  expect(response.status()).toBe(201);
+  const message: { id: number; body: string } = await response.json();
+  expect(message.body).toBe(body);
+
+  const row = page.getByRole('log').locator(`[data-message-id="${message.id}"]`);
+  await expect(row.locator('strong').getByRole('link', { name: '@jordan-kim' })).toHaveAttribute('href', `/crew/${peerId}`);
+  await expect(row.locator('em')).toHaveText('emphasis');
+  await expect(row.locator('p br')).toHaveCount(2);
+  await expect(row.locator('ul li')).toHaveText(['First', 'Second']);
+  await expect(row.locator('blockquote code')).toHaveText('@jordan-kim');
+  await expect(row.locator('pre code')).toHaveText('const name = "@jordan-kim";');
+  await expect(row.getByRole('link', { name: '@jordan-kim', exact: true })).toHaveCount(2);
+  await expect(row.getByRole('link', { name: '@jordan-kim', exact: true }).last()).toHaveAttribute('href', 'https://example.test/');
+  await expect(row).toContainText('Unsafe');
+  await expect(row.getByRole('link', { name: 'Unsafe' })).toHaveCount(0);
+  await expect(row.locator('img')).toHaveCount(0);
+
+  await row.hover();
+  await row.getByRole('button', { name: 'Edit message' }).click();
+  const editor = row.getByRole('textbox', { name: 'Edit message' });
+  await expect(editor).toHaveValue(body);
+  await editor.fill('**Updated**');
+  await row.getByRole('button', { name: 'Save' }).click();
+  await expect(row.locator('.chat-markdown strong')).toHaveText('Updated');
+  const indented = '    @all\n    echo hi';
+  await composer.fill(indented);
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const codeRow = page.locator('.chat-message').filter({ hasText: 'echo hi' });
+  await expect(codeRow.locator('pre code')).toHaveText('@all\necho hi');
+  await codeRow.hover();
+  await codeRow.getByRole('button', { name: 'Edit message' }).click();
+  await expect(codeRow.getByRole('textbox', { name: 'Edit message' })).toHaveValue(indented);
+  await codeRow.getByRole('textbox', { name: 'Edit message' }).fill(indented + '\n    done');
+  await codeRow.getByRole('button', { name: 'Save' }).click();
+  await expect(codeRow.locator('pre code')).toHaveText('@all\necho hi\ndone');
+});
+
 app('chat links URLs alongside mentions and keeps shared meetup cards current', async ({ app, page, context, appBrowser }) => {
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
@@ -1226,9 +1287,9 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   const history = page.getByRole('log');
   await expect(history.getByText('Today', { exact: true })).toBeVisible();
   const mentions = history.getByRole('link', { name: '@jordan-kim', exact: true });
-  await expect(mentions).toHaveCount(2);
-  await expect(mentions.first()).toHaveAttribute('href', `/crew/${peerId}`);
-  await expect(mentions.last()).toHaveAttribute('href', `/crew/${peerId}`);
+  await expect(mentions).toHaveCount(1);
+  await expect(mentions).toHaveAttribute('href', `/crew/${peerId}`);
+  await expect(history.getByRole('link', { name: 'https://example.test/(@jordan-kim)', exact: true })).toHaveAttribute('href', 'https://example.test/(@jordan-kim)');
   const external = history.getByRole('link', { name: 'https://example.test/a?q=2', exact: true });
   await expect(external).toHaveAttribute('href', 'https://example.test/a?q=2');
   await expect(external).toHaveAttribute('rel', /noopener/);

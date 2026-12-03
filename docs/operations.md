@@ -12,7 +12,11 @@ Choose **Virtual** when creating a video meetup. Confirming the time creates a p
 
 Open **Chat** for Crew Chat, Announcements, and your direct messages. Crew Chat stays first. Announcements and direct conversations follow in order of recent message activity. Active members can read and react to announcements. Only current admins can post announcements, reply to them, or edit announcements they wrote. Select a message author’s avatar or name to see their crew profile without leaving the conversation. Choose **Send Private Message** on a crew profile to open a private conversation. Chat history is stored in SQLite. Socket.IO uses the existing app server and public hostname.
 
+Chat formats Markdown in sent messages. Type `**bold**`, `*italic*`, `- item` for a list, `> quote`, or `[label](https://example.com)` for a link. Use backticks for inline code or three backticks on their own lines to enclose a code block. The editor shows the original text when you compose or edit a message. Use **Attach photo** for images.
+
 In Crew Chat or when writing an announcement, type `@` and part of a name or public handle. Click a suggestion, or use the arrow keys to highlight one and press Tab or Enter to insert it. Once the list closes, Enter sends the message. You can also type a complete handle directly. Selecting a mention in a sent message opens that member’s profile. Handles come from display names and stay with the member after a name change. Admins can use `@all` to mention the crew.
+
+Use a handle in ordinary message text to notify a member, including inside bold or italic formatting. Handles inside code or a link are part of that code or link.
 
 Use **My Profile → Notifications** to choose which updates this browser receives. Each device needs its own opt-in. Signing out or resetting a password removes the affected device registrations. A device also stops receiving notifications when its sign-in expires.
 

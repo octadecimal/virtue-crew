@@ -618,6 +618,39 @@
     @apply font-bold text-primary decoration-primary;
   }
 
+  .chat-markdown > * + * {
+    @apply mt-1.5;
+  }
+
+  .chat-markdown :is(h1, h2, h3, h4, h5, h6) {
+    @apply font-semibold;
+  }
+
+  .chat-markdown :is(ol, ul) {
+    @apply pl-5;
+  }
+
+  .chat-markdown ol {
+    @apply list-decimal;
+  }
+
+  .chat-markdown ul {
+    @apply list-disc;
+  }
+
+  .chat-markdown blockquote {
+    @apply border-l-2 border-muted/50 pl-2 text-muted;
+  }
+
+  .chat-markdown pre {
+    @apply max-w-full overflow-x-auto rounded bg-card/70 p-2;
+    overflow-wrap: normal;
+  }
+
+  .chat-markdown :not(pre) > code {
+    @apply rounded bg-card/70 px-1;
+  }
+
   .chat-mention-picker {
     @apply absolute inset-x-0 bottom-full z-[2] mb-1 overflow-y-auto overscroll-contain rounded-lg border border-border bg-card p-1 shadow-lg;
     max-height: min(12rem, 34dvh, var(--chat-mention-space, 100%));

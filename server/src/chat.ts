@@ -10,12 +10,19 @@ import type { EntityManager } from 'typeorm';
 import sharp from 'sharp';
 import { recordActivity, removalReason } from './admin-activity';
 import { Accounts, sessionHash } from './auth';
-import { flag, id, object, trimmed } from './input';
+import { flag, id, object } from './input';
 import { activePeer, blockedPair, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
 import { submitMessageReport } from './message-reports';
 import { cancelMutedNotifications, invalidateNotifications, queueGlobalChatNotification, queueNotification } from './notifications';
 
 const accountChanged = { code: 'CHAT_ACCOUNT_CHANGED', message: 'Your signed-in account changed.' };
+
+function messageBody(value: unknown, min: number) {
+  if (typeof value !== 'string' || value.trim().length < min || value.length > 2000) {
+    throw new BadRequestException(`Message must be ${min}–2000 characters.`);
+  }
+  return value;
+}
 
 function requireCurrentMember(request: Request, memberId: number) {
   const expected = request.get('x-chat-member-id');
@@ -28,7 +35,7 @@ type Participants = [low: number, high: number, announcement: 0] | [low: null, h
 type ChatNotice = ['chat:changed', ('block' | 'mute' | 'announcements')?, 'announcements'?] | ['chat:read'] | ['chat:history-revision', string]
   | ['chat:role']
   | ['chat:updated', { memberIds: [number, number] | null; announcement?: true; message: MessageSnapshot }];
-type Mention = { start: number; end: number; memberId: number | null };
+type Mention = import('./chat-markdown.mjs', { with: { 'resolution-mode': 'import' } }).ChatMention;
 type StoredMentions = { hash: string; spans: Mention[] };
 type ReplyQuote = { id: number; deleted: true } | {
   id: number; deleted: false; displayName: string; excerpt: string; editedAt: number | null; photoUrl?: string;
@@ -146,17 +153,18 @@ function toMessage({ mentions_json, photoUrl, shared_meetup_id, reactionRevision
 }
 
 async function resolveMentions(db: EntityManager, body: string, admin: boolean): Promise<Mention[]> {
-  const tokens = [...body.matchAll(/(?<=^|[\s([{'"“‘])@([A-Za-z0-9_-]+)(?![\p{L}\p{M}\p{N}_@-]|\.[\p{L}\p{M}\p{N}])/gu)];
-  const handles = [...new Set(tokens.map(token => token[1].toLowerCase()))].filter(handle => handle !== 'all');
+  if (!body.includes('@')) return [];
+  const { markdownMentionTokens } = await import('./chat-markdown.mjs');
+  const tokens = markdownMentionTokens(body);
+  const handles = [...new Set(tokens.map(token => token.handle))].filter(handle => handle !== 'all');
   const matches = handles.length ? await db.query<{ id: number; mention_handle: string }[]>(`
     SELECT id, mention_handle FROM members WHERE active = 1 AND mention_handle IN (${handles.map(() => '?').join(', ')})
   `, handles) : [];
   const memberIds = new Map(matches.map(({ id, mention_handle }) => [mention_handle, id]));
   const mentions: Mention[] = [];
-  for (const token of tokens) {
-    const handle = token[1].toLowerCase();
+  for (const { handle, start, end } of tokens) {
     const memberId = admin && handle === 'all' ? null : memberIds.get(handle);
-    if (memberId !== undefined) mentions.push({ start: token.index, end: token.index + token[0].length, memberId });
+    if (memberId !== undefined) mentions.push({ start, end, memberId });
   }
   return mentions;
 }
@@ -512,7 +520,7 @@ export class ChatController {
       }
       const meetupId = input.meetupId === undefined ? null : id(input.meetupId);
       const minBody = input.photo === undefined && meetupId === null ? 1 : 0;
-      const body = trimmed(input.body ?? (minBody ? undefined : ''), 'Message', 2000, minBody);
+      const body = messageBody(input.body ?? (minBody ? undefined : ''), minBody);
       const jpeg = input.photo === undefined ? null : await chatPhoto(input.photo);
       const photoHash = jpeg ? bodyHash(String(input.photo)) : null;
       const replyToId = input.replyToId === undefined ? null : id(input.replyToId);
@@ -672,7 +680,7 @@ export class ChatController {
         if (thread[0] !== null) await requireOpenPair(db, thread[0], thread[1], 'Private messaging is blocked.');
         const input = object(raw);
         if (Object.keys(input).some(field => field !== 'body')) throw new BadRequestException('Unknown message field.');
-        const body = trimmed(input.body, 'Message', 2000, message.photoUrl || message.shared_meetup_id !== null ? 0 : 1);
+        const body = messageBody(input.body, message.photoUrl || message.shared_meetup_id !== null ? 0 : 1);
         if (body === message.body) return snapshot(false);
         const mentions = thread[0] === null ? await resolveMentions(db, body, Boolean(member.is_admin)) : [];
         const mentions_json = serializeMentions(body, mentions);

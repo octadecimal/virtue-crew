@@ -6,6 +6,7 @@ import { io, type Socket } from 'socket.io-client';
 import { newClientId, requestError, requireJson, sessionChangeKey, useAction, useResource, type ApiRequest, type RequestOptions } from './api';
 import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
 import { BioReminder } from './bio-reminder';
+import { ChatMessageBody } from './chat-message-body';
 import { BlockMember, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
 import { useMeetupEvents, type MeetupSummary } from './meetups';
 import { ModerationReason, reportEvidence } from './moderation';
@@ -1089,9 +1090,9 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const body = draft.trim();
+    const body = draft;
     const signal = controller.current?.signal;
-    if (!verified || blocked || (!body && !photo) || sending || !signal) return;
+    if (!verified || blocked || (!body.trim() && !photo) || sending || !signal) return;
     const attachment = photo?.slice(photoPrefix.length);
     const target = replyToId ?? undefined;
     if (attempt.current?.body !== body || attempt.current?.photo !== attachment || attempt.current?.replyToId !== target) {
@@ -1193,42 +1194,6 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
         }} />}
     </>
   );
-}
-
-function messageBody(body: string, mentions?: Mention[]) {
-  const spans = (mentions ?? []).map(({ start, end, memberId }) => {
-    const text = body.slice(start, end);
-    return { start, end, node: memberId === null
-      ? <strong key={start} className="chat-mention">{text}</strong>
-      : <Link key={start} className="chat-mention text-link" to={`/crew/${memberId}`}>{text}</Link> };
-  });
-  for (const match of body.matchAll(/(?<![\p{L}\p{N}_:/])https?:\/\/[^\s<>"'“”‘’\\]+/giu)) {
-    let text = match[0].replace(/[.,!?;:]+$/, '');
-    const delimiters: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
-    while (delimiters[text.at(-1) ?? '']) {
-      const close = text.at(-1)!;
-      if (text.split(close).length <= text.split(delimiters[close]).length) break;
-      text = text.slice(0, -1).replace(/[.,!?;:]+$/, '');
-    }
-    let url: URL;
-    try { url = new URL(text); } catch { continue; }
-    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password) continue;
-    const start = match.index;
-    const end = start + text.length;
-    if (mentions?.some(mention => start < mention.end && end > mention.start)) continue;
-    spans.push({ start, end, node: (
-      <a key={start} className="text-link" href={url.href} target="_blank" rel="noopener noreferrer">{text}</a>
-    ) });
-  }
-  if (!spans.length) return body;
-  const parts: ReactNode[] = [];
-  let offset = 0;
-  for (const { start, end, node } of spans.sort((left, right) => left.start - right.start)) {
-    if (start < offset) continue;
-    parts.push(body.slice(offset, start), node);
-    offset = end;
-  }
-  return [...parts, body.slice(offset)];
 }
 
 function chatMeetupTime(meetup: MeetupSummary) {
@@ -1415,15 +1380,15 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const editing = active === 'edit';
-    const trimmed = edit?.text.trim();
-    if (pending || (editing && ((!trimmed && !message.photoUrl && message.meetupId === undefined) || (trimmed?.length ?? 0) > maxMessageLength))) return;
+    const body = edit?.text ?? '';
+    if (pending || (editing && ((!body.trim() && !message.photoUrl && message.meetupId === undefined) || body.length > maxMessageLength))) return;
     setPending(true);
     setError('');
     try {
       if (active === 'report') {
         await report(String(new FormData(event.currentTarget).get('reportReason') ?? ''));
         setReported(true);
-      } else if (editing) await mutate(id, 'PATCH', { body: trimmed ?? '' });
+      } else if (editing) await mutate(id, 'PATCH', { body });
       else await mutate(id, 'DELETE', recordReason ? { reason: reason.current?.value } : undefined);
       dialog.current?.close();
       if (editing) setEdit(current => current?.id === id ? null : current);
@@ -1515,11 +1480,8 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
             <Button type="submit" disabled={pending || (!edit.text.trim() && !message.photoUrl && message.meetupId === undefined)}>{pending ? 'Saving…' : 'Save'}</Button>
           </div>
         </form>
-      ) : (
-        <p className={deletedAt ? 'chat-message-tombstone' : 'whitespace-pre-wrap'}>
-          {deletedAt ? 'Message Deleted' : messageBody(body, global ? message.mentions : undefined)}
-        </p>
-      )}
+      ) : deletedAt ? <p className="chat-message-tombstone">Message Deleted</p>
+        : <ChatMessageBody body={body} mentions={global ? message.mentions : undefined} />}
       {!deletedAt && message.photoUrl && <>
         <button ref={photoTrigger} type="button" className="chat-photo-button" aria-label="View photo" onClick={() => setViewPhoto(true)}>
           <img src={message.photoUrl} alt="Chat attachment" />
@@ -1985,13 +1947,16 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, 
       {photo && <div className="chat-photo-draft"><img src={photo} alt="Photo to send" /><Button variant="quiet" aria-label="Remove photo" title="Remove photo" disabled={sending} onClick={() => setPhoto(null)}><X aria-hidden="true" /></Button></div>}
       <Button variant="quiet" aria-label="Attach photo" title="Attach photo" disabled={sending || preparing} onClick={() => fileInput.current?.click()}><ImagePlus aria-hidden="true" /></Button>
       <div className="field relative">
-        <span id={label} onClick={() => editor.current?.focus()}>Message</span>
+        <div className="flex flex-wrap justify-between gap-x-2">
+          <span id={label} onClick={() => editor.current?.focus()}>Message</span>
+          <span className="font-normal text-muted">Markdown supported</span>
+        </div>
         <span id={`${label}-help`} className="sr-only">
           {crewChat
             && (touchKeyboard
               ? 'Type @ to find a crew member. Tap a suggestion to insert it. '
               : 'Type @ to find a crew member. Use the arrow keys to choose a suggestion and Tab or Enter to insert it. ')}
-          {touchKeyboard
+          Markdown supported. {touchKeyboard
             ? 'Enter adds a line break. Use the Send button to send.'
             : `${crewChat ? 'Enter sends when suggestions are closed.' : 'Enter sends.'} Shift+Enter adds a line break.`}
         </span>
@@ -2022,8 +1987,11 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, 
             event.preventDefault();
             const text = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
             const inserted = limitText(text, remainingCharacters(event.currentTarget));
-            // Use the editing command to retain the browser's undo history.
-            if (inserted) document.execCommand('insertText', false, inserted);
+            if (!inserted) return;
+            // Inserting escaped text as a single edit preserves blank lines and undo history.
+            const plain = document.createElement('div');
+            plain.textContent = inserted;
+            if (!document.execCommand('insertHTML', false, plain.innerHTML)) document.execCommand('insertText', false, inserted);
           }}
           onDrop={event => event.preventDefault()} />
         {options.length > 0 && (
