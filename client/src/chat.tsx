@@ -1,19 +1,19 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, RefObject, SetStateAction, UIEvent, WheelEvent } from 'react';
 import { Link, NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
-import { CalendarDays, Ellipsis, ImagePlus, Pencil, Plus, Reply, Send, SmilePlus, Trash2, X } from 'lucide-react';
+import { CalendarDays, Ellipsis, ImagePlus, Pencil, Plus, Reply, Send, Flag, SmilePlus, Trash2, X } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
-import { newClientId, requestError, requireJson, sessionChangeKey, useResource, type ApiRequest, type RequestOptions } from './api';
-import type { AppContext, CrewMember, Member, SetMember } from './app-types';
+import { newClientId, requestError, requireJson, sessionChangeKey, useAction, useResource, type ApiRequest, type RequestOptions } from './api';
+import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
 import { BioReminder } from './bio-reminder';
-import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
+import { BlockMember, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
 import { useMeetupEvents, type MeetupSummary } from './meetups';
-import { ModerationReason } from './moderation';
+import { ModerationReason, reportEvidence } from './moderation';
 import { pushUnavailable } from './notifications';
 import { useReminderDismissal } from './reminders';
 import { photoPrefix, photoTypes } from './profile-photo';
 import { dateRange, localTimestamp } from './time.ts';
-import { Avatar, Button, Loading, openDialogs, RequestError } from './ui';
+import { Avatar, Button, Feedback, Loading, openDialogs, RequestError } from './ui';
 
 const pageSize = 50;
 const maxMessageLength = 2000;
@@ -57,7 +57,7 @@ type Conversation = { memberId: number; displayName: string } & Partial<ChatSumm
 type ReadState = { firstUnreadId: number | null; hasOlder: boolean };
 type ChatUpdate = { memberIds: [number, number] | null; message: Message };
 type ChatServerEvents = {
-  'chat:changed': () => void;
+  'chat:changed': (change?: 'block' | 'mute') => void;
   'chat:read': () => void;
   'chat:updated': (detail: ChatUpdate) => void;
   'chat:history-revision': (revision: string) => void;
@@ -96,6 +96,8 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
   const [historyRevision, setHistoryRevision] = useState<string | null>(null);
   const recheck = useRef<(() => Promise<void>) | null>(null);
   const focusedPeer = useRef(peerId);
+  const profile = useRef(member);
+  useLayoutEffect(() => { profile.current = member; }, [member]);
   const updateFocus = useRef<(() => void) | null>(null);
   const chatApi = useCallback(async <T,>(path: string, options?: RequestOptions) => {
     try {
@@ -118,6 +120,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
     if (!enabled) return;
     const socket: Socket<ChatServerEvents, ChatClientEvents> = io({ path: '/api/chat/socket.io', autoConnect: false, auth: { memberId } });
     let check: AbortController | undefined;
+    let profileCheck: AbortController | undefined;
     let identityVerified = false;
     const reportFocus = () => {
       if (!socket.connected) return;
@@ -130,8 +133,23 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
       setVerified(value);
       reportFocus();
     };
-    const notify = () => {
-      if (identityVerified) updates.dispatchEvent(new Event('change'));
+    const notify = (change?: 'block' | 'mute') => {
+      if (!identityVerified) return;
+      if (!change) {
+        updates.dispatchEvent(new Event('change'));
+        return;
+      }
+      updates.dispatchEvent(new Event('boundaries'));
+      if (change === 'mute') return;
+      refreshCrew();
+      profileCheck?.abort();
+      const { signal } = profileCheck = new AbortController();
+      const previous = profile.current;
+      void api<Member>('/me', { signal }).then(current => {
+        if (!signal.aborted && current?.id === previous.id && profile.current === previous &&
+          (current.phoneMemberIds.length !== previous.phoneMemberIds.length ||
+          current.emailMemberIds.length !== previous.emailMemberIds.length)) setMember(current);
+      }).catch(() => {});
     };
     const updateMessage = (detail: ChatUpdate) => {
       if (identityVerified) {
@@ -147,6 +165,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
     };
     const suspend = () => {
       check?.abort();
+      profileCheck?.abort();
       check = undefined;
       setIdentityVerified(false);
       setConnected(false);
@@ -167,6 +186,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
         setConnected(socket.connected);
         if (reconnect && !socket.active) socket.connect();
         updates.dispatchEvent(new Event('reconnect'));
+        refreshCrew();
         refresh();
       } catch {
         // The authenticated API handles an expired session.
@@ -211,6 +231,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
       recheck.current = null;
       updateFocus.current = null;
       check?.abort();
+      profileCheck?.abort();
       socket.removeAllListeners();
       socket.disconnect();
       updates.removeEventListener('change', refresh);
@@ -440,6 +461,26 @@ export function ChatConversation() {
   return <ChatThread key={`${viewerId}:${path}`} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
     historyRevision={historyRevision} verified={verified} viewerId={viewerId} peerId={memberId} isAdmin={isAdmin} crewMembers={crewMembers}
     dismissActionsHint={dismissActionsHint} summary={summary} />;
+}
+
+function ConversationOptions({ path, state, api, peerId, viewerId, refresh }: {
+  path: string; state: BlockState & { muted: boolean }; api: ApiRequest; peerId?: string; viewerId: number; refresh: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const menu = useId();
+  const action = useAction();
+  return <div className="shrink-0 self-end">
+    <Button variant="quiet" aria-label="Conversation options" title="Conversation options" aria-controls={menu} aria-expanded={open}
+      onClick={() => setOpen(!open)}><Ellipsis size={18} aria-hidden="true" /></Button>
+    <div id={menu} hidden={!open}>
+      <Button variant="quiet" disabled={action.pending} onClick={() => action.run(async () => {
+        await api(path, { method: 'PUT', body: { ownerId: viewerId, muted: !state.muted } });
+        refresh();
+      })}>{state.muted ? 'Unmute Notifications' : 'Mute Notifications'}</Button>
+      {peerId && <BlockMember peerId={Number(peerId)} state={state} viewerId={viewerId} api={api} refresh={refresh} />}
+      <Feedback action={action} />
+    </div>
+  </div>;
 }
 
 function quoteOf(message: Message): ReplyQuote {
@@ -678,6 +719,19 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
   const rearmDivider = useRef(false);
   const editingId = edit?.id;
   const readPath = path.replace(/\/messages$/, '/read');
+  const settingsPath = path.replace(/\/messages$/, '/mute');
+  const { data: settings, error: settingsError, errorStatus: settingsErrorStatus, refresh: refreshSettings } =
+    useResource<BlockState & { muted: boolean }>(verified ? settingsPath : null, api);
+  const blocked = Boolean(settings?.blocked);
+
+  useEffect(() => {
+    updates.addEventListener('boundaries', refreshSettings);
+    updates.addEventListener('reconnect', refreshSettings);
+    return () => {
+      updates.removeEventListener('boundaries', refreshSettings);
+      updates.removeEventListener('reconnect', refreshSettings);
+    };
+  }, [updates, refreshSettings]);
   const firstUnreadId = summary?.firstUnreadId;
   const unread = summary?.unreadCount ?? 0;
   const dividerId = liveDividerId ?? resumeId;
@@ -1002,7 +1056,7 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
     event.preventDefault();
     const body = draft.trim();
     const signal = controller.current?.signal;
-    if (!verified || (!body && !photo) || sending || !signal) return;
+    if (!verified || blocked || (!body && !photo) || sending || !signal) return;
     const attachment = photo?.slice(photoPrefix.length);
     const target = replyToId ?? undefined;
     if (attempt.current?.body !== body || attempt.current?.photo !== attachment || attempt.current?.replyToId !== target) {
@@ -1038,6 +1092,9 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
   const yesterdayLabel = yesterday.toDateString();
   return (
     <>
+      {settings && <ConversationOptions path={settingsPath} state={settings} api={api} peerId={peerId}
+        viewerId={viewerId} refresh={refreshSettings} />}
+      {settingsError && settingsErrorStatus !== 404 && <RequestError onRetry={refreshSettings}>{settingsError}</RequestError>}
       <div className="chat-timeline">
         <div ref={history} className="chat-history" role={messages ? 'log' : undefined}
           aria-label={messages ? 'Message history' : undefined} tabIndex={0}
@@ -1070,7 +1127,8 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
                       meetup={message.meetupId === undefined || meetups.error ? undefined : meetupCards.get(message.meetupId)}
                       meetupLoading={showMeetups && !meetups.data && !meetups.error} isCrewChat={!peerId}
                       onAuthor={setAuthor} mutate={mutate} reactToMessage={reactToMessage} onSheetOpen={dismissActionsHint}
-                      onReply={startReply} onJumpToReply={jumpToReply} sending={sending}
+                      onReply={startReply} onJumpToReply={jumpToReply} sending={sending} blocked={blocked}
+                      report={async reason => { await api(`${path}/${message.id}/report`, { method: 'POST', body: { reason } }); }}
                       edit={editingId === message.id ? edit : null} setEdit={setEdit} />
                   )}
                 </Fragment>;
@@ -1084,7 +1142,8 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
           Jump to bottom{unread > 0 && <span className="chat-unread-badge" aria-hidden="true">{unread} new</span>}
         </Button>}
       </div>
-      {messages && <ChatComposer draft={draft} setDraft={setDraft} photo={photo} setPhoto={setPhoto} send={send} sending={sending} error={sendError}
+      {blocked && <p className="hint" role="status">Private messaging is blocked. You can still see your history and posts in Crew Chat.</p>}
+      {messages && !blocked && <ChatComposer draft={draft} setDraft={setDraft} photo={photo} setPhoto={setPhoto} send={send} sending={sending} error={sendError}
         editor={composer} replyDraft={replyDraft} cancelReply={() => {
           setReplyToId(null);
           composer.current?.focus({ preventScroll: true });
@@ -1172,7 +1231,7 @@ function ChatQuoteText({ quote, composing = false, excerptId }: { quote: ReplyQu
 }
 
 function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, isAdmin, isCrewChat, onAuthor, mutate, reactToMessage, onSheetOpen,
-  onReply, onJumpToReply, sending, edit, setEdit }: {
+  onReply, onJumpToReply, sending, blocked, report, edit, setEdit }: {
   message: Message;
   rowRef?: Ref<HTMLLIElement>;
   photo?: string | null;
@@ -1188,17 +1247,20 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
   onReply: (id: number) => void;
   onJumpToReply: (id: number) => void;
   sending: boolean;
+  blocked: boolean;
+  report: (reason: string) => Promise<void>;
   edit: Edit | null;
   setEdit: Dispatch<SetStateAction<Edit | null>>;
 }) {
   const { id, senderId, displayName, createdAt, body, editedAt, deletedAt, deletedByName, reactions, replyTo } = message;
   const owned = senderId === viewerId;
   const actionable = !deletedAt;
-  const canEdit = owned && actionable;
+  const canEdit = owned && actionable && !blocked;
   const canDelete = (owned || isAdmin) && actionable;
   const recordReason = isCrewChat && !owned && isAdmin;
   const reason = useRef<HTMLSelectElement>(null);
-  const [action, setAction] = useState<'sheet' | 'picker' | 'reactions' | 'delete' | null>(null);
+  const [action, setAction] = useState<'sheet' | 'picker' | 'reactions' | 'delete' | 'report' | null>(null);
+  const [reported, setReported] = useState(false);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [reactionError, setReactionError] = useState('');
@@ -1320,7 +1382,10 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
     setPending(true);
     setError('');
     try {
-      if (editing) await mutate(id, 'PATCH', { body: trimmed ?? '' });
+      if (active === 'report') {
+        await report(String(new FormData(event.currentTarget).get('reportReason') ?? ''));
+        setReported(true);
+      } else if (editing) await mutate(id, 'PATCH', { body: trimmed ?? '' });
       else await mutate(id, 'DELETE', recordReason ? { reason: reason.current?.value } : undefined);
       dialog.current?.close();
       if (editing) setEdit(current => current?.id === id ? null : current);
@@ -1333,7 +1398,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
   }
 
   async function toggleReaction(emoji: Emoji, selected: boolean, element?: HTMLButtonElement) {
-    if (reactionPending) return;
+    if (reactionPending || (blocked && !selected)) return;
     const started = interaction.current;
     chip.current = element === document.activeElement ? element : null;
     setReactionPending(true);
@@ -1354,6 +1419,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
   const picking = sheet || active === 'picker';
   const viewing = active === 'reactions';
   const deleting = active === 'delete';
+  const reporting = active === 'report';
   const groups = reactionOptions.flatMap(([emoji, label]) => {
     const reaction = reactions?.find(group => group.emoji === emoji);
     return reaction ? [{ ...reaction, label, selected: reaction.members.some(member => member.memberId === viewerId) }] : [];
@@ -1376,14 +1442,16 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
         </button>
         {actionable && <>
           <div className="chat-message-desktop-actions" hidden={active === 'edit'}>
-            <Button variant="quiet" aria-label="Reply to message" title="Reply to message" disabled={sending}
-              onClick={reply}><Reply aria-hidden="true" /></Button>
-            <Button ref={picker} variant="quiet" aria-label="Add reaction" title="Add reaction" aria-haspopup="dialog"
-              onClick={event => open('picker', event.currentTarget)}><SmilePlus aria-hidden="true" /></Button>
+            {!blocked && <Button variant="quiet" aria-label="Reply to message" title="Reply to message" disabled={sending}
+              onClick={reply}><Reply aria-hidden="true" /></Button>}
+            {!blocked && <Button ref={picker} variant="quiet" aria-label="Add reaction" title="Add reaction" aria-haspopup="dialog"
+              onClick={event => open('picker', event.currentTarget)}><SmilePlus aria-hidden="true" /></Button>}
             {canEdit && <Button ref={editButton} variant="quiet" aria-label="Edit message" title="Edit message"
               onClick={event => open('edit', event.currentTarget)}><Pencil aria-hidden="true" /></Button>}
             {canDelete && <Button variant="danger-quiet" aria-label="Delete message" title="Delete message"
               onClick={event => open('delete', event.currentTarget)}><Trash2 aria-hidden="true" /></Button>}
+            <Button variant="quiet" aria-label="Message actions" title="Message actions"
+              aria-haspopup="dialog" onClick={event => open('sheet', event.currentTarget)}><Ellipsis aria-hidden="true" /></Button>
           </div>
           <Button ref={more} className="chat-message-more" variant="quiet" aria-label="Message actions" hidden={active === 'edit'}
             aria-haspopup="dialog" onClick={event => open('sheet', event.currentTarget)}><Ellipsis aria-hidden="true" /></Button>
@@ -1431,7 +1499,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
           {groups.map(({ emoji, label, members, selected }) => (
             <button key={emoji} type="button" aria-label={`${label}, ${members.length} ${members.length === 1 ? 'reaction' : 'reactions'}`}
               title={members.map(member => member.displayName).join(', ')}
-              aria-pressed={selected} aria-disabled={reactionPending || undefined}
+              aria-pressed={selected} aria-disabled={reactionPending || (blocked && !selected) || undefined}
               onFocus={event => { chip.current = event.currentTarget; }}
               onClick={event => void toggleReaction(emoji, selected, event.currentTarget)}>
               <span aria-hidden="true">{emoji}</span> {members.length}
@@ -1440,9 +1508,10 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
         </div>
       )}
       {reactionError && actionable && !picking && <div className="text-error" role="alert">{reactionError}</div>}
-      {(picking || viewing || deleting) && (
+      {reported && <p className="hint" role="status">Report submitted.</p>}
+      {(picking || viewing || deleting || reporting) && (
         <dialog ref={dialog} className={`dialog chat-action-dialog${sheet ? ' chat-action-sheet' : active === 'picker' ? ' chat-reaction-picker' : ''}`}
-          role={deleting ? 'alertdialog' : 'dialog'} aria-labelledby={heading} aria-describedby={deleting ? excerpt : undefined}
+          role={deleting ? 'alertdialog' : 'dialog'} aria-labelledby={heading} aria-describedby={deleting || reporting ? excerpt : undefined}
           onCancel={event => { event.preventDefault(); close(); }}
           onPointerDown={event => { backdropPressed.current = isBackdrop(event); }}
           onPointerCancel={() => { backdropPressed.current = false; }}
@@ -1452,14 +1521,14 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
             backdropPressed.current = false;
             if (clickedBackdrop) close();
           }}>
-          <h2 id={heading}>{sheet ? 'Message actions' : deleting ? 'Delete message?' : viewing ? 'Reactions' : 'Add reaction'}</h2>
+          <h2 id={heading}>{sheet ? 'Message actions' : reporting ? 'Report Message' : deleting ? 'Delete message?' : viewing ? 'Reactions' : 'Add reaction'}</h2>
           {picking && (
             <div className="chat-reaction-options" role="group" aria-label="Choose a reaction">
               {reactionOptions.map(([emoji, label]) => {
                 const selected = groups.some(group => group.emoji === emoji && group.selected);
                 return (
                   <button key={emoji} type="button" aria-label={label} aria-pressed={selected}
-                    aria-disabled={reactionPending || undefined} onClick={() => void toggleReaction(emoji, selected)}>
+                    aria-disabled={reactionPending || (blocked && !selected) || undefined} onClick={() => void toggleReaction(emoji, selected)}>
                     <span aria-hidden="true">{emoji}</span>
                   </button>
                 );
@@ -1484,7 +1553,19 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
           )}
           {deleting && recordReason && <div className="mt-4"><ModerationReason inputRef={reason} /></div>}
           {error && <div className="text-error" role="alert">{error}</div>}
-          {deleting ? (
+          {reporting ? (
+            <form onSubmit={submit}>
+              <p className="subtitle" id={excerpt}>{reportEvidence}</p>
+              <label className="field mt-4">
+                <span>Reason (optional)</span>
+                <textarea className="control" name="reportReason" rows={3} maxLength={1000} disabled={pending} />
+              </label>
+              <div className="dialog-actions">
+                {cancel}
+                <Button type="submit" disabled={pending}>{pending ? 'Submitting…' : 'Submit Report'}</Button>
+              </div>
+            </form>
+          ) : deleting ? (
             <form className="dialog-actions" onSubmit={submit}>
               {cancel}
               <Button variant="danger" type="submit" disabled={pending}>{pending ? 'Deleting…' : 'Delete message'}</Button>
@@ -1495,7 +1576,8 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
                 <Button variant="quiet" className="chat-view-reactions" onClick={() => open('reactions')}>View reactions</Button>
               )}
               <div className="dialog-actions">
-                {sheet && <Button variant="quiet" disabled={sending} onClick={reply}><Reply aria-hidden="true" />Reply</Button>}
+                {sheet && !blocked && <Button variant="quiet" disabled={sending} onClick={reply}><Reply aria-hidden="true" />Reply</Button>}
+                {sheet && <Button variant="quiet" onClick={() => open('report')}><Flag aria-hidden="true" />Report Message</Button>}
                 {sheet && canEdit && <Button variant="quiet" onClick={() => open('edit')}>
                   <Pencil aria-hidden="true" />Edit
                 </Button>}
@@ -1568,8 +1650,8 @@ function ChatAuthorProfile({ author, api, viewerId, peerId, onClose }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
-  const { setMember } = useOutletContext<ChatContext>();
-  const { data, error, errorStatus, refresh, refreshing } = useCrewProfile(author.id, api);
+  const { setMember, updates } = useOutletContext<ChatContext>();
+  const { data, error, errorStatus, refresh, refreshing } = useCrewProfile(author.id, api, updates);
   const profile = error ? null : data;
 
   useLayoutEffect(() => {

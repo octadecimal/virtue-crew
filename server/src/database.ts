@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { DataSource, type EntityManager } from 'typeorm';
 import { normalizeActivityName, pruneActivity } from './admin-activity';
+import { pruneMessageReports } from './message-reports';
 import { backfillMentionHandles } from './mention-handles';
 import {
   InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
@@ -17,7 +18,7 @@ import {
   AdminActivity1760000000018, VirtualMeetups1760000000019, ChatMentions1760000000019, MemberLastActive1760000000019,
   ChatPhotos1760000000020, ChatReactions1760000000020, NotificationReminders1760000000021,
   MemberReminders1760000000022, ScheduleTimeZones1760000000023, ChatReplies1760000000024, ChatConversationDetails1760000000024,
-  DeviceCheckinTimeZones1760000000025,
+  DeviceCheckinTimeZones1760000000025, MemberBoundaries1760000000026,
 } from './migration';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
 
@@ -37,6 +38,7 @@ export class Database implements OnApplicationBootstrap, OnApplicationShutdown {
   onApplicationBootstrap() {
     this.activityCleanup = setInterval(() => {
       void this.run(pruneActivity).catch(() => console.error('Admin activity cleanup failed.'));
+      void this.run(pruneMessageReports).catch(() => console.error('Message report cleanup failed.'));
     }, 60 * 60 * 1000);
     this.activityCleanup.unref();
   }
@@ -70,7 +72,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       AdminActivity1760000000018, VirtualMeetups1760000000019, ChatMentions1760000000019, MemberLastActive1760000000019,
       ChatPhotos1760000000020, ChatReactions1760000000020, NotificationReminders1760000000021,
       MemberReminders1760000000022, ScheduleTimeZones1760000000023, ChatReplies1760000000024, ChatConversationDetails1760000000024,
-      DeviceCheckinTimeZones1760000000025,
+      DeviceCheckinTimeZones1760000000025, MemberBoundaries1760000000026,
     ],
     migrationsRun: true,
   });
@@ -82,6 +84,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       await backfillMentionHandles(db);
     });
     await pruneActivity(source.manager);
+    await pruneMessageReports(source.manager);
     return new Database(source, rootCredential);
   } catch (error) {
     await source.destroy();

@@ -31,7 +31,9 @@ export interface Member {
   setupSkippedFreeTime: boolean;
 }
 
-export interface CrewMember {
+export type BlockState = { blocked?: boolean; blockedByYou?: boolean };
+
+export interface CrewMember extends BlockState {
   id: number;
   displayName: string;
   mentionHandle?: string | null;

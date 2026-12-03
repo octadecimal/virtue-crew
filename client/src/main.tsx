@@ -105,6 +105,7 @@ function App() {
         <Route path="/admin/invites" element={<Admin section="invites" />} />
         <Route path="/admin/users" element={<Admin section="users" />} />
         <Route path="/admin/activity" element={<Admin section="activity" />} />
+        <Route path="/admin/reports" element={<Admin section="reports" />} />
         <Route path="/admin/changelog" element={<Admin section="changelog" />} />
         <Route path="/admin/developer" element={<Admin section="developer" />} />
         <Route path="/admin/members" element={<Admin section="members" />} />
@@ -344,9 +345,9 @@ function CrewDirectory() {
 }
 
 function CrewMember() {
-  const { api, member, setMember } = useOutletContext<AppContext>();
+  const { api, member, setMember, chat } = useOutletContext<AppContext>();
   const { id } = useParams();
-  const { data, error, refresh, refreshing } = useCrewProfile(id, api);
+  const { data, error, refresh, refreshing } = useCrewProfile(id, api, chat.updates);
 
   return (
     <>

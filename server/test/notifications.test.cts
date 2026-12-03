@@ -128,7 +128,7 @@ test('push settings are opt-in, account and device scoped, and removed on logout
   assert.deepEqual(await setCategory('all', true), { status: 200, data: { categories: allCategories } });
   await appDb.run(tx => queueNotification(tx, 1, 'direct', {
     title: 'New message', body: 'Hello', url: '/chat/dm/2', tag: 'direct-queued',
-  }, Date.now() + 60_000));
+  }, Date.now() + 60_000, null, { actorId: 2, peerId: 2 }));
   const queued = () => appDb.run(tx => tx.query("SELECT tag FROM push_jobs WHERE tag = 'direct-queued'"));
   assert.deepEqual(await queued(), [{ tag: 'direct-queued' }]);
   assert.deepEqual(await setCategory('all', false), { status: 200, data: { categories: [] } });
@@ -332,7 +332,7 @@ for (const route of ['activity', 'preferences'] as const) {
     assert.equal((await prefs(second, '2', other, 'America/Los_Angeles')).status, 200);
     await db.run(tx => queueNotification(tx, 1, 'direct', {
       title: 'New message', body: 'Hello', url: '/chat/dm/2', tag: 'direct-queued',
-    }, slot + 60_000));
+    }, slot + 60_000, null, { actorId: 2, peerId: 2 }));
 
     const attempted: string[] = [];
     t.mock.method(globalThis, 'fetch', async (url: string) => {
@@ -368,7 +368,7 @@ test('upgrading check-in reminders retains the previous slot for opted-in device
   const path = join(directory, 'legacy.sqlite');
   const legacy = await new DataSource({
     type: 'better-sqlite3', database: path, migrationsRun: true,
-    migrations: Object.values(migrations).filter(migration => migration !== migrations.DeviceCheckinTimeZones1760000000025),
+    migrations: Object.values(migrations).filter(migration => Number(migration.name.slice(-13)) < 1760000000025),
   }).initialize();
   const devices = [subscription('previous-checkin'), subscription('new-checkin')];
   try {
@@ -504,7 +504,8 @@ test('upgrading either branch preserves setup progress, sessions and existing pu
         : [MemberSetupOnNextOpen1760000000015, MemberSetupCrewCode1760000000016];
       const legacy = await new DataSource({
         type: 'better-sqlite3', database: path, migrationsRun: true,
-        migrations: Object.values(migrations).filter(migration => !pending.includes(migration)),
+        migrations: Object.values(migrations).filter(migration =>
+          migration !== migrations.MemberBoundaries1760000000026 && !pending.includes(migration)),
       }).initialize();
       const step = setupFirst ? 7 : 8;
       let previousKey;
@@ -547,7 +548,7 @@ test('Crew chat routes mentions and grouped activity independently for each elig
   const start = Date.now();
   const db = await openDatabase(':memory:');
   t.after(() => db.onApplicationShutdown());
-  await seed(db, [1]);
+  await seed(db);
   await db.run(async tx => {
     const devices: [id: number, categories: NotificationCategory[], expires?: number][] = [
       [1, ['crew', 'mention']], [2, ['mention']], [3, ['crew']], [4, ['direct']], [5, ['mention'], start],
@@ -560,7 +561,7 @@ test('Crew chat routes mentions and grouped activity independently for each elig
         VALUES (?, ?, 1, ?, ?, ?, ?)`, [id, device.endpoint, hash, device.keys.p256dh, device.keys.auth, JSON.stringify(categories)]);
     }
 
-    await queueCrewChatNotification(tx, 1, 100, true);
+    await queueCrewChatNotification(tx, 1, 2, 100, true);
     const jobs = () => tx.query(`SELECT subscription_id, category, tag, available_at FROM push_jobs ORDER BY subscription_id, id`);
     assert.deepEqual(await jobs(), [
       { subscription_id: 1, category: 'mention', tag: 'mention-100', available_at: start },
@@ -569,8 +570,8 @@ test('Crew chat routes mentions and grouped activity independently for each elig
     ]);
 
     t.mock.timers.setTime(start + 1_000);
-    await queueCrewChatNotification(tx, 1, 101, true);
-    await queueCrewChatNotification(tx, 1, 102, false);
+    await queueCrewChatNotification(tx, 1, 2, 101, true);
+    await queueCrewChatNotification(tx, 1, 2, 102, false);
     assert.deepEqual(await jobs(), [
       { subscription_id: 1, category: 'mention', tag: 'mention-100', available_at: start },
       { subscription_id: 1, category: 'mention', tag: 'mention-101', available_at: start + 1_000 },
@@ -595,7 +596,8 @@ test('deliveries group activity, suppress only the focused device, and retry wit
   const worker = new Notifications(db);
   worker.isDirectFocused = (hash, peer) => hash === focusedHash && peer === 2;
   const crew = { title: 'Crew chat', body: 'Crew activity', url: '/chat', tag: 'crew-chat' };
-  const direct = { title: 'Direct message', body: 'New message', url: '/chat/dm/2', tag: 'direct-1' };
+  // The navigation URL cannot stand in for the authenticated chat peer.
+  const direct = { title: 'Direct message', body: 'New message', url: '/chat/dm/999', tag: 'direct-1' };
   const reminder = { title: 'Meetup soon', body: 'Meetup in one hour', url: '/meetups/5', tag: 'meetup-5' };
   await db.run(async tx => {
     await queueNotification(tx, 1, 'reminder', reminder, start + 120_000);
@@ -621,7 +623,7 @@ test('deliveries group activity, suppress only the focused device, and retry wit
   t.mock.timers.setTime(start + 7_000);
   await db.run(async tx => {
     await queueNotification(tx, 1, 'crew', { ...crew, title: 'Latest Crew chat' });
-    await queueNotification(tx, 1, 'direct', direct);
+    await queueNotification(tx, 1, 'direct', direct, undefined, null, { actorId: 2, peerId: 2 });
     const [group] = await tx.query<{ payload: string }[]>("SELECT payload FROM push_jobs WHERE category = 'crew'");
     assert.deepEqual(JSON.parse(group.payload), { ...crew, title: 'Latest Crew chat', memberId: 1 });
   });
@@ -654,4 +656,100 @@ test('deliveries group activity, suppress only the focused device, and retry wit
   assert.equal(deliveries.length, 4);
   assert.deepEqual(await db.run(tx => tx.query('SELECT id FROM push_subscriptions')), []);
   assert.deepEqual(await db.run(tx => tx.query('SELECT id FROM push_jobs')), []);
+});
+
+test('a block or mute saved after claim cancels delivery even when immediately undone', { timeout: 5000 }, async t => {
+  const app = await createApp(':memory:');
+  t.after(() => app.close());
+  const db = app.get<InstanceType<typeof Database>>(Database);
+  const worker = app.get<InstanceType<typeof Notifications>>(Notifications);
+  t.mock.method(worker, 'onApplicationBootstrap', () => {});
+  const [recipient, sender] = await seed(db);
+  await app.listen(0, '127.0.0.1');
+  const origin = await app.getUrl();
+  const fetchLocal = globalThis.fetch;
+  const request = (path: string, token: string, method: string, body: unknown) => fetchLocal(`${origin}/api/${path}`, {
+    method, headers: { Origin: origin, Cookie: `virtue_session=${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const device = subscription('claim-race');
+  await db.run(tx => tx.query(`
+    INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories)
+    VALUES (?, 1, ?, ?, ?, '["direct"]')
+  `, [device.endpoint, tokenHash(recipient), device.keys.p256dh, device.keys.auth]));
+  const keys = await worker.keys();
+  let sends = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    sends++;
+    return new Response(null, { status: 201 });
+  });
+  for (const kind of ['block', 'mute', 'final-check'] as const) {
+    assert.equal((await request('chat/dm/1/messages', sender, 'POST', { body: 'Private', clientId: kind })).status, 201);
+    let signalLoading!: () => void;
+    const loading = new Promise<void>(resolve => { signalLoading = resolve; });
+    let resume!: (value: typeof keys) => void;
+    const waitForKeys = new Promise<typeof keys>(resolve => { resume = resolve; });
+    const mock = t.mock.method(worker, 'keys', () => {
+      signalLoading();
+      return waitForKeys;
+    });
+    const delivery = worker.deliverPending();
+    try {
+      await loading;
+      if (kind === 'final-check') {
+        // Leave the claimed row in place to exercise the independent final eligibility check.
+        await db.run(tx => tx.query('INSERT INTO chat_mutes VALUES (1, 2)'));
+        assert.equal((await db.run(tx => tx.query('SELECT id FROM push_jobs'))).length, 1);
+      } else {
+        const path = kind === 'block' ? 'me/blocks/2' : 'chat/dm/2/mute';
+        const apply = kind === 'block' ? { ownerId: 1 } : { ownerId: 1, muted: true };
+        const undo = kind === 'block' ? { ownerId: 1 } : { ownerId: 1, muted: false };
+        assert.equal((await request(path, recipient, 'PUT', apply)).status, 204);
+        assert.equal((await request(path, recipient, kind === 'block' ? 'DELETE' : 'PUT', undo)).status, 204);
+      }
+    } finally {
+      resume(keys);
+      await delivery;
+      mock.mock.restore();
+    }
+    assert.equal(sends, 0);
+    assert.deepEqual(await db.run(tx => tx.query('SELECT id FROM push_jobs')), []);
+  }
+});
+
+test('the populated boundaries migration preserves chat, grants, and unrelated push jobs', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-boundaries-upgrade-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'legacy.sqlite');
+  const legacy = await new DataSource({
+    type: 'better-sqlite3', database: path, migrationsRun: true,
+    migrations: Object.values(migrations).filter(migration => migration !== migrations.MemberBoundaries1760000000026),
+  }).initialize();
+  try {
+    await legacy.query(`INSERT INTO members(id, username, password_hash, display_name)
+      VALUES (1, 'first', '', 'First'), (2, 'second', '', 'Second')`);
+    await legacy.query("INSERT INTO member_contact_grants VALUES (1, 'email', 2)");
+    await legacy.query(`INSERT INTO chat_messages(sender_id, member_low, member_high, client_id, body, created_at)
+      VALUES (1, 1, 2, 'saved', 'Existing private message', 100)`);
+    await legacy.query('INSERT INTO sessions VALUES (?, 2, ?)', ['legacy', Date.now() + 3_600_000]);
+    await legacy.query(`INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories)
+      VALUES ('https://fcm.googleapis.com/wp/legacy', 2, 'legacy', 'key', 'auth', '["crew", "direct", "mention", "reaction"]')`);
+    for (const category of ['direct', 'crew', 'mention', 'reaction', 'reminder']) {
+      await legacy.query(`INSERT INTO push_jobs(subscription_id, member_id, category, tag, payload, deliver_at, expires_at, available_at)
+        VALUES (?, 2, ?, ?, '{}', ?, ?, ?)`,
+      [category === 'reminder' ? null : 1, category, category, Date.now(), Date.now() + 60_000, Date.now()]);
+    }
+  } finally { await legacy.destroy(); }
+
+  const db = await openDatabase(path);
+  try {
+    await db.run(async tx => {
+      assert.deepEqual(await tx.query('SELECT body FROM chat_messages'), [{ body: 'Existing private message' }]);
+      assert.deepEqual(await tx.query('SELECT * FROM member_contact_grants'), [{ owner_id: 1, field: 'email', member_id: 2 }]);
+      assert.deepEqual(await tx.query('SELECT category, actor_id, chat_peer_id FROM push_jobs ORDER BY id'), [
+        { category: 'crew', actor_id: null, chat_peer_id: null }, { category: 'reminder', actor_id: null, chat_peer_id: null },
+      ]);
+      assert.deepEqual(await tx.query('PRAGMA foreign_key_check'), []);
+    });
+  } finally { await db.onApplicationShutdown(); }
 });

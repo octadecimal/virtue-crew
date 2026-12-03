@@ -1697,7 +1697,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await holdMessage(holdSession, body, sheet);
     await expect(sheet.getByText(/A direct message/)).toHaveCount(0);
     await expect(sheet).not.toHaveAttribute('aria-describedby');
-    await expectActionRow(sheet, ['Reply', 'Edit', 'Delete', 'Cancel']);
+    await expectActionRow(sheet, ['Reply', 'Report Message', 'Edit', 'Delete', 'Cancel']);
     const sheetBox = await boundingBox(sheet);
     expect(sheetBox.y + sheetBox.height).toBeCloseTo(660, 0);
     const heart = sheet.getByRole('button', { name: 'Heart', exact: true });
@@ -1776,7 +1776,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await expect(page.getByRole('log').getByText('Edited in the DM', { exact: true })).toBeVisible();
     const moderationSheet = page.getByRole('dialog', { name: 'Message actions' });
     await holdMessage(await moderator.newCDPSession(page), moderatorHistory.getByText('Edited in the DM', { exact: true }), moderationSheet);
-    await expectActionRow(moderationSheet, ['Reply', 'Delete', 'Cancel']);
+    await expectActionRow(moderationSheet, ['Reply', 'Report Message', 'Delete', 'Cancel']);
     await expect(moderationSheet.getByText('Edited in the DM', { exact: true })).toHaveCount(0);
     await page.touchscreen.tap(10, 10);
     await expect(moderationSheet).toHaveCount(0);
@@ -4752,7 +4752,7 @@ app('Admin Changelog restores a deep link and renders release history for admins
     await expect(admin).toHaveURL(url);
     const tabs = admin.getByRole('navigation', { name: 'Admin sections' });
     const links = tabs.getByRole('link');
-    await expect(links).toHaveText(['Invites', 'Members', 'Users', 'Activity', 'Changelog', 'Developer']);
+    await expect(links).toHaveText(['Invites', 'Members', 'Users', 'Activity', 'Reports', 'Changelog', 'Developer']);
     const changelogTab = tabs.getByRole('link', { name: 'Changelog' });
     const developerTab = tabs.getByRole('link', { name: 'Developer' });
     async function expectDeveloperTabInView() {
@@ -6618,4 +6618,57 @@ app('nearby dates load with the organizer’s time chooser and can be proposed',
   const saved = await (await page.request.get(`${app.origin}/api${path}`)).json();
   expect(saved).toMatchObject({ startDate: date, endDate: date, meetingSpot: null });
   expect(saved.confirmedStart.slice(0, 10)).toBe(nearby);
+});
+
+app('members can block, mute, and report a selected private message', async ({ page, app, appBrowser }) => {
+  const { origin } = app;
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await using peer = await appBrowser.newPage();
+  await createViewer(page, peer, origin, 'boundaries-peer', 'Boundaries Peer');
+  const { id } = await (await peer.request.get(`${origin}/api/me`)).json();
+  await expect(await peer.request.patch(`${origin}/api/me`, {
+    data: { email: 'boundary@example.test', emailAudience: 'everyone' },
+  })).toBeOK();
+  await expect(await peer.request.post(`${origin}/api/chat/dm/1/messages`, {
+    data: { body: 'One selected message', clientId: 'boundaries-reported' },
+  })).toBeOK();
+  await using otherTab = await page.context().newPage();
+  await otherTab.goto(`${origin}/chat/dm/${id}`);
+  await expect(otherTab.getByRole('button', { name: 'Conversation options' })).toBeVisible();
+  await page.goto(`${origin}/crew/${id}`);
+  await expect(page.getByText('boundary@example.test')).toBeVisible();
+  await page.getByRole('button', { name: 'Block', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Block', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Unblock', exact: true })).toBeVisible();
+  await expect(page.getByText('boundary@example.test')).toHaveCount(0);
+  await expect(otherTab.getByText(/Private messaging is blocked/)).toBeVisible();
+  await page.goto(`${origin}/chat/dm/${id}`);
+  await expect(page.getByRole('log').getByText('One selected message')).toBeVisible();
+  await page.getByRole('button', { name: 'Conversation options' }).click();
+  await page.getByRole('button', { name: 'Mute Notifications', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Unmute Notifications', exact: true })).toBeVisible();
+  await otherTab.getByRole('button', { name: 'Conversation options' }).click();
+  await expect(otherTab.getByRole('button', { name: 'Unmute Notifications', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Conversation options' }).click();
+  await page.getByRole('button', { name: 'Message actions' }).click();
+  await page.getByRole('button', { name: 'Report Message', exact: true }).click();
+  await expect(page.getByRole('dialog').getByText(/90 days/)).toBeVisible();
+  await page.getByLabel('Reason (optional)').fill('Concern for the crew');
+  await page.route('**/api/chat/**/report', route => route.fulfill({ status: 429, json: { message: 'Report limit reached.' } }), { times: 1 });
+  await page.getByRole('button', { name: 'Submit Report', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveText('Report limit reached.');
+  await page.getByRole('button', { name: 'Submit Report', exact: true }).click();
+  await expect(page.getByText('Report submitted.')).toBeVisible();
+  await page.getByRole('button', { name: 'Conversation options' }).click();
+  await page.getByRole('button', { name: 'Unblock', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Unblock', exact: true }).click();
+  await expect(otherTab.getByText(/Private messaging is blocked/)).toHaveCount(0);
+
+  await page.goto(`${origin}/admin/reports`);
+  await page.getByRole('button', { name: /Boundaries Peer/ }).click();
+  await expect(page.getByText('One selected message')).toBeVisible();
+  await expect(page.getByText('Concern for the crew')).toBeVisible();
+  await page.getByRole('button', { name: 'Resolve', exact: true }).click();
+  await page.getByRole('button', { name: 'Resolved', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Boundaries Peer/ })).toBeVisible();
 });

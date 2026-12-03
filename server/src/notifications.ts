@@ -9,6 +9,7 @@ import { generateRequestDetails, generateVAPIDKeys, type VapidKeys } from 'web-p
 import { Accounts, sessionHash } from './auth';
 import { Database } from './database';
 import { flag, object } from './input';
+import { blockedPair, isBlocked } from './member-boundaries';
 import { rootUsername } from './root-admin';
 import { day, legacyTimeZone, minute, optionalTimeZone, wallMinute } from './schedule';
 
@@ -82,7 +83,36 @@ function subscription(raw: unknown) {
   return { endpoint: endpoint(body.endpoint), p256dh: publicKey.toString('base64url'), auth, expiresAt };
 }
 
+const chatCategories = "('crew', 'direct', 'mention', 'reaction')";
+const targetedChat = "('direct', 'mention', 'reaction')";
+const chatEligible = `(j.category NOT IN ${chatCategories} OR (
+  NOT EXISTS (SELECT 1 FROM chat_mutes cm WHERE cm.member_id = j.member_id
+    AND cm.peer_id = COALESCE(j.chat_peer_id, j.member_id))
+  AND (j.category NOT IN ${targetedChat} OR (
+    EXISTS (SELECT 1 FROM members actor WHERE actor.id = j.actor_id AND actor.active = 1)
+    AND NOT ${blockedPair('j.member_id', 'j.actor_id')}
+  ))
+))`;
+
+export async function cancelBlockedNotifications(db: EntityManager, memberId: number, peerId: number) {
+  await db.query(`DELETE FROM push_jobs WHERE category IN ${targetedChat} AND (
+    (member_id = ? AND actor_id = ?) OR (member_id = ? AND actor_id = ?)
+  )`, [memberId, peerId, peerId, memberId]);
+}
+
+export async function cancelMutedNotifications(db: EntityManager, memberId: number, peerId: number) {
+  await db.query(`DELETE FROM push_jobs WHERE member_id = ? AND category IN ${chatCategories}
+    AND COALESCE(chat_peer_id, member_id) = ?`, [memberId, peerId]);
+}
+
+interface ChatSource {
+  actorId: number;
+  peerId: number | null;
+}
+
 interface JobContent {
+  actor_id?: number | null;
+  chat_peer_id?: number | null;
   member_id: number;
   category: JobCategory;
   tag: string;
@@ -94,28 +124,31 @@ interface JobContent {
 async function queueDevices(db: EntityManager, job: JobContent, now: number, excludedCategory: NotificationCategory | null = null) {
   if (job.expires_at <= now) return;
   await db.query(`
-    INSERT INTO push_jobs(subscription_id, member_id, category, tag, payload, deliver_at, expires_at, available_at)
-    SELECT p.id, p.member_id, ?, ?, ?, ?, ?, ?
-    ${deviceJoins} WHERE p.member_id = ? AND ${activeDevice}
-      AND EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = ?)
+    WITH j AS (SELECT ? AS member_id, ? AS category, ? AS actor_id, ? AS chat_peer_id)
+    INSERT INTO push_jobs(subscription_id, member_id, category, tag, payload, deliver_at, expires_at, available_at, actor_id, chat_peer_id)
+    SELECT p.id, j.member_id, j.category, ?, ?, ?, ?, ?, j.actor_id, j.chat_peer_id
+    ${deviceJoins} CROSS JOIN j WHERE p.member_id = j.member_id AND ${activeDevice} AND ${chatEligible}
+      AND EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = j.category)
       AND NOT EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = ?)
     ON CONFLICT(subscription_id, category, tag) WHERE ${groupedDeviceJob} DO UPDATE SET
-      payload = excluded.payload,
+      payload = excluded.payload, actor_id = excluded.actor_id, chat_peer_id = excluded.chat_peer_id,
       deliver_at = CASE WHEN push_jobs.attempts = 0 AND push_jobs.expires_at > ? THEN push_jobs.deliver_at ELSE excluded.deliver_at END,
       available_at = CASE WHEN push_jobs.attempts = 0 AND push_jobs.expires_at > ? THEN push_jobs.available_at ELSE excluded.available_at END,
       expires_at = excluded.expires_at, attempts = 0, version = push_jobs.version + 1
-  `, [job.category, job.tag, job.payload, job.deliver_at, job.expires_at, Math.max(now, job.deliver_at),
-    job.member_id, now, now, job.category, excludedCategory, now, now]);
+  `, [job.member_id, job.category, job.actor_id ?? null, job.chat_peer_id ?? null, job.tag, job.payload,
+    job.deliver_at, job.expires_at, Math.max(now, job.deliver_at), now, now, excludedCategory, now, now]);
 }
 
 export async function queueNotification(
   db: EntityManager, memberId: number, category: NotificationCategory, payload: NotificationPayload, deliverAt?: number,
-  excludedCategory: NotificationCategory | null = null,
+  excludedCategory: NotificationCategory | null = null, source?: ChatSource,
 ) {
   const now = Date.now();
   const at = deliverAt ?? (now + (category === 'crew' || category === 'rsvp' ? groupWindow : 0));
   const job: JobContent = {
     member_id: memberId,
+    actor_id: source?.actorId,
+    chat_peer_id: source?.peerId,
     category,
     tag: payload.tag,
     payload: JSON.stringify({ ...payload, memberId }),
@@ -134,15 +167,17 @@ export async function queueNotification(
   `, [category, job.tag, job.payload, at, job.expires_at, at, memberId]);
 }
 
-export async function queueCrewChatNotification(db: EntityManager, memberId: number, messageId: number, mentioned: boolean) {
-  if (mentioned) {
+export async function queueCrewChatNotification(db: EntityManager, memberId: number, actorId: number, messageId: number, mentioned: boolean) {
+  const notifyMention = mentioned && !await isBlocked(db, memberId, actorId);
+  const source = { actorId, peerId: null };
+  if (notifyMention) {
     await queueNotification(db, memberId, 'mention', {
       title: 'New Crew chat mention', body: 'Open Crew chat to catch up.', url: '/chat', tag: `mention-${messageId}`,
-    });
+    }, undefined, null, source);
   }
   return queueNotification(db, memberId, 'crew', {
     title: 'New Crew chat activity', body: 'Open Crew chat to catch up.', url: '/chat', tag: 'crew-chat',
-  }, undefined, mentioned ? 'mention' : null);
+  }, undefined, notifyMention ? 'mention' : null, source);
 }
 
 export async function invalidateNotifications(db: EntityManager, tag: string, cancel: readonly NotificationCategory[]) {
@@ -343,20 +378,8 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   private async deliver(job: Delivery) {
-    const payload = JSON.parse(job.payload) as NotificationPayload;
-    const sender = job.category === 'direct' && /^\/chat\/dm\/(\d+)$/.exec(payload.url);
     const match = [job.id, job.version];
     const keys = await this.keys();
-    // Claiming and loading the first key may yield to sign-out or a preference change.
-    const [current] = await this.database.run(db => db.query<{ id: number }[]>(`
-      SELECT j.id ${deviceJoins} JOIN push_jobs j ON j.subscription_id = p.id
-      WHERE j.id = ? AND j.version = ? AND ${eligibleJob}
-    `, [...match, ...this.deviceParams(Date.now())]));
-    if (!current || this.stopping) return;
-    if (sender && this.isDirectFocused(job.session_hash, Number(sender[1]))) {
-      await this.database.run(db => db.query('DELETE FROM push_jobs WHERE id = ? AND version = ?', match));
-      return;
-    }
     const ttl = Math.floor((job.expires_at - Date.now()) / 1000);
     if (ttl <= 0) return;
     const topic = createHash('sha256')
@@ -379,10 +402,28 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
     let status = 0;
     let retryAfter = null;
     try {
-      const response = await fetch(request.endpoint, {
-        method: request.method, headers: request.headers, body: new Uint8Array(request.body),
-        redirect: 'error', signal: AbortSignal.timeout(requestTimeout),
+      const send = await this.database.run(async db => {
+        // Start the external request under the same serialization as the final eligibility check.
+        const now = Date.now();
+        const [current] = await db.query<{ id: number }[]>(`
+          SELECT j.id ${deviceJoins} JOIN push_jobs j ON j.subscription_id = p.id
+          WHERE j.id = ? AND j.version = ? AND j.expires_at > ? AND ${eligibleJob} AND ${chatEligible}
+        `, [...match, now, ...this.deviceParams(now)]);
+        if (this.stopping) return;
+        if (!current || (job.category === 'direct' && job.chat_peer_id != null &&
+          this.isDirectFocused(job.session_hash, job.chat_peer_id))) {
+          await db.query('DELETE FROM push_jobs WHERE id = ? AND version = ?', match);
+          return;
+        }
+        const response = fetch(request.endpoint, {
+          method: request.method, headers: request.headers, body: new Uint8Array(request.body),
+          redirect: 'error', signal: AbortSignal.timeout(requestTimeout),
+        }).catch(() => null);
+        return { response };
       });
+      if (!send) return;
+      const response = await send.response;
+      if (!response) throw new Error('Push transport failed.');
       status = response.status;
       retryAfter = response.headers.get('retry-after');
       await response.body?.cancel();
