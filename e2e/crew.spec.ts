@@ -5499,6 +5499,14 @@ app('exact meetup time uses the latest full-duration count and returns to the li
   await expect(propose).toBeDisabled();
   await time.fill('14:00');
   await expect(page.getByText('1 of 1 available for the full 1 hour')).toBeVisible();
+  const exactPanel = page.getByRole('tabpanel', { name: 'Choose a time' });
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const [button, panel] = await Promise.all([boundingBox(propose), boundingBox(exactPanel)]);
+    expect(button.x).toBe(panel.x);
+    expect(button.width).toBe(panel.width);
+    expect(button.height).toBeGreaterThanOrEqual(44);
+  }
   await propose.click();
   await expect(page).toHaveURL(`${app.origin}/meetups`);
   await expect(page.getByText('Meetup proposed. Give everyone a day or two to reply before confirming.')).toBeVisible();
@@ -6111,7 +6119,7 @@ app('creators can reschedule confirmed meetups and admins can edit their details
     await createViewer(page, viewer, app.origin, 'meetup-viewer', 'Meetup Viewer');
     for (const account of [page, viewer]) {
       await account.goto(`${app.origin}/free-time`);
-      await saveWindow(account, startDate, '15:00', '16:00');
+      await saveWindow(account, startDate, '13:00', '14:00');
     }
 
     const created = await creator.request.post(`${app.origin}/api/meetups`, {
@@ -6210,9 +6218,30 @@ app('creators can reschedule confirmed meetups and admins can edit their details
     await creator.getByRole('button', { name: 'Reschedule meetup' }).click();
     const reschedule = creator.getByRole('region', { name: 'Reschedule meetup' });
     await reschedule.getByLabel('Date', { exact: true }).fill(thirdDate);
+    const suggestion = reschedule.getByRole('region', { name: 'Selected dates' }).getByRole('article');
+    await expect(suggestion.getByText('2 fewer people available')).toBeVisible();
+    const suggestedPropose = suggestion.getByRole('button', { name: 'Propose this time' });
+    await expect(suggestedPropose).toBeEnabled();
+    for (const width of [1280, 390]) {
+      await creator.setViewportSize({ width, height: 844 });
+      const [button, support] = await Promise.all([
+        boundingBox(suggestedPropose), boundingBox(suggestion.getByText('Includes your availability')),
+      ]);
+      expect(button.x).toBe(support.x);
+      expect(button.width).toBe(support.width);
+      expect(button.y).toBeGreaterThan(support.y);
+      expect(button.height).toBeGreaterThanOrEqual(44);
+    }
+    await expect(suggestion.getByText('0 newly available · 2 no longer available')).toBeVisible();
+    await expect(suggestion.getByText('Yes replies kept').locator('..').getByText('0', { exact: true })).toBeVisible();
+    await expect(suggestion.getByText('Yes replies need reconfirmation').locator('..').getByText('1', { exact: true })).toBeVisible();
+    await expect(suggestion.getByText('2 people will need to reply in total')).toBeVisible();
     await reschedule.getByRole('tab', { name: 'Choose a time' }).click();
     await reschedule.getByLabel('Start time', { exact: true }).fill('13:00');
-    await expect(reschedule.getByText('0 Yes replies kept · 1 Yes reply needs a new reply')).toBeVisible();
+    const exactImpact = reschedule.getByRole('status').filter({ hasText: '1 of 3 available for the full 1 hour' });
+    await expect(exactImpact.getByText('2 fewer people available')).toBeVisible();
+    await expect(exactImpact.getByText('Yes replies need reconfirmation').locator('..').getByText('1', { exact: true })).toBeVisible();
+    await expect(exactImpact.getByText('2 people will need to reply in total')).toBeVisible();
     await reschedule.getByRole('button', { name: 'Propose this time' }).click();
     await expect(creator).toHaveURL(`${app.origin}/meetups`);
     await expect(viewer.getByText('Awaiting your reply')).toBeVisible();
