@@ -2829,7 +2829,7 @@ app('Meetups requires saved free time and the profile reminder can be dismissed 
   await expect(page.getByRole('heading', { name: 'New meetup' })).toBeVisible();
   await expect(reminder).toHaveCount(0);
   await page.getByLabel('Title', { exact: true }).fill('Schedule gate meetup');
-  await page.getByRole('button', { name: 'Create meetup' }).click();
+  await page.getByRole('button', { name: 'Create without a time' }).click();
   await expect(page.getByRole('heading', { name: 'Schedule gate meetup' })).toBeVisible();
   await returnToMeetups();
   await expect(meetup).toBeVisible();
@@ -5447,6 +5447,73 @@ app('an admin can name an invite recipient and copy an invitation with or withou
   await expect(historyEntry.getByText(recipient, { exact: true })).toBeVisible();
 });
 
+app('exact meetup time uses the latest full-duration count and returns to the list after proposing', async ({ app, page }) => {
+  const api = app.origin + '/api';
+  const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+  const title = 'Exact time meetup';
+  await page.goto(`${app.origin}/meetups/new`);
+  await signIn(page, username);
+  await page.getByLabel('Title', { exact: true }).fill(title);
+  await page.getByLabel('Date', { exact: true }).fill(date);
+  const start = new Date(`${date}T13:00:00-08:00`);
+  const offset = new Intl.DateTimeFormat('en-US', { timeZone: pacificZone, timeZoneName: 'longOffset' })
+    .formatToParts(start).find(part => part.type === 'timeZoneName')!.value.slice(3);
+  await expect(await page.request.put(`${api}/me/availability`, {
+    data: { weekly: [], windows: [{ start: new Date(`${date}T13:00:00${offset}`).toISOString(),
+      end: new Date(`${date}T15:00:00${offset}`).toISOString() }] },
+  })).toBeOK();
+  const suggested = page.getByRole('tab', { name: 'Suggested times' });
+  const exact = page.getByRole('tab', { name: 'Choose a time' });
+  await expect(suggested).toHaveAttribute('aria-selected', 'true');
+  await suggested.focus();
+  await suggested.press('ArrowRight');
+  await expect(exact).toBeFocused();
+  await expect(exact).toHaveAttribute('aria-selected', 'true');
+  const time = page.getByLabel('Start time', { exact: true });
+  const pending = Promise.withResolvers<void>();
+  const requested = Promise.withResolvers<void>();
+  const oldResponseFinished = Promise.withResolvers<void>();
+  await page.route('**/api/meetups/time-options', async route => {
+    const replacement = route.request().postDataJSON();
+    if (replacement.start === new Date(`${date}T13:00:00${offset}`).toISOString()) {
+      const response = await route.fetch();
+      requested.resolve();
+      await pending.promise;
+      await route.fulfill({ response }).catch(() => {});
+      oldResponseFinished.resolve();
+    } else {
+      await route.continue();
+    }
+  });
+  try {
+    await time.fill('13:00');
+    await requested.promise;
+    await time.fill('14:30');
+    await expect(page.getByText('0 of 1 available for the full 1 hour')).toBeVisible();
+  } finally {
+    pending.resolve();
+  }
+  await oldResponseFinished.promise;
+  await expect(page.getByText('0 of 1 available for the full 1 hour')).toBeVisible();
+  const propose = page.getByRole('button', { name: 'Propose this time' });
+  await expect(propose).toBeDisabled();
+  await time.fill('14:00');
+  await expect(page.getByText('1 of 1 available for the full 1 hour')).toBeVisible();
+  await propose.click();
+  await expect(page).toHaveURL(`${app.origin}/meetups`);
+  await expect(page.getByText('Meetup proposed. Give everyone a day or two to reply before confirming.')).toBeVisible();
+  const row = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: new RegExp(title) }) });
+  const awaiting = row.getByText('Awaiting replies', { exact: true });
+  await expect(awaiting).toBeVisible();
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect((await boundingBox(awaiting)).x).toBe((await boundingBox(row.getByText(title, { exact: true }))).x);
+  }
+  await row.getByRole('link').click();
+  await expect(page.getByRole('heading', { name: 'Replies', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Confirm this time' })).toHaveClass(/quiet/);
+});
+
 app('virtual meetup fields, confirmation errors, and join retry', async ({ app, page }) => {
   const { origin } = app;
   await page.goto(`${origin}/meetups/new`);
@@ -5469,7 +5536,7 @@ app('virtual meetup fields, confirmation errors, and join retry', async ({ app, 
   await page.getByLabel('Title', { exact: true }).fill('Virtual crew meetup');
   await page.getByLabel('Date', { exact: true }).fill(date);
   await page.getByLabel('Duration (minutes)').fill('30');
-  await page.getByRole('button', { name: 'Create meetup' }).click();
+  await page.getByRole('button', { name: 'Create without a time' }).click();
   await expect(page).toHaveURL(/\/meetups\/\d+$/);
   const meetupUrl = page.url();
   const meetupApi = meetupUrl.replace('/meetups/', '/api/meetups/');
@@ -5660,7 +5727,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(admin.locator('input[type="date"]')).toHaveCount(1);
     await admin.getByLabel('Date', { exact: true }).fill(date);
     await admin.getByLabel('Duration (minutes)').fill('60');
-    await admin.getByRole('button', { name: 'Create meetup' }).click();
+    await admin.getByRole('button', { name: 'Create without a time' }).click();
     await expect(admin).toHaveURL(/\/meetups\/\d+$/);
     const liveMeetup = member.getByRole('link', { name: new RegExp(meetup) });
     await expect(liveMeetup).toBeVisible();
@@ -5683,14 +5750,16 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     const stored = await (await adminDevice.request.get(`${app.origin}/api/me/availability`)).json();
     expect(stored.weekly).toEqual([{ days: [1, 2, 3, 4, 5], start: '12:00', end: '14:00', exceptions: [] }]);
     await admin.goto(`${app.origin}${path}`);
-    const selectedDates = admin.getByRole('region', { name: 'Time together, found' });
+    const selectedDates = admin.getByRole('region', { name: 'Selected dates' });
     await expect(selectedDates.getByRole('button', { name: 'Propose this time' })).toHaveCount(2);
     await expect(admin.getByRole('button', { name: 'Share meetup', exact: true })).toHaveCount(0);
 
     await member.goto(`${app.origin}/`);
     const meetupLink = member.getByRole('link', { name: new RegExp(meetup) });
     const meetupRow = member.getByRole('listitem').filter({ has: meetupLink });
-    await expect(meetupRow.getByText('Waiting for a proposed time', { exact: true })).toBeVisible();
+    const waiting = meetupRow.getByText('Waiting for a proposed time', { exact: true });
+    await expect(waiting).toHaveCSS('border-top-width', '1px');
+    expect((await boundingBox(waiting)).x).toBe((await boundingBox(meetupLink.getByText(meetup, { exact: true }))).x);
     await expect(meetupRow.getByRole('button')).toHaveCount(0);
     await meetupLink.click();
     await expect(member.getByRole('heading', { name: meetup })).toBeVisible();
@@ -5757,7 +5826,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(admin.getByText('2/2', { exact: true })).toBeVisible();
     await admin.getByRole('button', { name: 'Propose this time' }).first().click();
 
-    await admin.goto(`${app.origin}/`);
+    await expect(admin).toHaveURL(`${app.origin}/meetups`);
     const organizerRow = admin.getByRole('listitem').filter({ has: admin.getByRole('link', { name: new RegExp(meetup) }) });
     await expect(organizerRow.getByText(/Proposed/)).toBeVisible();
     await expect(organizerRow.getByRole('button')).toHaveCount(0);
@@ -5866,7 +5935,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(admin.getByText('Awaiting reply').locator('..').getByText('0', { exact: true })).toBeVisible();
     await expect(admin.getByText('Maybe', { exact: true }).locator('..').getByText('1', { exact: true })).toBeVisible();
     await admin.getByRole('button', { name: 'Propose another time' }).click();
-    const alternatives = admin.getByRole('region', { name: 'Replace the proposal' }).getByRole('button', { name: 'Propose this time' });
+    const alternatives = admin.getByRole('region', { name: 'Selected dates' }).getByRole('button', { name: 'Propose this time' });
     await expect(alternatives).toHaveCount(1);
     await expect(admin.getByRole('region', { name: 'Nearby Dates' }).getByRole('button', { name: 'Propose this time' })).not.toHaveCount(0);
     const staleReplyStarted = Promise.withResolvers<void>();
@@ -5880,6 +5949,8 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
       await replies[0].click();
       await staleReplyStarted.promise;
       await alternatives.click();
+      await expect(admin).toHaveURL(`${app.origin}/meetups`);
+      await organizerRow.getByRole('link').click();
       await expect(admin.getByRole('button', { name: 'Propose another time' })).toBeVisible();
     } finally {
       releaseStaleReply.resolve();
@@ -6024,13 +6095,14 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
   }
 });
 
-app('creators and admins can edit and delete a meetup without preserving stale scheduling state', async ({ app, page, appBrowser: browser }) => {
+app('creators can reschedule confirmed meetups and admins can edit their details or delete them', async ({ app, page, appBrowser: browser }) => {
   const creator = await browser.newPage();
   const viewer = await browser.newPage();
   const title = 'Weekend games';
   const description = 'Bring a game to share.';
   const startDate = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
   const endDate = new Date(Date.now() + 8 * 86_400_000).toISOString().slice(0, 10);
+  const thirdDate = new Date(Date.now() + 9 * 86_400_000).toISOString().slice(0, 10);
   try {
     await page.goto(`${app.origin}/meetups`);
     await signIn(page, username);
@@ -6087,9 +6159,17 @@ app('creators and admins can edit and delete a meetup without preserving stale s
     }
     await openFreeTime(creator);
     await saveWindow(creator, startDate, '13:00', '14:00');
+    const newWindow = await creator.evaluate(date => ({
+      start: new Date(`${date}T13:00:00`).toISOString(), end: new Date(`${date}T14:00:00`).toISOString(),
+    }), thirdDate);
+    await expect(await creator.request.patch(`${app.origin}/api/me/availability`, {
+      data: { add: [newWindow], remove: [] },
+    })).toBeOK();
     await creator.goto(detail);
-    await creator.getByRole('region', { name: 'Time together, found' })
+    await creator.getByRole('region', { name: 'Selected dates' })
       .getByRole('button', { name: 'Propose this time' }).click();
+    await expect(creator).toHaveURL(`${app.origin}/meetups`);
+    await creator.getByRole('link', { name: /Weekend board games/ }).click();
     const confirm = creator.getByRole('button', { name: 'Confirm this time' });
     await expect(confirm).toBeVisible();
     await viewer.reload();
@@ -6109,7 +6189,7 @@ app('creators and admins can edit and delete a meetup without preserving stale s
     await expect(calendar).toBeVisible();
     expect(await (await page.request.get(api)).json()).toMatchObject({ meetingSpot: 'Library north doors' });
 
-    // Another member's edit must also clear the creator's locally confirmed view.
+    // Another member's details edit updates the creator's confirmed view.
     await page.goto(detail);
     await page.getByRole('button', { name: 'Edit meetup' }).click();
     const adminEdit = page.getByRole('dialog', { name: 'Edit meetup' });
@@ -6121,19 +6201,25 @@ app('creators and admins can edit and delete a meetup without preserving stale s
     await expect(calendar).toBeVisible();
 
     await page.getByRole('button', { name: 'Edit meetup' }).click();
-    await adminEdit.getByLabel('Date').fill(endDate);
-    await expect(adminEdit.getByText(/clear.*confirmation.*proposal.*RSVP/i)).toBeVisible();
+    await expect(adminEdit.getByText(/under Reschedule meetup/)).toBeVisible();
+    await expect(adminEdit.getByLabel('Date', { exact: true })).toHaveCount(0);
     await adminEdit.getByRole('button', { name: 'Cancel' }).click();
     await expect(adminEdit).toBeHidden();
     await expect(page.getByRole('link', { name: 'Add to Google Calendar' })).toBeVisible();
-    await page.getByRole('button', { name: 'Edit meetup' }).click();
-    await expect(adminEdit.getByLabel('Date')).toHaveValue(startDate);
-    await adminEdit.getByLabel('Date').fill(endDate);
-    await adminEdit.getByRole('button', { name: 'Save changes' }).click();
-    await expect(calendar).toHaveCount(0);
-    await expect(viewer.getByText(/hasn’t proposed a time yet/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Reschedule meetup' })).toHaveCount(0);
+    await creator.getByRole('button', { name: 'Reschedule meetup' }).click();
+    const reschedule = creator.getByRole('region', { name: 'Reschedule meetup' });
+    await reschedule.getByLabel('Date', { exact: true }).fill(thirdDate);
+    await reschedule.getByRole('tab', { name: 'Choose a time' }).click();
+    await reschedule.getByLabel('Start time', { exact: true }).fill('13:00');
+    await expect(reschedule.getByText('0 Yes replies kept · 1 Yes reply needs a new reply')).toBeVisible();
+    await reschedule.getByRole('button', { name: 'Propose this time' }).click();
+    await expect(creator).toHaveURL(`${app.origin}/meetups`);
+    await expect(viewer.getByText('Awaiting your reply')).toBeVisible();
+    await expect(viewer.getByRole('button', { name: 'Can make it' })).toHaveAttribute('aria-pressed', 'false');
     const updated = await (await page.request.get(api)).json();
-    expect(updated).toMatchObject({ startDate: endDate, endDate, confirmedStart: null, proposedStart: null, meetingSpot: 'The park' });
+    expect(updated).toMatchObject({ startDate: thirdDate, endDate: thirdDate, confirmedStart: null, meetingSpot: 'The park' });
+    expect(updated.proposedStart.slice(0, 10)).toBe(thirdDate);
 
     await page.getByRole('button', { name: 'Delete meetup' }).click();
     const deletion = page.getByRole('alertdialog', { name: 'Delete meetup' });
@@ -6169,7 +6255,7 @@ app('nearby dates load with the organizer’s time chooser and can be proposed',
   await page.route('**/api/meetups/*/nearby', (route) => route.fulfill({
     status: 503, json: { message: 'Nearby dates are temporarily unavailable.' },
   }), { times: 1 });
-  await page.getByRole('button', { name: 'Create meetup' }).click();
+  await page.getByRole('button', { name: 'Create without a time' }).click();
   await expect(page).toHaveURL(/\/meetups\/\d+$/);
   const path = new URL(page.url()).pathname;
 
@@ -6181,10 +6267,12 @@ app('nearby dates load with the organizer’s time chooser and can be proposed',
   await openFreeTime(page);
   await saveWindow(page, nearby, '13:00', '14:00');
   await page.goto(`${app.origin}${path}`);
-  await expect(page.getByRole('region', { name: 'Time together, found' })
+  await expect(page.getByRole('region', { name: 'Selected dates' })
     .getByRole('button', { name: 'Propose this time' })).toHaveCount(0);
   await expect(results.getByText('1/1', { exact: true })).toBeVisible();
   await results.getByRole('button', { name: 'Propose this time' }).click();
+  await expect(page).toHaveURL(`${app.origin}/meetups`);
+  await page.getByRole('link', { name: new RegExp(title) }).click();
   const replace = page.getByRole('button', { name: 'Propose another time' });
   await expect(replace).toBeVisible();
   await expect(results).toHaveCount(0);
