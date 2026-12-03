@@ -4729,6 +4729,71 @@ app('profile contact selections stay private until saved and apply independently
   }
 });
 
+app('sobriety privacy saves in Profile and setup, and Crew can react to the celebration', async ({ app, page, appBrowser }) => {
+  const { origin } = app;
+  const api = `${origin}/api`;
+  await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${origin}/profile`);
+  const date = page.getByLabel('Sobriety date', { exact: true });
+  const show = page.getByRole('checkbox', { name: 'Show my sobriety date on my crew profile' });
+  const celebrate = page.getByRole('checkbox', { name: 'Celebrate my milestones in Crew Chat' });
+  await expect(date).toHaveCount(0);
+  await openProfileTab(page, 'Privacy');
+  await expect(date).toBeEmpty();
+  await expect(show).toBeChecked();
+  await expect(celebrate).toBeChecked();
+  await date.fill('2020-02-29');
+  await celebrate.uncheck();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
+
+  const peer = await appBrowser.newPage();
+  try {
+    await createViewer(page, peer, origin, 'sobriety-viewer');
+    await peer.goto(`${origin}/crew/1`);
+    await expect(peer.getByText('Sober since February 29, 2020')).toBeVisible();
+    await expect(await page.request.patch(`${api}/me`, { data: { setupStep: 6, homeTimeZone: pacificZone } })).toBeOK();
+    await page.goto(`${origin}/setup`);
+    await expect(page.getByRole('heading', { name: 'Choose what you share' })).toBeVisible();
+    await expect(date).toHaveValue('2020-02-29');
+    await expect(celebrate).not.toBeChecked();
+    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: pacificZone }).format();
+    const recent = new Date(Date.parse(today) - 7 * 86_400_000).toISOString().slice(0, 10);
+    await date.fill(recent);
+    await show.uncheck();
+    await celebrate.check();
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Choose what you share' })).toHaveCount(0);
+    const mine = await page.request.get(`${api}/me`);
+    expect(await mine.json()).toMatchObject({ sobrietyDate: recent, showSobrietyDate: false, celebrateSobrietyMilestones: true });
+    await peer.reload();
+    await expect(peer.getByRole('heading', { name: username })).toBeVisible();
+    await expect(peer.getByText(/^Sober since /)).toHaveCount(0);
+
+    await expect(await page.request.patch(`${api}/me`, { data: { displayName: 'https://example.invalid' } })).toBeOK();
+    const restarted = await app.restart();
+    await peer.setViewportSize({ width: 1440, height: 900 });
+    await peer.goto(`${restarted}/chat`);
+    const row = peer.getByRole('listitem').filter({ hasText: 'is celebrating 1 week of sobriety today' });
+    await expect(row.getByText('Crew celebration', { exact: true })).toBeVisible();
+    await expect(row.getByRole('link')).toHaveCount(0);
+    await row.hover();
+    await row.getByRole('button', { name: 'Add reaction' }).click();
+    await peer.getByRole('dialog', { name: 'Add reaction' }).getByRole('button', { name: 'Celebrate' }).click();
+    await expect(row.getByRole('button', { name: 'Celebrate, 1 reaction' })).toHaveAttribute('aria-pressed', 'true');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${restarted}/chat`);
+    const ownCelebration = page.getByRole('listitem').filter({ hasText: 'is celebrating 1 week of sobriety today' });
+    await ownCelebration.hover();
+    await ownCelebration.getByRole('button', { name: 'Delete message', exact: true }).click();
+    await page.getByRole('alertdialog', { name: 'Delete message?' }).getByRole('button', { name: 'Delete message', exact: true }).click();
+    await expect(page.getByText('Crew message', { exact: true })).toBeFocused();
+    await expect(peer.getByText('Crew message', { exact: true })).toBeVisible();
+  } finally {
+    await peer.close();
+  }
+});
+
 app('profile email can be shared with Crew, hidden, and cleared', async ({ app, page, appBrowser: browser }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(`${app.origin}/profile`);

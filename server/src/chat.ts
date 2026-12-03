@@ -1,6 +1,6 @@
 import {
   BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Header, HttpCode, Injectable,
-  NotFoundException, type OnModuleDestroy, Param, Patch, Post, Put, Query, Req, StreamableFile,
+  NotFoundException, type OnApplicationBootstrap, type OnModuleDestroy, Param, Patch, Post, Put, Query, Req, StreamableFile,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { createHash, randomUUID } from 'node:crypto';
@@ -10,10 +10,13 @@ import type { EntityManager } from 'typeorm';
 import sharp from 'sharp';
 import { recordActivity, removalReason } from './admin-activity';
 import { Accounts, sessionHash } from './auth';
+import { Database } from './database';
 import { flag, id, object, trimmed } from './input';
 import { activePeer, blockedPair, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
 import { submitMessageReport } from './message-reports';
 import { cancelMutedNotifications, invalidateNotifications, queueGlobalChatNotification, queueNotification } from './notifications';
+import { minute } from './schedule';
+import { recordSobrietyCelebrations } from './sobriety';
 
 const accountChanged = { code: 'CHAT_ACCOUNT_CHANGED', message: 'Your signed-in account changed.' };
 
@@ -35,6 +38,7 @@ type ReplyQuote = { id: number; deleted: true } | {
 };
 interface Message {
   id: number;
+  kind?: 'sobriety-celebration' | 'system';
   photoUrl?: string;
   meetupId?: number;
   senderId: number;
@@ -53,16 +57,20 @@ type Emoji = typeof reactionEmojis[number];
 type Reactor = { memberId: number; displayName: string };
 type Reaction = { emoji: Emoji; members: Reactor[] };
 type MessageSnapshot = Message & { reactionRevision?: number; reactions?: Reaction[] };
-type MessageRow = Omit<Message, 'mentions' | 'photoUrl' | 'meetupId' | 'replyTo'> & {
+type MessageRow = Omit<Message, 'kind' | 'mentions' | 'photoUrl' | 'meetupId' | 'replyTo'> & {
+  celebration?: number;
   mentions_json: string; photoUrl?: string | null; shared_meetup_id: number | null; reactionRevision: number;
   replyToId: number | null;
   quoteName?: string | null; quoteExcerpt?: string; quoteEditedAt?: number | null; quotePhotoUrl?: string | null;
 };
 
 const messageFields = `c.id, c.sender_id AS senderId, c.body, c.created_at AS createdAt, c.mentions_json,
+  c.sobriety_milestone_day IS NOT NULL AS celebration,
+  CASE WHEN c.sobriety_milestone_day IS NOT NULL THEN 'Crew celebration' ELSE m.display_name END AS displayName,
   c.edited_at AS editedAt, c.deleted_at AS deletedAt, c.deleted_by_name AS deletedByName, c.shared_meetup_id,
   c.reaction_revision AS reactionRevision, c.reply_to_id AS replyToId,
-  qm.display_name AS quoteName, q.edited_at AS quoteEditedAt,
+  CASE WHEN q.sobriety_milestone_day IS NOT NULL THEN 'Crew celebration' ELSE qm.display_name END AS quoteName,
+  q.edited_at AS quoteEditedAt,
   CASE WHEN length(q.body) > 160 THEN rtrim(substr(q.body, 1, 160)) || '…'
     WHEN q.body = '' AND q.shared_meetup_id IS NOT NULL THEN 'Shared a meetup' ELSE q.body END AS quoteExcerpt,
   CASE WHEN EXISTS (SELECT 1 FROM chat_photos p WHERE p.message_id = q.id) THEN '/api/chat/photos/' || q.id END AS quotePhotoUrl,
@@ -121,16 +129,18 @@ async function withReactions(db: EntityManager, messages: MessageRow[], thread: 
 
 async function findMessage(db: EntityManager, messageId: number, thread: Participants) {
   const [message] = await db.query<MessageRow[]>(`
-    SELECT ${messageFields}, m.display_name AS displayName ${messageFrom}
+    SELECT ${messageFields} ${messageFrom}
     WHERE c.id = ? AND c.member_low IS ? AND c.member_high IS ? AND c.announcement = ? AND c.kind = 'message'
   `, [messageId, ...thread]);
   if (!message) throw new NotFoundException('Message not found.');
   return message;
 }
 
-function toMessage({ mentions_json, photoUrl, shared_meetup_id, reactionRevision, replyToId, quoteName, quoteExcerpt, quoteEditedAt,
+function toMessage({ mentions_json, photoUrl, shared_meetup_id, reactionRevision, replyToId, quoteName, quoteExcerpt, quoteEditedAt, celebration,
   quotePhotoUrl, ...rest }: MessageRow, thread: Participants): Message {
   const message: Message = { ...rest, ...(photoUrl ? { photoUrl } : {}),
+    ...(celebration ? rest.deletedAt === null ? { kind: 'sobriety-celebration' as const }
+      : { kind: 'system' as const, senderId: 0, displayName: 'Crew message' } : {}),
     ...(shared_meetup_id !== null && rest.deletedAt === null ? { meetupId: shared_meetup_id } : {}) };
   if (replyToId && message.deletedAt === null) {
     message.replyTo = quoteName == null ? { id: replyToId, deleted: true } : {
@@ -199,13 +209,26 @@ async function participants(db: EntityManager, request: Request, senderId: numbe
 }
 
 @Injectable()
-export class ChatNotices implements OnModuleDestroy {
+export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
   // shortcut: notices reach this server process only, add shared delivery if the app runs multiple replicas.
   private io?: Server;
   private heartbeat?: NodeJS.Timeout;
+  private sobrietyTimer?: NodeJS.Timeout;
   private historyRevision = randomUUID();
 
-  constructor(private readonly accounts: Accounts) {}
+  constructor(private readonly accounts: Accounts, private readonly database: Database) {}
+
+  onApplicationBootstrap() {
+    const tick = () => this.celebrateSobriety().catch(() => console.error('Sobriety milestone check failed.'));
+    this.sobrietyTimer = setInterval(() => void tick(), minute);
+    this.sobrietyTimer.unref();
+    return tick();
+  }
+
+  async celebrateSobriety(now?: number) {
+    const posted = await this.database.run(db => recordSobrietyCelebrations(db, now ?? Date.now()));
+    if (posted) await this.publish([null, null, 0]);
+  }
 
   attach(server: HttpServer, sameOrigin: (request: IncomingMessage) => boolean) {
     const io = this.io = new Server(server, {
@@ -249,6 +272,7 @@ export class ChatNotices implements OnModuleDestroy {
 
   onModuleDestroy() {
     clearInterval(this.heartbeat);
+    clearInterval(this.sobrietyTimer);
     this.io?.disconnectSockets(true);
     this.io?.engine.close();
   }
@@ -488,7 +512,7 @@ export class ChatController {
       const comparison = from !== undefined ? '>=' : forward ? '>' : '<';
       const thread = await participants(db, request, member.id, memberId);
       const messages = await db.query<(MessageRow & { kind: 'message' | 'member-joined' })[]>(`
-        SELECT c.kind, ${messageFields}, m.display_name AS displayName ${messageFrom}
+        SELECT c.kind, ${messageFields} ${messageFrom}
         WHERE c.member_low IS ? AND c.member_high IS ? AND c.announcement = ?
         ${cursor === undefined ? '' : `AND c.id ${comparison} ?`}
         ORDER BY c.id ${forward ? 'ASC' : 'DESC'} LIMIT 50
@@ -526,7 +550,7 @@ export class ChatController {
         member_low: number | null; member_high: number | null; announcement: number;
         original_body_hash: string | null; photo_hash: string | null;
       })[]>(`
-        SELECT ${messageFields}, m.display_name AS displayName, c.member_low, c.member_high, c.announcement, c.original_body_hash, c.photo_hash
+        SELECT ${messageFields}, c.member_low, c.member_high, c.announcement, c.original_body_hash, c.photo_hash
         ${messageFrom} WHERE c.sender_id = ? AND c.client_id = ?
       `, [member.id, clientId]);
       if (existing) {
@@ -634,7 +658,7 @@ export class ChatController {
       if (changed.length) {
         message.reactionRevision++;
         const tag = `reaction-${message.id}-${member.id}-${emoji}`;
-        if (add && message.senderId !== member.id) {
+        if (add && !message.celebration && message.senderId !== member.id) {
           await queueNotification(db, message.senderId, 'reaction', {
             title: 'New chat reaction', body: `${member.display_name} reacted ${emoji} to your message.`,
             url: thread[0] === null ? (thread[2] ? '/chat/announcements' : '/chat') : `/chat/dm/${member.id}`,
@@ -658,7 +682,7 @@ export class ChatController {
       if (action === 'edit') requirePostingAccess(thread[2], member.is_admin);
       const message = await findMessage(db, id(messageId), thread);
       const snapshot = async (changed: boolean) => ({ thread, changed, message: (await withReactions(db, [message], thread))[0] });
-      if (message.senderId !== member.id && (action === 'edit' || !member.is_admin)) {
+      if ((action === 'edit' && message.celebration) || (message.senderId !== member.id && (action === 'edit' || !member.is_admin))) {
         throw new ForbiddenException('You do not have permission to change this message.');
       }
       if (message.deletedAt !== null) {

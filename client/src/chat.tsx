@@ -44,7 +44,7 @@ type Message = {
   reactionRevision?: number;
   reactions?: Reaction[];
   replyTo?: ReplyQuote;
-  kind?: never;
+  kind?: 'sobriety-celebration' | 'system';
 };
 type JoinNotice = Pick<Message, 'id' | 'displayName' | 'createdAt'> & {
   kind: 'member-joined';
@@ -860,7 +860,7 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
   useEffect(() => {
     if (editingId === undefined || !messages) return;
     const target = messages.find(message => message.id === editingId);
-    if (!target || target.kind === 'member-joined' || target.deletedAt || target.senderId !== viewerId) {
+    if (!target || target.kind || target.deletedAt || target.senderId !== viewerId) {
       setEdit(current => current?.id === editingId ? null : current);
     }
   }, [editingId, messages, viewerId]);
@@ -1291,9 +1291,11 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
 }) {
   const { id, senderId, displayName, createdAt, body, editedAt, deletedAt, deletedByName, reactions, replyTo } = message;
   const owned = senderId === viewerId;
+  const celebration = Boolean(message.kind);
+  const systemSender = useRef<HTMLElement>(null);
   const actionable = !deletedAt;
   const canReply = canPost && !blocked;
-  const canEdit = owned && actionable && canReply;
+  const canEdit = owned && !celebration && actionable && canReply;
   const canDelete = (owned || isAdmin) && actionable;
   const recordReason = global && !owned && isAdmin;
   const reason = useRef<HTMLSelectElement>(null);
@@ -1330,7 +1332,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
       if (dialog.current && !dialog.current.open) dialog.current.showModal();
       back.current?.focus({ preventScroll: true });
     } else if (trigger.current) {
-      const target = [trigger.current, more.current, picker.current, sender.current]
+      const target = [trigger.current, more.current, picker.current, sender.current, systemSender.current]
         .find(element => element?.getClientRects().length);
       trigger.current = null;
       target?.focus({ preventScroll: true });
@@ -1469,15 +1471,15 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
   );
   return (
     <li ref={rowRef} data-message-id={id} data-readable-id={!owned && actionable ? id : undefined} tabIndex={-1}
-      className={`chat-message${owned ? ' own-message' : ''}${actionable ? ' chat-message-actionable' : ''}${sheet ? ' chat-message-selected' : ''}`}
+      className={`chat-message${owned && !celebration ? ' own-message' : ''}${actionable ? ' chat-message-actionable' : ''}${sheet ? ' chat-message-selected' : ''}`}
       onPointerDown={startHold} onPointerMove={moveHold} onPointerUp={stopHold} onPointerCancel={stopHold}
       onContextMenu={event => { if (gesture.current || sheet) event.preventDefault(); }}>
       <div className="chat-message-heading">
-        <button ref={sender} type="button" className="chat-sender" aria-haspopup="dialog"
+        {celebration ? <strong ref={systemSender} tabIndex={-1}>{displayName}</strong> : <button ref={sender} type="button" className="chat-sender" aria-haspopup="dialog"
           onClick={event => onAuthor({ id: senderId, displayName, trigger: event.currentTarget })}>
           <Avatar displayName={displayName} photoUrl={photo} lazy />
           <strong>{displayName}</strong>
-        </button>
+        </button>}
         {actionable && <>
           <div className="chat-message-desktop-actions" hidden={active === 'edit'}>
             {canReply && <Button variant="quiet" aria-label="Reply to message" title="Reply to message" disabled={sending}
@@ -1517,7 +1519,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
         </form>
       ) : (
         <p className={deletedAt ? 'chat-message-tombstone' : 'whitespace-pre-wrap'}>
-          {deletedAt ? 'Message Deleted' : messageBody(body, global ? message.mentions : undefined)}
+          {deletedAt ? 'Message Deleted' : celebration ? body : messageBody(body, global ? message.mentions : undefined)}
         </p>
       )}
       {!deletedAt && message.photoUrl && <>

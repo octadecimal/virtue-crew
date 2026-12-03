@@ -19,6 +19,7 @@ import {
   ChatPhotos1760000000020, ChatReactions1760000000020, NotificationReminders1760000000021,
   MemberReminders1760000000022, ScheduleTimeZones1760000000023, ChatReplies1760000000024, ChatConversationDetails1760000000024,
   DeviceCheckinTimeZones1760000000025, MemberBoundaries1760000000026, DeviceNotificationTiming1760000000027, ChatAnnouncements1760000000028,
+  SobrietyMilestones1760000000029,
 } from './migration';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
 import { inQuietHours } from './schedule';
@@ -77,6 +78,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       ChatPhotos1760000000020, ChatReactions1760000000020, NotificationReminders1760000000021,
       MemberReminders1760000000022, ScheduleTimeZones1760000000023, ChatReplies1760000000024, ChatConversationDetails1760000000024,
       DeviceCheckinTimeZones1760000000025, MemberBoundaries1760000000026, DeviceNotificationTiming1760000000027, ChatAnnouncements1760000000028,
+      SobrietyMilestones1760000000029,
     ],
     migrationsRun: true,
   });
