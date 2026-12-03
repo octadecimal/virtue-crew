@@ -4026,6 +4026,57 @@ app('the Chat notification tip follows permission and keeps dismissals per membe
   }
 });
 
+app('notification guidance follows the device and available capabilities', async ({ app, page }) => {
+  await page.context().addInitScript(() => {
+    const mode = localStorage.getItem('guidance') ?? '';
+    const ios = mode.startsWith('ios');
+    Object.defineProperty(navigator, 'userAgent', { value: mode === 'ipad-browser' ? 'Mozilla/5.0 (Macintosh)' : ios ? 'Mozilla/5.0 (iPhone)' : mode.startsWith('android') ? 'Mozilla/5.0 (Linux; Android 14)' : 'Desktop' });
+    Object.defineProperty(navigator, 'platform', { value: mode === 'ipad-browser' ? 'MacIntel' : ios ? 'iPhone' : 'other' });
+    if (mode === 'ipad-browser') Object.defineProperty(navigator, 'maxTouchPoints', { value: 5 });
+    if (ios) Object.defineProperty(navigator, 'standalone', { value: mode !== 'ios-browser' });
+    if (mode.includes('unsupported')) Object.defineProperty(window, 'PushManager', { value: undefined });
+    if (mode.endsWith('denied')) Object.defineProperty(Notification, 'permission', { value: 'denied' });
+    if (mode === 'insecure') Object.defineProperty(window, 'isSecureContext', { value: false });
+  });
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(app.origin);
+  async function visit(mode: string) {
+    await page.evaluate(value => localStorage.setItem('guidance', value), mode);
+    await page.goto(`${app.origin}/profile#notifications`);
+    await page.reload();
+    return page.getByRole('region', { name: 'Notifications', exact: true });
+  }
+  let settings = await visit('ios-browser');
+  await expect(settings.getByRole('listitem')).toHaveCount(6);
+  await expect(settings).toContainText(/Safari/);
+  await expect(settings).toContainText(/16\.4/);
+  settings = await visit('ios-supported');
+  await expect(settings.getByRole('listitem')).toHaveCount(0);
+  await expect(settings.getByRole('button', { name: 'Enable all notifications' })).toBeEnabled();
+  settings = await visit('android-unsupported');
+  await expect(settings).toContainText(/Chrome/);
+  await expect(settings).toContainText(/Incognito/);
+  await expect(settings).not.toContainText(/Add to Home Screen/);
+  settings = await visit('desktop-unsupported');
+  await expect(settings).toContainText(/does not support notifications/i);
+  await expect(settings).not.toContainText(/Home Screen|Chrome/);
+  settings = await visit('insecure');
+  await expect(settings).toContainText(/HTTPS/);
+  settings = await visit('ios-unsupported');
+  await expect(settings.getByRole('listitem')).toHaveCount(0);
+  settings = await visit('android-denied');
+  await expect(settings).toContainText(/Site settings/);
+  await expect(settings).toContainText(/Apps.*Chrome.*Notifications/);
+  settings = await visit('ios-denied');
+  await expect(settings).toContainText(/Settings.*Notifications.*Virtue Crew/);
+  settings = await visit('ipad-browser');
+  await expect(settings.getByRole('listitem')).toHaveCount(6);
+  await expect(await page.request.patch(`${app.origin}/api/me`, { data: { setupStep: 8, setupSkippedFreeTime: true } })).toBeOK();
+  await page.goto(`${app.origin}/setup`);
+  await expect(page.getByRole('heading', { name: 'Notifications', level: 1 })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('listitem')).toHaveCount(6);
+});
+
 app('notification switches request permission only when enabled and save device choices', async ({ app, page }) => {
   const context = page.context();
   await context.addInitScript(() => {
