@@ -3,8 +3,8 @@ import { useEffect } from 'react';
 import { Link, type LinkProps } from 'react-router-dom';
 import { requireJson, useAction, useResource } from './api';
 import type { ApiRequest } from './api';
-import type { CrewMember, Member, SetMember } from './app-types';
-import { Feedback, Setting } from './ui';
+import type { BlockState, CrewMember, Member, SetMember } from './app-types';
+import { ConfirmAction, Feedback, Setting } from './ui';
 
 const contactLabels = [['phone', 'phone number'], ['email', 'email address']] as const;
 type ContactGrants = Partial<Record<typeof contactLabels[number][0], boolean>>;
@@ -14,13 +14,19 @@ type CrewProfileDetailsProps = {
   setMember: SetMember; refresh: () => void; refreshing: boolean;
 };
 
-export function useCrewProfile(id: string | number | undefined, api: ApiRequest) {
+export function useCrewProfile(id: string | number | undefined, api: ApiRequest, updates: EventTarget) {
   const resource = useResource<CrewProfile>(`/crew/${encodeURIComponent(String(id))}`, api);
   const { refresh } = resource;
   useEffect(() => {
     const timer = setInterval(refresh, 30_000);
-    return () => clearInterval(timer);
-  }, [refresh]);
+    updates.addEventListener('boundaries', refresh);
+    updates.addEventListener('reconnect', refresh);
+    return () => {
+      clearInterval(timer);
+      updates.removeEventListener('boundaries', refresh);
+      updates.removeEventListener('reconnect', refresh);
+    };
+  }, [refresh, updates]);
   return resource;
 }
 
@@ -67,8 +73,30 @@ export function CrewProfileDetails({ person, heading: Heading = 'h2', api, viewe
         <ContactSharing key={person.id} person={person} contactSharing={person.contactSharing} heading={Heading} api={api} viewerId={viewerId}
           setMember={setMember} refresh={refresh} refreshing={refreshing} />
       )}
+      {person.id !== viewerId && <section className="panel mt-4">
+        <BlockMember peerId={person.id} state={person} viewerId={viewerId} api={api} refresh={refresh} />
+      </section>}
     </>
   );
+}
+
+export function BlockMember({ peerId, state, viewerId, api, refresh }: {
+  peerId: number; state: BlockState; viewerId: number; api: ApiRequest; refresh: () => void;
+}) {
+  const action = useAction();
+  const unblocking = state.blockedByYou;
+  const label = unblocking ? 'Unblock' : 'Block';
+  return <>
+    <ConfirmAction title={unblocking ? 'Unblock Member?' : 'Block Member?'} action={action} confirmLabel={label}
+      description={unblocking
+        ? 'Any contact details shared with Everyone become visible again when neither person has a block in place. Selected sharing removed by the block must be set up again.'
+        : 'Neither of you will be able to send or edit private messages, add private reactions, or see each other’s contact details and call availability. Selected contact sharing is removed in both directions. You can still see your message history and each other’s posts in Crew Chat.'}
+      onConfirm={() => action.run(async () => {
+        await api(`/me/blocks/${peerId}`, { method: unblocking ? 'DELETE' : 'PUT', body: { ownerId: viewerId } });
+        refresh();
+      })}>{label}</ConfirmAction>
+    <Feedback action={action} />
+  </>;
 }
 
 function ContactSharing({ person, contactSharing, heading: Heading, api, viewerId, setMember, refresh, refreshing }: CrewProfileDetailsProps & {
@@ -96,8 +124,8 @@ function ContactSharing({ person, contactSharing, heading: Heading, api, viewerI
   );
 }
 
-export function PrivateMessage({ person, viewerId, onClick }: { person: Pick<CrewMember, 'id'>; viewerId: number; onClick?: LinkProps['onClick'] }) {
-  if (person.id === viewerId) return null;
+export function PrivateMessage({ person, viewerId, onClick }: { person: Pick<CrewMember, 'id' | 'blocked'>; viewerId: number; onClick?: LinkProps['onClick'] }) {
+  if (person.id === viewerId || person.blocked) return null;
   return <Link to={`/chat/dm/${person.id}`} className="button primary mt-4 w-full" onClick={onClick}>
     <MessageCircle size={16} aria-hidden="true" />Send Private Message
   </Link>;

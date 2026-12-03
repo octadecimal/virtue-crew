@@ -1,4 +1,5 @@
 export const deviceTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+export const canonicalTimeZone = (timeZone: string) => new Intl.DateTimeFormat('en', { timeZone }).resolvedOptions().timeZone;
 const supportedTimeZones = Intl.supportedValuesOf('timeZone');
 
 export function timeZoneOptions(selected: string) {

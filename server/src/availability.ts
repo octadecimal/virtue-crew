@@ -160,6 +160,13 @@ export async function proposalScheduleFits(db: EntityManager, member: WeeklyReco
     SELECT start, end FROM member_availability WHERE member_id = ? AND start < ? AND end > ?
   `, [member.id, last, first]));
   const weekly = (JSON.parse(member.weekly_availability) as Rule[]).flatMap(compileRule);
+  const now = Date.now();
+  if (!weekly.length && !dated.some(window => window.end > now)) {
+    const [upcoming] = await db.query<{ present: number }[]>(`
+      SELECT 1 AS present FROM member_availability WHERE member_id = ? AND end > ? LIMIT 1
+    `, [member.id, now]);
+    if (!upcoming) return fits;
+  }
 
   let firstDated = 0;
   for (const proposal of ordered) {

@@ -10,7 +10,7 @@ import type { AppContext, CrewMember as CrewPerson, Member } from './app-types';
 import { LinkLanding, SignIn } from './auth';
 import { BetaNotice } from './beta-notice';
 import { HeaderChangelog, ReleaseUpdate } from './changelog';
-import { Chat, ChatConversation } from './chat';
+import { Chat, ChatConversation, unreadLabel, useChatConnection } from './chat';
 import { crewCode, crewOpenSource, crewWelcome, StepContent } from './crew-information';
 import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
 import { FreeTime } from './free-time';
@@ -21,6 +21,7 @@ import { NotificationPrompt } from './notifications';
 import { PrivacyPolicy } from './privacy-policy';
 import { Profile } from './profile';
 import { SetupWizard } from './setup';
+import { TimeZonePrompt } from './time-zone-prompt';
 import { Avatar, Brand, Button, Intro, Loading, RequestError, SaveToast, type SaveNotice } from './ui';
 import './styles.css';
 
@@ -105,6 +106,7 @@ function App() {
         <Route path="/admin/invites" element={<Admin section="invites" />} />
         <Route path="/admin/users" element={<Admin section="users" />} />
         <Route path="/admin/activity" element={<Admin section="activity" />} />
+        <Route path="/admin/reports" element={<Admin section="reports" />} />
         <Route path="/admin/changelog" element={<Admin section="changelog" />} />
         <Route path="/admin/developer" element={<Admin section="developer" />} />
         <Route path="/admin/members" element={<Admin section="members" />} />
@@ -131,11 +133,11 @@ function Protected({ member, ...props }: Pick<AppContext, 'api' | 'setMember'> &
 }
 
 function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMember' | 'api'>) {
-  const { pathname, hash, key, state }: { pathname: string; hash: string; key: string; state: unknown } = useLocation();
-  const setupComplete = state !== null && typeof state === 'object' && 'setupComplete' in state && Boolean(state.setupComplete);
+  const { pathname, hash, key } = useLocation();
   const setup = Boolean(useMatch('/setup'));
   const section = pathname.split('/')[1].toLowerCase() || 'meetups';
   const crew = useResource<CrewPerson[]>('/crew', api);
+  const chat = useChatConnection({ member, setMember, api, crew }, !setup);
   const [betaDismissed, setBetaDismissed] = useState(false);
   const [saveNotice, setSaveNotice] = useState<SaveNotice | null>(null);
   const showSaveSuccess = useCallback((message: string) => {
@@ -210,7 +212,7 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
     };
   }, [section]);
 
-  const context: AppContext = { member, setMember, api, crew, focusContent, showSaveSuccess };
+  const context: AppContext = { member, setMember, api, crew, chat, focusContent, showSaveSuccess };
   const releaseUpdate = <ReleaseUpdate paused={setup} />;
   if (setup) return <>{releaseUpdate}<Outlet context={context} /></>;
 
@@ -223,34 +225,39 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
           <Brand to="/" />
           <HeaderChangelog api={api} />
         </div>
-        <Navigation className="primary-nav" section={section} isAdmin={member.isAdmin} />
+        <Navigation className="primary-nav" section={section} isAdmin={member.isAdmin} unreadCount={chat.unreadCount ?? 0} />
         <span className="tagline">One day at a time, together.</span>
       </header>
       <main className={`page shell-width${section === 'chat' ? ' chat-page' : ''}`} id="content" tabIndex={-1} ref={main}>
-        {setupComplete && <p className="note mb-4" role="status">You’re all set.</p>}
         <Outlet context={context} />
       </main>
-      <Navigation className="mobile-tabbar" section={section} isAdmin={member.isAdmin} mobile />
+      <Navigation className="mobile-tabbar" section={section} isAdmin={member.isAdmin} unreadCount={chat.unreadCount ?? 0} mobile />
       <SaveToast notice={saveNotice} onDismiss={dismissSaveNotice} aboveProfileSave={section === 'profile'} />
       {!betaDismissed && <BetaNotice member={member} onClose={() => {
         setBetaDismissed(true);
         focusContent();
       }} />}
       {!member.setupRequired && !member.setupOnNextOpen && <MemberReminder api={api} memberId={member.id} focusContent={focusContent} />}
+      <TimeZonePrompt member={member} api={api} setMember={setMember} crew={crew}
+        paused={member.setupRequired || member.setupOnNextOpen || Boolean(member.setupStep) || member.setupNamePending} />
       <NotificationPrompt api={api} memberId={member.id} paused={member.setupRequired || member.setupOnNextOpen ||
         (pathname === '/profile' && hash === '#notifications')} />
     </>
   );
 }
 
-function Navigation({ className, isAdmin, mobile, section }: { className: string; isAdmin: boolean; mobile?: boolean; section: string }) {
+function Navigation({ className, isAdmin, mobile, section, unreadCount }: { className: string; isAdmin: boolean; mobile?: boolean; section: string; unreadCount: number }) {
   return (
     <nav className={className} aria-label="Main navigation"
       onFocus={mobile ? undefined : ({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
       {navigation.filter((item) => isAdmin || !item.adminOnly).map(({ path, section: itemSection, label, Icon }) => (
-        <Link key={path} to={path} aria-current={section === itemSection ? 'page' : undefined}>
+        <Link key={path} to={path} aria-current={section === itemSection ? 'page' : undefined}
+          aria-description={itemSection === 'chat' && unreadCount > 0 ? unreadLabel(unreadCount) : undefined}>
           {mobile && <Icon size={23} strokeWidth={1.8} aria-hidden="true" />}
           <span>{label}</span>
+          {itemSection === 'chat' && unreadCount > 0 && <span className="chat-unread-badge nav-unread-badge" aria-hidden="true">
+            {unreadCount > 99 ? '99+' : unreadCount}
+          </span>}
         </Link>
       ))}
     </nav>
@@ -341,9 +348,9 @@ function CrewDirectory() {
 }
 
 function CrewMember() {
-  const { api, member, setMember } = useOutletContext<AppContext>();
+  const { api, member, setMember, chat } = useOutletContext<AppContext>();
   const { id } = useParams();
-  const { data, error, refresh, refreshing } = useCrewProfile(id, api);
+  const { data, error, refresh, refreshing } = useCrewProfile(id, api, chat.updates);
 
   return (
     <>

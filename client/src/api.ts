@@ -1,4 +1,4 @@
-import { useHookstate } from '@hookstate/core';
+import { useHookstate, type State } from '@hookstate/core';
 import { useEffect, useReducer, useState } from 'react';
 
 export type RequestOptions = Omit<RequestInit, 'body' | 'headers'> & {
@@ -87,15 +87,20 @@ export function useResource<T = unknown>(path: string | null | undefined, api: R
   return { data: current.data, error: current.error, errorStatus: current.errorStatus, refresh, refreshing: current.revision !== revision };
 }
 
-export function useAction() {
-  const state = useHookstate({ pending: false, feedback: '', message: '' });
+export type ActionStatus = { pending: boolean; feedback: string; message: string };
+const idleAction: ActionStatus = { pending: false, feedback: '', message: '' };
+
+export function useAction(shared?: State<ActionStatus | undefined>) {
+  const local = useHookstate<ActionStatus | undefined>(idleAction);
+  const state = shared ?? local;
+  const { pending, feedback, message } = state.get({ noproxy: true }) ?? idleAction;
   return {
-    pending: state.pending.get(),
-    feedback: state.feedback.get(),
-    error: state.message.get(),
-    clear() { state.set({ pending: false, feedback: '', message: '' }); },
+    pending,
+    feedback,
+    error: message,
+    clear() { state.set(idleAction); },
     async run<T>(work: () => T | PromiseLike<T>, feedback: string | ((result: Awaited<T>) => string) = '') {
-      if (state.pending.get()) return;
+      if (state.get({ noproxy: true })?.pending) return;
       state.set({ pending: true, feedback: '', message: '' });
       try {
         const result = await work();

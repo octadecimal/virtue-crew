@@ -1,7 +1,8 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { requestError, requireJson, useAction, type ApiRequest } from './api';
-import { automaticDialogBlockers, Button, Feedback, Setting } from './ui';
+import { deviceTimeZone } from './time';
+import { automaticDialogBlockers, Button, Feedback, Field, Setting } from './ui';
 
 const workerPath = '/notification-worker.js';
 export const notificationSummary = 'Want a heads-up when someone messages you, needs your RSVP, or a meetup is about to start? Choose what you’d like to hear about. You can change these anytime in Profile Settings.';
@@ -21,13 +22,17 @@ const groups = [
     ['reminder', 'Starting-soon reminders (1 hour)', 'One hour before confirmed meetups you organize or mark as “Can make it” or “Maybe”.'],
   ]],
   ['Daily Check-in', [
-    ['checkin', 'Daily check-in reminders', 'Reminders to check in with your crew at 8:30 am and 6:30 pm in your local time.'],
+    ['checkin', 'Daily check-in reminders', 'Two reminders to check in with your crew each day. Choose the times in Notification Timing.'],
   ]],
 ] as const;
 
 type NotificationCategory = typeof groups[number][1][number][0];
 type NotificationPreference = NotificationCategory | 'all';
-type NotificationStatus = { categories: NotificationCategory[]; occupied?: boolean };
+type TimingSchedule = { quietHours: { from: string; until: string } | null; checkinTimes: [string, string] };
+type NotificationTiming = TimingSchedule & { snoozeUntil: number | null };
+type TimingUpdate = Partial<NotificationTiming> & { pauseHours?: 1 | 24 };
+type NotificationStatus = { categories: NotificationCategory[]; timing?: NotificationTiming; occupied?: boolean };
+const defaultTiming: NotificationTiming = { quietHours: null, checkinTimes: ['08:30', '18:30'], snoozeUntil: null };
 type NotificationDevice = { publicKey: string; registration: ServiceWorkerRegistration; subscription: PushSubscription | null };
 
 const minute = 60_000;
@@ -127,10 +132,12 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
   const unavailable = active ? pushUnavailable() : '';
   const [device, setDevice] = useState<NotificationDevice | null>(null);
   const [categories, setCategories] = useState<NotificationCategory[]>([]);
+  const [timing, setTiming] = useState(defaultTiming);
   const [loadError, setLoadError] = useState('');
   const [revision, setRevision] = useState(0);
   const [changedCategory, setChangedCategory] = useState<NotificationPreference>();
   const change = useAction();
+  const timingAction = useAction();
 
   useEffect(() => {
     if (!active || unavailable) return;
@@ -143,13 +150,14 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
       ]);
       const subscription = await registration.pushManager.getSubscription();
       const { publicKey } = requireJson(key);
-      const { categories, occupied }: NotificationStatus = subscription ? requireJson(await api<NotificationStatus>('/notifications/status', {
+      const { categories, occupied, timing }: NotificationStatus = subscription ? requireJson(await api<NotificationStatus>('/notifications/status', {
         method: 'POST', body: { endpoint: subscription.endpoint }, signal,
       })) : { categories: [] };
       if (occupied) throw new Error('Notifications on this browser are registered to another session. Sign out of that session to use this device.');
       if (signal.aborted) return;
       setDevice({ publicKey, registration, subscription });
       setCategories(Notification.permission === 'granted' ? categories : []);
+      setTiming(timing ?? defaultTiming);
     }
     load().catch((error: unknown) => {
       if (!signal.aborted) setLoadError(requestError(error).message);
@@ -172,20 +180,40 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
           applicationServerKey: device.publicKey,
         });
       }
-      if (!subscription && category === 'all' && !enabled) return;
+      if (!subscription && category === 'all' && !enabled) return '';
       if (!subscription) throw new Error('This browser has no active notification subscription.');
       if (subscription !== device.subscription) setDevice({ ...device, subscription });
       const saved = requireJson(await api<NotificationStatus>('/notifications/preferences', {
         method: 'POST', headers: { 'X-Notification-Member-Id': String(memberId) },
-        body: { subscription: subscription.toJSON(), category, enabled, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+        body: { subscription: subscription.toJSON(), category, enabled, timeZone: deviceTimeZone() },
       }));
       setCategories(saved.categories);
+      setTiming(saved.timing ?? defaultTiming);
+      if (!enabled && !saved.categories.length) {
+        timingAction.clear();
+        return 'Notifications are off. Timing was reset.';
+      }
       onSaved?.();
-    });
+      return '';
+    }, message => message);
+  }
+
+  function saveTiming(update: TimingUpdate, feedback: string, onSave?: () => void) {
+    const subscription = device?.subscription;
+    if (!subscription) return;
+    timingAction.run(async () => {
+      const saved = requireJson(await api<NotificationStatus>('/notifications/timing', {
+        method: 'POST', headers: { 'X-Notification-Member-Id': String(memberId) },
+        body: { endpoint: subscription.endpoint, ...update },
+      }));
+      setTiming(saved.timing ?? defaultTiming);
+      onSave?.();
+    }, feedback);
   }
 
   return {
     categories, setCategory, changedCategory, action: change, unavailable, loadError,
+    timing, timingAction, saveTiming,
     loading: !device && !unavailable && !loadError,
     retry() {
       setLoadError('');
@@ -196,8 +224,9 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
 
 export function NotificationSettings({ notifications, title, disabled }: { notifications: ReturnType<typeof useNotifications>; title?: boolean; disabled?: boolean }) {
   const { categories, setCategory, changedCategory, action, unavailable, loadError, loading, retry } = notifications;
-  const controlsDisabled = disabled || Boolean(unavailable || loadError) || loading || action.pending;
+  const controlsDisabled = disabled || Boolean(unavailable || loadError) || loading || action.pending || notifications.timingAction.pending;
   const GroupHeading = title ? 'h3' : 'h2';
+  const resetDescription = useId();
   return (
     <section className={title ? 'mt-6' : undefined} aria-labelledby={title ? 'notifications' : 'setup-title'}>
       {title && <>
@@ -210,8 +239,10 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
         <Button className="mt-2" variant="quiet" onClick={retry}>Try again</Button>
       </div>}
       <div className="notification-settings mt-3">
+        <p id={resetDescription} className="text-sm text-muted mb-2">Turning off all notifications resets timing on this device.</p>
         <div className="flex flex-wrap gap-2">
-          <Button variant="quiet" disabled={controlsDisabled} onClick={() => setCategory('all', false)}>Disable all notifications</Button>
+          <Button variant="quiet" disabled={controlsDisabled} aria-describedby={resetDescription}
+            onClick={() => setCategory('all', false)}>Disable all notifications</Button>
           <Button disabled={controlsDisabled} onClick={() => setCategory('all', true)}>Enable all notifications</Button>
         </div>
         {changedCategory === 'all' && <Feedback action={action} className="empty:mt-0 empty:min-h-0" />}
@@ -225,8 +256,89 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
             {title && category === changedCategory && <Feedback action={action} showPending={false} className="empty:mt-0 empty:min-h-0" />}
           </Fragment>)}
         </div>)}
+        <NotificationTimingSettings key={categories.length === 0 ? 'off' : 'on'} notifications={notifications}
+          heading={GroupHeading} disabled={controlsDisabled || !categories.length} />
       </div>
       {!title && changedCategory !== 'all' && <Feedback action={action} />}
     </section>
+  );
+}
+
+function NotificationTimingSettings({ notifications, heading: Heading, disabled }: {
+  notifications: ReturnType<typeof useNotifications>; heading: 'h2' | 'h3'; disabled: boolean;
+}) {
+  const { timing, timingAction, categories, saveTiming } = notifications;
+  const [draft, setDraft] = useState<Partial<TimingSchedule>>({});
+  const [, refreshClock] = useState(0);
+  const zone = deviceTimeZone();
+  const checkinEnabled = categories.includes('checkin');
+  const quiet = draft.quietHours === undefined ? timing.quietHours : draft.quietHours;
+  const times = draft.checkinTimes ?? timing.checkinTimes;
+  const quietChanged = quiet?.from !== timing.quietHours?.from || quiet?.until !== timing.quietHours?.until;
+  const timesChanged = times[0] !== timing.checkinTimes[0] || times[1] !== timing.checkinTimes[1];
+  const dirty = quietChanged || timesChanged;
+  const resumeAt = timing.snoozeUntil;
+  const paused = resumeAt !== null && resumeAt > Date.now();
+
+  useEffect(() => {
+    if (!paused) return;
+    const timer = window.setTimeout(() => refreshClock(clock => clock + 1), Math.max(0, resumeAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [paused, resumeAt]);
+
+  function edit(update: Partial<TimingSchedule>) {
+    timingAction.clear();
+    setDraft({ ...draft, ...update });
+  }
+
+  return (
+    <div role="group" aria-label="Notification Timing" className="mt-4 space-y-3"
+      data-release-editing={dirty || timingAction.pending || undefined}
+      onKeyDown={event => {
+        if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault();
+      }}>
+      <Heading className="text-primary">Notification Timing</Heading>
+      <p className="text-sm text-muted">This Device · {zone}</p>
+      {!categories.length && <p className="text-sm">Turn on a notification to set the timing for this device.</p>}
+      <Setting title="Quiet Hours" description="Skip alerts during these hours each day."
+        checked={quiet !== null} disabled={disabled}
+        onCheckedChange={enabled => edit({ quietHours: enabled ? timing.quietHours ?? { from: '22:00', until: '08:00' } : null })} />
+      {quiet && <div className="flex flex-wrap gap-3">
+        <Field label="From" type="time" value={quiet.from} disabled={disabled}
+          onChange={event => edit({ quietHours: { ...quiet, from: event.target.value } })} />
+        <Field label="Until" type="time" value={quiet.until} disabled={disabled}
+          onChange={event => edit({ quietHours: { ...quiet, until: event.target.value } })} />
+      </div>}
+      <div role="group" aria-label="Pause Notifications" className="space-y-2">
+        <p className="font-semibold">Pause Notifications</p>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="quiet" disabled={disabled}
+            onClick={() => saveTiming({ pauseHours: 1 }, 'Notifications paused.')}>1 Hour</Button>
+          <Button variant="quiet" disabled={disabled}
+            onClick={() => saveTiming({ pauseHours: 24 }, 'Notifications paused.')}>24 Hours</Button>
+          {paused && <Button variant="quiet" disabled={disabled}
+            onClick={() => saveTiming({ snoozeUntil: null }, 'Notification pause ended.')}>Resume Now</Button>}
+        </div>
+        <div aria-live="polite">
+          {paused && <p className="text-sm">Paused until <time dateTime={new Date(resumeAt).toISOString()}>
+            {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium', timeZone: zone }).format(resumeAt)}
+          </time> ({zone})</p>}
+        </div>
+      </div>
+      <div role="group" aria-label="Check-in Times" className="space-y-2">
+        <p className="font-semibold">Check-in Times</p>
+        {checkinEnabled && <p className="text-sm text-muted">Choose two different times in this device’s local time.</p>}
+        <div className="flex flex-wrap gap-3">
+          <Field label="First Check-in Time" type="time" value={times[0]} disabled={disabled || !checkinEnabled}
+            onChange={event => edit({ checkinTimes: [event.target.value, times[1]] })} />
+          <Field label="Second Check-in Time" type="time" value={times[1]} disabled={disabled || !checkinEnabled}
+            onChange={event => edit({ checkinTimes: [times[0], event.target.value] })} />
+        </div>
+      </div>
+      <Button disabled={disabled || !dirty} onClick={() => saveTiming({
+        ...(quietChanged ? { quietHours: quiet } : {}), ...(timesChanged ? { checkinTimes: times } : {}),
+      }, 'Notification timing saved.', () => setDraft({}))}>Save Timing</Button>
+      {(timingAction.pending || timingAction.error || timingAction.feedback) && <Feedback action={timingAction} />}
+    </div>
   );
 }
