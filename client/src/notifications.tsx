@@ -117,13 +117,29 @@ declare global {
   }
 }
 
+export function notificationPlatform() {
+  if (/iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return 'ios';
+  if (/Android/i.test(navigator.userAgent)) return 'android';
+  return 'desktop';
+}
+
+function needsIosInstall() {
+  return notificationPlatform() === 'ios' && navigator.standalone !== true && !matchMedia('(display-mode: standalone)').matches;
+}
+
+function deniedGuidance() {
+  if (notificationPlatform() === 'ios') return 'Notifications are blocked. Open Settings > Notifications > Virtue Crew and allow notifications, then try again.';
+  if (notificationPlatform() === 'android') return 'Notifications are blocked. In Chrome, open … > Settings > Site settings > Notifications and allow this site. In Android Settings > Apps > Chrome > Notifications, allow notifications, then try again.';
+  return 'Notifications are blocked. Allow them in your browser or device settings and try again.';
+}
+
 export function pushUnavailable() {
   if (isAndroid) return '';
-  if (navigator.standalone === false && !matchMedia('(display-mode: standalone)').matches) {
-    return 'To get notifications on this device, add Virtue Crew to your Home Screen and open it from there.';
-  }
-  if (!window.isSecureContext || !navigator.serviceWorker || !window.PushManager || !window.Notification) {
-    return 'This browser does not support notifications here. On iPhone or iPad, add Virtue Crew to your Home Screen and open it from there.';
+  if (!window.isSecureContext) return 'Notifications require a secure connection. Open this site using HTTPS and try again.';
+  if (needsIosInstall()) return 'To get notifications on this device, add Virtue Crew to your Home Screen and open it from there.';
+  if (!navigator.serviceWorker || !window.PushManager || !window.Notification) {
+    if (notificationPlatform() === 'android') return 'This browser does not support notifications here. Open this site in a current version of Chrome, outside an in-app browser and Incognito, then try notifications again. Android does not require adding it to your Home Screen.';
+    return 'This browser does not support notifications here.';
   }
   return '';
 }
@@ -216,7 +232,7 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
       if (enabled) {
         let permission = Notification.permission;
         if (permission === 'default') permission = await Notification.requestPermission();
-        if (permission === 'denied') throw new Error('Notifications are blocked. Allow them in your browser or device settings and try again.');
+        if (permission === 'denied') throw new Error(deniedGuidance());
         if (permission !== 'granted') throw new Error('Allow notifications when prompted to turn on this option.');
         subscription ??= await device.registration.pushManager.subscribe({
           userVisibleOnly: true,
@@ -280,8 +296,22 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
         <h2 id="notifications" tabIndex={-1}>Notifications</h2>
         <p className="subtitle mt-2">{notificationSummary}</p>
       </>}
-      {unavailable && <p className="note mt-3">{unavailable}</p>}
+      {unavailable && <div className="note mt-3">
+        <p>{unavailable}</p>
+        {!isAndroid && window.isSecureContext && needsIosInstall() && <>
+          <p className="mt-2">Notifications require iOS or iPadOS 16.4 or later.</p>
+          <ol className="list-decimal ml-5 mt-2 space-y-1">
+            <li>Open Virtue Crew in Safari.</li>
+            <li>Tap Share (the square with an up arrow); it may be in the … menu.</li>
+            <li>Tap Add to Home Screen. If it is missing, tap Edit Actions to add it.</li>
+            <li>Leave Open as Web App on if shown, then tap Add.</li>
+            <li>Return to your Home Screen and tap the Virtue Crew icon.</li>
+            <li>Sign in if needed, enable notifications, and tap Allow when prompted.</li>
+          </ol>
+        </>}
+      </div>}
       {permissionWarning && <p className="note mt-3">{permissionWarning}</p>}
+      {!isAndroid && !unavailable && window.Notification?.permission === 'denied' && <p className="note mt-3">{deniedGuidance()}</p>}
       {loadError && <div className="mt-3">
         <p role="alert" className="text-error">{loadError}</p>
         <Button className="mt-2" variant="quiet" onClick={retry}>Try again</Button>
