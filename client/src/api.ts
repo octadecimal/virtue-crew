@@ -1,5 +1,7 @@
 import { useHookstate, type State } from '@hookstate/core';
 import { useEffect, useReducer, useState } from 'react';
+import { isAndroid, NativeSession, urls } from './native';
+import { clearNativeNotifications } from './native-notifications';
 
 export type RequestOptions = Omit<RequestInit, 'body' | 'headers'> & {
   body?: unknown;
@@ -39,9 +41,18 @@ export function requestError(error: unknown) {
 export const sessionChangeKey = 'virtue-crew:session-change';
 const sessionWrites = new Set(['/auth/login', '/auth/register', '/auth/reset', '/auth/logout', '/admin/database/reset']);
 
-export async function request<T = unknown>(path: string, { body, headers, ...options }: RequestOptions = {}): Promise<T | null> {
-  const response = await fetch(`/api${path}`, {
+export async function request<T = unknown>(path: string, options: RequestOptions = {}): Promise<T | null> {
+  const changesSession = (options.method === 'POST' && sessionWrites.has(path)) || (options.method === 'DELETE' && path === '/me');
+  if (isAndroid && changesSession) {
+    return await clearNativeNotifications(() => sendRequest<T>(path, options, changesSession)) ?? null;
+  }
+  return sendRequest<T>(path, options, changesSession);
+}
+
+async function sendRequest<T>(path: string, { body, headers, ...options }: RequestOptions, changesSession: boolean): Promise<T | null> {
+  const response = await fetch(urls.api(`/api${path}`), {
     ...options,
+    ...(isAndroid && { credentials: 'include' }),
     headers: body === undefined ? headers : { 'Content-Type': 'application/json', ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -51,7 +62,10 @@ export async function request<T = unknown>(path: string, { body, headers, ...opt
     const message = Array.isArray(failure?.message) ? failure.message.join(' ') : failure?.message;
     throw Object.assign(new Error(message || 'Something went wrong. Try again.'), { status: response.status, code: failure?.code });
   }
-  if ((options.method === 'POST' && sessionWrites.has(path)) || (options.method === 'DELETE' && path === '/me')) {
+  if (changesSession) {
+    if (isAndroid) await NativeSession.flush().catch(() => {
+      // Authentication still works in the current WebView if its cookie store cannot be flushed.
+    });
     try {
       localStorage.setItem(sessionChangeKey, String(performance.timeOrigin + performance.now()));
     } catch {

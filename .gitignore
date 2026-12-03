@@ -1,5 +1,7 @@
 node_modules/
 dist/
+/client/dist-android/
+/client/dist-android-debug/
 /data/
 /changelog.json
 /test-results/

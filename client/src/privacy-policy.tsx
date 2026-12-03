@@ -1,10 +1,10 @@
 import { Link } from 'react-router-dom';
+import { privacyEmail } from './public-information';
 import { Intro } from './ui';
 
 export function PrivacyPolicy() {
   return (
-    <article className="max-w-2xl">
-      <Link to="/profile" className="back-link"><span aria-hidden="true" className="mr-1">←</span>Back to Profile</Link>
+    <article>
       <Intro title="Privacy policy"
         summary="Crew members can see that you’re part of Virtue Crew. Please ask before sharing another member’s participation or anything they share here." />
       <div className="space-y-6">
@@ -34,6 +34,7 @@ export function PrivacyPolicy() {
             <h3>Your profile</h3>
             <p>Crew members can see your display name, profile photo, and About Me. They can mention you using a public handle based on your display name. That handle stays the same if you change your display name. When you first finish setup, the app automatically announces your display name in Crew Chat. You can’t delete that notice from chat.</p>
             <p>Your phone number and email address are optional. You can keep either one private, share it with selected members, or share it with the whole crew. You choose the audience for each one separately.</p>
+            <p>Your sobriety date is optional. If you save a date, you can choose separately whether to show it on your crew profile and whether to celebrate milestones in Crew Chat. Celebrations share your display name and milestone duration on the day they occur, which can help others infer your date. Turning celebrations off or clearing the date stops future posts. Existing celebrations stay in chat unless removed.</p>
           </div>
           <div className="space-y-1">
             <h3>Free time and meetups</h3>
@@ -52,10 +53,11 @@ export function PrivacyPolicy() {
             <p>Administrators can delete another member’s message in Crew Chat, Announcements, or a direct conversation they’re part of. Deleting a message clears its text and leaves a notice showing who deleted it. If an administrator deletes someone else’s Crew Chat message or announcement, the administrator’s name can stay on that notice after their account is deleted.</p>
           </div>
           <div className="space-y-1">
-            <h3>Browser notifications</h3>
+            <h3>Notifications</h3>
             <p>Notifications are optional and turned on separately for each device. When you turn them on and allow browser notifications, we store the browser’s push address, subscription keys, your choices, and the device’s time zone with your sign-in session. Device choices include notification categories, any Quiet Hours or pause you set, and your two daily check-in times. Turning off every notification category removes the registration and resets its timing. Your browser’s push service delivers encrypted alerts to the device, even when Virtue Crew is closed.</p>
             <p>You can choose alerts for direct messages, Crew Chat activity, Announcements, chat mentions and reactions, meetup invitations, proposed times, confirmations and changes (including cancellations), RSVP activity for meetups you organize, reminders an hour before a meetup, and daily check-ins. A mention alert tells you that you were mentioned and leaves out the sender’s name and message text. Meetup alerts can show the meetup title, time, and meeting spot. Depending on your device settings, someone looking at your lock screen or using a shared device could see an alert and learn you’re part of Virtue Crew.</p>
             <p>Muting a conversation stops its push alerts on your devices, including mentions and reactions. The conversation and unread messages stay available. A block also stops targeted mention and reaction alerts between the two members. Ordinary Crew Chat and Announcements alerts can still arrive. Alerts already sent to the push service cannot be recalled.</p>
+            <p>On Android, Virtue Crew uses Google’s Firebase Cloud Messaging to deliver notifications. When you enable notifications, we associate a device registration token, your choices, and the device’s time zone with your sign-in session. Android notifications show a generic alert and open the corresponding screen after your session is verified.</p>
             <p>Change your choices under Notifications in Profile. You can also block alerts in your browser or device settings.</p>
           </div>
           <div className="space-y-1">
@@ -67,6 +69,7 @@ export function PrivacyPolicy() {
             <p>Contact a crew administrator if you have a privacy concern or want to deactivate your account. You can permanently delete your own account from Profile using your current password. Operator-managed accounts must be handled by the operator. Deactivation signs you out, blocks sign-in, and hides your profile from the crew. Your data stays in the app, and your Crew Chat messages and announcements can still be seen.</p>
             <p>You or the crew’s operator can permanently delete your account. This removes its profile, availability, RSVPs, sessions, push data, access links tied to the account, and your Crew Chat messages and announcements from the live database. It deletes entire direct conversations with you, including the other person’s messages, for both people. It also removes meetups the member organized and the RSVPs for those meetups. Earlier backups may still contain copies of deleted data.</p>
             <p>Recent activity log entries, including display names they already recorded and the deletion itself, remain until each entry’s 90-day retention period ends. Submitted message reports and their evidence also stay available to crew administrators until 90 days after submission.</p>
+            <p>See <Link to="/account-deletion" className="text-link">how to delete your account</Link> if you can’t sign in or want more details.</p>
           </div>
         </section>
         <section className="space-y-2">
@@ -75,6 +78,10 @@ export function PrivacyPolicy() {
           <p>Direct messages are not end-to-end encrypted. Someone with access to the app’s database can read them.</p>
         </section>
         <p>If you’re unsure about sharing something, you’re welcome to leave it out. You can still be part of the crew.</p>
+        <section className="space-y-2">
+          <h2>Privacy contact</h2>
+          <p>For privacy questions about Virtue Crew, email <a className="text-link" href={`mailto:${privacyEmail}`}>{privacyEmail}</a>.</p>
+        </section>
       </div>
     </article>
   );
