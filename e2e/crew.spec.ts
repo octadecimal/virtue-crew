@@ -950,7 +950,7 @@ app('Announcements joins the conversation order and updates the composer when a 
     await expect(row.getByRole('button', { name: 'Reply to message' })).toHaveCount(0);
     await row.getByRole('button', { name: 'Add reaction' }).click();
     await viewer.getByRole('button', { name: 'Thumbs up', exact: true }).click();
-    await expect(row.getByRole('button', { name: /Thumbs up/ })).toHaveAttribute('aria-pressed', 'true');
+    await expect(row.getByRole('button', { name: 'Thumbs up, 1 reaction', exact: true })).toHaveAttribute('aria-pressed', 'true');
 
     await expect(viewer.getByRole('button', { name: 'Chat actions' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Chat actions' }).click();
