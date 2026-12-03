@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 export type StepCopy = {
   title: string; summary: string; connection?: string; invitation?: string; independence?: string;
   featuresTitle?: string; features?: { title: string; Icon: LucideIcon; description: string }[];
-  rules?: [title: string, description: string | string[], link?: ReactNode][];
+  rules?: [title: string, description: string | ReactNode[], link?: ReactNode][];
 };
 
 export const crewWelcome: StepCopy = {
@@ -86,7 +86,10 @@ export const crewOpenSource: StepCopy = {
       [
         'Supporting one another in recovery takes trust. We believe that our personal information and recovery experiences belong to us, not to advertisers, businesses, or outside interests.',
         'We don’t sell members’ personal data, share it with outside parties for their own use, or use it for advertising. You have control over what you choose to share and with whom. You never need to share more than you’re comfortable with.',
-        'You also have the freedom to leave at any time. If you choose to permanently delete your account, your profile, messages, availability, and other account data are removed from the live database as described in our Privacy Policy. Recent activity log entries remain until their 90-day retention period ends, and earlier backups may still contain copies.',
+        <>
+          You also have the freedom to leave at any time. If you choose to permanently delete your account, your profile, messages, availability, and other account data are removed from the live database as described in our{' '}
+          <Link className="text-link" to="/privacy">Privacy Policy</Link>. Recent activity log entries remain until their 90-day retention period ends, and earlier backups may still contain copies.
+        </>,
         'We’re committed to respecting your boundaries, treating your information with care, and being transparent about how the app handles your data and the limits of its privacy protections.',
         'Open source means our software is public. Our community and members’ personal experiences are not.',
       ],
@@ -119,7 +122,7 @@ export function StepContent({ data, nested = false }: { data: StepCopy; nested?:
             <div key={title}>
               <Heading>{title}</Heading>
               {(Array.isArray(description) ? description : [description]).map((paragraph, index) => (
-                <p key={paragraph} className={`${index === 0 ? 'mt-1' : 'mt-3'} text-muted`}>{paragraph}</p>
+                <p key={index} className={`${index === 0 ? 'mt-1' : 'mt-3'} text-muted`}>{paragraph}</p>
               ))}
               {link && <p className="mt-2">{link}</p>}
             </div>

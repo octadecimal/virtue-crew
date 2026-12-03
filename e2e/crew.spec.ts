@@ -1888,6 +1888,8 @@ app('Crew sections link to the directory and all three information pages', async
   ]);
   await expect(openSourceInfo.getByText('MIT License', { exact: false })).toBeVisible();
   await expect(openSourceInfo.getByText('Recent activity log entries remain until their 90-day retention period ends, and earlier backups may still contain copies.', { exact: false })).toBeVisible();
+  const deletion = openSourceInfo.getByRole('paragraph').filter({ hasText: 'You also have the freedom to leave at any time.' });
+  await expect(deletion.getByRole('link', { name: 'Privacy Policy', exact: true })).toHaveAttribute('href', '/privacy');
   await expect(openSourceInfo.getByText('Open source means our software is public. Our community and members’ personal experiences are not.', { exact: true })).toBeVisible();
   await expect(openSourceInfo.getByRole('link', { name: 'View the project on GitHub' })).toHaveAttribute('href', 'https://github.com/octadecimal/virtue-crew');
   const privacy = openSourceInfo.getByRole('link', { name: 'Read our Privacy Policy' });
