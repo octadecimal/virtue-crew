@@ -396,12 +396,14 @@ export class MemberController {
           previousName: member.display_name, displayName: display });
       }
       if (photoChanged) await recordActivity(db, { type: 'photo_changed', accountId: member.id });
-      const joined = Boolean(member.setup_required) && body.setupStep === 0;
-      if (joined) {
-        await db.query(`
+      let joined = false;
+      if (member.setup_required && ('displayName' in body || body.setupStep === 0)) {
+        const [notice] = await db.query<{ id: number }[]>(`
           INSERT INTO chat_messages(sender_id, client_id, body, created_at, kind)
           VALUES (?, '', '', ?, 'member-joined')
+          ON CONFLICT(sender_id, client_id) DO NOTHING RETURNING id
         `, [member.id, Date.now()]);
+        joined = Boolean(notice);
       }
       return { updatedProfile: await profile(db, updated), joined };
     }, { transaction: true });
