@@ -1,4 +1,23 @@
 apply plugin: 'com.android.application'
+apply plugin: 'com.google.gms.google-services'
+
+def appVersionCode = providers.environmentVariable('ANDROID_VERSION_CODE').getOrElse('1')
+if (!(appVersionCode ==~ /[1-9][0-9]{0,9}/) || appVersionCode.toLong() > 2_100_000_000L) {
+    throw new GradleException('ANDROID_VERSION_CODE must be an integer from 1 to 2100000000.')
+}
+def appVersionName = providers.environmentVariable('ANDROID_VERSION_NAME').getOrElse('1.0').trim()
+if (!appVersionName) throw new GradleException('ANDROID_VERSION_NAME must not be blank.')
+
+def uploadSigning = ['ANDROID_KEYSTORE_PATH', 'ANDROID_KEY_ALIAS', 'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_PASSWORD']
+    .collectEntries { [it, providers.environmentVariable(it).orNull] }
+def signRelease = uploadSigning.values().any { it != null }
+if (signRelease) {
+    def missing = uploadSigning.findAll { name, value -> !value?.trim() }.keySet()
+    if (missing) throw new GradleException("Incomplete Android upload signing. Set: ${missing.join(', ')}.")
+    if (!file(uploadSigning.ANDROID_KEYSTORE_PATH).isFile()) {
+        throw new GradleException('ANDROID_KEYSTORE_PATH must point to an existing upload keystore.')
+    }
+}
 
 android {
     namespace = "com.virtuecrew.app"
@@ -7,8 +26,8 @@ android {
         applicationId "com.virtuecrew.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode appVersionCode.toInteger()
+        versionName appVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,11 +35,22 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (signRelease) {
+            upload {
+                storeFile file(uploadSigning.ANDROID_KEYSTORE_PATH)
+                keyAlias uploadSigning.ANDROID_KEY_ALIAS
+                storePassword uploadSigning.ANDROID_KEYSTORE_PASSWORD
+                keyPassword uploadSigning.ANDROID_KEY_PASSWORD
+            }
+        }
+    }
     buildTypes {
         debug {
             applicationIdSuffix '.debug'
         }
         release {
+            if (signRelease) signingConfig signingConfigs.upload
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
@@ -39,6 +69,8 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
+    implementation platform('com.google.firebase:firebase-bom:35.2.0')
+    implementation 'com.google.firebase:firebase-messaging'
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"

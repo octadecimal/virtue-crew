@@ -366,7 +366,7 @@ function ChatMemberSearch({ members, viewerId, error, refresh, onClose }: {
 }
 
 function chatNotificationPermission() {
-  return pushUnavailable() ? null : Notification.permission;
+  return isAndroid || pushUnavailable() ? null : Notification.permission;
 }
 
 function ChatReminder({ member, onDismiss, showActionsHint, dismissActionsHint }: {

@@ -749,6 +749,37 @@ test('verifier CLI emits a password verifier and startup rejects an unusable fil
   assert.equal(await verifyPassword(peerPassword, verifier), true);
 });
 
+test('Android app links serve only configured release certificates', async t => {
+  const previous = process.env.ANDROID_APP_SHA256_FINGERPRINTS;
+  t.after(() => {
+    if (previous === undefined) delete process.env.ANDROID_APP_SHA256_FINGERPRINTS;
+    else process.env.ANDROID_APP_SHA256_FINGERPRINTS = previous;
+  });
+  const path = '/.well-known/assetlinks.json';
+  delete process.env.ANDROID_APP_SHA256_FINGERPRINTS;
+  const unconfigured = await start(t, ':memory:');
+  assert.equal((await fetch(unconfigured.origin + path)).status, 404);
+
+  const first = Array(32).fill('ab').join(':');
+  const second = Array(32).fill('CD').join(':');
+  for (const invalid of [first.slice(3), `${first}:ab`, first.replace('ab', 'zz'), first.replace('ab', '\uFB00'), first.replaceAll(':', ''), `${first},`]) {
+    process.env.ANDROID_APP_SHA256_FINGERPRINTS = invalid;
+    await assert.rejects(async () => {
+      const app = await createApp(':memory:');
+      await app.close();
+    }, /ANDROID_APP_SHA256_FINGERPRINTS/);
+  }
+  process.env.ANDROID_APP_SHA256_FINGERPRINTS = ` ${first}, ${second} `;
+  const configured = await start(t, ':memory:');
+  const response = await fetch(configured.origin + path, { redirect: 'error' });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type') ?? '', /^application\/json\b/);
+  assert.deepEqual(await response.json(), [{
+    relation: ['delegate_permission/common.handle_all_urls'],
+    target: { namespace: 'android_app', package_name: 'com.virtuecrew.app', sha256_cert_fingerprints: [first.toUpperCase(), second] },
+  }]);
+});
+
 test('health is public and private routes reject unauthenticated requests', async (t) => {
   const call = await start(t, ':memory:');
   assert.equal((await call('/health')).status, 200);
@@ -1262,7 +1293,7 @@ test('upgrading chat and released databases applies only their missing migration
   const deviceCheckinRelease = [...chatRepliesRelease, checkinZones];
   const masterRelease = [...chatRepliesRelease, chatDetails, checkinZones];
   const featurePreview = [...activityRelease, virtualMeetups];
-  const current = [...featurePreview, ...masterRelease.slice(activityRelease.length)];
+  const current = [...featurePreview, ...masterRelease.slice(activityRelease.length), 'NativePush1760000000026'];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],

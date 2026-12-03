@@ -725,6 +725,12 @@ export class ChatConversationDetails1760000000024 implements MigrationInterface 
   }
 }
 
+const checkinZoneTrigger = `CREATE TRIGGER push_checkin_zone_changed AFTER UPDATE OF time_zone ON push_subscriptions
+  WHEN OLD.time_zone <> NEW.time_zone
+  BEGIN
+    DELETE FROM push_jobs WHERE subscription_id = NEW.id AND category = 'checkin';
+  END`;
+
 export class DeviceCheckinTimeZones1760000000025 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query("ALTER TABLE push_subscriptions ADD COLUMN time_zone TEXT NOT NULL DEFAULT 'America/Los_Angeles'");
@@ -733,12 +739,7 @@ export class DeviceCheckinTimeZones1760000000025 implements MigrationInterface {
       slot INTEGER NOT NULL,
       PRIMARY KEY (session_hash, slot)
     )`);
-    await db.query(`CREATE TRIGGER push_checkin_zone_changed AFTER UPDATE OF time_zone ON push_subscriptions
-      WHEN OLD.time_zone <> NEW.time_zone
-      BEGIN
-        DELETE FROM push_jobs WHERE subscription_id = NEW.id AND category = 'checkin';
-      END
-    `);
+    await db.query(checkinZoneTrigger);
     const [previous]: { last_slot: number }[] = await db.query('SELECT last_slot FROM push_checkin_schedule WHERE id = 1');
     if (previous) {
       await db.query(`
@@ -753,5 +754,62 @@ export class DeviceCheckinTimeZones1760000000025 implements MigrationInterface {
     await db.query('DROP TRIGGER push_checkin_zone_changed');
     await db.query('DROP TABLE push_checkin_slots');
     await db.query('ALTER TABLE push_subscriptions DROP COLUMN time_zone');
+  }
+}
+
+export class NativePush1760000000026 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await this.rebuild(db, true);
+  }
+
+  async down(db: QueryRunner) {
+    await this.rebuild(db, false);
+  }
+
+  private async rebuild(db: QueryRunner, native: boolean) {
+    // Rollback can run with foreign keys enabled. Preserve the queued jobs its parent drop would cascade.
+    const [pragma]: { foreign_keys: number }[] = await db.query('PRAGMA foreign_keys');
+    const [sequence]: { seq: number }[] = await db.query("SELECT seq FROM sqlite_sequence WHERE name = 'push_subscriptions'");
+    const webRequired = native ? '' : 'NOT NULL';
+    await db.query(`CREATE TABLE push_subscriptions_next (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      endpoint TEXT ${webRequired} UNIQUE,
+      member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      session_hash TEXT NOT NULL UNIQUE REFERENCES sessions(token_hash) ON DELETE CASCADE,
+      p256dh TEXT ${webRequired},
+      auth TEXT ${webRequired},
+      categories TEXT NOT NULL,
+      expires_at INTEGER,
+      time_zone TEXT NOT NULL DEFAULT 'America/Los_Angeles'${native ? `,
+      transport TEXT NOT NULL DEFAULT 'web' CHECK (transport IN ('web', 'fcm')),
+      fcm_token TEXT UNIQUE,
+      binding_id TEXT UNIQUE,
+      CHECK ((transport = 'web' AND endpoint IS NOT NULL AND p256dh IS NOT NULL AND auth IS NOT NULL
+          AND fcm_token IS NULL AND binding_id IS NULL)
+        OR (transport = 'fcm' AND endpoint IS NULL AND p256dh IS NULL AND auth IS NULL
+          AND fcm_token IS NOT NULL AND binding_id IS NOT NULL))` : ''}
+    )`);
+    const columns = 'id, endpoint, member_id, session_hash, p256dh, auth, categories, expires_at, time_zone';
+    if (!native) {
+      await db.query(`DELETE FROM push_jobs WHERE subscription_id IN (SELECT id FROM push_subscriptions WHERE transport = 'fcm')`);
+    }
+    if (pragma.foreign_keys) {
+      await db.query('CREATE TEMP TABLE push_jobs_rebuild AS SELECT * FROM push_jobs WHERE subscription_id IS NOT NULL');
+    }
+    await db.query(`INSERT INTO push_subscriptions_next(${columns}) SELECT ${columns} FROM push_subscriptions
+      ${native ? '' : "WHERE transport = 'web'"}`);
+    await db.query('DROP TABLE push_subscriptions');
+    await db.query('ALTER TABLE push_subscriptions_next RENAME TO push_subscriptions');
+    if (pragma.foreign_keys) {
+      await db.query('INSERT INTO push_jobs SELECT * FROM push_jobs_rebuild');
+      await db.query('DROP TABLE push_jobs_rebuild');
+    }
+    if (sequence) {
+      await db.query("DELETE FROM sqlite_sequence WHERE name = 'push_subscriptions'");
+      await db.query("INSERT INTO sqlite_sequence(name, seq) VALUES ('push_subscriptions', ?)", [sequence.seq]);
+    }
+    await db.query('CREATE INDEX push_subscriptions_by_member ON push_subscriptions(member_id)');
+    await db.query(checkinZoneTrigger);
+    if ((await db.query('PRAGMA foreign_key_check')).length) throw new Error('Native push migration violated a foreign key.');
   }
 }

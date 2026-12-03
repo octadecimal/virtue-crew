@@ -2725,10 +2725,13 @@ app('a DM becomes unavailable when its recipient is deactivated', async ({ app, 
   }
 });
 
-app('members can open the privacy policy from Profile or a direct link', async ({ app, page }) => {
+app('privacy and account deletion are public even when session lookup fails', async ({ app, page }) => {
+  let sessionRequests = 0;
+  await page.route(`${app.origin}/api/me`, route => {
+    sessionRequests++;
+    return route.fulfill({ status: 503, json: { message: 'Session service unavailable.' } });
+  });
   await page.goto(`${app.origin}/privacy`);
-  await expect(page).toHaveURL(`${app.origin}/login?next=%2Fprivacy`);
-  await signIn(page, username);
   await expect(page).toHaveURL(`${app.origin}/privacy`);
   const main = page.getByRole('main');
   await expect(main.getByRole('heading', { name: 'Privacy policy', level: 1 })).toBeVisible();
@@ -2740,13 +2743,64 @@ app('members can open the privacy policy from Profile or a direct link', async (
   await expect(main.getByText(/main reason we keep this log is to help prevent abuse.*reports impersonation/i)).toBeVisible();
   await expect(main.getByText(/only crew administrators can review the last 90 days/i)).toBeVisible();
   await expect(main.getByRole('heading', { name: 'Privacy limitations', level: 2 })).toBeVisible();
-  await main.getByRole('link', { name: 'Back to Profile' }).click();
-  await expect(page).toHaveURL(`${app.origin}/profile`);
+  await expect(main.getByRole('link', { name: 'virtuecrewapp@gmail.com', exact: true })).toHaveAttribute('href', 'mailto:virtuecrewapp@gmail.com');
+  await main.getByRole('link', { name: 'Account deletion', exact: true }).click();
+  await expect(page).toHaveURL(`${app.origin}/account-deletion`);
+  await expect(main.getByRole('heading', { name: 'Delete your Virtue Crew account', level: 1 })).toBeVisible();
+  await expect(main.getByRole('link', { name: 'Sign in to delete your account' })).toHaveAttribute('href', '/login?next=%2Fprofile%23account');
+  await expect(main.getByRole('link', { name: 'Email a deletion request' })).toHaveAttribute('href',
+    'mailto:virtuecrewapp@gmail.com?subject=Virtue%20Crew%20account%20deletion');
+  await expect(main.getByText(/do not send your password/i)).toBeVisible();
+  await page.reload();
+  await expect(main.getByRole('heading', { name: 'Delete your Virtue Crew account', level: 1 })).toBeVisible();
+  expect(sessionRequests).toBe(0);
+  await page.unroute(`${app.origin}/api/me`);
+  await main.getByRole('link', { name: 'Back to Virtue Crew' }).click();
+  await expect(page).toHaveURL(`${app.origin}/login?next=%2F`);
+  await page.goto(`${app.origin}/account-deletion`);
+  await main.getByRole('link', { name: 'Sign in to delete your account' }).click();
+  await signIn(page, username);
+  await expect(page).toHaveURL(`${app.origin}/profile#account`);
   await expect(main.getByRole('heading', { name: 'Your profile', level: 1 })).toBeVisible();
+  await expect(main.getByRole('button', { name: 'Delete my account', exact: true })).toBeVisible();
   await openProfileTab(page, 'Privacy');
   await main.getByRole('link', { name: 'Read the privacy policy' }).click();
   await expect(page).toHaveURL(`${app.origin}/privacy`);
   await expect(main.getByRole('heading', { name: 'Privacy policy', level: 1 })).toBeVisible();
+});
+
+app('Android cold and warm app links retain their destination through sign-in', async ({ app, page }) => {
+  const website = 'https://www.virtue-crew.com';
+  const sessionLookup = Promise.withResolvers<void>();
+  await page.route(`${website}/api/**`, async route => {
+    if (route.request().url() === `${website}/api/me`) await sessionLookup.promise;
+    await route.fulfill({ status: 401, json: { message: 'Sign in to continue.' }, headers: {
+      'Access-Control-Allow-Origin': app.origin, 'Access-Control-Allow-Credentials': 'true',
+    } });
+  });
+  await page.addInitScript(launchUrl => {
+    let openLink: ((event: { url: string }) => void) | undefined;
+    window.addEventListener('test:android-app-link', event => openLink?.({ url: (event as CustomEvent<string>).detail }));
+    Object.assign(window, { androidBridge: {}, Capacitor: {
+      PluginHeaders: [{ name: 'App', methods: [
+        { name: 'getLaunchUrl', rtype: 'promise' }, { name: 'addListener' }, { name: 'removeListener', rtype: 'promise' },
+      ] }],
+      nativePromise: (_plugin: string, method: string) => Promise.resolve(method === 'getLaunchUrl' ? { url: launchUrl } : {}),
+      nativeCallback: (_plugin: string, _method: string, options: { eventName: string }, callback: typeof openLink) => {
+        if (options.eventName === 'appUrlOpen') openLink = callback;
+        return 'app-listener';
+      },
+    } });
+  }, `${website}/meetups/42`);
+  try {
+    await page.goto(app.origin);
+    await expect(page).toHaveURL(`${app.origin}/meetups/42`);
+  } finally {
+    sessionLookup.resolve();
+  }
+  await expect(page).toHaveURL(`${app.origin}/login?next=%2Fmeetups%2F42`);
+  await page.evaluate(url => window.dispatchEvent(new CustomEvent('test:android-app-link', { detail: url })), `${website}/chat/dm/8`);
+  await expect(page).toHaveURL(`${app.origin}/login?next=%2Fchat%2Fdm%2F8`);
 });
 
 app('Meetups requires saved free time and the profile reminder can be dismissed for this tab', async ({ app, page, context }) => {

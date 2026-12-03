@@ -49,12 +49,25 @@ function sameOrigin(headers: IncomingHttpHeaders, protocol: string, nativeOrigin
   }
 }
 
+function androidSigningFingerprints() {
+  const configured = process.env.ANDROID_APP_SHA256_FINGERPRINTS?.trim();
+  if (!configured) return [];
+  return configured.split(',').map(value => {
+    const fingerprint = value.trim();
+    if (!/^(?:[0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}$/.test(fingerprint)) {
+      throw new Error('ANDROID_APP_SHA256_FINGERPRINTS must contain comma-separated SHA-256 fingerprints of 32 colon-separated hex bytes.');
+    }
+    return fingerprint.toUpperCase();
+  });
+}
+
 export async function createApp(databasePath?: string, verifierPath?: string) {
   const nativeOrigin = process.env.NATIVE_APP_ORIGIN || undefined;
   if (nativeOrigin && nativeOrigin !== 'https://android.virtue-crew.com' &&
     !(nativeOrigin === 'http://localhost' && process.env.NODE_ENV !== 'production')) {
     throw new Error('NATIVE_APP_ORIGIN must be the Android app origin or the local debug origin outside production.');
   }
+  const fingerprints = androidSigningFingerprints();
   const isNativeOrigin = (origin: string | undefined) => Boolean(nativeOrigin && origin === nativeOrigin);
   const database = await openDatabase(databasePath, await loadRootCredential(verifierPath));
   const app = await NestFactory.create<NestExpressApplication>({
@@ -87,6 +100,14 @@ export async function createApp(databasePath?: string, verifierPath?: string) {
       accept(null, { origin: isApi(request) && isNativeOrigin(request.headers.origin) ? nativeOrigin : false, credentials: true });
     });
   }
+
+  server.get('/.well-known/assetlinks.json', (_request, response) => {
+    if (!fingerprints.length) return response.sendStatus(404);
+    return response.json([{
+      relation: ['delegate_permission/common.handle_all_urls'],
+      target: { namespace: 'android_app', package_name: 'com.virtuecrew.app', sha256_cert_fingerprints: fingerprints },
+    }]);
+  });
 
   const client = resolve(__dirname, '../../client/dist');
   const index = join(client, 'index.html');

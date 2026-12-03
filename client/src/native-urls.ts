@@ -29,3 +29,18 @@ export function appUrls(browserOrigin: string, android: boolean, backend = publi
 export function androidBackAction(canGoBack: boolean, index: unknown) {
   return canGoBack && typeof index === 'number' && index > 0 ? 'back' : 'minimize';
 }
+
+export function androidAppLink(input: string) {
+  let url: URL;
+  try {
+    url = new URL(input);
+  } catch {
+    return undefined;
+  }
+  const path = url.pathname;
+  // Require the original path as well as the parsed origin, since URL normalizes dots, backslashes and whitespace.
+  if (url.origin !== publicWebsite || (input !== `${publicWebsite}${path}` && input !== `${publicWebsite}:443${path}`)) return undefined;
+  if (path === '/chat' || /^\/(?:join|reset)\/[A-Za-z0-9_-]{43}$/.test(path)) return path;
+  const id = /^\/(?:meetups|chat\/dm)\/([1-9][0-9]*)$/.exec(path)?.[1];
+  return id !== undefined && Number.isSafeInteger(Number(id)) ? path : undefined;
+}

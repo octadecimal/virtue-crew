@@ -1,11 +1,12 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { requestError, requireJson, useAction, type ApiRequest } from './api';
-import { isAndroid } from './native';
+import { isAndroid, nativeResume } from './native';
+import { loadAndroidPreferences, loadNativeNotificationStatus, saveAndroidPreference } from './native-notifications';
 import { automaticDialogBlockers, Button, Feedback, Setting } from './ui';
 
 const workerPath = '/notification-worker.js';
-export const androidNotificationsUnavailable = 'Notifications are not available in the Android app yet.';
+const androidNotificationsUnavailable = 'Android notifications are currently unavailable.';
 export const notificationSummary = 'Want a heads-up when someone messages you, needs your RSVP, or a meetup is about to start? Choose what you’d like to hear about. You can change these anytime in Profile Settings.';
 
 const groups = [
@@ -54,6 +55,11 @@ export function NotificationPrompt({ api, memberId, paused }: { api: ApiRequest;
         checking = true;
         const now = Date.now();
         try {
+          if (isAndroid && !(await loadNativeNotificationStatus(api, memberId, signal)).available) {
+            if (!signal.aborted) prompt.nextCheck = now + hour;
+            return;
+          }
+          if (signal.aborted) return;
           const result = await api<{ show: boolean }>('/notifications/prompt', {
             method: 'POST', headers: { 'X-Notification-Member-Id': String(memberId) }, signal,
           });
@@ -107,7 +113,7 @@ declare global {
 }
 
 export function pushUnavailable() {
-  if (isAndroid) return androidNotificationsUnavailable;
+  if (isAndroid) return '';
   if (navigator.standalone === false && !matchMedia('(display-mode: standalone)').matches) {
     return 'To get notifications on this device, add Virtue Crew to your Home Screen and open it from there.';
   }
@@ -128,7 +134,9 @@ export async function clearDeviceNotifications() {
 }
 
 export function useNotifications(api: ApiRequest, memberId: number, active = true, onSaved?: () => void) {
-  const unavailable = active ? pushUnavailable() : '';
+  const [android, setAndroid] = useState<{ available: boolean; bindingId?: string; permissionWarning: string }>();
+  const webUnavailable = active && !isAndroid ? pushUnavailable() : '';
+  const unavailable = active && android?.available === false ? androidNotificationsUnavailable : webUnavailable;
   const [device, setDevice] = useState<NotificationDevice | null>(null);
   const [categories, setCategories] = useState<NotificationCategory[]>([]);
   const [loadError, setLoadError] = useState('');
@@ -137,10 +145,18 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
   const change = useAction();
 
   useEffect(() => {
-    if (!active || unavailable) return;
+    if (!active || webUnavailable) return;
     const controller = new AbortController();
     const { signal } = controller;
     async function load() {
+      if (isAndroid) {
+        const settings = await loadAndroidPreferences<NotificationCategory>(api, memberId, signal);
+        if (!signal.aborted && settings) {
+          setAndroid({ ...settings.status, permissionWarning: settings.permissionWarning });
+          setCategories(settings.categories);
+        }
+        return;
+      }
       const [key, registration] = await Promise.all([
         api<{ publicKey: string }>('/notifications/key', { signal }),
         navigator.serviceWorker.register(workerPath).then(() => navigator.serviceWorker.ready),
@@ -159,12 +175,29 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
       if (!signal.aborted) setLoadError(requestError(error).message);
     });
     return () => controller.abort();
-  }, [active, api, unavailable, revision]);
+  }, [active, api, memberId, webUnavailable, revision]);
+
+  useEffect(() => {
+    if (!active || !isAndroid) return;
+    const refresh = () => { setLoadError(''); setRevision(value => value + 1); };
+    window.addEventListener(nativeResume, refresh);
+    return () => window.removeEventListener(nativeResume, refresh);
+  }, [active]);
 
   function setCategory(category: NotificationPreference, enabled: boolean) {
-    if (!device) return;
+    if (!device && !android) return;
     change.run(async () => {
       setChangedCategory(category);
+      if (android) {
+        try {
+          await saveAndroidPreference<NotificationCategory>(api, memberId, category, enabled, android.bindingId);
+          onSaved?.();
+        } finally {
+          setRevision(value => value + 1);
+        }
+        return;
+      }
+      if (!device) return;
       let subscription = device.subscription;
       if (enabled) {
         let permission = Notification.permission;
@@ -190,7 +223,9 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
 
   return {
     categories, setCategory, changedCategory, action: change, unavailable, loadError,
-    loading: !device && !unavailable && !loadError,
+    loading: !device && !android && !unavailable && !loadError,
+    permissionWarning: android?.permissionWarning,
+    canDisableUnavailable: Boolean(android?.bindingId),
     retry() {
       setLoadError('');
       setRevision(revision + 1);
@@ -199,12 +234,9 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
 }
 
 export function NotificationSettings({ notifications, title, disabled }: { notifications: ReturnType<typeof useNotifications>; title?: boolean; disabled?: boolean }) {
-  if (isAndroid) return title ? <section className="mt-6" aria-labelledby="notifications">
-    <h2 id="notifications" tabIndex={-1}>Notifications</h2>
-    <p className="note mt-3">{androidNotificationsUnavailable}</p>
-  </section> : null;
-  const { categories, setCategory, changedCategory, action, unavailable, loadError, loading, retry } = notifications;
-  const controlsDisabled = disabled || Boolean(unavailable || loadError) || loading || action.pending;
+  const { categories, setCategory, changedCategory, action, unavailable, loadError, loading, retry,
+    permissionWarning, canDisableUnavailable } = notifications;
+  const controlsDisabled = disabled || Boolean(loadError) || loading || action.pending;
   const GroupHeading = title ? 'h3' : 'h2';
   return (
     <section className={title ? 'mt-6' : undefined} aria-labelledby={title ? 'notifications' : 'setup-title'}>
@@ -213,14 +245,15 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
         <p className="subtitle mt-2">{notificationSummary}</p>
       </>}
       {unavailable && <p className="note mt-3">{unavailable}</p>}
+      {permissionWarning && <p className="note mt-3">{permissionWarning}</p>}
       {loadError && <div className="mt-3">
         <p role="alert" className="text-error">{loadError}</p>
         <Button className="mt-2" variant="quiet" onClick={retry}>Try again</Button>
       </div>}
       <div className="notification-settings mt-3">
         <div className="flex flex-wrap gap-2">
-          <Button variant="quiet" disabled={controlsDisabled} onClick={() => setCategory('all', false)}>Disable all notifications</Button>
-          <Button disabled={controlsDisabled} onClick={() => setCategory('all', true)}>Enable all notifications</Button>
+          <Button variant="quiet" disabled={controlsDisabled || Boolean(unavailable && !canDisableUnavailable)} onClick={() => setCategory('all', false)}>Disable all notifications</Button>
+          <Button disabled={controlsDisabled || Boolean(unavailable)} onClick={() => setCategory('all', true)}>Enable all notifications</Button>
         </div>
         {changedCategory === 'all' && <Feedback action={action} className="empty:mt-0 empty:min-h-0" />}
         {groups.map(([name, settings]) => <div key={name} role="group" aria-label={name} className="mt-4">
@@ -229,7 +262,7 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
             <Setting title={label}
               description={title && action.pending && category === changedCategory ? `${description} Saving…` : description}
               checked={categories.includes(category)} onCheckedChange={enabled => setCategory(category, enabled)}
-              disabled={controlsDisabled} />
+              disabled={controlsDisabled || Boolean(unavailable)} />
             {title && category === changedCategory && <Feedback action={action} showPending={false} className="empty:mt-0 empty:min-h-0" />}
           </Fragment>)}
         </div>)}

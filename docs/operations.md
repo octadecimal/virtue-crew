@@ -12,7 +12,7 @@ Open **Chat** for the shared Crew Chat and your direct messages. Select a messag
 
 In Crew Chat, type `@` and part of a name or public handle. Click a suggestion, or use the arrow keys to highlight one and press Tab or Enter to insert it. Once the list closes, Enter sends the message. You can also type a complete handle directly. Selecting a mention in a sent message opens that member’s profile. Handles come from display names and stay with the member after a name change. Admins can use `@all` to mention the crew.
 
-Use **My Profile → Notifications** to choose which updates this browser receives. Each device needs its own opt-in. Signing out or resetting a password removes the affected device registrations. A device also stops receiving notifications when its sign-in expires.
+Use **My Profile → Notifications** to choose which updates this browser or Android app receives. Each device needs its own opt-in. Signing out or resetting a password removes the affected device registrations. A device also stops receiving notifications when its sign-in expires.
 
 Enable **Chat mentions** to receive alerts for your handle and `@all`. You can leave **Crew chat** off to receive only mentions from the shared chat.
 
@@ -100,7 +100,8 @@ adb shell am start -n com.virtuecrew.app.debug/com.virtuecrew.app.MainActivity
 1. Sign in as `demo01` with password `test`. Force-stop and reopen the debug app. It should open signed in.
 2. Use `demo02` with password `test` in a separate browser profile at [the local website](http://127.0.0.1:38473/). Send a message with a photo while the phone is on Chat. The message and photo should appear without a reload. Open Crew and verify the demo portraits load.
 3. Open the phone's Meetups list and change a meetup title from a browser session signed in as its organizer or as `demo01`. The title should update on the phone. Copy its link and verify it starts with `https://www.virtue-crew.com/meetups/`. Debug builds also use the public website for invitation and reset links.
-4. Return from the Android home screen, use Back to return to an earlier app page, then sign out from **Profile → Account**. The app should return to Sign in and stay signed out after reopening. **Profile → Notifications** shows that Android notifications are unavailable.
+4. Return from the Android home screen and use Back to return to an earlier app page. With [Android push delivery](#android-push-delivery) configured, enable a category under **Profile → Notifications**, allow the Android permission, background the app, and trigger an alert from another account. Tapping it should open the corresponding screen. Disable all notifications and verify existing alerts disappear. Without the sender configured, notification settings explain that Android notifications are unavailable.
+5. Sign out from **Profile → Account**. Existing Android alerts should disappear, and the app should return to Sign in and stay signed out after reopening.
 
 Stop the backend with Ctrl+C in its dedicated session. If you added the reverse rule for this run, remove it with `adb reverse --remove tcp:38473`.
 
@@ -109,6 +110,8 @@ Stop the backend with Ctrl+C in its dedicated session. If you added the reverse 
 The release app is **Virtue Crew** (`com.virtuecrew.app`). It loads bundled assets at the virtual WebView origin `https://android.virtue-crew.com` and uses `https://www.virtue-crew.com` for API traffic and public links. Reserve the virtual hostname exclusively for the WebView. Serving a website there would give that website the same browser origin as the app.
 
 When enabling the Android client on the HTTPS backend, set `NATIVE_APP_ORIGIN=https://android.virtue-crew.com`. This permits credentialed API and Socket.IO requests from that exact origin. Keep the existing trusted proxy configuration so HTTPS sessions retain the `Secure` flag. Both variants use host-only `HttpOnly; SameSite=Lax` session cookies. The debug-only origin is accepted outside production and the Android debug network policy permits cleartext only to localhost.
+
+For verified Android App Links, set `ANDROID_APP_SHA256_FINGERPRINTS` on the server to the release app signing certificate fingerprint. Use the app signing certificate from Play Console for Play installs. Each fingerprint must contain 32 colon-separated hex bytes, and multiple fingerprints must be separated by commas. The public endpoint at `https://www.virtue-crew.com/.well-known/assetlinks.json` returns the association for `com.virtuecrew.app`. With no fingerprints configured it returns `404`.
 
 Build an unsigned release APK for inspection with the following commands. Gradle checks that the synced web configuration matches the requested build variant.
 
@@ -121,7 +124,7 @@ Push-Location client/android
 Pop-Location
 ```
 
-Native push, Firebase configuration, release signing and Play distribution are later milestones.
+See the [Android release guide](../client/android/README.md) for the upload bundle, version codes, signing inputs, branding, and Play verification checklist. Signing credentials stay outside the checkout. Production configuration and Play submission are separate from local builds.
 
 ## Run with Docker
 
@@ -144,6 +147,12 @@ For remote access, place the container behind an HTTPS reverse proxy. With one t
 Browser notifications require HTTPS or a local loopback address. On iPhone and iPad, open Virtue Crew from its Home Screen icon to enable notifications.
 
 The server generates its Web Push VAPID signing keys on first use and stores them with device registrations in SQLite. Keep the database and its backups private and persistent across releases so browsers can keep their registrations. The server needs outbound HTTPS to the push services used by its browsers. Set `WEB_PUSH_SUBJECT` to your installation’s public HTTPS URL or a `mailto:` contact when hosting a separate installation.
+
+### Android push delivery
+
+Set `FCM_PROJECT_ID` to the Firebase project ID used by the Android app and enable the Firebase Cloud Messaging API in that project. The server uses Google Application Default Credentials with permission to send messages in that project. Prefer the deployment's attached service account. For local development, use a separately managed credential file and point `GOOGLE_APPLICATION_CREDENTIALS` at its path. Keep credentials outside the repository and deployment artifacts. The server needs outbound HTTPS to Firebase Cloud Messaging and the Google credential provider.
+
+Leave `FCM_PROJECT_ID` unset to run without Android push delivery. Web Push uses its existing VAPID keys and does not require Firebase credentials.
 
 ## Verify
 
