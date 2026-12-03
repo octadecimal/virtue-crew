@@ -887,7 +887,7 @@
     @apply size-[var(--rsvp-target-size)] min-h-[var(--rsvp-target-size)] min-w-[var(--rsvp-target-size)];
   }
 
-  .meetup-row .schedule-fit {
+  .meetup-row > .schedule-fit {
     /* Match the calendar avatar width plus the meetup link gap. */
     @apply col-start-1 col-end-3 ms-11 mt-0 justify-self-start;
   }

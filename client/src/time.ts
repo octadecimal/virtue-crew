@@ -66,18 +66,18 @@ export function dateRange(start: string, end: string) {
   return calendar.formatRange(midnight(start), midnight(end));
 }
 
-export function meetupDate(instant: string | number | Date) {
-  return new Intl.DateTimeFormat('en-US', weekdayOptions).format(new Date(instant));
+export function meetupDate(instant: string | number | Date, timeZone = deviceTimeZone()) {
+  return new Intl.DateTimeFormat('en-US', { ...weekdayOptions, timeZone }).format(new Date(instant));
 }
 
-export function meetupHours(start: string, end: string) {
-  const clockWithZone = new Intl.DateTimeFormat('en-US', clockOptions);
+export function meetupHours(start: string, end: string, timeZone = deviceTimeZone()) {
+  const clockWithZone = new Intl.DateTimeFormat('en-US', { ...clockOptions, timeZone });
   const first = new Date(start);
   const last = new Date(end);
   const firstZone = clockWithZone.formatToParts(first).find(part => part.type === 'timeZoneName')?.value;
   const lastZone = clockWithZone.formatToParts(last).find(part => part.type === 'timeZoneName')?.value;
-  if (zonedInput(start).date !== zonedInput(end).date) {
-    return `${clockWithZone.format(first)} – ${meetupDate(end)}, ${clockWithZone.format(last)}`;
+  if (zonedInput(start, timeZone).date !== zonedInput(end, timeZone).date) {
+    return `${clockWithZone.format(first)} – ${meetupDate(end, timeZone)}, ${clockWithZone.format(last)}`;
   }
   if (firstZone !== lastZone) return `${clockWithZone.format(first)} – ${clockWithZone.format(last)}`;
   // Intl's compact range does not always include the zone.

@@ -317,6 +317,7 @@ test('meetup push follows the invitation, votes, confirmation, and reminder life
   const second = '2026-11-01T20:00:00.000Z';
   const windows = [{ start: first, end: '2026-11-01T22:00:00.000Z' }];
   assert.equal((await write('/me/availability', admin, { windows, weekly: [] }, 'PUT')).status, 204);
+  assert.equal((await write('/me/availability', yes, { windows, weekly: [] }, 'PUT')).status, 204);
   const propose = (start: string, proposalVersion: number) => write(`${meetup}/proposal`, admin, { start, proposalVersion });
   const vote = (cookie: Session, answer: unknown, proposalVersion: number) => write(`${meetup}/rsvp`, cookie, { answer, proposalVersion });
   const confirm = (proposalVersion: number) => write(`${meetup}/confirm`, admin, { proposalVersion, meetingSpot: 'Library lobby' });
@@ -346,10 +347,13 @@ test('meetup push follows the invitation, votes, confirmation, and reminder life
   assert.ok((await inCategory('confirmed')).every(row => /spot/i.test(row.payload.title) && /West entrance/.test(row.payload.body)));
   assert.deepEqual(await recipients('reminder'), [1, 2]);
 
-  assert.equal((await write(meetup, admin, { durationMinutes: 30 }, 'PATCH')).status, 204);
+  assert.equal((await write(meetup, admin, { durationMinutes: 30, proposalVersion: 2 }, 'PATCH')).status, 204);
   assert.deepEqual(await recipients('reminder'), []);
-  assert.deepEqual(await recipients('confirmed'), [2, 4]);
-  assert.ok((await inCategory('confirmed')).every(row => /time/i.test(row.payload.title)));
+  assert.deepEqual(await recipients('confirmed'), []);
+  assert.deepEqual(await recipients('proposal'), [2, 3, 4]);
+  const rescheduleNotices = await inCategory('proposal');
+  assert.match(required(rescheduleNotices.find(row => row.member_id === 2)).payload.body, /Yes reply is still saved/);
+  assert.ok(rescheduleNotices.filter(row => row.member_id !== 2).every(row => /vote again/i.test(row.payload.body)));
   assert.equal((await propose(first, 3)).status, 204);
   assert.equal((await vote(yes, 'maybe', 4)).status, 204);
   assert.equal((await confirm(4)).status, 204);
@@ -360,6 +364,28 @@ test('meetup push follows the invitation, votes, confirmation, and reminder life
   assert.deepEqual(await recipients('reminder'), []);
   assert.deepEqual(await recipients('confirmed'), [2, 3, 4]);
   assert.ok((await inCategory('confirmed')).every(row => /canceled/i.test(row.payload.title) && row.payload.url === '/meetups'));
+
+  const db = await openDatabase(path);
+  try {
+    await db.run(async sql => {
+      await sql.query("UPDATE push_subscriptions SET categories = '[\"invitation\",\"confirmed\"]' WHERE member_id = 3");
+      await sql.query("UPDATE push_subscriptions SET categories = '[\"confirmed\"]' WHERE member_id = 4");
+    });
+  } finally {
+    await db.onApplicationShutdown();
+  }
+  const timed = await write('/meetups', admin, { ...dates, title: 'Timed crew coffee', durationMinutes: 60, start: first });
+  assert.equal(timed.status, 201);
+  const timedPath = `/meetups/${timed.data.id}`;
+  const timedRecipients = async (category: string) => (await inCategory(category))
+    .filter(row => row.payload.url === timedPath).map(row => row.member_id);
+  assert.deepEqual(await timedRecipients('invitation'), [3]);
+  assert.deepEqual(await timedRecipients('proposal'), [2]);
+  assert.equal((await write(`${timedPath}/rsvp`, no, { answer: 'no', proposalVersion: 1 })).status, 204);
+  assert.equal((await write(`${timedPath}/confirm`, admin, { proposalVersion: 1 })).status, 204);
+  assert.equal((await write(`${timedPath}/proposal`, admin, { start: second, proposalVersion: 1 })).status, 204);
+  assert.deepEqual(await timedRecipients('proposal'), [2]);
+  assert.deepEqual(await timedRecipients('confirmed'), [4]);
 });
 
 test('the push migration schedules reminders for existing future plans before any device opts in', async t => {
@@ -2230,6 +2256,26 @@ test('virtual meetup confirmation and join use one private room per proposal', a
   assert.equal(room.config.eject_at_room_exp, true);
   assert.equal((await joinCall(host)).status, 409);
   assert.equal(tokens.length, 0);
+  const editLegacy = (body: unknown) => call(legacyPath, { method: 'PATCH', cookie: host, body });
+  assert.equal((await write(`${legacyPath}/proposal`, host, { start: new Date(startTime).toISOString(), proposalVersion: 0 })).status, 204);
+  assert.equal((await write(`${legacyPath}/rsvp`, peer, { answer: 'yes', proposalVersion: 1 })).status, 204);
+  assert.equal((await write(`${legacyPath}/confirm`, host, { proposalVersion: 1 })).status, 204);
+  const legacyRead = async () => (await call(legacyPath, { cookie: peer })).data;
+  const beforeConversion = await legacyRead();
+  loseCreateResponse = true;
+  assert.equal((await editLegacy({ meetupType: 'virtual', title: 'Updated title' })).status, 503);
+  assert.deepEqual(await legacyRead(), beforeConversion);
+  assert.equal(rooms.size, 1);
+  loseCreateResponse = false;
+  assert.equal((await editLegacy({ meetupType: 'virtual', title: 'Updated title' })).status, 204);
+  const converted = await legacyRead();
+  assert.deepEqual([converted.meetupType, converted.title, converted.confirmedStart, converted.rsvp, converted.proposalVersion],
+    ['virtual', 'Updated title', beforeConversion.confirmedStart, 'yes', 1]);
+  assert.equal((await editLegacy({ meetupType: 'inPerson', meetingSpot: 'Coffee shop' })).status, 204);
+  assert.equal(rooms.size, 1);
+  assert.equal((await legacyRead()).confirmedStart, beforeConversion.confirmedStart);
+  assert.equal((await legacyRead()).rsvp, 'yes');
+  deleted.length = 0;
   const opensAt = startTime - 15 * minute;
   t.mock.timers.setTime(opensAt);
   assert.equal((await joinCall(undefined)).status, 401);
@@ -2260,21 +2306,22 @@ test('virtual meetup confirmation and join use one private room per proposal', a
   t.mock.timers.setTime(startTime + 90 * minute);
   assert.equal((await joinCall(host)).status, 409);
 
-  assert.equal((await call(meetup, { method: 'PATCH', cookie: host, body: { durationMinutes: 45 } })).status, 204);
+  assert.equal((await write(`${meetup}/proposal`, host, {
+    start: new Date(startTime + 130 * minute).toISOString(), durationMinutes: 45, proposalVersion: 1,
+  })).status, 204);
   assert.deepEqual(deleted, [room.name]);
   assert.equal((await read()).data.planningTimeZone, 'Asia/Tokyo');
   assert.equal((await joinCall(host)).status, 409);
-  assert.equal((await propose(startTime + 130 * minute, 2)).status, 204);
-  assert.equal((await confirm(3)).status, 204);
+  assert.equal((await confirm(2)).status, 204);
   const replacement = required([...rooms.values()][0]);
   assert.notEqual(replacement.name, room.name);
   assert.equal((await call(meetup, { method: 'PATCH', cookie: host, body: { meetupType: 'inPerson' } })).status, 204);
-  assert.equal((await read()).data.confirmedStart, null);
+  assert.equal((await read()).data.confirmedStart, new Date(startTime + 130 * minute).toISOString());
   assert.equal((await joinCall(host)).status, 409);
   assert.deepEqual(deleted, [room.name, replacement.name]);
+  assert.equal((await propose(startTime + 145 * minute, 2)).status, 204);
   assert.equal((await call(meetup, { method: 'PATCH', cookie: host, body: { meetupType: 'virtual' } })).status, 204);
-  assert.equal((await propose(startTime + 145 * minute, 5)).status, 204);
-  assert.equal((await confirm(6)).status, 204);
+  assert.equal((await confirm(3)).status, 204);
   const canceled = required([...rooms.values()][0]);
   const log = t.mock.method(console, 'warn', () => {});
   failDelete = true;
@@ -2492,7 +2539,66 @@ test('meetup proposals collect fresh editable RSVPs and reject stale or unauthor
   assert.equal((await call(path, { cookie: maybe })).data.confirmedStart, replaced.proposedStart);
 });
 
-test('organizers and admins can edit and delete meetups, with scheduling edits clearing responses', async t => {
+test('meetup rescheduling previews and retains only full-duration same-planning-day Yes replies', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-31T18:00:00.000Z') });
+  const { call, admin } = await fixture(t);
+  const registerPeer = async (name: string) => (await register(call, await invite(call, admin), name)).cookie;
+  const keep = await registerPeer('reschedule-keep');
+  const lose = await registerPeer('reschedule-lose');
+  const maybe = await registerPeer('reschedule-maybe');
+  const no = await registerPeer('reschedule-no');
+  const first = '2026-11-01T23:00:00.000Z';
+  const later = '2026-11-02T00:00:00.000Z';
+  const nextDay = '2026-11-02T21:00:00.000Z';
+  const save = (cookie: Session, start: string, end: string, weekly: WeeklyAvailability = []) => call('/me/availability', {
+    method: 'PUT', cookie, body: { windows: [{ start, end }], weekly },
+  });
+  assert.equal((await save(admin, first, '2026-11-03T00:00:00.000Z')).status, 204);
+  assert.equal((await save(keep, nextDay, '2026-11-02T23:00:00.000Z',
+    [{ days: [0], start: '15:00', end: '17:30', exceptions: [] }])).status, 204);
+  assert.equal((await save(lose, first, '2026-11-02T01:29:00.000Z')).status, 204);
+  assert.equal((await save(maybe, later, '2026-11-02T01:30:00.000Z')).status, 204);
+  const dates = { startDate: '2026-11-01', endDate: '2026-11-02', planningTimeZone: 'America/Los_Angeles' };
+  const post = <P extends string>(path: P, cookie: Session, body: unknown) => call(path, { method: 'POST', cookie, body });
+  const created = await post('/meetups', admin, { title: 'Planning after dinner', ...dates, durationMinutes: 60, start: first });
+  assert.equal(created.status, 201);
+  const path = `/meetups/${created.data.id}` as const;
+  const details = async (cookie: Session = admin) => (await call(path, { cookie })).data;
+  assert.equal((await details()).proposedStart, first);
+  assert.equal((await details()).confirmedStart, null);
+  for (const [cookie, answer] of [[keep, 'yes'], [lose, 'yes'], [maybe, 'maybe'], [no, 'no']]) {
+    assert.equal((await post(`${path}/rsvp`, cookie, { answer, proposalVersion: 1 })).status, 204);
+  }
+  assert.equal((await post(`${path}/confirm`, admin, { proposalVersion: 1 })).status, 204);
+  const replacement = { start: later, durationMinutes: 90, proposalVersion: 1 };
+  const preview = await post(`${path}/time-options`, admin, replacement);
+  assert.equal(preview.status, 200);
+  assert.deepEqual(preview.data, { total: 5, count: 3, organizerFits: true,
+    impact: { gained: 1, lost: 1, retainedYes: 1, replyAgainYes: 1, replyAgain: 3 } });
+  const creationPreview = await post('/meetups/time-options', admin, { ...dates, durationMinutes: 90, start: later });
+  assert.equal(creationPreview.status, 200);
+  assert.deepEqual(creationPreview.data, { total: 5, count: 3, organizerFits: true, impact: null });
+  assert.equal((await post(`${path}/time-options`, keep, replacement)).status, 403);
+  assert.equal((await post(`${path}/time-options`, admin, { ...replacement, proposalVersion: 0 })).status, 409);
+  assert.equal((await post(`${path}/time-options`, admin, { ...replacement, durationMinutes: 1.2 })).status, 400);
+  assert.equal((await post(`${path}/time-options`, admin, { ...replacement, start: '2026-11-02T00:00' })).status, 400);
+  assert.equal((await save(admin, first, '2026-11-02T01:29:00.000Z')).status, 204);
+  assert.equal((await post(`${path}/proposal`, admin, replacement)).status, 400);
+  assert.equal((await details()).confirmedStart, first);
+  assert.equal((await save(admin, first, '2026-11-03T00:00:00.000Z')).status, 204);
+  assert.equal((await post(`${path}/proposal`, admin, replacement)).status, 204);
+  const updated = await details();
+  assert.deepEqual([updated.proposedStart, updated.confirmedStart, updated.durationMinutes, updated.proposalVersion],
+    [later, null, 90, 2]);
+  assert.deepEqual(updated.rsvpTally, { canMakeIt: 1, maybe: 0, cantMakeIt: 0, awaitingReply: 3 });
+  assert.deepEqual(await Promise.all([keep, lose, maybe, no].map(async cookie => (await details(cookie)).rsvp)),
+    ['yes', null, null, null]);
+  assert.equal((await post(`${path}/proposal`, admin, replacement)).status, 409);
+  assert.equal((await post(`${path}/proposal`, admin, { start: nextDay, proposalVersion: 2 })).status, 204);
+  assert.equal((await details(keep)).rsvp, null);
+});
+
+test('organizers and admins can edit and delete meetups without losing replies to unchanged times', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-31T18:00:00.000Z') });
   const { call, admin, path: databasePath } = await fixture(t);
   const organizer = (await register(call, await invite(call, admin), 'meetup-organizer')).cookie;
@@ -2540,13 +2646,17 @@ test('organizers and admins can edit and delete meetups, with scheduling edits c
   assert.equal((await details()).title, 'Revised planning');
   await expectSchedule(start, null, 1, 'yes');
 
-  assert.equal((await edit(admin, { ...dates, endDate: '2026-11-03' })).status, 204);
+  const widerDates = { ...dates, endDate: '2026-11-03', proposalVersion: 1 };
+  assert.equal((await edit(admin, widerDates)).status, 403);
+  assert.equal((await edit(organizer, widerDates)).status, 204);
+  assert.equal((await edit(organizer, {
+    startDate: '2026-11-02', endDate: '2026-11-03', proposalVersion: 2,
+  })).status, 400);
   assert.equal((await details()).endDate, '2026-11-03');
-  await expectSchedule(null, null, 2, null);
+  await expectSchedule(start, null, 2, 'yes');
   assert.equal((await post('rsvp', guest, { answer: 'yes', proposalVersion: 1 })).status, 409);
 
-  await proposeAndReply(2);
-  assert.equal((await post('confirm', organizer, { proposalVersion: 3 })).status, 204);
+  assert.equal((await post('confirm', organizer, { proposalVersion: 2 })).status, 204);
   const description = 'Bring a mug.\n\nMeet by the <b>patio</b>.';
   for (const invalid of [15, {}, 'x'.repeat(2001)]) {
     assert.equal((await edit(admin, { description: invalid })).status, 400);
@@ -2558,16 +2668,17 @@ test('organizers and admins can edit and delete meetups, with scheduling edits c
   assert.equal((await details()).description, description);
   assert.equal((await edit(admin, { description: null })).status, 204);
   assert.equal((await details()).description, null);
-  await expectSchedule(start, start, 3, 'yes');
+  await expectSchedule(start, start, 2, 'yes');
 
-  assert.equal((await edit(organizer, { durationMinutes: 90 })).status, 204);
+  assert.equal((await edit(organizer, { durationMinutes: 90, proposalVersion: 1 })).status, 409);
+  assert.equal((await edit(organizer, { durationMinutes: 90, proposalVersion: 2 })).status, 204);
   assert.equal((await details()).durationMinutes, 90);
-  await expectSchedule(null, null, 4, null);
+  await expectSchedule(start, null, 3, null);
   const db = await openDatabase(databasePath);
   try {
     const responses = () => db.run(sql => sql.query('SELECT answer FROM meetup_rsvps WHERE meetup_id = ?', [eventId]));
     assert.deepEqual(await responses(), []);
-    await proposeAndReply(4);
+    assert.equal((await post('rsvp', guest, { answer: 'yes', proposalVersion: 3 })).status, 204);
     assert.deepEqual(await responses(), [{ answer: 'yes' }]);
     assert.equal((await remove(admin)).status, 204);
     assert.deepEqual(await responses(), []);
@@ -2832,7 +2943,9 @@ test('nearby confirmation checks full Pacific date bounds and saves a trimmed op
   assert.equal(before.confirmedStart, null);
   assert.equal(before.meetingSpot, null);
   assert.equal((await confirm({ proposalVersion: 1, meetingSpot: '  Library lobby  ' })).status, 204);
-  assert.equal((await call(path + '/nearby', { cookie: admin })).status, 409);
+  const nearbyAfterConfirmation = await call(`${path}/nearby` as const, { cookie: admin });
+  assert.equal(nearbyAfterConfirmation.status, 200);
+  assert.ok(nearbyAfterConfirmation.data.suggestions.some(row => row.start === start && row.impact?.replyAgain === 1));
   assert.equal((await confirm({ proposalVersion: 1, meetingSpot: 'Other spot' })).status, 409);
   const after = (await call(path, { cookie: peer })).data;
   assert.equal(after.confirmedStart, start);
