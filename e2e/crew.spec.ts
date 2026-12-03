@@ -6964,7 +6964,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     const calendarLink = await admin.getByRole('link', { name: 'Add to Google Calendar', exact: true }).getAttribute('href');
     assert.ok(calendarLink);
     const googleCalendar = new URL(calendarLink);
-    expect(googleCalendar.origin + googleCalendar.pathname).toBe('https://calendar.google.com/calendar/r/eventedit');
+    expect(googleCalendar.origin + googleCalendar.pathname).toBe('https://calendar.google.com/calendar/render');
     expect(googleCalendar.searchParams.get('action')).toBe('TEMPLATE');
     expect(googleCalendar.searchParams.get('text')).toBe(meetup);
     expect(googleCalendar.searchParams.get('location')).toBe('Coffee shop patio');
