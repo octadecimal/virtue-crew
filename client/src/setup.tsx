@@ -7,8 +7,9 @@ import { requireJson, useAction, useResource } from './api';
 import type { AppContext, Member } from './app-types';
 import { crewCode, crewWelcome, StepContent, type StepCopy } from './crew-information';
 import { FreeTimeEditor, type Availability } from './free-time';
+import { isAndroid } from './native';
 import { setupDestination } from './navigation.ts';
-import { notificationSummary, NotificationSettings, useNotifications } from './notifications';
+import { androidNotificationsUnavailable, notificationSummary, NotificationSettings, useNotifications } from './notifications';
 import { MeetupAreas, profileChanges, profileForm, ProfilePhotoPicker, SharingFields, type ProfileChanges } from './profile';
 import { photoPrefix } from './profile-photo.ts';
 import { Brand, Button, Feedback, Field, Loading, RequestError } from './ui';
@@ -63,7 +64,7 @@ const steps: Step[] = [
     title: 'Tell the crew a little about you',
     summary: 'Only crew members can see your bio. You can leave this blank for now. You can add or edit your bio anytime in your Profile Settings.',
   },
-  { id: notificationsStepId, title: 'Notifications', summary: notificationSummary },
+  { id: notificationsStepId, title: 'Notifications', summary: isAndroid ? androidNotificationsUnavailable : notificationSummary },
 ];
 
 const setupFormId = 'setup-step-form';

@@ -10,6 +10,9 @@
     "esbuild": true
   },
   "workspaces": ["server", "client"],
+  "overrides": {
+    "@capacitor/cli": { "tar": "8.1.0" }
+  },
   "scripts": {
     "build": "npm run build --workspaces",
     "start": "node server/dist/main.js",

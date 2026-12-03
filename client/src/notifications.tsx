@@ -1,9 +1,11 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { requestError, requireJson, useAction, type ApiRequest } from './api';
+import { isAndroid } from './native';
 import { automaticDialogBlockers, Button, Feedback, Setting } from './ui';
 
 const workerPath = '/notification-worker.js';
+export const androidNotificationsUnavailable = 'Notifications are not available in the Android app yet.';
 export const notificationSummary = 'Want a heads-up when someone messages you, needs your RSVP, or a meetup is about to start? Choose what you’d like to hear about. You can change these anytime in Profile Settings.';
 
 const groups = [
@@ -105,6 +107,7 @@ declare global {
 }
 
 export function pushUnavailable() {
+  if (isAndroid) return androidNotificationsUnavailable;
   if (navigator.standalone === false && !matchMedia('(display-mode: standalone)').matches) {
     return 'To get notifications on this device, add Virtue Crew to your Home Screen and open it from there.';
   }
@@ -115,6 +118,7 @@ export function pushUnavailable() {
 }
 
 export async function clearDeviceNotifications() {
+  if (isAndroid) return;
   const registration = await navigator.serviceWorker?.getRegistration(workerPath);
   if (!registration) return;
   await Promise.allSettled([
@@ -195,6 +199,10 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
 }
 
 export function NotificationSettings({ notifications, title, disabled }: { notifications: ReturnType<typeof useNotifications>; title?: boolean; disabled?: boolean }) {
+  if (isAndroid) return title ? <section className="mt-6" aria-labelledby="notifications">
+    <h2 id="notifications" tabIndex={-1}>Notifications</h2>
+    <p className="note mt-3">{androidNotificationsUnavailable}</p>
+  </section> : null;
   const { categories, setCategory, changedCategory, action, unavailable, loadError, loading, retry } = notifications;
   const controlsDisabled = disabled || Boolean(unavailable || loadError) || loading || action.pending;
   const GroupHeading = title ? 'h3' : 'h2';

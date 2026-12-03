@@ -8,6 +8,7 @@ import { requireJson, useAction, useResource } from './api';
 import type { AppContext } from './app-types';
 import { ChangelogEntries } from './changelog';
 import { ConfirmModeration } from './moderation';
+import { urls } from './native';
 import { revealNavigationLink } from './navigation.ts';
 import { localTimestamp } from './time.ts';
 import { AppVersion, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui';
@@ -400,7 +401,7 @@ function AdminSection({ section }: { section: LinkSection }) {
 function NewLink({ current, invite }: { current: GeneratedLink; invite: boolean }) {
   const [includeMessage, setIncludeMessage] = useState(true);
   const route = invite ? 'join' : 'reset';
-  const url = new URL(`/${route}/${current.token}`, window.location.origin).href;
+  const url = urls.share(`/${route}/${current.token}`);
   const withMessage = invite && includeMessage;
   const message = current.recipientName ? `Hey, ${current.recipientName}!\n\n${invitationMessage}` : invitationMessage;
   return (

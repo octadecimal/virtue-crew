@@ -5,6 +5,7 @@ import { forwardRef, useEffect, useId, useRef, useState, type ComponentPropsWith
 import { Link, type To } from 'react-router-dom';
 import { version } from '../../package.json';
 import { useAction } from './api';
+import { isAndroid, urls } from './native';
 
 export const appVersion = import.meta.env.VITE_APP_VERSION || `${version}-dev`;
 export const formEditing = '[data-release-editing]';
@@ -33,7 +34,8 @@ export function Avatar({ displayName, photoUrl, className = '', lazy = false }: 
   return (
     <span className={`avatar ${className}`} aria-hidden="true">
       {photoUrl && photoUrl !== failedUrl
-        ? <img src={photoUrl} alt="" loading={lazy ? 'lazy' : undefined} onError={() => setFailedUrl(photoUrl)} />
+        ? <img crossOrigin={isAndroid && photoUrl.startsWith('/api/') ? 'use-credentials' : undefined}
+          src={urls.photo(photoUrl)} alt="" loading={lazy ? 'lazy' : undefined} onError={() => setFailedUrl(photoUrl)} />
         : displayName.trim().split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]?.toUpperCase()).join('')}
     </span>
   );

@@ -36,7 +36,8 @@ function isApi(request: Request) {
   return /^\/api(?:\/|$)/i.test(request.path);
 }
 
-function sameOrigin(headers: IncomingHttpHeaders, protocol: string) {
+function sameOrigin(headers: IncomingHttpHeaders, protocol: string, nativeOrigin: string | undefined) {
+  if (nativeOrigin && headers.origin === nativeOrigin) return true;
   const site = headers['sec-fetch-site'];
   if (site && site !== 'same-origin') return false;
   const origin = headers.origin;
@@ -49,6 +50,12 @@ function sameOrigin(headers: IncomingHttpHeaders, protocol: string) {
 }
 
 export async function createApp(databasePath?: string, verifierPath?: string) {
+  const nativeOrigin = process.env.NATIVE_APP_ORIGIN || undefined;
+  if (nativeOrigin && nativeOrigin !== 'https://android.virtue-crew.com' &&
+    !(nativeOrigin === 'http://localhost' && process.env.NODE_ENV !== 'production')) {
+    throw new Error('NATIVE_APP_ORIGIN must be the Android app origin or the local debug origin outside production.');
+  }
+  const isNativeOrigin = (origin: string | undefined) => Boolean(nativeOrigin && origin === nativeOrigin);
   const database = await openDatabase(databasePath, await loadRootCredential(verifierPath));
   const app = await NestFactory.create<NestExpressApplication>({
     module: AppModule,
@@ -62,13 +69,24 @@ export async function createApp(databasePath?: string, verifierPath?: string) {
     response.set('X-Content-Type-Options', 'nosniff');
     response.set('Cache-Control', 'no-store');
     if (isApi(request)) {
-      if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && !sameOrigin(request.headers, request.protocol)) {
+      if (nativeOrigin) response.vary('Origin');
+      if (nativeOrigin && request.method === 'OPTIONS' && request.get('Access-Control-Request-Method') &&
+        !sameOrigin(request.headers, request.protocol, nativeOrigin)) {
+        response.status(403).json({ message: 'This request must come from the app.' });
+        return;
+      }
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && !sameOrigin(request.headers, request.protocol, nativeOrigin)) {
         response.status(403).json({ message: 'This request must come from the app.' });
         return;
       }
     }
     next();
   });
+  if (nativeOrigin) {
+    app.enableCors((request: Request, accept) => {
+      accept(null, { origin: isApi(request) && isNativeOrigin(request.headers.origin) ? nativeOrigin : false, credentials: true });
+    });
+  }
 
   const client = resolve(__dirname, '../../client/dist');
   const index = join(client, 'index.html');
@@ -91,8 +109,8 @@ export async function createApp(databasePath?: string, verifierPath?: string) {
     const protocol = trust(request.socket.remoteAddress, 0) && typeof forwarded === 'string'
       ? forwarded.split(',')[0].trim()
       : 'http';
-    return sameOrigin(request.headers, protocol);
-  });
+    return sameOrigin(request.headers, protocol, nativeOrigin);
+  }, nativeOrigin);
   app.setGlobalPrefix('api');
   return app;
 }

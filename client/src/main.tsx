@@ -1,4 +1,5 @@
 import { useHookstate } from '@hookstate/core';
+import { App as AndroidApp } from '@capacitor/app';
 import { CalendarDays, Clock, MessageCircle, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -16,6 +17,8 @@ import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from 
 import { FreeTime } from './free-time';
 import { MemberReminder } from './member-reminder';
 import { Meetup, Meetups, NewMeetup } from './meetups';
+import { isAndroid, nativeResume, openExternalAnchor } from './native';
+import { androidBackAction } from './native-urls';
 import { revealNavigationLink, setupRedirect } from './navigation.ts';
 import { NotificationPrompt } from './notifications';
 import { PrivacyPolicy } from './privacy-policy';
@@ -147,6 +150,27 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
   const focusContent = () => main.current?.focus({ preventScroll: true });
 
   useEffect(() => {
+    if (!isAndroid) return;
+    let check: AbortController | undefined;
+    function resume() {
+      check?.abort();
+      const { signal } = check = new AbortController();
+      void api<Member>('/me', { signal }).then(current => {
+        if (signal.aborted || !current) return;
+        if (current.id !== member.id || current.username !== member.username) setMember(current);
+        else crew.refresh();
+      }).catch(() => {
+        // The authenticated API clears an expired session.
+      });
+    }
+    window.addEventListener(nativeResume, resume);
+    return () => {
+      check?.abort();
+      window.removeEventListener(nativeResume, resume);
+    };
+  }, [api, crew.refresh, member.id, member.username, setMember]);
+
+  useEffect(() => {
     setSaveNotice(null);
   }, [setup]);
 
@@ -210,7 +234,7 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
   }, [section]);
 
   const context: AppContext = { member, setMember, api, crew, focusContent, showSaveSuccess };
-  const releaseUpdate = <ReleaseUpdate paused={setup} />;
+  const releaseUpdate = !isAndroid && <ReleaseUpdate paused={setup} />;
   if (setup) return <>{releaseUpdate}<Outlet context={context} /></>;
 
   return (
@@ -236,8 +260,8 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
         focusContent();
       }} />}
       {!member.setupRequired && !member.setupOnNextOpen && <MemberReminder api={api} memberId={member.id} focusContent={focusContent} />}
-      <NotificationPrompt api={api} memberId={member.id} paused={member.setupRequired || member.setupOnNextOpen ||
-        (pathname === '/profile' && hash === '#notifications')} />
+      {!isAndroid && <NotificationPrompt api={api} memberId={member.id} paused={member.setupRequired || member.setupOnNextOpen ||
+        (pathname === '/profile' && hash === '#notifications')} />}
     </>
   );
 }
@@ -361,4 +385,12 @@ function CrewMember() {
 
 const root = document.getElementById('root');
 if (!root) throw new Error('The application root is missing.');
+if (isAndroid) {
+  document.addEventListener('click', openExternalAnchor);
+  void AndroidApp.addListener('resume', () => window.dispatchEvent(new Event(nativeResume)));
+  void AndroidApp.addListener('backButton', ({ canGoBack }) => {
+    if (androidBackAction(canGoBack, window.history.state?.idx) === 'back') window.history.back();
+    else void AndroidApp.minimizeApp();
+  });
+}
 createRoot(root).render(<BrowserRouter><App /></BrowserRouter>);

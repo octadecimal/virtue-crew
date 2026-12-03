@@ -1,0 +1,71 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace = "com.virtuecrew.app"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "com.virtuecrew.app"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "1.0"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+        }
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def debug = variant.buildType == 'debug'
+        def name = variant.name.capitalize()
+        def checkAssets = tasks.register("verify${name}WebAssets") {
+            doLast {
+                def configFile = file('src/main/assets/capacitor.config.json')
+                if (!configFile.isFile() || !file('src/main/assets/public/index.html').isFile()) {
+                    throw new GradleException('Build and sync the Android web assets first.')
+                }
+                def config = new groovy.json.JsonSlurper().parse(configFile)
+                if (config.webDir != (debug ? 'dist-android-debug' : 'dist-android') ||
+                    config.server.hostname != (debug ? 'localhost' : 'android.virtue-crew.com') ||
+                    config.server.androidScheme != (debug ? 'http' : 'https') ||
+                    config.server.url || config.server.allowNavigation || config.server.cleartext) {
+                    throw new GradleException("Sync bundled web assets for the ${variant.name} variant before building.")
+                }
+            }
+        }
+        tasks.matching { it.name == "merge${name}Assets" }.configureEach { dependsOn(checkAssets) }
+    }
+}

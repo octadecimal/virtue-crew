@@ -3774,6 +3774,88 @@ function chatSocket(t: TestContext, call: Call, cookie: Session, headers = {}, t
   return socket;
 }
 
+test('configured Android origin receives credentialed HTTP, SSE, photo and chat access only with a valid session', async t => {
+  const native = 'https://android.virtue-crew.com';
+  const previous = process.env.NATIVE_APP_ORIGIN;
+  const previousTrust = process.env.TRUST_PROXY;
+  process.env.NATIVE_APP_ORIGIN = native;
+  process.env.TRUST_PROXY = '1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.NATIVE_APP_ORIGIN;
+    else process.env.NATIVE_APP_ORIGIN = previous;
+    if (previousTrust === undefined) delete process.env.TRUST_PROXY;
+    else process.env.TRUST_PROXY = previousTrust;
+  });
+  const { call } = await fixture(t);
+  const headers = { Origin: native, 'Sec-Fetch-Site': 'same-site', 'X-Forwarded-Proto': 'https' };
+  const preflight = { ...headers, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type,x-activity-member-id' };
+  const checkCors = (response: { headers: Headers }) => {
+    assert.equal(response.headers.get('access-control-allow-origin'), native);
+    assert.equal(response.headers.get('access-control-allow-credentials'), 'true');
+    assert.match(response.headers.get('vary') ?? '', /\bOrigin\b/i);
+  };
+  const options = await call('/auth/login', { method: 'OPTIONS', headers: preflight });
+  assert.equal(options.status, 204);
+  checkCors(options);
+  assert.match(options.headers.get('access-control-allow-methods') ?? '', /\bPOST\b/);
+  assert.match(options.headers.get('access-control-allow-headers') ?? '', /\bx-activity-member-id\b/i);
+  const login = await call('/auth/login', { method: 'POST', headers, body: adminCredentials });
+  assert.equal(login.status, 204);
+  checkCors(login);
+  const flags = login.headers.get('set-cookie') ?? '';
+  assert.match(flags, /HttpOnly; Secure; SameSite=Lax/i);
+  assert.doesNotMatch(flags, /\bDomain=/i);
+  const cookie = required(login.cookie);
+  for (const invalid of [undefined, 'virtue_session=invalid']) {
+    const denied = await call('/me', { headers, cookie: invalid });
+    assert.equal(denied.status, 401);
+    checkCors(denied);
+  }
+  assert.equal((await call('/me', { headers, cookie })).status, 200);
+  const events = await call('/meetups/events', { headers, cookie });
+  assert.equal(events.status, 200);
+  checkCors(events);
+  await events.data.cancel();
+  const photo = (await sharp({ create: { width: 80, height: 80, channels: 3, background: 'red' } }).jpeg().toBuffer()).toString('base64');
+  const posted = await call('/chat/crew/messages', { method: 'POST', headers, cookie, body: { photo, clientId: 'native-photo' } });
+  assert.equal(posted.status, 201);
+  const photoPath = required(posted.data.photoUrl).slice('/api'.length);
+  const image = await call(photoPath, { headers, cookie });
+  assert.equal(image.status, 200);
+  assert.equal(image.headers.get('cross-origin-resource-policy'), 'same-origin');
+  checkCors(image);
+  assert.equal((await call(photoPath, { headers })).status, 401);
+  for (const transport of ['websocket', 'polling']) {
+    const socket = chatSocket(t, call, cookie, headers, transport);
+    const connected = socketOnce(socket, 'connect', { signal: AbortSignal.timeout(3000) });
+    socket.connect();
+    await connected;
+    socket.disconnect();
+  }
+  const engine = await fetch(`${call.origin}${chatPath}/?EIO=4&transport=polling`, { headers: { ...headers, Cookie: cookie } });
+  assert.equal(engine.status, 200);
+  checkCors(engine);
+  await engine.text();
+  assert.equal((await call('/auth/logout', { method: 'POST', cookie, headers: { 'Sec-Fetch-Site': 'same-site' } })).status, 403);
+  for (const origin of ['https://other.virtue-crew.com', 'https://external.example', 'null', '']) {
+    const invalid = { ...headers, Origin: origin };
+    assert.equal((await call('/auth/login', { method: 'OPTIONS', headers: { ...preflight, ...invalid } })).status, 403);
+    const denied = await call('/auth/logout', { method: 'POST', cookie, headers: invalid });
+    assert.equal(denied.status, 403);
+    assert.equal(denied.headers.get('access-control-allow-origin'), null);
+    const socket = chatSocket(t, call, cookie, invalid);
+    const rejected = socketOnce(socket, 'connect_error', { signal: AbortSignal.timeout(3000) });
+    socket.connect();
+    await rejected;
+  }
+  const anonymous = chatSocket(t, call, undefined, headers);
+  const rejected = socketOnce(anonymous, 'connect_error', { signal: AbortSignal.timeout(3000) });
+  anonymous.connect();
+  await rejected;
+  assert.equal((await call('/auth/logout', { method: 'POST', cookie, headers })).status, 204);
+  assert.equal((await call('/me', { headers, cookie })).status, 401);
+});
+
 test('joining adds one live crew chat notice using the member’s public name', async t => {
   const { call, admin, path } = await fixture(t, { pausePush: true });
   const crew = '/chat/crew/messages';

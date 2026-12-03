@@ -20,7 +20,7 @@ const notificationWorker: Plugin = {
     });
   },
   async buildStart() {
-    if (this.environment.config.command !== 'build') return;
+    if (this.environment.config.command !== 'build' || this.environment.config.mode.startsWith('android')) return;
     this.addWatchFile(notificationWorkerSource);
     this.emitFile({ type: 'asset', fileName: workerName, source: await notificationWorkerCode() });
   },

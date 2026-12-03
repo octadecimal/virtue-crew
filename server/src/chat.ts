@@ -191,11 +191,12 @@ export class ChatNotices implements OnModuleDestroy {
 
   constructor(private readonly accounts: Accounts) {}
 
-  attach(server: HttpServer, sameOrigin: (request: IncomingMessage) => boolean) {
+  attach(server: HttpServer, sameOrigin: (request: IncomingMessage) => boolean, nativeOrigin?: string) {
     const io = this.io = new Server(server, {
       path: '/api/chat/socket.io',
       serveClient: false,
       maxHttpBufferSize: 1024,
+      cors: nativeOrigin ? { origin: (origin, accept) => accept(null, origin === nativeOrigin), credentials: true } : undefined,
       allowRequest: (request, allow) => {
         void this.accounts.asMember(request, async () => allow(null, true))
           .catch(() => allow('Sign in to continue.', false));

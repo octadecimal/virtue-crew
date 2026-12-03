@@ -4,6 +4,7 @@ import { Link, NavLink, Outlet, useMatch, useOutletContext, useParams } from 're
 import { CalendarDays, Ellipsis, ImagePlus, Pencil, Plus, Reply, Send, SmilePlus, Trash2, X } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
 import { newClientId, requestError, requireJson, sessionChangeKey, useResource, type ApiRequest, type RequestOptions } from './api';
+import { isAndroid, nativeResume, urls } from './native';
 import type { AppContext, CrewMember, Member, SetMember } from './app-types';
 import { BioReminder } from './bio-reminder';
 import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
@@ -152,7 +153,9 @@ export function Chat() {
   }, [verified, peerId, existingThread, peer, refreshCrew]);
 
   useEffect(() => {
-    const socket: Socket<ChatServerEvents, ChatClientEvents> = io({ path: '/api/chat/socket.io', autoConnect: false, auth: { memberId } });
+    const socket: Socket<ChatServerEvents, ChatClientEvents> = io(urls.apiOrigin, {
+      path: '/api/chat/socket.io', autoConnect: false, auth: { memberId }, withCredentials: isAndroid,
+    });
     let check: AbortController | undefined;
     let identityVerified = false;
     const reportFocus = () => {
@@ -235,6 +238,7 @@ export function Chat() {
     socket.on('chat:history-revision', reviseHistory);
     window.addEventListener('offline', suspend);
     window.addEventListener('online', online);
+    if (isAndroid) window.addEventListener(nativeResume, online);
     window.addEventListener('storage', sessionChanged);
     window.addEventListener('focus', reportFocus);
     window.addEventListener('blur', reportFocus);
@@ -253,6 +257,7 @@ export function Chat() {
       updates.removeEventListener('read', refresh);
       window.removeEventListener('offline', suspend);
       window.removeEventListener('online', online);
+      if (isAndroid) window.removeEventListener(nativeResume, online);
       window.removeEventListener('storage', sessionChanged);
       window.removeEventListener('focus', reportFocus);
       window.removeEventListener('blur', reportFocus);
@@ -1148,7 +1153,7 @@ function ChatQuoteText({ quote, composing = false, excerptId }: { quote: ReplyQu
   if (quote.deleted) return <span className="chat-message-tombstone">Message deleted</span>;
   return (
     <>
-      {quote.photoUrl && <img src={quote.photoUrl} alt="" />}
+      {quote.photoUrl && <img crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(quote.photoUrl)} alt="" />}
       <span className="chat-quote-text">
         <strong>{composing ? `Replying to ${quote.displayName}` : quote.displayName}</strong>
         <span id={excerptId} dir="auto">{quote.excerpt || 'Photo'}</span>
@@ -1402,7 +1407,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
       )}
       {!deletedAt && message.photoUrl && <>
         <button ref={photoTrigger} type="button" className="chat-photo-button" aria-label="View photo" onClick={() => setViewPhoto(true)}>
-          <img src={message.photoUrl} alt="Chat attachment" />
+          <img crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(message.photoUrl)} alt="Chat attachment" />
         </button>
         {viewPhoto && <PhotoViewer src={message.photoUrl} onClose={() => { setViewPhoto(false); requestAnimationFrame(() => photoTrigger.current?.focus({ preventScroll: true })); }} />}
       </>}
@@ -1510,7 +1515,7 @@ function PhotoViewer({ src, onClose }: { src: string; onClose: () => void }) {
   }, []);
   return <dialog ref={dialog} className="chat-photo-viewer" aria-label="Photo viewer" onClose={onClose}
     onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
-    <img src={src} alt="Chat attachment enlarged" />
+    <img crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(src)} alt="Chat attachment enlarged" />
     <button type="button" className="chat-photo-close" aria-label="Close photo" title="Close photo" onClick={() => dialog.current?.close()}><X aria-hidden="true" /></button>
   </dialog>;
 }

@@ -55,6 +55,74 @@ Point `DB_PATH` at a disposable local SQLite database and set `$env:DEMO_SCENARI
 
 Use **Admin → Developer → Remove seeded data** to clear tracked demo data and stay signed in as the root admin. The result lists demo accounts and meetups retained because of later crew activity. Retained accounts that used the demo password need a reset link from **Admin → Members**. Older demo loads lack tracking. Use **Reset database** for those only if all crew data can be deleted.
 
+## Run the bundled Android app locally
+
+Use Node 24, JDK 21, the Android SDK platform 36 and current platform-tools (`adb`). Capacitor 8 uses Gradle 8.14.3 and Android Gradle Plugin 8.13.0, with a minimum Android API of 24. The checked-in Gradle wrapper selects the Gradle version. On Windows, make sure `JAVA_HOME` and `ANDROID_HOME` point to your installed JDK and SDK.
+
+Run these PowerShell commands from the repository root. Start with port 38473 free on the host and with an authorized Android device attached. If several devices are attached, select the test device with `adb -s <serial>`.
+
+```powershell
+npm ci
+npm run build
+npm run build:android:debug -w client
+$env:VIRTUE_CREW_ANDROID_DEBUG = '1'
+npm exec -w client -- cap sync android
+Remove-Item Env:VIRTUE_CREW_ANDROID_DEBUG
+Push-Location client/android
+.\gradlew.bat :app:assembleDebug
+Pop-Location
+```
+
+Start the backend in a dedicated PowerShell session with a fresh database. The fixture helper creates only fake members, meetups and profile photos. The backend stays up until you stop this process.
+
+```powershell
+$androidData = Join-Path (Get-Location) "data/android-$(New-Guid)"
+$env:DB_PATH = Join-Path $androidData 'crew.sqlite'
+$env:HOST = '127.0.0.1'
+$env:PORT = '38473'
+$env:NODE_ENV = 'development'
+$env:NATIVE_APP_ORIGIN = 'http://localhost'
+$env:DEMO_SCENARIOS = '1'
+Remove-Item Env:ROOT_ADMIN_VERIFIER_FILE, Env:DAILY_API_KEY, Env:TRUST_PROXY -ErrorAction SilentlyContinue
+node -e 'const {openDatabase}=require("./server/dist/database"); const {databaseScenarios}=require("./server/dist/database-scenarios"); (async()=>{ const db=await openDatabase(); try { await db.run(await databaseScenarios()[0].prepare("test")); } finally { await db.onApplicationShutdown(); } })().catch(error=>{ console.error(error); process.exitCode=1; })'
+if ($LASTEXITCODE -ne 0) { throw 'Could not create the Android demo database.' }
+npm start
+```
+
+Check [local health](http://127.0.0.1:38473/api/health), then run these commands once from the repository root. The debug package ID is `com.virtuecrew.app.debug`. If you own an earlier installation of this debug package, use `adb install -r` to replace its APK while keeping its data.
+
+```powershell
+adb reverse --no-rebind tcp:38473 tcp:38473
+adb install client/android/app/build/outputs/apk/debug/app-debug.apk
+adb shell am start -n com.virtuecrew.app.debug/com.virtuecrew.app.MainActivity
+```
+
+1. Sign in as `demo01` with password `test`. Force-stop and reopen the debug app. It should open signed in.
+2. Use `demo02` with password `test` in a separate browser profile at [the local website](http://127.0.0.1:38473/). Send a message with a photo while the phone is on Chat. The message and photo should appear without a reload. Open Crew and verify the demo portraits load.
+3. Open the phone's Meetups list and change a meetup title from a browser session signed in as its organizer or as `demo01`. The title should update on the phone. Copy its link and verify it starts with `https://www.virtue-crew.com/meetups/`. Debug builds also use the public website for invitation and reset links.
+4. Return from the Android home screen, use Back to return to an earlier app page, then sign out from **Profile → Account**. The app should return to Sign in and stay signed out after reopening. **Profile → Notifications** shows that Android notifications are unavailable.
+
+Stop the backend with Ctrl+C in its dedicated session. If you added the reverse rule for this run, remove it with `adb reverse --remove tcp:38473`.
+
+### Android release configuration
+
+The release app is **Virtue Crew** (`com.virtuecrew.app`). It loads bundled assets at the virtual WebView origin `https://android.virtue-crew.com` and uses `https://www.virtue-crew.com` for API traffic and public links. Reserve the virtual hostname exclusively for the WebView. Serving a website there would give that website the same browser origin as the app.
+
+When enabling the Android client on the HTTPS backend, set `NATIVE_APP_ORIGIN=https://android.virtue-crew.com`. This permits credentialed API and Socket.IO requests from that exact origin. Keep the existing trusted proxy configuration so HTTPS sessions retain the `Secure` flag. Both variants use host-only `HttpOnly; SameSite=Lax` session cookies. The debug-only origin is accepted outside production and the Android debug network policy permits cleartext only to localhost.
+
+Build an unsigned release APK for inspection with the following commands. Gradle checks that the synced web configuration matches the requested build variant.
+
+```powershell
+Remove-Item Env:VIRTUE_CREW_ANDROID_DEBUG -ErrorAction SilentlyContinue
+npm run build:android -w client
+npm exec -w client -- cap sync android
+Push-Location client/android
+.\gradlew.bat :app:assembleRelease
+Pop-Location
+```
+
+Native push, Firebase configuration, release signing and Play distribution are later milestones.
+
 ## Run with Docker
 
 From the repository root, build one image for the app and API. Generate the changelog from the current checkout before each image build so the Docker context can exclude Git metadata. Use a named volume for the SQLite database so the data survives container replacement. These commands publish the app on the host’s loopback address.
