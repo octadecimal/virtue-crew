@@ -600,8 +600,8 @@
     @apply min-w-0 flex-1;
   }
 
-  .chat-poll-form > .hint {
-    @apply mt-3;
+  .chat-poll-form > .hint + .hint {
+    @apply mt-2;
   }
 
   .chat-poll {

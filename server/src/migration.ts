@@ -855,3 +855,15 @@ export class ChatPolls1760000000028 implements MigrationInterface {
     await db.query('DROP TABLE chat_polls');
   }
 }
+
+export class ChatPollResultVisibility1760000000029 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    // Existing polls already displayed live results.
+    await db.query(`ALTER TABLE chat_polls ADD COLUMN show_results_while_open INTEGER NOT NULL DEFAULT 1
+      CHECK (show_results_while_open IN (0, 1))`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_polls DROP COLUMN show_results_while_open');
+  }
+}

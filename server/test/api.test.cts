@@ -2,6 +2,7 @@ const assert: typeof import('node:assert/strict') = require('node:assert/strict'
 const { once }: typeof import('node:events') = require('node:events');
 const { io }: typeof import('socket.io-client') = require('socket.io-client');
 const { execFileSync }: typeof import('node:child_process') = require('node:child_process');
+const { createHash }: typeof import('node:crypto') = require('node:crypto');
 const { mkdtemp, rm, writeFile }: typeof import('node:fs/promises') = require('node:fs/promises');
 const { tmpdir }: typeof import('node:os') = require('node:os');
 const { dirname, join }: typeof import('node:path') = require('node:path');
@@ -1265,14 +1266,15 @@ test('upgrading chat and released databases applies only their missing migration
   const featurePreview = [...activityRelease, virtualMeetups];
   const boundariesRelease = [...featurePreview, ...masterRelease.slice(activityRelease.length), 'MemberBoundaries1760000000026'];
   const notificationTimingRelease = [...boundariesRelease, 'DeviceNotificationTiming1760000000027'];
-  const current = [...notificationTimingRelease, 'ChatPolls1760000000028'];
+  const pollsRelease = [...notificationTimingRelease, 'ChatPolls1760000000028'];
+  const current = [...pollsRelease, 'ChatPollResultVisibility1760000000029'];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
     [...released, joinNotices, activity, mentions, photos], [...released, joinNotices, activity, reactions],
     [...released, joinNotices, activity, mentions, photos, reactions], [...released, joinNotices, activity, lastActive], masterMigrations.slice(0, -1), masterMigrations,
     recent, scheduleRelease, chatRepliesRelease, preview, deviceCheckinRelease, masterRelease, featurePreview, boundariesRelease,
-    notificationTimingRelease, current,
+    notificationTimingRelease, pollsRelease, current,
     [...activityRelease, legacyReminders]]) {
     const missing = current.filter(name => !applied.includes(name));
     const hasLegacyReminders = applied.includes(legacyReminders);
@@ -4352,16 +4354,19 @@ test('chat polls publish a trimmed question and choices as a message', async t =
     { body: ' ' }, { body: 'x'.repeat(2001) }, { pollOptions: {} }, { pollOptions: ['One'] },
     { pollOptions: Array.from({ length: 7 }, (_, index) => String(index)) }, { pollOptions: ['Yes', '  yes '] },
     { pollOptions: ['Yes', ' '] }, { pollOptions: ['Yes', 2] }, { pollOptions: ['Yes', 'x'.repeat(121)] },
-    { photo: 'photo' }, { meetupId: 1 },
+    { photo: 'photo' }, { meetupId: 1 }, { showResultsWhileOpen: 'false' }, { showResultsWhileOpen: null },
+    { pollOptions: undefined, showResultsWhileOpen: true },
   ]) assert.equal((await send(invalid)).status, 400);
   const sent = await send();
   assert.equal(sent.status, 201);
   assert.equal(sent.data.body, 'Weekend plans?');
   assert.deepEqual(sent.data.poll, {
-    options: [{ id: 1, label: 'Yes', count: 0 }, { id: 2, label: 'No', count: 0 }],
-    selectedOptionId: null, closedAt: null, revision: 0,
+    options: [{ id: 1, label: 'Yes' }, { id: 2, label: 'No' }],
+    selectedOptionId: null, closedAt: null, revision: 0, totalVotes: 0, showResultsWhileOpen: false,
   });
   assert.deepEqual((await send()).data, sent.data);
+  assert.deepEqual((await send({ showResultsWhileOpen: false })).data, sent.data);
+  assert.equal((await send({ showResultsWhileOpen: true })).status, 409);
   assert.equal((await send({ pollOptions: ['Yes', 'Maybe'] })).status, 409);
   assert.equal((await send({ pollOptions: undefined })).status, 409);
   const message = `${crew}/${sent.data.id}` as const;
@@ -4370,6 +4375,41 @@ test('chat polls publish a trimmed question and choices as a message', async t =
   assert.equal(reply.status, 201);
   assert.ok(reply.data.replyTo && !reply.data.replyTo.deleted);
   assert.equal(reply.data.replyTo.excerpt, 'Weekend plans?');
+});
+
+test('migrated chat polls keep live results and accept legacy retries', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-poll-migration-'));
+  const path = join(directory, 'test.sqlite');
+  const previous = await new DataSource({
+    type: 'better-sqlite3', database: path, migrationsRun: true,
+    migrations: Object.values(migrationTypes).filter(migration => migration !== migrationTypes.ChatPollResultVisibility1760000000029),
+  }).initialize();
+  const crew = '/chat/crew/messages';
+  const body = { body: 'Existing poll?', clientId: 'existing-poll', pollOptions: ['Yes', 'No'] };
+  try {
+    await seedLegacyAdmin(previous);
+    const fingerprint = createHash('sha256').update(JSON.stringify([body.body, body.pollOptions])).digest('hex');
+    await previous.query(`INSERT INTO chat_messages(id, sender_id, client_id, body, original_body_hash, created_at)
+      VALUES (42, 1, ?, ?, ?, ?)`, [body.clientId, body.body, `poll:${fingerprint}`, Date.now()]);
+    await previous.query('INSERT INTO chat_polls(message_id, options_json) VALUES (42, ?)', [JSON.stringify(body.pollOptions)]);
+    await previous.query('INSERT INTO chat_poll_votes(message_id, member_id, option_id) VALUES (42, 1, 2)');
+  } finally {
+    await previous.destroy();
+  }
+  const call = await start(t, path, directory);
+  const { cookie } = await call('/auth/login', { method: 'POST', body: adminCredentials });
+  const migrated = await call(`${crew}/42/poll`, { cookie });
+  assert.equal(migrated.status, 200);
+  assert.deepEqual(migrated.data.poll, {
+    options: [{ id: 1, label: 'Yes', count: 0 }, { id: 2, label: 'No', count: 1 }],
+    selectedOptionId: 2, closedAt: null, revision: 1, totalVotes: 1, showResultsWhileOpen: true,
+  });
+  for (const showResultsWhileOpen of [undefined, true]) {
+    const retried = await call(crew, { method: 'POST', cookie, body: { ...body, showResultsWhileOpen } });
+    assert.equal(retried.status, 201);
+    assert.deepEqual(retried.data, migrated.data);
+  }
+  assert.equal((await call(crew, { method: 'POST', cookie, body: { ...body, showResultsWhileOpen: false } })).status, 409);
 });
 
 test('chat poll voting is private, idempotent and serialized with closing', async t => {
@@ -4400,26 +4440,29 @@ test('chat poll voting is private, idempotent and serialized with closing', asyn
   assert.equal(firstVote.status, 200);
   assert.deepEqual(await notice, [{ memberIds: null, messageId: sent.data.id }]);
   assert.deepEqual(ownPoll(firstVote.data.poll), {
-    options: [{ id: 1, label: 'Yes', count: 1 }, { id: 2, label: 'No', count: 0 }],
-    selectedOptionId: 1, closedAt: null, revision: 1,
+    options: [{ id: 1, label: 'Yes' }, { id: 2, label: 'No' }],
+    selectedOptionId: 1, closedAt: null, revision: 1, totalVotes: 1, showResultsWhileOpen: false,
   });
   assert.deepEqual((await vote(1)).data, firstVote.data);
   const creator = await read(admin);
   assert.deepEqual(creator.data.poll, { ...firstVote.data.poll, selectedOptionId: null });
   const history = await call(crew, { cookie: admin });
   assert.deepEqual(history.data.find(row => row.id === sent.data.id), creator.data);
+  assert.deepEqual((await call(crew, { cookie: peer })).data.find(row => row.id === sent.data.id), firstVote.data);
   const reaction = socketOnce(authorSocket, 'chat:updated', { signal: AbortSignal.timeout(3000) });
   const reacted = await call(`${message}/reactions/👍`, { method: 'PUT', cookie: peer });
-  assert.equal(reacted.data.poll?.selectedOptionId, 1);
+  assert.deepEqual(reacted.data.poll, firstVote.data.poll);
   const { poll: _privatePoll, ...publicMessage } = reacted.data;
   assert.deepEqual(await reaction, [{ memberIds: null, message: publicMessage }]);
 
   authorSocket.disconnect();
   const revised = ownPoll((await vote(2)).data.poll);
-  assert.deepEqual(revised.options.map(option => option.count), [0, 1]);
+  assert.deepEqual(revised.options, firstVote.data.poll?.options);
+  assert.equal(revised.totalVotes, 1);
   assert.equal(revised.selectedOptionId, 2);
   const withdrawn = ownPoll((await vote(null)).data.poll);
-  assert.deepEqual(withdrawn.options.map(option => option.count), [0, 0]);
+  assert.deepEqual(withdrawn.options, firstVote.data.poll?.options);
+  assert.equal(withdrawn.totalVotes, 0);
   assert.equal(withdrawn.selectedOptionId, null);
   const reconnected = online();
   authorSocket.connect();
@@ -4434,6 +4477,7 @@ test('chat poll voting is private, idempotent and serialized with closing', asyn
   assert.ok(final.closedAt !== null);
   const included = racingVote.status === 200;
   assert.deepEqual(final.options.map(option => option.count), [Number(!included), Number(included)]);
+  assert.equal(final.totalVotes, 1);
   assert.equal(final.selectedOptionId, included ? 2 : 1);
   assert.equal(final.revision, selected.revision + 1 + Number(included));
   assert.equal((await vote(1)).status, 409);
@@ -4453,10 +4497,12 @@ test('direct polls honor thread boundaries and clean up deleted voters and polls
   const reverse = '/chat/dm/1/messages';
   const crew = '/chat/crew/messages';
   const create = (target: ChatPath, clientId: string, pollOptions = ['Saturday', 'Sunday']) => call(target, {
-    method: 'POST', cookie: admin, body: { body: 'Which day?', pollOptions, clientId },
+    method: 'POST', cookie: admin, body: { body: 'Which day?', pollOptions, clientId, showResultsWhileOpen: true },
   });
   const sent = await create(dm, 'direct-poll');
   assert.equal(sent.status, 201);
+  assert.equal(sent.data.poll?.showResultsWhileOpen, true);
+  assert.deepEqual(sent.data.poll?.options.map(option => option.count), [0, 0]);
   const direct = `${dm}/${sent.data.id}/poll` as const;
   const peerPoll = `${reverse}/${sent.data.id}/poll` as const;
   const socket = chatSocket(t, call, outsider, { Origin: call.origin });
@@ -4471,6 +4517,7 @@ test('direct polls honor thread boundaries and clean up deleted voters and polls
   assert.equal((await call(`${crew}/${sent.data.id}/poll`, { cookie: admin })).status, 404);
   const directVote = await call(`${peerPoll}/vote`, { method: 'PUT', cookie: peer, body: { optionId: 1 } });
   assert.equal(directVote.data.poll?.selectedOptionId, 1);
+  assert.equal(directVote.data.poll?.totalVotes, 1);
   assert.equal((await call(direct, { cookie: admin })).data.poll?.selectedOptionId, null);
   assert.equal((await call('/me/blocks/2', { method: 'PUT', cookie: admin, body: { ownerId: 1 } })).status, 204);
   assert.equal((await create(dm, 'blocked-poll')).status, 403);

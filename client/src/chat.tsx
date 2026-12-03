@@ -24,10 +24,12 @@ const reactionOptions = [
 type Emoji = typeof reactionOptions[number][0];
 type Reaction = { emoji: Emoji; members: { memberId: number; displayName: string }[] };
 type Poll = {
-  options: { id: number; label: string; count: number }[];
+  options: { id: number; label: string; count?: number }[];
   selectedOptionId: number | null;
   closedAt: number | null;
   revision: number;
+  showResultsWhileOpen: boolean;
+  totalVotes: number;
 };
 
 type Mention = { start: number; end: number; memberId: number | null };
@@ -91,7 +93,7 @@ type Author = Pick<Message, 'id' | 'displayName'> & { trigger: HTMLButtonElement
 type Mutate = (id: number, method: 'PATCH' | 'DELETE', body?: { body?: string; reason?: string }) => Promise<void>;
 type ReactToMessage = (id: number, emoji: Emoji, selected: boolean) => Promise<void>;
 type ChangePoll = (id: number, optionId?: number | null) => Promise<void>;
-type CreatePoll = (body: string, pollOptions: string[], clientId: string) => Promise<void>;
+type CreatePoll = (draft: { body: string; pollOptions: string[]; showResultsWhileOpen: boolean; clientId: string }) => Promise<void>;
 
 class ChatMessageEvent extends CustomEvent<ChatUpdate> {
   constructor(detail: ChatUpdate) { super('message', { detail }); }
@@ -417,8 +419,10 @@ function ChatMemberSearch({ members, viewerId, error, refresh, onClose }: {
 function ChatPollForm({ createPoll, onClose }: { createPoll: CreatePoll; onClose: () => void }) {
   const [question, setQuestion] = useState('');
   const [options, setOptions] = useState([{ id: 1, label: 'Yes' }, { id: 2, label: 'No' }]);
+  const [showResultsWhileOpen, setShowResultsWhileOpen] = useState(false);
   const nextId = useRef(3);
   const optionField = useId();
+  const visibilityHint = useId();
   const attempt = useRef<{ content: string; clientId: string } | null>(null);
   const action = useAction();
   const labels = options.map(option => option.label.trim());
@@ -432,9 +436,9 @@ function ChatPollForm({ createPoll, onClose }: { createPoll: CreatePoll; onClose
       if (!valid) return;
       void action.run(async () => {
         const body = question.trim();
-        const content = JSON.stringify([body, labels]);
+        const content = JSON.stringify([body, labels, showResultsWhileOpen]);
         if (attempt.current?.content !== content) attempt.current = { content, clientId: newClientId() };
-        await createPoll(body, labels, attempt.current.clientId);
+        await createPoll({ body, pollOptions: labels, showResultsWhileOpen, clientId: attempt.current.clientId });
         close();
       });
     }}>
@@ -460,6 +464,12 @@ function ChatPollForm({ createPoll, onClose }: { createPoll: CreatePoll; onClose
           <Plus aria-hidden="true" />Add Option
         </Button>
       </fieldset>
+      <label className="mt-3 inline-flex min-h-10 cursor-pointer items-center gap-2 text-sm font-semibold">
+        <input type="checkbox" checked={showResultsWhileOpen} disabled={action.pending} aria-describedby={visibilityHint}
+          onChange={event => setShowResultsWhileOpen(event.target.checked)} />
+        Show results while voting is open
+      </label>
+      <p className="hint" id={visibilityHint}>When unchecked, results appear when the poll closes.</p>
       <p className="hint">Individual votes aren’t shown to other members.</p>
       {duplicate && <p className="text-error" role="status">Poll options must be distinct.</p>}
       {action.error && <Feedback action={action} showPending={false} />}
@@ -1157,8 +1167,8 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
     if (!signal.aborted) applyMessage(message);
   };
 
-  const createPoll: CreatePoll = async (body, pollOptions, clientId) => {
-    await api(path, { method: 'POST', body: { body, pollOptions, clientId }, signal: controller.current?.signal });
+  const createPoll: CreatePoll = async body => {
+    await api(path, { method: 'POST', body, signal: controller.current?.signal });
     notify();
   };
 
@@ -1346,7 +1356,7 @@ function ChatPollCard({ poll, blocked, owned, onChange }: {
   const action = useAction();
   const card = useRef<HTMLDivElement>(null);
   const closed = poll.closedAt !== null;
-  const total = poll.options.reduce((sum, option) => sum + option.count, 0);
+  const { totalVotes: total } = poll;
   const unavailable = blocked || closed || action.pending;
   const change = (optionId?: number | null) => action.run(async () => {
     await onChange(optionId);
@@ -1358,19 +1368,20 @@ function ChatPollCard({ poll, blocked, owned, onChange }: {
       {poll.options.map(({ id, label, count }) => {
         const selected = id === poll.selectedOptionId;
         return <button key={id} type="button" className="chat-poll-option" aria-pressed={selected}
-          aria-label={`${label}, ${count} ${count === 1 ? 'vote' : 'votes'}`} aria-disabled={unavailable || undefined}
+          aria-label={count === undefined ? label : `${label}, ${count} ${count === 1 ? 'vote' : 'votes'}`} aria-disabled={unavailable || undefined}
           onClick={() => { if (!unavailable && !selected) void change(id); }}>
-          <span className="chat-poll-bar" aria-hidden="true" style={{ width: `${total ? (count / total) * 100 : 0}%` }} />
+          {count !== undefined && <span className="chat-poll-bar" aria-hidden="true" style={{ width: `${total ? (count / total) * 100 : 0}%` }} />}
           <span className="chat-poll-label">{selected && <Check aria-hidden="true" />}{label}</span>
-          <span className="chat-poll-count" aria-hidden="true">{count}</span>
+          {count !== undefined && <span className="chat-poll-count" aria-hidden="true">{count}</span>}
         </button>;
       })}
     </div>
+    {!closed && !poll.showResultsWhileOpen && <p className="hint mt-1">Results appear when the poll closes.</p>}
     <div className="chat-poll-footer">
       <span className="hint">{closed && 'Poll Closed · '}{total} {total === 1 ? 'vote' : 'votes'}</span>
       {!closed && !blocked && poll.selectedOptionId !== null &&
         <Button variant="quiet" disabled={action.pending} onClick={() => void change(null)}>Withdraw Vote</Button>}
-      {!closed && !blocked && owned && <ConfirmAction title="Close Poll?" description="Voting will end and everyone can still see the results."
+      {!closed && !blocked && owned && <ConfirmAction title="Close Poll?" description="Voting will end and everyone in this conversation will see the results."
         action={action} confirmLabel="Close Poll" onConfirm={() => void change()}>Close Poll</ConfirmAction>}
     </div>
     {action.error && <Feedback action={action} showPending={false} />}
@@ -2127,11 +2138,11 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, 
           <Plus aria-hidden="true" />
         </Button>
         {menuOpen && <div id={actionsId} className="chat-composer-menu">
-          <Button autoFocus variant="quiet" onClick={() => { closeActions(); fileInput.current?.click(); }}>
-            <ImagePlus aria-hidden="true" />Upload Image
-          </Button>
-          <Button variant="quiet" onClick={() => { closeActions(); setPollOpen(true); }}>
+          <Button autoFocus variant="quiet" onClick={() => { closeActions(); setPollOpen(true); }}>
             <ChartNoAxesColumn aria-hidden="true" />Create Poll
+          </Button>
+          <Button variant="quiet" onClick={() => { closeActions(); fileInput.current?.click(); }}>
+            <ImagePlus aria-hidden="true" />Upload Image
           </Button>
         </div>}
       </div>

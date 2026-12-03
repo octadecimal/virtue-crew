@@ -475,10 +475,12 @@ export class ChatController {
     const { message, thread, inserted } = await this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
       const input = object(raw);
-      if (Object.keys(input).some(field => !['body', 'clientId', 'photo', 'meetupId', 'replyToId', 'pollOptions'].includes(field))) {
+      if (Object.keys(input).some(field => !['body', 'clientId', 'photo', 'meetupId', 'replyToId', 'pollOptions', 'showResultsWhileOpen'].includes(field))) {
         throw new BadRequestException('Unknown message field.');
       }
       const options = input.pollOptions === undefined ? null : pollOptions(input.pollOptions);
+      const showResultsWhileOpen = input.showResultsWhileOpen === undefined ? false : flag(input.showResultsWhileOpen, 'Show results while voting is open');
+      if (!options && input.showResultsWhileOpen !== undefined) throw new BadRequestException('Result visibility applies to polls.');
       if (options && (input.photo !== undefined || input.meetupId !== undefined)) {
         throw new BadRequestException('A poll cannot include a photo or meetup.');
       }
@@ -486,7 +488,7 @@ export class ChatController {
       const minBody = input.photo === undefined && meetupId === null ? 1 : 0;
       const body = trimmed(input.body ?? (minBody ? undefined : ''), options ? 'Question' : 'Message', 2000, minBody);
       // Preserve the original poll identity for retries after removal.
-      const pollHash = options ? `poll:${bodyHash(JSON.stringify([body, options]))}` : null;
+      const pollHash = options ? `poll:${bodyHash(JSON.stringify([body, options, showResultsWhileOpen]))}` : null;
       const jpeg = input.photo === undefined ? null : await chatPhoto(input.photo);
       const photoHash = jpeg ? bodyHash(String(input.photo)) : null;
       const replyToId = input.replyToId === undefined ? null : id(input.replyToId);
@@ -504,7 +506,9 @@ export class ChatController {
       `, [member.id, clientId]);
       if (existing) {
         const { member_low, member_high, original_body_hash, photo_hash, ...row } = existing;
-        const matches = options ? original_body_hash === pollHash
+        // Legacy sends omitted the flag and always displayed live results.
+        const matches = options ? original_body_hash === pollHash || (input.showResultsWhileOpen !== false
+          && original_body_hash === `poll:${bodyHash(JSON.stringify([body, options]))}`)
           : original_body_hash === null ? row.body === body : original_body_hash === bodyHash(body);
         if (!matches || photo_hash !== photoHash || row.shared_meetup_id !== meetupId || row.replyToId !== replyToId ||
           member_low !== thread[0] || member_high !== thread[1]) {
@@ -533,7 +537,8 @@ export class ChatController {
         await db.query('INSERT INTO chat_photos(message_id, jpeg) VALUES (?, ?)', [row.id, jpeg]);
         row.photoUrl = `/api/chat/photos/${row.id}`;
       }
-      if (options) await db.query('INSERT INTO chat_polls(message_id, options_json) VALUES (?, ?)', [row.id, JSON.stringify(options)]);
+      if (options) await db.query('INSERT INTO chat_polls(message_id, options_json, show_results_while_open) VALUES (?, ?, ?)',
+        [row.id, JSON.stringify(options), Number(showResultsWhileOpen)]);
       const fullRow = replyToId === null ? row : await findMessage(db, row.id, thread);
       const message = options ? (await withMessageDetails(db, [fullRow], thread, member.id))[0] : toMessage(fullRow, thread);
       if (thread[0] === null) {

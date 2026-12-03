@@ -2282,7 +2282,12 @@ app('chat polls preserve the draft, update privately on each device, and show fi
   };
   await draft.fill('A separate draft');
   await actions.press('Enter');
+  const pollAction = page.getByRole('button', { name: 'Create Poll', exact: true });
   const upload = page.getByRole('button', { name: 'Upload Image' });
+  await expect(pollAction).toBeFocused();
+  expect((await boundingBox(pollAction)).y).toBeLessThan((await boundingBox(upload)).y);
+  expect((await boundingBox(upload)).y).toBeLessThan((await boundingBox(actions)).y);
+  await pollAction.press('Tab');
   await expect(upload).toBeFocused();
   await upload.press('Escape');
   await expect(upload).toBeHidden();
@@ -2294,13 +2299,29 @@ app('chat polls preserve the draft, update privately on each device, and show fi
   await openPoll();
   await expect(dialog.getByRole('textbox', { name: 'Option 1' })).toHaveValue('Yes');
   await expect(dialog.getByRole('textbox', { name: 'Option 2' })).toHaveValue('No');
+  const liveResults = dialog.getByRole('checkbox', { name: 'Show results while voting is open' });
+  await expect(liveResults).not.toBeChecked();
   await expect(dialog.getByText('Individual votes aren’t shown to other members.')).toBeVisible();
   await dialog.getByRole('textbox', { name: 'Question' }).fill('Meet on Saturday?');
   await dialog.getByRole('button', { name: 'Create Poll', exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(actions).toBeFocused();
   await expect(draft).toHaveText('A separate draft');
-  await expect(voter.getByRole('log').getByText('Meet on Saturday?', { exact: true })).toBeVisible();
+  const saturday = (client: Page) => client.getByRole('log').getByRole('listitem').filter({ hasText: 'Meet on Saturday?' });
+  await expect(saturday(voter).getByText('Results appear when the poll closes.')).toBeVisible();
+  await saturday(voter).getByRole('button', { name: 'Yes', exact: true }).click();
+  await expect(saturday(voter).getByRole('button', { name: 'Yes', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(saturday(page).getByRole('button', { name: 'Yes', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  for (const client of [page, voter]) {
+    await expect(saturday(client).getByText('1 vote', { exact: true })).toBeVisible();
+    await expect(saturday(client).locator('.chat-poll-bar, .chat-poll-count')).toHaveCount(0);
+  }
+  const confirmation = page.getByRole('alertdialog', { name: 'Close Poll?' });
+  await saturday(page).getByRole('button', { name: 'Close Poll' }).click();
+  await confirmation.getByRole('button', { name: 'Close Poll' }).click();
+  await expect(saturday(voter).getByRole('button', { name: 'Yes, 1 vote' })).toBeDisabled();
+  await expect(saturday(voter).getByRole('button', { name: 'No, 0 votes' })).toBeDisabled();
+  await expect(saturday(voter).getByText('Results appear when the poll closes.')).toHaveCount(0);
 
   await openPoll();
   await dialog.getByRole('textbox', { name: 'Question' }).fill('Pick a venue');
@@ -2318,6 +2339,7 @@ app('chat polls preserve the draft, update privately on each device, and show fi
   await expect(third).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Add Option' }).click();
   await third.fill('Trail');
+  await liveResults.check();
 
   await page.route('**/api/chat/crew/messages', async route => {
     if (route.request().method() !== 'POST') return route.fallback();
@@ -2347,7 +2369,6 @@ app('chat polls preserve the draft, update privately on each device, and show fi
   await expect(venue(voter).getByRole('button', { name: 'Beach, 1 vote' })).toHaveAttribute('aria-pressed', 'true');
 
   await venue(page).getByRole('button', { name: 'Close Poll' }).click();
-  const confirmation = page.getByRole('alertdialog', { name: 'Close Poll?' });
   await confirmation.getByRole('button', { name: 'Cancel' }).click();
   await expect(venue(page).getByRole('button', { name: 'Close Poll' })).toBeVisible();
   await venue(page).getByRole('button', { name: 'Close Poll' }).click();
