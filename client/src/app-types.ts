@@ -1,5 +1,7 @@
 import type { ApiRequest, useResource } from './api';
 
+import type { useChatConnection } from './chat';
+
 export type ContactAudience = 'everyone' | 'selected' | 'onlyMe';
 
 export interface Member {
@@ -47,6 +49,7 @@ export interface AppContext {
   setMember: SetMember;
   api: ApiRequest;
   crew: ReturnType<typeof useResource<CrewMember[]>>;
+  chat: ReturnType<typeof useChatConnection>;
   focusContent: () => void;
   showSaveSuccess: (message: string) => void;
 }

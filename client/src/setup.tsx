@@ -1,7 +1,7 @@
 import { useHookstate } from '@hookstate/core';
 import { Calendar, Repeat } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
 import { requireJson, useAction, useResource } from './api';
 import type { AppContext, Member } from './app-types';
@@ -74,6 +74,9 @@ const fieldsForStep: Partial<Record<Step['id'], (keyof ReturnType<typeof profile
 export function SetupWizard() {
   const { member, setMember, api, crew } = useOutletContext<AppContext>();
   const navigate = useNavigate();
+  const { pathname, search, hash, state } = useLocation();
+  // History state retains the finish screen on reload after the server clears setup progress.
+  const completed = state?.completedSetupFor === member.id && !member.setupStep && !member.setupRequired && !member.setupOnNextOpen;
   const [params] = useSearchParams();
   const [stepIndex, setStepIndex] = useState(() => {
     if (member.setupOnNextOpen || !member.setupStep) return 0;
@@ -84,9 +87,9 @@ export function SetupWizard() {
   const shell = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const step = steps[stepIndex];
-  const notifications = useNotifications(api, member.id, step.id === notificationsStepId);
+  const notifications = useNotifications(api, member.id, !completed && step.id === notificationsStepId);
   const closeDisabled = save.pending || member.setupOnNextOpen || notifications.action.pending;
-  const { title } = step;
+  const title = completed ? 'What Would You Like to Do Next?' : step.title;
   const nextStep = steps[stepIndex + 1];
 
   useLayoutEffect(() => {
@@ -110,7 +113,7 @@ export function SetupWizard() {
       save.run(startScheduledSetup);
       return;
     }
-    if (member.setupStep) return;
+    if (completed || member.setupStep) return;
     save.run(async () => {
       const updated = requireJson(await api<Member>('/me', { method: 'PATCH', body: { setupStep: 1 } }));
       if (heading.current) setMember(updated);
@@ -137,7 +140,7 @@ export function SetupWizard() {
     if (!heading.current) return;
     setMember(updated);
     if (nextStep) setStepIndex(stepIndex + 1);
-    else navigate(setupDestination(params, updated), { replace: true, state: { setupComplete: true } });
+    else navigate(pathname + search + hash, { replace: true, state: { completedSetupFor: updated.id } });
   }
 
   return (
@@ -145,22 +148,43 @@ export function SetupWizard() {
       <header className="setup-header">
         <div className="flex items-center justify-between gap-2">
           <Brand />
-          {closeDisabled ? <Button variant="setup-close" disabled>Close setup</Button> : (
+          {!completed && (closeDisabled ? <Button variant="setup-close" disabled>Close setup</Button> : (
             <Link to="/profile" state={params.has('next') ? { setupSearch: params.toString() } : undefined}
               className="button setup-close">Close setup</Link>
-          )}
+          ))}
         </div>
-        <p className="eyebrow mt-1" id="setup-step-count">Step {stepIndex + 1} of {steps.length}</p>
-        <h1 id="setup-title" ref={heading} tabIndex={-1} aria-describedby="setup-step-count">{title}</h1>
-        <progress className="setup-progress" aria-label="Setup progress" value={stepIndex + 1} max={steps.length} />
+        {!completed && <p className="eyebrow mt-1" id="setup-step-count">Step {stepIndex + 1} of {steps.length}</p>}
+        <h1 id="setup-title" ref={heading} tabIndex={-1} aria-describedby={completed ? undefined : 'setup-step-count'}>{title}</h1>
+        {!completed && <progress className="setup-progress" aria-label="Setup progress" value={stepIndex + 1} max={steps.length} />}
       </header>
-      <SetupStep key={step.id} data={step} member={member} crew={crew} api={api} save={save} notifications={notifications}
-        advance={advance} finished={!nextStep} back={() => {
-          save.clear();
-          setStepIndex(stepIndex - 1);
-        }} />
+      {completed ? <SetupChoices params={params} /> :
+        <SetupStep key={step.id} data={step} member={member} crew={crew} api={api} save={save} notifications={notifications}
+          advance={advance} finished={!nextStep} back={() => {
+            save.clear();
+            setStepIndex(stepIndex - 1);
+          }} />}
     </div>
   );
+}
+
+function SetupChoices({ params }: { params: URLSearchParams }) {
+  const returnTo = setupDestination(params);
+  const choices = [
+    { to: '/meetups', label: 'Explore Meetups' },
+    { to: '/chat', label: 'Say Hello in Crew Chat' },
+    { to: '/crew', label: 'Find Someone to Talk To' },
+  ];
+  if (returnTo && !choices.some(choice => choice.to === returnTo.to)) {
+    if (returnTo.isMeetup) choices.unshift({ to: returnTo.to, label: 'Return to Your Meetup' });
+    else choices.push({ to: returnTo.to, label: 'Return to Previous Page' });
+  }
+  return <main className="setup-wizard" aria-labelledby="setup-title">
+    <p className="note mb-4" role="status">You’re all set.</p>
+    <div className="grid gap-2">
+      {choices.map(({ to, label }, index) => <Link key={to} to={to} replace
+        className={index === 0 ? 'button primary' : 'button quiet'}>{label}</Link>)}
+    </div>
+  </main>;
 }
 
 type SetupStepProps = Pick<AppContext, 'member' | 'crew' | 'api'> & {

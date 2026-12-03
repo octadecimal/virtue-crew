@@ -1,10 +1,10 @@
 import { useHookstate, type State } from '@hookstate/core';
 import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, ChevronRight, Clock, Copy, Pencil, Plus, Share2, Trash2, X } from 'lucide-react';
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MutableRefObject } from 'react';
 import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import { meetupDescriptionMaxLength, virtualMeetupWindow, type MeetupType } from '../../server/src/meetup-limits.ts';
 import { AddToCalendar } from './add-to-calendar';
-import { newClientId, requestError, requireJson, useAction, useResource, type ApiRequest } from './api';
+import { newClientId, requestError, requireJson, useAction, useResource, type ActionStatus, type ApiRequest } from './api';
 import type { AppContext, Member } from './app-types';
 import { BioReminder } from './bio-reminder';
 import type { Availability } from './free-time';
@@ -33,6 +33,8 @@ type ScheduleSettings = { startDate: string; endDate: string; durationMinutes: n
 type ScheduleChoice = { start: string; nearby?: boolean; acknowledgeAvailability?: boolean };
 type MeetupResource = Pick<ReturnType<typeof useMeetupResource>, 'refresh' | 'refreshing' | 'error'>;
 type MeetupAction = ReturnType<typeof useAction>;
+type ReplyFocus = MutableRefObject<{ meetupId: number; answer: string } | null>;
+type InlineReply = { state: State<ActionStatus | undefined>; focus: ReplyFocus };
 type MeetupForm = {
   title: string; description: string; meetingSpot: string; meetupType: MeetupType; date: string; durationMinutes: string;
 };
@@ -86,16 +88,16 @@ export function Meetups() {
 
   return (
     <>
+      <Intro eyebrow="Find time together" title="Meetups"
+        summary="See what’s coming up and find a time that works for the crew." />
+      <MeetupList />
       {reminder === 'setup' && <ProfileReminder memberId={member.id} onDismiss={() => {
         setSetupDismissed(true);
         focusContent();
       }} />}
-      <Intro eyebrow="Find time together" title="Meetups"
-        summary="See what’s coming up and find a time that works for the crew." />
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!refreshing && !error && !hasFreeTime && <FreeTimeReminder card={reminder === 'free-time'} dismiss={dismissFreeTime} />}
       {reminder === 'bio' && <BioReminder onDismiss={() => { dismissBio(); focusContent(); }} />}
-      <MeetupList />
     </>
   );
 }
@@ -123,12 +125,54 @@ function FreeTimeReminder({ card, dismiss }: { card: boolean; dismiss: () => voi
   );
 }
 
+function canReplyToProposal(meetup: MeetupSummary, memberId: number) {
+  return meetup.organizerId !== memberId && !meetup.confirmedStart && Boolean(meetup.proposedStart);
+}
+
+const historyLabels = {
+  completed: 'Completed',
+  proposalPassed: 'Proposal Time Passed',
+  expired: 'Expired',
+};
+type HistoryStatus = keyof typeof historyLabels;
+
+function meetupHistoryStatus(meetup: MeetupSummary, now: number): HistoryStatus | null {
+  const start = meetup.confirmedStart ?? meetup.proposedStart;
+  if (start) {
+    if (Date.parse(start) + meetup.durationMinutes * 60_000 > now) return null;
+    return meetup.confirmedStart ? 'completed' : 'proposalPassed';
+  }
+  return meetup.endDate < zonedInput(now, meetup.planningTimeZone).date ? 'expired' : null;
+}
+
 function MeetupList() {
-  const { member } = useOutletContext<AppContext>();
+  const { member, chat: { unreadCount } } = useOutletContext<AppContext>();
   const { state } = useLocation();
   const proposedId = typeof state?.proposedId === 'number' ? state.proposedId : undefined;
   const resource = useMeetupResource<MeetupSummary[]>();
   const { data, error, refresh } = resource;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const history = new Map<number, HistoryStatus>();
+  const upcoming = (data ?? []).filter(meetup => {
+    const status = meetupHistoryStatus(meetup, now);
+    if (status) history.set(meetup.id, status);
+    return !status;
+  });
+  const next = upcoming.filter(meetup => meetup.confirmedStart && Date.parse(meetup.confirmedStart) >= now)
+    .sort((a, b) => Date.parse(a.confirmedStart!) - Date.parse(b.confirmedStart!))[0];
+  const unanswered = upcoming.filter(meetup => canReplyToProposal(meetup, member.id) && meetup.rsvp === null);
+  const pending = new Set(unanswered.map(meetup => meetup.id));
+  const remaining = upcoming.filter(meetup => meetup.id !== next?.id && !pending.has(meetup.id));
+  // A new proposal or reply can move its card between sections while a request is in flight.
+  const replies = useHookstate<Record<number, ActionStatus | undefined>>({});
+  const replyFocus: ReplyFocus = useRef(null);
+  useLayoutEffect(() => { replyFocus.current = null; });
+  const groupProps = { resource, memberId: member.id, proposedId, replies, replyFocus };
 
   return (
     <>
@@ -136,16 +180,25 @@ function MeetupList() {
         Meetup proposed. Give everyone a day or two to reply before confirming.
       </p>}
       <Link to="/meetups/new" className="button primary mb-5 flex w-full"><Plus size={16} aria-hidden="true" />Organize a meetup</Link>
+      <section className="panel mb-5" aria-labelledby="meetup-attention">
+        <h2 id="meetup-attention" className="mb-1">Needs Attention</h2>
+        <div className="flex flex-wrap gap-x-4 gap-y-1">
+          {data && <span>{unanswered.length > 0
+            ? <a href="#unanswered-proposals" className="text-link">{unanswered.length} pending invitation{unanswered.length === 1 ? '' : 's'}</a>
+            : '0 pending invitations'}</span>}
+          {unreadCount !== null && (unreadCount > 0
+            ? <Link to="/chat" className="text-link">{unreadCount} unread message{unreadCount === 1 ? '' : 's'}</Link>
+            : <span>0 unread messages</span>)}
+        </div>
+      </section>
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
-      {data && (data.length ? (
-        <>
-          <MeetupGroup title="Finding a time" meetups={data.filter((meetup) => !meetup.confirmedStart)}
-            resource={resource} memberId={member.id} proposedId={proposedId} />
-          <MeetupGroup title="Confirmed" meetups={data.filter((meetup) => meetup.confirmedStart)}
-            resource={resource} memberId={member.id} />
-        </>
-      ) : <p className="note">No meetups yet. Create one to find a time together.</p>)}
+      {data && !data.length && <p className="note">No meetups yet. Create one to find a time together.</p>}
+      {next && <MeetupGroup title="Next Confirmed Meetup" meetups={[next]} {...groupProps} />}
+      <MeetupGroup title="Unanswered Proposals" headingId="unanswered-proposals" meetups={unanswered} {...groupProps} />
+      <MeetupGroup title="Upcoming Meetups" meetups={remaining} {...groupProps} />
+      <MeetupGroup title="Meetup History" meetups={(data ?? []).filter(meetup => history.has(meetup.id))}
+        history={history} {...groupProps} />
     </>
   );
 }
@@ -175,45 +228,51 @@ function ProfileReminder({ memberId, onDismiss }: { memberId: number; onDismiss:
   );
 }
 
-function MeetupGroup({ title, meetups, resource, memberId, proposedId }: {
-  title: string; meetups: MeetupSummary[]; resource: MeetupResource; memberId: number; proposedId?: number;
+function MeetupGroup({ title, headingId, meetups, resource, memberId, proposedId, history, replies, replyFocus }: {
+  title: string; headingId?: string; meetups: MeetupSummary[]; resource: MeetupResource; memberId: number;
+  proposedId?: number; history?: Map<number, HistoryStatus>;
+  replies: State<Record<number, ActionStatus | undefined>>; replyFocus: ReplyFocus;
 }) {
+  const id = useId();
   if (!meetups.length) return null;
   return (
-    <section className="mb-6">
-      <h2 className="mb-3">{title}</h2>
+    <section className="mb-6" aria-labelledby={headingId ?? id}>
+      <h2 className="mb-3" id={headingId ?? id}>{title}</h2>
       <ul className="grid gap-2.5">
         {(proposedId === undefined ? meetups : [...meetups].sort((a, b) => Number(b.id === proposedId) - Number(a.id === proposedId)))
           .map((meetup) => <MeetupRow key={meetup.id} meetup={meetup} resource={resource}
-          organizer={meetup.organizerId === memberId} highlight={meetup.id === proposedId} />)}
+          memberId={memberId} highlight={meetup.id === proposedId} historyStatus={history?.get(meetup.id)}
+          inlineReply={{ state: replies.nested(meetup.id), focus: replyFocus }} />)}
       </ul>
     </section>
   );
 }
 
-function MeetupRow({ meetup, resource, organizer, highlight }: {
-  meetup: MeetupSummary; resource: MeetupResource; organizer: boolean; highlight: boolean;
+function MeetupRow({ meetup, resource, memberId, highlight, historyStatus, inlineReply }: {
+  meetup: MeetupSummary; resource: MeetupResource; memberId: number; highlight: boolean; historyStatus?: HistoryStatus;
+  inlineReply: InlineReply;
 }) {
   const start = meetup.confirmedStart ?? meetup.proposedStart;
-  const canReply = !organizer && !meetup.confirmedStart && Boolean(meetup.proposedStart);
+  const canReply = !historyStatus && canReplyToProposal(meetup, memberId);
   return <li className={`panel meetup-row${highlight ? ' best-suggestion' : ''}`}>
     <Link to={`/meetups/${meetup.id}`} className="meetup-link">
       <span className="avatar"><CalendarDays size={17} aria-hidden="true" /></span>
       <span className="min-w-0 break-words">
         <strong className="block font-semibold">{meetup.title}</strong>
         <span className="hint mt-1 block">
-          {!meetup.confirmedStart && meetup.proposedStart && 'Proposed · '}
+          {meetup.confirmedStart ? 'Confirmed · ' : meetup.proposedStart && 'Proposed · '}
           {start ? localTimestamp(start) : dateRange(meetup.startDate, meetup.endDate)}
           {' · '}{durationLabel(meetup.durationMinutes)}
           {' · '}{meetupTypeLabels[meetup.meetupType]}
         </span>
-        {!start && <span className="schedule-fit">Waiting for a proposed time</span>}
-        {organizer && start && !meetup.confirmedStart && <span className="schedule-fit">Awaiting replies</span>}
+        {historyStatus && <span className="schedule-fit">{historyLabels[historyStatus]}</span>}
+        {!historyStatus && !start && <span className="schedule-fit">Waiting for a proposed time</span>}
+        {!historyStatus && meetup.organizerId === memberId && start && !meetup.confirmedStart && <span className="schedule-fit">Awaiting replies</span>}
       </span>
       {!canReply && <ChevronRight size={17} className="ml-auto shrink-0 text-muted" aria-hidden="true" />}
     </Link>
     {canReply && <>
-      <RsvpControls meetup={meetup} resource={resource} inline />
+      <RsvpControls meetup={meetup} resource={resource} inlineReply={inlineReply} />
       <ScheduleFit fits={meetup.proposalFitsSchedule} />
     </>}
   </li>;
@@ -680,14 +739,32 @@ const rsvpOptions = [
   ['no', 'Can’t make it', 'rsvp-no', 'm4.7 4.7 10.6 10.6m0-10.6L4.7 15.3'],
 ] as const;
 
-function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inline = false }: {
-  meetup: MeetupSummary; resource: MeetupResource; inline?: boolean;
+function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inlineReply }: {
+  meetup: MeetupSummary; resource: MeetupResource; inlineReply?: InlineReply;
 }) {
   const { api } = useOutletContext<AppContext>();
-  const action = useAction();
+  const action = useAction(inlineReply?.state);
+  const inline = Boolean(inlineReply);
+  const focus = inlineReply?.focus;
+  const options = useRef<HTMLDivElement>(null);
   const busy = action.pending || refreshing;
   const blocked = busy || Boolean(error);
   const reply = rsvpOptions.find(([value]) => value === meetup.rsvp)?.[1];
+
+  useLayoutEffect(() => {
+    const group = options.current;
+    if (!focus || !group) return;
+    const previous = focus.current;
+    if (previous?.meetupId === meetup.id && document.activeElement === document.body) {
+      group.querySelector<HTMLButtonElement>('button[value="' + previous.answer + '"]')?.focus();
+    }
+    return () => {
+      const active = document.activeElement;
+      if (active instanceof HTMLButtonElement && group.contains(active)) {
+        focus.current = { meetupId: meetup.id, answer: active.value };
+      }
+    };
+  }, [focus, meetup.id]);
 
   function respond(choice: Rsvp) {
     if (blocked) return;
@@ -706,10 +783,10 @@ function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inline
   }
 
   return <>
-    <div className={`rsvp-options ${inline ? '' : 'mt-2'}`} role="group"
+    <div ref={options} className={`rsvp-options ${inline ? '' : 'mt-2'}`} role="group"
       aria-label={inline ? `Reply to ${meetup.title}` : undefined} aria-labelledby={inline ? undefined : 'rsvp-question'}
       aria-busy={busy}>
-      {rsvpOptions.map(([answer, label, className, path]) => <Button key={answer} variant="rsvp-option"
+      {rsvpOptions.map(([answer, label, className, path]) => <Button key={answer} value={answer} variant="rsvp-option"
         className={className} aria-label={label} title={label} aria-pressed={meetup.rsvp === answer}
         aria-disabled={blocked} onClick={() => respond(answer)}>
         <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.85"

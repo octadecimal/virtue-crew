@@ -86,36 +86,17 @@ class ChatMessageEvent extends CustomEvent<ChatUpdate> {
   constructor(detail: ChatUpdate) { super('message', { detail }); }
 }
 
-export function Chat() {
-  const { api, crew, member, setMember, focusContent } = useOutletContext<AppContext>();
-  const { id: memberId, username, isAdmin } = member;
+export function useChatConnection({ api, crew, member, setMember }: Pick<AppContext, 'api' | 'crew' | 'member' | 'setMember'>, enabled: boolean) {
+  const { id: memberId, username } = member;
   const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
-  const { data: crewMembers, error: crewError, refresh: refreshCrew } = crew;
-  const photos = useMemo(() => new Map(crewMembers?.map(({ id, photoUrl }) => [id, photoUrl])), [crewMembers]);
+  const { refresh: refreshCrew } = crew;
   const [updates] = useState(() => new EventTarget());
   const [connected, setConnected] = useState(false);
   const [verified, setVerified] = useState(false);
   const [historyRevision, setHistoryRevision] = useState<string | null>(null);
-  const [searchMembers, setSearchMembers] = useState(false);
-  const [showActionsHint, setShowActionsHint] = useState(() => {
-    try {
-      return !localStorage.getItem(actionsHintKey);
-    } catch {
-      return true;
-    }
-  });
   const recheck = useRef<(() => Promise<void>) | null>(null);
   const focusedPeer = useRef(peerId);
   const updateFocus = useRef<(() => void) | null>(null);
-  const chooser = useRef<HTMLElement>(null);
-  function dismissActionsHint() {
-    setShowActionsHint(false);
-    try {
-      localStorage.setItem(actionsHintKey, 'seen');
-    } catch {
-      // Keep the hint dismissed for this chat visit.
-    }
-  }
   const chatApi = useCallback(async <T,>(path: string, options?: RequestOptions) => {
     try {
       return await api<T>(path, { ...options, headers: { 'X-Chat-Member-Id': String(memberId) } });
@@ -125,22 +106,8 @@ export function Chat() {
     }
   }, [api, memberId]);
   const { data: overview, error, refresh } = useResource<{ crew: ChatSummary; direct: Conversation[] }>(
-    verified ? '/chat/conversations' : null, chatApi,
+    enabled && verified ? '/chat/conversations' : null, chatApi,
   );
-  const existingThread = overview?.direct.find(thread => String(thread.memberId) === peerId);
-  const peer = verified && peerId !== String(memberId) ? crewMembers?.find(person => String(person.id) === peerId) : undefined;
-  const conversations = [...(overview?.direct ?? [])];
-  if (peer && !existingThread) conversations.push({ memberId: peer.id, displayName: peer.displayName });
-  const hasPeerLink = Boolean(peer || existingThread);
-  const title = !verified ? 'Chat' : peerId ? existingThread?.displayName ?? peer?.displayName ?? 'Direct message' : 'Crew Chat';
-
-  useEffect(() => {
-    document.title = `${title} · Virtue Crew`;
-  }, [title]);
-
-  useLayoutEffect(() => {
-    chooser.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [peerId, hasPeerLink]);
 
   useLayoutEffect(() => {
     focusedPeer.current = peerId;
@@ -148,10 +115,7 @@ export function Chat() {
   }, [peerId]);
 
   useEffect(() => {
-    if (verified && peerId && !existingThread && !peer) refreshCrew();
-  }, [verified, peerId, existingThread, peer, refreshCrew]);
-
-  useEffect(() => {
+    if (!enabled) return;
     const socket: Socket<ChatServerEvents, ChatClientEvents> = io({ path: '/api/chat/socket.io', autoConnect: false, auth: { memberId } });
     let check: AbortController | undefined;
     let identityVerified = false;
@@ -258,7 +222,57 @@ export function Chat() {
       window.removeEventListener('blur', reportFocus);
       document.removeEventListener('visibilitychange', reportFocus);
     };
-  }, [api, memberId, username, refresh, refreshCrew, setMember, updates]);
+  }, [api, enabled, memberId, username, refresh, refreshCrew, setMember, updates]);
+
+  const unreadCount = overview
+    ? overview.direct.reduce((total, thread) => total + (thread.unreadCount ?? 0), overview.crew.unreadCount)
+    : null;
+  return { chatApi, connected, verified, historyRevision, updates, overview, error, refresh, unreadCount };
+}
+
+export function Chat() {
+  const { chat, crew, member, setMember, focusContent } = useOutletContext<AppContext>();
+  const { chatApi, connected, verified, historyRevision, updates, overview, error, refresh } = chat;
+  const { id: memberId, isAdmin } = member;
+  const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
+  const { data: crewMembers, error: crewError, refresh: refreshCrew } = crew;
+  const photos = useMemo(() => new Map(crewMembers?.map(({ id, photoUrl }) => [id, photoUrl])), [crewMembers]);
+
+  const [searchMembers, setSearchMembers] = useState(false);
+  const [showActionsHint, setShowActionsHint] = useState(() => {
+    try {
+      return !localStorage.getItem(actionsHintKey);
+    } catch {
+      return true;
+    }
+  });
+  const chooser = useRef<HTMLElement>(null);
+  function dismissActionsHint() {
+    setShowActionsHint(false);
+    try {
+      localStorage.setItem(actionsHintKey, 'seen');
+    } catch {
+      // Keep the hint dismissed for this chat visit.
+    }
+  }
+  const existingThread = overview?.direct.find(thread => String(thread.memberId) === peerId);
+  const peer = verified && peerId !== String(memberId) ? crewMembers?.find(person => String(person.id) === peerId) : undefined;
+  const conversations = [...(overview?.direct ?? [])];
+  if (peer && !existingThread) conversations.push({ memberId: peer.id, displayName: peer.displayName });
+  const hasPeerLink = Boolean(peer || existingThread);
+  const title = !verified ? 'Chat' : peerId ? existingThread?.displayName ?? peer?.displayName ?? 'Direct message' : 'Crew Chat';
+
+  useEffect(() => {
+    document.title = `${title} · Virtue Crew`;
+  }, [title]);
+
+  useLayoutEffect(() => {
+    chooser.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [peerId, hasPeerLink]);
+
+  useEffect(() => {
+    if (verified && peerId && !existingThread && !peer) refreshCrew();
+  }, [verified, peerId, existingThread, peer, refreshCrew]);
 
   return (
     <div className="chat-layout">
@@ -290,7 +304,7 @@ export function Chat() {
   );
 }
 
-function unreadLabel(count: number) {
+export function unreadLabel(count: number) {
   return `${count} unread message${count === 1 ? '' : 's'}`;
 }
 

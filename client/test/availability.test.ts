@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { availabilityInput, availabilityWindow } from '../src/availability.ts';
+import { availabilityInput, availabilityWindow, weeklySummary } from '../src/availability.ts';
 
 const pacificZone = 'America/Los_Angeles';
 
@@ -25,4 +25,19 @@ test('the repeated hour needs an occurrence choice and saves the chosen UTC offs
 test('an unchanged legacy window retains seconds and milliseconds during a save', () => {
   const window = { start: '2026-11-01T08:10:12.345Z', end: '2026-11-01T09:10:15.678Z' };
   assert.deepEqual(availabilityWindow(availabilityInput(window, pacificZone), pacificZone), window);
+});
+
+test('weekly summary groups draft hours by starting day and names an overnight end day', () => {
+  assert.deepEqual(weeklySummary([
+    { days: [2], start: '18:00', end: '20:00' },
+    { days: [1, 2], start: '09:00', end: '11:00' },
+    { days: [0], start: '22:30', end: '01:00' },
+    { days: [3], start: '09:00', end: '' },
+    { days: [4], start: '09:00', end: '09:00' },
+    { days: [], start: '09:00', end: '11:00' },
+  ]), [
+    { day: 'Monday', times: ['9:00 AM – 11:00 AM'] },
+    { day: 'Tuesday', times: ['9:00 AM – 11:00 AM', '6:00 PM – 8:00 PM'] },
+    { day: 'Sunday', times: ['10:30 PM – 1:00 AM Monday'] },
+  ]);
 });

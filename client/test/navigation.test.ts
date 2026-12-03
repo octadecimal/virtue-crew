@@ -30,14 +30,19 @@ test('sign-in falls back to the member’s landing page for external references 
   assert.equal(signInDestination(new URLSearchParams(), { hasEditedProfile: true }), '/');
 });
 
-test('onboarding preserves a signed-in destination and uses a free-time fallback', () => {
+test('setup offers a safe return destination as an explicit choice', () => {
   const member = { setupRequired: true, setupSkippedFreeTime: true };
   const next = '/meetups/42?view=day#suggestions';
   const pending = signInDestination(new URLSearchParams({ next }), member);
   const url = new URL(pending, 'https://virtue-crew.invalid');
   assert.equal(url.pathname, '/setup');
-  assert.equal(setupDestination(url.searchParams, member), next);
+  assert.deepEqual(setupDestination(url.searchParams), { to: next, isMeetup: true });
   assert.equal(signInDestination(new URLSearchParams({ next: pending }), member), pending);
-  assert.equal(setupDestination(new URLSearchParams({ next: '//outside.example/crew' }), member), '/crew');
-  assert.equal(setupDestination(new URLSearchParams(), { setupSkippedFreeTime: false }), '/');
+  assert.deepEqual(setupDestination(new URLSearchParams({ next: '/crew?from=setup#crew' })),
+    { to: '/crew?from=setup#crew', isMeetup: false });
+  for (const unsafe of ['//outside.example/meetups/42', 'https://outside.example/meetups/42', '/\outside.example/meetups/42',
+    '/setup?next=/meetups/42', '/meetups/0', '/meetups/word', '/meetups']) {
+    assert.equal(setupDestination(new URLSearchParams({ next: unsafe })), null, unsafe);
+  }
+  assert.equal(setupDestination(new URLSearchParams()), null);
 });
