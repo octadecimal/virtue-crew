@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 export type StepCopy = {
   title: string; summary: string; connection?: string; invitation?: string; independence?: string;
   featuresTitle?: string; features?: { title: string; Icon: LucideIcon; description: string }[];
-  rules?: [title: string, description: string, link?: ReactNode][];
+  rules?: [title: string, description: string | string[], link?: ReactNode][];
 };
 
 export const crewWelcome: StepCopy = {
@@ -59,18 +59,36 @@ export const crewCode: StepCopy = {
 
 export const crewOpenSource: StepCopy = {
   title: 'Our Commitment',
-  summary: 'Virtue Crew is here to help us support one another in our recovery. It’s free, open-source software, built and maintained by volunteers who care about keeping our community connected.',
+  summary: 'Virtue Crew is here to help us support one another in our recovery. It’s free, open-source software, built and maintained by volunteers who care about keeping our recovery community connected.',
   rules: [
-    ['Support without a price tag', 'Everyone deserves connection and encouragement in recovery, regardless of what they can afford. Virtue Crew is free because its purpose is to help us show up for one another, not to make a profit.'],
-    ['Built in a spirit of service', 'Volunteers give their time and care to keep this space going. That effort is one way we support the crew: making it easier to reach out, stay in touch, and be there for each other through the ups and downs of recovery.'],
+    [
+      'Free by principle',
+      [
+        'Everyone deserves connection and encouragement in recovery, regardless of what they can afford. Virtue Crew is free because its purpose is to serve our community and help us show up for one another.',
+        'We don’t charge for access, display advertising, or seek to profit from anyone’s recovery. Our commitment is to the people who make up this community.',
+      ],
+    ],
+    ['Built in a spirit of service', 'Volunteers give their time, skills, and care to keep this space going. Their work is an act of service to the crew, making it easier for us to reach out, stay connected, and be there for each other through the ups and downs of recovery.'],
+    [
+      'A community built on trust',
+      [
+        'Virtue Crew is an invitation-only community. We believe that having a private space where we can connect with one another is an important part of fostering trust and meaningful relationships in recovery.',
+        'Each of us has our own experiences, boundaries, and comfort levels. Participation is always a personal choice, and we respect each member’s right to engage in a way that feels right for them.',
+      ],
+    ],
     [
       'Open for everyone to improve',
-      'We share the code under the MIT License so others can understand it, improve it, and use it to support their own communities. Bug reports, ideas, documentation, and code contributions all help us build something that serves people in recovery.',
+      'We share our code under the MIT License so others can understand it, improve it, and use it to support their own communities. Bug reports, ideas, documentation, and code contributions all help us build something that serves people in recovery.',
       <a className="text-link" href="https://github.com/octadecimal/virtue-crew">View the project on GitHub</a>,
     ],
     [
       'Privacy is part of the commitment',
-      'Supporting one another in recovery takes trust. We’re committed to treating members’ information and experiences with care, giving you control over what you share, and being clear about how the app uses your data and where its limits are. Open source means the software is public; it doesn’t make members’ profiles or conversations public.',
+      [
+        'Supporting one another in recovery takes trust. We believe that our personal information and recovery experiences belong to us, not to advertisers, businesses, or outside interests.',
+        'We don’t sell members’ personal data, share it with outside parties for their own use, or use it for advertising. You have control over what you choose to share and with whom. You never need to share more than you’re comfortable with.',
+        'We’re committed to respecting your boundaries, treating your information with care, and being transparent about how the app handles your data and the limits of its privacy protections.',
+        'Open source means our software is public. Our community and members’ personal experiences are not.',
+      ],
       <Link className="text-link" to="/privacy">Read our Privacy Policy</Link>,
     ],
   ],
@@ -99,7 +117,9 @@ export function StepContent({ data, nested = false }: { data: StepCopy; nested?:
           {rules.map(([title, description, link]) => (
             <div key={title}>
               <Heading>{title}</Heading>
-              <p className="mt-1 text-muted">{description}</p>
+              {(Array.isArray(description) ? description : [description]).map((paragraph, index) => (
+                <p key={paragraph} className={`${index === 0 ? 'mt-1' : 'mt-3'} text-muted`}>{paragraph}</p>
+              ))}
               {link && <p className="mt-2">{link}</p>}
             </div>
           ))}
