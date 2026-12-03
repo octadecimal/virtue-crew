@@ -858,7 +858,7 @@ function ExactPreview({ path, api, preview, duration, action, onPropose }: Sugge
 function ScheduleChanges({ impact }: { impact: ScheduleImpact }) {
   const change = impact.gained - impact.lost;
   return <div className="col-span-full border-t border-border pt-2 text-xs text-muted">
-    <p>{change > 0 ? '+' : ''}{change} available · {impact.gained} newly available · {impact.lost} no longer available</p>
+    <p>Availability change: {change > 0 ? '+' : ''}{change} · {impact.gained} newly available · {impact.lost} no longer available</p>
     <p className="mt-1">{impact.retainedYes} Yes {impact.retainedYes === 1 ? 'reply' : 'replies'} kept · {
       impact.replyAgainYes
     } Yes {impact.replyAgainYes === 1 ? 'reply needs' : 'replies need'} a new reply</p>
