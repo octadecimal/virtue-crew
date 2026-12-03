@@ -757,6 +757,73 @@ export class DeviceCheckinTimeZones1760000000025 implements MigrationInterface {
   }
 }
 
+export class MemberBoundaries1760000000026 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE member_blocks (
+      owner_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      peer_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      PRIMARY KEY (owner_id, peer_id),
+      CHECK (owner_id <> peer_id)
+    )`);
+    await db.query('CREATE INDEX member_blocks_by_peer ON member_blocks(peer_id)');
+    await db.query(`CREATE TABLE chat_mutes (
+      member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      peer_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      PRIMARY KEY (member_id, peer_id)
+    )`);
+    await db.query('CREATE INDEX chat_mutes_by_peer ON chat_mutes(peer_id)');
+    await db.query(`CREATE TABLE message_reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      reporter_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+      sender_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+      source_message_id INTEGER NOT NULL,
+      reporter_name TEXT NOT NULL,
+      sender_name TEXT NOT NULL,
+      is_direct INTEGER NOT NULL,
+      body TEXT NOT NULL,
+      jpeg BLOB,
+      reason TEXT NOT NULL,
+      sent_at INTEGER NOT NULL,
+      submitted_at INTEGER NOT NULL,
+      resolved_at INTEGER,
+      UNIQUE (reporter_id, source_message_id)
+    )`);
+    await db.query('CREATE INDEX message_reports_by_time ON message_reports(submitted_at)');
+    await db.query('CREATE INDEX message_reports_by_reporter_time ON message_reports(reporter_id, submitted_at)');
+    await db.query('CREATE INDEX message_reports_by_sender ON message_reports(sender_id)');
+    await db.query('ALTER TABLE push_jobs ADD COLUMN actor_id INTEGER REFERENCES members(id) ON DELETE CASCADE');
+    await db.query('ALTER TABLE push_jobs ADD COLUMN chat_peer_id INTEGER REFERENCES members(id) ON DELETE CASCADE');
+    await db.query("CREATE INDEX chat_push_jobs_by_recipient ON push_jobs(member_id) WHERE category IN ('crew', 'direct', 'mention', 'reaction')");
+    // Legacy targeted jobs lack a verified actor and cannot be checked against a block.
+    await db.query("DELETE FROM push_jobs WHERE category IN ('direct', 'mention', 'reaction')");
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP INDEX chat_push_jobs_by_recipient');
+    await db.query('ALTER TABLE push_jobs DROP COLUMN chat_peer_id');
+    await db.query('ALTER TABLE push_jobs DROP COLUMN actor_id');
+    await db.query('DROP TABLE message_reports');
+    await db.query('DROP TABLE chat_mutes');
+    await db.query('DROP TABLE member_blocks');
+  }
+}
+
+export class DeviceNotificationTiming1760000000027 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE push_subscriptions ADD COLUMN quiet_from TEXT');
+    await db.query('ALTER TABLE push_subscriptions ADD COLUMN quiet_until TEXT');
+    await db.query('ALTER TABLE push_subscriptions ADD COLUMN snooze_until INTEGER');
+    await db.query("ALTER TABLE push_subscriptions ADD COLUMN checkin_first TEXT NOT NULL DEFAULT '08:30'");
+    await db.query("ALTER TABLE push_subscriptions ADD COLUMN checkin_second TEXT NOT NULL DEFAULT '18:30'");
+  }
+
+  async down(db: QueryRunner) {
+    for (const column of ['quiet_from', 'quiet_until', 'snooze_until', 'checkin_first', 'checkin_second']) {
+      await db.query(`ALTER TABLE push_subscriptions DROP COLUMN ${column}`);
+    }
+  }
+}
+
 export class NativePush1760000000026 implements MigrationInterface {
   async up(db: QueryRunner) {
     await this.rebuild(db, true);
@@ -770,6 +837,9 @@ export class NativePush1760000000026 implements MigrationInterface {
     // Rollback can run with foreign keys enabled. Preserve the queued jobs its parent drop would cascade.
     const [pragma]: { foreign_keys: number }[] = await db.query('PRAGMA foreign_keys');
     const [sequence]: { seq: number }[] = await db.query("SELECT seq FROM sqlite_sequence WHERE name = 'push_subscriptions'");
+    const existingColumns: { name: string }[] = await db.query('PRAGMA table_info(push_subscriptions)');
+    // Production databases may already have device timing when the native migration runs.
+    const timing = existingColumns.some(column => column.name === 'quiet_from');
     const webRequired = native ? '' : 'NOT NULL';
     await db.query(`CREATE TABLE push_subscriptions_next (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -780,7 +850,12 @@ export class NativePush1760000000026 implements MigrationInterface {
       auth TEXT ${webRequired},
       categories TEXT NOT NULL,
       expires_at INTEGER,
-      time_zone TEXT NOT NULL DEFAULT 'America/Los_Angeles'${native ? `,
+      time_zone TEXT NOT NULL DEFAULT 'America/Los_Angeles'${timing ? `,
+      quiet_from TEXT,
+      quiet_until TEXT,
+      snooze_until INTEGER,
+      checkin_first TEXT NOT NULL DEFAULT '08:30',
+      checkin_second TEXT NOT NULL DEFAULT '18:30'` : ''}${native ? `,
       transport TEXT NOT NULL DEFAULT 'web' CHECK (transport IN ('web', 'fcm')),
       fcm_token TEXT UNIQUE,
       binding_id TEXT UNIQUE,
@@ -789,7 +864,8 @@ export class NativePush1760000000026 implements MigrationInterface {
         OR (transport = 'fcm' AND endpoint IS NULL AND p256dh IS NULL AND auth IS NULL
           AND fcm_token IS NOT NULL AND binding_id IS NOT NULL))` : ''}
     )`);
-    const columns = 'id, endpoint, member_id, session_hash, p256dh, auth, categories, expires_at, time_zone';
+    const columns = 'id, endpoint, member_id, session_hash, p256dh, auth, categories, expires_at, time_zone' +
+      (timing ? ', quiet_from, quiet_until, snooze_until, checkin_first, checkin_second' : '');
     if (!native) {
       await db.query(`DELETE FROM push_jobs WHERE subscription_id IN (SELECT id FROM push_subscriptions WHERE transport = 'fcm')`);
     }

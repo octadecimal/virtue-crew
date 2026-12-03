@@ -1,6 +1,6 @@
 import {
   BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException,
-  Get, Header, HttpCode, NotFoundException, Param, Patch, Post, Put, Req, Res, StreamableFile,
+  Get, Header, HttpCode, NotFoundException, Param, Patch, Post, Put, Query, Req, Res, StreamableFile,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import type { EntityManager } from 'typeorm';
@@ -13,7 +13,9 @@ import { deleteDailyRooms } from './daily';
 import { displayName, flag, id, object, trimmed } from './input';
 import { removeOrganizedMeetups } from './meetups';
 import { assignMentionHandle } from './mention-handles';
-import { Notifications } from './notifications';
+import { activePeer, blockedPair, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
+import { getMessageReport, getReportPhoto, listMessageReports, resolveMessageReport } from './message-reports';
+import { cancelBlockedNotifications, Notifications } from './notifications';
 import { aboutMeMaxLength } from './profile-limits';
 import { photoUrl, profilePhoto, storePhoto } from './profile-photo';
 import { isRootUsername, rootUsername } from './root-admin';
@@ -22,7 +24,7 @@ import { isoWindow, legacyTimeZone, parseTimeZone, type Window } from './schedul
 const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin', 'Virtual'];
 const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'phoneAudience', 'emailAudience',
   'phoneMemberIds', 'emailMemberIds', 'phoneExpectedMemberIds', 'emailExpectedMemberIds',
-  'shareChat', 'areas', 'photo', 'aboutMe', 'setupStep', 'setupAtCrewCode', 'setupSkippedFreeTime'];
+  'shareChat', 'areas', 'photo', 'aboutMe', 'homeTimeZone', 'setupStep', 'setupAtCrewCode', 'setupSkippedFreeTime'];
 const inviteLifetime = 7 * 24 * 60 * 60 * 1000;
 const resetLifetime = 24 * 60 * 60 * 1000;
 const readChangelog = async () => require('./changelog.json');
@@ -30,6 +32,23 @@ const readChangelog = async () => require('./changelog.json');
 type ContactField = 'phone' | 'email';
 type ReminderKind = 'schedule' | 'notifications';
 const contactFields = ['phone', 'email'] as const;
+
+async function saveAvailabilitySettings(db: EntityManager, member: Member, body: Record<string, unknown>,
+  weekly?: ReturnType<typeof parseWeekly>) {
+  const previousZone = member.home_time_zone ?? legacyTimeZone;
+  const homeTimeZone = 'homeTimeZone' in body ? parseTimeZone(body.homeTimeZone) : previousZone;
+  const saved = weekly ? JSON.stringify(weekly) : member.weekly_availability;
+  const zoneChanged = homeTimeZone !== previousZone;
+  if (saved !== member.weekly_availability || zoneChanged) {
+    const seeded = zoneChanged ? [] : partitionWeeklyRules(JSON.parse(member.seed_weekly_rules), weekly ?? []).matched;
+    await db.query(`
+      UPDATE members SET weekly_availability = ?, seed_weekly_edited = is_seeded, seed_weekly_rules = ?, home_time_zone = ?
+      WHERE id = ?
+    `, [saved, JSON.stringify(seeded), homeTimeZone, member.id]);
+  } else if (member.home_time_zone === null && 'homeTimeZone' in body) {
+    await db.query('UPDATE members SET home_time_zone = ? WHERE id = ?', [homeTimeZone, member.id]);
+  }
+}
 
 async function contactGrants(db: EntityManager, ownerId: number) {
   const grants = await db.query<{ field: ContactField; member_id: number }[]>(`
@@ -88,6 +107,11 @@ async function updateContactSharing(db: EntityManager, member: Member, body: Rec
       WHERE m.active = 1 AND m.id <> ?
     `, [JSON.stringify(grants), member.id]);
     if (count !== grants.length) throw new BadRequestException('Choose only active crew members other than yourself.');
+    const [blocked] = await db.query(`
+      WITH owner(id) AS (VALUES (?))
+      SELECT 1 FROM json_each(?) ids CROSS JOIN owner WHERE ${blockedPair('owner.id', 'ids.value')} LIMIT 1
+    `, [member.id, JSON.stringify(grants)]);
+    if (blocked) throw new ForbiddenException('Contact sharing is unavailable for blocked members.');
   }
 
   const grantsChanged = !sameContactGrants(grants, previousGrants);
@@ -197,6 +221,7 @@ async function crewMembers(db: EntityManager, viewerId: number, target?: number 
   const rows = await db.query<{
     id: number; displayName: string; mentionHandle?: string | null; phone: string | null; email: string | null; aboutMe?: string;
     share_chat: number; weekly_availability: string; home_time_zone: string | null; version: string | null;
+    blocked: number; blockedByYou: number;
   }[]>(`
     WITH viewer(id) AS (VALUES (?))
     SELECT m.id, m.display_name AS displayName,
@@ -208,16 +233,20 @@ async function crewMembers(db: EntityManager, viewerId: number, target?: number 
         m.email_audience = 'selected' AND EXISTS (SELECT 1 FROM member_contact_grants g
           WHERE g.owner_id = m.id AND g.field = 'email' AND g.member_id = viewer.id)
       ) THEN NULLIF(m.email, '') END AS email,
-      m.share_chat, m.weekly_availability, m.home_time_zone, p.version
+      m.share_chat, m.weekly_availability, m.home_time_zone, p.version,
+      ${blockedPair('viewer.id', 'm.id')} AS blocked,
+      EXISTS (SELECT 1 FROM member_blocks WHERE owner_id = viewer.id AND peer_id = m.id) AS blockedByYou
       ${target === undefined ? ', m.mention_handle AS mentionHandle' : ', m.about_me AS aboutMe'}
     FROM members m CROSS JOIN viewer LEFT JOIN member_photos p ON p.member_id = m.id
     WHERE m.active = 1 ${selection}
   `, target === undefined ? [viewerId] : [viewerId, target]);
-  const chatMembers = rows.filter(row => row.share_chat);
+  const chatMembers = rows.filter(row => row.share_chat && !row.blocked);
   const bounds = { start: now, end: now + 1 };
   const free = chatMembers.length ? availableMembers(await activeAvailability(db, chatMembers, bounds), bounds) : new Set<number>();
-  return rows.map(({ id, displayName, mentionHandle, phone, email, version, aboutMe }) => ({
-    id, displayName, phone: phone ? displayPhone(phone) || null : null, email, availableToChat: free.has(id),
+  return rows.map(({ id, displayName, mentionHandle, phone, email, version, aboutMe, blocked, blockedByYou }) => ({
+    id, displayName, phone: phone && !blocked ? displayPhone(phone) || null : null,
+    email: blocked ? null : email, availableToChat: free.has(id),
+    ...(blocked ? { blocked: true, ...(blockedByYou ? { blockedByYou: true } : {}) } : {}),
     photoUrl: photoUrl(id, version), ...(aboutMe === undefined ? {} : { aboutMe }),
     ...(mentionHandle === undefined ? {} : { mentionHandle }),
   }));
@@ -288,6 +317,7 @@ export class MemberController {
       if (Object.keys(body).some(field => !profileFields.includes(field))) {
         throw new BadRequestException('Unknown profile field.');
       }
+      if ('homeTimeZone' in body) await saveAvailabilitySettings(db, member, body);
       const display = 'displayName' in body ? displayName(body.displayName) : member.display_name;
       let setupStep = member.setup_step;
       if ('setupStep' in body) {
@@ -361,6 +391,36 @@ export class MemberController {
     return updatedProfile;
   }
 
+  @Put('me/blocks/:memberId')
+  @HttpCode(204)
+  block(@Req() request: Request, @Param('memberId') peer: string, @Body() raw: unknown) {
+    return this.changeBlock(request, peer, raw, true);
+  }
+
+  @Delete('me/blocks/:memberId')
+  @HttpCode(204)
+  unblock(@Req() request: Request, @Param('memberId') peer: string, @Body() raw: unknown) {
+    return this.changeBlock(request, peer, raw, false);
+  }
+
+  private async changeBlock(request: Request, peer: string, raw: unknown, blocked: boolean) {
+    const pair = await this.accounts.asMember(request, async (db, member) => {
+      requireBoundaryOwner(object(raw), member.id, []);
+      const peerId = await activePeer(db, member.id, peer);
+      if (blocked) {
+        await db.query('INSERT INTO member_blocks VALUES (?, ?) ON CONFLICT DO NOTHING', [member.id, peerId]);
+        await db.query(`DELETE FROM member_contact_grants
+          WHERE (owner_id = ? AND member_id = ?) OR (owner_id = ? AND member_id = ?)`,
+        [member.id, peerId, peerId, member.id]);
+        await cancelBlockedNotifications(db, member.id, peerId);
+      } else {
+        await db.query('DELETE FROM member_blocks WHERE owner_id = ? AND peer_id = ?', [member.id, peerId]);
+      }
+      return [member.id, peerId] as [number, number];
+    }, { transaction: true });
+    await this.chatNotices.publishBoundaries(pair, 'block');
+  }
+
   @Get('me/availability')
   availability(@Req() request: Request) {
     return this.accounts.asMember(request, async (db, member) => {
@@ -386,6 +446,7 @@ export class MemberController {
       const shared = flag(body.shared, 'Contact sharing');
       const [peer] = await db.query('SELECT id FROM members WHERE id = ? AND active = 1', [peerId]);
       if (!peer) throw new NotFoundException('This crew profile is unavailable.');
+      if (shared) await requireOpenPair(db, owner.id, peerId, 'Contact sharing is unavailable for blocked members.');
       if (owner[`${field}_audience`] !== 'selected') {
         throw new ConflictException('Choose Selected members in your profile to share with individual crew members.');
       }
@@ -422,19 +483,7 @@ export class MemberController {
       const windows = parseWindows(replace ? body.windows : body.add);
       const remove = replace ? [] : parseWindows(body.remove);
       const weekly = replace || 'weekly' in body ? parseWeekly(body.weekly) : undefined;
-      const previousZone = member.home_time_zone ?? legacyTimeZone;
-      const homeTimeZone = 'homeTimeZone' in body ? parseTimeZone(body.homeTimeZone) : previousZone;
-      const saved = weekly ? JSON.stringify(weekly) : member.weekly_availability;
-      const zoneChanged = homeTimeZone !== previousZone;
-      if (saved !== member.weekly_availability || zoneChanged) {
-        const seeded = zoneChanged ? [] : partitionWeeklyRules(JSON.parse(member.seed_weekly_rules), weekly ?? []).matched;
-        await db.query(`
-          UPDATE members SET weekly_availability = ?, seed_weekly_edited = is_seeded, seed_weekly_rules = ?, home_time_zone = ?
-          WHERE id = ?
-        `, [saved, JSON.stringify(seeded), homeTimeZone, member.id]);
-      } else if (member.home_time_zone === null && 'homeTimeZone' in body) {
-        await db.query('UPDATE members SET home_time_zone = ? WHERE id = ?', [homeTimeZone, member.id]);
-      }
+      await saveAvailabilitySettings(db, member, body, weekly);
       if (replace) {
         await db.query('DELETE FROM member_availability WHERE member_id = ?', [member.id]);
       }
@@ -468,7 +517,7 @@ export class MemberController {
       const [member] = await crewMembers(db, viewer.id, target);
       if (!member) throw new NotFoundException('This crew profile is unavailable.');
       const fields = contactFields.filter(field => viewer[`${field}_audience`] === 'selected');
-      if (member.id === viewer.id || !fields.length) return member;
+      if (member.id === viewer.id || member.blocked || !fields.length) return member;
       const grants = await db.query<{ field: ContactField }[]>(`
         SELECT field FROM member_contact_grants WHERE owner_id = ? AND member_id = ?
       `, [viewer.id, member.id]);
@@ -516,6 +565,30 @@ function linkStatus(link: Pick<LinkRecord, 'used_at' | 'revoked_at' | 'expires_a
 export class AdminController {
   constructor(private readonly accounts: Accounts, private readonly chatNotices: ChatNotices,
     private readonly notifications: Notifications) {}
+
+  @Get('reports')
+  reports(@Req() request: Request, @Query('status') status?: string, @Query('before') before?: string) {
+    return this.accounts.asMember(request, db => listMessageReports(db, status, before === undefined ? undefined : id(before)), { admin: true });
+  }
+
+  @Get('reports/:id')
+  report(@Req() request: Request, @Param('id') reportId: string) {
+    return this.accounts.asMember(request, db => getMessageReport(db, id(reportId)), { admin: true });
+  }
+
+  @Get('reports/:id/photo')
+  @Header('Cross-Origin-Resource-Policy', 'same-origin')
+  @Header('Cache-Control', 'private, no-store')
+  reportPhoto(@Req() request: Request, @Param('id') reportId: string) {
+    return this.accounts.asMember(request, async db =>
+      new StreamableFile(await getReportPhoto(db, id(reportId)), { type: 'image/jpeg' }), { admin: true });
+  }
+
+  @Patch('reports/:id')
+  @HttpCode(204)
+  resolveReport(@Req() request: Request, @Param('id') reportId: string) {
+    return this.accounts.asMember(request, db => resolveMessageReport(db, id(reportId)), { admin: true, transaction: true });
+  }
 
   @Post('activity/search')
   @HttpCode(200)
@@ -616,6 +689,7 @@ export class AdminController {
           JSON.stringify(seedFields.filter(field => !roleChanged || field !== 'is_admin')), member.id],
       );
       if (!active) {
+        await db.query("DELETE FROM push_jobs WHERE actor_id = ? AND category IN ('direct', 'mention', 'reaction')", [member.id]);
         await db.query('DELETE FROM member_contact_grants WHERE member_id = ?', [member.id]);
         await db.query('DELETE FROM sessions WHERE member_id = ?', [member.id]);
         const now = Date.now();

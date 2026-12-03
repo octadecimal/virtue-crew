@@ -281,6 +281,14 @@
     @apply inline-flex min-w-[1.25rem] shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-primary px-1.5 text-[0.625rem] font-bold leading-5 text-primary-foreground;
   }
 
+  .primary-nav .nav-unread-badge {
+    @apply ml-1;
+  }
+
+  .mobile-tabbar .nav-unread-badge {
+    @apply absolute top-0 left-1/2 ml-2;
+  }
+
   .chat-choice-dialog {
     @apply overscroll-contain;
   }
@@ -651,6 +659,10 @@
     touch-action: manipulation;
   }
 
+  .meetup-actions > .button {
+    @apply min-w-0 flex-1 gap-1 px-2;
+  }
+
   .button:disabled {
     @apply cursor-not-allowed opacity-60;
   }
@@ -960,7 +972,15 @@
   }
 
   .suggestion-actions {
-    @apply col-span-full flex flex-wrap items-center justify-between gap-2;
+    @apply col-span-full grid gap-2;
+  }
+
+  .schedule-impact-metric {
+    @apply flex flex-col-reverse justify-end gap-1 rounded-lg bg-background/40 px-2.5 py-2;
+  }
+
+  .schedule-impact-metric dd {
+    @apply text-base font-semibold leading-tight;
   }
 
   .rsvp-options {
@@ -1296,7 +1316,7 @@
   }
 
   .mobile-tabbar a {
-    @apply flex min-h-[49px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-0.5 text-center font-semibold text-muted;
+    @apply relative flex min-h-[49px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-0.5 text-center font-semibold text-muted;
     font-size: 10px;
     line-height: 1.1;
   }

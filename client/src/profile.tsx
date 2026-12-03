@@ -1,7 +1,7 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useHookstate, type Immutable, type State } from '@hookstate/core';
 import { Lock, X } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
 import { request, requireJson, useAction } from './api';
@@ -10,6 +10,8 @@ import { isAndroid } from './native';
 import { revealNavigationLink } from './navigation';
 import { clearDeviceNotifications, NotificationSettings, useNotifications } from './notifications';
 import { photoPrefix, photoTypes, preparePhoto } from './profile-photo.ts';
+import { timeZoneOptions } from './time.ts';
+import { rememberTimeZoneChoice } from './time-zone-prompt';
 import { Avatar, Button, Feedback, Field, Intro, Loading, RequestError, Setting } from './ui';
 
 const areas = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin', 'Virtual'];
@@ -21,7 +23,7 @@ const tabOrder = Object.keys(profileTabs) as ProfileTab[];
 
 type ContactFieldName = typeof contactFields[number];
 type ProfileValues = Pick<Member, 'displayName' | 'phone' | 'email' | 'aboutMe' | 'areas' | 'phoneAudience' | 'emailAudience'
-  | 'phoneMemberIds' | 'emailMemberIds' | 'shareChat'>;
+  | 'phoneMemberIds' | 'emailMemberIds' | 'shareChat' | 'homeTimeZone'>;
 export type ProfileChanges = { [Key in keyof ProfileValues]?: Immutable<ProfileValues[Key]> } & {
   photo?: string | null;
   phoneExpectedMemberIds?: readonly number[];
@@ -31,13 +33,14 @@ type ProfileForm = State<ProfileValues>;
 type DraftPhoto = string | null | undefined;
 
 export function profileForm({
-  displayName, phone, email, aboutMe, areas, phoneAudience, emailAudience, phoneMemberIds, emailMemberIds, shareChat,
+  displayName, phone, email, aboutMe, areas, phoneAudience, emailAudience, phoneMemberIds, emailMemberIds, shareChat, homeTimeZone,
 }: ProfileValues): ProfileValues {
-  return { displayName, phone, email, aboutMe, areas, phoneAudience, emailAudience, phoneMemberIds, emailMemberIds, shareChat };
+  return { displayName, phone, email, aboutMe, areas, phoneAudience, emailAudience, phoneMemberIds, emailMemberIds, shareChat, homeTimeZone };
 }
 
 export function profileChanges(values: ProfileChanges, member: ProfileValues): ProfileChanges {
   const body: ProfileChanges = { ...values };
+  if (body.homeTimeZone === member.homeTimeZone) delete body.homeTimeZone;
   for (const field of contactFields) {
     if (!(field in body)) continue;
     const audience = `${field}Audience` as const;
@@ -57,8 +60,8 @@ export function profileChanges(values: ProfileChanges, member: ProfileValues): P
   return body;
 }
 
-function profileSections({ displayName, aboutMe, areas, ...privacy }: ProfileValues) {
-  return { about: { displayName, aboutMe, areas }, privacy };
+function profileSections({ displayName, aboutMe, areas, homeTimeZone, ...privacy }: ProfileValues) {
+  return { about: { displayName, aboutMe, areas, homeTimeZone }, privacy };
 }
 
 export function Profile() {
@@ -73,6 +76,10 @@ export function Profile() {
   const formElement = useRef<HTMLFormElement>(null);
   const form = useHookstate(profileForm(member));
   const [initial, setInitial] = useState(() => profileForm(member));
+  useLayoutEffect(() => {
+    form.homeTimeZone.set(member.homeTimeZone);
+    setInitial(previous => previous.homeTimeZone === member.homeTimeZone ? previous : { ...previous, homeTimeZone: member.homeTimeZone });
+  }, [member.homeTimeZone]);
   const save = useAction();
   const logout = useAction();
   const deletion = useAction();
@@ -90,6 +97,7 @@ export function Profile() {
     aboutChanges.displayName = values.about.displayName;
   }
   if (values.about.aboutMe !== saved.about.aboutMe) aboutChanges.aboutMe = values.about.aboutMe;
+  if (values.about.homeTimeZone !== saved.about.homeTimeZone) aboutChanges.homeTimeZone = values.about.homeTimeZone;
   if (values.about.areas.length !== saved.about.areas.length
     || values.about.areas.some((area) => !saved.about.areas.includes(area))) aboutChanges.areas = values.about.areas;
   if (draftPhoto !== undefined && draftPhoto !== member.photoUrl) aboutChanges.photo = draftPhoto?.slice(photoPrefix.length) ?? null;
@@ -142,6 +150,7 @@ export function Profile() {
       if (invalid) throw new Error(invalid.validationMessage);
       const body = { ...changes };
       const updated = requireJson(await api<Member>('/me', { method: 'PATCH', body }));
+      if (body.homeTimeZone !== undefined) rememberTimeZoneChoice(updated);
       form.set(profileForm(updated));
       setInitial(profileForm(updated));
       setMember(updated);
@@ -201,6 +210,7 @@ export function Profile() {
                     className="resize-y" value={form.aboutMe.get()} onChange={(event) => form.aboutMe.set(event.target.value)} />
                 </div>
                 <MeetupAreas form={form} disabled={save.pending} />
+                <div className="col-span-full"><ProfileTimeZone form={form} disabled={save.pending} /></div>
               </div>
             ) : (
               <>
@@ -383,6 +393,16 @@ function ContactField({ field, form, disabled, hint }: { field: ContactFieldName
     <Field {...contactDetails[field]} name={field} optional disabled={disabled} hint={hint}
       value={form[field].get()} onChange={(event) => form[field].set(event.target.value)} />
   );
+}
+
+export function ProfileTimeZone({ form, disabled }: { form: ProfileForm; disabled: boolean }) {
+  const selected = form.homeTimeZone.get();
+  const zones = useMemo(() => timeZoneOptions(selected), [selected]);
+  return <Field as="select" label="Time Zone" name="homeTimeZone" value={selected} disabled={disabled}
+    onChange={event => form.homeTimeZone.set(event.target.value)}
+    hint="Weekly hours follow this time zone and keep the same clock times when you change it.">
+    {zones.map(zone => <option key={zone} value={zone}>{zone}</option>)}
+  </Field>;
 }
 
 export function MeetupAreas({ form, disabled }: { form: ProfileForm; disabled: boolean }) {

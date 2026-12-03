@@ -10,8 +10,10 @@ import type { EntityManager } from 'typeorm';
 import sharp from 'sharp';
 import { recordActivity, removalReason } from './admin-activity';
 import { Accounts, sessionHash } from './auth';
-import { id, object, trimmed } from './input';
-import { invalidateNotifications, queueCrewChatNotification, queueNotification } from './notifications';
+import { flag, id, object, trimmed } from './input';
+import { activePeer, blockedPair, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
+import { submitMessageReport } from './message-reports';
+import { cancelMutedNotifications, invalidateNotifications, queueCrewChatNotification, queueNotification } from './notifications';
 
 const accountChanged = { code: 'CHAT_ACCOUNT_CHANGED', message: 'Your signed-in account changed.' };
 
@@ -23,7 +25,7 @@ function requireCurrentMember(request: Request, memberId: number) {
 }
 
 type Participants = [number, number] | [null, null];
-type ChatNotice = ['chat:changed'] | ['chat:read'] | ['chat:history-revision', string]
+type ChatNotice = ['chat:changed', ('block' | 'mute')?] | ['chat:read'] | ['chat:history-revision', string]
   | ['chat:updated', { memberIds: [number, number] | null; message: MessageSnapshot }];
 type Mention = { start: number; end: number; memberId: number | null };
 type StoredMentions = { hash: string; spans: Mention[] };
@@ -70,6 +72,7 @@ const messageFrom = `FROM chat_messages c JOIN members m ON m.id = c.sender_id
   LEFT JOIN members qm ON qm.id = q.sender_id`;
 const reactionRoutes = ['crew/messages/:messageId/reactions/:emoji', 'dm/:memberId/messages/:messageId/reactions/:emoji'];
 const readRoutes = ['crew/read', 'dm/:memberId/read'];
+const muteRoutes = ['crew/mute', 'dm/:memberId/mute'];
 const liveMessage = (table: string) => `${table}.kind = 'message' AND ${table}.deleted_at IS NULL`;
 const directActivity = `activity AS (
   SELECT member_high AS peer_id, MAX(id) AS latest FROM chat_messages WHERE member_low = ? GROUP BY member_high
@@ -263,6 +266,10 @@ export class ChatNotices implements OnModuleDestroy {
     return this.notify(thread, ['chat:changed']);
   }
 
+  publishBoundaries(thread: [number, number], change: 'block' | 'mute') {
+    return this.notify(thread, ['chat:changed', change]);
+  }
+
   publishUpdate(thread: Participants, message: MessageSnapshot) {
     return this.notify(thread, ['chat:updated', { memberIds: thread[0] === null ? null : thread, message }]);
   }
@@ -333,6 +340,52 @@ export class ChatController {
       const [{ memberId: _id, displayName: _name, ...crew }, ...direct] = rows;
       return { crew, direct: direct as (ChatSummary & { memberId: number; displayName: string })[] };
     });
+  }
+
+  @Get(muteRoutes)
+  conversationSettings(@Req() request: Request, @Param('memberId') memberId?: string) {
+    return this.accounts.asMember(request, async (db, member) => {
+      requireCurrentMember(request, member.id);
+      const peer = memberId === undefined ? member.id : await activePeer(db, member.id, memberId);
+      const [state] = await db.query<{ muted: number; blocked: number; blockedByYou: number }[]>(`
+        WITH pair(owner_id, peer_id) AS (VALUES (?, ?))
+        SELECT EXISTS (SELECT 1 FROM chat_mutes WHERE member_id = pair.owner_id AND peer_id = pair.peer_id) AS muted,
+          ${blockedPair('pair.owner_id', 'pair.peer_id')} AS blocked,
+          EXISTS (SELECT 1 FROM member_blocks WHERE owner_id = pair.owner_id AND peer_id = pair.peer_id) AS blockedByYou
+        FROM pair
+      `, [member.id, peer]);
+      return { muted: Boolean(state.muted), blocked: Boolean(state.blocked), blockedByYou: Boolean(state.blockedByYou) };
+    });
+  }
+
+  @Put(muteRoutes)
+  @HttpCode(204)
+  async mute(@Req() request: Request, @Body() raw: unknown, @Param('memberId') memberId?: string) {
+    const memberIdChanged = await this.accounts.asMember(request, async (db, member) => {
+      requireCurrentMember(request, member.id);
+      const body = object(raw);
+      requireBoundaryOwner(body, member.id, ['muted']);
+      const peer = memberId === undefined ? member.id : await activePeer(db, member.id, memberId);
+      if (flag(body.muted, 'Mute notifications')) {
+        await db.query('INSERT INTO chat_mutes(member_id, peer_id) VALUES (?, ?) ON CONFLICT DO NOTHING', [member.id, peer]);
+        await cancelMutedNotifications(db, member.id, peer);
+      } else {
+        await db.query('DELETE FROM chat_mutes WHERE member_id = ? AND peer_id = ?', [member.id, peer]);
+      }
+      return member.id;
+    }, { transaction: true });
+    await this.notices.publishBoundaries([memberIdChanged, memberIdChanged], 'mute');
+  }
+
+  @Post(['crew/messages/:messageId/report', 'dm/:memberId/messages/:messageId/report'])
+  report(@Req() request: Request, @Param('messageId') messageId: string,
+    @Body() raw: unknown, @Param('memberId') memberId?: string) {
+    return this.accounts.asMember(request, async (db, member) => {
+      requireCurrentMember(request, member.id);
+      const thread = await participants(db, member.id, memberId);
+      const message = await findMessage(db, id(messageId), thread);
+      return submitMessageReport(db, member, message, thread[0] !== null, raw ?? {});
+    }, { transaction: true });
   }
 
   @Get(readRoutes)
@@ -421,6 +474,7 @@ export class ChatController {
         throw new BadRequestException('Invalid client message ID.');
       }
       const thread = await participants(db, member.id, memberId);
+      if (thread[0] !== null) await requireOpenPair(db, thread[0], thread[1], 'Private messaging is blocked.');
       const [existing] = await db.query<(MessageRow & {
         member_low: number | null; member_high: number | null; original_body_hash: string | null; photo_hash: string | null;
       })[]>(`
@@ -461,14 +515,14 @@ export class ChatController {
         const mentionedIds = new Set(mentions.map(mention => mention.memberId));
         const recipients = await db.query<{ id: number }[]>('SELECT id FROM members WHERE active = 1 AND id <> ?', [member.id]);
         for (const recipient of recipients) {
-          await queueCrewChatNotification(db, recipient.id, message.id, mentionedIds.has(null) || mentionedIds.has(recipient.id));
+          await queueCrewChatNotification(db, recipient.id, member.id, message.id, mentionedIds.has(null) || mentionedIds.has(recipient.id));
         }
       } else {
         const recipient = thread[0] === member.id ? thread[1] : thread[0];
         await queueNotification(db, recipient, 'direct', {
           title: 'New direct message', body: 'Open Virtue Crew to see your message.',
           url: `/chat/dm/${member.id}`, tag: `direct-${message.id}`,
-        });
+        }, undefined, null, { actorId: member.id, peerId: member.id });
       }
       return { message, thread, inserted: true };
     }, { transaction: true });
@@ -520,6 +574,7 @@ export class ChatController {
       const thread = await participants(db, member.id, memberId);
       const message = await findMessage(db, id(messageId), thread);
       if (message.deletedAt !== null) throw new NotFoundException('Message not found.');
+      if (add && thread[0] !== null) await requireOpenPair(db, thread[0], thread[1], 'Private messaging is blocked.');
       const changed = await db.query<{ message_id: number }[]>(add
         ? `INSERT INTO chat_reactions (message_id, member_id, emoji) VALUES (?, ?, ?)
            ON CONFLICT (message_id, member_id, emoji) DO NOTHING RETURNING message_id`
@@ -533,7 +588,7 @@ export class ChatController {
             title: 'New chat reaction', body: `${member.display_name} reacted ${emoji} to your message.`,
             url: thread[0] === null ? '/chat' : `/chat/dm/${member.id}`,
             tag,
-          }, Date.now() + 20_000);
+          }, Date.now() + 20_000, null, { actorId: member.id, peerId: thread[0] === null ? null : member.id });
         } else if (!add) {
           await invalidateNotifications(db, tag, ['reaction']);
         }
@@ -562,6 +617,7 @@ export class ChatController {
       const time = Math.max(Date.now(), (message.editedAt ?? message.createdAt) + 1);
       const originalBodyHash = bodyHash(message.body);
       if (action === 'edit') {
+        if (thread[0] !== null) await requireOpenPair(db, thread[0], thread[1], 'Private messaging is blocked.');
         const input = object(raw);
         if (Object.keys(input).some(field => field !== 'body')) throw new BadRequestException('Unknown message field.');
         const body = trimmed(input.body, 'Message', 2000, message.photoUrl || message.shared_meetup_id !== null ? 0 : 1);

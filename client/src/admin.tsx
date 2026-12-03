@@ -8,7 +8,7 @@ import { requireJson, useAction, useResource } from './api';
 import type { AppContext } from './app-types';
 import { ChangelogEntries } from './changelog';
 import { ConfirmModeration } from './moderation';
-import { urls } from './native';
+import { isAndroid, urls } from './native';
 import { revealNavigationLink } from './navigation.ts';
 import { localTimestamp } from './time.ts';
 import { AppVersion, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui';
@@ -16,7 +16,7 @@ import { AppVersion, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Lo
 const invitationMessage = 'You’re invited to join Virtue Crew! It’s a private, invite-only group for those of us in recovery who are at Virtue now or have spent time there.\n\nIt’s a place to stay in touch, plan get-togethers, and keep showing up for each other. We’d love to have you!';
 
 type LinkSection = 'invites' | 'members';
-type AdminSectionName = LinkSection | 'users' | 'activity' | 'changelog' | 'developer';
+type AdminSectionName = LinkSection | 'users' | 'activity' | 'reports' | 'changelog' | 'developer';
 type LinkDetails = { recipientName: string; memberId?: never } | { memberId: number; recipientName?: never };
 type CreatedLink = { token: string; recipientName?: string };
 type GeneratedLink = CreatedLink & { memberId: number | null };
@@ -69,6 +69,7 @@ export function Admin({ section }: { section: AdminSectionName }) {
         <NavLink to="/admin/members">Members</NavLink>
         <NavLink to="/admin/users">Users</NavLink>
         <NavLink to="/admin/activity">Activity</NavLink>
+        <NavLink to="/admin/reports">Reports</NavLink>
         <NavLink to="/admin/changelog">Changelog</NavLink>
         <NavLink to="/admin/developer">Developer</NavLink>
       </nav>
@@ -76,10 +77,71 @@ export function Admin({ section }: { section: AdminSectionName }) {
       {section === 'developer' && <Developer />}
       {section === 'users' && <Users />}
       {section === 'activity' && <ActivityLog />}
+      {section === 'reports' && <Reports />}
       {(section === 'invites' || section === 'members') && <AdminSection key={section} section={section} />}
       <AppVersion className="mt-6" />
     </>
   );
+}
+
+type ReportSummary = {
+  id: number; reporterName: string; senderName: string; isDirect: number;
+  sentAt: number; submittedAt: number; resolvedAt: number | null;
+};
+type ReportDetail = ReportSummary & { body: string; reason: string; hasPhoto: number };
+
+function Reports() {
+  const { api } = useOutletContext<AppContext>();
+  const [status, setStatus] = useState<'open' | 'resolved'>('open');
+  const [cursors, setCursors] = useState<number[]>([]);
+  const [selected, setSelected] = useState<number | null>(null);
+  const before = cursors.at(-1);
+  const reports = useResource<ReportSummary[]>(`/admin/reports?status=${status}${before ? `&before=${before}` : ''}`, api);
+  const report = useResource<ReportDetail>(selected === null ? null : `/admin/reports/${selected}`, api);
+  const action = useAction();
+  const lastReport = reports.data?.length === 50 ? reports.data.at(-1) : undefined;
+  const current = report.error ? null : report.data;
+  return <section className="panel mt-4" aria-labelledby="reports-heading">
+    <h2 id="reports-heading">Message Reports</h2>
+    <div className="mt-2 flex gap-2" aria-label="Report status" role="group">
+      {(['open', 'resolved'] as const).map(option => <Button key={option} variant="quiet" aria-pressed={status === option}
+        onClick={() => { setStatus(option); setCursors([]); setSelected(null); action.clear(); }}>
+        {option === 'open' ? 'Open' : 'Resolved'}
+      </Button>)}
+    </div>
+    {reports.error ? <RequestError onRetry={reports.refresh}>{reports.error}</RequestError>
+      : !reports.data ? <Loading />
+      : reports.data.length ? <ul className="mt-2 space-y-1">
+        {reports.data.map(item => <li key={item.id}>
+          <Button variant="quiet" aria-pressed={selected === item.id} onClick={() => { setSelected(item.id); action.clear(); }}>
+            {item.senderName} · {localTimestamp(new Date(item.submittedAt))}
+          </Button>
+        </li>)}
+      </ul> : <p className="hint">No {status} reports on this page.</p>}
+    <div className="flex gap-2">
+      {before && <Button variant="quiet" onClick={() => { setCursors(cursors.slice(0, -1)); setSelected(null); }}>Newer Reports</Button>}
+      {lastReport && <Button variant="quiet" onClick={() => { setCursors([...cursors, lastReport.id]); setSelected(null); }}>Older Reports</Button>}
+    </div>
+    {report.error && <RequestError onRetry={report.refresh}>{report.error}</RequestError>}
+    {selected !== null && !current && !report.error && <Loading />}
+    {current && <article className="mt-4 space-y-2 border-t border-border pt-4">
+      <h3>{current.isDirect ? 'Private Message' : 'Crew Chat Message'}</h3>
+      <p>Sent by {current.senderName} · {localTimestamp(new Date(current.sentAt))}</p>
+      <p>Reported by {current.reporterName} · {localTimestamp(new Date(current.submittedAt))}</p>
+      {current.body && <blockquote className="chat-message-excerpt" dir="auto">{current.body}</blockquote>}
+      {current.hasPhoto ? <img className="max-h-80 max-w-full rounded" crossOrigin={isAndroid ? 'use-credentials' : undefined}
+        src={urls.photo(`/api/admin/reports/${current.id}/photo`)}
+        alt="Photo attached to the reported message" /> : null}
+      {current.reason && <div><h4>Reason</h4><p className="whitespace-pre-wrap break-words" dir="auto">{current.reason}</p></div>}
+      {current.resolvedAt === null ? <Button variant="quiet" disabled={action.pending}
+        onClick={() => action.run(async () => {
+          await api(`/admin/reports/${current.id}`, { method: 'PATCH' });
+          setSelected(value => value === current.id ? null : value);
+          reports.refresh();
+        }, 'Report resolved.')}>Resolve</Button> : <p>Resolved · {localTimestamp(new Date(current.resolvedAt))}</p>}
+    </article>}
+    <Feedback action={action} />
+  </section>;
 }
 
 function Changelog() {
@@ -158,7 +220,7 @@ function DatabaseAction({ disabled, scenario, onCleanup }: { disabled?: boolean;
   const description = onCleanup
     ? 'This removes tracked Crew demo data and keeps other crew data. You’ll stay signed in. For older demos, use Reset database only if all crew data can be deleted.'
     : scenario
-      ? `This permanently deletes all members except dylanh, clears all availability, meetups, chat history, links and sessions, and loads ${scenario.title}. Sign back in as dylanh or as a demo member.`
+      ? `This permanently deletes all members except dylanh, clears all availability, meetups, chat history, message reports, links and sessions, and loads ${scenario.title}. Sign back in as dylanh or as a demo member.`
       : 'This permanently deletes all crew data and sessions. Sign back in as dylanh with your current password.';
 
   function changeOpen(next: boolean) {

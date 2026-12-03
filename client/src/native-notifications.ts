@@ -1,10 +1,13 @@
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import type { ApiRequest } from './api';
+import type { NotificationTiming, TimingUpdate } from './notifications';
 import { matchesNotificationTap, NotificationSession, type NotificationBinding, type NotificationTap } from './native-notification-state.ts';
 
 type PermissionState = 'granted' | 'denied' | 'prompt' | 'prompt-with-rationale';
 type NoBinding = { bindingId?: undefined; memberId?: undefined; expiresAt?: undefined };
-type NativeStatus<Category extends string = string> = { available: boolean; categories: Category[]; bindingId?: string; expiresAt?: number };
+type NativeStatus<Category extends string = string> = {
+  available: boolean; categories: Category[]; bindingId?: string; expiresAt?: number; timing?: NotificationTiming;
+};
 
 export const nativeNotificationSession = new NotificationSession();
 const NativeNotifications = registerPlugin<{
@@ -38,6 +41,20 @@ export async function loadNativeNotificationStatus<Category extends string>(api:
   const status = await api<NativeStatus<Category>>('/notifications/native/status', { headers: headersFor(memberId), signal });
   if (!status) throw new Error('The server did not return Android notification settings. Try again.');
   return status;
+}
+
+export async function saveAndroidTiming(api: ApiRequest, memberId: number, bindingId: string, update: TimingUpdate) {
+  const version = nativeNotificationSession.version;
+  const assertCurrent = () => {
+    if (!nativeNotificationSession.isCurrent(version)) throw new Error('Your sign-in changed. Open notification settings again.');
+  };
+  assertCurrent();
+  const saved = await api<NativeStatus>('/notifications/native/timing', {
+    method: 'POST', headers: headersFor(memberId), body: { ...update, bindingId },
+  });
+  assertCurrent();
+  if (!saved) throw new Error('The server did not return updated Android notification settings. Try again.');
+  return saved;
 }
 
 function statusBinding(status: NativeStatus, memberId: number): NotificationBinding | null {
@@ -92,6 +109,7 @@ export async function saveAndroidPreference<Category extends string>(
     if (binding && enabled) await NativeNotifications.saveBinding(binding);
     else if (!binding) await NativeNotifications.clear();
     assertCurrent();
+    return status;
   } finally {
     preferencesRevision++;
     savingPreferences = false;

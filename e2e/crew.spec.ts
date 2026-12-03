@@ -190,6 +190,7 @@ app('opening the app and interacting reports activity without idle reports', asy
   const opened = await opening;
   assert.equal(opened.status(), 204);
   assert.equal(await opened.request().headerValue('x-notification-time-zone'), 'America/Chicago');
+  await page.getByRole('button', { name: 'Keep my time zone' }).click();
   const heading = page.getByRole('heading', { name: 'Admin', exact: true });
   await heading.click();
   await page.clock.fastForward(61_000);
@@ -216,7 +217,7 @@ app('opening the app and interacting reports activity without idle reports', asy
 });
 
 async function saveWindow(page: Page, date: string, start: string, end: string) {
-  await page.getByRole('button', { name: 'Add a window' }).click();
+  await page.getByRole('button', { name: 'Add a Date and Time' }).click();
   const window = page.getByRole('group', { name: 'Window 1', exact: true });
   await window.getByLabel('Date', { exact: true }).fill(date);
   await window.getByLabel('From', { exact: true }).fill(start);
@@ -234,7 +235,7 @@ async function openFreeTime(page: Page) {
   await expect(page.getByRole('heading', { name: 'My Free Time', exact: true })).toBeVisible();
 }
 
-app('travel displays local meetup and dated hours while keeping the saved weekly home zone', async ({ app, page, appBrowser }) => {
+app('travel keeps schedule inputs in the saved zone until it is changed in Profile', async ({ app, page, appBrowser }) => {
   const navigateToFreeTime = (viewer: Page) => viewer.getByRole('navigation', { name: 'Main navigation' })
     .getByRole('link', { name: 'My Free Time', exact: true }).click();
   await page.goto(app.origin);
@@ -272,23 +273,46 @@ app('travel displays local meetup and dated hours while keeping the saved weekly
     const viewer = await traveling.newPage();
     await viewer.goto(app.origin);
     await signIn(viewer, username);
+    const prompt = viewer.getByRole('dialog', { name: 'Update your time zone?' });
+    await expect(prompt).toContainText(pacificZone);
+    await expect(prompt).toContainText('America/New_York');
+    await prompt.getByRole('button', { name: 'Keep my time zone' }).click();
+    await viewer.reload();
     await navigateToFreeTime(viewer);
-    const home = viewer.getByLabel('Home Time Zone', { exact: true });
+    const home = viewer.getByLabel('Time Zone', { exact: true });
     const weeklyWindow = viewer.getByRole('group', { name: 'Weekly window 1', exact: true });
     const datedWindow = viewer.getByRole('group', { name: 'Window 1', exact: true });
-    await expect(home).toHaveValue('America/Los_Angeles');
-    await expect(weeklyWindow.getByLabel('Start time')).toHaveValue('09:00');
-    await expect(weeklyWindow.getByLabel('End time')).toHaveValue('12:00');
-    await expect(datedWindow.getByLabel('From')).toHaveValue('12:00');
-    await expect(datedWindow.getByLabel('Until')).toHaveValue('15:00');
+    await expect(home).toHaveCount(0);
+    await expect(viewer.getByLabel('Home Time Zone', { exact: true })).toHaveCount(0);
+    await expect(prompt).toHaveCount(0);
+    await expect(weeklyWindow.getByLabel('From')).toHaveValue('09:00');
+    await expect(weeklyWindow.getByLabel('Until')).toHaveValue('12:00');
+    await expect(datedWindow.getByLabel('From')).toHaveValue('09:00');
+    await expect(datedWindow.getByLabel('Until')).toHaveValue('12:00');
     await viewer.goto(`${app.origin}/meetups/${id}`);
     await expect(viewer.getByText(/12:00.*3:00.*PM.*E[DS]T/)).toBeVisible();
-    await navigateToFreeTime(viewer);
+    await viewer.getByRole('navigation').getByRole('link', { name: 'Profile', exact: true }).click();
+    await expect(home).toHaveValue(pacificZone);
+    await home.selectOption('America/Denver');
+    await viewer.getByRole('button', { name: 'Save changes' }).click();
+    await expect(viewer.getByText('Profile saved.', { exact: true })).toBeVisible();
+    await expect(prompt).toHaveCount(0);
     await home.selectOption('America/New_York');
-    await saveFreeTime(viewer);
+    await viewer.getByRole('button', { name: 'Save changes' }).click();
+    await expect(viewer.getByText('Profile saved.', { exact: true })).toBeVisible();
     await viewer.reload();
     await expect(home).toHaveValue('America/New_York');
-    await expect(weeklyWindow.getByLabel('Start time')).toHaveValue('09:00');
+    await navigateToFreeTime(viewer);
+    await expect(weeklyWindow.getByLabel('From')).toHaveValue('09:00');
+    await expect(datedWindow.getByLabel('From')).toHaveValue('12:00');
+    const options = viewer.waitForRequest(`${api}/meetups/time-options`);
+    await viewer.goto(`${app.origin}/meetups/new`);
+    await expect(viewer.getByRole('heading', { name: 'New meetup' })).toBeVisible();
+    await expect(viewer.getByLabel('Planning Time Zone')).toHaveCount(0);
+    expect((await options).postDataJSON()).toMatchObject({ planningTimeZone: 'America/New_York' });
+    await viewer.goto(`${app.origin}/meetups/${id}`);
+    await viewer.getByRole('button', { name: 'Propose another time' }).click();
+    await expect(viewer.getByText(`Times for this meetup use ${pacificZone}.`, { exact: true })).toBeVisible();
     expect(await (await viewer.request.get(`${api}/me/availability`)).json())
       .toEqual({ homeTimeZone: 'America/New_York', windows: [window], weekly });
     expect(await (await viewer.request.get(`${api}/meetups/${id}`)).json())
@@ -296,6 +320,73 @@ app('travel displays local meetup and dated hours while keeping the saved weekly
   } finally {
     await traveling.close();
   }
+});
+
+app('time zone changes defer to a schedule draft and can be retried safely', async ({ app, appBrowser }) => {
+  const api = `${app.origin}/api`;
+  await using page = await appBrowser.newPage({ timezoneId: undefined });
+  const cdp = await page.context().newCDPSession(page);
+  async function detect(timezoneId: string) {
+    await cdp.send('Emulation.setTimezoneOverride', { timezoneId });
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  }
+  await detect('US/Pacific');
+  await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${app.origin}/free-time`);
+  const prompt = page.getByRole('dialog', { name: 'Update your time zone?' });
+  const add = page.getByRole('button', { name: 'Add a Date and Time' });
+  await expect(add).toBeVisible();
+  await expect(prompt).toHaveCount(0);
+
+  await detect('America/Vancouver');
+  await expect(prompt).toContainText('America/Vancouver');
+  await prompt.getByRole('button', { name: 'Keep my time zone' }).click();
+  const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+  await page.getByRole('button', { name: 'Weekday Evenings' }).click();
+  await saveWindow(page, date, '09:00', '10:00');
+  const saved = page.getByRole('group', { name: 'Window 1', exact: true });
+  const before = await (await page.request.get(`${api}/me/availability`)).json();
+  await add.click();
+  const window = page.getByRole('group', { name: 'Window 2', exact: true });
+  await window.getByLabel('From', { exact: true }).fill('09:00');
+  await detect('America/New_York');
+  await expect(prompt).toHaveCount(0);
+  await expect(window.getByLabel('From', { exact: true })).toHaveValue('09:00');
+  await window.getByRole('button', { name: 'Remove window 2' }).click();
+  await expect(prompt).toContainText('America/New_York');
+  await page.route(`${api}/me`, route => route.request().method() === 'PATCH'
+    ? route.fulfill({ status: 503, json: { message: 'Please try again.' } }) : route.fallback(), { times: 1 });
+  const update = prompt.getByRole('button', { name: 'Update time zone' });
+  await update.click();
+  await expect(prompt.getByRole('alert')).toHaveText('Please try again.');
+  expect(await (await page.request.get(`${api}/me`)).json()).toMatchObject({ homeTimeZone: pacificZone });
+  await expect(await page.request.patch(`${api}/me`, { data: { aboutMe: 'Updated in another tab.' } })).toBeOK();
+  await update.click();
+  await expect(prompt).toHaveCount(0);
+
+  await expect(saved.getByLabel('From', { exact: true })).toHaveValue('12:00');
+  await expect(saved.getByLabel('Until', { exact: true })).toHaveValue('13:00');
+  await expect(page.getByRole('group', { name: 'Weekly window 1' }).getByLabel('From', { exact: true })).toHaveValue('18:00');
+  expect(await (await page.request.get(`${api}/me/availability`)).json())
+    .toEqual({ ...before, homeTimeZone: 'America/New_York' });
+  await saved.getByLabel('From', { exact: true }).fill('09:00');
+  await saved.getByLabel('Until', { exact: true }).fill('10:00');
+  await saveFreeTime(page);
+  const localClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit' });
+  const availability = await (await page.request.get(`${api}/me/availability`)).json();
+  expect(availability.homeTimeZone).toBe('America/New_York');
+  expect(availability.windows.map(({ start, end }: { start: string; end: string }) =>
+    [localClock.format(new Date(start)), localClock.format(new Date(end))])).toEqual([['09:00', '10:00']]);
+  await page.getByRole('navigation').getByRole('link', { name: 'Profile', exact: true }).click();
+  await expect(page.getByLabel('About Me', { exact: true })).toHaveValue('Updated in another tab.');
+
+  await expect(await page.request.patch(`${api}/me`, { data: { setupStep: 1, homeTimeZone: pacificZone } })).toBeOK();
+  await page.goto(`${app.origin}/setup`);
+  await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeVisible();
+  await expect(prompt).toHaveCount(0);
+  await page.getByRole('link', { name: 'Close setup' }).click();
+  await expect(page.getByLabel('Time Zone', { exact: true })).toHaveValue(pacificZone);
+  await expect(prompt).toHaveCount(0);
 });
 
 async function signIn(page: Page, login: string, secret = password) {
@@ -370,23 +461,25 @@ app('member reminders stay available after configuration and are acknowledged on
   await expect(member.getByRole('heading', { name: 'My Free Time', exact: true })).toBeVisible();
   await expect(dialog).toHaveCount(0);
 
-  const homeTimeZone = member.getByLabel('Home Time Zone');
-  await homeTimeZone.selectOption('Asia/Tokyo');
+  await member.getByRole('button', { name: 'Add a Date and Time' }).click();
+  const draft = member.getByRole('group', { name: 'Window 1', exact: true });
+  await draft.getByLabel('From', { exact: true }).fill('13:00');
+  await draft.getByLabel('Until', { exact: true }).fill('14:00');
   await notifications.click();
   await expect(feedback).toHaveText('Notifications reminder queued.');
   const checked = member.waitForResponse('**/api/me/reminders', { timeout: 5000 });
   await member.evaluate(() => window.dispatchEvent(new Event('focus')));
   expect(await (await checked).json()).toMatchObject({ reminder: { kind: 'notifications' } });
   await expect(dialog).toBeHidden();
-  await expect(homeTimeZone).toHaveValue('Asia/Tokyo');
+  await expect(draft.getByLabel('From', { exact: true })).toHaveValue('13:00');
   await member.getByRole('button', { name: 'Save free time' }).click();
   await expect(dialog).toHaveAccessibleName('Review your notifications');
   await expect(dialog).toHaveAccessibleDescription('Check your notification settings so you don’t miss messages, meetup plans, and updates from your crew.');
   await dialog.getByRole('button', { name: 'Review Notifications' }).click();
   await expect(member).toHaveURL(/\/profile#notifications$/);
   await expect(member.getByRole('heading', { name: 'Notifications', exact: true })).toBeFocused();
-  expect(await (await member.request.get(app.origin + '/api/me/availability')).json())
-    .toMatchObject({ homeTimeZone: 'Asia/Tokyo' });
+  const availability = await (await member.request.get(app.origin + '/api/me/availability')).json();
+  expect(availability.windows).toHaveLength(1);
   await visit();
   await expect(dialog).toHaveCount(0);
 
@@ -590,6 +683,9 @@ withApp('the beta notice opens after setup, links to Dylan, and remembers only t
   await expect(finish).toBeVisible();
   await expect(notice).toBeHidden();
   await finish.click();
+  await expect(page.getByRole('heading', { name: 'What Would You Like to Do Next?' })).toBeVisible();
+  await expect(notice).toBeHidden();
+  await page.getByRole('link', { name: 'Find Someone to Talk To', exact: true }).click();
   await expect(page).toHaveURL(`${origin}/crew`);
   await expect(notice).toBeVisible();
   const linkStyle = await dylanLink.evaluate(link => ({
@@ -639,7 +735,7 @@ withApp('the weekly notification prompt waits for the beta notice and opens chec
   await expect(page.getByRole('heading', { name: 'Notifications', exact: true })).toBeFocused();
   const checkIn = page.getByRole('switch', { name: 'Daily check-in reminders' });
   await expect(checkIn).not.toBeChecked();
-  await expect(checkIn).toHaveAccessibleDescription('Reminders to check in with your crew at 8:30 am and 6:30 pm in your local time.');
+  await expect(checkIn).toHaveAccessibleDescription('Two reminders to check in with your crew each day. Choose the times in Notification Timing.');
 
   const response = page.waitForResponse(`${origin}/api/notifications/prompt`);
   await page.goto(`${origin}/crew`);
@@ -872,6 +968,68 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
   } finally {
     await Promise.all([adminDevice.close(), memberDevice.close()]);
   }
+});
+
+app('Meetups prioritizes unanswered proposals and separates history at the meetup boundaries', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
+  const { id: viewerId } = await (await page.request.get(origin + '/api/me')).json();
+  await page.clock.setFixedTime(new Date('2026-12-05T07:30:00Z'));
+  const defaults = {
+    organizerId: viewerId + 1, organizerName: 'Jordan', meetupType: 'inPerson',
+    startDate: '2026-12-04', endDate: '2026-12-04', planningTimeZone: pacificZone,
+    confirmedStart: null, proposedStart: null, proposalVersion: 1, rsvp: null,
+    proposalFitsSchedule: null, durationMinutes: 60, meetingSpot: null,
+  };
+  await page.route('**/api/meetups', route => route.fulfill({ json: [
+    { ...defaults, id: 1, title: 'Later meetup', confirmedStart: '2026-12-06T20:00:00Z' },
+    { ...defaults, id: 2, title: 'Next meetup', confirmedStart: '2026-12-05T20:00:00Z' },
+    { ...defaults, id: 3, title: 'In progress', confirmedStart: '2026-12-05T07:00:00Z' },
+    { ...defaults, id: 4, title: 'Just finished', confirmedStart: '2026-12-05T06:30:00Z' },
+    { ...defaults, id: 5, title: 'Needs my reply', proposedStart: '2026-12-05T07:45:00Z' },
+    { ...defaults, id: 6, title: 'Already declined', proposedStart: '2026-12-05T07:45:00Z', rsvp: 'no' },
+    { ...defaults, id: 7, title: 'My proposal', proposedStart: '2026-12-05T07:45:00Z', organizerId: viewerId },
+    { ...defaults, id: 8, title: 'Still Friday in Pacific' },
+    { ...defaults, id: 9, title: 'Over in Tokyo', planningTimeZone: 'Asia/Tokyo' },
+    { ...defaults, id: 10, title: 'Proposal time passed', proposedStart: '2026-12-05T04:00:00Z' },
+  ] }));
+  await page.goto(origin + '/meetups');
+  const region = (name: string) => page.getByRole('region', { name, exact: true });
+  await expect(region('Needs Attention')).toContainText('1 pending invitation');
+  await expect(region('Next Confirmed Meetup').getByRole('link')).toHaveText(/Next meetup/);
+  await expect(region('Unanswered Proposals').getByRole('link')).toHaveText(/Needs my reply/);
+  await expect(region('Unanswered Proposals').getByRole('button', { name: 'Maybe' })).toBeVisible();
+  await expect(region('Upcoming Meetups').getByRole('link')).toHaveCount(5);
+  for (const title of ['Later meetup', 'In progress', 'Already declined', 'My proposal', 'Still Friday in Pacific']) {
+    await expect(region('Upcoming Meetups').getByRole('link', { name: new RegExp(title) })).toBeVisible();
+  }
+  await expect(region('Meetup History').getByRole('link')).toHaveCount(3);
+  await expect(region('Meetup History').getByRole('link', { name: /Just finished.*Completed/ })).toBeVisible();
+  await expect(region('Meetup History').getByRole('link', { name: /Over in Tokyo.*Expired/ })).toBeVisible();
+  await expect(region('Meetup History').getByRole('link', { name: /Proposal time passed.*Proposal Time Passed/i })).toBeVisible();
+  await expect(page.getByRole('main').locator('.meetup-row')).toHaveCount(10);
+});
+
+app('the main Chat badge follows unread activity on Meetups and clears after reading', async ({ app, page, appBrowser }) => {
+  const { origin } = app;
+  await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
+  await using viewer = await appBrowser.newPage({ viewport: { width: 390, height: 844 } });
+  await createViewer(page, viewer, origin, 'landing-viewer', 'Landing Viewer');
+  const ready = viewer.waitForResponse('**/api/chat/conversations', { timeout: 5000 });
+  await viewer.goto(origin + '/meetups');
+  const chat = viewer.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Chat', exact: true });
+  await expect(chat).toBeVisible();
+  await ready;
+  await expect(await page.request.post(origin + '/api/chat/crew/messages', {
+    data: { body: 'Hello from another member', clientId: 'landing-unread' },
+  })).toBeOK();
+  await expect(chat).toHaveAccessibleDescription('1 unread message');
+  await expect(viewer.getByRole('region', { name: 'Needs Attention' }).getByRole('link', { name: '1 unread message' })).toBeVisible();
+  await chat.click();
+  await expect(viewer.getByRole('log').getByText('Hello from another member', { exact: true })).toBeInViewport();
+  await expect(chat).not.toHaveAccessibleDescription('1 unread message');
+  await viewer.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Meetups', exact: true }).click();
+  await expect(viewer.getByRole('region', { name: 'Needs Attention' })).toContainText('0 unread messages');
 });
 
 app('chat shows unread counts on both layouts and resumes a long direct conversation', async ({ app, page, context, appBrowser }) => {
@@ -1632,7 +1790,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await holdMessage(holdSession, body, sheet);
     await expect(sheet.getByText(/A direct message/)).toHaveCount(0);
     await expect(sheet).not.toHaveAttribute('aria-describedby');
-    await expectActionRow(sheet, ['Reply', 'Edit', 'Delete', 'Cancel']);
+    await expectActionRow(sheet, ['Reply', 'Report Message', 'Edit', 'Delete', 'Cancel']);
     const sheetBox = await boundingBox(sheet);
     expect(sheetBox.y + sheetBox.height).toBeCloseTo(660, 0);
     const heart = sheet.getByRole('button', { name: 'Heart', exact: true });
@@ -1711,7 +1869,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await expect(page.getByRole('log').getByText('Edited in the DM', { exact: true })).toBeVisible();
     const moderationSheet = page.getByRole('dialog', { name: 'Message actions' });
     await holdMessage(await moderator.newCDPSession(page), moderatorHistory.getByText('Edited in the DM', { exact: true }), moderationSheet);
-    await expectActionRow(moderationSheet, ['Reply', 'Delete', 'Cancel']);
+    await expectActionRow(moderationSheet, ['Reply', 'Report Message', 'Delete', 'Cancel']);
     await expect(moderationSheet.getByText('Edited in the DM', { exact: true })).toHaveCount(0);
     await page.touchscreen.tap(10, 10);
     await expect(moderationSheet).toHaveCount(0);
@@ -1835,7 +1993,7 @@ app('chat uses 90% bubble width on mobile and desktop with compact desktop text'
   }).toPass({ timeout: 5000 });
 });
 
-app('Crew sections link to the directory, About Virtue Crew, and The Crew Code', async ({ app, page }) => {
+app('Crew sections link to the directory and all three information pages', async ({ app, page }) => {
   const { origin } = app;
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto(`${origin}/crew`);
@@ -1844,8 +2002,9 @@ app('Crew sections link to the directory, About Virtue Crew, and The Crew Code',
   const directory = sections.getByRole('link', { name: 'The Crew', exact: true });
   const about = sections.getByRole('link', { name: 'About Virtue Crew' });
   const code = sections.getByRole('link', { name: 'The Crew Code' });
+  const openSource = sections.getByRole('link', { name: 'Our Commitment' });
   const member = page.getByRole('main').getByRole('link', { name: username, exact: true });
-  await expect(sections.getByRole('link')).toHaveText(['The Crew', 'About Virtue Crew', 'The Crew Code']);
+  await expect(sections.getByRole('link')).toHaveText(['The Crew', 'About Virtue Crew', 'The Crew Code', 'Our Commitment']);
   await expect(directory).toHaveAttribute('aria-current', 'page');
   await expect(member).toBeVisible();
 
@@ -1871,8 +2030,36 @@ app('Crew sections link to the directory, About Virtue Crew, and The Crew Code',
   }).toBeLessThanOrEqual(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
+  await openSource.click();
+  await expect(page).toHaveURL(`${origin}/crew/open-source`);
+  await expect(openSource).toHaveAttribute('aria-current', 'page');
+  await expect(code).not.toHaveAttribute('aria-current', 'page');
+  await page.reload();
+  await expect(openSource).toHaveAttribute('aria-current', 'page');
+  const openSourceInfo = page.getByRole('region', { name: 'Our Commitment', exact: true });
+  await expect(openSourceInfo.getByText('Virtue Crew is here to help us support one another in our recovery.', { exact: false })).toBeVisible();
+  await expect(openSourceInfo.getByRole('paragraph').filter({
+    hasText: /^(Supporting one another in recovery takes trust|We don’t sell members’ personal data|You also have the freedom to leave at any time|We’re committed to respecting your boundaries|Open source means our software is public)/,
+  })).toHaveCount(5);
+  await expect(openSourceInfo.getByRole('heading', { level: 3 })).toHaveText([
+    'Free by principle', 'Built in a spirit of service', 'A community built on trust', 'Open for everyone to improve', 'Privacy is part of the commitment',
+  ]);
+  await expect(openSourceInfo.getByText('MIT License', { exact: false })).toBeVisible();
+  await expect(openSourceInfo.getByText('Recent activity log entries remain until their 90-day retention period ends, and earlier backups may still contain copies.', { exact: false })).toBeVisible();
+  const deletion = openSourceInfo.getByRole('paragraph').filter({ hasText: 'You also have the freedom to leave at any time.' });
+  await expect(deletion.getByRole('link', { name: 'Privacy Policy', exact: true })).toHaveAttribute('href', '/privacy');
+  await expect(openSourceInfo.getByText('Open source means our software is public. Our community and members’ personal experiences are not.', { exact: true })).toBeVisible();
+  await expect(openSourceInfo.getByRole('link', { name: 'View the project on GitHub' })).toHaveAttribute('href', 'https://github.com/octadecimal/virtue-crew');
+  const privacy = openSourceInfo.getByRole('link', { name: 'Read our Privacy Policy' });
+  await expect(privacy).toHaveAttribute('href', '/privacy');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await privacy.click();
+  await expect(page).toHaveURL(`${origin}/privacy`);
+  await page.goBack();
+  await expect(openSource).toHaveAttribute('aria-current', 'page');
+
   await page.setViewportSize({ width: 1280, height: 800 });
-  for (const tab of [code, about]) {
+  for (const tab of [openSource, code, about]) {
     await tab.click();
     const information = page.getByRole('region', { name: await tab.innerText(), exact: true });
     const sectionWidth = (await boundingBox(information)).width;
@@ -1894,6 +2081,10 @@ app('Crew sections link to the directory, About Virtue Crew, and The Crew Code',
   await signIn(page, username);
   await expect(page).toHaveURL(`${origin}/crew/about`);
   await expect(about).toHaveAttribute('aria-current', 'page');
+  await page.goto(`${origin}/crew/open-source`);
+  await expect(page).toHaveURL(`${origin}/crew/open-source`);
+  await expect(openSource).toHaveAttribute('aria-current', 'page');
+  await expect(openSourceInfo).toBeVisible();
 
   const crewApi = `${origin}/api/crew`;
   const failure = 'The crew directory is temporarily unavailable.';
@@ -2803,7 +2994,7 @@ app('Android cold and warm app links retain their destination through sign-in', 
   await expect(page).toHaveURL(`${app.origin}/login?next=%2Fchat%2Fdm%2F8`);
 });
 
-app('Meetups requires saved free time and the profile reminder can be dismissed for this tab', async ({ app, page, context }) => {
+app('Meetups keeps the list visible and the profile reminder can be dismissed for this tab', async ({ app, page, context }) => {
   await context.addInitScript(() => { Math.random = () => 0; });
   const reminder = page.getByRole('region', { name: 'Finish setting up your account' });
   const name = reminder.getByRole('link', { name: 'Add your display name in Profile' });
@@ -2829,8 +3020,8 @@ app('Meetups requires saved free time and the profile reminder can be dismissed 
   await expect(name).toBeVisible();
   await expect(page.getByRole('heading', { name: 'When are you free?' })).toHaveCount(0);
   await expect(schedule).toBeVisible();
-  await expect(organize).toHaveCount(0);
-  await expect(page.getByText('No meetups yet.', { exact: false })).toHaveCount(0);
+  await expect(organize).toBeVisible();
+  await expect(page.getByText('No meetups yet.', { exact: false })).toBeVisible();
   await expect(reminder.getByRole('link')).toHaveCount(1);
 
   const otherTab = await context.newPage();
@@ -2883,24 +3074,24 @@ app('Meetups requires saved free time and the profile reminder can be dismissed 
   await expect(page.getByRole('heading', { name: 'New meetup' })).toBeVisible();
   await expect(reminder).toHaveCount(0);
   await page.getByLabel('Title', { exact: true }).fill('Schedule gate meetup');
-  await page.getByRole('button', { name: 'Create without a time' }).click();
-  await expect(page.getByRole('heading', { name: 'Schedule gate meetup' })).toBeVisible();
-  await returnToMeetups();
+  await page.getByLabel('Date', { exact: true }).fill(later);
+  await page.getByRole('region', { name: 'Selected dates' }).getByRole('button', { name: 'Propose this time' }).click();
+  await expect(page).toHaveURL(`${app.origin}/meetups`);
   await expect(meetup).toBeVisible();
   await page.getByRole('navigation').getByRole('link', { name: 'My Free Time', exact: true }).click();
   await window.getByRole('button', { name: 'Remove window 1' }).click();
   await saveFreeTime(page);
   await returnToMeetups();
   await expect(schedule).toBeVisible();
-  await expect(organize).toHaveCount(0);
-  await expect(meetup).toHaveCount(0);
+  await expect(organize).toBeVisible();
+  await expect(meetup).toBeVisible();
 
   await schedule.click();
-  await page.getByRole('button', { name: 'Add weekly window' }).click();
+  await page.getByRole('button', { name: 'Add a Weekly Time' }).click();
   const weekly = page.getByRole('group', { name: 'Weekly window 1', exact: true });
   await weekly.getByRole('checkbox', { name: 'Monday', exact: true }).check();
-  await weekly.getByLabel('Start time', { exact: true }).fill('12:00');
-  await weekly.getByLabel('End time', { exact: true }).fill('14:00');
+  await weekly.getByLabel('From', { exact: true }).fill('12:00');
+  await weekly.getByLabel('Until', { exact: true }).fill('14:00');
   await saveFreeTime(page);
   await returnToMeetups();
   await expect(reminder).toHaveCount(0);
@@ -2912,8 +3103,8 @@ app('Meetups requires saved free time and the profile reminder can be dismissed 
   await saveFreeTime(page);
   await returnToMeetups();
   await expect(schedule).toBeVisible();
-  await expect(organize).toHaveCount(0);
-  await expect(meetup).toHaveCount(0);
+  await expect(organize).toBeVisible();
+  await expect(meetup).toBeVisible();
 });
 
 app('the Meetups free-time reminder returns after 24 hours and leaves the setup link available', async ({ app, page }) => {
@@ -2931,10 +3122,9 @@ app('the Meetups free-time reminder returns after 24 hours and leaves the setup 
   })).toBe(true);
   await page.getByRole('button', { name: 'Dismiss free time reminder' }).press('Enter');
   await expect(reminder).toHaveCount(0);
-  await expect(page.getByText('Add your free time to see meetups.', { exact: true })).toBeVisible();
   await expect(setupLink).toBeVisible();
   await expect(setupLink).toBeFocused();
-  await expect(page.getByRole('link', { name: 'Organize a meetup' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Organize a meetup' })).toBeVisible();
 
   await page.clock.setFixedTime(start + 24 * 60 * 60 * 1000 - 60_000);
   await page.reload();
@@ -2990,7 +3180,7 @@ app('the empty-bio reminder is shared between Meetups and Chat and returns after
   await expect(freeTime).toBeVisible();
 });
 
-app('Meetups waits for a successful schedule check', async ({ app, page }) => {
+app('Meetups stays usable during a delayed or failed schedule check', async ({ app, page }) => {
   const requested = Promise.withResolvers<void>();
   const respond = Promise.withResolvers<void>();
   await page.route('**/api/me/availability', async route => {
@@ -3006,18 +3196,17 @@ app('Meetups waits for a successful schedule check', async ({ app, page }) => {
   try {
     await requested.promise;
     await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
-    await expect(page.getByRole('main').getByRole('status')).toHaveText('Loading…');
     await expect(schedule).toHaveCount(0);
-    await expect(organize).toHaveCount(0);
-    await expect(emptyList).toHaveCount(0);
+    await expect(organize).toBeVisible();
+    await expect(emptyList).toBeVisible();
     respond.resolve();
     await expect(page.getByRole('alert')).toHaveText('Free time is temporarily unavailable.');
   } finally {
     respond.resolve();
   }
   await expect(schedule).toHaveCount(0);
-  await expect(organize).toHaveCount(0);
-  await expect(emptyList).toHaveCount(0);
+  await expect(organize).toBeVisible();
+  await expect(emptyList).toBeVisible();
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(schedule).toBeVisible();
 });
@@ -3033,7 +3222,7 @@ async function expectNotificationDescriptions(page: Page, settings: Locator) {
     ['Confirmed meetup updates', /confirmed or canceled.*time or meeting spot changes/i],
     ['RSVPs for meetups I organize', /adds, changes, or removes an RSVP/i],
     ['Starting-soon reminders (1 hour)', /one hour before confirmed meetups you organize.*can make it.*maybe/i],
-    ['Daily check-in reminders', /8:30 am and 6:30 pm in your local time/i],
+    ['Daily check-in reminders', /two reminders to check in with your crew each day/i],
   ] as const) {
     await expect(settings.getByRole('switch', { name: label, exact: true })).toHaveAccessibleDescription(description);
     await expect(settings.getByText(description)).toBeVisible();
@@ -3057,6 +3246,109 @@ async function expectNotificationDescriptions(page: Page, settings: Locator) {
   }
   await page.setViewportSize(viewport);
 }
+
+app('Free Time adds editable presets without replacing same-day windows', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
+  await expect(await page.request.patch(origin + '/api/me/availability', {
+    data: { add: [], remove: [], weekly: [{ days: [2], start: '09:00', end: '11:00', exceptions: [] }] },
+  })).toBeOK();
+
+  await page.goto(origin + '/free-time');
+  const summary = page.getByRole('region', { name: 'Weekly Schedule Summary' });
+  const presets = page.getByRole('group', { name: 'Add weekly hours from a preset' });
+  const weekday = presets.getByRole('button', { name: 'Weekday Evenings' });
+  const weekend = presets.getByRole('button', { name: 'Weekend Mornings' });
+  for (const width of [390, 800]) {
+    await page.setViewportSize({ width, height: 844 });
+    const [group, first, second] = await Promise.all([presets, weekday, weekend].map(boundingBox));
+    expect(first.x).toBe(group.x);
+    expect(second.x + second.width).toBe(group.x + group.width);
+    expect(first.width).toBeCloseTo(second.width, 0);
+    if (width === 390) expect(second.y).toBeGreaterThan(first.y);
+    else expect(second.y).toBe(first.y);
+  }
+  const first = page.getByRole('group', { name: 'Weekly window 1', exact: true });
+  const second = page.getByRole('group', { name: 'Weekly window 2', exact: true });
+  const preset = page.getByRole('group', { name: 'Weekly window 3', exact: true });
+  const add = page.getByRole('button', { name: 'Add Another Time', exact: true });
+  await expect(page.getByText(/Tuesday.*9.*11 am.*6.*8 pm/)).toBeVisible();
+  await add.click();
+  await second.getByRole('checkbox', { name: 'Tuesday' }).check();
+  await second.getByLabel('From', { exact: true }).fill('18:00');
+  await second.getByLabel('Until', { exact: true }).fill('20:00');
+  await weekend.click();
+  await expect(preset.getByLabel('From', { exact: true })).toHaveValue('09:00');
+  await expect(preset.getByRole('checkbox', { name: 'Saturday' })).toBeChecked();
+  await preset.getByRole('checkbox', { name: 'Sunday' }).uncheck();
+  await preset.getByLabel('From', { exact: true }).fill('23:00');
+  await preset.getByLabel('Until', { exact: true }).fill('01:00');
+
+  await expect(first.getByLabel('From', { exact: true })).toHaveValue('09:00');
+  await expect(summary.getByText('9:00 AM – 11:00 AM', { exact: true })).toBeVisible();
+  await expect(summary.getByText('6:00 PM – 8:00 PM', { exact: true })).toBeVisible();
+  await expect(summary).toContainText(/Saturday.*11:00 PM.*1:00 AM.*\(next day\)/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await summary.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  const addDate = page.getByRole('button', { name: 'Add a Date and Time', exact: true });
+  const save = page.getByRole('button', { name: 'Save free time', exact: true });
+  expect((await boundingBox(add)).y).toBeGreaterThan((await boundingBox(preset)).y);
+  expect((await boundingBox(summary)).y).toBeGreaterThan((await boundingBox(addDate)).y);
+  expect((await boundingBox(save)).y).toBeGreaterThan((await boundingBox(summary)).y);
+  await save.click();
+  await expect(page.getByText('Free time saved.', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(summary).toContainText(/Tuesday.*9:00 AM.*11:00 AM.*6:00 PM.*8:00 PM/);
+  await expect(summary).toContainText(/Saturday.*11:00 PM.*1:00 AM.*\(next day\)/);
+  const availability = await (await page.request.get(origin + '/api/me/availability')).json();
+  expect(availability.weekly).toEqual([
+    { days: [2], start: '09:00', end: '11:00', exceptions: [] },
+    { days: [2], start: '18:00', end: '20:00', exceptions: [] },
+    { days: [6], start: '23:00', end: '01:00', exceptions: [] },
+  ]);
+  expect(availability.windows).toEqual([]);
+});
+
+app('setup finishes once and waits for a choice, even after reloading a meetup deep link', async ({ app, page, appBrowser }) => {
+  const { origin } = app;
+  await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
+  const date = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+  const created = await page.request.post(origin + '/api/meetups', {
+    data: { title: 'Meetup from Setup', startDate: date, endDate: date, durationMinutes: 60 },
+  });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  await using viewer = await appBrowser.newPage({ viewport: { width: 320, height: 425 } });
+  await createViewer(page, viewer, origin, 'setup-choice', 'Setup Choice');
+  await expect(await viewer.request.patch(origin + '/api/me', { data: { setupStep: 8, setupSkippedFreeTime: true } })).toBeOK();
+  const meetup = '/meetups/' + id + '?from=setup#details';
+  const setup = origin + '/setup?' + new URLSearchParams({ next: meetup });
+  let completionWrites = 0;
+  viewer.on('request', request => {
+    if (request.url() === origin + '/api/me' && request.method() === 'PATCH' && request.postDataJSON().setupStep === 0) completionWrites++;
+  });
+  await viewer.goto(setup);
+  await expect(viewer.getByRole('heading', { name: 'Notifications', level: 1 })).toHaveAccessibleDescription('Step 9 of 9');
+  await viewer.getByRole('button', { name: 'Finish setup', exact: true }).click();
+  const heading = viewer.getByRole('heading', { name: 'What Would You Like to Do Next?' });
+  await expect(heading).toBeFocused();
+  await expect(viewer).toHaveURL(setup);
+  const choices = viewer.getByRole('main').getByRole('link');
+  await expect(choices).toHaveText(['Return to Your Meetup', 'Explore Meetups', 'Say Hello in Crew Chat', 'Find Someone to Talk To']);
+  for (const [index, destination] of [meetup, '/meetups', '/chat', '/crew'].entries()) {
+    await expect(choices.nth(index)).toHaveAttribute('href', destination);
+  }
+  await viewer.reload();
+  await expect(heading).toBeFocused();
+  await expect(viewer.getByRole('button', { name: 'Finish setup', exact: true })).toHaveCount(0);
+  expect(await (await viewer.request.get(origin + '/api/me')).json()).toMatchObject({ setupStep: 0, setupRequired: false });
+  expect(completionWrites).toBe(1);
+  await choices.first().click();
+  await expect(viewer).toHaveURL(origin + meetup);
+  await expect(viewer.getByRole('heading', { name: 'Meetup from Setup' })).toBeVisible();
+  const messages = await (await viewer.request.get(origin + '/api/chat/crew/messages')).json();
+  expect(messages.filter((message: { senderId?: number }) => message.senderId !== undefined)).toEqual([]);
+});
 
 app('the Setup Wizard saves progress and preserves optional settings when skipped', async ({ app, page, browserName }) => {
   await page.setViewportSize({ width: 320, height: 425 });
@@ -3258,12 +3550,12 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(progress).toHaveAttribute('value', '5');
   await expect(nextStepNote).toHaveCount(0);
   await expect(skip).toBeInViewport({ ratio: 1 });
-  const weeklySchedule = page.getByRole('region', { name: 'Your usual weekly schedule' });
-  await expect(weeklySchedule.getByRole('button', { name: 'Add weekly hours' })).toBeVisible();
-  await expect(weeklySchedule.getByText('Add the times you’re free each week, like weekday evenings and weekend mornings. You can add more than one time per day.', { exact: true })).toBeVisible();
-  const datedHours = page.getByRole('region', { name: 'Just one day' });
-  await expect(datedHours.getByRole('button', { name: 'Add a one-time date' })).toBeVisible();
-  await expect(datedHours.getByText('Add as many dates and times as you like, such as this Saturday morning and next Wednesday evening. These times don’t repeat.', { exact: true })).toBeVisible();
+  const weeklySchedule = page.getByRole('region', { name: 'Weekly Hours' });
+  await expect(weeklySchedule.getByRole('button', { name: 'Add Another Time' })).toBeVisible();
+  await expect(weeklySchedule.getByText('Free on Tuesday from 9–11 am and 6–8 pm? Add two weekly windows and select Tuesday in each.', { exact: true })).toBeVisible();
+  const datedHours = page.getByRole('region', { name: 'One-Time Windows' });
+  await expect(datedHours.getByRole('button', { name: 'Add a Date and Time' })).toBeVisible();
+  await expect(datedHours.getByText(/Add as many dates and times as you like/)).toHaveCount(0);
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(heading).toHaveAccessibleDescription('Step 4 of 9');
   await expect(progress).toHaveAttribute('value', '4');
@@ -3312,6 +3604,9 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(progress).toHaveAttribute('value', '8');
   await expect(page.getByText('Only crew members can see your bio. You can leave this blank for now. You can add or edit your bio anytime in your Profile Settings.')).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'About Me' })).toHaveValue('I like morning walks.');
+  const zone = page.getByLabel('Time Zone', { exact: true });
+  await expect(zone).toHaveValue(pacificZone);
+  await zone.selectOption('America/New_York');
   await expect(skip).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Back', exact: true })).toBeVisible();
   await page.getByRole('textbox', { name: 'About Me' }).fill('Saved bio draft');
@@ -3324,16 +3619,18 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await resume.click();
   await expect(heading).toHaveText('Notifications');
   await expect(heading).toHaveAccessibleDescription('Step 9 of 9');
-  await expect(page.getByRole('switch')).toHaveCount(10);
+  await expect(page.getByRole('switch')).toHaveCount(11);
   await expectNotificationDescriptions(page, page.getByRole('region', { name: 'Notifications', exact: true }));
   await expect(page.getByRole('switch', { checked: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Finish setup', exact: true }).click();
-  await expect(page).toHaveURL(`${app.origin}/crew`);
   await expect(page.getByRole('status').filter({ hasText: 'You’re all set.' })).toBeVisible();
+  await page.getByRole('link', { name: 'Find Someone to Talk To', exact: true }).click();
+  await expect(page).toHaveURL(`${app.origin}/crew`);
 
   const saved = await (await page.request.get(`${app.origin}/api/me`)).json();
   expect(saved).toMatchObject({
     displayName: 'Saved Name', areas: ['Virtual'], aboutMe: 'Saved bio draft', phoneMemberIds: [peerId], shareChat: false,
+    homeTimeZone: 'America/New_York',
   });
   const availability = await (await page.request.get(`${app.origin}/api/me/availability`)).json();
   expect(availability.weekly).toEqual([{ days: [1], start: '11:00', end: '12:00', exceptions: [] }]);
@@ -3386,6 +3683,7 @@ app('an admin can show setup on a completed member’s next app open or sign-in'
     await resume.click();
     await expect(heading).toHaveAccessibleDescription('Step 3 of 9');
     await skipOptionalSetup(member, 3);
+    await member.getByRole('link', { name: 'Return to Previous Page', exact: true }).click();
     await expect(member).toHaveURL(destination);
     const saved = await (await member.request.get(`${origin}/api/me`)).json();
     expect(saved).toMatchObject({ setupStep: 0, displayName: 'Setup Peer', aboutMe: 'Saved bio',
@@ -3430,7 +3728,7 @@ app('the Setup Wizard pins progress and actions while long step content scrolls'
       await expect(element).toBeInViewport({ ratio: 1 });
       initialBoxes.push(await boundingBox(element));
     }
-    const last = page.getByRole('region', { name: 'Just one day' }).getByRole('button', { name: 'Add a one-time date' });
+    const last = page.getByRole('region', { name: 'One-Time Windows' }).getByRole('button', { name: 'Add a Date and Time' });
     await expect(last).not.toBeInViewport();
     await last.scrollIntoViewIfNeeded();
     await expect(last).toBeInViewport({ ratio: 1 });
@@ -3442,9 +3740,9 @@ app('the Setup Wizard pins progress and actions while long step content scrolls'
       const lastWeekly = page.getByRole('group', { name: 'Weekly window 5' });
       const overnight = page.getByText('An earlier end time continues into the next day.', { exact: true });
       await expect(overnight).toHaveCount(0);
-      await lastWeekly.getByLabel('End time').fill('09:00');
+      await lastWeekly.getByLabel('Until').fill('09:00');
       await expect(overnight).toBeVisible();
-      await lastWeekly.getByLabel('End time').fill('10:00');
+      await lastWeekly.getByLabel('Until').fill('10:00');
       await expect(overnight).toHaveCount(0);
       await next.click();
       await expect(page.getByText('Weekly window 5 needs different start and end times.')).toBeInViewport();
@@ -3522,6 +3820,7 @@ app('the Setup Wizard preloads a profile photo and saves changes when the bio st
   await bio.fill('Updated bio');
   await next.click();
   await finish.click();
+  await page.getByRole('link', { name: 'Find Someone to Talk To', exact: true }).click();
   await expect(page).toHaveURL(app.origin + '/crew');
   const updated = await profile();
   expect(updated.photoUrl).toMatch(/^[/]api[/]crew[/]/);
@@ -3534,6 +3833,7 @@ app('the Setup Wizard preloads a profile photo and saves changes when the bio st
   await next.click();
   expect((await bioRequest).postDataJSON()).toEqual({ setupStep: 8 });
   await finish.click();
+  await page.getByRole('link', { name: 'Find Someone to Talk To', exact: true }).click();
   await expect(page).toHaveURL(app.origin + '/crew');
   expect((await profile()).photoUrl).toBe(updated.photoUrl);
 
@@ -3542,6 +3842,7 @@ app('the Setup Wizard preloads a profile photo and saves changes when the bio st
   await expect(preview).toHaveCount(0);
   await next.click();
   await finish.click();
+  await page.getByRole('link', { name: 'Find Someone to Talk To', exact: true }).click();
   await expect(page).toHaveURL(app.origin + '/crew');
   expect(await profile()).toMatchObject({ photoUrl: null, aboutMe: 'Updated bio' });
 
@@ -3550,6 +3851,7 @@ app('the Setup Wizard preloads a profile photo and saves changes when the bio st
   await bio.fill('');
   await next.click();
   await finish.click();
+  await page.getByRole('link', { name: 'Find Someone to Talk To', exact: true }).click();
   await expect(page).toHaveURL(app.origin + '/crew');
   expect(await profile()).toMatchObject({ photoUrl: null, aboutMe: '' });
 });
@@ -3822,7 +4124,7 @@ app('notification switches request permission only when enabled and save device 
   const direct = settings.getByRole('switch', { name: 'Direct messages', exact: true });
   const reminders = settings.getByRole('switch', { name: 'Starting-soon reminders (1 hour)', exact: true });
   const mentions = settings.getByRole('switch', { name: 'Chat mentions', exact: true });
-  await expect(settings.getByRole('switch')).toHaveCount(10, { timeout: 3000 });
+  await expect(settings.getByRole('switch')).toHaveCount(11, { timeout: 3000 });
   await expectNotificationDescriptions(page, settings);
   await expect(settings.getByRole('switch', { checked: true })).toHaveCount(0);
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
@@ -3945,6 +4247,7 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   });
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(`${app.origin}/profile#notifications`);
+  await page.getByRole('button', { name: 'Keep my time zone' }).click();
   const settings = page.getByRole('region', { name: 'Notifications', exact: true });
   const checked = settings.getByRole('switch', { checked: true });
   const disable = settings.getByRole('button', { name: 'Disable all notifications', exact: true });
@@ -4014,6 +4317,53 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await settings.getByRole('switch', { name: 'Direct messages', exact: true }).click();
   await expect(checked).toHaveCount(9);
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
+  const timing = settings.getByRole('group', { name: 'Notification Timing' });
+  await expect(timing.getByText(/This Device.*America\/Chicago/)).toBeVisible();
+  const quiet = timing.getByRole('switch', { name: 'Quiet Hours' });
+  await expect(quiet).not.toBeChecked();
+  await quiet.click();
+  await expect(timing.getByLabel('From', { exact: true })).toHaveValue('22:00');
+  await expect(timing.getByLabel('Until', { exact: true })).toHaveValue('08:00');
+  await timing.getByLabel('First Check-in Time').fill('09:15');
+  await timing.getByLabel('Second Check-in Time').fill('09:15');
+  await expect(timing).toHaveAttribute('data-release-editing', 'true');
+  await timing.getByRole('button', { name: 'Save Timing' }).click();
+  await expect(timing.getByRole('status')).toContainText(/different/i);
+  await expect(timing.getByLabel('First Check-in Time')).toHaveValue('09:15');
+  await timing.getByLabel('Second Check-in Time').fill('19:45');
+  await timing.getByRole('button', { name: 'Save Timing' }).click();
+  await expect(timing.getByRole('status')).toHaveText('Notification timing saved.');
+  await expect(timing).not.toHaveAttribute('data-release-editing');
+  await expect(page).toHaveURL(/\/setup$/);
+  await page.reload();
+  await expect(quiet).toBeChecked();
+  await expect(timing.getByLabel('First Check-in Time')).toHaveValue('09:15');
+  await timing.getByRole('button', { name: '1 Hour', exact: true }).click();
+  await expect(timing.getByText(/Paused until .+America\/Chicago/)).toBeVisible();
+  await timing.getByRole('button', { name: 'Resume Now' }).click();
+  await expect(timing.getByText(/Paused until/)).toHaveCount(0);
+  // The pause duration is measured by the server even if the device clock runs ahead.
+  await page.clock.setFixedTime(new Date(Date.now() + 5 * 60_000));
+  await timing.getByRole('button', { name: '24 Hours', exact: true }).click();
+  await expect(timing.getByText(/Paused until .+America\/Chicago/)).toBeVisible();
+  await page.reload();
+  await expect(timing.getByText(/Paused until .+America\/Chicago/)).toBeVisible();
+  await expect(disable).toHaveAccessibleDescription('Turning off all notifications resets timing on this device.');
+  await disable.click();
+  await expect(settings.getByText('Notifications are off. Timing was reset.')).toBeVisible();
+  await enable.click();
+  await expect(quiet).not.toBeChecked();
+  await expect(timing.getByLabel('First Check-in Time')).toHaveValue('08:30');
+  await disable.click();
+  await expect(settings.getByText('Notifications are off. Timing was reset.')).toBeVisible();
+  await settings.getByRole('switch', { name: 'Direct messages', exact: true }).click();
+  await expect(timing.getByLabel('First Check-in Time')).toBeDisabled();
+  await quiet.click();
+  await timing.getByRole('button', { name: 'Save Timing' }).click();
+  await expect(timing.getByRole('status')).toHaveText('Notification timing saved.');
+  await settings.getByRole('switch', { name: 'Direct messages', exact: true }).click();
+  await expect(settings.getByText('Notifications are off. Timing was reset.')).toBeVisible();
+  await expect(quiet).not.toBeChecked();
   await page.close();
 });
 
@@ -4615,7 +4965,7 @@ app('Admin Changelog restores a deep link and renders release history for admins
     await expect(admin).toHaveURL(url);
     const tabs = admin.getByRole('navigation', { name: 'Admin sections' });
     const links = tabs.getByRole('link');
-    await expect(links).toHaveText(['Invites', 'Members', 'Users', 'Activity', 'Changelog', 'Developer']);
+    await expect(links).toHaveText(['Invites', 'Members', 'Users', 'Activity', 'Reports', 'Changelog', 'Developer']);
     const changelogTab = tabs.getByRole('link', { name: 'Changelog' });
     const developerTab = tabs.getByRole('link', { name: 'Developer' });
     async function expectDeveloperTabInView() {
@@ -4796,7 +5146,7 @@ app('release checks resume on visibility and poll while an availability draft is
   const initialCheck = page.waitForResponse('**/api/changelog');
   await page.goto(`${app.origin}/free-time`);
   await initialCheck;
-  await page.getByRole('button', { name: 'Add a window' }).click();
+  await page.getByRole('button', { name: 'Add a Date and Time' }).click();
   const update = page.getByRole('dialog', { name: 'A new version is available' });
   await page.evaluate(() => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
@@ -5034,20 +5384,20 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     await user.goto(app.origin);
     await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 4 of 9');
     await next.click();
-    const weeklySchedule = user.getByRole('region', { name: 'Your usual weekly schedule' });
-    const addWeekly = weeklySchedule.getByRole('button', { name: 'Add weekly hours' });
-    await addWeekly.click();
+    const weeklySchedule = user.getByRole('region', { name: 'Weekly Hours' });
+    const addWeekly = weeklySchedule.getByRole('button', { name: 'Add Another Time' });
+    await weeklySchedule.getByRole('button', { name: 'Add a Weekly Time', exact: true }).click();
     const morning = weeklySchedule.getByRole('group', { name: 'Weekly window 1' });
     await morning.getByRole('checkbox', { name: 'Tuesday' }).check();
-    await morning.getByLabel('Start time').fill('09:00');
-    await morning.getByLabel('End time').fill('10:00');
+    await morning.getByLabel('From').fill('09:00');
+    await morning.getByLabel('Until').fill('10:00');
     await addWeekly.click();
     const evening = weeklySchedule.getByRole('group', { name: 'Weekly window 2' });
     await evening.getByRole('checkbox', { name: 'Tuesday' }).check();
-    await evening.getByLabel('Start time').fill('18:00');
-    await evening.getByLabel('End time').fill('19:00');
-    const singleDay = user.getByRole('region', { name: 'Just one day' });
-    const addDate = singleDay.getByRole('button', { name: 'Add a one-time date' });
+    await evening.getByLabel('From').fill('18:00');
+    await evening.getByLabel('Until').fill('19:00');
+    const singleDay = user.getByRole('region', { name: 'One-Time Windows' });
+    const addDate = singleDay.getByRole('button', { name: 'Add a Date and Time' });
     const [firstDate, secondDate] = [3, 7].map(days => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10));
     await addDate.click();
     const firstWindow = singleDay.getByRole('group', { name: 'Window 1', exact: true });
@@ -5088,8 +5438,10 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     await user.getByRole('button', { name: 'Skip for now', exact: true }).click();
     await next.click();
     await user.getByRole('button', { name: 'Finish setup', exact: true }).click();
-    await expect(user.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
     await expect(user.getByText('You’re all set.', { exact: true })).toBeVisible();
+    await user.getByRole('link', { name: 'Explore Meetups', exact: true }).click();
+    await expect(user.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
+
     await user.getByRole('link', { name: 'Profile', exact: true }).click();
     await openProfileTab(user, 'Account');
     await user.getByRole('button', { name: 'Sign out' }).click();
@@ -5219,6 +5571,7 @@ app('a reactivated crew member can sign in with their existing admin access', as
     await openProfileTab(user, 'Account');
     await user.getByRole('link', { name: 'Resume setup', exact: true }).click();
     await skipOptionalSetup(user);
+    await user.getByRole('link', { name: 'Return to Previous Page', exact: true }).click();
     await expect(user.getByRole('heading', { name: 'Crew members' })).toBeVisible();
   } finally {
     await user.close();
@@ -5501,14 +5854,112 @@ app('an admin can name an invite recipient and copy an invitation with or withou
   await expect(historyEntry.getByText(recipient, { exact: true })).toBeVisible();
 });
 
+app('a member with no saved free time can see and explicitly RSVP from the meetup list', async ({ app, page, appBrowser }) => {
+  const viewer = await appBrowser.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    const api = `${app.origin}/api`;
+    await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+    await createViewer(page, viewer, app.origin, 'no-free-time', 'No Free Time');
+    const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+    const start = `${date}T20:00:00.000Z`;
+    const title = 'Open to the crew';
+    await expect(await page.request.put(`${api}/me/availability`, {
+      data: { weekly: [], windows: [{ start, end: `${date}T22:00:00.000Z` }] },
+    })).toBeOK();
+    await expect(await page.request.post(`${api}/meetups`, {
+      data: { title, startDate: date, endDate: date, durationMinutes: 60, start },
+    })).toBeOK();
+    await viewer.goto(`${app.origin}/meetups`);
+    const row = viewer.getByRole('listitem').filter({ has: viewer.getByRole('link', { name: new RegExp(title) }) });
+    await expect(row).toBeVisible();
+    await expect(row.getByText('No saved availability')).toBeVisible();
+    const yes = row.getByRole('button', { name: 'Can make it' });
+    await expect(yes).toHaveAttribute('aria-pressed', 'false');
+    await yes.click();
+    await expect(yes).toHaveAttribute('aria-pressed', 'true');
+    await row.getByRole('link').click();
+    await expect(viewer.getByText('No saved availability')).toBeVisible();
+    await expect(viewer.getByRole('button', { name: 'Can make it' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(viewer.getByRole('link', { name: 'Duplicate meetup' })).toHaveCount(0);
+    const source = new URL(viewer.url()).pathname.split('/').pop();
+    await viewer.goto(`${app.origin}/meetups/new?duplicate=${source}`);
+    await expect(viewer.getByRole('alert')).toContainText('Only the organizer or an administrator can duplicate this meetup');
+  } finally {
+    await viewer.close();
+  }
+});
+
+app('duplicating a meetup opens a fresh editable draft and requires a date', async ({ app, page }) => {
+  const api = `${app.origin}/api`;
+  await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+  const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+  const newDate = new Date(Date.now() + 8 * 86_400_000).toISOString().slice(0, 10);
+  const start = `${date}T20:00:00.000Z`;
+  const newStart = `${newDate}T20:00:00.000Z`;
+  const title = 'Weekend coffee';
+  await expect(await page.request.put(`${api}/me/availability`, {
+    data: { weekly: [], windows: [{ start, end: `${date}T22:00:00.000Z` },
+      { start: newStart, end: `${newDate}T21:15:00.000Z` }] },
+  })).toBeOK();
+  const created = await page.request.post(`${api}/meetups`, {
+    data: { title, description: 'Bring a book', meetingSpot: 'Library', meetupType: 'inPerson',
+      startDate: date, endDate: date, durationMinutes: 75, start },
+  });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  await expect(await page.request.post(`${api}/meetups/${id}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
+  await page.goto(`${app.origin}/meetups/${id}`);
+  const duplicate = page.getByRole('link', { name: 'Duplicate meetup' });
+  await expect(duplicate).toBeVisible();
+  await duplicate.click();
+  await expect(page.getByRole('heading', { name: 'Duplicate Meetup', exact: true })).toBeVisible();
+  await expect(page.getByLabel('Title', { exact: true })).toHaveValue(title);
+  await expect(page.getByLabel('Description', { exact: true })).toHaveValue('Bring a book');
+  await expect(page.getByRole('radio', { name: 'In Person' })).toBeChecked();
+  await expect(page.getByLabel('Location', { exact: true })).toHaveValue('Library');
+  await expect(page.getByLabel('Duration (minutes)')).toHaveValue('75');
+  const draftDate = page.getByLabel('Date', { exact: true });
+  await expect(draftDate).toHaveValue('');
+  const nearby = page.getByRole('region', { name: 'Nearby Dates' });
+  const propose = page.getByRole('region', { name: 'Selected dates' }).getByRole('button', { name: 'Propose this time' });
+  await expect(propose).toHaveCount(0);
+  await expect(nearby).toHaveCount(0);
+  expect(await (await page.request.get(`${api}/meetups`)).json()).toHaveLength(1);
+  await draftDate.fill(newDate);
+  await expect(nearby.getByRole('button', { name: 'Propose this time' })).toBeVisible();
+  await page.getByLabel('Title', { exact: true }).fill('Another coffee');
+  await page.getByLabel('Location', { exact: true }).fill('  Library  ');
+  const submitted = page.waitForRequest(request => request.url() === `${api}/meetups` && request.method() === 'POST');
+  await propose.click();
+  expect((await submitted).postDataJSON()).toEqual({ title: 'Another coffee', description: 'Bring a book',
+    meetingSpot: 'Library', meetupType: 'inPerson', startDate: newDate, endDate: newDate,
+    durationMinutes: 75, planningTimeZone: pacificZone, start: newStart });
+  await expect(page).toHaveURL(`${app.origin}/meetups`);
+  await expect(page.getByRole('link', { name: /Another coffee/ })).toBeVisible();
+  const meetups = await (await page.request.get(`${api}/meetups`)).json();
+  expect(meetups).toHaveLength(2);
+  expect(meetups[0]).toMatchObject({ id, title, confirmedStart: start });
+  expect(meetups[1]).toMatchObject({ title: 'Another coffee', startDate: newDate, meetingSpot: 'Library',
+    meetupType: 'inPerson', durationMinutes: 75, proposedStart: newStart, confirmedStart: null, proposalVersion: 1, rsvp: null });
+  await page.goto(`${app.origin}/meetups/new?duplicate=9007199254740992`);
+  await expect(page.getByRole('alert')).toContainText('Invalid meetup to duplicate');
+  await expect(page.getByRole('tablist', { name: 'Meetup time' })).toHaveCount(0);
+});
+
 app('exact meetup time uses the latest full-duration count and returns to the list after proposing', async ({ app, page }) => {
   const api = app.origin + '/api';
   const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
   const title = 'Exact time meetup';
   await page.goto(`${app.origin}/meetups/new`);
   await signIn(page, username);
-  await page.getByLabel('Title', { exact: true }).fill(title);
+  const titleField = page.getByLabel('Title', { exact: true });
+  await titleField.fill(title);
+  await expect(page.locator('input[type="date"]')).toHaveCount(1);
   await page.getByLabel('Date', { exact: true }).fill(date);
+  await expect(page.getByRole('button', { name: /Create without a time|choose time later/i })).toHaveCount(0);
+  await titleField.press('Enter');
+  await expect(page).toHaveURL(`${app.origin}/meetups/new`);
+  expect(await (await page.request.get(`${api}/meetups`)).json()).toEqual([]);
   const start = new Date(`${date}T13:00:00-08:00`);
   const offset = new Intl.DateTimeFormat('en-US', { timeZone: pacificZone, timeZoneName: 'longOffset' })
     .formatToParts(start).find(part => part.type === 'timeZoneName')!.value.slice(3);
@@ -5550,9 +6001,23 @@ app('exact meetup time uses the latest full-duration count and returns to the li
   await oldResponseFinished.promise;
   await expect(page.getByText('0 of 1 available for the full 1 hour')).toBeVisible();
   const propose = page.getByRole('button', { name: 'Propose this time' });
+  const acknowledgment = page.getByRole('checkbox', { name: 'I’m available for this meetup. Keep my saved free time as is.' });
+  await expect(propose).toBeDisabled();
+  await acknowledgment.check();
+  await expect(propose).toBeEnabled();
+  await time.fill('15:00');
+  await expect(acknowledgment).not.toBeChecked();
   await expect(propose).toBeDisabled();
   await time.fill('14:00');
   await expect(page.getByText('1 of 1 available for the full 1 hour')).toBeVisible();
+  const exactPanel = page.getByRole('tabpanel', { name: 'Choose a time' });
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const [button, panel] = await Promise.all([boundingBox(propose), boundingBox(exactPanel)]);
+    expect(button.x).toBe(panel.x);
+    expect(button.width).toBe(panel.width);
+    expect(button.height).toBeGreaterThanOrEqual(44);
+  }
   await propose.click();
   await expect(page).toHaveURL(`${app.origin}/meetups`);
   await expect(page.getByText('Meetup proposed. Give everyone a day or two to reply before confirming.')).toBeVisible();
@@ -5566,6 +6031,14 @@ app('exact meetup time uses the latest full-duration count and returns to the li
   await row.getByRole('link').click();
   await expect(page.getByRole('heading', { name: 'Replies', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirm this time' })).toHaveClass(/quiet/);
+  const saved = await (await page.request.get(`${api}/me/availability`)).json();
+  await page.getByRole('button', { name: 'Propose another time' }).click();
+  await exact.click();
+  await time.fill('14:30');
+  await acknowledgment.check();
+  await propose.click();
+  await expect(page).toHaveURL(`${app.origin}/meetups`);
+  expect(await (await page.request.get(`${api}/me/availability`)).json()).toEqual(saved);
 });
 
 app('virtual meetup fields, confirmation errors, and join retry', async ({ app, page }) => {
@@ -5589,8 +6062,13 @@ app('virtual meetup fields, confirmation errors, and join retry', async ({ app, 
   await expect(page.getByText('A private video link is created when you confirm a time.')).toBeVisible();
   await page.getByLabel('Title', { exact: true }).fill('Virtual crew meetup');
   await page.getByLabel('Date', { exact: true }).fill(date);
+  await expect(await page.request.put(`${origin}/api/me/availability`, {
+    data: { weekly: [], windows: [{ start: start.toISOString(), end: end.toISOString() }] },
+  })).toBeOK();
   await page.getByLabel('Duration (minutes)').fill('30');
-  await page.getByRole('button', { name: 'Create without a time' }).click();
+  await page.getByRole('region', { name: 'Selected dates' }).getByRole('button', { name: 'Propose this time' }).click();
+  await expect(page).toHaveURL(`${origin}/meetups`);
+  await page.getByRole('link', { name: /Virtual crew meetup/ }).click();
   await expect(page).toHaveURL(/\/meetups\/\d+$/);
   const meetupUrl = page.url();
   const meetupApi = meetupUrl.replace('/meetups/', '/api/meetups/');
@@ -5600,13 +6078,6 @@ app('virtual meetup fields, confirmation errors, and join retry', async ({ app, 
   await expect(edit.getByLabel('Location')).toHaveCount(0);
   await edit.getByRole('button', { name: 'Cancel' }).click();
 
-  await expect(await page.request.put(`${origin}/api/me/availability`, {
-    headers: { Origin: origin }, data: { weekly: [], windows: [{ start: start.toISOString(), end: end.toISOString() }] },
-  })).toBeOK();
-  await expect(await page.request.post(`${meetupApi}/proposal`, {
-    headers: { Origin: origin }, data: { start: start.toISOString(), proposalVersion: 0 },
-  })).toBeOK();
-  await page.reload();
   const confirm = page.getByRole('button', { name: 'Confirm this time' });
   await confirm.click();
   const confirmation = page.getByRole('alertdialog', { name: 'Confirm this time' });
@@ -5722,6 +6193,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await continueSetup.click();
     await expect(setupHeading).toHaveAccessibleDescription('Step 4 of 9');
     await skipOptionalSetup(member, 4);
+    await member.getByRole('link', { name: 'Find Someone to Talk To', exact: true }).click();
     await expect(member.getByRole('heading', { name: 'Crew', exact: true })).toBeVisible();
     await member.getByRole('link', { name: 'Profile', exact: true }).click();
     await expect(member).toHaveURL(`${app.origin}/profile`);
@@ -5774,22 +6246,20 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
 
     await member.getByRole('navigation').getByRole('link', { name: 'Meetups', exact: true }).click();
     await expect(member.getByText('No meetups yet.', { exact: false })).toBeVisible();
-    await admin.goto(`${app.origin}/meetups/new`);
-    await admin.getByLabel('Title', { exact: true }).fill(meetup);
-    await admin.getByRole('textbox', { name: 'Description', exact: true }).fill(description);
-    await admin.getByLabel('Location', { exact: true }).fill('  Coffee shop counter  ');
-    await expect(admin.locator('input[type="date"]')).toHaveCount(1);
-    await admin.getByLabel('Date', { exact: true }).fill(date);
-    await admin.getByLabel('Duration (minutes)').fill('60');
-    await admin.getByRole('button', { name: 'Create without a time' }).click();
-    await expect(admin).toHaveURL(/\/meetups\/\d+$/);
+    const created = await adminDevice.request.post(`${app.origin}/api/meetups`, {
+      data: { title: meetup, description, meetingSpot: 'Coffee shop counter',
+        startDate: date, endDate: date, durationMinutes: 60 },
+    });
+    await expect(created).toBeOK();
+    const { id } = await created.json();
+    const path = `/meetups/${id}`;
     const liveMeetup = member.getByRole('link', { name: new RegExp(meetup) });
     await expect(liveMeetup).toBeVisible();
-    const path = new URL(admin.url()).pathname;
     const createdMeetup = await (await adminDevice.request.get(`${app.origin}/api${path}`)).json();
     expect(createdMeetup).toMatchObject({ startDate: date, endDate: date, meetingSpot: 'Coffee shop counter' });
+    await admin.goto(`${app.origin}${path}`);
     await openFreeTime(admin);
-    await admin.getByRole('button', { name: 'Add weekly window' }).click();
+    await admin.getByRole('button', { name: 'Add a Weekly Time' }).click();
     const weekly = admin.getByRole('group', { name: 'Weekly window 1', exact: true });
     const days = weekly.getByRole('group', { name: 'Days of week', exact: true });
     await expect(days.getByRole('checkbox', { name: 'Monday', exact: true })).toBeFocused();
@@ -5798,8 +6268,8 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
       await days.getByRole('checkbox', { name, exact: true }).check();
     }
     await expect(weekly.getByRole('button', { name: 'Change one date', exact: true })).toHaveCount(0);
-    await weekly.getByLabel('Start time', { exact: true }).fill('12:00');
-    await weekly.getByLabel('End time', { exact: true }).fill('14:00');
+    await weekly.getByLabel('From', { exact: true }).fill('12:00');
+    await weekly.getByLabel('Until', { exact: true }).fill('14:00');
     await saveFreeTime(admin);
     const stored = await (await adminDevice.request.get(`${app.origin}/api/me/availability`)).json();
     expect(stored.weekly).toEqual([{ days: [1, 2, 3, 4, 5], start: '12:00', end: '14:00', exceptions: [] }]);
@@ -5856,8 +6326,8 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(admin.getByText('must fall on a selected day', { exact: false })).toBeVisible();
     await change.getByLabel('Date', { exact: true }).fill(date);
     await change.getByRole('combobox', { name: 'Change', exact: true }).selectOption('replace');
-    await change.getByLabel('Start time', { exact: true }).fill('17:00');
-    await change.getByLabel('End time', { exact: true }).fill('18:00');
+    await change.getByLabel('From', { exact: true }).fill('17:00');
+    await change.getByLabel('Until', { exact: true }).fill('18:00');
     await saveFreeTime(admin);
     await admin.goto(`${app.origin}${path}`);
     await expect(admin.getByText('2 of 2 have free time', { exact: false })).toBeVisible();
@@ -5878,7 +6348,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
 
     await admin.goto(`${app.origin}${path}`);
     await expect(admin.getByText('2/2', { exact: true })).toBeVisible();
-    await admin.getByRole('button', { name: 'Propose this time' }).first().click();
+    await selectedDates.getByRole('button', { name: 'Propose this time' }).first().click();
 
     await expect(admin).toHaveURL(`${app.origin}/meetups`);
     const organizerRow = admin.getByRole('listitem').filter({ has: admin.getByRole('link', { name: new RegExp(meetup) }) });
@@ -6054,7 +6524,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     const proposed = await (await adminDevice.request.get(`${app.origin}/api${path}`)).json();
     const memberList = await memberDevice.newPage();
     await memberList.goto(`${app.origin}/meetups`);
-    await expect(memberList.getByRole('heading', { name: 'Finding a time', exact: true })).toBeVisible();
+    await expect(memberList.getByRole('heading', { name: 'Upcoming Meetups', exact: true })).toBeVisible();
     const reconnectingList = await memberDevice.newPage();
     const reconnectRequested = Promise.withResolvers<void>();
     let firstConnection = true;
@@ -6070,7 +6540,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
       }
     });
     await reconnectingList.goto(`${app.origin}/meetups`);
-    await expect(reconnectingList.getByRole('heading', { name: 'Finding a time', exact: true })).toBeVisible();
+    await expect(reconnectingList.getByRole('heading', { name: 'Upcoming Meetups', exact: true })).toBeVisible();
     await reconnectRequested.promise;
     await admin.getByRole('button', { name: 'Confirm this time' }).click();
     const confirmation = admin.getByRole('alertdialog');
@@ -6081,11 +6551,11 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(member.getByText('Coffee shop patio', { exact: true })).toBeVisible();
     await expect(meetupDescription).toBeVisible();
     await expect(member.getByRole('link', { name: 'Add to Google Calendar', exact: true })).toBeVisible();
-    await expect(memberList.getByRole('heading', { name: 'Confirmed', exact: true })).toBeVisible();
-    await expect(memberList.getByRole('heading', { name: 'Finding a time', exact: true })).toHaveCount(0);
-    await expect(reconnectingList.getByRole('heading', { name: 'Finding a time', exact: true })).toBeVisible();
+    await expect(memberList.getByRole('heading', { name: 'Next Confirmed Meetup', exact: true })).toBeVisible();
+    await expect(memberList.getByRole('heading', { name: 'Upcoming Meetups', exact: true })).toHaveCount(0);
+    await expect(reconnectingList.getByRole('heading', { name: 'Upcoming Meetups', exact: true })).toBeVisible();
     resumeStream.resolve();
-    await expect(reconnectingList.getByRole('heading', { name: 'Confirmed', exact: true })).toBeVisible();
+    await expect(reconnectingList.getByRole('heading', { name: 'Next Confirmed Meetup', exact: true })).toBeVisible();
     await expect(admin.getByRole('link', { name: 'Add to Google Calendar', exact: true })).toBeVisible();
     await expect(admin.getByLabel('Meetup link')).toHaveCount(0);
     await expect(admin.getByText('Coffee shop patio', { exact: true })).toBeVisible();
@@ -6165,7 +6635,7 @@ app('creators can reschedule confirmed meetups and admins can edit their details
     await createViewer(page, viewer, app.origin, 'meetup-viewer', 'Meetup Viewer');
     for (const account of [page, viewer]) {
       await account.goto(`${app.origin}/free-time`);
-      await saveWindow(account, startDate, '15:00', '16:00');
+      await saveWindow(account, startDate, '13:00', '14:00');
     }
 
     const created = await creator.request.post(`${app.origin}/api/meetups`, {
@@ -6264,9 +6734,30 @@ app('creators can reschedule confirmed meetups and admins can edit their details
     await creator.getByRole('button', { name: 'Reschedule meetup' }).click();
     const reschedule = creator.getByRole('region', { name: 'Reschedule meetup' });
     await reschedule.getByLabel('Date', { exact: true }).fill(thirdDate);
+    const suggestion = reschedule.getByRole('region', { name: 'Selected dates' }).getByRole('article');
+    await expect(suggestion.getByText('2 fewer people available')).toBeVisible();
+    const suggestedPropose = suggestion.getByRole('button', { name: 'Propose this time' });
+    await expect(suggestedPropose).toBeEnabled();
+    for (const width of [1280, 390]) {
+      await creator.setViewportSize({ width, height: 844 });
+      const [button, support] = await Promise.all([
+        boundingBox(suggestedPropose), boundingBox(suggestion.getByText('Includes your availability')),
+      ]);
+      expect(button.x).toBe(support.x);
+      expect(button.width).toBe(support.width);
+      expect(button.y).toBeGreaterThan(support.y);
+      expect(button.height).toBeGreaterThanOrEqual(44);
+    }
+    await expect(suggestion.getByText('0 newly available · 2 no longer available')).toBeVisible();
+    await expect(suggestion.getByText('Yes replies kept').locator('..').getByText('0', { exact: true })).toBeVisible();
+    await expect(suggestion.getByText('Yes replies need reconfirmation').locator('..').getByText('1', { exact: true })).toBeVisible();
+    await expect(suggestion.getByText('2 people will need to reply in total')).toBeVisible();
     await reschedule.getByRole('tab', { name: 'Choose a time' }).click();
     await reschedule.getByLabel('Start time', { exact: true }).fill('13:00');
-    await expect(reschedule.getByText('0 Yes replies kept · 1 Yes reply needs a new reply')).toBeVisible();
+    const exactImpact = reschedule.getByRole('status').filter({ hasText: '1 of 3 available for the full 1 hour' });
+    await expect(exactImpact.getByText('2 fewer people available')).toBeVisible();
+    await expect(exactImpact.getByText('Yes replies need reconfirmation').locator('..').getByText('1', { exact: true })).toBeVisible();
+    await expect(exactImpact.getByText('2 people will need to reply in total')).toBeVisible();
     await reschedule.getByRole('button', { name: 'Propose this time' }).click();
     await expect(creator).toHaveURL(`${app.origin}/meetups`);
     await expect(viewer.getByText('Awaiting your reply')).toBeVisible();
@@ -6296,22 +6787,82 @@ app('creators can reschedule confirmed meetups and admins can edit their details
   }
 });
 
+app('nearby dates use the new and replacement meetup drafts and hide stale choices', async ({ app, page }) => {
+  const { origin } = app;
+  const date = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+  const requested = date(7);
+  const nearby = date(8);
+  const changedDate = date(9);
+  const title = 'Meet on a nearby date';
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${origin}/free-time`);
+  await saveWindow(page, nearby, '13:00', '14:30');
+  await page.goto(`${origin}/meetups/new`);
+  await page.getByLabel('Title', { exact: true }).fill(title);
+  await page.getByLabel('Date', { exact: true }).fill(requested);
+  const results = page.getByRole('region', { name: 'Nearby Dates' });
+  const propose = results.getByRole('button', { name: 'Propose this time' });
+  const duration = page.getByLabel('Duration (minutes)', { exact: true });
+  await expect(propose).toBeVisible();
+
+  const requestedLonger = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(`${origin}/api/meetups/time-options`, async route => {
+    const body = route.request().postDataJSON();
+    if (body.nearby && body.durationMinutes === 100) {
+      requestedLonger.resolve();
+      await release.promise;
+    }
+    await route.continue();
+  });
+  try {
+    await duration.fill('100');
+    await requestedLonger.promise;
+    await expect(propose).toHaveCount(0);
+  } finally {
+    release.resolve();
+  }
+  await expect(results.getByText(/no nearby times/i)).toBeVisible();
+  await duration.fill('60');
+  await propose.click();
+  await expect(page).toHaveURL(`${origin}/meetups`);
+  const meetup = page.getByRole('link', { name: new RegExp(title) });
+  await meetup.click();
+  const endpoint = page.url().replace('/meetups/', '/api/meetups/');
+  const added = await (await page.request.get(endpoint)).json();
+  expect(added).toMatchObject({ startDate: requested, endDate: requested, proposalVersion: 1 });
+  expect(added.proposedStart.slice(0, 10)).toBe(nearby);
+
+  await page.getByRole('button', { name: 'Propose another time' }).click();
+  await expect(results.getByText(/no other nearby times/i)).toBeVisible();
+  await page.getByLabel('Date', { exact: true }).fill(changedDate);
+  await duration.fill('75');
+  await expect(results.getByText('1/1', { exact: true })).toBeVisible();
+  await propose.click();
+  await expect(page).toHaveURL(`${origin}/meetups`);
+  expect(await (await page.request.get(endpoint)).json()).toMatchObject({ startDate: changedDate, endDate: changedDate,
+    durationMinutes: 75, proposalVersion: 2, proposedStart: added.proposedStart });
+});
+
 app('nearby dates load with the organizer’s time chooser and can be proposed', async ({ app, page }) => {
   const title = 'A nearby meetup';
   const requested = new Date(Date.now() + 7 * 86_400_000);
   const date = requested.toISOString().slice(0, 10);
   const nearby = new Date(requested.getTime() + 86_400_000).toISOString().slice(0, 10);
-  await page.goto(`${app.origin}/meetups/new`);
-  await signIn(page, username);
-  await page.getByLabel('Title', { exact: true }).fill(title);
-  await page.getByLabel('Location', { exact: true }).fill('Library lobby');
-  await page.getByLabel('Date', { exact: true }).fill(date);
-  await page.route('**/api/meetups/*/nearby', (route) => route.fulfill({
-    status: 503, json: { message: 'Nearby dates are temporarily unavailable.' },
-  }), { times: 1 });
-  await page.getByRole('button', { name: 'Create without a time' }).click();
-  await expect(page).toHaveURL(/\/meetups\/\d+$/);
-  const path = new URL(page.url()).pathname;
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const created = await page.request.post(`${app.origin}/api/meetups`, {
+    data: { title, meetingSpot: 'Library lobby', startDate: date, endDate: date, durationMinutes: 60 },
+  });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  const path = `/meetups/${id}`;
+  let unavailable = true;
+  await page.route(`**/api${path}/time-options`, route => {
+    if (!unavailable || !route.request().postDataJSON().nearby) return route.fallback();
+    unavailable = false;
+    return route.fulfill({ status: 503, json: { message: 'Nearby dates are temporarily unavailable.' } });
+  });
+  await page.goto(`${app.origin}${path}`);
 
   const results = page.getByRole('region', { name: 'Nearby Dates' });
   await expect(results.getByRole('alert')).toHaveText(/Nearby dates are temporarily unavailable/);
@@ -6348,4 +6899,57 @@ app('nearby dates load with the organizer’s time chooser and can be proposed',
   const saved = await (await page.request.get(`${app.origin}/api${path}`)).json();
   expect(saved).toMatchObject({ startDate: date, endDate: date, meetingSpot: null });
   expect(saved.confirmedStart.slice(0, 10)).toBe(nearby);
+});
+
+app('members can block, mute, and report a selected private message', async ({ page, app, appBrowser }) => {
+  const { origin } = app;
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await using peer = await appBrowser.newPage();
+  await createViewer(page, peer, origin, 'boundaries-peer', 'Boundaries Peer');
+  const { id } = await (await peer.request.get(`${origin}/api/me`)).json();
+  await expect(await peer.request.patch(`${origin}/api/me`, {
+    data: { email: 'boundary@example.test', emailAudience: 'everyone' },
+  })).toBeOK();
+  await expect(await peer.request.post(`${origin}/api/chat/dm/1/messages`, {
+    data: { body: 'One selected message', clientId: 'boundaries-reported' },
+  })).toBeOK();
+  await using otherTab = await page.context().newPage();
+  await otherTab.goto(`${origin}/chat/dm/${id}`);
+  await expect(otherTab.getByRole('button', { name: 'Conversation options' })).toBeVisible();
+  await page.goto(`${origin}/crew/${id}`);
+  await expect(page.getByText('boundary@example.test')).toBeVisible();
+  await page.getByRole('button', { name: 'Block', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Block', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Unblock', exact: true })).toBeVisible();
+  await expect(page.getByText('boundary@example.test')).toHaveCount(0);
+  await expect(otherTab.getByText(/Private messaging is blocked/)).toBeVisible();
+  await page.goto(`${origin}/chat/dm/${id}`);
+  await expect(page.getByRole('log').getByText('One selected message')).toBeVisible();
+  await page.getByRole('button', { name: 'Conversation options' }).click();
+  await page.getByRole('button', { name: 'Mute Notifications', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Unmute Notifications', exact: true })).toBeVisible();
+  await otherTab.getByRole('button', { name: 'Conversation options' }).click();
+  await expect(otherTab.getByRole('button', { name: 'Unmute Notifications', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Conversation options' }).click();
+  await page.getByRole('button', { name: 'Message actions' }).click();
+  await page.getByRole('button', { name: 'Report Message', exact: true }).click();
+  await expect(page.getByRole('dialog').getByText(/90 days/)).toBeVisible();
+  await page.getByLabel('Reason (optional)').fill('Concern for the crew');
+  await page.route('**/api/chat/**/report', route => route.fulfill({ status: 429, json: { message: 'Report limit reached.' } }), { times: 1 });
+  await page.getByRole('button', { name: 'Submit Report', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveText('Report limit reached.');
+  await page.getByRole('button', { name: 'Submit Report', exact: true }).click();
+  await expect(page.getByText('Report submitted.')).toBeVisible();
+  await page.getByRole('button', { name: 'Conversation options' }).click();
+  await page.getByRole('button', { name: 'Unblock', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Unblock', exact: true }).click();
+  await expect(otherTab.getByText(/Private messaging is blocked/)).toHaveCount(0);
+
+  await page.goto(`${origin}/admin/reports`);
+  await page.getByRole('button', { name: /Boundaries Peer/ }).click();
+  await expect(page.getByText('One selected message')).toBeVisible();
+  await expect(page.getByText('Concern for the crew')).toBeVisible();
+  await page.getByRole('button', { name: 'Resolve', exact: true }).click();
+  await page.getByRole('button', { name: 'Resolved', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Boundaries Peer/ })).toBeVisible();
 });

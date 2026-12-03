@@ -1,6 +1,8 @@
 import { useRef, type Ref } from 'react';
 import { ConfirmAction, type ConfirmActionProps } from './ui';
 
+export const reportEvidence = 'Crew administrators receive a copy of this one message, including its text and photo if attached, the sender and time, your name, and any reason you enter. For private messages, this shares only the selected message. Reports are kept for 90 days, even if the message or an account is deleted.';
+
 export const moderationReasons = {
   other: 'Other',
   abuse: 'Abuse',

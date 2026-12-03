@@ -1,5 +1,7 @@
 import type { ApiRequest, useResource } from './api';
 
+import type { useChatConnection } from './chat';
+
 export type ContactAudience = 'everyone' | 'selected' | 'onlyMe';
 
 export interface Member {
@@ -29,7 +31,9 @@ export interface Member {
   setupSkippedFreeTime: boolean;
 }
 
-export interface CrewMember {
+export type BlockState = { blocked?: boolean; blockedByYou?: boolean };
+
+export interface CrewMember extends BlockState {
   id: number;
   displayName: string;
   mentionHandle?: string | null;
@@ -47,6 +51,7 @@ export interface AppContext {
   setMember: SetMember;
   api: ApiRequest;
   crew: ReturnType<typeof useResource<CrewMember[]>>;
+  chat: ReturnType<typeof useChatConnection>;
   focusContent: () => void;
   showSaveSuccess: (message: string) => void;
 }
