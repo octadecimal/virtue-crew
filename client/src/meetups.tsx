@@ -291,7 +291,7 @@ export function Meetup() {
 }
 
 function MeetupPage({ id }: { id?: string }) {
-  const { api, member, crew } = useOutletContext<AppContext>();
+  const { api, member, crew, showSaveSuccess } = useOutletContext<AppContext>();
   const resource = useMeetupResource<MeetupDetails>(id);
   const { path, data, error, errorStatus, refresh } = resource;
   const meetup = errorStatus === 404 ? null : data;
@@ -357,10 +357,11 @@ function MeetupPage({ id }: { id?: string }) {
           } catch {
             throw new Error('Could not copy the link. Copy the URL from your browser’s address bar.');
           }
-        }, 'Meetup link copied.')}>
+          showSaveSuccess('Meetup link copied.');
+        })}>
           <Copy size={16} aria-hidden="true" className="shrink-0" />Copy meetup link
         </Button>
-        <Feedback action={copyLink} className="w-full empty:hidden" />
+        <Feedback action={copyLink} className="w-full empty:hidden" showPending={false} />
       </div>
       {sharing && <ShareMeetupDialog meetupId={meetup.id} onClose={() => {
         setSharing(false);

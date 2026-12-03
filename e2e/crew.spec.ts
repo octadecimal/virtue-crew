@@ -1026,8 +1026,11 @@ app('copies the canonical meetup link and reports clipboard rejection', async ({
   const copy = page.getByRole('button', { name: 'Copy meetup link' });
   await expect(copy).toBeVisible();
   await copy.click();
-  await expect(page.getByRole('status').filter({ hasText: 'Meetup link copied.' })).toBeVisible();
+  const toast = page.locator('.save-toast');
+  await expect(toast).toContainText('Meetup link copied.');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(meetupUrl);
+  await toast.getByRole('button', { name: 'Dismiss notification' }).click();
+  await expect(toast).toHaveCount(0);
 
   await page.evaluate(() => {
     navigator.clipboard.writeText = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); };
