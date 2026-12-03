@@ -137,22 +137,12 @@ const withApp = test.extend<{ app: AppFixture }>({
   },
 });
 
-async function dismissBetaNotice(context: BrowserContext) {
-  await context.addInitScript(() => {
-    // Other scenarios start with the notice acknowledged so it cannot intercept their actions.
-    new MutationObserver(() => {
-      document.querySelector<HTMLButtonElement>('dialog[open][aria-labelledby="beta-notice-title"] button[type="submit"]')?.click();
-    }).observe(document, { subtree: true, attributes: true, attributeFilter: ['open'] });
-  });
-}
-
 async function skipNotificationPrompt(context: BrowserContext) {
   await context.route('**/api/notifications/prompt', route => route.fulfill({ json: { show: false } }));
 }
 
 const app = withApp.extend<{ appBrowser: Pick<Browser, 'newContext' | 'newPage'> }>({
   context: async ({ context }, use) => {
-    await dismissBetaNotice(context);
     await skipNotificationPrompt(context);
     await use(context);
   },
@@ -160,13 +150,11 @@ const app = withApp.extend<{ appBrowser: Pick<Browser, 'newContext' | 'newPage'>
     await use({
       async newContext(options) {
         const context = await browser.newContext({ timezoneId: pacificZone, ...options });
-        await dismissBetaNotice(context);
         await skipNotificationPrompt(context);
         return context;
       },
       async newPage(options) {
         const page = await browser.newPage({ timezoneId: pacificZone, ...options });
-        await dismissBetaNotice(page.context());
         await skipNotificationPrompt(page.context());
         return page;
       },
@@ -532,7 +520,7 @@ async function expectFullWidth(action: Locator) {
 
 withApp.describe.configure({ timeout: 90_000 });
 
-withApp('member reminders wait for setup and the beta notice, then check on return', async ({ app, page, browser }) => {
+withApp('member reminders wait for setup, then check on return', async ({ app, page, browser }) => {
   const { origin } = app;
   await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await using member = await browser.newPage();
@@ -544,7 +532,6 @@ withApp('member reminders wait for setup and the beta notice, then check on retu
   await expect(await page.request.post(`${adminPath}/reminders`, { data: { kind: 'schedule' } })).toBeOK();
 
   const reminder = member.getByRole('dialog', { name: /^Review your / });
-  const beta = member.getByRole('dialog', { name: 'Virtue Crew is in beta' });
   await member.goto(`${origin}/profile`);
   const closeSetup = member.getByRole('link', { name: 'Close setup' });
   await expect(closeSetup).toBeVisible();
@@ -552,9 +539,6 @@ withApp('member reminders wait for setup and the beta notice, then check on retu
   const checked = member.waitForResponse(response => response.url().endsWith('/api/me/reminders') && response.ok());
   await closeSetup.click();
   await checked;
-  await expect(beta).toBeVisible();
-  await expect(reminder).toHaveCount(0);
-  await beta.getByRole('button', { name: 'OK', exact: true }).click();
   await expect(reminder).toHaveAccessibleName('Review your schedule');
   await member.keyboard.press('Escape');
   await expect(reminder).toHaveCount(0);
@@ -585,7 +569,6 @@ withApp('the weekly notification prompt waits for an open member reminder', asyn
     await route.continue();
   });
 
-  const beta = page.getByRole('dialog', { name: 'Virtue Crew is in beta' });
   const reminder = page.getByRole('dialog', { name: 'Review your schedule' });
   const prompt = page.getByRole('dialog', { name: 'Stay in touch' });
   const promptRequested = page.waitForRequest('**/api/notifications/prompt', { timeout: 5000 });
@@ -596,7 +579,6 @@ withApp('the weekly notification prompt waits for an open member reminder', asyn
   });
   try {
     await page.goto(`${origin}/crew`);
-    await beta.getByRole('button', { name: 'OK', exact: true }).click();
     await promptRequested;
     await expect(reminder).toBeVisible();
   } finally {
@@ -604,6 +586,7 @@ withApp('the weekly notification prompt waits for an open member reminder', asyn
   }
   const claimed = await promptResponse;
   expect(await claimed.json()).toEqual({ show: true });
+  await expect(prompt).toBeHidden();
   await reminder.getByRole('button', { name: 'Close reminder' }).click({ timeout: 5000 });
   await expect(reminder).toBeHidden();
   await expect(prompt).toBeVisible();
@@ -644,89 +627,32 @@ app('account deletion keeps confirmation open on errors and signs out after succ
   } finally { await context.close(); }
 });
 
-withApp('the beta notice opens after setup, links to Dylan, and remembers only the current member’s opt-out', async ({ app, page }) => {
+withApp('a fresh session stays free of the beta notice after setup', async ({ app, page }) => {
+  const { origin } = app;
   await skipNotificationPrompt(page.context());
-  const origin = await app.configureRoot();
-  const login = (name: string) => page.request.post(`${origin}/api/auth/login`, { data: { username: name, password } });
-  const patchProfile = (data: { setupStep?: number; displayName?: string; aboutMe?: string }) => page.request.patch(`${origin}/api/me`, { data });
-  const notice = page.getByRole('dialog', { name: 'Virtue Crew is in beta' });
-  const optOut = notice.getByRole('checkbox', { name: 'Don’t show again' });
-  const ok = notice.getByRole('button', { name: 'OK', exact: true });
-  const dylanLink = notice.getByRole('link', { name: 'Dylan', exact: true });
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await expect(await page.request.patch(`${origin}/api/me`, { data: { setupStep: 8 } })).toBeOK();
+  const notice = page.getByRole('dialog', { name: 'Virtue Crew is in beta', includeHidden: true });
 
-  await page.goto(`${origin}/login`);
-  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
-  await expect(notice).toBeHidden();
-  await expect(await login('dylanh')).toBeOK();
-  const dylan = await (await patchProfile({ displayName: 'Dylan Crew', aboutMe: 'Feedback goes here.' })).json();
-  await expect(await page.request.post(`${origin}/api/admin/members/${dylan.id}/setup`)).toBeOK();
-  await page.goto(`${origin}/profile`);
-  await expect(page).toHaveURL(`${origin}/setup?next=%2Fprofile`);
-  const closeSetup = page.getByRole('link', { name: 'Close setup' });
-  await expect(closeSetup).toBeVisible();
-  await expect(notice).toBeHidden();
-  await closeSetup.click();
-  await expect(notice).toBeVisible();
-  await dylanLink.focus();
-  for (const [index, control] of [dylanLink, optOut, ok].entries()) {
-    if (index) await page.keyboard.press('Tab');
-    await expect(control).toBeFocused();
-    await expect(control).toHaveCSS('outline-style', 'none');
-  }
-  await ok.click();
-  await expect(notice).toBeHidden();
-
-  await expect(await login(username)).toBeOK();
-  await expect(await patchProfile({ displayName: 'Dylan Crew', setupStep: 8 })).toBeOK();
   await page.goto(`${origin}/SeTuP///?next=%2Fcrew#setup`);
-  const finish = page.getByRole('button', { name: 'Finish setup' });
-  await expect(finish).toBeVisible();
-  await expect(notice).toBeHidden();
-  await finish.click();
+  await page.getByRole('button', { name: 'Finish setup' }).click();
   await expect(page.getByRole('heading', { name: 'What Would You Like to Do Next?' })).toBeVisible();
-  await expect(notice).toBeHidden();
   await page.getByRole('link', { name: 'Find Someone to Talk To', exact: true }).click();
   await expect(page).toHaveURL(`${origin}/crew`);
-  await expect(notice).toBeVisible();
-  const linkStyle = await dylanLink.evaluate(link => ({
-    color: getComputedStyle(link).color,
-    paragraphColor: getComputedStyle(link.parentElement!).color,
-    weight: getComputedStyle(link).fontWeight,
-  }));
-  expect(linkStyle.color).not.toBe(linkStyle.paragraphColor);
-  expect(Number(linkStyle.weight)).toBeGreaterThanOrEqual(700);
-  await optOut.check();
-  await dylanLink.click();
-  await expect(notice).toBeHidden();
-  await expect(page.getByText('Feedback goes here.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Send Private Message' })).toHaveAttribute('href', `/chat/dm/${dylan.id}`);
-  await page.getByRole('link', { name: 'Back to Crew' }).click();
-  await expect(notice).toBeHidden();
+  const crew = page.getByRole('heading', { name: 'Crew', exact: true });
+  await expect(crew).toBeVisible();
+  await expect(notice).toHaveCount(0);
 
   await page.reload();
-  await expect(notice).toBeVisible();
-  await expect(optOut).not.toBeChecked();
-  await optOut.check();
-  await ok.click();
-  await page.reload();
-  await expect(page.getByRole('heading', { name: 'Crew', exact: true })).toBeVisible();
-  await expect(notice).toBeHidden();
-
-  await expect(await login('dylanh')).toBeOK();
-  await page.reload();
-  await expect(notice).toBeVisible();
+  await expect(crew).toBeVisible();
+  await expect(notice).toHaveCount(0);
 });
 
-withApp('the weekly notification prompt waits for the beta notice and opens check-in settings', async ({ app, page }) => {
+withApp('the weekly notification prompt opens check-in settings', async ({ app, page }) => {
   const { origin } = app;
   await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(`${origin}/crew`);
-  const beta = page.getByRole('dialog', { name: 'Virtue Crew is in beta' });
   const prompt = page.getByRole('dialog', { name: 'Stay in touch' });
-  await expect(beta).toBeVisible();
-  await expect(prompt).toBeHidden();
-  await beta.getByRole('checkbox', { name: 'Don’t show again' }).check();
-  await beta.getByRole('button', { name: 'OK', exact: true }).click();
   await expect(prompt).toBeVisible();
   await expect(prompt.getByRole('button', { name: 'Not now' })).toBeVisible();
   await prompt.getByRole('link', { name: 'Choose notifications' }).click();
@@ -996,6 +922,7 @@ app('Meetups prioritizes unanswered proposals and separates history at the meetu
   await page.goto(origin + '/meetups');
   const region = (name: string) => page.getByRole('region', { name, exact: true });
   await expect(region('Needs Attention')).toContainText('1 pending invitation');
+  await expect(region('Needs Attention')).not.toContainText('0 unread messages');
   await expect(region('Next Confirmed Meetup').getByRole('link')).toHaveText(/Next meetup/);
   await expect(region('Unanswered Proposals').getByRole('link')).toHaveText(/Needs my reply/);
   await expect(region('Unanswered Proposals').getByRole('button', { name: 'Maybe' })).toBeVisible();
@@ -1008,6 +935,22 @@ app('Meetups prioritizes unanswered proposals and separates history at the meetu
   await expect(region('Meetup History').getByRole('link', { name: /Over in Tokyo.*Expired/ })).toBeVisible();
   await expect(region('Meetup History').getByRole('link', { name: /Proposal time passed.*Proposal Time Passed/i })).toBeVisible();
   await expect(page.getByRole('main').locator('.meetup-row')).toHaveCount(10);
+});
+
+app('Meetups hides Needs Attention when every proposal has an answered RSVP', async ({ app, page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-05T07:30:00Z'));
+  const { origin } = app;
+  await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
+  const { id: viewerId } = await (await page.request.get(origin + '/api/me')).json();
+  await page.route('**/api/meetups', route => route.fulfill({ json: ['yes', 'maybe', 'no'].map((rsvp, index) => ({
+    id: index + 1, title: `Answered ${rsvp}`, organizerId: viewerId + 1, organizerName: 'Jordan',
+    meetupType: 'inPerson', startDate: '2026-12-04', endDate: '2026-12-04', planningTimeZone: pacificZone,
+    confirmedStart: null, proposedStart: '2026-12-05T07:45:00Z', proposalVersion: 1, rsvp,
+    proposalFitsSchedule: null, durationMinutes: 60, meetingSpot: null,
+  })) }));
+  await page.goto(origin + '/meetups');
+  await expect(page.getByRole('region', { name: 'Upcoming Meetups', exact: true }).getByRole('link')).toHaveCount(3);
+  await expect(page.getByRole('region', { name: 'Needs Attention' })).toHaveCount(0);
 });
 
 app('the main Chat badge follows unread activity on Meetups and clears after reading', async ({ app, page, appBrowser }) => {
@@ -1029,7 +972,7 @@ app('the main Chat badge follows unread activity on Meetups and clears after rea
   await expect(viewer.getByRole('log').getByText('Hello from another member', { exact: true })).toBeInViewport();
   await expect(chat).not.toHaveAccessibleDescription('1 unread message');
   await viewer.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Meetups', exact: true }).click();
-  await expect(viewer.getByRole('region', { name: 'Needs Attention' })).toContainText('0 unread messages');
+  await expect(viewer.getByRole('region', { name: 'Needs Attention' })).toHaveCount(0);
 });
 
 app('chat shows unread counts on both layouts and resumes a long direct conversation', async ({ app, page, context, appBrowser }) => {
@@ -1346,28 +1289,29 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
 
 withApp('chat keeps messages unread while a modal covers the timeline', async ({ app, page, context, browser }) => {
   const { origin } = app;
-  await skipNotificationPrompt(context);
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await using peer = await browser.newContext();
   await createViewer(context, peer, origin, 'chat-modal-peer');
+  await page.clock.install();
+  await page.goto(`${origin}/chat`);
+  await page.bringToFront();
+  const prompt = page.getByRole('dialog', { name: 'Stay in touch' });
+  await expect(prompt).toBeVisible();
+
+  const body = 'Unread behind the notification prompt';
   const sent = await peer.request.post(`${origin}/api/chat/crew/messages`, {
-    data: { body: 'Unread behind the beta notice', clientId: 'obscured' },
+    data: { body, clientId: 'obscured' },
   });
   await expect(sent).toBeOK();
   const { id }: { id: number } = await sent.json();
   const readState = async () => (await (await context.request.get(`${origin}/api/chat/crew/read`)).json()).firstUnreadId;
-  await page.clock.install();
-  await page.goto(`${origin}/chat`);
-  await page.bringToFront();
-  const beta = page.getByRole('dialog', { name: 'Virtue Crew is in beta' });
-  await expect(beta).toBeVisible();
-  await expect(page.locator('.chat-history').getByText('Unread behind the beta notice')).toBeVisible();
+  await expect(page.locator('.chat-history').getByText(body)).toBeVisible();
   await page.clock.runFor(400);
   // A barrier acknowledges any cursor writes the prior animation frames started.
   await page.evaluate(async () => { await fetch('/api/chat/conversations'); });
   expect(await readState()).toBe(id);
-  await beta.getByRole('button', { name: 'OK', exact: true }).click();
-  await expect(beta).toBeHidden();
+  await prompt.getByRole('button', { name: 'Not now' }).click();
+  await expect(prompt).toBeHidden();
   await expect.poll(readState).toBeNull();
 });
 
@@ -2701,10 +2645,6 @@ app('Crew Chat completes mentions at the caret and links to the mentioned profil
   const peerContext = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 700 } });
   try {
     await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
-    function skipBeta({ id, username }: { id: number; username: string }) {
-      localStorage.setItem(`virtue-crew:beta-notice:${id}:${username}`, '1');
-    }
-    await context.addInitScript(skipBeta, await (await context.request.get(`${origin}/api/me`)).json());
     const peerLogin = 'private-jordan-account';
     const mention = '@jordan-co';
     const directoryUrl = `${origin}/api/crew`;
@@ -2720,8 +2660,7 @@ app('Crew Chat completes mentions at the caret and links to the mentioned profil
     await expect(draft).toBeVisible();
     await expect(page.getByText('Reconnecting to chat…')).toHaveCount(0);
     await createViewer(context, peerContext, origin, peerLogin, 'Jördän & Co');
-    const peer: { id: number; username: string } = await (await peerContext.request.get(`${origin}/api/me`)).json();
-    await peerContext.addInitScript(skipBeta, peer);
+    const peer: { id: number } = await (await peerContext.request.get(`${origin}/api/me`)).json();
 
     let directoryRequests = 0;
     page.on('request', request => { if (request.url() === directoryUrl) directoryRequests++; });
