@@ -1,9 +1,11 @@
 import { CalendarDays, Lock, MessageCircle, Phone, UsersRound, type LucideIcon } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 
 export type StepCopy = {
   title: string; summary: string; connection?: string; invitation?: string; independence?: string;
   featuresTitle?: string; features?: { title: string; Icon: LucideIcon; description: string }[];
-  rules?: [title: string, description: string][];
+  rules?: [title: string, description: string, link?: ReactNode][];
 };
 
 export const crewWelcome: StepCopy = {
@@ -55,6 +57,25 @@ export const crewCode: StepCopy = {
   ],
 };
 
+export const crewOpenSource: StepCopy = {
+  title: 'Our Commitment',
+  summary: 'Virtue Crew is free, open-source software, built and maintained by volunteers to help us stay connected and support one another.',
+  rules: [
+    ['Free, because connection matters', 'Being part of the crew shouldn’t depend on what you can afford. This project is here to serve the community, not to make a profit.'],
+    ['Built by volunteers', 'People give their time and care to keep Virtue Crew going. It’s a shared effort, guided by what helps the crew.'],
+    [
+      'Open for everyone to improve',
+      'The code is shared under the MIT License so anyone can see how it works, learn from it, and help make it better. Bug reports, ideas, documentation, and code contributions are welcome.',
+      <a className="text-link" href="https://github.com/octadecimal/virtue-crew">View the project on GitHub</a>,
+    ],
+    [
+      'Privacy is part of the commitment',
+      'We’re committed to treating members’ information with care, giving you control over what you share, and being clear about how the app uses your data and where its limits are. Open source means the software is public; it doesn’t make members’ profiles or conversations public.',
+      <Link className="text-link" to="/privacy">Read our Privacy Policy</Link>,
+    ],
+  ],
+};
+
 export function StepContent({ data, nested = false }: { data: StepCopy; nested?: boolean }) {
   const { summary, connection, invitation, independence, featuresTitle, features, rules } = data;
   const Heading = nested ? 'h3' : 'h2';
@@ -75,10 +96,11 @@ export function StepContent({ data, nested = false }: { data: StepCopy; nested?:
       </div>
       {rules && (
         <div className="grid gap-4">
-          {rules.map(([title, description]) => (
+          {rules.map(([title, description, link]) => (
             <div key={title}>
               <Heading>{title}</Heading>
               <p className="mt-1 text-muted">{description}</p>
+              {link && <p className="mt-2">{link}</p>}
             </div>
           ))}
         </div>

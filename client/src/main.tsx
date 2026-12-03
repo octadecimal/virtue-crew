@@ -11,7 +11,7 @@ import { LinkLanding, SignIn } from './auth';
 import { BetaNotice } from './beta-notice';
 import { HeaderChangelog, ReleaseUpdate } from './changelog';
 import { Chat, ChatConversation } from './chat';
-import { crewCode, crewWelcome, StepContent } from './crew-information';
+import { crewCode, crewOpenSource, crewWelcome, StepContent } from './crew-information';
 import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
 import { FreeTime } from './free-time';
 import { MemberReminder } from './member-reminder';
@@ -92,6 +92,7 @@ function App() {
         <Route path="/crew" element={<Crew />} />
         <Route path="/crew/about" element={<Crew section="about" />} />
         <Route path="/crew/code" element={<Crew section="code" />} />
+        <Route path="/crew/open-source" element={<Crew section="open-source" />} />
         <Route path="/crew/:id" element={<CrewMember />} />
         <Route path="/chat" element={<Chat />}>
           <Route index element={<ChatConversation />} />
@@ -258,7 +259,14 @@ function Navigation({ className, isAdmin, mobile, section }: { className: string
 
 const memberCount = (count: number) => `${count} ${count === 1 ? 'member' : 'members'}`;
 
-function Crew({ section }: { section?: 'about' | 'code' }) {
+const crewInformation = {
+  about: { ...crewWelcome, title: 'About Virtue Crew' },
+  code: crewCode,
+  'open-source': crewOpenSource,
+};
+
+function Crew({ section }: { section?: keyof typeof crewInformation }) {
+  const information = section && crewInformation[section];
   const tabs = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const activeTab = tabs.current?.querySelector<HTMLAnchorElement>('[aria-current="page"]');
@@ -271,13 +279,14 @@ function Crew({ section }: { section?: 'about' | 'code' }) {
       <nav className="subnav" aria-label="Crew sections" ref={tabs}
         onFocus={({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
         <NavLink to="/crew" end>The Crew</NavLink>
-        <NavLink to="/crew/about">About Virtue Crew</NavLink>
+        <NavLink to="/crew/about">{crewInformation.about.title}</NavLink>
         <NavLink to="/crew/code">{crewCode.title}</NavLink>
+        <NavLink to="/crew/open-source">{crewOpenSource.title}</NavLink>
       </nav>
-      {section ? (
+      {information ? (
         <section className="[&_.subtitle]:max-w-none" aria-labelledby="crew-information-heading">
-          <h2 id="crew-information-heading" className="mb-3">{section === 'about' ? 'About Virtue Crew' : crewCode.title}</h2>
-          <StepContent data={section === 'about' ? crewWelcome : crewCode} nested />
+          <h2 id="crew-information-heading" className="mb-3">{information.title}</h2>
+          <StepContent data={information} nested />
         </section>
       ) : <CrewDirectory />}
     </>
