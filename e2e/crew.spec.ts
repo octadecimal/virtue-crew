@@ -6090,7 +6090,7 @@ app('exact meetup time uses the latest full-duration count and returns to the li
   }
   await row.getByRole('link').click();
   await expect(page.getByRole('heading', { name: 'Replies', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Confirm this time' })).toHaveClass(/quiet/);
+  await expect(page.getByRole('button', { name: 'Confirm this time' })).toHaveClass(/primary/);
   const saved = await (await page.request.get(`${api}/me/availability`)).json();
   await page.getByRole('button', { name: 'Propose another time' }).click();
   await exact.click();
