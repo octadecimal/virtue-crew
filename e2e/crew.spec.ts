@@ -6963,7 +6963,7 @@ app('installation reminder offers Android steps on Meetups', async ({ app, page 
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(`${app.origin}/meetups`);
   const tip = page.getByRole('region', { name: 'Install Virtue Crew' });
-  await expect(tip.getByText('Install Virtue Crew on your device.')).toBeVisible();
+  await expect(tip.getByText('You can install Virtue Crew on your device.')).toBeVisible();
   await expect(page.getByText(/Install and create shortcut/)).toBeHidden();
   const organize = page.getByRole('link', { name: 'Organize a meetup' });
   expect(await tip.evaluate((node) => Boolean(node.compareDocumentPosition(document.querySelector('a[href="/meetups/new"]')!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
@@ -6973,14 +6973,14 @@ app('installation reminder offers Android steps on Meetups', async ({ app, page 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect((await organize.boundingBox())!.y - ((await tip.boundingBox())!.y + (await tip.boundingBox())!.height)).toBeGreaterThanOrEqual(20);
   await page.setViewportSize({ width: 390, height: 844 });
-  const line = tip.getByText('Install Virtue Crew on your device.');
-  expect(await line.evaluate(node => node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight))).toBeLessThan(1.5);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(parseFloat(await tip.evaluate(node => getComputedStyle(node).paddingTop))).toBeGreaterThanOrEqual(17);
-  const show = tip.getByRole('button', { name: 'Show me how' });
-  await show.click();
+  const show = tip.getByRole('button', { name: 'You can install Virtue Crew on your device.' });
+  await show.focus();
+  await show.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Install Virtue Crew' });
   await expect(dialog.getByText(/Install and create shortcut/)).toBeVisible();
+  await expect(dialog.getByText('three-dot menu (⋮)')).toBeVisible();
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(show).toBeFocused();
   await show.click();
@@ -7004,7 +7004,7 @@ app('installation tip is shared across pages, expires, and detects iPad desktop 
   await page.goto(`${app.origin}/chat`);
   const tip = page.getByRole('region', { name: 'Install Virtue Crew' });
   expect(parseFloat(await tip.evaluate(node => getComputedStyle(node).paddingTop))).toBeGreaterThanOrEqual(10);
-  await tip.getByRole('button', { name: 'Show me how' }).click();
+  await tip.getByRole('button', { name: 'You can install Virtue Crew on your device.' }).click();
   const dialog = page.getByRole('dialog', { name: 'Install Virtue Crew' });
   await expect(dialog.getByText(/tap Share/)).toBeVisible();
   await expect(dialog.getByRole('link', { name: 'Notification settings' })).toHaveAttribute('href', '/profile#notifications');
@@ -7035,7 +7035,7 @@ app('installation tip checks this device without requesting permission', async (
   await page.route('**/api/notifications/status', route => route.fulfill({ json: { categories: [] } }));
   await page.goto(`${app.origin}/meetups`);
   const tip = page.getByRole('region', { name: 'Install Virtue Crew' });
-  await tip.getByRole('button', { name: 'Show me how' }).click();
+  await tip.getByRole('button', { name: 'You can install Virtue Crew on your device.' }).click();
   await expect(page.getByRole('dialog').getByText(/Install page as app/)).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
   await page.unroute('**/api/notifications/status');

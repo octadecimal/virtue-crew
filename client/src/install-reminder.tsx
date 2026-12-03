@@ -65,20 +65,19 @@ export function InstallReminder({ onDismiss }: { onDismiss: () => void }) {
   const heading = useId();
   return <>
     <section className="contextual-reminder" aria-label="Install Virtue Crew">
-      <div>
-        <p>Install Virtue Crew on your device.</p>
-        <Button variant="quiet" className="mt-3" onClick={() => dialog.current?.showModal()}>Show me how</Button>
-      </div>
+      <button type="button" className="text-link cursor-pointer text-left" onClick={() => dialog.current?.showModal()}>
+        You can install <strong>Virtue Crew</strong> on your device.
+      </button>
       <Button variant="quiet icon" aria-label="Dismiss installation tip" onClick={onDismiss}><X size={17} aria-hidden="true" /></Button>
     </section>
     <dialog className="dialog" ref={dialog} aria-labelledby={heading}>
       <h2 id={heading} className="text-lg font-semibold">Install Virtue Crew</h2>
       {platform === 'ios' ? <ol className="mt-4 list-decimal space-y-3 pl-5 text-muted marker:font-semibold marker:text-primary">
-        <li>Open this page in <strong className="font-semibold text-primary">Safari</strong> and tap <strong className="font-semibold text-primary">Share</strong> (the square with an up arrow; look under … if needed).</li>
+        <li>Open this page in <strong className="font-semibold text-primary">Safari</strong> and tap <strong className="font-semibold text-primary">Share</strong> (the square with an up arrow; look under the <strong className="font-semibold text-primary">More (…) menu</strong> if needed).</li>
         <li>Tap <strong className="font-semibold text-primary">Add to Home Screen</strong>. Leave <strong className="font-semibold text-primary">Open as Web App</strong> on if offered, then tap <strong className="font-semibold text-primary">Add</strong>.</li>
         <li>Open Virtue Crew from the new Home Screen icon.</li>
       </ol> : platform === 'android' ? <ol className="mt-4 list-decimal space-y-3 pl-5 text-muted marker:font-semibold marker:text-primary">
-        <li>Open this page in <strong className="font-semibold text-primary">Chrome</strong> and tap ….</li>
+        <li>Open this page in <strong className="font-semibold text-primary">Chrome</strong> and tap the <strong className="font-semibold text-primary">three-dot menu (⋮)</strong>.</li>
         <li>Tap <strong className="font-semibold text-primary">Install and create shortcut</strong>, then <strong className="font-semibold text-primary">Install</strong> (on older versions, tap <strong className="font-semibold text-primary">Add to Home Screen</strong>).</li>
         <li>Open Virtue Crew from the new icon.</li>
       </ol> : safari && /Mac/i.test(navigator.platform) ? <ol className="mt-4 list-decimal space-y-3 pl-5 text-muted marker:font-semibold marker:text-primary">
@@ -86,7 +85,7 @@ export function InstallReminder({ onDismiss }: { onDismiss: () => void }) {
         <li>Open Virtue Crew from the new Dock icon.</li>
       </ol> : <ol className="mt-4 list-decimal space-y-3 pl-5 text-muted marker:font-semibold marker:text-primary">
         <li>Open this page in <strong className="font-semibold text-primary">Chrome</strong>.</li>
-        <li>Choose … &gt; <strong className="font-semibold text-primary">Cast, save, and share</strong> &gt; <strong className="font-semibold text-primary">Install page as app</strong>, or use the <strong className="font-semibold text-primary">Install</strong> icon in the address bar.</li>
+        <li>Choose the <strong className="font-semibold text-primary">three-dot menu (⋮)</strong> &gt; <strong className="font-semibold text-primary">Cast, save, and share</strong> &gt; <strong className="font-semibold text-primary">Install page as app</strong>, or use the <strong className="font-semibold text-primary">Install</strong> icon in the address bar.</li>
         <li>Open Virtue Crew from the new app icon.</li>
       </ol>}
       <p className="mt-4 text-sm text-muted">Turn on notifications separately in <Link to="/profile#notifications" className="text-link font-medium text-primary" onClick={() => dialog.current?.close()}>Notification settings</Link>.</p>
