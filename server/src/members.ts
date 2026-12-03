@@ -387,7 +387,7 @@ export class MemberController {
       }
       return { updatedProfile: await profile(db, updated), joined };
     }, { transaction: true });
-    if (joined) await this.chatNotices.publish([null, null]);
+    if (joined) await this.chatNotices.publish([null, null, 0]);
     return updatedProfile;
   }
 
@@ -670,8 +670,8 @@ export class AdminController {
   }
 
   @Patch('members/:id')
-  updateMember(@Req() request: Request, @Param('id') memberId: string, @Body() raw: unknown) {
-    return this.accounts.asMember(request, async (db, actor) => {
+  async updateMember(@Req() request: Request, @Param('id') memberId: string, @Body() raw: unknown) {
+    const { updated, roleChanged } = await this.accounts.asMember(request, async (db, actor) => {
       const body = object(raw);
       const [member] = await db.query<Member[]>('SELECT * FROM members WHERE id = ?', [id(memberId)]);
       if (!member) throw new NotFoundException('Member not found.');
@@ -712,8 +712,10 @@ export class AdminController {
       if (active !== member.active) {
         await recordActivity(db, { type: active ? 'reactivated' : 'deactivated', accountId: member.id, actorId: actor.id, reason });
       }
-      return adminMember(updated);
+      return { updated: adminMember(updated), roleChanged };
     }, { admin: true, transaction: true });
+    if (roleChanged) await this.chatNotices.publishRoleChange(updated.id);
+    return updated;
   }
 
   @Delete('members/:id')

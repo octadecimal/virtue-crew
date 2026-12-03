@@ -16,6 +16,7 @@ const eventTitles = {
   reactivated: 'Account reactivated',
   deleted: 'Account deleted',
   message_removed: 'Crew Chat message removed',
+  announcement_removed: 'Announcement removed',
   meetup_removed: 'Meetup removed',
 };
 

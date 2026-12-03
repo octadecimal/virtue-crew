@@ -205,7 +205,7 @@
   }
 
   .contextual-reminder {
-    @apply grid grid-cols-[minmax(0,1fr)_44px] items-start gap-2 rounded-xl border border-amber-700 bg-amber-900 p-3 text-amber-50;
+    @apply grid grid-cols-[minmax(0,1fr)_44px] items-start gap-3 rounded-xl border border-amber-700 bg-amber-900 p-5 text-amber-50;
   }
 
   .contextual-reminder .text-muted, .contextual-reminder .text-link {
@@ -220,8 +220,29 @@
     @apply size-11 min-h-11 border-transparent bg-transparent text-amber-100 enabled:hover:bg-transparent hover:text-white;
   }
 
+  .meetup-reminders > :is(.contextual-reminder, .setup-reminder) {
+    @apply mt-0 items-center gap-2 py-2 pl-4 pr-1;
+  }
+
+  .meetup-reminders > :is(.contextual-reminder, .setup-reminder) > .button.icon {
+    @apply col-start-2 size-[44px] min-h-[44px] self-center;
+  }
+
+  .meetup-reminders > :is(.contextual-reminder[aria-labelledby], .setup-reminder) > .button.icon {
+    @apply row-span-2 row-start-1;
+  }
+
+  .meetup-reminders > .contextual-reminder > a,
+  .meetup-reminders > .setup-reminder > ul {
+    @apply col-span-1 col-start-1 row-start-2;
+  }
+
   .chat-surface > .contextual-reminder {
     @apply shrink-0 items-center gap-1 px-2 py-0 pl-3 text-xs;
+  }
+
+  .chat-surface > .contextual-reminder > .button.icon {
+    @apply size-[44px] min-h-[44px];
   }
 
   #root:has(> .chat-page) {

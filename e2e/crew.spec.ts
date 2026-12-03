@@ -37,6 +37,21 @@ async function boundingBox(locator: Locator) {
   return bounds;
 }
 
+async function checkMeetupReminder(card: Locator, dismiss: Locator, content?: Locator) {
+  const box = await card.boundingBox();
+  const button = await dismiss.boundingBox();
+  assert.ok(box && button);
+  expect(Math.abs(box.y + box.height / 2 - button.y - button.height / 2)).toBeLessThan(1);
+  const size = await dismiss.evaluate(node => ({ width: getComputedStyle(node).width, height: getComputedStyle(node).height }));
+  expect(box.x + box.width - button.x - button.width).toBeLessThan(7 * button.width / 44);
+  expect(size).toEqual({ width: '44px', height: '44px' });
+  if (content) {
+    const text = await content.boundingBox();
+    assert.ok(text);
+    expect(Math.abs(text.y + text.height / 2 - button.y - button.height / 2)).toBeLessThan(1);
+  }
+}
+
 interface AppFixture {
   origin: string;
   restart(): Promise<string>;
@@ -675,6 +690,7 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
   const admin = await adminDevice.newPage();
   const member = await memberDevice.newPage();
   await member.addInitScript(() => {
+    Math.random = () => .99;
     window.chatSmoothScrolls = 0;
     const scrollTo = Element.prototype.scrollTo;
     Element.prototype.scrollTo = function (this: Element, ...args: [options?: ScrollToOptions] | [x: number, y: number]) {
@@ -896,6 +912,72 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
   }
 });
 
+app('Announcements joins the conversation order and updates the composer when a member’s role changes', async ({ app, page, context, appBrowser }) => {
+  const { origin } = app;
+  const member = await appBrowser.newContext();
+  try {
+    await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await createViewer(context, member, origin, 'announcement-viewer', 'Announcement Viewer');
+    const { id } = await (await member.request.get(`${origin}/api/me`)).json();
+    const announce = `${origin}/api/chat/announcements/messages`;
+    const send = (url: string, body: string) => context.request.post(url, { data: { body, clientId: body.replaceAll(' ', '-') } });
+    await page.goto(`${origin}/chat`);
+    const links = page.getByRole('navigation', { name: 'Conversations' }).getByRole('link');
+    const names = () => links.evaluateAll(items => items.map(item => item.getAttribute('aria-label')));
+    await expect.poll(names).toEqual(['Crew Chat', 'Announcements']);
+    await expect(await send(announce, 'First notice')).toBeOK();
+    await expect(await send(`${origin}/api/chat/dm/${id}/messages`, 'Newer direct message')).toBeOK();
+    await expect.poll(names).toEqual(['Crew Chat', 'Announcement Viewer', 'Announcements']);
+    await page.getByRole('link', { name: 'Announcements', exact: true }).click();
+    const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+    await composer.click();
+    await page.keyboard.insertText('Live notice');
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
+    const posted = page.waitForResponse(response => response.url() === announce && response.request().method() === 'POST', { timeout: 5000 });
+    await composer.press('Enter');
+    expect((await posted).status()).toBe(201);
+    await expect(page.getByRole('log').getByText('Live notice')).toBeVisible();
+    await expect.poll(names).toEqual(['Crew Chat', 'Announcements', 'Announcement Viewer']);
+
+    const viewer = await member.newPage();
+    await viewer.goto(`${origin}/chat/announcements`);
+    const viewerComposer = viewer.getByRole('textbox', { name: 'Message', exact: true });
+    const readOnly = viewer.getByText('Only admins can post announcements', { exact: true });
+    await expect(readOnly).toBeVisible();
+    await expect(viewerComposer).toHaveCount(0);
+    const row = viewer.getByRole('listitem').filter({ hasText: 'Live notice' });
+    await expect(row).toBeVisible();
+    await expect(row.getByRole('button', { name: 'Reply to message' })).toHaveCount(0);
+    await row.getByRole('button', { name: 'Add reaction' }).click();
+    await viewer.getByRole('button', { name: 'Thumbs up', exact: true }).click();
+    await expect(row.getByRole('button', { name: /Thumbs up/ })).toHaveAttribute('aria-pressed', 'true');
+
+    await expect(viewer.getByRole('button', { name: 'Chat actions' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Chat actions' }).click();
+    await page.getByRole('button', { name: 'Create Poll' }).click();
+    const pollForm = page.getByRole('dialog', { name: 'Create Poll' });
+    await pollForm.getByRole('textbox', { name: 'Question' }).fill('Keep the new time?');
+    await pollForm.getByRole('button', { name: 'Create Poll' }).click();
+    const poll = (client: Page) => client.getByRole('log').getByRole('listitem').filter({ hasText: 'Keep the new time?' });
+    await expect(poll(viewer).getByText('Results appear when the poll closes.')).toBeVisible();
+    await poll(viewer).getByRole('button', { name: 'Yes', exact: true }).click();
+    await expect(poll(viewer).getByRole('button', { name: 'Yes', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(poll(page).getByText('1 vote', { exact: true })).toBeVisible();
+    await expect(poll(page).getByRole('button', { name: 'Yes', exact: true })).toHaveAttribute('aria-pressed', 'false');
+    await poll(page).getByRole('button', { name: 'Close Poll' }).click();
+    await page.getByRole('alertdialog', { name: 'Close Poll?' }).getByRole('button', { name: 'Close Poll' }).click();
+    await expect(poll(viewer).getByRole('button', { name: 'Yes, 1 vote' })).toBeDisabled();
+
+    const changeRole = (isAdmin: boolean) => context.request.patch(`${origin}/api/admin/members/${id}`, { data: { isAdmin } });
+    await expect(await changeRole(true)).toBeOK();
+    await expect(viewerComposer).toBeVisible();
+    await expect(await changeRole(false)).toBeOK();
+    await expect(readOnly).toBeVisible();
+  } finally {
+    await member.close();
+  }
+});
+
 app('Meetups prioritizes unanswered proposals and separates history at the meetup boundaries', async ({ app, page }) => {
   const { origin } = app;
   await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
@@ -1081,7 +1163,7 @@ app('mobile chat keeps New Message pinned beside scrolling conversations', async
   await phone.goto(`${origin}/chat`);
   const conversations = phone.getByRole('navigation', { name: 'Conversations' });
   const open = phone.getByRole('button', { name: 'New Message', exact: true });
-  await expect(conversations.getByRole('link')).toHaveCount(4);
+  await expect(conversations.getByRole('link')).toHaveCount(5);
   await expect(open).toBeVisible();
   await expect(open).toHaveAttribute('title', 'New Message');
 
@@ -1637,7 +1719,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
   const phone = { viewport: { width: 320, height: 660 }, hasTouch: true, isMobile: true };
   const mobile = await browser.newContext(phone);
   const moderator = await browser.newContext(phone);
-  await mobile.addInitScript(() => { Math.random = () => .99; });
+  await mobile.addInitScript(() => { Math.random = () => .6; });
   const { origin } = app;
 
   async function expectActionRow(sheet: Locator, labels: string[]) {
@@ -3016,6 +3098,7 @@ app('Meetups keeps the list visible and the profile reminder can be dismissed fo
   await page.route('**/api/me', blankProfile, { times: 1 });
   await signIn(page, username);
   await expect(name).toBeVisible();
+  await checkMeetupReminder(reminder, reminder.getByRole('button', { name: 'Dismiss setup reminder' }));
   await expect(page.getByRole('heading', { name: 'When are you free?' })).toHaveCount(0);
   await expect(schedule).toBeVisible();
   await expect(organize).toBeVisible();
@@ -3114,6 +3197,7 @@ app('the Meetups free-time reminder returns after 24 hours and leaves the setup 
   const reminder = page.getByRole('heading', { name: 'When are you free?' });
   const setupLink = page.getByRole('link', { name: 'Set up My Free Time', exact: true });
   await expect(reminder).toBeVisible();
+  await checkMeetupReminder(page.getByRole('region', { name: 'When are you free?' }), page.getByRole('button', { name: 'Dismiss free time reminder' }));
   expect(await reminder.evaluate((heading) => {
     const pageHeading = document.querySelector('main h1');
     return Boolean(pageHeading && pageHeading.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING);
@@ -3140,12 +3224,13 @@ app('the empty-bio reminder is shared between Meetups and Chat and returns after
   const member: { id: number; username: string } = await (await page.request.get(`${origin}/api/me`)).json();
   const start = Date.now();
   await page.clock.setFixedTime(start);
-  await page.addInitScript(() => { Math.random = () => .99; });
+  await page.addInitScript(() => { Math.random = () => Number(localStorage.getItem('bio-roll') ?? '.5'); });
 
   await page.goto(`${origin}/meetups`);
   const bio = page.getByRole('region', { name: 'Add a bio' });
   const freeTime = page.getByRole('heading', { name: 'When are you free?' });
   await expect(bio).toBeVisible();
+  await checkMeetupReminder(bio, bio.getByRole('button', { name: 'Dismiss bio reminder' }), bio.locator('p'));
   await expect(freeTime).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Set up My Free Time', exact: true })).toBeVisible();
   await expect(bio.getByRole('link', { name: 'Add a bio in Profile' })).toHaveAttribute('href', '/profile');
@@ -3163,6 +3248,7 @@ app('the empty-bio reminder is shared between Meetups and Chat and returns after
   await bio.getByRole('button', { name: 'Dismiss bio reminder' }).click();
   await expect(bio).toHaveCount(0);
   await expect(notification).toHaveCount(0);
+  await page.evaluate(() => localStorage.setItem('bio-roll', '0'));
   await page.reload();
   await expect(notification).toBeVisible();
   await page.goto(`${origin}/meetups`);
@@ -3170,9 +3256,11 @@ app('the empty-bio reminder is shared between Meetups and Chat and returns after
   await expect(freeTime).toBeVisible();
 
   await page.clock.setFixedTime(start + 7 * 24 * 60 * 60 * 1000);
+  await page.evaluate(() => localStorage.setItem('bio-roll', '.5'));
   await page.goto(`${origin}/meetups`);
   await expect(bio).toBeVisible();
   await expect(await page.request.patch(`${origin}/api/me`, { data: { aboutMe: 'Saved bio' } })).toBeOK();
+  await page.evaluate(() => localStorage.setItem('bio-roll', '0'));
   await page.reload();
   await expect(bio).toHaveCount(0);
   await expect(freeTime).toBeVisible();
@@ -3214,7 +3302,8 @@ async function expectNotificationDescriptions(page: Page, settings: Locator) {
     ['Direct messages', /someone sends you a direct message/i],
     ['Crew chat', /one alert for messages sent close together/i],
     ['Chat mentions', /mentions you or uses @all/i],
-    ['Chat reactions', /reacts to your message in Crew chat or a direct conversation/i],
+    ['Announcements', /admin posts an announcement/i],
+    ['Chat reactions', /reacts to your message in Crew Chat, Announcements, or a direct conversation/i],
     ['Meetup invitations', /new meetup.*posted for the crew/i],
     ['Meetup times to vote on', /vote on a new or changed meetup time/i],
     ['Confirmed meetup updates', /confirmed or canceled.*time or meeting spot changes/i],
@@ -3254,18 +3343,46 @@ app('Free Time adds editable presets without replacing same-day windows', async 
 
   await page.goto(origin + '/free-time');
   const summary = page.getByRole('region', { name: 'Weekly Schedule Summary' });
-  const presets = page.getByRole('group', { name: 'Add weekly hours from a preset' });
+  const presets = page.getByRole('group', { name: 'Templates', exact: true });
   const weekday = presets.getByRole('button', { name: 'Weekday Evenings' });
   const weekend = presets.getByRole('button', { name: 'Weekend Mornings' });
-  for (const width of [390, 800]) {
+  const layouts = new Set<boolean>();
+  for (const { width, inlineSize } of [{ width: 320 }, { width: 390 }, { width: 800 }, { width: 800, inlineSize: 240 }]) {
     await page.setViewportSize({ width, height: 844 });
+    if (inlineSize) await presets.evaluate((element, size) => { element.style.inlineSize = `${size}px`; }, inlineSize);
+    await expect(presets.getByText('Templates', { exact: true })).toBeVisible();
+    await expect(presets.getByText('Add a starting point, then adjust the days and times.', { exact: true })).toBeVisible();
     const [group, first, second] = await Promise.all([presets, weekday, weekend].map(boundingBox));
+    const gaps = await weekday.evaluate(element => {
+      const row = element.parentElement!;
+      const style = getComputedStyle(row);
+      const scale = row.getBoundingClientRect().width / parseFloat(style.width);
+      return { column: parseFloat(style.columnGap) * scale, row: parseFloat(style.rowGap) * scale };
+    });
     expect(first.x).toBe(group.x);
-    expect(second.x + second.width).toBe(group.x + group.width);
-    expect(first.width).toBeCloseTo(second.width, 0);
-    if (width === 390) expect(second.y).toBeGreaterThan(first.y);
-    else expect(second.y).toBe(first.y);
+    for (const button of [first, second]) {
+      expect(button.height).toBeGreaterThanOrEqual(44);
+      expect(button.width).toBeLessThan(group.width);
+      expect(button.x + button.width).toBeLessThanOrEqual(group.x + group.width);
+    }
+    const fits = first.width + second.width + gaps.column <= group.width;
+    layouts.add(fits);
+    if (fits) {
+      expect(second.y).toBe(first.y);
+      expect(second.x - (first.x + first.width)).toBeCloseTo(gaps.column, 1);
+      expect(second.x + second.width).toBeLessThan(group.x + group.width);
+    } else {
+      expect(second.x).toBe(group.x);
+      expect(second.y - (first.y + first.height)).toBeCloseTo(gaps.row, 1);
+    }
+    for (const button of [weekday, weekend]) {
+      await expect(button).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(button).toHaveCSS('font-weight', '400');
+    }
+    expect(await presets.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   }
+  expect(layouts.size).toBe(2);
+  await presets.evaluate(element => element.style.removeProperty('inline-size'));
   const first = page.getByRole('group', { name: 'Weekly window 1', exact: true });
   const second = page.getByRole('group', { name: 'Weekly window 2', exact: true });
   const preset = page.getByRole('group', { name: 'Weekly window 3', exact: true });
@@ -3617,7 +3734,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await resume.click();
   await expect(heading).toHaveText('Notifications');
   await expect(heading).toHaveAccessibleDescription('Step 9 of 9');
-  await expect(page.getByRole('switch')).toHaveCount(11);
+  await expect(page.getByRole('switch')).toHaveCount(12);
   await expectNotificationDescriptions(page, page.getByRole('region', { name: 'Notifications', exact: true }));
   await expect(page.getByRole('switch', { checked: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Finish setup', exact: true }).click();
@@ -3979,7 +4096,7 @@ app('a Chat visit shows only one randomly selected reminder on touch devices', a
     await expect(bio).toHaveCount(0);
     await expect(actions).toHaveCount(0);
 
-    await page.evaluate(() => localStorage.setItem('reminder-roll', '.99'));
+    await page.evaluate(() => localStorage.setItem('reminder-roll', '.5'));
     await page.getByRole('navigation', { name: 'Conversations' }).getByRole('link', { name: displayName }).click();
     await expect(history.getByText('A private message with actions')).toBeVisible();
     await expect(notification).toHaveCount(0);
@@ -3994,6 +4111,7 @@ app('a Chat visit shows only one randomly selected reminder on touch devices', a
     await expect(actions).toHaveCount(0);
     await expect(bio).toHaveCount(0);
 
+    await page.evaluate(() => localStorage.setItem('reminder-roll', '0'));
     await page.reload();
     await expect(bio).toBeVisible();
     await expect(notification).toHaveCount(0);
@@ -4078,6 +4196,57 @@ app('the Chat notification tip follows permission and keeps dismissals per membe
   }
 });
 
+app('notification guidance follows the device and available capabilities', async ({ app, page }) => {
+  await page.context().addInitScript(() => {
+    const mode = localStorage.getItem('guidance') ?? '';
+    const ios = mode.startsWith('ios');
+    Object.defineProperty(navigator, 'userAgent', { value: mode === 'ipad-browser' ? 'Mozilla/5.0 (Macintosh)' : ios ? 'Mozilla/5.0 (iPhone)' : mode.startsWith('android') ? 'Mozilla/5.0 (Linux; Android 14)' : 'Desktop' });
+    Object.defineProperty(navigator, 'platform', { value: mode === 'ipad-browser' ? 'MacIntel' : ios ? 'iPhone' : 'other' });
+    if (mode === 'ipad-browser') Object.defineProperty(navigator, 'maxTouchPoints', { value: 5 });
+    if (ios) Object.defineProperty(navigator, 'standalone', { value: mode !== 'ios-browser' });
+    if (mode.includes('unsupported')) Object.defineProperty(window, 'PushManager', { value: undefined });
+    if (mode.endsWith('denied')) Object.defineProperty(Notification, 'permission', { value: 'denied' });
+    if (mode === 'insecure') Object.defineProperty(window, 'isSecureContext', { value: false });
+  });
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(app.origin);
+  async function visit(mode: string) {
+    await page.evaluate(value => localStorage.setItem('guidance', value), mode);
+    await page.goto(`${app.origin}/profile#notifications`);
+    await page.reload();
+    return page.getByRole('region', { name: 'Notifications', exact: true });
+  }
+  let settings = await visit('ios-browser');
+  await expect(settings.getByRole('listitem')).toHaveCount(6);
+  await expect(settings).toContainText(/Safari/);
+  await expect(settings).toContainText(/16\.4/);
+  settings = await visit('ios-supported');
+  await expect(settings.getByRole('listitem')).toHaveCount(0);
+  await expect(settings.getByRole('button', { name: 'Enable all notifications' })).toBeEnabled();
+  settings = await visit('android-unsupported');
+  await expect(settings).toContainText(/Chrome/);
+  await expect(settings).toContainText(/Incognito/);
+  await expect(settings).not.toContainText(/Add to Home Screen/);
+  settings = await visit('desktop-unsupported');
+  await expect(settings).toContainText(/does not support notifications/i);
+  await expect(settings).not.toContainText(/Home Screen|Chrome/);
+  settings = await visit('insecure');
+  await expect(settings).toContainText(/HTTPS/);
+  settings = await visit('ios-unsupported');
+  await expect(settings.getByRole('listitem')).toHaveCount(0);
+  settings = await visit('android-denied');
+  await expect(settings).toContainText(/Site settings/);
+  await expect(settings).toContainText(/Apps.*Chrome.*Notifications/);
+  settings = await visit('ios-denied');
+  await expect(settings).toContainText(/Settings.*Notifications.*Virtue Crew/);
+  settings = await visit('ipad-browser');
+  await expect(settings.getByRole('listitem')).toHaveCount(6);
+  await expect(await page.request.patch(`${app.origin}/api/me`, { data: { setupStep: 8, setupSkippedFreeTime: true } })).toBeOK();
+  await page.goto(`${app.origin}/setup`);
+  await expect(page.getByRole('heading', { name: 'Notifications', level: 1 })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('listitem')).toHaveCount(6);
+});
+
 app('notification switches request permission only when enabled and save device choices', async ({ app, page }) => {
   const context = page.context();
   await context.addInitScript(() => {
@@ -4122,7 +4291,7 @@ app('notification switches request permission only when enabled and save device 
   const direct = settings.getByRole('switch', { name: 'Direct messages', exact: true });
   const reminders = settings.getByRole('switch', { name: 'Starting-soon reminders (1 hour)', exact: true });
   const mentions = settings.getByRole('switch', { name: 'Chat mentions', exact: true });
-  await expect(settings.getByRole('switch')).toHaveCount(11, { timeout: 3000 });
+  await expect(settings.getByRole('switch')).toHaveCount(12, { timeout: 3000 });
   await expectNotificationDescriptions(page, settings);
   await expect(settings.getByRole('switch', { checked: true })).toHaveCount(0);
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
@@ -4250,7 +4419,7 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   const checked = settings.getByRole('switch', { checked: true });
   const disable = settings.getByRole('button', { name: 'Disable all notifications', exact: true });
   const enable = settings.getByRole('button', { name: 'Enable all notifications', exact: true });
-  for (const [name, rows] of [['Chat', 4], ['Meetups', 5], ['Daily Check-in', 1]] as const) {
+  for (const [name, rows] of [['Chat', 5], ['Meetups', 5], ['Daily Check-in', 1]] as const) {
     const group = settings.getByRole('group', { name, exact: true });
     await expect(group.getByRole('heading', { name, exact: true })).toBeVisible();
     await expect(group.getByRole('switch')).toHaveCount(rows);
@@ -4296,10 +4465,10 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await expect(settings.getByRole('status')).toHaveText('Could not save notifications.');
   await expect(checked).toHaveCount(0);
   await enable.click();
-  await expect(checked).toHaveCount(10);
+  await expect(checked).toHaveCount(11);
   expect(await page.evaluate(() => window.permissionRequested)).toBe(2);
   await page.reload();
-  await expect(checked).toHaveCount(10);
+  await expect(checked).toHaveCount(11);
   await disable.click();
   await expect(checked).toHaveCount(0);
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
@@ -4309,11 +4478,11 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
 
   await expect(await page.request.patch(`${app.origin}/api/me`, { data: { setupStep: 8 } })).toBeOK();
   await page.goto(`${app.origin}/setup`);
-  await expect(settings.getByRole('group', { name: 'Chat', exact: true }).getByRole('switch')).toHaveCount(4);
+  await expect(settings.getByRole('group', { name: 'Chat', exact: true }).getByRole('switch')).toHaveCount(5);
   await enable.click();
-  await expect(checked).toHaveCount(10);
+  await expect(checked).toHaveCount(11);
   await settings.getByRole('switch', { name: 'Direct messages', exact: true }).click();
-  await expect(checked).toHaveCount(9);
+  await expect(checked).toHaveCount(10);
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
   const timing = settings.getByRole('group', { name: 'Notification Timing' });
   await expect(timing.getByText(/This Device.*America\/Chicago/)).toBeVisible();
@@ -6950,4 +7119,118 @@ app('members can block, mute, and report a selected private message', async ({ p
   await page.getByRole('button', { name: 'Resolve', exact: true }).click();
   await page.getByRole('button', { name: 'Resolved', exact: true }).click();
   await expect(page.getByRole('button', { name: /Boundaries Peer/ })).toBeVisible();
+});
+
+app('installation reminder offers Android steps on Meetups', async ({ app, page }) => {
+  await page.addInitScript(() => {
+    Math.random = () => .99;
+    Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 Android Chrome' });
+  });
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${app.origin}/meetups`);
+  const tip = page.getByRole('region', { name: 'Install Virtue Crew' });
+  await expect(tip.getByText('You can install Virtue Crew on your device.')).toBeVisible();
+  await checkMeetupReminder(tip, tip.getByRole('button', { name: 'Dismiss installation tip' }), tip.getByRole('button', { name: 'You can install Virtue Crew on your device.' }));
+  await expect(page.getByText(/Install and create shortcut/)).toBeHidden();
+  const organize = page.getByRole('link', { name: 'Organize a meetup' });
+  expect(await tip.evaluate((node) => Boolean(node.compareDocumentPosition(document.querySelector('a[href="/meetups/new"]')!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+  const metrics = await tip.evaluate(node => ({ padding: getComputedStyle(node).paddingTop, top: node.getBoundingClientRect().top - document.querySelector('main h1')!.getBoundingClientRect().bottom }));
+  expect(parseFloat(metrics.padding)).toBe(7);
+  expect(metrics.top).toBeGreaterThan(24);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect((await organize.boundingBox())!.y - ((await tip.boundingBox())!.y + (await tip.boundingBox())!.height)).toBeGreaterThanOrEqual(20);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(parseFloat(await tip.evaluate(node => getComputedStyle(node).paddingTop))).toBe(7);
+  const show = tip.getByRole('button', { name: 'You can install Virtue Crew on your device.' });
+  await show.focus();
+  await show.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Install Virtue Crew' });
+  await expect(dialog.getByText(/Install and create shortcut/)).toBeVisible();
+  await expect(dialog.getByText('three-dot menu (⋮)')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(show).toBeFocused();
+  await show.click();
+  await page.keyboard.press('Escape');
+  await expect(show).toBeFocused();
+  await show.click();
+  await dialog.getByRole('link', { name: 'Notification settings' }).click();
+  await expect(page).toHaveURL(`${app.origin}/profile#notifications`);
+  await expect(dialog).toHaveCount(0);
+});
+
+app('installation tip is shared across pages, expires, and detects iPad desktop mode', async ({ app, page }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const start = Date.now();
+  await page.clock.setFixedTime(start);
+  await page.addInitScript(() => {
+    Math.random = () => .99;
+    Object.defineProperty(navigator, 'platform', { value: 'MacIntel' });
+    Object.defineProperty(navigator, 'maxTouchPoints', { value: 5 });
+  });
+  await page.goto(`${app.origin}/chat`);
+  const tip = page.getByRole('region', { name: 'Install Virtue Crew' });
+  await expect(tip.getByRole('button', { name: 'Dismiss installation tip' })).toHaveCSS('min-height', '44px');
+  await tip.getByRole('button', { name: 'You can install Virtue Crew on your device.' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Install Virtue Crew' });
+  await expect(dialog.getByText(/tap Share/)).toBeVisible();
+  await expect(dialog.getByRole('link', { name: 'Notification settings' })).toHaveAttribute('href', '/profile#notifications');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await tip.getByRole('button', { name: 'Dismiss installation tip' }).click();
+  await page.goto(`${app.origin}/meetups`);
+  await expect(tip).toHaveCount(0);
+  await page.clock.setFixedTime(start + 24 * 60 * 60 * 1000 - 60_000);
+  await page.reload();
+  await expect(tip).toHaveCount(0);
+  await page.clock.setFixedTime(start + 24 * 60 * 60 * 1000);
+  await page.reload();
+  await expect(tip).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
+  await expect(tip).toHaveCount(0);
+});
+
+app('installation tip checks this device without requesting permission', async ({ app, page }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.addInitScript(() => {
+    Math.random = () => .99;
+    Object.defineProperty(Notification, 'permission', { value: 'granted' });
+    Notification.requestPermission = async () => { throw new Error('Unexpected permission request'); };
+    Object.defineProperty(navigator.serviceWorker, 'getRegistration', { value: async () => ({
+      pushManager: { getSubscription: async () => ({ endpoint: 'https://push.example/device' }) },
+    }) });
+  });
+  await page.route('**/api/notifications/status', route => route.fulfill({ json: { categories: [] } }));
+  await page.goto(`${app.origin}/meetups`);
+  const tip = page.getByRole('region', { name: 'Install Virtue Crew' });
+  await tip.getByRole('button', { name: 'You can install Virtue Crew on your device.' }).click();
+  await expect(page.getByRole('dialog').getByText(/Install page as app/)).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+  await page.unroute('**/api/notifications/status');
+  await page.route('**/api/notifications/status', route => route.fulfill({ json: { categories: ['crew'] } }));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(tip).toHaveCount(0);
+});
+
+app('installation tip hides for standalone and unknown status, and shows without a subscription', async ({ app, page }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.addInitScript(() => {
+    Math.random = () => .99;
+    Object.defineProperty(navigator, 'standalone', { get: () => localStorage.getItem('standalone') === 'yes' });
+    Object.defineProperty(Notification, 'permission', { value: 'granted' });
+    Object.defineProperty(navigator.serviceWorker, 'getRegistration', { value: async () => ({
+      pushManager: { getSubscription: async () => localStorage.getItem('subscription') ? { endpoint: 'https://push.example/device' } : null },
+    }) });
+  });
+  await page.goto(`${app.origin}/meetups`);
+  const tip = page.getByRole('region', { name: 'Install Virtue Crew' });
+  await expect(tip).toBeVisible();
+  await page.evaluate(() => { localStorage.setItem('standalone', 'yes'); });
+  await page.reload();
+  await expect(page.getByRole('link', { name: 'Set up My Free Time' })).toBeVisible();
+  await expect(tip).toHaveCount(0);
+  await page.evaluate(() => { localStorage.removeItem('standalone'); localStorage.setItem('subscription', 'yes'); });
+  await page.route('**/api/notifications/status', route => route.fulfill({ status: 503, json: {} }));
+  await Promise.all([page.waitForResponse('**/api/notifications/status'), page.reload()]);
+  await expect(page.getByRole('link', { name: 'Set up My Free Time' })).toBeVisible();
+  await expect(tip).toHaveCount(0);
 });

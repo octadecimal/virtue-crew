@@ -84,7 +84,7 @@ export function Admin({ section }: { section: AdminSectionName }) {
 }
 
 type ReportSummary = {
-  id: number; reporterName: string; senderName: string; isDirect: number;
+  id: number; reporterName: string; senderName: string; isDirect: number; announcement: number;
   sentAt: number; submittedAt: number; resolvedAt: number | null;
 };
 type ReportDetail = ReportSummary & { body: string; reason: string; hasPhoto: number };
@@ -124,7 +124,7 @@ function Reports() {
     {report.error && <RequestError onRetry={report.refresh}>{report.error}</RequestError>}
     {selected !== null && !current && !report.error && <Loading />}
     {current && <article className="mt-4 space-y-2 border-t border-border pt-4">
-      <h3>{current.isDirect ? 'Private Message' : 'Crew Chat Message'}</h3>
+      <h3>{current.isDirect ? 'Private Message' : current.announcement ? 'Announcement' : 'Crew Chat Message'}</h3>
       <p>Sent by {current.senderName} · {localTimestamp(new Date(current.sentAt))}</p>
       <p>Reported by {current.reporterName} · {localTimestamp(new Date(current.submittedAt))}</p>
       {current.body && <blockquote className="chat-message-excerpt" dir="auto">{current.body}</blockquote>}

@@ -11,6 +11,7 @@ import { useMeetupEvents, type MeetupSummary } from './meetups';
 import { ModerationReason, reportEvidence } from './moderation';
 import { pushUnavailable } from './notifications';
 import { useReminderDismissal } from './reminders';
+import { InstallReminder, useInstallReminder } from './install-reminder';
 import { photoPrefix, photoTypes } from './profile-photo';
 import { dateRange, localTimestamp } from './time.ts';
 import { Avatar, Button, ConfirmAction, Feedback, Loading, openDialogs, RequestError } from './ui';
@@ -64,11 +65,13 @@ type ChatRow = Message | JoinNotice;
 type ChatSummary = { unreadCount: number; firstUnreadId: number | null; lastMessage: string | null; lastMessageAt: number | null };
 type Conversation = { memberId: number; displayName: string } & Partial<ChatSummary>;
 type ReadState = { firstUnreadId: number | null; hasOlder: boolean };
-type ChatUpdate = { memberIds: [number, number] | null; message: Message };
-type PollUpdate = { memberIds: [number, number] | null; messageId: number };
+type ChatScope = { memberIds: [number, number] | null; announcement?: true };
+type ChatUpdate = ChatScope & { message: Message };
+type PollUpdate = ChatScope & { messageId: number };
 type ChatServerEvents = {
-  'chat:changed': (change?: 'block' | 'mute') => void;
+  'chat:changed': (change?: 'block' | 'mute' | 'announcements', channel?: 'announcements') => void;
   'chat:read': () => void;
+  'chat:role': () => void;
   'chat:updated': (detail: ChatUpdate) => void;
   'chat:poll-changed': (detail: PollUpdate) => void;
   'chat:history-revision': (revision: string) => void;
@@ -86,6 +89,7 @@ type ChatContext = {
   isAdmin: boolean;
   setMember: SetMember;
   dismissActionsHint: () => void;
+  announcement: boolean;
   summary?: Partial<ChatSummary>;
 };
 type Edit = { id: number; text: string };
@@ -124,7 +128,9 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
       throw error;
     }
   }, [api, memberId]);
-  const { data: overview, error, refresh } = useResource<{ crew: ChatSummary; direct: Conversation[] }>(
+  const { data: overview, error, refresh } = useResource<{
+    crew: ChatSummary; announcements: ChatSummary; direct: Conversation[]; order: ('crew' | 'announcements' | number)[];
+  }>(
     enabled && verified ? '/chat/conversations' : null, chatApi,
   );
 
@@ -150,13 +156,13 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
       setVerified(value);
       reportFocus();
     };
-    const notify = (change?: 'block' | 'mute') => {
+    const notify: ChatServerEvents['chat:changed'] = (change, channel) => {
       if (!identityVerified) return;
-      if (!change) {
-        updates.dispatchEvent(new Event('change'));
+      if (!change || change === 'announcements') {
+        updates.dispatchEvent(new Event(change ?? 'change'));
         return;
       }
-      updates.dispatchEvent(new Event('boundaries'));
+      updates.dispatchEvent(new Event(channel === 'announcements' ? 'announcement-settings' : 'boundaries'));
       if (change === 'mute') return;
       refreshCrew();
       profileCheck?.abort();
@@ -199,6 +205,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
           setMember(current);
           return;
         }
+        if (current.isAdmin !== profile.current.isAdmin) setMember(current);
         setIdentityVerified(true);
         setConnected(socket.connected);
         if (reconnect && !socket.active) socket.connect();
@@ -232,6 +239,11 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
     socket.on('connect_error', connectError);
     socket.on('chat:changed', notify);
     socket.on('chat:read', updateRead);
+    socket.on('chat:role', () => {
+      check?.abort();
+      check = undefined;
+      void verify();
+    });
     socket.on('chat:updated', updateMessage);
     socket.on('chat:poll-changed', detail => {
       if (identityVerified) updates.dispatchEvent(new ChatPollEvent(detail));
@@ -244,6 +256,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
     window.addEventListener('blur', reportFocus);
     document.addEventListener('visibilitychange', reportFocus);
     updates.addEventListener('change', refresh);
+    updates.addEventListener('announcements', refresh);
     updates.addEventListener('read', refresh);
     socket.connect();
     verify();
@@ -255,6 +268,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
       socket.removeAllListeners();
       socket.disconnect();
       updates.removeEventListener('change', refresh);
+      updates.removeEventListener('announcements', refresh);
       updates.removeEventListener('read', refresh);
       window.removeEventListener('offline', suspend);
       window.removeEventListener('online', online);
@@ -266,7 +280,8 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
   }, [api, enabled, memberId, username, refresh, refreshCrew, setMember, updates]);
 
   const unreadCount = overview
-    ? overview.direct.reduce((total, thread) => total + (thread.unreadCount ?? 0), overview.crew.unreadCount)
+    ? overview.direct.reduce((total, thread) => total + (thread.unreadCount ?? 0),
+      overview.crew.unreadCount + overview.announcements.unreadCount)
     : null;
   return { chatApi, connected, verified, historyRevision, updates, overview, error, refresh, unreadCount };
 }
@@ -276,6 +291,7 @@ export function Chat() {
   const { chatApi, connected, verified, historyRevision, updates, overview, error, refresh } = chat;
   const { id: memberId, isAdmin } = member;
   const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
+  const announcement = Boolean(useMatch('/chat/announcements'));
   const { data: crewMembers, error: crewError, refresh: refreshCrew } = crew;
   const photos = useMemo(() => new Map(crewMembers?.map(({ id, photoUrl }) => [id, photoUrl])), [crewMembers]);
 
@@ -298,10 +314,12 @@ export function Chat() {
   }
   const existingThread = overview?.direct.find(thread => String(thread.memberId) === peerId);
   const peer = verified && peerId !== String(memberId) ? crewMembers?.find(person => String(person.id) === peerId) : undefined;
-  const conversations = [...(overview?.direct ?? [])];
-  if (peer && !existingThread) conversations.push({ memberId: peer.id, displayName: peer.displayName });
+  const direct = new Map(overview?.direct.map(thread => [thread.memberId, thread]));
+  const order = overview?.order ?? ['crew', 'announcements'] as const;
+  const newThread = peer && !existingThread ? peer : null;
   const hasPeerLink = Boolean(peer || existingThread);
-  const title = !verified ? 'Chat' : peerId ? existingThread?.displayName ?? peer?.displayName ?? 'Direct message' : 'Crew Chat';
+  const title = !verified ? 'Chat' : announcement ? 'Announcements'
+    : peerId ? existingThread?.displayName ?? peer?.displayName ?? 'Direct message' : 'Crew Chat';
 
   useEffect(() => {
     document.title = `${title} · Virtue Crew`;
@@ -309,7 +327,7 @@ export function Chat() {
 
   useLayoutEffect(() => {
     chooser.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [peerId, hasPeerLink]);
+  }, [announcement, peerId, hasPeerLink]);
 
   useEffect(() => {
     if (verified && peerId && !existingThread && !peer) refreshCrew();
@@ -324,10 +342,15 @@ export function Chat() {
             setSearchMembers(true);
           }}><Plus size={16} aria-hidden="true" /><span>New Message</span></Button>}
           <nav className="chat-conversations" aria-label="Conversations" ref={chooser}>
-            <ChatConversationLink to="/chat" name="Crew Chat" summary={overview?.crew} />
-            {conversations.map(conversation => (
-              <ChatConversationLink key={conversation.memberId} to={`/chat/dm/${conversation.memberId}`} name={conversation.displayName} summary={conversation} />
-            ))}
+            {order.map(key => {
+              if (key === 'crew') return <ChatConversationLink key={key} to="/chat" name="Crew Chat" summary={overview?.crew} />;
+              if (key === 'announcements') {
+                return <ChatConversationLink key={key} to="/chat/announcements" name="Announcements" summary={overview?.announcements} />;
+              }
+              const thread = direct.get(key);
+              return thread && <ChatConversationLink key={key} to={`/chat/dm/${key}`} name={thread.displayName} summary={thread} />;
+            })}
+            {newThread && <ChatConversationLink to={`/chat/dm/${newThread.id}`} name={newThread.displayName} />}
           </nav>
         </div>
         {verified && searchMembers && <ChatMemberSearch members={crewMembers} viewerId={memberId} error={crewError}
@@ -336,10 +359,11 @@ export function Chat() {
       </div>
       <div className="panel chat-surface">
         {!connected && <p className="hint" role="status">Reconnecting to chat…</p>}
-        <ChatReminder member={member} onDismiss={focusContent} showActionsHint={showActionsHint}
-          dismissActionsHint={dismissActionsHint} />
+        {!announcement && <ChatReminder api={chatApi} member={member} onDismiss={focusContent} showActionsHint={showActionsHint}
+          dismissActionsHint={dismissActionsHint} />}
         <Outlet context={{ api: chatApi, photos, crewMembers, refreshCrew, historyRevision, updates, verified, viewerId: memberId,
-          isAdmin, setMember, dismissActionsHint, summary: peerId ? existingThread : overview?.crew } satisfies ChatContext} />
+          isAdmin, setMember, dismissActionsHint, announcement,
+          summary: announcement ? overview?.announcements : peerId ? existingThread : overview?.crew } satisfies ChatContext} />
       </div>
     </div>
   );
@@ -485,7 +509,8 @@ function chatNotificationPermission() {
   return pushUnavailable() ? null : Notification.permission;
 }
 
-function ChatReminder({ member, onDismiss, showActionsHint, dismissActionsHint }: {
+function ChatReminder({ api, member, onDismiss, showActionsHint, dismissActionsHint }: {
+  api: ApiRequest;
   member: Member;
   onDismiss: () => void;
   showActionsHint: boolean;
@@ -494,11 +519,16 @@ function ChatReminder({ member, onDismiss, showActionsHint, dismissActionsHint }
   const [permission, setPermission] = useState(chatNotificationPermission);
   const [notificationDismissed, dismissNotification] = useReminderDismissal('chat-notifications', member, 7);
   const [bioDismissed, dismissBio] = useReminderDismissal('bio', member, 7);
-  const eligible: ('notification' | 'bio' | 'actions')[] = [];
+  const [installDismissed, dismissInstall] = useReminderDismissal('install', member, 1);
+  const installEligible = useInstallReminder(api, member.id);
+  const eligible: ('notification' | 'bio' | 'actions' | 'install')[] = [];
   if (!notificationDismissed && (permission === 'default' || permission === 'denied')) eligible.push('notification');
   if (!bioDismissed && !member.aboutMe.trim()) eligible.push('bio');
   if (showActionsHint && window.matchMedia('(hover: none), (pointer: coarse)').matches) eligible.push('actions');
-  const [reminder] = useState(() => eligible[Math.floor(Math.random() * eligible.length)]);
+  if (installEligible && !installDismissed) eligible.push('install');
+  const selection = useRef<{ reminder: typeof eligible[number] | undefined } | null>(null);
+  if (installEligible !== null && !selection.current?.reminder && eligible.length) selection.current = { reminder: eligible[Math.floor(Math.random() * eligible.length)] };
+  const reminder = selection.current?.reminder;
 
   useEffect(() => {
     const refresh = () => setPermission(chatNotificationPermission());
@@ -510,7 +540,8 @@ function ChatReminder({ member, onDismiss, showActionsHint, dismissActionsHint }
     };
   }, []);
 
-  if (!eligible.includes(reminder)) return null;
+  if (!reminder || !eligible.includes(reminder)) return null;
+  if (reminder === 'install') return <InstallReminder onDismiss={() => { dismissInstall(); onDismiss(); }} />;
   if (reminder === 'bio') {
     return <BioReminder onDismiss={() => { dismissBio(); onDismiss(); }} />;
   }
@@ -542,11 +573,12 @@ function ChatReminder({ member, onDismiss, showActionsHint, dismissActionsHint }
 export function ChatConversation() {
   const { memberId } = useParams();
   const { api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, viewerId, isAdmin,
-    dismissActionsHint, summary } = useOutletContext<ChatContext>();
-  const path = memberId ? `/chat/dm/${encodeURIComponent(memberId)}/messages` : '/chat/crew/messages';
+    dismissActionsHint, summary, announcement } = useOutletContext<ChatContext>();
+  const conversation = memberId ? `dm/${encodeURIComponent(memberId)}` : announcement ? 'announcements' : 'crew';
+  const path = `/chat/${conversation}/messages`;
   return <ChatThread key={`${viewerId}:${path}`} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
     historyRevision={historyRevision} verified={verified} viewerId={viewerId} peerId={memberId} isAdmin={isAdmin} crewMembers={crewMembers}
-    dismissActionsHint={dismissActionsHint} summary={summary} />;
+    dismissActionsHint={dismissActionsHint} summary={summary} announcement={announcement} />;
 }
 
 function ConversationOptions({ path, state, api, peerId, viewerId, refresh }: {
@@ -775,7 +807,7 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
 }
 
 function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, viewerId, peerId, isAdmin,
-  dismissActionsHint, summary }: Omit<ChatContext, 'setMember'> & { path: string; peerId?: string }) {
+  dismissActionsHint, summary, announcement }: Omit<ChatContext, 'setMember'> & { path: string; peerId?: string }) {
   const [messages, setMessages] = useState<ChatRow[] | null>(null);
   const [resumeId, setResumeId] = useState<number | null>(null);
   const [liveDividerId, setLiveDividerId] = useState<number | null>(null);
@@ -808,15 +840,18 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
   const { data: settings, error: settingsError, errorStatus: settingsErrorStatus, refresh: refreshSettings } =
     useResource<BlockState & { muted: boolean }>(verified ? settingsPath : null, api);
   const blocked = Boolean(settings?.blocked);
+  const canPost = !announcement || isAdmin;
+  const changeEvent = announcement ? 'announcements' : 'change';
+  const settingsEvent = announcement ? 'announcement-settings' : 'boundaries';
 
   useEffect(() => {
-    updates.addEventListener('boundaries', refreshSettings);
+    updates.addEventListener(settingsEvent, refreshSettings);
     updates.addEventListener('reconnect', refreshSettings);
     return () => {
-      updates.removeEventListener('boundaries', refreshSettings);
+      updates.removeEventListener(settingsEvent, refreshSettings);
       updates.removeEventListener('reconnect', refreshSettings);
     };
-  }, [updates, refreshSettings]);
+  }, [updates, refreshSettings, settingsEvent]);
   const firstUnreadId = summary?.firstUnreadId;
   const unread = summary?.unreadCount ?? 0;
   const dividerId = liveDividerId ?? resumeId;
@@ -828,7 +863,7 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
       setResumeId(null);
       setLiveDividerId(null);
     }, editingId);
-  const notify = useCallback(() => updates.dispatchEvent(new Event('change')), [updates]);
+  const notify = useCallback(() => updates.dispatchEvent(new Event(changeEvent)), [changeEvent, updates]);
   const showMeetups = verified && Boolean(messages?.some(row => !row.kind && row.meetupId !== undefined));
   const meetups = useResource<MeetupSummary[]>(showMeetups ? '/meetups' : null, api);
   const refreshMeetups = meetups.refresh;
@@ -1052,20 +1087,20 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
       sync();
     }
 
-    function matchesThread(memberIds: ChatUpdate['memberIds']) {
-      return peerId ? memberIds?.includes(Number(peerId)) && memberIds.includes(viewerId) : memberIds === null;
+    function matchesThread({ memberIds, announcement: updateAnnouncement }: ChatScope) {
+      return peerId ? memberIds?.includes(Number(peerId)) && memberIds.includes(viewerId)
+        : memberIds === null && Boolean(updateAnnouncement) === announcement;
     }
 
     function onMessage(event: Event) {
       if (!(event instanceof ChatMessageEvent)) return;
-      const { memberIds, message } = event.detail;
-      if (!signal.aborted && matchesThread(memberIds)) applyMessage(message);
+      if (!signal.aborted && matchesThread(event.detail)) applyMessage(event.detail.message);
     }
 
     async function onPoll(event: Event) {
       if (signal.aborted || !(event instanceof ChatPollEvent)) return;
-      const { memberIds, messageId } = event.detail;
-      if (!matchesThread(memberIds) || (!inFlightReads.current.size &&
+      const { messageId } = event.detail;
+      if (!matchesThread(event.detail) || (!inFlightReads.current.size &&
         (oldestId.current === null || messageId < oldestId.current || messageId > (newestId.current ?? 0)))) return;
       try {
         const message = requireJson(await api<Message>(`${path}/${messageId}/poll`, { signal }));
@@ -1079,19 +1114,20 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
       }
     }
 
-    updates.addEventListener('change', sync);
+    updates.addEventListener(changeEvent, sync);
     updates.addEventListener('reconnect', reconnect);
     updates.addEventListener('message', onMessage);
     updates.addEventListener('poll', onPoll);
     sync();
     return () => {
       lifetime.abort();
-      updates.removeEventListener('change', sync);
+      updates.removeEventListener(changeEvent, sync);
       updates.removeEventListener('reconnect', reconnect);
       updates.removeEventListener('message', onMessage);
       updates.removeEventListener('poll', onPoll);
     };
-  }, [api, applyMessage, historyRevision, makeUnavailable, peerId, readPage, readPath, refreshMeetups, rememberViewport, updates, verified, viewerId]);
+  }, [announcement, api, applyMessage, changeEvent, historyRevision, makeUnavailable, peerId, readPage, readPath, refreshMeetups,
+    rememberViewport, updates, verified, viewerId]);
 
   const loadOlder = useCallback(async () => {
     const signal = controller.current?.signal;
@@ -1245,7 +1281,7 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
                     <ChatMessage rowRef={index === 0 ? oldest : undefined}
                       message={message} photo={photos.get(message.senderId)} viewerId={viewerId} isAdmin={isAdmin}
                       meetup={message.meetupId === undefined || meetups.error ? undefined : meetupCards.get(message.meetupId)}
-                      meetupLoading={showMeetups && !meetups.data && !meetups.error} isCrewChat={!peerId}
+                      meetupLoading={showMeetups && !meetups.data && !meetups.error} global={!peerId} canPost={canPost}
                       onAuthor={setAuthor} mutate={mutate} reactToMessage={reactToMessage} changePoll={changePoll} onSheetOpen={dismissActionsHint}
                       onReply={startReply} onJumpToReply={jumpToReply} sending={sending} blocked={blocked}
                       report={async reason => { await api(`${path}/${message.id}/report`, { method: 'POST', body: { reason } }); }}
@@ -1262,8 +1298,9 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
           Jump to bottom{unread > 0 && <span className="chat-unread-badge" aria-hidden="true">{unread} new</span>}
         </Button>}
       </div>
-      {blocked && <p className="hint" role="status">Private messaging is blocked. You can still see your history and posts in Crew Chat.</p>}
-      {messages && !blocked && <ChatComposer draft={draft} setDraft={setDraft} photo={photo} setPhoto={setPhoto} send={send} sending={sending} error={sendError}
+      {blocked && <p className="hint" role="status">Private messaging is blocked. You can still see your history and posts in Crew Chat and Announcements.</p>}
+      {verified && !canPost && <p className="hint" role="status">Only admins can post announcements</p>}
+      {messages && !blocked && canPost && <ChatComposer draft={draft} setDraft={setDraft} photo={photo} setPhoto={setPhoto} send={send} sending={sending} error={sendError}
         editor={composer} replyDraft={replyDraft} createPoll={createPoll} cancelReply={() => {
           setReplyToId(null);
           composer.current?.focus({ preventScroll: true });
@@ -1388,7 +1425,7 @@ function ChatPollCard({ poll, blocked, owned, onChange }: {
   </div>;
 }
 
-function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, isAdmin, isCrewChat, onAuthor, mutate, reactToMessage, changePoll, onSheetOpen,
+function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, isAdmin, global, canPost, onAuthor, mutate, reactToMessage, changePoll, onSheetOpen,
   onReply, onJumpToReply, sending, blocked, report, edit, setEdit }: {
   message: Message;
   rowRef?: Ref<HTMLLIElement>;
@@ -1397,7 +1434,8 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
   meetupLoading: boolean;
   viewerId: number;
   isAdmin: boolean;
-  isCrewChat: boolean;
+  global: boolean;
+  canPost: boolean;
   onAuthor: (author: Author) => void;
   mutate: Mutate;
   reactToMessage: ReactToMessage;
@@ -1414,9 +1452,10 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
   const { id, senderId, displayName, createdAt, body, editedAt, deletedAt, deletedByName, reactions, replyTo, poll } = message;
   const owned = senderId === viewerId;
   const actionable = !deletedAt;
-  const canEdit = owned && actionable && !blocked && !poll;
+  const canReply = canPost && !blocked;
+  const canEdit = owned && actionable && canReply && !poll;
   const canDelete = (owned || isAdmin) && actionable;
-  const recordReason = isCrewChat && !owned && isAdmin;
+  const recordReason = global && !owned && isAdmin;
   const reason = useRef<HTMLSelectElement>(null);
   const [action, setAction] = useState<'sheet' | 'picker' | 'reactions' | 'delete' | 'report' | null>(null);
   const [reported, setReported] = useState(false);
@@ -1601,7 +1640,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
         </button>
         {actionable && <>
           <div className="chat-message-desktop-actions" hidden={active === 'edit'}>
-            {!blocked && <Button variant="quiet" aria-label="Reply to message" title="Reply to message" disabled={sending}
+            {canReply && <Button variant="quiet" aria-label="Reply to message" title="Reply to message" disabled={sending}
               onClick={reply}><Reply aria-hidden="true" /></Button>}
             {!blocked && <Button ref={picker} variant="quiet" aria-label="Add reaction" title="Add reaction" aria-haspopup="dialog"
               onClick={event => open('picker', event.currentTarget)}><SmilePlus aria-hidden="true" /></Button>}
@@ -1638,7 +1677,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
         </form>
       ) : (
         <p className={deletedAt ? 'chat-message-tombstone' : 'whitespace-pre-wrap'}>
-          {deletedAt ? 'Message Deleted' : messageBody(body, isCrewChat ? message.mentions : undefined)}
+          {deletedAt ? 'Message Deleted' : messageBody(body, global ? message.mentions : undefined)}
         </p>
       )}
       {!deletedAt && message.photoUrl && <>
@@ -1648,7 +1687,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
         {viewPhoto && <PhotoViewer src={message.photoUrl} onClose={() => { setViewPhoto(false); requestAnimationFrame(() => photoTrigger.current?.focus({ preventScroll: true })); }} />}
       </>}
       {!deletedAt && message.meetupId !== undefined && <ChatMeetupCard meetup={meetup} loading={meetupLoading} />}
-      {actionable && poll && <ChatPollCard poll={poll} blocked={blocked} owned={owned} onChange={optionId => changePoll(id, optionId)} />}
+      {actionable && poll && <ChatPollCard poll={poll} blocked={blocked} owned={owned && canPost} onChange={optionId => changePoll(id, optionId)} />}
       <time dateTime={new Date(stamp).toISOString()}>
         {deletedAt && `Deleted by ${deletedByName} · `}
         {localTimestamp(stamp, { showZone: false })}
@@ -1736,7 +1775,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
                 <Button variant="quiet" className="chat-view-reactions" onClick={() => open('reactions')}>View reactions</Button>
               )}
               <div className="dialog-actions">
-                {sheet && !blocked && <Button variant="quiet" disabled={sending} onClick={reply}><Reply aria-hidden="true" />Reply</Button>}
+                {sheet && canReply && <Button variant="quiet" disabled={sending} onClick={reply}><Reply aria-hidden="true" />Reply</Button>}
                 {sheet && <Button variant="quiet" onClick={() => open('report')}><Flag aria-hidden="true" />Report Message</Button>}
                 {sheet && canEdit && <Button variant="quiet" onClick={() => open('edit')}>
                   <Pencil aria-hidden="true" />Edit

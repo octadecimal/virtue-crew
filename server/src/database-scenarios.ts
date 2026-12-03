@@ -156,7 +156,8 @@ export async function removeSeededData(db: EntityManager) {
       EXISTS (SELECT 1 FROM chat_messages WHERE sender_id = m.id OR member_low = m.id OR member_high = m.id) AS messages,
       EXISTS (SELECT 1 FROM message_reports WHERE reporter_id = m.id OR sender_id = m.id) AS reports,
       (EXISTS (SELECT 1 FROM member_blocks WHERE owner_id = m.id OR peer_id = m.id)
-        OR EXISTS (SELECT 1 FROM chat_mutes WHERE member_id = m.id OR peer_id = m.id)) AS boundaries,
+        OR EXISTS (SELECT 1 FROM chat_mutes WHERE member_id = m.id OR peer_id = m.id)
+        OR EXISTS (SELECT 1 FROM announcement_mutes WHERE member_id = m.id)) AS boundaries,
       EXISTS (SELECT 1 FROM access_links WHERE m.id IN (created_by, target_id, used_by)) AS links
     FROM members m
     WHERE m.is_seeded = 1 AND m.root_credential_id IS NULL

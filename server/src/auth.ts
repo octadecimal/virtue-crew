@@ -277,7 +277,9 @@ export class Accounts {
       const rooms = await db.query<{ daily_room_name: string }[]>(
         'SELECT daily_room_name FROM meetups WHERE daily_room_name IS NOT NULL',
       );
-      for (const table of ['push_jobs', 'member_blocks', 'chat_mutes', 'message_reports', 'member_availability', 'meetups', 'chat_messages', 'chat_read_cursors', 'access_links', 'sessions', 'admin_activity', 'member_reminders']) {
+      for (const table of ['push_jobs', 'member_blocks', 'chat_mutes', 'announcement_mutes', 'message_reports',
+        'member_availability', 'meetups', 'chat_messages', 'chat_read_cursors', 'announcement_read_cursors',
+        'access_links', 'sessions', 'admin_activity', 'member_reminders']) {
         await db.query(`DELETE FROM ${table}`);
       }
       if (seed) {

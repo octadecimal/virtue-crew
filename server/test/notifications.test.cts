@@ -15,7 +15,7 @@ const { newToken, tokenHash }: typeof import('../src/credentials.js') = require(
 const { Database, openDatabase }: typeof import('../src/database.js') = require('../dist/database.js');
 const { createApp }: typeof import('../src/main.js') = require('../dist/main.js');
 const migrations: typeof import('../src/migration.js') = require('../dist/migration.js');
-const { Notifications, queueCrewChatNotification, queueNotification }: typeof import('../src/notifications.js') = require('../dist/notifications.js');
+const { Notifications, queueGlobalChatNotification, queueNotification }: typeof import('../src/notifications.js') = require('../dist/notifications.js');
 
 type DeliveryRequest = { body: Uint8Array; headers: PushHeaders; redirect: RequestRedirect };
 
@@ -92,6 +92,8 @@ test('push settings are opt-in, account and device scoped, and removed on logout
   assert.deepEqual((await setCategory('direct', false)).data, defaultStatus(['proposal']));
   // A tab holding the earlier settings can enable Crew chat without restoring Direct messages.
   assert.deepEqual((await setCategory('crew', true)).data, defaultStatus(['crew', 'proposal']));
+  assert.deepEqual((await setCategory('announcements', true)).data, defaultStatus(['crew', 'announcements', 'proposal']));
+  assert.deepEqual((await setCategory('announcements', false)).data, defaultStatus(['crew', 'proposal']));
   assert.deepEqual((await request('notifications/status', first, status)).data, defaultStatus(['crew', 'proposal']));
   assert.deepEqual(await setCategory('mention', true), { status: 200, data: defaultStatus(['crew', 'mention', 'proposal']) });
   assert.deepEqual((await setCategory('crew', false)).data, defaultStatus(['mention', 'proposal']));
@@ -104,7 +106,7 @@ test('push settings are opt-in, account and device scoped, and removed on logout
   assert.deepEqual((await request('notifications/status', second, status)).data, { categories: [], occupied: true });
   assert.equal((await request('notifications/preferences', second, options, '2')).status, 409);
   const bulk = { ...options, category: 'all' };
-  const allCategories: NotificationCategory[] = ['direct', 'crew', 'mention', 'reaction', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin'];
+  const allCategories: NotificationCategory[] = ['direct', 'crew', 'announcements', 'mention', 'reaction', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin'];
   for (const timeZone of ['+05:45', 'Unknown/Zone', null]) {
     assert.equal((await request('notifications/preferences', first, { ...bulk, timeZone })).status, 400);
   }
@@ -564,7 +566,7 @@ test('Crew chat routes mentions and grouped activity independently for each elig
         VALUES (?, ?, 1, ?, ?, ?, ?)`, [id, device.endpoint, hash, device.keys.p256dh, device.keys.auth, JSON.stringify(categories)]);
     }
 
-    await queueCrewChatNotification(tx, 1, 2, 100, true);
+    await queueGlobalChatNotification(tx, 1, 2, 100, true, 0);
     const jobs = () => tx.query(`SELECT subscription_id, category, tag, available_at FROM push_jobs ORDER BY subscription_id, id`);
     assert.deepEqual(await jobs(), [
       { subscription_id: 1, category: 'mention', tag: 'mention-100', available_at: start },
@@ -573,8 +575,8 @@ test('Crew chat routes mentions and grouped activity independently for each elig
     ]);
 
     t.mock.timers.setTime(start + 1_000);
-    await queueCrewChatNotification(tx, 1, 2, 101, true);
-    await queueCrewChatNotification(tx, 1, 2, 102, false);
+    await queueGlobalChatNotification(tx, 1, 2, 101, true, 0);
+    await queueGlobalChatNotification(tx, 1, 2, 102, false, 0);
     assert.deepEqual(await jobs(), [
       { subscription_id: 1, category: 'mention', tag: 'mention-100', available_at: start },
       { subscription_id: 1, category: 'mention', tag: 'mention-101', available_at: start + 1_000 },
@@ -661,7 +663,7 @@ test('deliveries group activity, suppress only the focused device, and retry wit
   assert.deepEqual(await db.run(tx => tx.query('SELECT id FROM push_jobs')), []);
 });
 
-test('a block, mute, or pause saved after claim cancels delivery', { timeout: 5000 }, async t => {
+test('a block, mute, or pause saved after claim cancels delivery, including announcements', { timeout: 5000 }, async t => {
   const app = await createApp(':memory:');
   t.after(() => app.close());
   const db = app.get<InstanceType<typeof Database>>(Database);
@@ -678,18 +680,24 @@ test('a block, mute, or pause saved after claim cancels delivery', { timeout: 50
     body: JSON.stringify(body),
   });
   const device = subscription('claim-race');
-  await db.run(tx => tx.query(`
-    INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories)
-    VALUES (?, 1, ?, ?, ?, '["direct"]')
-  `, [device.endpoint, tokenHash(recipient), device.keys.p256dh, device.keys.auth]));
+  await db.run(async tx => {
+    await tx.query('UPDATE members SET is_admin = 1 WHERE id = 2');
+    await tx.query(`
+      INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories)
+      VALUES (?, 1, ?, ?, ?, '["direct", "announcements"]')
+    `, [device.endpoint, tokenHash(recipient), device.keys.p256dh, device.keys.auth]);
+    await tx.query('INSERT INTO chat_mutes(member_id, peer_id) VALUES (1, 1)');
+  });
   const keys = await worker.keys();
   let sends = 0;
   t.mock.method(globalThis, 'fetch', async () => {
     sends++;
     return new Response(null, { status: 201 });
   });
-  for (const kind of ['block', 'mute', 'pause', 'final-check'] as const) {
-    assert.equal((await request('chat/dm/1/messages', sender, 'POST', { body: 'Private', clientId: kind })).status, 201);
+  for (const kind of ['block', 'mute', 'pause', 'final-check', 'announcement'] as const) {
+    const channel = kind === 'announcement' ? 'chat/announcements/messages' : 'chat/dm/1/messages';
+    assert.equal((await request(channel, sender, 'POST', { body: 'Message', clientId: kind })).status, 201);
+    assert.equal((await db.run(tx => tx.query('SELECT id FROM push_jobs'))).length, 1);
     let signalLoading!: () => void;
     const loading = new Promise<void>(resolve => { signalLoading = resolve; });
     let resume!: (value: typeof keys) => void;
@@ -701,9 +709,11 @@ test('a block, mute, or pause saved after claim cancels delivery', { timeout: 50
     const delivery = worker.deliverPending();
     try {
       await loading;
-      if (kind === 'final-check') {
+      if (kind === 'final-check' || kind === 'announcement') {
         // Leave the claimed row in place to exercise the independent final eligibility check.
-        await db.run(tx => tx.query('INSERT INTO chat_mutes VALUES (1, 2)'));
+        await db.run(tx => tx.query(kind === 'announcement'
+          ? 'INSERT INTO announcement_mutes(member_id) VALUES (1)'
+          : 'INSERT INTO chat_mutes(member_id, peer_id) VALUES (1, 2)'));
         assert.equal((await db.run(tx => tx.query('SELECT id FROM push_jobs'))).length, 1);
       } else if (kind === 'pause') {
         assert.equal((await request('notifications/timing', recipient, 'POST', {
