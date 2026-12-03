@@ -11,7 +11,7 @@ const meetup = {
 
 test('creates a Google Calendar event with the confirmed meetup details', () => {
   const url = new URL(googleCalendarUrl({ ...meetup, title: 'Dinner & games', meetingSpot: 'Café & patio' }));
-  assert.equal(url.origin + url.pathname, 'https://calendar.google.com/calendar/r/eventedit');
+  assert.equal(url.origin + url.pathname, 'https://calendar.google.com/calendar/render');
   assert.deepEqual(Object.fromEntries(url.searchParams), {
     action: 'TEMPLATE', text: 'Dinner & games', dates: '20261207T073000Z/20261207T084500Z',
     location: 'Café & patio', details: meetup.url,

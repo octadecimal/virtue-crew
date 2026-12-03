@@ -40,7 +40,7 @@ export function googleCalendarUrl({ title, start, end, meetingSpot, url }: Calen
     action: 'TEMPLATE', text: title, dates: `${utc(start)}/${utc(end)}`,
     location: meetingSpot || '', details: url,
   });
-  return `https://calendar.google.com/calendar/r/eventedit?${params}`;
+  return `https://calendar.google.com/calendar/render?${params}`;
 }
 
 export function meetupCalendar({ title, start, end, meetingSpot, url }: CalendarEvent) {
