@@ -3202,17 +3202,30 @@ app('Free Time adds editable presets without replacing same-day windows', async 
 
   await page.goto(origin + '/free-time');
   const summary = page.getByRole('region', { name: 'Weekly Schedule Summary' });
-  const presets = page.getByRole('group', { name: 'Add weekly hours from a preset' });
+  const presets = page.getByRole('group', { name: 'Templates', exact: true });
   const weekday = presets.getByRole('button', { name: 'Weekday Evenings' });
   const weekend = presets.getByRole('button', { name: 'Weekend Mornings' });
-  for (const width of [390, 800]) {
+  for (const width of [320, 390, 800]) {
     await page.setViewportSize({ width, height: 844 });
+    await expect(presets.getByText('Templates', { exact: true })).toBeVisible();
+    await expect(presets.getByText('Add a starting point, then adjust the days and times.', { exact: true })).toBeVisible();
     const [group, first, second] = await Promise.all([presets, weekday, weekend].map(boundingBox));
     expect(first.x).toBe(group.x);
-    expect(second.x + second.width).toBe(group.x + group.width);
-    expect(first.width).toBeCloseTo(second.width, 0);
-    if (width === 390) expect(second.y).toBeGreaterThan(first.y);
-    else expect(second.y).toBe(first.y);
+    for (const button of [first, second]) {
+      expect(button.height).toBeGreaterThanOrEqual(44);
+      expect(button.width).toBeLessThan(group.width);
+      expect(button.x + button.width).toBeLessThanOrEqual(group.x + group.width);
+    }
+    expect(second.y).toBe(first.y);
+    const gap = second.x - (first.x + first.width);
+    expect(gap).toBeGreaterThanOrEqual(4);
+    expect(gap).toBeLessThanOrEqual(12);
+    expect(second.x + second.width).toBeLessThan(group.x + group.width);
+    for (const button of [weekday, weekend]) {
+      await expect(button).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(button).toHaveCSS('font-weight', '400');
+    }
+    expect(await presets.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   }
   const first = page.getByRole('group', { name: 'Weekly window 1', exact: true });
   const second = page.getByRole('group', { name: 'Weekly window 2', exact: true });
