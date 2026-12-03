@@ -817,7 +817,6 @@ function OrganizerTimeChooser({ meetup, path, api, action, onPropose, onCancel }
     startDate: date, endDate: date === meetup.startDate ? meetup.endDate : date,
     durationMinutes: Number(duration), planningTimeZone: meetup.planningTimeZone,
   };
-  const unchanged = date === meetup.startDate && settings.durationMinutes === meetup.durationMinutes;
   const heading = useId();
   return <section className="results space-y-4" aria-labelledby={heading} data-release-editing={Boolean(currentStart) || undefined}>
     <div className="section-heading">
@@ -832,19 +831,19 @@ function OrganizerTimeChooser({ meetup, path, api, action, onPropose, onCancel }
     </div>}
     <TimeChooser api={api} path={`${path}/time-options`} settings={settings} action={action}
       proposalVersion={meetup.proposalVersion} currentStart={currentStart} currentDuration={meetup.durationMinutes}
-      nearbyPath={unchanged ? path : undefined} onPropose={choice => onPropose(choice, settings)} />
+      onPropose={choice => onPropose(choice, settings)} />
   </section>;
 }
 
 type TimeChooserProps = {
   api: ApiRequest; path: string; settings: ScheduleSettings; action: MeetupAction;
   onPropose: (choice: ScheduleChoice) => void; currentStart?: string | null; currentDuration?: number;
-  proposalVersion?: number; nearbyPath?: string;
+  proposalVersion?: number;
 };
 
 const timeTabs = ['Suggested times', 'Choose a time'] as const;
 
-function TimeChooser({ api, path, settings, action, onPropose, currentStart, currentDuration, proposalVersion, nearbyPath }: TimeChooserProps) {
+function TimeChooser({ api, path, settings, action, onPropose, currentStart, currentDuration, proposalVersion }: TimeChooserProps) {
   const [tab, selectTab] = useState(0);
   const group = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -870,8 +869,9 @@ function TimeChooser({ api, path, settings, action, onPropose, currentStart, cur
           <SuggestedTimes path={path} api={api} body={body} action={action} currentStart={currentStart}
             onPropose={start => onPropose({ start })} />
         </section>
-        {nearbyPath && <NearbySuggestions path={nearbyPath} api={api} action={action} proposedStart={currentStart}
-          onPropose={start => onPropose({ start, nearby: true })} />}
+        <NearbySuggestions key={JSON.stringify(body)} path={path} api={api} body={body} action={action}
+          proposedStart={durationMinutes === currentDuration ? currentStart : undefined}
+          onPropose={start => onPropose({ start, nearby: true })} />
       </> : <p className="hint">Enter a meetup date and duration to see suggested times.</p>)}
     </div>
     <div role="tabpanel" id={`${id}-panel-1`} aria-labelledby={`${id}-tab-1`} hidden={tab !== 1} tabIndex={0}>
@@ -1000,17 +1000,18 @@ function ScheduleChanges({ impact }: { impact: ScheduleImpact }) {
   </div>;
 }
 
-function NearbySuggestions({ path, api, action, onPropose, proposedStart }: SuggestionActions & {
-  path: string; api: ApiRequest; proposedStart?: string | null;
+function NearbySuggestions({ path, api, body, action, onPropose, proposedStart }: SuggestionActions & {
+  path: string; api: ApiRequest; body: OptionsBody; proposedStart?: string | null;
 }) {
-  const { data, error, refresh } = useResource<{ suggestions: MeetupSuggestion[]; total: number }>(`${path}/nearby`, api);
+  const { data, error, refresh, refreshing } = useTimeOptions<{ suggestions: MeetupSuggestion[]; total: number }>(path, api, { ...body, nearby: true });
   const suggestions = data?.suggestions.filter(suggestion => suggestion.start !== proposedStart) ?? [];
-  return <section className="results mt-5" aria-labelledby="nearby-title">
-    <div className="section-heading"><h2 id="nearby-title">Nearby Dates</h2>
+  const heading = useId();
+  return <section className="results mt-5" aria-labelledby={heading}>
+    <div className="section-heading"><h2 id={heading}>Nearby Dates</h2>
       <span className="hint">Up to 3 days before or after</span></div>
     {error && <RequestError onRetry={refresh}>{error}</RequestError>}
-    {!data && !error && <Loading />}
-    {data && (suggestions.length
+    {(!data || refreshing) && !error && <Loading />}
+    {data && !refreshing && !error && (suggestions.length
       ? <Suggestions suggestions={suggestions} total={data.total} action={action} onPropose={onPropose} />
       : <p className="note" role="status">{proposedStart ? 'No other nearby times fit your saved availability for the full meetup.'
         : 'No nearby times fit your saved availability for the full meetup.'}</p>)}

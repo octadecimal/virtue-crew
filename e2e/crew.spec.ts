@@ -3021,7 +3021,7 @@ app('Meetups keeps the list visible and the profile reminder can be dismissed fo
   await expect(reminder).toHaveCount(0);
   await page.getByLabel('Title', { exact: true }).fill('Schedule gate meetup');
   await page.getByLabel('Date', { exact: true }).fill(later);
-  await page.getByRole('button', { name: 'Propose this time' }).click();
+  await page.getByRole('region', { name: 'Selected dates' }).getByRole('button', { name: 'Propose this time' }).click();
   await expect(page).toHaveURL(`${app.origin}/meetups`);
   await expect(meetup).toBeVisible();
   await page.getByRole('navigation').getByRole('link', { name: 'My Free Time', exact: true }).click();
@@ -5866,10 +5866,13 @@ app('duplicating a meetup opens a fresh editable draft and requires a date', asy
   await expect(page.getByLabel('Duration (minutes)')).toHaveValue('75');
   const draftDate = page.getByLabel('Date', { exact: true });
   await expect(draftDate).toHaveValue('');
-  const propose = page.getByRole('button', { name: 'Propose this time' });
+  const nearby = page.getByRole('region', { name: 'Nearby Dates' });
+  const propose = page.getByRole('region', { name: 'Selected dates' }).getByRole('button', { name: 'Propose this time' });
   await expect(propose).toHaveCount(0);
+  await expect(nearby).toHaveCount(0);
   expect(await (await page.request.get(`${api}/meetups`)).json()).toHaveLength(1);
   await draftDate.fill(newDate);
+  await expect(nearby.getByRole('button', { name: 'Propose this time' })).toBeVisible();
   await page.getByLabel('Title', { exact: true }).fill('Another coffee');
   await page.getByLabel('Location', { exact: true }).fill('  Library  ');
   const submitted = page.waitForRequest(request => request.url() === `${api}/meetups` && request.method() === 'POST');
@@ -6009,7 +6012,7 @@ app('virtual meetup fields, confirmation errors, and join retry', async ({ app, 
     data: { weekly: [], windows: [{ start: start.toISOString(), end: end.toISOString() }] },
   })).toBeOK();
   await page.getByLabel('Duration (minutes)').fill('30');
-  await page.getByRole('button', { name: 'Propose this time' }).click();
+  await page.getByRole('region', { name: 'Selected dates' }).getByRole('button', { name: 'Propose this time' }).click();
   await expect(page).toHaveURL(`${origin}/meetups`);
   await page.getByRole('link', { name: /Virtual crew meetup/ }).click();
   await expect(page).toHaveURL(/\/meetups\/\d+$/);
@@ -6291,7 +6294,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
 
     await admin.goto(`${app.origin}${path}`);
     await expect(admin.getByText('2/2', { exact: true })).toBeVisible();
-    await admin.getByRole('button', { name: 'Propose this time' }).first().click();
+    await selectedDates.getByRole('button', { name: 'Propose this time' }).first().click();
 
     await expect(admin).toHaveURL(`${app.origin}/meetups`);
     const organizerRow = admin.getByRole('listitem').filter({ has: admin.getByRole('link', { name: new RegExp(meetup) }) });
@@ -6730,6 +6733,63 @@ app('creators can reschedule confirmed meetups and admins can edit their details
   }
 });
 
+app('nearby dates use the new and replacement meetup drafts and hide stale choices', async ({ app, page }) => {
+  const { origin } = app;
+  const date = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+  const requested = date(7);
+  const nearby = date(8);
+  const changedDate = date(9);
+  const title = 'Meet on a nearby date';
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${origin}/free-time`);
+  await saveWindow(page, nearby, '13:00', '14:30');
+  await page.goto(`${origin}/meetups/new`);
+  await page.getByLabel('Title', { exact: true }).fill(title);
+  await page.getByLabel('Date', { exact: true }).fill(requested);
+  const results = page.getByRole('region', { name: 'Nearby Dates' });
+  const propose = results.getByRole('button', { name: 'Propose this time' });
+  const duration = page.getByLabel('Duration (minutes)', { exact: true });
+  await expect(propose).toBeVisible();
+
+  const requestedLonger = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(`${origin}/api/meetups/time-options`, async route => {
+    const body = route.request().postDataJSON();
+    if (body.nearby && body.durationMinutes === 100) {
+      requestedLonger.resolve();
+      await release.promise;
+    }
+    await route.continue();
+  });
+  try {
+    await duration.fill('100');
+    await requestedLonger.promise;
+    await expect(propose).toHaveCount(0);
+  } finally {
+    release.resolve();
+  }
+  await expect(results.getByText(/no nearby times/i)).toBeVisible();
+  await duration.fill('60');
+  await propose.click();
+  await expect(page).toHaveURL(`${origin}/meetups`);
+  const meetup = page.getByRole('link', { name: new RegExp(title) });
+  await meetup.click();
+  const endpoint = page.url().replace('/meetups/', '/api/meetups/');
+  const added = await (await page.request.get(endpoint)).json();
+  expect(added).toMatchObject({ startDate: requested, endDate: requested, proposalVersion: 1 });
+  expect(added.proposedStart.slice(0, 10)).toBe(nearby);
+
+  await page.getByRole('button', { name: 'Propose another time' }).click();
+  await expect(results.getByText(/no other nearby times/i)).toBeVisible();
+  await page.getByLabel('Date', { exact: true }).fill(changedDate);
+  await duration.fill('75');
+  await expect(results.getByText('1/1', { exact: true })).toBeVisible();
+  await propose.click();
+  await expect(page).toHaveURL(`${origin}/meetups`);
+  expect(await (await page.request.get(endpoint)).json()).toMatchObject({ startDate: changedDate, endDate: changedDate,
+    durationMinutes: 75, proposalVersion: 2, proposedStart: added.proposedStart });
+});
+
 app('nearby dates load with the organizer’s time chooser and can be proposed', async ({ app, page }) => {
   const title = 'A nearby meetup';
   const requested = new Date(Date.now() + 7 * 86_400_000);
@@ -6742,9 +6802,12 @@ app('nearby dates load with the organizer’s time chooser and can be proposed',
   await expect(created).toBeOK();
   const { id } = await created.json();
   const path = `/meetups/${id}`;
-  await page.route('**/api/meetups/*/nearby', (route) => route.fulfill({
-    status: 503, json: { message: 'Nearby dates are temporarily unavailable.' },
-  }), { times: 1 });
+  let unavailable = true;
+  await page.route(`**/api${path}/time-options`, route => {
+    if (!unavailable || !route.request().postDataJSON().nearby) return route.fallback();
+    unavailable = false;
+    return route.fulfill({ status: 503, json: { message: 'Nearby dates are temporarily unavailable.' } });
+  });
   await page.goto(`${app.origin}${path}`);
 
   const results = page.getByRole('region', { name: 'Nearby Dates' });

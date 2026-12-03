@@ -199,11 +199,15 @@ function requireOrganizerVersion(meetup: Meetup, member: Member, version: unknow
   }
 }
 
-function proposalWindow(meetup: MeetupSchedule, value: unknown, nearby: unknown) {
+function requestsNearby(body: Record<string, unknown>) {
+  return body.nearby !== undefined && flag(body.nearby, 'Nearby');
+}
+
+function proposalWindow(meetup: MeetupSchedule, value: unknown, nearby: boolean) {
   const start = timestamp(value);
   if (start <= Date.now()) throw new BadRequestException('Choose a future start time.');
   const window = { start, end: start + meetup.duration_minutes * minute };
-  if (nearby !== undefined && flag(nearby, 'Nearby')) {
+  if (nearby) {
     if (!nearbyDateBounds(meetup).flat().some(bounds => within(window, bounds))) {
       throw new BadRequestException('Choose a time that fits on a nearby date.');
     }
@@ -308,12 +312,32 @@ async function saveProposal(db: EntityManager, meetup: Meetup, schedule: MeetupS
   });
 }
 
+async function nearbySuggestions(db: EntityManager, organizer: number, schedule: MeetupSchedule, meetup?: Meetup) {
+  const now = Date.now();
+  const duration = schedule.duration_minutes * minute;
+  const suggestions: Suggestion[] = [];
+  const dates = nearbyDateBounds(schedule).flat();
+  const { schedules, total, evaluate } = await scheduleCoverage(db, organizer,
+    { start: dates[0].start, end: dates[dates.length - 1].end }, meetup);
+  for (const bounds of dates) {
+    if (bounds.end <= now) continue;
+    const suggestion = bestDailySuggestion(schedules, bounds, organizer, duration, now);
+    if (suggestion) suggestions.push(suggestion);
+  }
+  suggestions.sort((a, b) => b.count - a.count || a.start - b.start);
+  return { total, suggestions: suggestions.slice(0, 3).map(suggestion => ({
+    ...suggestionDetails(suggestion), ...(currentTime(meetup) !== null && { impact: evaluate(suggestion).preview.impact }),
+  })) };
+}
+
 async function timeOptions(db: EntityManager, organizer: number, schedule: MeetupSchedule, body: Record<string, unknown>, meetup?: Meetup) {
+  const nearby = requestsNearby(body);
   if (body.start !== undefined) {
-    const window = proposalWindow(schedule, body.start, body.nearby);
+    const window = proposalWindow(schedule, body.start, nearby);
     const { evaluate } = await scheduleCoverage(db, organizer, window, meetup);
     return evaluate(window).preview;
   }
+  if (nearby) return nearbySuggestions(db, organizer, schedule, meetup);
   const bounds = dateBounds(schedule.start_date, schedule.end_date, schedule.planning_time_zone);
   const { schedules, total, evaluate } = await scheduleCoverage(db, organizer, bounds, meetup);
   const duration = schedule.duration_minutes * minute;
@@ -396,12 +420,15 @@ export class MeetupController implements OnModuleDestroy {
       const description = optionalDescription(body.description);
       const schedule = meetupSchedule(body, organizer);
       const acknowledged = availabilityAcknowledged(body);
-      const window = body.start === undefined ? null : proposalWindow(schedule, body.start, undefined);
+      const nearby = requestsNearby(body);
+      const window = body.start === undefined ? null : proposalWindow(schedule, body.start, nearby);
+      if (nearby && !window) throw new BadRequestException('Choose a time that fits on a nearby date.');
+      if (acknowledged && (!window || nearby)) {
+        throw new BadRequestException('Choose an exact time to acknowledge your availability.');
+      }
       if (window) {
         const { evaluate } = await scheduleCoverage(db, organizer.id, window);
         requireOrganizerAvailability(evaluate(window).preview.organizerFits, acknowledged);
-      } else if (acknowledged) {
-        throw new BadRequestException('Choose an exact time to acknowledge your availability.');
       }
       const type = body.meetupType === undefined ? 'inPerson' : meetupType(body.meetupType);
       const meetingSpot = type === 'virtual' ? null : optionalMeetingSpot(body.meetingSpot);
@@ -617,21 +644,7 @@ export class MeetupController implements OnModuleDestroy {
     return this.accounts.asMember(request, async (db, member) => {
       const meetup = await findMeetup(db, meetupId);
       if (meetup.organizer_id !== member.id) throw new ForbiddenException('Only the organizer can look for nearby dates.');
-      const now = Date.now();
-      const duration = meetup.duration_minutes * minute;
-      const suggestions: Suggestion[] = [];
-      const dates = nearbyDateBounds(meetup).flat();
-      const { schedules, total, evaluate } = await scheduleCoverage(db, member.id,
-        { start: dates[0].start, end: dates[dates.length - 1].end }, meetup);
-      for (const bounds of dates) {
-        if (bounds.end <= now) continue;
-        const suggestion = bestDailySuggestion(schedules, bounds, member.id, duration, now);
-        if (suggestion) suggestions.push(suggestion);
-      }
-      suggestions.sort((a, b) => b.count - a.count || a.start - b.start);
-      return { total, suggestions: suggestions.slice(0, 3).map(suggestion => ({
-        ...suggestionDetails(suggestion), ...(currentTime(meetup) !== null && { impact: evaluate(suggestion).preview.impact }),
-      })) };
+      return nearbySuggestions(db, member.id, meetup, meetup);
     });
   }
 
@@ -711,8 +724,9 @@ export class MeetupController implements OnModuleDestroy {
       requireOrganizerVersion(meetup, member, body.proposalVersion);
       const acknowledged = availabilityAcknowledged(body);
       const schedule = meetupSchedule(body, member, meetup);
-      const window = proposalWindow(schedule, body.start, body.nearby);
-      if (acknowledged && body.nearby === true) {
+      const nearby = requestsNearby(body);
+      const window = proposalWindow(schedule, body.start, nearby);
+      if (acknowledged && nearby) {
         throw new BadRequestException('Choose an exact time to acknowledge your availability.');
       }
       if (window.start === currentTime(meetup) && schedule.duration_minutes === meetup.duration_minutes) {
