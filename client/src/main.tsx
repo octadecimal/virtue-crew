@@ -97,6 +97,7 @@ function App() {
         <Route path="/crew/:id" element={<CrewMember />} />
         <Route path="/chat" element={<Chat />}>
           <Route index element={<ChatConversation />} />
+          <Route path="announcements" element={<ChatConversation />} />
           <Route path="dm/:memberId" element={<ChatConversation />} />
         </Route>
         <Route path="/profile" element={<Profile />} />
