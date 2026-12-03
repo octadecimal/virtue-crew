@@ -3214,18 +3214,46 @@ app('Free Time adds editable presets without replacing same-day windows', async 
 
   await page.goto(origin + '/free-time');
   const summary = page.getByRole('region', { name: 'Weekly Schedule Summary' });
-  const presets = page.getByRole('group', { name: 'Add weekly hours from a preset' });
+  const presets = page.getByRole('group', { name: 'Templates', exact: true });
   const weekday = presets.getByRole('button', { name: 'Weekday Evenings' });
   const weekend = presets.getByRole('button', { name: 'Weekend Mornings' });
-  for (const width of [390, 800]) {
+  const layouts = new Set<boolean>();
+  for (const { width, inlineSize } of [{ width: 320 }, { width: 390 }, { width: 800 }, { width: 800, inlineSize: 240 }]) {
     await page.setViewportSize({ width, height: 844 });
+    if (inlineSize) await presets.evaluate((element, size) => { element.style.inlineSize = `${size}px`; }, inlineSize);
+    await expect(presets.getByText('Templates', { exact: true })).toBeVisible();
+    await expect(presets.getByText('Add a starting point, then adjust the days and times.', { exact: true })).toBeVisible();
     const [group, first, second] = await Promise.all([presets, weekday, weekend].map(boundingBox));
+    const gaps = await weekday.evaluate(element => {
+      const row = element.parentElement!;
+      const style = getComputedStyle(row);
+      const scale = row.getBoundingClientRect().width / parseFloat(style.width);
+      return { column: parseFloat(style.columnGap) * scale, row: parseFloat(style.rowGap) * scale };
+    });
     expect(first.x).toBe(group.x);
-    expect(second.x + second.width).toBe(group.x + group.width);
-    expect(first.width).toBeCloseTo(second.width, 0);
-    if (width === 390) expect(second.y).toBeGreaterThan(first.y);
-    else expect(second.y).toBe(first.y);
+    for (const button of [first, second]) {
+      expect(button.height).toBeGreaterThanOrEqual(44);
+      expect(button.width).toBeLessThan(group.width);
+      expect(button.x + button.width).toBeLessThanOrEqual(group.x + group.width);
+    }
+    const fits = first.width + second.width + gaps.column <= group.width;
+    layouts.add(fits);
+    if (fits) {
+      expect(second.y).toBe(first.y);
+      expect(second.x - (first.x + first.width)).toBeCloseTo(gaps.column, 1);
+      expect(second.x + second.width).toBeLessThan(group.x + group.width);
+    } else {
+      expect(second.x).toBe(group.x);
+      expect(second.y - (first.y + first.height)).toBeCloseTo(gaps.row, 1);
+    }
+    for (const button of [weekday, weekend]) {
+      await expect(button).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(button).toHaveCSS('font-weight', '400');
+    }
+    expect(await presets.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   }
+  expect(layouts.size).toBe(2);
+  await presets.evaluate(element => element.style.removeProperty('inline-size'));
   const first = page.getByRole('group', { name: 'Weekly window 1', exact: true });
   const second = page.getByRole('group', { name: 'Weekly window 2', exact: true });
   const preset = page.getByRole('group', { name: 'Weekly window 3', exact: true });
