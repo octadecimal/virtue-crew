@@ -764,6 +764,7 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
   const admin = await adminDevice.newPage();
   const member = await memberDevice.newPage();
   await member.addInitScript(() => {
+    Math.random = () => .99;
     window.chatSmoothScrolls = 0;
     const scrollTo = Element.prototype.scrollTo;
     Element.prototype.scrollTo = function (this: Element, ...args: [options?: ScrollToOptions] | [x: number, y: number]) {
@@ -1708,7 +1709,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
   const phone = { viewport: { width: 320, height: 660 }, hasTouch: true, isMobile: true };
   const mobile = await browser.newContext(phone);
   const moderator = await browser.newContext(phone);
-  await mobile.addInitScript(() => { Math.random = () => .99; });
+  await mobile.addInitScript(() => { Math.random = () => .6; });
   const { origin } = app;
 
   async function expectActionRow(sheet: Locator, labels: string[]) {
@@ -7022,7 +7023,7 @@ app('installation tip is shared across pages, expires, and detects iPad desktop 
   });
   await page.goto(`${app.origin}/chat`);
   const tip = page.getByRole('region', { name: 'Install Virtue Crew' });
-  expect(parseFloat(await tip.evaluate(node => getComputedStyle(node).paddingTop))).toBeGreaterThanOrEqual(10);
+  await expect(tip.getByRole('button', { name: 'Dismiss installation tip' })).toHaveCSS('min-height', '44px');
   await tip.getByRole('button', { name: 'You can install Virtue Crew on your device.' }).click();
   const dialog = page.getByRole('dialog', { name: 'Install Virtue Crew' });
   await expect(dialog.getByText(/tap Share/)).toBeVisible();

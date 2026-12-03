@@ -238,7 +238,11 @@
   }
 
   .chat-surface > .contextual-reminder {
-    @apply shrink-0 items-center gap-3 px-4 py-3 text-xs;
+    @apply shrink-0 items-center gap-1 px-2 py-0 pl-3 text-xs;
+  }
+
+  .chat-surface > .contextual-reminder > .button.icon {
+    @apply size-[44px] min-h-[44px];
   }
 
   #root:has(> .chat-page) {
