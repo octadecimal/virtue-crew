@@ -66,30 +66,30 @@ export function InstallReminder({ onDismiss }: { onDismiss: () => void }) {
   return <>
     <section className="contextual-reminder" aria-label="Install Virtue Crew">
       <div>
-        <p>Tip: Install Virtue Crew on your device for quick access.</p>
+        <p>Install Virtue Crew on your device.</p>
         <Button variant="quiet" className="mt-3" onClick={() => dialog.current?.showModal()}>Show me how</Button>
       </div>
       <Button variant="quiet icon" aria-label="Dismiss installation tip" onClick={onDismiss}><X size={17} aria-hidden="true" /></Button>
     </section>
     <dialog className="dialog" ref={dialog} aria-labelledby={heading}>
       <h2 id={heading} className="text-lg font-semibold">Install Virtue Crew</h2>
-      {platform === 'ios' ? <ol className="mt-4 list-decimal space-y-3 pl-5">
-        <li>Open this page in Safari and tap Share (the square with an up arrow; look under … if needed).</li>
-        <li>Tap Add to Home Screen. Leave Open as Web App on if offered, then tap Add.</li>
+      {platform === 'ios' ? <ol className="mt-4 list-decimal space-y-3 pl-5 text-muted marker:font-semibold marker:text-primary">
+        <li>Open this page in <strong className="font-semibold text-primary">Safari</strong> and tap <strong className="font-semibold text-primary">Share</strong> (the square with an up arrow; look under … if needed).</li>
+        <li>Tap <strong className="font-semibold text-primary">Add to Home Screen</strong>. Leave <strong className="font-semibold text-primary">Open as Web App</strong> on if offered, then tap <strong className="font-semibold text-primary">Add</strong>.</li>
         <li>Open Virtue Crew from the new Home Screen icon.</li>
-      </ol> : platform === 'android' ? <ol className="mt-4 list-decimal space-y-3 pl-5">
-        <li>Open this page in Chrome and tap ….</li>
-        <li>Tap Install and create shortcut, then Install (on older versions, tap Add to Home Screen).</li>
+      </ol> : platform === 'android' ? <ol className="mt-4 list-decimal space-y-3 pl-5 text-muted marker:font-semibold marker:text-primary">
+        <li>Open this page in <strong className="font-semibold text-primary">Chrome</strong> and tap ….</li>
+        <li>Tap <strong className="font-semibold text-primary">Install and create shortcut</strong>, then <strong className="font-semibold text-primary">Install</strong> (on older versions, tap <strong className="font-semibold text-primary">Add to Home Screen</strong>).</li>
         <li>Open Virtue Crew from the new icon.</li>
-      </ol> : safari && /Mac/i.test(navigator.platform) ? <ol className="mt-4 list-decimal space-y-3 pl-5">
-        <li>In Safari on macOS Sonoma or later, choose File &gt; Add to Dock.</li>
+      </ol> : safari && /Mac/i.test(navigator.platform) ? <ol className="mt-4 list-decimal space-y-3 pl-5 text-muted marker:font-semibold marker:text-primary">
+        <li>In <strong className="font-semibold text-primary">Safari</strong> on macOS Sonoma or later, choose <strong className="font-semibold text-primary">File</strong> &gt; <strong className="font-semibold text-primary">Add to Dock</strong>.</li>
         <li>Open Virtue Crew from the new Dock icon.</li>
-      </ol> : <ol className="mt-4 list-decimal space-y-3 pl-5">
-        <li>Open this page in Chrome.</li>
-        <li>Choose … &gt; Cast, save, and share &gt; Install page as app, or use the Install icon in the address bar.</li>
+      </ol> : <ol className="mt-4 list-decimal space-y-3 pl-5 text-muted marker:font-semibold marker:text-primary">
+        <li>Open this page in <strong className="font-semibold text-primary">Chrome</strong>.</li>
+        <li>Choose … &gt; <strong className="font-semibold text-primary">Cast, save, and share</strong> &gt; <strong className="font-semibold text-primary">Install page as app</strong>, or use the <strong className="font-semibold text-primary">Install</strong> icon in the address bar.</li>
         <li>Open Virtue Crew from the new app icon.</li>
       </ol>}
-      <p className="mt-4">Turn on notifications separately in <Link to="/profile#notifications" className="text-link" onClick={() => dialog.current?.close()}>Notification settings</Link>.</p>
+      <p className="mt-4 text-sm text-muted">Turn on notifications separately in <Link to="/profile#notifications" className="text-link font-medium text-primary" onClick={() => dialog.current?.close()}>Notification settings</Link>.</p>
       <form method="dialog" className="dialog-actions"><Button type="submit" variant="quiet">Close</Button></form>
     </dialog>
   </>;
