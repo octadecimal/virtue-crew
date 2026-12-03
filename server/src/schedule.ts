@@ -70,6 +70,22 @@ export function wallMinute(instant: number, timeZone: string) {
   return Math.floor((instant + offsetAt(instant, timeZone)) / minute) * minute;
 }
 
+export function clockMinute(time: string) {
+  return Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+}
+
+export function localClockMinute(instant: number, timeZone: string) {
+  return ((wallMinute(instant, timeZone) % day + day) % day) / minute;
+}
+
+export function inQuietHours(instant: number, timeZone: string, from: string | null, until: string | null) {
+  if (from === null || until === null) return 0;
+  const local = localClockMinute(instant, timeZone);
+  const start = clockMinute(from);
+  const end = clockMinute(until);
+  return Number(start < end ? local >= start && local < end : local >= start || local < end);
+}
+
 export function dateBounds(startDate: unknown, endDate: unknown, timeZone: string) {
   const start = utcDate(startDate);
   const end = utcDate(endDate);

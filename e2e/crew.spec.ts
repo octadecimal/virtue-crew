@@ -642,7 +642,7 @@ withApp('the weekly notification prompt waits for the beta notice and opens chec
   await expect(page.getByRole('heading', { name: 'Notifications', exact: true })).toBeFocused();
   const checkIn = page.getByRole('switch', { name: 'Daily check-in reminders' });
   await expect(checkIn).not.toBeChecked();
-  await expect(checkIn).toHaveAccessibleDescription('Reminders to check in with your crew at 8:30 am and 6:30 pm in your local time.');
+  await expect(checkIn).toHaveAccessibleDescription('Two reminders to check in with your crew each day. Choose the times in Notification Timing.');
 
   const response = page.waitForResponse(`${origin}/api/notifications/prompt`);
   await page.goto(`${origin}/crew`);
@@ -3075,7 +3075,7 @@ async function expectNotificationDescriptions(page: Page, settings: Locator) {
     ['Confirmed meetup updates', /confirmed or canceled.*time or meeting spot changes/i],
     ['RSVPs for meetups I organize', /adds, changes, or removes an RSVP/i],
     ['Starting-soon reminders (1 hour)', /one hour before confirmed meetups you organize.*can make it.*maybe/i],
-    ['Daily check-in reminders', /8:30 am and 6:30 pm in your local time/i],
+    ['Daily check-in reminders', /two reminders to check in with your crew each day/i],
   ] as const) {
     await expect(settings.getByRole('switch', { name: label, exact: true })).toHaveAccessibleDescription(description);
     await expect(settings.getByText(description)).toBeVisible();
@@ -3455,7 +3455,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await resume.click();
   await expect(heading).toHaveText('Notifications');
   await expect(heading).toHaveAccessibleDescription('Step 9 of 9');
-  await expect(page.getByRole('switch')).toHaveCount(10);
+  await expect(page.getByRole('switch')).toHaveCount(11);
   await expectNotificationDescriptions(page, page.getByRole('region', { name: 'Notifications', exact: true }));
   await expect(page.getByRole('switch', { checked: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Finish setup', exact: true }).click();
@@ -3959,7 +3959,7 @@ app('notification switches request permission only when enabled and save device 
   const direct = settings.getByRole('switch', { name: 'Direct messages', exact: true });
   const reminders = settings.getByRole('switch', { name: 'Starting-soon reminders (1 hour)', exact: true });
   const mentions = settings.getByRole('switch', { name: 'Chat mentions', exact: true });
-  await expect(settings.getByRole('switch')).toHaveCount(10, { timeout: 3000 });
+  await expect(settings.getByRole('switch')).toHaveCount(11, { timeout: 3000 });
   await expectNotificationDescriptions(page, settings);
   await expect(settings.getByRole('switch', { checked: true })).toHaveCount(0);
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
@@ -4151,6 +4151,53 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await settings.getByRole('switch', { name: 'Direct messages', exact: true }).click();
   await expect(checked).toHaveCount(9);
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
+  const timing = settings.getByRole('group', { name: 'Notification Timing' });
+  await expect(timing.getByText(/This Device.*America\/Chicago/)).toBeVisible();
+  const quiet = timing.getByRole('switch', { name: 'Quiet Hours' });
+  await expect(quiet).not.toBeChecked();
+  await quiet.click();
+  await expect(timing.getByLabel('From', { exact: true })).toHaveValue('22:00');
+  await expect(timing.getByLabel('Until', { exact: true })).toHaveValue('08:00');
+  await timing.getByLabel('First Check-in Time').fill('09:15');
+  await timing.getByLabel('Second Check-in Time').fill('09:15');
+  await expect(timing).toHaveAttribute('data-release-editing', 'true');
+  await timing.getByRole('button', { name: 'Save Timing' }).click();
+  await expect(timing.getByRole('status')).toContainText(/different/i);
+  await expect(timing.getByLabel('First Check-in Time')).toHaveValue('09:15');
+  await timing.getByLabel('Second Check-in Time').fill('19:45');
+  await timing.getByRole('button', { name: 'Save Timing' }).click();
+  await expect(timing.getByRole('status')).toHaveText('Notification timing saved.');
+  await expect(timing).not.toHaveAttribute('data-release-editing');
+  await expect(page).toHaveURL(/\/setup$/);
+  await page.reload();
+  await expect(quiet).toBeChecked();
+  await expect(timing.getByLabel('First Check-in Time')).toHaveValue('09:15');
+  await timing.getByRole('button', { name: '1 Hour', exact: true }).click();
+  await expect(timing.getByText(/Paused until .+America\/Chicago/)).toBeVisible();
+  await timing.getByRole('button', { name: 'Resume Now' }).click();
+  await expect(timing.getByText(/Paused until/)).toHaveCount(0);
+  // The pause duration is measured by the server even if the device clock runs ahead.
+  await page.clock.setFixedTime(new Date(Date.now() + 5 * 60_000));
+  await timing.getByRole('button', { name: '24 Hours', exact: true }).click();
+  await expect(timing.getByText(/Paused until .+America\/Chicago/)).toBeVisible();
+  await page.reload();
+  await expect(timing.getByText(/Paused until .+America\/Chicago/)).toBeVisible();
+  await expect(disable).toHaveAccessibleDescription('Turning off all notifications resets timing on this device.');
+  await disable.click();
+  await expect(settings.getByText('Notifications are off. Timing was reset.')).toBeVisible();
+  await enable.click();
+  await expect(quiet).not.toBeChecked();
+  await expect(timing.getByLabel('First Check-in Time')).toHaveValue('08:30');
+  await disable.click();
+  await expect(settings.getByText('Notifications are off. Timing was reset.')).toBeVisible();
+  await settings.getByRole('switch', { name: 'Direct messages', exact: true }).click();
+  await expect(timing.getByLabel('First Check-in Time')).toBeDisabled();
+  await quiet.click();
+  await timing.getByRole('button', { name: 'Save Timing' }).click();
+  await expect(timing.getByRole('status')).toHaveText('Notification timing saved.');
+  await settings.getByRole('switch', { name: 'Direct messages', exact: true }).click();
+  await expect(settings.getByText('Notifications are off. Timing was reset.')).toBeVisible();
+  await expect(quiet).not.toBeChecked();
   await page.close();
 });
 

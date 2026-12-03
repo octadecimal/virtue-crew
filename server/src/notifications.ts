@@ -11,7 +11,7 @@ import { Database } from './database';
 import { flag, object } from './input';
 import { blockedPair, isBlocked } from './member-boundaries';
 import { rootUsername } from './root-admin';
-import { day, legacyTimeZone, minute, optionalTimeZone, wallMinute } from './schedule';
+import { clockMinute, day, legacyTimeZone, localClockMinute, minute, optionalTimeZone, wallMinute } from './schedule';
 
 const categories = ['direct', 'crew', 'mention', 'reaction', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin'] as const;
 export type NotificationCategory = typeof categories[number];
@@ -28,7 +28,6 @@ const groupWindow = 10_000;
 const maxAttempts = 4;
 const leaseDuration = 30_000;
 const requestTimeout = 8_000;
-const checkinMinutes = [8 * 60 + 30, 18 * 60 + 30];
 const checkinWindow = 10 * minute;
 
 const groupedDeviceJob = "category IN ('crew', 'rsvp', 'reminder') AND subscription_id IS NOT NULL";
@@ -41,6 +40,42 @@ const optedIn = `EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value IN ($
 const checkinOptedIn = "EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = 'checkin')";
 const eligibleJob = `${eligibleDevice} AND (CASE WHEN j.category = 'test' THEN ${optedIn}
   ELSE EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = j.category) END)`;
+
+// Check the due instant as well as the current instant so delayed polls and retries do not replay alerts.
+const timingSuppressed = `(COALESCE(p.snooze_until > j.deliver_at, 0)
+  OR in_quiet_hours(j.deliver_at, p.time_zone, p.quiet_from, p.quiet_until)
+  OR in_quiet_hours(?, p.time_zone, p.quiet_from, p.quiet_until))`;
+
+function clockTime(value: unknown) {
+  if (typeof value !== 'string' || value.length !== 5 || !/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value)) {
+    throw new BadRequestException('Enter a valid time in HH:mm format.');
+  }
+  return value;
+}
+
+function quietHours(value: unknown) {
+  if (value === null) return null;
+  const { from, until } = object(value);
+  const start = clockTime(from);
+  const end = clockTime(until);
+  if (start === end) throw new BadRequestException('Quiet Hours must start and end at different times.');
+  return { from: start, until: end };
+}
+
+function checkinTimes(value: unknown): [string, string] {
+  if (!Array.isArray(value) || value.length !== 2) throw new BadRequestException('Choose two check-in times.');
+  const [first, second] = value.map(clockTime);
+  if (first === second) throw new BadRequestException('Choose two different check-in times.');
+  return [first, second];
+}
+
+function snoozeUntil(value: unknown, now: number) {
+  if (value === null) return null;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= now || value > now + day) {
+    throw new BadRequestException('Choose a future pause of up to 24 hours.');
+  }
+  return value;
+}
 
 function endpoint(value: unknown) {
   if (typeof value === 'string' && value.length <= 4096) {
@@ -185,16 +220,37 @@ export async function invalidateNotifications(db: EntityManager, tag: string, ca
     [tag, JSON.stringify(cancel)]);
 }
 
-interface Device {
+interface CheckinSchedule {
+  time_zone: string;
+  checkin_first: string;
+  checkin_second: string;
+}
+
+interface Device extends CheckinSchedule {
   id: number;
   session_hash: string;
   categories: string;
+  quiet_from: string | null;
+  quiet_until: string | null;
+  snooze_until: number | null;
+}
+
+function deviceStatus(device: Device) {
+  const { quiet_from, quiet_until, checkin_first, checkin_second, snooze_until } = device;
+  return {
+    categories: JSON.parse(device.categories) as NotificationCategory[],
+    timing: {
+      quietHours: quiet_from !== null && quiet_until !== null ? { from: quiet_from, until: quiet_until } : null,
+      checkinTimes: [checkin_first, checkin_second],
+      snoozeUntil: snooze_until !== null && snooze_until > Date.now() ? snooze_until : null,
+    },
+  };
 }
 
 async function registeredDevice(db: EntityManager, url: string) {
   const now = Date.now();
   const [device] = await db.query<Device[]>(`
-    SELECT p.id, p.session_hash, p.categories ${deviceJoins} WHERE p.endpoint = ? AND ${activeDevice}
+    SELECT p.* ${deviceJoins} WHERE p.endpoint = ? AND ${activeDevice}
   `, [url, now, now]);
   return device;
 }
@@ -307,47 +363,113 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
       await tx.query('DELETE FROM push_jobs WHERE expires_at <= ? OR (attempts >= ? AND available_at <= ?)',
         [now, maxAttempts, now]);
       await this.queueCheckin(tx, now);
-      const reminders = await tx.query<(JobContent & { id: number })[]>(`
-        SELECT * FROM push_jobs WHERE subscription_id IS NULL AND available_at <= ? ORDER BY available_at LIMIT 100
-      `, [now]);
-      for (const reminder of reminders) {
-        await queueDevices(tx, reminder, now);
-        await tx.query('DELETE FROM push_jobs WHERE id = ?', [reminder.id]);
-      }
+      await this.expandReminders(tx, now);
+      await this.discardSuppressed(tx, now);
     }));
     const results = await Promise.allSettled(Array.from({ length: 4 }, () => this.drain()));
     const failure = results.find(result => result.status === 'rejected');
     if (failure) throw failure.reason;
   }
 
-  private async queueCheckin(tx: EntityManager, now: number) {
-    // The current delivery transaction removed ineligible subscriptions before reaching this step.
-    const zones = await tx.query<{ time_zone: string }[]>(`
-      SELECT DISTINCT p.time_zone FROM push_subscriptions p WHERE ${checkinOptedIn}
-    `);
-    for (const { time_zone } of zones) {
-      const localNow = wallMinute(now, time_zone);
-      const date = Math.floor(localNow / day) * day;
-      const localSlot = checkinMinutes.map(time => date + time * minute)
-        .find(time => localNow >= time && localNow < time + checkinWindow);
-      if (localSlot === undefined) continue;
-
-      const slot = Math.floor(now / minute) * minute - (localNow - localSlot);
-      const tag = `checkin-${slot}`;
-      const payload: NotificationPayload = {
-        title: 'Daily check-in', body: 'Take a moment to check in with your crew.', url: '/chat', tag,
-      };
-      // Keep the local slot per session so time zone changes and subscription replacement cannot replay it.
-      const unclaimed = `FROM push_subscriptions p WHERE p.time_zone = ? AND ${checkinOptedIn}
-        AND NOT EXISTS (SELECT 1 FROM push_checkin_slots c WHERE c.session_hash = p.session_hash AND c.slot = ?)`;
-      await tx.query(`
-        INSERT INTO push_jobs(subscription_id, member_id, category, tag, payload, deliver_at, expires_at, available_at)
-        SELECT p.id, p.member_id, 'checkin', ?, json_set(?, '$.memberId', p.member_id), ?, ?, ? ${unclaimed}
-      `, [tag, JSON.stringify(payload), slot, slot + checkinWindow, now, time_zone, localSlot]);
-      await tx.query(`
-        INSERT INTO push_checkin_slots(session_hash, slot) SELECT p.session_hash, ? ${unclaimed}
-      `, [localSlot, time_zone, localSlot]);
+  private async expandReminders(tx: EntityManager, now: number, deviceId?: number) {
+    const reminders = await tx.query<(JobContent & { id: number })[]>(`
+      SELECT * FROM push_jobs WHERE subscription_id IS NULL AND available_at <= ?
+      ${deviceId === undefined ? '' : 'AND member_id = (SELECT member_id FROM push_subscriptions WHERE id = ?)'} ORDER BY available_at
+      ${deviceId === undefined ? 'LIMIT 100' : ''}
+    `, deviceId === undefined ? [now] : [now, deviceId]);
+    for (const reminder of reminders) {
+      await queueDevices(tx, reminder, now);
+      await tx.query('DELETE FROM push_jobs WHERE id = ?', [reminder.id]);
     }
+  }
+
+  private async discardSuppressed(tx: EntityManager, now: number, deviceId?: number) {
+    await tx.query(`DELETE FROM push_jobs WHERE id IN (
+      SELECT j.id FROM push_subscriptions p JOIN push_jobs j ON j.subscription_id = p.id
+      WHERE j.deliver_at <= ? AND (p.quiet_from IS NOT NULL OR p.snooze_until IS NOT NULL)
+        AND ${timingSuppressed} ${deviceId === undefined ? '' : 'AND p.id = ?'}
+    )`, deviceId === undefined ? [now, now] : [now, now, deviceId]);
+  }
+
+  private async queueCheckin(tx: EntityManager, now: number, deviceId?: number) {
+    const subscribed = `FROM push_subscriptions p WHERE ${checkinOptedIn} ${deviceId === undefined ? '' : 'AND p.id = ?'}`;
+    const filter = deviceId === undefined ? [] : [deviceId];
+    const schedules = await tx.query<CheckinSchedule[]>(`
+      SELECT DISTINCT p.time_zone, p.checkin_first, p.checkin_second ${subscribed}
+    `, filter);
+    for (const { time_zone, checkin_first, checkin_second } of schedules) {
+      const localNow = wallMinute(now, time_zone);
+      for (const time of [checkin_first, checkin_second]) {
+        const elapsed = ((localNow - clockMinute(time) * minute) % day + day) % day;
+        if (elapsed >= checkinWindow) continue;
+        const localSlot = localNow - elapsed;
+        const slot = Math.floor(now / minute) * minute - elapsed;
+        const tag = `checkin-${slot}`;
+        const payload: NotificationPayload = {
+          title: 'Daily check-in', body: 'Take a moment to check in with your crew.', url: '/chat', tag,
+        };
+        // Record the local slot even if delivery is suppressed or the wall time repeats.
+        const unclaimed = `${subscribed} AND p.time_zone = ? AND p.checkin_first = ? AND p.checkin_second = ?
+          AND NOT EXISTS (SELECT 1 FROM push_checkin_slots c WHERE c.session_hash = p.session_hash AND c.slot = ?)`;
+        const match = [...filter, time_zone, checkin_first, checkin_second, localSlot];
+        await tx.query(`
+          INSERT INTO push_jobs(subscription_id, member_id, category, tag, payload, deliver_at, expires_at, available_at)
+          SELECT p.id, p.member_id, 'checkin', ?, json_set(?, '$.memberId', p.member_id), ?, ?, ? ${unclaimed}
+        `, [tag, JSON.stringify(payload), slot, slot + checkinWindow, now, ...match]);
+        await tx.query(`
+          INSERT INTO push_checkin_slots(session_hash, slot) SELECT p.session_hash, ? ${unclaimed}
+        `, [localSlot, ...match]);
+      }
+    }
+  }
+
+  async updateTiming(db: EntityManager, device: Device, body: Record<string, unknown>, now: number) {
+    const quiet = body.quietHours === undefined ? undefined : quietHours(body.quietHours);
+    const times = body.checkinTimes === undefined ? undefined : checkinTimes(body.checkinTimes);
+    let snooze = device.snooze_until;
+    if (body.pauseHours !== undefined) {
+      const hours = body.pauseHours;
+      if ((hours !== 1 && hours !== 24) || body.snoozeUntil !== undefined) {
+        throw new BadRequestException('Choose a one-hour or 24-hour pause.');
+      }
+      snooze = now + hours * hour;
+    } else if (body.snoozeUntil !== undefined) {
+      snooze = snoozeUntil(body.snoozeUntil, now);
+    } else if (quiet === undefined && times === undefined) {
+      throw new BadRequestException('Choose a notification timing setting.');
+    }
+    const [first, second] = times ?? [device.checkin_first, device.checkin_second];
+    // Consume a due slot under the old settings before a change can make it eligible again.
+    await this.queueCheckin(db, now, device.id);
+    await this.expandReminders(db, now, device.id);
+    await this.discardSuppressed(db, now, device.id);
+    if (first !== device.checkin_first || second !== device.checkin_second) {
+      const localNow = wallMinute(now, device.time_zone);
+      for (const time of [first, second]) {
+        if ([device.checkin_first, device.checkin_second].includes(time)) continue;
+        const elapsed = ((localNow - clockMinute(time) * minute) % day + day) % day;
+        // Newly selected times start prospectively instead of creating catch-up alerts.
+        if (elapsed < checkinWindow) {
+          await db.query(`INSERT OR IGNORE INTO push_checkin_slots(session_hash, slot)
+            SELECT session_hash, ? FROM push_subscriptions WHERE id = ?`, [localNow - elapsed, device.id]);
+        }
+      }
+      const pending = await db.query<{ id: number; deliver_at: number }[]>(
+        "SELECT id, deliver_at FROM push_jobs WHERE subscription_id = ? AND category = 'checkin'", [device.id],
+      );
+      const validMinutes = [clockMinute(first), clockMinute(second)];
+      for (const job of pending) {
+        if (!validMinutes.includes(localClockMinute(job.deliver_at, device.time_zone))) {
+          await db.query('DELETE FROM push_jobs WHERE id = ?', [job.id]);
+        }
+      }
+    }
+    const [saved] = await db.query<Device[]>(`
+      UPDATE push_subscriptions SET quiet_from = ?, quiet_until = ?, checkin_first = ?, checkin_second = ?, snooze_until = ?
+      WHERE id = ? RETURNING *
+    `, [quiet === undefined ? device.quiet_from : quiet?.from ?? null,
+      quiet === undefined ? device.quiet_until : quiet?.until ?? null, first, second, snooze, device.id]);
+    return deviceStatus(saved);
   }
 
   private async drain() {
@@ -408,7 +530,8 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
         const [current] = await db.query<{ id: number }[]>(`
           SELECT j.id ${deviceJoins} JOIN push_jobs j ON j.subscription_id = p.id
           WHERE j.id = ? AND j.version = ? AND j.expires_at > ? AND ${eligibleJob} AND ${chatEligible}
-        `, [...match, now, ...this.deviceParams(now)]);
+            AND NOT ${timingSuppressed}
+        `, [...match, now, ...this.deviceParams(now), now]);
         if (this.stopping) return;
         if (!current || (job.category === 'direct' && job.chat_peer_id != null &&
           this.isDirectFocused(job.session_hash, job.chat_peer_id))) {
@@ -470,7 +593,7 @@ export class NotificationController {
       const device = await registeredDevice(db, endpoint(object(raw).endpoint));
       if (!device) return { categories: [] };
       if (device.session_hash !== sessionHash(request)) return { categories: [], occupied: true };
-      return { categories: JSON.parse(device.categories) as NotificationCategory[] };
+      return deviceStatus(device);
     });
   }
 
@@ -483,6 +606,22 @@ export class NotificationController {
       }
       return this.notifications.claimPrompt(db, member.id);
     });
+  }
+
+  @Post('timing')
+  @HttpCode(200)
+  timing(@Req() request: Request, @Body() raw: unknown) {
+    return this.accounts.asMember(request, async (db, member) => {
+      if (request.get('X-Notification-Member-Id') !== String(member.id)) {
+        throw new ConflictException('The signed-in account changed.');
+      }
+      const body = object(raw);
+      const device = await registeredDevice(db, endpoint(body.endpoint));
+      if (!device || device.session_hash !== sessionHash(request)) {
+        throw new ConflictException('Turn on notifications on this device before changing timing.');
+      }
+      return this.notifications.updateTiming(db, device, body, Date.now());
+    }, { transaction: true });
   }
 
   @Post('preferences')
@@ -503,33 +642,35 @@ export class NotificationController {
       if (device && device.session_hash !== hash) {
         throw new ConflictException('This browser has a push subscription for another session.');
       }
-      const current = device ? JSON.parse(device.categories) as NotificationCategory[] : [];
+      const [previous] = await db.query<Device[]>(
+        'SELECT * FROM push_subscriptions WHERE session_hash = ? AND member_id = ?', [hash, member.id],
+      );
+      const current = previous ? JSON.parse(previous.categories) as NotificationCategory[] : [];
       const selected = categories.filter(option => (category === 'all' || option === category) ? enabled : current.includes(option));
       if (!selected.length) {
-        await db.query('DELETE FROM push_subscriptions WHERE session_hash = ? AND endpoint = ?', [hash, incoming.endpoint]);
+        await db.query('DELETE FROM push_subscriptions WHERE session_hash = ? AND member_id = ?', [hash, member.id]);
         return { categories: selected };
       }
       if (incoming.expiresAt !== null && incoming.expiresAt <= Date.now()) {
         throw new BadRequestException('The browser push subscription has expired.');
       }
-      const [previous] = timeZone ? [] : await db.query<{ time_zone: string }[]>(
-        'SELECT time_zone FROM push_subscriptions WHERE session_hash = ?', [hash],
-      );
       await db.query('DELETE FROM push_subscriptions WHERE endpoint = ? AND session_hash <> ?', [incoming.endpoint, hash]);
       await db.query('DELETE FROM push_subscriptions WHERE session_hash = ? AND endpoint <> ?', [hash, incoming.endpoint]);
       await db.query(`DELETE FROM push_jobs WHERE subscription_id IN
         (SELECT id FROM push_subscriptions WHERE endpoint = ? AND (p256dh <> ? OR auth <> ?))`,
         [incoming.endpoint, incoming.p256dh, incoming.auth]);
-      const [saved] = await db.query<{ id: number }[]>(`
-        INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories, expires_at, time_zone)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      const [saved] = await db.query<Device[]>(`
+        INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories, expires_at, time_zone,
+          quiet_from, quiet_until, snooze_until, checkin_first, checkin_second)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth,
-          categories = excluded.categories, expires_at = excluded.expires_at, time_zone = excluded.time_zone RETURNING id
+          categories = excluded.categories, expires_at = excluded.expires_at, time_zone = excluded.time_zone RETURNING *
       `, [incoming.endpoint, member.id, hash, incoming.p256dh, incoming.auth, JSON.stringify(selected), incoming.expiresAt,
-        timeZone ?? previous?.time_zone ?? legacyTimeZone]);
+        timeZone ?? previous?.time_zone ?? legacyTimeZone, previous?.quiet_from ?? null, previous?.quiet_until ?? null,
+        previous?.snooze_until ?? null, previous?.checkin_first ?? '08:30', previous?.checkin_second ?? '18:30']);
       await db.query("DELETE FROM push_jobs WHERE subscription_id = ? AND category <> 'test' AND category NOT IN (SELECT value FROM json_each(?))",
         [saved.id, JSON.stringify(selected)]);
-      return { categories: selected };
+      return deviceStatus(saved);
     }, { transaction: true });
   }
 }

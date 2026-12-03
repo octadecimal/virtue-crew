@@ -806,3 +806,19 @@ export class MemberBoundaries1760000000026 implements MigrationInterface {
     await db.query('DROP TABLE member_blocks');
   }
 }
+
+export class DeviceNotificationTiming1760000000027 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE push_subscriptions ADD COLUMN quiet_from TEXT');
+    await db.query('ALTER TABLE push_subscriptions ADD COLUMN quiet_until TEXT');
+    await db.query('ALTER TABLE push_subscriptions ADD COLUMN snooze_until INTEGER');
+    await db.query("ALTER TABLE push_subscriptions ADD COLUMN checkin_first TEXT NOT NULL DEFAULT '08:30'");
+    await db.query("ALTER TABLE push_subscriptions ADD COLUMN checkin_second TEXT NOT NULL DEFAULT '18:30'");
+  }
+
+  async down(db: QueryRunner) {
+    for (const column of ['quiet_from', 'quiet_until', 'snooze_until', 'checkin_first', 'checkin_second']) {
+      await db.query(`ALTER TABLE push_subscriptions DROP COLUMN ${column}`);
+    }
+  }
+}

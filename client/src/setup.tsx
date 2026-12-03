@@ -202,7 +202,7 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
 
   const photoAction = useAction();
   const [draftPhoto, setDraftPhoto] = useState<string | null>();
-  const pending = save.pending || photoAction.pending || notifications.action.pending;
+  const pending = save.pending || photoAction.pending || notifications.action.pending || notifications.timingAction.pending;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

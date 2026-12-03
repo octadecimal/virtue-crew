@@ -18,9 +18,10 @@ import {
   AdminActivity1760000000018, VirtualMeetups1760000000019, ChatMentions1760000000019, MemberLastActive1760000000019,
   ChatPhotos1760000000020, ChatReactions1760000000020, NotificationReminders1760000000021,
   MemberReminders1760000000022, ScheduleTimeZones1760000000023, ChatReplies1760000000024, ChatConversationDetails1760000000024,
-  DeviceCheckinTimeZones1760000000025, MemberBoundaries1760000000026,
+  DeviceCheckinTimeZones1760000000025, MemberBoundaries1760000000026, DeviceNotificationTiming1760000000027,
 } from './migration';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
+import { inQuietHours } from './schedule';
 
 export class Database implements OnApplicationBootstrap, OnApplicationShutdown {
   private pending = Promise.resolve();
@@ -56,7 +57,10 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
     type: 'better-sqlite3',
     database,
     enableWAL: true,
-    prepareDatabase: db => db.function('activity_name', { deterministic: true }, normalizeActivityName),
+    prepareDatabase: db => {
+      db.function('activity_name', { deterministic: true }, normalizeActivityName);
+      db.function('in_quiet_hours', { deterministic: true }, inQuietHours);
+    },
     migrations: [
       InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
       MemberLastLogin1760000000003, MemberProfileEdited1760000000004, MeetupSpot1760000000005,
@@ -72,7 +76,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       AdminActivity1760000000018, VirtualMeetups1760000000019, ChatMentions1760000000019, MemberLastActive1760000000019,
       ChatPhotos1760000000020, ChatReactions1760000000020, NotificationReminders1760000000021,
       MemberReminders1760000000022, ScheduleTimeZones1760000000023, ChatReplies1760000000024, ChatConversationDetails1760000000024,
-      DeviceCheckinTimeZones1760000000025, MemberBoundaries1760000000026,
+      DeviceCheckinTimeZones1760000000025, MemberBoundaries1760000000026, DeviceNotificationTiming1760000000027,
     ],
     migrationsRun: true,
   });

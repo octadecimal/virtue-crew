@@ -18,7 +18,9 @@ Use **My Profile → Notifications** to choose which updates this browser receiv
 
 Enable **Chat mentions** to receive alerts for your handle and `@all`. You can leave **Crew chat** off to receive only mentions from the shared chat.
 
-Enable **Daily check-in reminders** for two reminders each day at 8:30 am and 6:30 pm in your device’s local time. Virtue Crew updates the reminder time zone when you open the app. Reminders expire 10 minutes after their scheduled time. If you have no active notification settings on any device, Virtue Crew can show you a **Stay in touch** prompt once a week.
+Use **Notification Timing** in Profile or setup to set **Quiet Hours** for this device. The start is included and the end is excluded. An interval such as 10:00 pm to 8:00 am crosses midnight. **Pause Notifications** offers one hour or 24 hours and shows the local resume time. **Resume Now** ends the pause. Alerts due during quiet hours or a pause are skipped. Future meetup reminders are still scheduled, and individual conversation mutes still apply.
+
+Enable **Daily check-in reminders** for two reminders each day in your device’s local time. The defaults are 8:30 am and 6:30 pm. To change them, choose two distinct times in **Notification Timing** and select **Save Timing**. Virtue Crew updates the notification time zone when you open the app. Check-ins expire after 10 minutes, and each local slot is used once, including during a repeated hour when clocks go back. Turning off the last category or using **Disable all notifications** removes the registration and resets this device’s timing. If you have no active notification settings on any device, Virtue Crew can show you a **Stay in touch** prompt once a week.
 
 ## Run locally
 

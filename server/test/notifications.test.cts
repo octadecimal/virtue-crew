@@ -19,6 +19,9 @@ const { Notifications, queueCrewChatNotification, queueNotification }: typeof im
 
 type DeliveryRequest = { body: Uint8Array; headers: PushHeaders; redirect: RequestRedirect };
 
+const defaultTiming = { quietHours: null, snoozeUntil: null, checkinTimes: ['08:30', '18:30'] };
+const defaultStatus = (categories: NotificationCategory[]) => ({ categories, timing: defaultTiming });
+
 function subscription(token: string, path = 'wp') {
   const ecdh = createECDH('prime256v1');
   return {
@@ -81,27 +84,27 @@ test('push settings are opt-in, account and device scoped, and removed on logout
     subscription: { ...device, endpoint: 'https://fcm.googleapis.com.example/wp/device-one' },
   })).status, 400);
   assert.equal((await request('notifications/preferences', first, options, '2')).status, 409);
-  assert.deepEqual((await request('notifications/preferences', first, options)).data, { categories: ['direct'] });
-  assert.deepEqual((await request('notifications/status', first, status)).data, { categories: ['direct'] });
+  assert.deepEqual((await request('notifications/preferences', first, options)).data, defaultStatus(['direct']));
+  assert.deepEqual((await request('notifications/status', first, status)).data, defaultStatus(['direct']));
   const setCategory = (category: NotificationCategory | 'all', enabled: boolean) =>
     request('notifications/preferences', first, { ...options, category, enabled });
-  assert.deepEqual((await setCategory('proposal', true)).data, { categories: ['direct', 'proposal'] });
-  assert.deepEqual((await setCategory('direct', false)).data, { categories: ['proposal'] });
+  assert.deepEqual((await setCategory('proposal', true)).data, defaultStatus(['direct', 'proposal']));
+  assert.deepEqual((await setCategory('direct', false)).data, defaultStatus(['proposal']));
   // A tab holding the earlier settings can enable Crew chat without restoring Direct messages.
-  assert.deepEqual((await setCategory('crew', true)).data, { categories: ['crew', 'proposal'] });
-  assert.deepEqual((await request('notifications/status', first, status)).data, { categories: ['crew', 'proposal'] });
-  assert.deepEqual(await setCategory('mention', true), { status: 200, data: { categories: ['crew', 'mention', 'proposal'] } });
-  assert.deepEqual((await setCategory('crew', false)).data, { categories: ['mention', 'proposal'] });
-  assert.deepEqual((await request('notifications/status', first, status)).data, { categories: ['mention', 'proposal'] });
-  assert.deepEqual((await setCategory('mention', false)).data, { categories: ['proposal'] });
-  assert.deepEqual((await request('notifications/preferences', first, { subscription: device, category: 'reaction', enabled: true })).data, { categories: ['reaction', 'proposal'] });
-  assert.deepEqual((await request('notifications/preferences', first, { subscription: device, category: 'reaction', enabled: false })).data, { categories: ['proposal'] });
+  assert.deepEqual((await setCategory('crew', true)).data, defaultStatus(['crew', 'proposal']));
+  assert.deepEqual((await request('notifications/status', first, status)).data, defaultStatus(['crew', 'proposal']));
+  assert.deepEqual(await setCategory('mention', true), { status: 200, data: defaultStatus(['crew', 'mention', 'proposal']) });
+  assert.deepEqual((await setCategory('crew', false)).data, defaultStatus(['mention', 'proposal']));
+  assert.deepEqual((await request('notifications/status', first, status)).data, defaultStatus(['mention', 'proposal']));
+  assert.deepEqual((await setCategory('mention', false)).data, defaultStatus(['proposal']));
+  assert.deepEqual((await request('notifications/preferences', first, { subscription: device, category: 'reaction', enabled: true })).data, defaultStatus(['reaction', 'proposal']));
+  assert.deepEqual((await request('notifications/preferences', first, { subscription: device, category: 'reaction', enabled: false })).data, defaultStatus(['proposal']));
   assert.deepEqual((await request('notifications/status', first, { endpoint: subscription('device-two').endpoint })).data,
     { categories: [] });
   assert.deepEqual((await request('notifications/status', second, status)).data, { categories: [], occupied: true });
   assert.equal((await request('notifications/preferences', second, options, '2')).status, 409);
   const bulk = { ...options, category: 'all' };
-  const allCategories = ['direct', 'crew', 'mention', 'reaction', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin'];
+  const allCategories: NotificationCategory[] = ['direct', 'crew', 'mention', 'reaction', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin'];
   for (const timeZone of ['+05:45', 'Unknown/Zone', null]) {
     assert.equal((await request('notifications/preferences', first, { ...bulk, timeZone })).status, 400);
   }
@@ -109,10 +112,10 @@ test('push settings are opt-in, account and device scoped, and removed on logout
   assert.equal((await request('notifications/preferences', first, bulk, '2')).status, 409);
   assert.equal((await request('notifications/preferences', second, { ...bulk, enabled: false }, '2')).status, 409);
   assert.deepEqual(await request('notifications/preferences', first, { ...bulk, timeZone: 'America/Chicago' }),
-    { status: 200, data: { categories: allCategories } });
-  assert.deepEqual((await request('notifications/status', first, status)).data, { categories: allCategories });
+    { status: 200, data: defaultStatus(allCategories) });
+  assert.deepEqual((await request('notifications/status', first, status)).data, defaultStatus(allCategories));
   const appDb = app.get<InstanceType<typeof Database>>(Database);
-  assert.deepEqual(await setCategory('all', true), { status: 200, data: { categories: allCategories } });
+  assert.deepEqual(await setCategory('all', true), { status: 200, data: defaultStatus(allCategories) });
   assert.deepEqual(await appDb.run(tx => tx.query('SELECT time_zone FROM push_subscriptions')), [{ time_zone: 'America/Chicago' }]);
   const reportZone = (timeZone: string, token = first, memberId = '1') => fetch(`${origin}/api/auth/activity`, {
     method: 'POST',
@@ -125,7 +128,7 @@ test('push settings are opt-in, account and device scoped, and removed on logout
   const replacement = await request('notifications/preferences', first, { ...bulk, subscription: subscription('device-replacement') });
   assert.equal(replacement.status, 200);
   assert.deepEqual(await appDb.run(tx => tx.query('SELECT time_zone FROM push_subscriptions')), [{ time_zone: 'America/Chicago' }]);
-  assert.deepEqual(await setCategory('all', true), { status: 200, data: { categories: allCategories } });
+  assert.deepEqual(await setCategory('all', true), { status: 200, data: defaultStatus(allCategories) });
   await appDb.run(tx => queueNotification(tx, 1, 'direct', {
     title: 'New message', body: 'Hello', url: '/chat/dm/2', tag: 'direct-queued',
   }, Date.now() + 60_000, null, { actorId: 2, peerId: 2 }));
@@ -135,7 +138,7 @@ test('push settings are opt-in, account and device scoped, and removed on logout
   assert.deepEqual(await setCategory('all', false), { status: 200, data: { categories: [] } });
   assert.deepEqual((await request('notifications/status', first, status)).data, { categories: [] });
   assert.deepEqual(await queued(), []);
-  assert.deepEqual((await setCategory('proposal', true)).data, { categories: ['proposal'] });
+  assert.deepEqual((await setCategory('proposal', true)).data, defaultStatus(['proposal']));
   assert.equal((await request('auth/logout', first, {}, '1')).status, 204);
   assert.deepEqual((await request('notifications/status', second, status)).data, { categories: [] });
   assert.equal((await request('notifications/preferences', second, options, '2')).status, 200);
@@ -198,7 +201,7 @@ test('only one device can claim the notification prompt per member each week', a
   const device = subscription('checkin-prompt');
   const save = await post('preferences', second, 1, { subscription: device, category: 'checkin', enabled: true });
   assert.equal(save.status, 200);
-  assert.deepEqual(await save.json(), { categories: ['checkin'] });
+  assert.deepEqual(await save.json(), defaultStatus(['checkin']));
   t.mock.timers.setTime(start + week);
   assert.equal(await prompt(first), false);
   await db.run(tx => tx.query('UPDATE sessions SET expires_at = ? WHERE token_hash = ?', [Date.now(), tokenHash(second)]));
@@ -505,7 +508,7 @@ test('upgrading either branch preserves setup progress, sessions and existing pu
       const legacy = await new DataSource({
         type: 'better-sqlite3', database: path, migrationsRun: true,
         migrations: Object.values(migrations).filter(migration =>
-          migration !== migrations.MemberBoundaries1760000000026 && !pending.includes(migration)),
+          Number(migration.name.slice(-13)) < 1760000000026 && !pending.includes(migration)),
       }).initialize();
       const step = setupFirst ? 7 : 8;
       let previousKey;
@@ -658,7 +661,7 @@ test('deliveries group activity, suppress only the focused device, and retry wit
   assert.deepEqual(await db.run(tx => tx.query('SELECT id FROM push_jobs')), []);
 });
 
-test('a block or mute saved after claim cancels delivery even when immediately undone', { timeout: 5000 }, async t => {
+test('a block, mute, or pause saved after claim cancels delivery', { timeout: 5000 }, async t => {
   const app = await createApp(':memory:');
   t.after(() => app.close());
   const db = app.get<InstanceType<typeof Database>>(Database);
@@ -669,7 +672,9 @@ test('a block or mute saved after claim cancels delivery even when immediately u
   const origin = await app.getUrl();
   const fetchLocal = globalThis.fetch;
   const request = (path: string, token: string, method: string, body: unknown) => fetchLocal(`${origin}/api/${path}`, {
-    method, headers: { Origin: origin, Cookie: `virtue_session=${token}`, 'Content-Type': 'application/json' },
+    method, headers: {
+      Origin: origin, Cookie: `virtue_session=${token}`, 'Content-Type': 'application/json', 'X-Notification-Member-Id': '1',
+    },
     body: JSON.stringify(body),
   });
   const device = subscription('claim-race');
@@ -683,7 +688,7 @@ test('a block or mute saved after claim cancels delivery even when immediately u
     sends++;
     return new Response(null, { status: 201 });
   });
-  for (const kind of ['block', 'mute', 'final-check'] as const) {
+  for (const kind of ['block', 'mute', 'pause', 'final-check'] as const) {
     assert.equal((await request('chat/dm/1/messages', sender, 'POST', { body: 'Private', clientId: kind })).status, 201);
     let signalLoading!: () => void;
     const loading = new Promise<void>(resolve => { signalLoading = resolve; });
@@ -700,6 +705,12 @@ test('a block or mute saved after claim cancels delivery even when immediately u
         // Leave the claimed row in place to exercise the independent final eligibility check.
         await db.run(tx => tx.query('INSERT INTO chat_mutes VALUES (1, 2)'));
         assert.equal((await db.run(tx => tx.query('SELECT id FROM push_jobs'))).length, 1);
+      } else if (kind === 'pause') {
+        assert.equal((await request('notifications/timing', recipient, 'POST', {
+          endpoint: device.endpoint, snoozeUntil: Date.now() + 60_000,
+        })).status, 200);
+        // A claimed job can survive the write and must still pass the final timing gate.
+        assert.equal((await db.run(tx => tx.query('SELECT id FROM push_jobs'))).length, 1);
       } else {
         const path = kind === 'block' ? 'me/blocks/2' : 'chat/dm/2/mute';
         const apply = kind === 'block' ? { ownerId: 1 } : { ownerId: 1, muted: true };
@@ -714,6 +725,17 @@ test('a block or mute saved after claim cancels delivery even when immediately u
     }
     assert.equal(sends, 0);
     assert.deepEqual(await db.run(tx => tx.query('SELECT id FROM push_jobs')), []);
+    if (kind === 'pause') {
+      assert.equal((await request('chat/dm/2/mute', recipient, 'PUT', { ownerId: 1, muted: true })).status, 204);
+      assert.equal((await request('notifications/timing', recipient, 'POST', {
+        endpoint: device.endpoint, snoozeUntil: null,
+      })).status, 200);
+      assert.equal((await request('chat/dm/1/messages', sender, 'POST', { body: 'Muted', clientId: 'after-resume' })).status, 201);
+      await worker.deliverPending();
+      assert.equal(sends, 0);
+      assert.deepEqual(await db.run(tx => tx.query('SELECT id FROM push_jobs')), []);
+      assert.equal((await request('chat/dm/2/mute', recipient, 'PUT', { ownerId: 1, muted: false })).status, 204);
+    }
   }
 });
 
@@ -723,7 +745,7 @@ test('the populated boundaries migration preserves chat, grants, and unrelated p
   const path = join(directory, 'legacy.sqlite');
   const legacy = await new DataSource({
     type: 'better-sqlite3', database: path, migrationsRun: true,
-    migrations: Object.values(migrations).filter(migration => migration !== migrations.MemberBoundaries1760000000026),
+    migrations: Object.values(migrations).filter(migration => Number(migration.name.slice(-13)) < 1760000000026),
   }).initialize();
   try {
     await legacy.query(`INSERT INTO members(id, username, password_hash, display_name)
@@ -746,10 +768,191 @@ test('the populated boundaries migration preserves chat, grants, and unrelated p
     await db.run(async tx => {
       assert.deepEqual(await tx.query('SELECT body FROM chat_messages'), [{ body: 'Existing private message' }]);
       assert.deepEqual(await tx.query('SELECT * FROM member_contact_grants'), [{ owner_id: 1, field: 'email', member_id: 2 }]);
+      const [device] = await tx.query('SELECT * FROM push_subscriptions');
+      assert.deepEqual([device.quiet_from, device.quiet_until, device.snooze_until, device.checkin_first, device.checkin_second],
+        [null, null, null, '08:30', '18:30']);
+      assert.equal(device.categories, '["crew", "direct", "mention", "reaction"]');
       assert.deepEqual(await tx.query('SELECT category, actor_id, chat_peer_id FROM push_jobs ORDER BY id'), [
         { category: 'crew', actor_id: null, chat_peer_id: null }, { category: 'reminder', actor_id: null, chat_peer_id: null },
       ]);
       assert.deepEqual(await tx.query('PRAGMA foreign_key_check'), []);
     });
   } finally { await db.onApplicationShutdown(); }
+});
+
+test('device timing validates wall times, survives refresh and resets when the last category is disabled', async t => {
+  const now = Date.parse('2026-04-02T13:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const app = await createApp(':memory:');
+  t.after(() => app.close());
+  const db = app.get<InstanceType<typeof Database>>(Database);
+  t.mock.method(app.get(Notifications), 'onApplicationBootstrap', () => {});
+  const [first, second] = await seed(db);
+  const otherSession = newToken();
+  await db.run(tx => tx.query('INSERT INTO sessions VALUES (?, 1, ?)', [tokenHash(otherSession), now + 3_600_000]));
+  await app.listen(0, '127.0.0.1');
+  const origin = await app.getUrl();
+  const request = async (path: string, body: unknown, token = first, memberId = 1) => {
+    const response = await fetch(`${origin}/api/notifications/${path}`, {
+      method: 'POST', headers: {
+        Origin: origin, Cookie: `virtue_session=${token}`, 'Content-Type': 'application/json',
+        'X-Notification-Member-Id': String(memberId),
+      }, body: JSON.stringify(body),
+    });
+    return { status: response.status, data: await response.json() as unknown };
+  };
+  const push = subscription('timing-original');
+  const preferences = { subscription: push, category: 'checkin', enabled: true, timeZone: 'America/Chicago' };
+  const schedule = { quietHours: { from: '22:00', until: '08:00' }, checkinTimes: ['09:15', '19:45'] };
+  const settings = { ...schedule, snoozeUntil: now + 86_400_000 };
+  assert.equal((await request('preferences', preferences)).status, 200);
+  const timing = (change: object, endpoint = push.endpoint, token = first, memberId = 1) =>
+    request('timing', { endpoint, ...change }, token, memberId);
+  assert.deepEqual(await timing(settings), {
+    status: 200, data: { categories: ['checkin'], timing: settings },
+  });
+  for (const invalid of [
+    { checkinTimes: ['8:30', '18:30'] }, { checkinTimes: ['08:30', '08:30'] },
+    { checkinTimes: ['08:30', '24:00'] }, { checkinTimes: ['08:30', '18:30', '20:00'] },
+    { quietHours: { from: '08:00', until: '08:00' } },
+    { quietHours: { from: '22:00', until: '08:00\n' } }, { quietHours: false },
+    { pauseHours: 2 }, { pauseHours: '24' }, { pauseHours: 24, snoozeUntil: null },
+  ]) assert.equal((await timing(invalid)).status, 400);
+  for (const snoozeUntil of [now, now - 1, now + 86_400_001, 'Infinity', '2026-04-02T14:00:00Z']) {
+    assert.equal((await timing({ snoozeUntil })).status, 400);
+  }
+  assert.deepEqual((await timing({ pauseHours: 24 })).data, { categories: ['checkin'], timing: settings });
+  assert.equal((await timing({ snoozeUntil: null }, push.endpoint, second, 2)).status, 409);
+  assert.equal((await timing({ snoozeUntil: null }, push.endpoint, otherSession)).status, 409);
+  assert.deepEqual((await request('preferences', {
+    ...preferences, subscription: subscription('timing-other-session'),
+  }, otherSession)).data, defaultStatus(['checkin']));
+  assert.equal((await timing({ snoozeUntil: null }, push.endpoint, first, 2)).status, 409);
+  assert.deepEqual((await request('status', { endpoint: push.endpoint }, second, 2)).data, { categories: [], occupied: true });
+
+  const expected = { categories: ['direct', 'checkin'], timing: settings };
+  const refresh = (device: typeof push) => request('preferences', {
+    subscription: device, category: 'direct', enabled: true,
+  });
+  assert.deepEqual((await refresh(subscription('timing-original'))).data, expected);
+  const replacement = subscription('timing-replacement');
+  assert.deepEqual((await refresh(replacement)).data, expected);
+  assert.deepEqual((await request('status', { endpoint: push.endpoint })).data, { categories: [] });
+  assert.deepEqual((await request('status', { endpoint: replacement.endpoint })).data, expected);
+  assert.equal((await request('preferences', { ...preferences, subscription: replacement }, second, 2)).status, 409);
+
+  assert.deepEqual((await request('preferences', {
+    subscription: replacement, category: 'direct', enabled: false,
+  })).data, { categories: ['checkin'], timing: settings });
+  assert.deepEqual((await request('preferences', {
+    subscription: replacement, category: 'checkin', enabled: false,
+  })).data, { categories: [] });
+  assert.deepEqual((await request('preferences', { ...preferences, subscription: replacement })).data,
+    defaultStatus(['checkin']));
+  assert.equal((await timing(settings, replacement.endpoint)).status, 200);
+  assert.deepEqual((await request('preferences', {
+    ...preferences, subscription: replacement, category: 'all', enabled: false,
+  })).data, { categories: [] });
+  assert.deepEqual((await request('preferences', { ...preferences, subscription: replacement }, second, 2)).data,
+    defaultStatus(['checkin']));
+});
+
+test('timing suppresses due jobs per device, consumes fall-back slots, and leaves future reminders intact', { timeout: 10_000 }, async t => {
+  const start = Date.parse('2026-11-01T07:55:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  const app = await createApp(':memory:');
+  t.after(() => app.close());
+  const db = app.get<InstanceType<typeof Database>>(Database);
+  const worker = app.get<InstanceType<typeof Notifications>>(Notifications);
+  t.mock.method(worker, 'onApplicationBootstrap', () => {});
+  const [first] = await seed(db);
+  const second = newToken();
+  await db.run(tx => tx.query('UPDATE sessions SET expires_at = ?', [start + 86_400_000]));
+  await db.run(tx => tx.query('INSERT INTO sessions VALUES (?, 1, ?)', [tokenHash(second), start + 86_400_000]));
+  await app.listen(0, '127.0.0.1');
+  const origin = await app.getUrl();
+  const fetchLocal = globalThis.fetch;
+  const post = async (path: string, token: string, body: unknown) => {
+    const result = await fetchLocal(`${origin}/api/notifications/${path}`, {
+      method: 'POST', headers: {
+        Origin: origin, Cookie: `virtue_session=${token}`, 'Content-Type': 'application/json', 'X-Notification-Member-Id': '1',
+      }, body: JSON.stringify(body),
+    });
+    assert.equal(result.status, 200, await result.text());
+  };
+  const devices = [subscription('timing-first'), subscription('timing-second')];
+  for (const [i, token] of [first, second].entries()) {
+    await post('preferences', token, {
+      subscription: devices[i], category: 'all', enabled: true, timeZone: 'America/Los_Angeles',
+    });
+  }
+  const timing = (i: number, change: object) => post('timing', [first, second][i], { endpoint: devices[i].endpoint, ...change });
+  await timing(0, { quietHours: { from: '22:00', until: '01:10' }, checkinTimes: ['01:05', '02:30'] });
+  await timing(1, { checkinTimes: ['01:02', '02:40'], snoozeUntil: Date.parse('2026-11-01T08:15:00Z') });
+
+  const attempts: string[] = [];
+  let status = 201;
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    attempts.push(url);
+    return new Response(null, { status });
+  });
+  const poll = async (time: string, expected: number[]) => {
+    t.mock.timers.setTime(Date.parse(`2026-11-01T${time}Z`));
+    await worker.deliverPending();
+    assert.deepEqual(attempts.splice(0).sort(), expected.map(i => devices[i].endpoint).sort(), time);
+  };
+  const queue = (tag: string, category: 'invitation' | 'reminder' = 'invitation', due?: number) =>
+    db.run(tx => queueNotification(tx, 1, category, { tag, title: 'Plan', body: 'Meet the crew', url: '/meetups' }, due));
+
+  await queue('future', 'reminder', Date.parse('2026-11-01T10:50:00Z'));
+  await queue('during-pause');
+  await poll('08:05:00', []); // First check-in is consumed during overnight quiet hours.
+  await queue('near-boundary');
+  await poll('08:09:59', []);
+  const boundary = Date.parse('2026-11-01T08:10:00Z');
+  await queue('at-boundary', 'invitation', boundary);
+  await poll('08:10:00', [0]);
+  await queue('after-snooze-without-poll', 'invitation', Date.parse('2026-11-01T08:14:59Z'));
+  await queue('at-snooze-expiry', 'invitation', Date.parse('2026-11-01T08:15:00Z'));
+  await poll('08:15:00', [0, 0, 1]); // The paused device receives only the alert due at exact expiry.
+  await poll('09:02:00', []); // Repeated 01:02 does not replay the snoozed slot.
+  await poll('09:05:00', []); // Repeated 01:05 does not replay the quiet-hours slot.
+
+  status = 503;
+  await poll('10:30:00', [0]);
+  await timing(0, { checkinTimes: ['01:05', '03:30'] });
+  status = 201;
+  await poll('10:31:00', []);
+  status = 503;
+  await poll('10:40:00', [1]);
+  await timing(1, { checkinTimes: ['03:00', '02:40'] });
+  status = 201;
+  await poll('10:40:15', [1]); // Editing one slot leaves the other slot's pending delivery intact.
+  assert.deepEqual(await db.run(tx => tx.query('SELECT tag FROM push_jobs')), [{ tag: 'future' }]);
+  await poll('10:50:00', [0, 1]);
+  await poll('11:00:00', [1]);
+  await poll('11:30:00', [0]);
+
+  await timing(0, { pauseHours: 1 });
+  await queue('rapid-resume', 'reminder', Date.parse('2026-11-01T11:31:00Z'));
+  await queue('still-future', 'reminder', Date.parse('2026-11-01T11:45:00Z'));
+  t.mock.timers.setTime(Date.parse('2026-11-01T11:31:01Z'));
+  await timing(0, { snoozeUntil: null });
+  await poll('11:31:02', [1]);
+
+  await timing(0, { quietHours: { from: '03:00', until: '04:00' } });
+  await queue('remove-quiet', 'reminder', Date.parse('2026-11-01T11:32:00Z'));
+  t.mock.timers.setTime(Date.parse('2026-11-01T11:32:01Z'));
+  await timing(0, { quietHours: null });
+  await poll('11:32:02', [1]);
+
+  await timing(0, { checkinTimes: ['03:35', '18:30'], pauseHours: 1 });
+  t.mock.timers.setTime(Date.parse('2026-11-01T11:35:01Z'));
+  await timing(0, { snoozeUntil: null });
+  t.mock.timers.setTime(Date.parse('2026-11-01T11:38:00Z'));
+  for (const time of ['03:36', '03:37']) {
+    await timing(0, { checkinTimes: [time, '18:30'] });
+    await poll('11:38:00', []);
+  }
+  await poll('11:45:00', [0, 1]);
 });
