@@ -9,6 +9,7 @@ From the repository root, set the version and bundle the production web assets.
 ```powershell
 $env:ANDROID_VERSION_CODE = '1'
 $env:ANDROID_VERSION_NAME = node scripts/app-version.mts
+$env:VITE_APP_VERSION = $env:ANDROID_VERSION_NAME
 Remove-Item Env:VIRTUE_CREW_ANDROID_DEBUG -ErrorAction SilentlyContinue
 npm run build:android -w client
 npm exec -w client -- cap sync android
