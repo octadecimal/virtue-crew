@@ -7,6 +7,7 @@ import { AddToCalendar } from './add-to-calendar';
 import { newClientId, requestError, requireJson, useAction, useResource, type ActionStatus, type ApiRequest } from './api';
 import type { AppContext, Member } from './app-types';
 import { BioReminder } from './bio-reminder';
+import { InstallReminder, useInstallReminder } from './install-reminder';
 import type { Availability } from './free-time';
 import { ConfirmModeration } from './moderation';
 import { useRandomReminder, useReminderDismissal } from './reminders';
@@ -76,15 +77,18 @@ export function Meetups() {
   });
   const [freeTimeDismissed, dismissFreeTime] = useReminderDismissal('free-time', member, 1);
   const [bioDismissed, dismissBio] = useReminderDismissal('bio', member, 7);
+  const [installDismissed, dismissInstall] = useReminderDismissal('install', member, 1);
+  const installEligible = useInstallReminder(api, member.id);
   const hasFreeTime = data && (data.weekly.length > 0 ||
     data.windows.some((window) => Date.parse(window.end) > Date.now()));
-  const eligible: ('setup' | 'free-time' | 'bio')[] = [];
+  const eligible: ('setup' | 'free-time' | 'bio' | 'install')[] = [];
   if (data && !error) {
     if (!member.displayName.trim() && !setupDismissed) eligible.push('setup');
     if (!hasFreeTime && !freeTimeDismissed) eligible.push('free-time');
     if (!member.aboutMe.trim() && !bioDismissed) eligible.push('bio');
   }
-  const reminder = useRandomReminder(eligible);
+  if (installEligible && !installDismissed) eligible.push('install');
+  const reminder = useRandomReminder(installEligible === null || (!data && !error) ? [] : eligible);
 
   return (
     <>
@@ -97,6 +101,7 @@ export function Meetups() {
       }} />}
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!refreshing && !error && !hasFreeTime && <FreeTimeReminder card={reminder === 'free-time'} dismiss={dismissFreeTime} />}
+      {reminder === 'install' && <InstallReminder onDismiss={() => { dismissInstall(); focusContent(); }} />}
       {reminder === 'bio' && <BioReminder onDismiss={() => { dismissBio(); focusContent(); }} />}
     </>
   );
