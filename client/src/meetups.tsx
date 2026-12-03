@@ -187,17 +187,13 @@ function MeetupList() {
         Meetup proposed. Give everyone a day or two to reply before confirming.
       </p>}
       <Link to="/meetups/new" className="button primary mb-5 flex w-full"><Plus size={16} aria-hidden="true" />Organize a meetup</Link>
-      <section className="panel mb-5" aria-labelledby="meetup-attention">
+      {(unanswered.length > 0 || (unreadCount ?? 0) > 0) && <section className="panel mb-5" aria-labelledby="meetup-attention">
         <h2 id="meetup-attention" className="mb-1">Needs Attention</h2>
         <div className="flex flex-wrap gap-x-4 gap-y-1">
-          {data && <span>{unanswered.length > 0
-            ? <a href="#unanswered-proposals" className="text-link">{unanswered.length} pending invitation{unanswered.length === 1 ? '' : 's'}</a>
-            : '0 pending invitations'}</span>}
-          {unreadCount !== null && (unreadCount > 0
-            ? <Link to="/chat" className="text-link">{unreadCount} unread message{unreadCount === 1 ? '' : 's'}</Link>
-            : <span>0 unread messages</span>)}
+          {unanswered.length > 0 && <span><a href="#unanswered-proposals" className="text-link">{unanswered.length} pending invitation{unanswered.length === 1 ? '' : 's'}</a></span>}
+          {(unreadCount ?? 0) > 0 && <Link to="/chat" className="text-link">{unreadCount} unread message{unreadCount === 1 ? '' : 's'}</Link>}
         </div>
-      </section>
+      </section>}
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
       {data && !data.length && <p className="note">No meetups yet. Create one to find a time together.</p>}
@@ -697,7 +693,7 @@ function OrganizerMeetup({ path, meetup, action, choosingReplacement, api, onPro
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
         {!showChooser && <Button variant="quiet" onClick={() => choosingReplacement.set(true)}>Propose another time</Button>}
-        <ConfirmAction title="Confirm this time" action={action}
+        <ConfirmAction title="Confirm this time" variant="primary" action={action}
         onConfirm={() => {
           const spot = meetingSpot.get().trim() || null;
           const originalSpot = meetup.meetingSpot?.trim() || null;
