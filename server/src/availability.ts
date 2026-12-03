@@ -201,6 +201,14 @@ function windowsDuring(schedules: Schedules, bounds: Window) {
   return windows;
 }
 
+export function fullDurationMembers(schedules: Schedules, bounds: Window) {
+  const fits = new Set<number>();
+  for (const [id, windows] of windowsDuring(schedules, bounds)) {
+    if (mergeWindows(windows).some(({ start, end }) => start === bounds.start && end === bounds.end)) fits.add(id);
+  }
+  return fits;
+}
+
 export function bestDailySuggestion(schedules: Schedules, bounds: Window, organizer: number, duration: number, now: number) {
   const segments = suggestionSegments(windowsDuring(schedules, bounds), organizer, duration, now)
     .filter(segment => segment.includesMe);
