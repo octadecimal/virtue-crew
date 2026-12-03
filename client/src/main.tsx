@@ -1,8 +1,9 @@
 import { useHookstate } from '@hookstate/core';
+import { App as AndroidApp } from '@capacitor/app';
 import { CalendarDays, Clock, MessageCircle, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useMatch, useOutletContext, useParams } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { Admin } from './admin';
 import { request, requestError, useResource } from './api';
 import type { RequestOptions } from './api';
@@ -16,10 +17,17 @@ import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from 
 import { FreeTime } from './free-time';
 import { MemberReminder } from './member-reminder';
 import { Meetup, Meetups, NewMeetup } from './meetups';
+import { isAndroid, nativeResume, openExternalAnchor } from './native';
+import {
+  clearNativeNotifications, consumeNativeNotificationTap, listenForNotificationTap, nativeNotificationSession,
+  refreshNativeNotifications,
+} from './native-notifications';
+import { androidAppLink, androidBackAction } from './native-urls';
 import { revealNavigationLink, setupRedirect } from './navigation.ts';
 import { NotificationPrompt } from './notifications';
 import { PrivacyPolicy } from './privacy-policy';
 import { Profile } from './profile';
+import { AccountDeletion, PublicInformation } from './public-information';
 import { SetupWizard } from './setup';
 import { TimeZonePrompt } from './time-zone-prompt';
 import { Avatar, Brand, Button, Intro, Loading, RequestError, SaveToast, type SaveNotice } from './ui';
@@ -36,15 +44,22 @@ const navigation = [
 
 function App() {
   const session = useHookstate<{ member: Member | null; loading: boolean; error: string }>({ member: null, loading: true, error: '' });
+  const memberId = useRef<number | undefined>(undefined);
   const setMember = useCallback((member: Member | null, { signedIn = false } = {}) => {
+    if (isAndroid && (!member || (memberId.current !== undefined && member.id !== memberId.current))) {
+      void clearNativeNotifications().catch(() => {});
+    }
+    memberId.current = member?.id;
     // Only a new session load or authentication should pick up newly scheduled setup.
     session.member.set(member && { ...member, setupOnNextOpen: signedIn && member.setupOnNextOpen });
   }, [session]);
   const api = useCallback(async <T,>(path: string, options?: RequestOptions) => {
+    const version = nativeNotificationSession.version;
     try {
       return await request<T>(path, options);
     } catch (error) {
-      if (requestError(error).status === 401 && !options?.signal?.aborted) setMember(null);
+      if (requestError(error).status === 401 && !options?.signal?.aborted &&
+        (!isAndroid || nativeNotificationSession.isCurrent(version))) setMember(null);
       throw error;
     }
   }, [setMember]);
@@ -52,10 +67,20 @@ function App() {
     session.merge({ loading: true, error: '' });
     try {
       const member = await request<Member>('/me', { signal });
-      if (!signal?.aborted) session.set({ member, loading: false, error: '' });
+      if (!signal?.aborted) {
+        if (isAndroid && (!member || (memberId.current !== undefined && member.id !== memberId.current))) {
+          void clearNativeNotifications().catch(() => {});
+        }
+        memberId.current = member?.id;
+        session.set({ member, loading: false, error: '' });
+      }
     } catch (error) {
       if (!signal?.aborted) {
         const { status, message } = requestError(error);
+        if (isAndroid && status === 401) {
+          memberId.current = undefined;
+          void clearNativeNotifications().catch(() => {});
+        }
         session.set({ member: null, loading: false, error: status === 401 ? '' : message });
       }
     }
@@ -101,7 +126,6 @@ function App() {
           <Route path="dm/:memberId" element={<ChatConversation />} />
         </Route>
         <Route path="/profile" element={<Profile />} />
-        <Route path="/privacy" element={<PrivacyPolicy />} />
         <Route path="/setup" element={<SetupWizard />} />
         <Route path="/admin" element={<Navigate to="/admin/invites" replace />} />
         <Route path="/admin/invites" element={<Admin section="invites" />} />
@@ -118,6 +142,34 @@ function App() {
       </Route>
     </Routes>
   );
+}
+
+function AndroidAppLinks() {
+  const navigate = useNavigate();
+  const navigation = useRef(navigate);
+  useLayoutEffect(() => { navigation.current = navigate; }, [navigate]);
+
+  useEffect(() => {
+    let active = true;
+    let opened = false;
+    function open(url: string, replace: boolean) {
+      const path = androidAppLink(url);
+      if (!active || !path) return;
+      opened = true;
+      navigation.current(path, { replace });
+    }
+    const listener = AndroidApp.addListener('appUrlOpen', ({ url }) => open(url, false));
+    void listener.then(async () => {
+      if (!active || opened) return;
+      const launch = await AndroidApp.getLaunchUrl();
+      if (!opened && launch) open(launch.url, true);
+    }).catch(() => {});
+    return () => {
+      active = false;
+      void listener.then(handle => handle.remove()).catch(() => {});
+    };
+  }, []);
+  return null;
 }
 
 function Protected({ member, ...props }: Pick<AppContext, 'api' | 'setMember'> & { member: Member | null }) {
@@ -151,6 +203,51 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
   const focusContent = () => main.current?.focus({ preventScroll: true });
 
   useEffect(() => {
+    if (!isAndroid) return;
+    let check = new AbortController();
+    const refreshNotifications = (signal: AbortSignal) =>
+      refreshNativeNotifications(api, member.id, signal).catch(() => {});
+    void refreshNotifications(check.signal);
+    function resume() {
+      check.abort();
+      const { signal } = check = new AbortController();
+      void api<Member>('/me', { signal }).then(current => {
+        if (signal.aborted || !current) return;
+        if (current.id !== member.id || current.username !== member.username) setMember(current);
+        else {
+          crew.refresh();
+          void refreshNotifications(signal);
+        }
+      }).catch(() => {
+        // The authenticated API clears an expired session.
+      });
+    }
+    window.addEventListener(nativeResume, resume);
+    return () => {
+      check.abort();
+      window.removeEventListener(nativeResume, resume);
+    };
+  }, [api, crew.refresh, member.id, member.username, setMember]);
+
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (!isAndroid) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const openTap = () => {
+      void consumeNativeNotificationTap(api, member.id, signal).then(url => {
+        if (url && !signal.aborted) navigate(url);
+      }).catch(() => {});
+    };
+    const listener = listenForNotificationTap(openTap);
+    void listener.then(() => { if (!signal.aborted) openTap(); }).catch(() => {});
+    return () => {
+      controller.abort();
+      void listener.then(handle => handle.remove()).catch(() => {});
+    };
+  }, [api, member.id, navigate]);
+
+  useEffect(() => {
     setSaveNotice(null);
   }, [setup]);
 
@@ -162,7 +259,8 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
       const now = performance.now();
       if (document.visibilityState !== 'visible' || !document.hasFocus() || now - lastReport < 60_000) return;
       lastReport = now;
-      void request('/auth/activity', {
+      const report = isAndroid ? api : request;
+      void report('/auth/activity', {
         method: 'POST', keepalive: true, headers: {
           'X-Activity-Member-Id': String(member.id),
           'X-Notification-Time-Zone': Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -183,7 +281,7 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
     }
     reportActivity();
     return () => controller.abort();
-  }, [member.id]);
+  }, [api, member.id]);
 
   useEffect(() => {
     main.current?.focus({ preventScroll: true });
@@ -214,7 +312,7 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
   }, [section]);
 
   const context: AppContext = { member, setMember, api, crew, chat, focusContent, showSaveSuccess };
-  const releaseUpdate = <ReleaseUpdate paused={setup} />;
+  const releaseUpdate = !isAndroid && <ReleaseUpdate paused={setup} />;
   if (setup) return <>{releaseUpdate}<Outlet context={context} /></>;
 
   return (
@@ -378,4 +476,23 @@ function CrewMember() {
 
 const root = document.getElementById('root');
 if (!root) throw new Error('The application root is missing.');
-createRoot(root).render(<BrowserRouter><App /></BrowserRouter>);
+if (isAndroid) {
+  document.addEventListener('click', openExternalAnchor);
+  void AndroidApp.addListener('resume', () => window.dispatchEvent(new Event(nativeResume)));
+  void AndroidApp.addListener('backButton', ({ canGoBack }) => {
+    if (androidBackAction(canGoBack, window.history.state?.idx) === 'back') window.history.back();
+    else void AndroidApp.minimizeApp();
+  });
+}
+createRoot(root).render(
+  <BrowserRouter>
+    {isAndroid && <AndroidAppLinks />}
+    <Routes>
+      <Route element={<PublicInformation />}>
+        <Route path="/privacy" element={<PrivacyPolicy />} />
+        <Route path="/account-deletion" element={<AccountDeletion />} />
+      </Route>
+      <Route path="*" element={<App />} />
+    </Routes>
+  </BrowserRouter>,
+);
