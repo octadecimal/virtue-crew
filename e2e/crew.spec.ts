@@ -1012,6 +1012,31 @@ app('mobile chat keeps New Message pinned beside scrolling conversations', async
   await expect(dialog).toBeHidden();
 });
 
+app('copies the canonical meetup link and reports clipboard rejection', async ({ app, page, context }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const created = await context.request.post(`${origin}/api/meetups`, {
+    data: { title: 'Saturday Coffee', startDate: '2099-01-03', endDate: '2099-01-03', durationMinutes: 60 },
+  });
+  await expect(created).toBeOK();
+  const { id }: { id: number } = await created.json();
+  const meetupUrl = `${origin}/meetups/${id}`;
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  await page.goto(`${meetupUrl}?from=chat#details`);
+  const copy = page.getByRole('button', { name: 'Copy meetup link' });
+  await expect(copy).toBeVisible();
+  await copy.click();
+  await expect(page.getByRole('status').filter({ hasText: 'Meetup link copied.' })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(meetupUrl);
+
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); };
+  });
+  await copy.click();
+  await expect(page.getByRole('status').filter({ hasText: 'Copy the URL from your browser’s address bar.' })).toBeVisible();
+  await expect(page.getByText('Meetup link copied.')).toHaveCount(0);
+});
+
 app('chat links URLs alongside mentions and keeps shared meetup cards current', async ({ app, page, context, appBrowser }) => {
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();

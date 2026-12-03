@@ -297,6 +297,7 @@ function MeetupPage({ id }: { id?: string }) {
   const meetup = errorStatus === 404 ? null : data;
   const [sharing, setSharing] = useState(false);
   const shareButton = useRef<HTMLButtonElement>(null);
+  const copyLink = useAction();
   const choosingReplacement = useHookstate(false);
   const update = useAction();
   const confirmed = meetup?.confirmedStart;
@@ -348,6 +349,14 @@ function MeetupPage({ id }: { id?: string }) {
           crew.refresh();
           setSharing(true);
         }}>Share to Chat</Button>
+        <Button variant="quiet" disabled={copyLink.pending} onClick={() => copyLink.run(async () => {
+          try {
+            await navigator.clipboard.writeText(new URL(path, window.location.origin).href);
+          } catch {
+            throw new Error('Could not copy the link. Copy the URL from your browser’s address bar.');
+          }
+        }, 'Meetup link copied.')}>Copy meetup link</Button>
+        <Feedback action={copyLink} className="w-full empty:hidden" />
       </div>
       {sharing && <ShareMeetupDialog meetupId={meetup.id} onClose={() => {
         setSharing(false);
