@@ -317,7 +317,7 @@ function MeetupDraft({ source }: { source?: MeetupDetails }) {
   const editing = action.pending || planningTimeZone !== member.homeTimeZone
     || JSON.stringify(form.get({ noproxy: true })) !== JSON.stringify(initial);
 
-  function create(choice?: ScheduleChoice) {
+  function create(choice: ScheduleChoice) {
     if (!formElement.current?.reportValidity()) return;
     action.run(async () => {
       const { title, description, meetingSpot, meetupType } = form.get({ noproxy: true });
@@ -327,7 +327,7 @@ function MeetupDraft({ source }: { source?: MeetupDetails }) {
           meetingSpot: meetupType === 'inPerson' ? meetingSpot.trim() || null : null,
           ...settings, ...choice },
       }));
-      navigate(choice ? '/meetups' : `/meetups/${id}`, { replace: true, ...(choice && { state: { proposedId: id } }) });
+      navigate('/meetups', { replace: true, state: { proposedId: id } });
     });
   }
 
@@ -337,20 +337,15 @@ function MeetupDraft({ source }: { source?: MeetupDetails }) {
       <Intro eyebrow="Make a plan" title={source ? 'Duplicate Meetup' : 'New meetup'}
         summary={source ? 'Choose a new date and review the details before creating the meetup.'
           : 'Choose a date and a duration. Suggestions use the crew’s saved free time.'} />
-      <form ref={formElement} className="grid gap-4" onSubmit={event => {
-        event.preventDefault();
-        create();
-      }} data-release-editing={editing || undefined}>
+      <form ref={formElement} className="grid gap-4" onSubmit={event => event.preventDefault()}
+        data-release-editing={editing || undefined}>
         <MeetupFields form={form} planningTimeZone={planningTimeZone} disabled={action.pending} />
         <Field as="select" label="Planning Time Zone" value={planningTimeZone} disabled={action.pending}
           onChange={(event) => setPlanningTimeZone(event.target.value)}>
           {zones.map(zone => <option key={zone} value={zone}>{zone}</option>)}
         </Field>
         <TimeChooser api={api} path="/meetups/time-options" settings={settings} action={action} onPropose={create} />
-        <div className="form-actions mt-0">
-          <Button type="submit" variant="quiet" disabled={action.pending}>Create without a time</Button>
-          <Feedback action={action} />
-        </div>
+        <Feedback action={action} />
       </form>
     </>
   );
