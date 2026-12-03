@@ -1116,7 +1116,7 @@ app('chat shows unread counts on both layouts and resumes a long direct conversa
   await expect(threadLink(page)).toHaveAccessibleDescription('');
 });
 
-app('mobile chat keeps New Message pinned beside scrolling conversations', async ({ app, context, appBrowser }) => {
+app('mobile chat keeps New Message and Chat settings pinned beside scrolling conversations', async ({ app, context, appBrowser }) => {
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   for (const firstName of ['Alex', 'Morgan', 'Jordan', 'Casey']) {
@@ -1141,30 +1141,49 @@ app('mobile chat keeps New Message pinned beside scrolling conversations', async
   await expect(conversations.getByRole('link')).toHaveCount(4);
   await expect(open).toBeVisible();
   await expect(open).toHaveAttribute('title', 'New Message');
+  const settings = phone.getByRole('button', { name: 'Chat settings', exact: true });
+  await expect(settings).toHaveAttribute('aria-expanded', 'false');
+  await expect(phone.getByRole('button', { name: 'Conversation options' })).toHaveCount(0);
 
-  for (const width of [390, 320]) {
+  for (const width of [600, 900, 390, 320]) {
     await phone.setViewportSize({ width, height: 700 });
+    await settings.tap();
+    await expect(phone.getByRole('button', { name: 'Mute Notifications', exact: true })).toBeVisible();
+    const menu = await boundingBox(phone.locator('.chat-settings-menu'));
+    expect(menu.x).toBeGreaterThanOrEqual(0);
+    expect(menu.x + menu.width).toBeLessThanOrEqual(width);
+    await settings.tap();
+    if (width > 390) continue;
     const nav = await boundingBox(conversations);
     const button = await boundingBox(open);
     expect(button.width).toBeGreaterThanOrEqual(44);
     expect(button.height).toBeGreaterThanOrEqual(44);
     expect(button.x).toBeGreaterThanOrEqual(nav.x + nav.width - 1);
     expect(button.x + button.width).toBeLessThanOrEqual(width);
+    const cog = await boundingBox(settings);
+    expect(cog.width).toBe(button.width);
+    expect(cog.height).toBe(button.height);
+    expect(cog.x).toBeGreaterThanOrEqual(button.x + button.width - 1);
+    expect(cog.x + cog.width).toBeLessThanOrEqual(width);
     expect(await conversations.evaluate(node => {
       node.scrollLeft = node.scrollWidth;
       return node.scrollLeft;
     })).toBeGreaterThan(0);
     expect(await boundingBox(open)).toEqual(button);
+    expect(await boundingBox(settings)).toEqual(cog);
   }
 
   const recipient = longerNames.find(person => person.displayName.startsWith('Casey'))!;
   await expect(conversations.getByRole('link', { name: recipient.displayName })).toHaveCount(0);
+  await settings.tap();
+  await expect(phone.getByRole('button', { name: 'Mute Notifications', exact: true })).toBeVisible();
   await open.tap();
   const dialog = phone.getByRole('dialog', { name: 'New Message' });
   const search = dialog.getByRole('searchbox');
   await expect(search).toBeFocused();
   await search.fill('Casey');
   await dialog.getByRole('link', { name: recipient.displayName }).tap();
+  await expect(settings).toHaveAttribute('aria-expanded', 'false');
   await expect(phone).toHaveURL(`${origin}/chat/dm/${recipient.id}`);
   await expect(phone.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
   await expect(dialog).toBeHidden();
@@ -2264,6 +2283,61 @@ app('crew profile controls share my selected contact details from the page and c
   } finally {
     await peer.close();
   }
+});
+
+app('chat keeps a pending photo selection through session verification', async ({ app, page, context }) => {
+  await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${app.origin}/chat`);
+  const selection = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Attach photo' }).click();
+  const chooser = await selection;
+
+  const verifying = Promise.withResolvers<void>();
+  const allowVerification = Promise.withResolvers<void>();
+  await page.route('**/api/me', async route => {
+    verifying.resolve();
+    await allowVerification.promise;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await verifying.promise;
+    await expect(page.getByRole('log', { name: 'Message history' })).toHaveCount(0);
+    expect(await chooser.element().evaluate(input => input.isConnected)).toBe(true);
+    await chooser.setFiles({
+      name: 'starburst.png', mimeType: 'image/png',
+      buffer: await readFile(join(__dirname, '../client/public/icons/virtue-crew-starburst-32.png')),
+    });
+    await expect(page.getByAltText('Photo to send')).toHaveCount(0);
+  } finally {
+    allowVerification.resolve();
+  }
+  await expect(page.getByAltText('Photo to send')).toBeVisible();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'View photo' })).toBeVisible();
+
+  const peerResponse = await context.request.post(`${app.origin}/api/admin/members`, { data: {
+    username: 'picker-peer', password, displayName: 'Picker Peer',
+  } });
+  await expect(peerResponse).toBeOK();
+  const nextSelection = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Attach photo' }).click();
+  const previousInput = (await nextSelection).element();
+  await page.getByRole('button', { name: 'New Message' }).click();
+  await page.getByRole('dialog', { name: 'New Message' }).getByRole('searchbox').fill('Picker Peer');
+  await page.getByRole('dialog', { name: 'New Message' }).getByRole('link', { name: 'Picker Peer' }).click();
+  await expect(page).toHaveURL(/\/chat\/dm\/[1-9]\d*$/);
+  await expect.poll(() => previousInput.evaluate(input => input.isConnected)).toBe(false);
+  await expect(page.getByAltText('Photo to send')).toHaveCount(0);
+
+  const expiredSelection = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Attach photo' }).click();
+  const expiredInput = (await expiredSelection).element();
+  await page.route('**/api/me', route => route.fulfill({ status: 401, json: { message: 'Sign in required.' } }), { times: 1 });
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  await expect.poll(() => expiredInput.evaluate(input => input.isConnected)).toBe(false);
+  await expect(page.getByAltText('Photo to send')).toHaveCount(0);
 });
 
 app('chat photos can be removed and viewed without overflow', async ({ app, page, context }) => {
@@ -6915,7 +6989,7 @@ app('members can block, mute, and report a selected private message', async ({ p
   })).toBeOK();
   await using otherTab = await page.context().newPage();
   await otherTab.goto(`${origin}/chat/dm/${id}`);
-  await expect(otherTab.getByRole('button', { name: 'Conversation options' })).toBeVisible();
+  await expect(otherTab.getByRole('button', { name: 'Chat settings' })).toBeVisible();
   await page.goto(`${origin}/crew/${id}`);
   await expect(page.getByText('boundary@example.test')).toBeVisible();
   await page.getByRole('button', { name: 'Block', exact: true }).click();
@@ -6925,12 +6999,12 @@ app('members can block, mute, and report a selected private message', async ({ p
   await expect(otherTab.getByText(/Private messaging is blocked/)).toBeVisible();
   await page.goto(`${origin}/chat/dm/${id}`);
   await expect(page.getByRole('log').getByText('One selected message')).toBeVisible();
-  await page.getByRole('button', { name: 'Conversation options' }).click();
+  await page.getByRole('button', { name: 'Chat settings' }).click();
   await page.getByRole('button', { name: 'Mute Notifications', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Unmute Notifications', exact: true })).toBeVisible();
-  await otherTab.getByRole('button', { name: 'Conversation options' }).click();
+  await otherTab.getByRole('button', { name: 'Chat settings' }).click();
   await expect(otherTab.getByRole('button', { name: 'Unmute Notifications', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Conversation options' }).click();
+  await page.getByRole('button', { name: 'Chat settings' }).click();
   await page.getByRole('button', { name: 'Message actions' }).click();
   await page.getByRole('button', { name: 'Report Message', exact: true }).click();
   await expect(page.getByRole('dialog').getByText(/90 days/)).toBeVisible();
@@ -6940,7 +7014,7 @@ app('members can block, mute, and report a selected private message', async ({ p
   await expect(page.getByRole('alert')).toHaveText('Report limit reached.');
   await page.getByRole('button', { name: 'Submit Report', exact: true }).click();
   await expect(page.getByText('Report submitted.')).toBeVisible();
-  await page.getByRole('button', { name: 'Conversation options' }).click();
+  await page.getByRole('button', { name: 'Chat settings' }).click();
   await page.getByRole('button', { name: 'Unblock', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Unblock', exact: true }).click();
   await expect(otherTab.getByText(/Private messaging is blocked/)).toHaveCount(0);
