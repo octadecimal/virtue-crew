@@ -1881,12 +1881,13 @@ app('Crew sections link to the directory and all three information pages', async
   const openSourceInfo = page.getByRole('region', { name: 'Our Commitment', exact: true });
   await expect(openSourceInfo.getByText('Virtue Crew is here to help us support one another in our recovery.', { exact: false })).toBeVisible();
   await expect(openSourceInfo.getByRole('paragraph').filter({
-    hasText: /^(Supporting one another in recovery takes trust|We don’t sell members’ personal data|We’re committed to respecting your boundaries|Open source means our software is public)/,
-  })).toHaveCount(4);
+    hasText: /^(Supporting one another in recovery takes trust|We don’t sell members’ personal data|You also have the freedom to leave at any time|We’re committed to respecting your boundaries|Open source means our software is public)/,
+  })).toHaveCount(5);
   await expect(openSourceInfo.getByRole('heading', { level: 3 })).toHaveText([
     'Free by principle', 'Built in a spirit of service', 'A community built on trust', 'Open for everyone to improve', 'Privacy is part of the commitment',
   ]);
   await expect(openSourceInfo.getByText('MIT License', { exact: false })).toBeVisible();
+  await expect(openSourceInfo.getByText('Recent activity log entries remain until their 90-day retention period ends, and earlier backups may still contain copies.', { exact: false })).toBeVisible();
   await expect(openSourceInfo.getByText('Open source means our software is public. Our community and members’ personal experiences are not.', { exact: true })).toBeVisible();
   await expect(openSourceInfo.getByRole('link', { name: 'View the project on GitHub' })).toHaveAttribute('href', 'https://github.com/octadecimal/virtue-crew');
   const privacy = openSourceInfo.getByRole('link', { name: 'Read our Privacy Policy' });

@@ -86,6 +86,7 @@ export const crewOpenSource: StepCopy = {
       [
         'Supporting one another in recovery takes trust. We believe that our personal information and recovery experiences belong to us, not to advertisers, businesses, or outside interests.',
         'We don’t sell members’ personal data, share it with outside parties for their own use, or use it for advertising. You have control over what you choose to share and with whom. You never need to share more than you’re comfortable with.',
+        'You also have the freedom to leave at any time. If you choose to permanently delete your account, your profile, messages, availability, and other account data are removed from the live database as described in our Privacy Policy. Recent activity log entries remain until their 90-day retention period ends, and earlier backups may still contain copies.',
         'We’re committed to respecting your boundaries, treating your information with care, and being transparent about how the app handles your data and the limits of its privacy protections.',
         'Open source means our software is public. Our community and members’ personal experiences are not.',
       ],
