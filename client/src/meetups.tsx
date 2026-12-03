@@ -720,7 +720,7 @@ function JoinVirtualMeetup({ api, path, start, durationMinutes }: {
   }, [opensAt, closesAt]);
 
   return <div className="mt-4">
-    <Button disabled={action.pending || now < opensAt || now >= closesAt} aria-describedby="video-call-window"
+    <Button className="w-full" disabled={action.pending || now < opensAt || now >= closesAt} aria-describedby="video-call-window"
       onClick={() => action.run(async () => {
         const { url } = requireJson(await api<{ url: string }>(`${path}/join`, { method: 'POST' }));
         window.location.assign(url);
