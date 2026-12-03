@@ -14,7 +14,7 @@ import { blockedPair, isBlocked } from './member-boundaries';
 import { rootUsername } from './root-admin';
 import { clockMinute, day, legacyTimeZone, localClockMinute, minute, optionalTimeZone, wallMinute } from './schedule';
 
-const categories = ['direct', 'crew', 'mention', 'reaction', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin'] as const;
+const categories = ['direct', 'crew', 'announcements', 'mention', 'reaction', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin'] as const;
 export type NotificationCategory = typeof categories[number];
 type JobCategory = NotificationCategory | 'test';
 export interface NotificationPayload {
@@ -118,11 +118,15 @@ function subscription(raw: unknown) {
   return { endpoint: endpoint(body.endpoint), p256dh: publicKey.toString('base64url'), auth, expiresAt };
 }
 
-const chatCategories = "('crew', 'direct', 'mention', 'reaction')";
+const chatCategories = "('crew', 'direct', 'announcements', 'mention', 'reaction')";
 const targetedChat = "('direct', 'mention', 'reaction')";
 const chatEligible = `(j.category NOT IN ${chatCategories} OR (
-  NOT EXISTS (SELECT 1 FROM chat_mutes cm WHERE cm.member_id = j.member_id
-    AND cm.peer_id = COALESCE(j.chat_peer_id, j.member_id))
+  CASE WHEN j.chat_announcement = 1 THEN
+    NOT EXISTS (SELECT 1 FROM announcement_mutes am WHERE am.member_id = j.member_id)
+  ELSE
+    NOT EXISTS (SELECT 1 FROM chat_mutes cm WHERE cm.member_id = j.member_id
+      AND cm.peer_id = COALESCE(j.chat_peer_id, j.member_id))
+  END
   AND (j.category NOT IN ${targetedChat} OR (
     EXISTS (SELECT 1 FROM members actor WHERE actor.id = j.actor_id AND actor.active = 1)
     AND NOT ${blockedPair('j.member_id', 'j.actor_id')}
@@ -135,19 +139,21 @@ export async function cancelBlockedNotifications(db: EntityManager, memberId: nu
   )`, [memberId, peerId, peerId, memberId]);
 }
 
-export async function cancelMutedNotifications(db: EntityManager, memberId: number, peerId: number) {
+export async function cancelMutedNotifications(db: EntityManager, memberId: number, peerId: number, announcement: 0 | 1) {
   await db.query(`DELETE FROM push_jobs WHERE member_id = ? AND category IN ${chatCategories}
-    AND COALESCE(chat_peer_id, member_id) = ?`, [memberId, peerId]);
+    AND COALESCE(chat_peer_id, member_id) = ? AND chat_announcement = ?`, [memberId, peerId, announcement]);
 }
 
 interface ChatSource {
   actorId: number;
   peerId: number | null;
+  announcement?: 0 | 1;
 }
 
 interface JobContent {
   actor_id?: number | null;
   chat_peer_id?: number | null;
+  chat_announcement?: 0 | 1;
   member_id: number;
   category: JobCategory;
   tag: string;
@@ -159,18 +165,20 @@ interface JobContent {
 async function queueDevices(db: EntityManager, job: JobContent, now: number, excludedCategory: NotificationCategory | null = null) {
   if (job.expires_at <= now) return;
   await db.query(`
-    WITH j AS (SELECT ? AS member_id, ? AS category, ? AS actor_id, ? AS chat_peer_id)
-    INSERT INTO push_jobs(subscription_id, member_id, category, tag, payload, deliver_at, expires_at, available_at, actor_id, chat_peer_id)
-    SELECT p.id, j.member_id, j.category, ?, ?, ?, ?, ?, j.actor_id, j.chat_peer_id
+    WITH j AS (SELECT ? AS member_id, ? AS category, ? AS actor_id, ? AS chat_peer_id, ? AS chat_announcement)
+    INSERT INTO push_jobs(subscription_id, member_id, category, tag, payload, deliver_at, expires_at, available_at,
+      actor_id, chat_peer_id, chat_announcement)
+    SELECT p.id, j.member_id, j.category, ?, ?, ?, ?, ?, j.actor_id, j.chat_peer_id, j.chat_announcement
     ${deviceJoins} CROSS JOIN j WHERE p.member_id = j.member_id AND ${activeDevice} AND ${chatEligible}
       AND EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = j.category)
       AND NOT EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = ?)
     ON CONFLICT(subscription_id, category, tag) WHERE ${groupedDeviceJob} DO UPDATE SET
       payload = excluded.payload, actor_id = excluded.actor_id, chat_peer_id = excluded.chat_peer_id,
+      chat_announcement = excluded.chat_announcement,
       deliver_at = CASE WHEN push_jobs.attempts = 0 AND push_jobs.expires_at > ? THEN push_jobs.deliver_at ELSE excluded.deliver_at END,
       available_at = CASE WHEN push_jobs.attempts = 0 AND push_jobs.expires_at > ? THEN push_jobs.available_at ELSE excluded.available_at END,
       expires_at = excluded.expires_at, attempts = 0, version = push_jobs.version + 1
-  `, [job.member_id, job.category, job.actor_id ?? null, job.chat_peer_id ?? null, job.tag, job.payload,
+  `, [job.member_id, job.category, job.actor_id ?? null, job.chat_peer_id ?? null, job.chat_announcement ?? 0, job.tag, job.payload,
     job.deliver_at, job.expires_at, Math.max(now, job.deliver_at), now, now, excludedCategory, now, now]);
 }
 
@@ -184,6 +192,7 @@ export async function queueNotification(
     member_id: memberId,
     actor_id: source?.actorId,
     chat_peer_id: source?.peerId,
+    chat_announcement: source?.announcement,
     category,
     tag: payload.tag,
     payload: JSON.stringify({ ...payload, memberId }),
@@ -202,16 +211,20 @@ export async function queueNotification(
   `, [category, job.tag, job.payload, at, job.expires_at, at, memberId]);
 }
 
-export async function queueCrewChatNotification(db: EntityManager, memberId: number, actorId: number, messageId: number, mentioned: boolean) {
+export async function queueGlobalChatNotification(db: EntityManager, memberId: number, actorId: number, messageId: number,
+  mentioned: boolean, announcement: 0 | 1) {
   const notifyMention = mentioned && !await isBlocked(db, memberId, actorId);
-  const source = { actorId, peerId: null };
+  const source = { actorId, peerId: null, announcement };
+  const url = announcement ? '/chat/announcements' : '/chat';
+  const body = announcement ? 'Open Announcements to catch up.' : 'Open Crew chat to catch up.';
   if (notifyMention) {
     await queueNotification(db, memberId, 'mention', {
-      title: 'New Crew chat mention', body: 'Open Crew chat to catch up.', url: '/chat', tag: `mention-${messageId}`,
+      title: announcement ? 'New Announcements mention' : 'New Crew chat mention', body, url, tag: `mention-${messageId}`,
     }, undefined, null, source);
   }
-  return queueNotification(db, memberId, 'crew', {
-    title: 'New Crew chat activity', body: 'Open Crew chat to catch up.', url: '/chat', tag: 'crew-chat',
+  return queueNotification(db, memberId, announcement ? 'announcements' : 'crew', {
+    title: announcement ? 'New announcement' : 'New Crew chat activity', body, url,
+    tag: announcement ? `announcement-${messageId}` : 'crew-chat',
   }, undefined, notifyMention ? 'mention' : null, source);
 }
 

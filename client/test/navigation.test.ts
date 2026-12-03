@@ -15,6 +15,7 @@ test('sign-in restores local protected destinations with search and fragment', (
   assert.equal(from('/crew/feedback'), '/crew/feedback');
   assert.equal(from('/Crew'), '/Crew');
   assert.equal(from('/chat'), '/chat');
+  assert.equal(from('/chat/announcements'), '/chat/announcements');
   assert.equal(from('/chat/dm/42'), '/chat/dm/42');
   assert.equal(from('/admin/members'), '/admin/members');
   assert.equal(from('/admin/users'), '/admin/users');

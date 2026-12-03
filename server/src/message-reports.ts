@@ -5,7 +5,7 @@ import { day } from './schedule';
 
 const retention = 90 * day;
 const reportFields = `id, reporter_name AS reporterName, sender_name AS senderName,
-  is_direct AS isDirect, sent_at AS sentAt, submitted_at AS submittedAt, resolved_at AS resolvedAt`;
+  is_direct AS isDirect, announcement, sent_at AS sentAt, submitted_at AS submittedAt, resolved_at AS resolvedAt`;
 
 export async function pruneMessageReports(db: EntityManager) {
   await db.query(`DELETE FROM message_reports WHERE id IN (
@@ -15,7 +15,7 @@ export async function pruneMessageReports(db: EntityManager) {
 
 export async function submitMessageReport(db: EntityManager, reporter: { id: number; display_name: string },
   message: { id: number; senderId: number; displayName: string; body: string; createdAt: number; deletedAt: number | null },
-  direct: boolean, raw: unknown) {
+  direct: boolean, announcement: 0 | 1, raw: unknown) {
   const input = object(raw);
   if (Object.keys(input).some(field => field !== 'reason')) throw new BadRequestException('Unknown report field.');
   const reason = input.reason === undefined ? '' : trimmed(input.reason, 'Reason', 1000, 0);
@@ -31,9 +31,9 @@ export async function submitMessageReport(db: EntityManager, reporter: { id: num
   if (count >= 10) throw new HttpException('You can submit up to 10 new reports every 24 hours.', 429);
   const [report] = await db.query<{ id: number }[]>(`
     INSERT INTO message_reports
-      (reporter_id, sender_id, source_message_id, reporter_name, sender_name, is_direct, body, jpeg, reason, sent_at, submitted_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT jpeg FROM chat_photos WHERE message_id = ?), ?, ?, ?) RETURNING id
-  `, [reporter.id, message.senderId, message.id, reporter.display_name, message.displayName, Number(direct), message.body,
+      (reporter_id, sender_id, source_message_id, reporter_name, sender_name, is_direct, announcement, body, jpeg, reason, sent_at, submitted_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT jpeg FROM chat_photos WHERE message_id = ?), ?, ?, ?) RETURNING id
+  `, [reporter.id, message.senderId, message.id, reporter.display_name, message.displayName, Number(direct), announcement, message.body,
     message.id, reason, message.createdAt, now]);
   return report;
 }

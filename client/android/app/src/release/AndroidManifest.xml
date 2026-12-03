@@ -12,6 +12,7 @@
                 <data android:pathPrefix="/meetups/" />
                 <data android:pathPrefix="/chat/dm/" />
                 <data android:path="/chat" />
+                <data android:path="/chat/announcements" />
             </intent-filter>
         </activity>
     </application>

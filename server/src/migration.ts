@@ -889,3 +889,48 @@ export class NativePush1760000000026 implements MigrationInterface {
     if ((await db.query('PRAGMA foreign_key_check')).length) throw new Error('Native push migration violated a foreign key.');
   }
 }
+
+export class ChatAnnouncements1760000000028 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`ALTER TABLE chat_messages ADD COLUMN announcement INTEGER NOT NULL DEFAULT 0
+      CHECK (announcement = 0 OR (announcement = 1 AND member_low IS NULL AND member_high IS NULL))`);
+    await db.query(`CREATE INDEX messages_by_announcement ON chat_messages(announcement, id)
+      WHERE member_low IS NULL AND member_high IS NULL`);
+    await db.query(`ALTER TABLE message_reports ADD COLUMN announcement INTEGER NOT NULL DEFAULT 0
+      CHECK (announcement = 0 OR (announcement = 1 AND is_direct = 0))`);
+    await db.query(`ALTER TABLE push_jobs ADD COLUMN chat_announcement INTEGER NOT NULL DEFAULT 0
+      CHECK (chat_announcement = 0 OR (chat_announcement = 1 AND chat_peer_id IS NULL))`);
+    await db.query('DROP INDEX chat_push_jobs_by_recipient');
+    await db.query(`CREATE INDEX chat_push_jobs_by_recipient ON push_jobs(member_id)
+      WHERE category IN ('crew', 'direct', 'announcements', 'mention', 'reaction')`);
+    await db.query(`CREATE TABLE announcement_read_cursors (
+      member_id INTEGER PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+      last_read_id INTEGER NOT NULL
+    )`);
+    await db.query(`CREATE TABLE announcement_mutes (
+      member_id INTEGER PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE
+    )`);
+  }
+
+  async down(db: QueryRunner) {
+    // TypeORM can disable foreign keys during a revert.
+    for (const table of ['chat_photos', 'chat_reactions']) {
+      await db.query(`DELETE FROM ${table} WHERE message_id IN (SELECT id FROM chat_messages WHERE announcement = 1)`);
+    }
+    await db.query('DELETE FROM chat_messages WHERE announcement = 1');
+    await db.query('DELETE FROM message_reports WHERE announcement = 1');
+    await db.query('DELETE FROM push_jobs WHERE chat_announcement = 1');
+    await db.query(`UPDATE push_subscriptions SET categories = (
+      SELECT json_group_array(value) FROM json_each(categories) WHERE value <> 'announcements'
+    ) WHERE EXISTS (SELECT 1 FROM json_each(categories) WHERE value = 'announcements')`);
+    await db.query('ALTER TABLE push_jobs DROP COLUMN chat_announcement');
+    await db.query('DROP INDEX chat_push_jobs_by_recipient');
+    await db.query(`CREATE INDEX chat_push_jobs_by_recipient ON push_jobs(member_id)
+      WHERE category IN ('crew', 'direct', 'mention', 'reaction')`);
+    await db.query('ALTER TABLE message_reports DROP COLUMN announcement');
+    await db.query('DROP INDEX messages_by_announcement');
+    await db.query('ALTER TABLE chat_messages DROP COLUMN announcement');
+    await db.query('DROP TABLE announcement_read_cursors');
+    await db.query('DROP TABLE announcement_mutes');
+  }
+}

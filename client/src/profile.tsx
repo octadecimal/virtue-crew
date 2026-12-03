@@ -273,7 +273,7 @@ export function Profile() {
               <AlertDialog.Overlay className="dialog-overlay" />
               <AlertDialog.Content className="dialog" onEscapeKeyDown={(event) => { if (deletion.pending) event.preventDefault(); }}>
                 <AlertDialog.Title asChild><h2>Delete my account?</h2></AlertDialog.Title>
-                <AlertDialog.Description className="subtitle">This cannot be undone. Your profile, availability, RSVPs, access links, sessions, notifications, and Crew Chat messages will be deleted. Meetups you organized and their RSVPs will be deleted. Your entire direct conversations, including the other person's messages, will be deleted for both people. Recent activity log entries remain for up to 90 days, and earlier backups may retain copies.</AlertDialog.Description>
+                <AlertDialog.Description className="subtitle">This cannot be undone. Your profile, availability, RSVPs, access links, sessions, notifications, Crew Chat messages, and announcements will be deleted. Meetups you organized and their RSVPs will be deleted. Your entire direct conversations, including the other person's messages, will be deleted for both people. Recent activity log entries remain for up to 90 days, and earlier backups may retain copies.</AlertDialog.Description>
                 <form onSubmit={(event) => {
                   event.preventDefault();
                   void deletion.run(async () => {

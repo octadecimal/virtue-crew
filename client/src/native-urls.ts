@@ -40,7 +40,7 @@ export function androidAppLink(input: string) {
   const path = url.pathname;
   // Require the original path as well as the parsed origin, since URL normalizes dots, backslashes and whitespace.
   if (url.origin !== publicWebsite || (input !== `${publicWebsite}${path}` && input !== `${publicWebsite}:443${path}`)) return undefined;
-  if (path === '/chat' || /^\/(?:join|reset)\/[A-Za-z0-9_-]{43}$/.test(path)) return path;
+  if (path === '/chat' || path === '/chat/announcements' || /^\/(?:join|reset)\/[A-Za-z0-9_-]{43}$/.test(path)) return path;
   const id = /^\/(?:meetups|chat\/dm)\/([1-9][0-9]*)$/.exec(path)?.[1];
   return id !== undefined && Number.isSafeInteger(Number(id)) ? path : undefined;
 }

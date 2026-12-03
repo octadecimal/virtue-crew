@@ -11,11 +11,13 @@ public class NativeNotificationPayloadTest {
 
     @Test
     public void acceptsOnlyCrewNotificationRoutes() {
-        for (String route : new String[] {"/chat", "/chat/dm/3", "/meetups", "/meetups/12"}) {
+        for (String route : new String[] {"/chat", "/chat/announcements", "/chat/dm/3", "/meetups", "/meetups/12"}) {
             assertTrue(route, payload(binding.id, binding.memberId, 3_000L, route).matches(binding, 2_000L));
         }
         for (String route : new String[] {"/", "https://www.virtue-crew.com/chat", "//other.example/chat", "/chat/dm/0",
-            "/chat/dm/02", "/chat/dm/-1", "/chat?redirect=/", "/chat#other", "/chat/../profile", "/meetups/%31", "/chat\n"}) {
+            "/chat/dm/02", "/chat/dm/-1", "/chat?redirect=/", "/chat#other", "/chat/../profile", "/meetups/%31", "/chat\n",
+            "/chat/announcements/", "/chat/announcements/1", "/chat/announcements?open=1", "/chat/announcements#new",
+            "/chat/%61nnouncements", "/chat/Announcements"}) {
             assertFalse(route, payload(binding.id, binding.memberId, 3_000L, route).matches(binding, 2_000L));
         }
     }

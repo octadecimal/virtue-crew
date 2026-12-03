@@ -1,6 +1,6 @@
 const icon = '/icons/virtue-crew-starburst-192.png';
 const badge = '/icons/virtue-crew-badge-96.png';
-const notificationPath = /^\/(?:chat(?:\/dm\/[1-9][0-9]*)?|meetups(?:\/[1-9][0-9]*)?)$/;
+const notificationPath = /^\/(?:chat(?:\/(?:announcements|dm\/[1-9][0-9]*))?|meetups(?:\/[1-9][0-9]*)?)$/;
 const worker = self as ServiceWorkerGlobalScope & typeof self;
 
 type NotificationData = { url?: unknown; memberId?: unknown };

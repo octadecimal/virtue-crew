@@ -531,7 +531,8 @@ function ShareMeetupDialog({ meetupId, onClose }: { meetupId: number; onClose: (
   const attempts = useRef(new Map<string, string>());
   const recipients = crew.error ? [] : (crew.data ?? []).filter(person => person.id !== member.id);
   const peer = recipients.find(person => String(person.id) === destination);
-  const conversation = destination === 'crew' ? 'crew' : peer ? `dm/${peer.id}` : null;
+  const conversation = destination === 'crew' || (destination === 'announcements' && member.isAdmin)
+    ? destination : peer ? `dm/${peer.id}` : null;
 
   useLayoutEffect(() => {
     if (!dialog.current?.open) dialog.current?.showModal();
@@ -561,6 +562,7 @@ function ShareMeetupDialog({ meetupId, onClose }: { meetupId: number; onClose: (
         action.clear();
       }}>
         <option value="crew">Crew Chat</option>
+        {member.isAdmin && <option value="announcements">Announcements</option>}
         {recipients.map(person => <option key={person.id} value={person.id}>{person.displayName}</option>)}
         {!conversation && <option value={destination} disabled>Conversation unavailable</option>}
       </Field>
