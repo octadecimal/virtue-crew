@@ -63,8 +63,10 @@ export function weeklySummary(rules: readonly { days: readonly number[]; start: 
     timeOfDay.test(end) && start !== end)
     .sort((first, second) => first.start.localeCompare(second.start));
   return displayDays.flatMap(day => {
-    const times = complete.filter(rule => rule.days.includes(day)).map(({ start, end }) =>
-      formatTime(start) + ' – ' + formatTime(end) + (end < start ? ' ' + daysOfWeek[(day + 1) % 7] : ''));
+    const times = complete.filter(rule => rule.days.includes(day)).map(({ start, end }) => ({
+      range: `${formatTime(start)} – ${formatTime(end)}`,
+      overnight: end < start,
+    }));
     return times.length ? [{ day: daysOfWeek[day], times }] : [];
   });
 }

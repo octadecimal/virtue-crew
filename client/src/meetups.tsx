@@ -10,7 +10,7 @@ import { BioReminder } from './bio-reminder';
 import type { Availability } from './free-time';
 import { ConfirmModeration } from './moderation';
 import { useRandomReminder, useReminderDismissal } from './reminders';
-import { dateRange, durationLabel, localTimestamp, meetupDate, meetupHours, timeZoneOptions, zonedInput, zonedInstants } from './time.ts';
+import { canonicalTimeZone, dateRange, durationLabel, localTimestamp, meetupDate, meetupHours, zonedInput, zonedInstants } from './time.ts';
 import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
 type Rsvp = 'yes' | 'maybe' | 'no';
@@ -283,10 +283,11 @@ export function NewMeetup() {
   const sources = params.getAll('duplicate');
   const source = sources[0];
   const valid = sources.length === 1 && /^[1-9]\d*$/.test(source) && Number.isSafeInteger(Number(source));
-  const { api } = useOutletContext<AppContext>();
+  const { api, member } = useOutletContext<AppContext>();
   const { data, error, refresh } = useResource<MeetupDetails>(valid ? `/meetups/${source}` : null, api);
-  if (!sources.length) return <MeetupDraft key="new" />;
-  if (valid && data?.canManage && !error) return <MeetupDraft key={source} source={data} />;
+  const draftKey = `${source ?? 'new'}:${member.homeTimeZone}`;
+  if (!sources.length) return <MeetupDraft key={draftKey} />;
+  if (valid && data?.canManage && !error) return <MeetupDraft key={draftKey} source={data} />;
   return <>
     <Link to="/" className="back-link">← Meetups</Link>
     {!valid ? <RequestError>Invalid meetup to duplicate.</RequestError>
@@ -298,12 +299,11 @@ export function NewMeetup() {
 
 function MeetupDraft({ source }: { source?: MeetupDetails }) {
   const { api, member } = useOutletContext<AppContext>();
-  const [planningTimeZone, setPlanningTimeZone] = useState(member.homeTimeZone);
-  const [zones] = useState(() => timeZoneOptions(member.homeTimeZone));
+  const [planningTimeZone] = useState(member.homeTimeZone);
   const [initial] = useState<MeetupForm>(() => ({
     title: source?.title ?? '', description: source?.description ?? '',
     meetingSpot: source?.meetingSpot ?? '', meetupType: source?.meetupType ?? 'inPerson',
-    date: source ? '' : zonedInput(Date.now(), member.homeTimeZone).date,
+    date: source ? '' : zonedInput(Date.now(), planningTimeZone).date,
     durationMinutes: String(source?.durationMinutes ?? 60),
   }));
   const form = useHookstate(() => ({ ...initial }));
@@ -314,8 +314,7 @@ function MeetupDraft({ source }: { source?: MeetupDetails }) {
     startDate: form.date.get(), endDate: form.date.get(),
     durationMinutes: Number(form.durationMinutes.get()), planningTimeZone,
   };
-  const editing = action.pending || planningTimeZone !== member.homeTimeZone
-    || JSON.stringify(form.get({ noproxy: true })) !== JSON.stringify(initial);
+  const editing = action.pending || JSON.stringify(form.get({ noproxy: true })) !== JSON.stringify(initial);
 
   function create(choice: ScheduleChoice) {
     if (!formElement.current?.reportValidity()) return;
@@ -339,11 +338,7 @@ function MeetupDraft({ source }: { source?: MeetupDetails }) {
           : 'Choose a date and a duration. Suggestions use the crew’s saved free time.'} />
       <form ref={formElement} className="grid gap-4" onSubmit={event => event.preventDefault()}
         data-release-editing={editing || undefined}>
-        <MeetupFields form={form} planningTimeZone={planningTimeZone} disabled={action.pending} />
-        <Field as="select" label="Planning Time Zone" value={planningTimeZone} disabled={action.pending}
-          onChange={(event) => setPlanningTimeZone(event.target.value)}>
-          {zones.map(zone => <option key={zone} value={zone}>{zone}</option>)}
-        </Field>
+        <MeetupFields form={form} disabled={action.pending} />
         <TimeChooser api={api} path="/meetups/time-options" settings={settings} action={action} onPropose={create} />
         <Feedback action={action} />
       </form>
@@ -351,8 +346,8 @@ function MeetupDraft({ source }: { source?: MeetupDetails }) {
   );
 }
 
-function MeetupFields({ form, planningTimeZone, disabled, scheduled }: {
-  form: State<MeetupForm>; planningTimeZone: string; disabled?: boolean; scheduled?: boolean;
+function MeetupFields({ form, disabled, scheduled }: {
+  form: State<MeetupForm>; disabled?: boolean; scheduled?: boolean;
 }) {
   return <>
     <Field label="Title" name="title" required maxLength={120} disabled={disabled} value={form.title.get()}
@@ -379,20 +374,26 @@ function MeetupFields({ form, planningTimeZone, disabled, scheduled }: {
           onChange={(event) => form.meetingSpot.set(event.target.value)} />
       : <p className="hint">A private video link is created when you confirm a time.</p>}
     {!scheduled && <ScheduleFields date={form.date.get()} duration={form.durationMinutes.get()} disabled={disabled}
-      planningTimeZone={planningTimeZone} onDate={date => form.date.set(date)} onDuration={duration => form.durationMinutes.set(duration)} />}
+      onDate={date => form.date.set(date)} onDuration={duration => form.durationMinutes.set(duration)} />}
   </>;
 }
 
-function ScheduleFields({ date, duration, planningTimeZone, disabled, onDate, onDuration }: {
-  date: string; duration: string; planningTimeZone: string; disabled?: boolean;
+function ScheduleFields({ date, duration, disabled, onDate, onDuration }: {
+  date: string; duration: string; disabled?: boolean;
   onDate: (date: string) => void; onDuration: (duration: string) => void;
 }) {
   return <>
     <Field label="Date" name="date" type="date" required disabled={disabled} value={date}
-      onChange={event => onDate(event.target.value)} hint={`Planning time zone · ${planningTimeZone}`} />
+      onChange={event => onDate(event.target.value)} />
     <Field label="Duration (minutes)" name="durationMinutes" type="number" required min={1} max={1440} step={1}
       disabled={disabled} value={duration} onChange={event => onDuration(event.target.value)} />
   </>;
+}
+
+function MeetupTimeZone({ zone }: { zone: string }) {
+  const { member } = useOutletContext<AppContext>();
+  return canonicalTimeZone(zone) !== canonicalTimeZone(member.homeTimeZone)
+    ? <p className="hint">Times for this meetup use {zone}.</p> : null;
 }
 
 export function Meetup() {
@@ -648,7 +649,8 @@ function EditMeetup({ api, meetup, path, refresh, onClose }: {
     onCancel={(event) => { if (action.pending) event.preventDefault(); }}>
     <h2 id="edit-meetup-title">Edit meetup</h2>
     <form className="mt-4 grid gap-4" onSubmit={submit}>
-      <MeetupFields form={form} planningTimeZone={meetup.planningTimeZone} disabled={action.pending} scheduled={scheduled} />
+      <MeetupFields form={form} disabled={action.pending} scheduled={scheduled} />
+      {!scheduled && <MeetupTimeZone zone={meetup.planningTimeZone} />}
       {scheduled && <p className="hint">{meetup.confirmedStart
         ? 'The organizer can change the date, time, or duration under Reschedule meetup.'
         : 'The organizer can change the date, time, or duration under Propose another time.'}</p>}
@@ -823,8 +825,9 @@ function OrganizerTimeChooser({ meetup, path, api, action, onPropose, onCancel }
       {onCancel && <Button variant="quiet" disabled={action.pending} onClick={onCancel}>Cancel</Button>}
     </div>
     {meetup.confirmedStart && <p className="hint">Proposing another time reopens the meetup for replies.</p>}
+    <MeetupTimeZone zone={meetup.planningTimeZone} />
     {currentStart && <div className="grid gap-3 sm:grid-cols-2">
-      <ScheduleFields date={date} duration={duration} planningTimeZone={meetup.planningTimeZone} disabled={action.pending}
+      <ScheduleFields date={date} duration={duration} disabled={action.pending}
         onDate={setDate} onDuration={setDuration} />
     </div>}
     <TimeChooser api={api} path={`${path}/time-options`} settings={settings} action={action}
@@ -916,11 +919,10 @@ function ExactTime({ path, api, body, hasSettings, currentStart, currentDuration
   const start = instants.length > 1 ? instants.find(instant => instant === occurrence) : instants[0];
   const unchanged = start && start === currentStart && durationMinutes === currentDuration;
   const preview = start && !unchanged ? { ...body, start } : null;
-  return <div className="grid gap-3">
+  return <div className="grid gap-3" data-release-editing={Boolean(time) || undefined}>
     {startDate !== endDate && <Field label="Start date" type="date" min={startDate} max={endDate}
       value={chosenDate} disabled={action.pending} onChange={event => setDate(event.target.value)} />}
-    <Field label="Start time" type="time" value={time} onChange={event => setTime(event.target.value)}
-      disabled={action.pending} hint={`Planning time zone · ${planningTimeZone}`} />
+    <Field label="Start time" type="time" value={time} onChange={event => setTime(event.target.value)} disabled={action.pending} />
     {instants.length > 1 && <Field as="select" label="Time occurrence" value={start ?? ''} disabled={action.pending}
       onChange={event => setOccurrence(event.target.value)} hint="This time occurs twice when the clocks change.">
       <option value="">Choose an occurrence</option>

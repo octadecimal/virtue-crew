@@ -3143,6 +3143,7 @@ test('weekly home zones match in UTC across DST, fixed offsets, and non-hour off
     assert.equal((await call('/me/availability', {
       method: 'PATCH', cookie: eastern, body: { add: [], remove: [], homeTimeZone: invalid },
     })).status, 400);
+    assert.equal((await call('/me', { method: 'PATCH', cookie: eastern, body: { homeTimeZone: invalid } })).status, 400);
   }
   const { data: { id } } = await create();
   const path = `/meetups/${id}` as const;
@@ -3156,9 +3157,10 @@ test('weekly home zones match in UTC across DST, fixed offsets, and non-hour off
   })).status, 204);
   assert.deepEqual((await call('/me/availability', { cookie: eastern })).data,
     { homeTimeZone: 'America/New_York', windows, weekly: weekly('09:00', '10:00') });
-  assert.equal((await call('/me/availability', {
-    method: 'PATCH', cookie: eastern, body: { add: [], remove: [], homeTimeZone: 'UTC' },
-  })).status, 204);
+  const changed = await call('/me', { method: 'PATCH', cookie: eastern, body: { homeTimeZone: 'Etc/UTC', aboutMe: 'Time zone changed' } });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.data.homeTimeZone, 'UTC');
+  assert.equal(changed.data.aboutMe, 'Time zone changed');
   assert.deepEqual((await call('/me/availability', { cookie: eastern })).data,
     { homeTimeZone: 'UTC', windows, weekly: weekly('09:00', '10:00') });
   const updated = await detail();

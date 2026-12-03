@@ -27,7 +27,7 @@ test('an unchanged legacy window retains seconds and milliseconds during a save'
   assert.deepEqual(availabilityWindow(availabilityInput(window, pacificZone), pacificZone), window);
 });
 
-test('weekly summary groups draft hours by starting day and names an overnight end day', () => {
+test('weekly summary groups draft ranges by starting day and flags overnight hours', () => {
   assert.deepEqual(weeklySummary([
     { days: [2], start: '18:00', end: '20:00' },
     { days: [1, 2], start: '09:00', end: '11:00' },
@@ -36,8 +36,8 @@ test('weekly summary groups draft hours by starting day and names an overnight e
     { days: [4], start: '09:00', end: '09:00' },
     { days: [], start: '09:00', end: '11:00' },
   ]), [
-    { day: 'Monday', times: ['9:00 AM – 11:00 AM'] },
-    { day: 'Tuesday', times: ['9:00 AM – 11:00 AM', '6:00 PM – 8:00 PM'] },
-    { day: 'Sunday', times: ['10:30 PM – 1:00 AM Monday'] },
+    { day: 'Monday', times: [{ range: '9:00 AM – 11:00 AM', overnight: false }] },
+    { day: 'Tuesday', times: [{ range: '9:00 AM – 11:00 AM', overnight: false }, { range: '6:00 PM – 8:00 PM', overnight: false }] },
+    { day: 'Sunday', times: [{ range: '10:30 PM – 1:00 AM', overnight: true }] },
   ]);
 });

@@ -9,8 +9,9 @@ import { crewCode, crewWelcome, StepContent, type StepCopy } from './crew-inform
 import { FreeTimeEditor, type Availability } from './free-time';
 import { setupDestination } from './navigation.ts';
 import { notificationSummary, NotificationSettings, useNotifications } from './notifications';
-import { MeetupAreas, profileChanges, profileForm, ProfilePhotoPicker, SharingFields, type ProfileChanges } from './profile';
+import { MeetupAreas, profileChanges, profileForm, ProfilePhotoPicker, ProfileTimeZone, SharingFields, type ProfileChanges } from './profile';
 import { photoPrefix } from './profile-photo.ts';
+import { rememberTimeZoneChoice } from './time-zone-prompt';
 import { Brand, Button, Feedback, Field, Loading, RequestError } from './ui';
 
 const notificationsStepId = 8;
@@ -46,7 +47,7 @@ const steps: Step[] = [
   {
     id: 4,
     title: 'Add your free time',
-    summary: 'Weekly hours follow your home time zone. Your exact hours stay private. You can update your availability anytime in My Free Time.',
+    summary: 'Your exact hours stay private. You can update your availability anytime in My Free Time.',
   },
   {
     id: 5,
@@ -68,7 +69,7 @@ const steps: Step[] = [
 
 const setupFormId = 'setup-step-form';
 const fieldsForStep: Partial<Record<Step['id'], (keyof ReturnType<typeof profileForm>)[]>> = {
-  2: ['displayName'], 5: ['areas'], 6: ['phone', 'email', 'phoneAudience', 'emailAudience', 'phoneMemberIds', 'emailMemberIds', 'shareChat'], 7: ['aboutMe'],
+  2: ['displayName'], 5: ['areas'], 6: ['phone', 'email', 'phoneAudience', 'emailAudience', 'phoneMemberIds', 'emailMemberIds', 'shareChat'], 7: ['aboutMe', 'homeTimeZone'],
 };
 
 export function SetupWizard() {
@@ -138,6 +139,7 @@ export function SetupWizard() {
 
     const updated = requireJson(await api<Member>('/me', { method: 'PATCH', body }));
     if (!heading.current) return;
+    if (body.homeTimeZone !== undefined) rememberTimeZoneChoice(updated);
     setMember(updated);
     if (nextStep) setStepIndex(stepIndex + 1);
     else navigate(pathname + search + hash, { replace: true, state: { completedSetupFor: updated.id } });
@@ -254,6 +256,7 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
                     If you don’t have a photo, we’ll show your initials. You can add or change your photo anytime in your Profile Settings.
                   </p>
                 </ProfilePhotoPicker>
+                <ProfileTimeZone form={form} disabled={pending} />
               </>
             )}
             {step === notificationsStepId && <NotificationSettings notifications={notifications} disabled={pending} />}

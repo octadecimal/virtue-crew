@@ -21,6 +21,7 @@ import { NotificationPrompt } from './notifications';
 import { PrivacyPolicy } from './privacy-policy';
 import { Profile } from './profile';
 import { SetupWizard } from './setup';
+import { TimeZonePrompt } from './time-zone-prompt';
 import { Avatar, Brand, Button, Intro, Loading, RequestError, SaveToast, type SaveNotice } from './ui';
 import './styles.css';
 
@@ -237,6 +238,8 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
         focusContent();
       }} />}
       {!member.setupRequired && !member.setupOnNextOpen && <MemberReminder api={api} memberId={member.id} focusContent={focusContent} />}
+      <TimeZonePrompt member={member} api={api} setMember={setMember} crew={crew}
+        paused={member.setupRequired || member.setupOnNextOpen || Boolean(member.setupStep) || member.setupNamePending} />
       <NotificationPrompt api={api} memberId={member.id} paused={member.setupRequired || member.setupOnNextOpen ||
         (pathname === '/profile' && hash === '#notifications')} />
     </>

@@ -5,7 +5,7 @@ import { useOutletContext } from 'react-router-dom';
 import { useAction, useResource, type ApiRequest } from './api';
 import type { AppContext } from './app-types';
 import { availabilityEndDate, availabilityInput, availabilityWindow, daysOfWeek, displayDays, selectedOccurrence, weeklySummary } from './availability.ts';
-import { deviceTimeZone, timeZoneOptions, zonedInput, zonedInstants } from './time.ts';
+import { zonedInput, zonedInstants } from './time.ts';
 import { Button, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
 const overnightExplanation = 'An earlier end time continues into the next day.';
@@ -33,9 +33,7 @@ const draftSignature = (windows: Immutable<ReturnType<typeof availabilityInput>[
 let nextRow = 0;
 
 export function FreeTime() {
-  const { api, member, setMember, crew } = useOutletContext<AppContext>();
-  const { data, error, refresh } = useResource<Availability>('/me/availability', api);
-  const save = useAction();
+  const { api, member } = useOutletContext<AppContext>();
 
   return (
     <>
@@ -49,41 +47,43 @@ export function FreeTime() {
           </div>
         </div>
       </Intro>
-      {error && <RequestError onRetry={refresh}>{error}</RequestError>}
-      {!data && !error && <Loading />}
-      {data && <FreeTimeEditor data={data} api={api} save={save} onZoneSave={(homeTimeZone) => {
-        setMember({ ...member, homeTimeZone });
-        crew.refresh();
-      }} />}
+      <SavedFreeTime api={api} key={member.homeTimeZone} />
     </>
   );
 }
 
+function SavedFreeTime({ api }: { api: ApiRequest }) {
+  const { data, error, refresh } = useResource<Availability>('/me/availability', api);
+  const save = useAction();
+  return <>
+    {error && <RequestError onRetry={refresh}>{error}</RequestError>}
+    {!data && !error && <Loading />}
+    {data && <FreeTimeEditor data={data} api={api} save={save} />}
+  </>;
+}
+
 type FreeTimeEditorProps = {
   data: Availability; api: ApiRequest; save: ReturnType<typeof useAction>; formId?: string;
-  onSave?: (hasFreeTime: boolean) => void | Promise<void>; onZoneSave?: (timeZone: string) => void;
+  onSave?: (hasFreeTime: boolean) => void | Promise<void>;
 };
 
-export function FreeTimeEditor({ data, api, save, onSave, onZoneSave, formId }: FreeTimeEditorProps) {
+export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEditorProps) {
   const { showSaveSuccess } = useOutletContext<AppContext>();
   // Keep an open draft in its original zone so travel cannot reinterpret unsaved hours.
-  const [inputTimeZone] = useState(deviceTimeZone);
-  const [homeTimeZone, setHomeTimeZone] = useState(data.homeTimeZone);
-  const [zones] = useState(() => timeZoneOptions(data.homeTimeZone));
+  const [inputTimeZone] = useState(data.homeTimeZone);
   const windows = useHookstate<TimeWindowRow[]>(() => data.windows.map((window) => ({ ...availabilityInput(window, inputTimeZone), id: ++nextRow })));
   const weekly = useHookstate<WeeklyRuleRow[]>(() => data.weekly.map((rule) => ({
     ...rule, id: ++nextRow, exceptions: rule.exceptions.map((change) => ({ ...change, id: ++nextRow })),
   })));
-  const saved = useRef<{ windows: ReturnType<typeof windowsByTime>; weekly: string; homeTimeZone: string } | null>(null);
+  const saved = useRef<{ windows: ReturnType<typeof windowsByTime>; weekly: string } | null>(null);
   if (!saved.current) saved.current = {
-    windows: windowsByTime(data.windows), weekly: weeklySignature(data.weekly), homeTimeZone: data.homeTimeZone,
+    windows: windowsByTime(data.windows), weekly: weeklySignature(data.weekly),
   };
   const baseline = useRef<string>();
   baseline.current ??= draftSignature(data.windows.map(window => availabilityInput(window, inputTimeZone)), data.weekly);
   const weeklyDraft = weekly.get({ noproxy: true });
   const draft = draftSignature(windows.get({ noproxy: true }), weeklyDraft);
-  const zoneChanged = homeTimeZone !== saved.current.homeTimeZone;
-  const editing = save.pending || baseline.current !== draft || zoneChanged;
+  const editing = save.pending || baseline.current !== draft;
   const today = zonedInput(Date.now(), inputTimeZone).date;
   const inSetup = Boolean(onSave);
   const summary = weeklySummary(weeklyDraft);
@@ -118,16 +118,15 @@ export function FreeTimeEditor({ data, api, save, onSave, onZoneSave, formId }: 
           }),
         };
       });
-      const current = { windows: windowsByTime(dates), weekly: weeklySignature(rules), homeTimeZone };
+      const current = { windows: windowsByTime(dates), weekly: weeklySignature(rules) };
       const add = [...current.windows].filter(([key]) => !previous.windows.has(key)).map(([, window]) => window);
       const remove = [...previous.windows].filter(([key]) => !current.windows.has(key)).map(([, window]) => window);
       const weeklyChanged = current.weekly !== previous.weekly;
-      if (!inSetup || add.length || remove.length || weeklyChanged || zoneChanged) {
+      if (!inSetup || add.length || remove.length || weeklyChanged) {
         await api('/me/availability', { method: 'PATCH', body: {
-          add, remove, weekly: weeklyChanged ? rules : undefined, ...(zoneChanged && { homeTimeZone }),
+          add, remove, weekly: weeklyChanged ? rules : undefined,
         } });
         saved.current = current;
-        if (zoneChanged) onZoneSave?.(homeTimeZone);
       }
       baseline.current = draft;
       await onSave?.(rules.length > 0 || dates.some(({ end }) => Date.parse(end) > Date.now()));
@@ -140,20 +139,12 @@ export function FreeTimeEditor({ data, api, save, onSave, onZoneSave, formId }: 
       <section aria-labelledby="weekly-title">
         <div className="section-heading">
           <h2 id="weekly-title">Weekly Hours</h2>
-          <span className="hint">Home time zone · {homeTimeZone}</span>
-        </div>
-        <div className="mb-3">
-          <Field as="select" label="Home Time Zone" value={homeTimeZone} disabled={save.pending}
-            onChange={(event) => setHomeTimeZone(event.target.value)}
-            hint="Weekly hours stay in your home time zone while you travel. Saving a new zone keeps the hours you entered and changes when they occur. One-time windows keep their saved instants.">
-            {zones.map(zone => <option key={zone} value={zone}>{zone}</option>)}
-          </Field>
         </div>
         <p className="hint mb-3">
           Free on Tuesday from 9–11 am and 6–8 pm? Add two weekly windows and select Tuesday in each.
         </p>
-        <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Add weekly hours from a preset">
-          {weeklyPresets.map(preset => <Button key={preset.label} variant="quiet" disabled={save.pending}
+        <div className="mb-3 grid gap-2 sm:grid-cols-2" role="group" aria-label="Add weekly hours from a preset">
+          {weeklyPresets.map(preset => <Button key={preset.label} variant="quiet" className="w-full" disabled={save.pending}
             onClick={() => addWeekly(preset)}><Plus size={15} aria-hidden="true" />{preset.label}</Button>)}
         </div>
         <div className="grid gap-2">
@@ -166,9 +157,7 @@ export function FreeTimeEditor({ data, api, save, onSave, onZoneSave, formId }: 
       </section>
 
       <section className="border-t border-border pt-5" aria-labelledby="one-time-title">
-        <div className="section-heading"><h2 id="one-time-title">One-Time Windows</h2>
-          <span className="hint">Device time zone · {inputTimeZone}</span></div>
-        <p className="hint mb-3">Add as many dates and times as you like, such as this Saturday morning and next Wednesday evening. These times don’t repeat.</p>
+        <div className="section-heading"><h2 id="one-time-title">One-Time Windows</h2></div>
         <div className="grid gap-2">
           {windows.map((row, index) => <WindowRow key={row.id.get()} row={row} index={index} disabled={save.pending} timeZone={inputTimeZone}
             remove={() => windows.set((current) => current.filter((item) => item.id !== row.id.get()))} />)}
@@ -180,11 +169,14 @@ export function FreeTimeEditor({ data, api, save, onSave, onZoneSave, formId }: 
 
       <section className="panel" aria-labelledby="weekly-summary-title">
         <h2 id="weekly-summary-title">Weekly Schedule Summary</h2>
-        <p className="hint mt-1">Usual hours in {homeTimeZone}. One-time changes are shown above.</p>
-        {summary.length ? <dl className="mt-2 grid gap-1">
-          {summary.map(({ day, times }) => <div key={day} className="flex flex-wrap gap-x-2">
+        {summary.length ? <dl className="mt-2 divide-y divide-border">
+          {summary.map(({ day, times }) => <div key={day} className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-3 py-2 sm:grid-cols-[7rem_minmax(0,1fr)]">
             <dt className="font-semibold">{day}</dt>
-            <dd>{times.join(', ')}</dd>
+            <dd className="grid gap-1 tabular-nums">
+              {times.map(({ range, overnight }, index) => <div key={`${range}:${index}`}>
+                {range}{overnight && <span className="whitespace-nowrap text-xs text-muted"> (next day)</span>}
+              </div>)}
+            </dd>
           </div>)}
         </dl> : <p className="hint mt-2">No weekly hours entered.</p>}
       </section>

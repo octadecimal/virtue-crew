@@ -24,7 +24,7 @@ import { isoWindow, legacyTimeZone, parseTimeZone, type Window } from './schedul
 const areaNames = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin', 'Virtual'];
 const profileFields = ['displayName', 'phone', 'email', 'sharePhone', 'shareEmail', 'phoneAudience', 'emailAudience',
   'phoneMemberIds', 'emailMemberIds', 'phoneExpectedMemberIds', 'emailExpectedMemberIds',
-  'shareChat', 'areas', 'photo', 'aboutMe', 'setupStep', 'setupAtCrewCode', 'setupSkippedFreeTime'];
+  'shareChat', 'areas', 'photo', 'aboutMe', 'homeTimeZone', 'setupStep', 'setupAtCrewCode', 'setupSkippedFreeTime'];
 const inviteLifetime = 7 * 24 * 60 * 60 * 1000;
 const resetLifetime = 24 * 60 * 60 * 1000;
 const readChangelog = async () => require('./changelog.json');
@@ -32,6 +32,23 @@ const readChangelog = async () => require('./changelog.json');
 type ContactField = 'phone' | 'email';
 type ReminderKind = 'schedule' | 'notifications';
 const contactFields = ['phone', 'email'] as const;
+
+async function saveAvailabilitySettings(db: EntityManager, member: Member, body: Record<string, unknown>,
+  weekly?: ReturnType<typeof parseWeekly>) {
+  const previousZone = member.home_time_zone ?? legacyTimeZone;
+  const homeTimeZone = 'homeTimeZone' in body ? parseTimeZone(body.homeTimeZone) : previousZone;
+  const saved = weekly ? JSON.stringify(weekly) : member.weekly_availability;
+  const zoneChanged = homeTimeZone !== previousZone;
+  if (saved !== member.weekly_availability || zoneChanged) {
+    const seeded = zoneChanged ? [] : partitionWeeklyRules(JSON.parse(member.seed_weekly_rules), weekly ?? []).matched;
+    await db.query(`
+      UPDATE members SET weekly_availability = ?, seed_weekly_edited = is_seeded, seed_weekly_rules = ?, home_time_zone = ?
+      WHERE id = ?
+    `, [saved, JSON.stringify(seeded), homeTimeZone, member.id]);
+  } else if (member.home_time_zone === null && 'homeTimeZone' in body) {
+    await db.query('UPDATE members SET home_time_zone = ? WHERE id = ?', [homeTimeZone, member.id]);
+  }
+}
 
 async function contactGrants(db: EntityManager, ownerId: number) {
   const grants = await db.query<{ field: ContactField; member_id: number }[]>(`
@@ -300,6 +317,7 @@ export class MemberController {
       if (Object.keys(body).some(field => !profileFields.includes(field))) {
         throw new BadRequestException('Unknown profile field.');
       }
+      if ('homeTimeZone' in body) await saveAvailabilitySettings(db, member, body);
       const display = 'displayName' in body ? displayName(body.displayName) : member.display_name;
       let setupStep = member.setup_step;
       if ('setupStep' in body) {
@@ -465,19 +483,7 @@ export class MemberController {
       const windows = parseWindows(replace ? body.windows : body.add);
       const remove = replace ? [] : parseWindows(body.remove);
       const weekly = replace || 'weekly' in body ? parseWeekly(body.weekly) : undefined;
-      const previousZone = member.home_time_zone ?? legacyTimeZone;
-      const homeTimeZone = 'homeTimeZone' in body ? parseTimeZone(body.homeTimeZone) : previousZone;
-      const saved = weekly ? JSON.stringify(weekly) : member.weekly_availability;
-      const zoneChanged = homeTimeZone !== previousZone;
-      if (saved !== member.weekly_availability || zoneChanged) {
-        const seeded = zoneChanged ? [] : partitionWeeklyRules(JSON.parse(member.seed_weekly_rules), weekly ?? []).matched;
-        await db.query(`
-          UPDATE members SET weekly_availability = ?, seed_weekly_edited = is_seeded, seed_weekly_rules = ?, home_time_zone = ?
-          WHERE id = ?
-        `, [saved, JSON.stringify(seeded), homeTimeZone, member.id]);
-      } else if (member.home_time_zone === null && 'homeTimeZone' in body) {
-        await db.query('UPDATE members SET home_time_zone = ? WHERE id = ?', [homeTimeZone, member.id]);
-      }
+      await saveAvailabilitySettings(db, member, body, weekly);
       if (replace) {
         await db.query('DELETE FROM member_availability WHERE member_id = ?', [member.id]);
       }

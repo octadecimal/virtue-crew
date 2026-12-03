@@ -190,6 +190,7 @@ app('opening the app and interacting reports activity without idle reports', asy
   const opened = await opening;
   assert.equal(opened.status(), 204);
   assert.equal(await opened.request().headerValue('x-notification-time-zone'), 'America/Chicago');
+  await page.getByRole('button', { name: 'Keep my time zone' }).click();
   const heading = page.getByRole('heading', { name: 'Admin', exact: true });
   await heading.click();
   await page.clock.fastForward(61_000);
@@ -234,7 +235,7 @@ async function openFreeTime(page: Page) {
   await expect(page.getByRole('heading', { name: 'My Free Time', exact: true })).toBeVisible();
 }
 
-app('travel displays local meetup and dated hours while keeping the saved weekly home zone', async ({ app, page, appBrowser }) => {
+app('travel keeps schedule inputs in the saved zone until it is changed in Profile', async ({ app, page, appBrowser }) => {
   const navigateToFreeTime = (viewer: Page) => viewer.getByRole('navigation', { name: 'Main navigation' })
     .getByRole('link', { name: 'My Free Time', exact: true }).click();
   await page.goto(app.origin);
@@ -272,23 +273,46 @@ app('travel displays local meetup and dated hours while keeping the saved weekly
     const viewer = await traveling.newPage();
     await viewer.goto(app.origin);
     await signIn(viewer, username);
+    const prompt = viewer.getByRole('dialog', { name: 'Update your time zone?' });
+    await expect(prompt).toContainText(pacificZone);
+    await expect(prompt).toContainText('America/New_York');
+    await prompt.getByRole('button', { name: 'Keep my time zone' }).click();
+    await viewer.reload();
     await navigateToFreeTime(viewer);
-    const home = viewer.getByLabel('Home Time Zone', { exact: true });
+    const home = viewer.getByLabel('Time Zone', { exact: true });
     const weeklyWindow = viewer.getByRole('group', { name: 'Weekly window 1', exact: true });
     const datedWindow = viewer.getByRole('group', { name: 'Window 1', exact: true });
-    await expect(home).toHaveValue('America/Los_Angeles');
+    await expect(home).toHaveCount(0);
+    await expect(viewer.getByLabel('Home Time Zone', { exact: true })).toHaveCount(0);
+    await expect(prompt).toHaveCount(0);
     await expect(weeklyWindow.getByLabel('From')).toHaveValue('09:00');
     await expect(weeklyWindow.getByLabel('Until')).toHaveValue('12:00');
-    await expect(datedWindow.getByLabel('From')).toHaveValue('12:00');
-    await expect(datedWindow.getByLabel('Until')).toHaveValue('15:00');
+    await expect(datedWindow.getByLabel('From')).toHaveValue('09:00');
+    await expect(datedWindow.getByLabel('Until')).toHaveValue('12:00');
     await viewer.goto(`${app.origin}/meetups/${id}`);
     await expect(viewer.getByText(/12:00.*3:00.*PM.*E[DS]T/)).toBeVisible();
-    await navigateToFreeTime(viewer);
+    await viewer.getByRole('navigation').getByRole('link', { name: 'Profile', exact: true }).click();
+    await expect(home).toHaveValue(pacificZone);
+    await home.selectOption('America/Denver');
+    await viewer.getByRole('button', { name: 'Save changes' }).click();
+    await expect(viewer.getByText('Profile saved.', { exact: true })).toBeVisible();
+    await expect(prompt).toHaveCount(0);
     await home.selectOption('America/New_York');
-    await saveFreeTime(viewer);
+    await viewer.getByRole('button', { name: 'Save changes' }).click();
+    await expect(viewer.getByText('Profile saved.', { exact: true })).toBeVisible();
     await viewer.reload();
     await expect(home).toHaveValue('America/New_York');
+    await navigateToFreeTime(viewer);
     await expect(weeklyWindow.getByLabel('From')).toHaveValue('09:00');
+    await expect(datedWindow.getByLabel('From')).toHaveValue('12:00');
+    const options = viewer.waitForRequest(`${api}/meetups/time-options`);
+    await viewer.goto(`${app.origin}/meetups/new`);
+    await expect(viewer.getByRole('heading', { name: 'New meetup' })).toBeVisible();
+    await expect(viewer.getByLabel('Planning Time Zone')).toHaveCount(0);
+    expect((await options).postDataJSON()).toMatchObject({ planningTimeZone: 'America/New_York' });
+    await viewer.goto(`${app.origin}/meetups/${id}`);
+    await viewer.getByRole('button', { name: 'Propose another time' }).click();
+    await expect(viewer.getByText(`Times for this meetup use ${pacificZone}.`, { exact: true })).toBeVisible();
     expect(await (await viewer.request.get(`${api}/me/availability`)).json())
       .toEqual({ homeTimeZone: 'America/New_York', windows: [window], weekly });
     expect(await (await viewer.request.get(`${api}/meetups/${id}`)).json())
@@ -296,6 +320,73 @@ app('travel displays local meetup and dated hours while keeping the saved weekly
   } finally {
     await traveling.close();
   }
+});
+
+app('time zone changes defer to a schedule draft and can be retried safely', async ({ app, appBrowser }) => {
+  const api = `${app.origin}/api`;
+  await using page = await appBrowser.newPage({ timezoneId: undefined });
+  const cdp = await page.context().newCDPSession(page);
+  async function detect(timezoneId: string) {
+    await cdp.send('Emulation.setTimezoneOverride', { timezoneId });
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  }
+  await detect('US/Pacific');
+  await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${app.origin}/free-time`);
+  const prompt = page.getByRole('dialog', { name: 'Update your time zone?' });
+  const add = page.getByRole('button', { name: 'Add a Date and Time' });
+  await expect(add).toBeVisible();
+  await expect(prompt).toHaveCount(0);
+
+  await detect('America/Vancouver');
+  await expect(prompt).toContainText('America/Vancouver');
+  await prompt.getByRole('button', { name: 'Keep my time zone' }).click();
+  const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+  await page.getByRole('button', { name: 'Weekday Evenings' }).click();
+  await saveWindow(page, date, '09:00', '10:00');
+  const saved = page.getByRole('group', { name: 'Window 1', exact: true });
+  const before = await (await page.request.get(`${api}/me/availability`)).json();
+  await add.click();
+  const window = page.getByRole('group', { name: 'Window 2', exact: true });
+  await window.getByLabel('From', { exact: true }).fill('09:00');
+  await detect('America/New_York');
+  await expect(prompt).toHaveCount(0);
+  await expect(window.getByLabel('From', { exact: true })).toHaveValue('09:00');
+  await window.getByRole('button', { name: 'Remove window 2' }).click();
+  await expect(prompt).toContainText('America/New_York');
+  await page.route(`${api}/me`, route => route.request().method() === 'PATCH'
+    ? route.fulfill({ status: 503, json: { message: 'Please try again.' } }) : route.fallback(), { times: 1 });
+  const update = prompt.getByRole('button', { name: 'Update time zone' });
+  await update.click();
+  await expect(prompt.getByRole('alert')).toHaveText('Please try again.');
+  expect(await (await page.request.get(`${api}/me`)).json()).toMatchObject({ homeTimeZone: pacificZone });
+  await expect(await page.request.patch(`${api}/me`, { data: { aboutMe: 'Updated in another tab.' } })).toBeOK();
+  await update.click();
+  await expect(prompt).toHaveCount(0);
+
+  await expect(saved.getByLabel('From', { exact: true })).toHaveValue('12:00');
+  await expect(saved.getByLabel('Until', { exact: true })).toHaveValue('13:00');
+  await expect(page.getByRole('group', { name: 'Weekly window 1' }).getByLabel('From', { exact: true })).toHaveValue('18:00');
+  expect(await (await page.request.get(`${api}/me/availability`)).json())
+    .toEqual({ ...before, homeTimeZone: 'America/New_York' });
+  await saved.getByLabel('From', { exact: true }).fill('09:00');
+  await saved.getByLabel('Until', { exact: true }).fill('10:00');
+  await saveFreeTime(page);
+  const localClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit' });
+  const availability = await (await page.request.get(`${api}/me/availability`)).json();
+  expect(availability.homeTimeZone).toBe('America/New_York');
+  expect(availability.windows.map(({ start, end }: { start: string; end: string }) =>
+    [localClock.format(new Date(start)), localClock.format(new Date(end))])).toEqual([['09:00', '10:00']]);
+  await page.getByRole('navigation').getByRole('link', { name: 'Profile', exact: true }).click();
+  await expect(page.getByLabel('About Me', { exact: true })).toHaveValue('Updated in another tab.');
+
+  await expect(await page.request.patch(`${api}/me`, { data: { setupStep: 1, homeTimeZone: pacificZone } })).toBeOK();
+  await page.goto(`${app.origin}/setup`);
+  await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeVisible();
+  await expect(prompt).toHaveCount(0);
+  await page.getByRole('link', { name: 'Close setup' }).click();
+  await expect(page.getByLabel('Time Zone', { exact: true })).toHaveValue(pacificZone);
+  await expect(prompt).toHaveCount(0);
 });
 
 async function signIn(page: Page, login: string, secret = password) {
@@ -370,23 +461,25 @@ app('member reminders stay available after configuration and are acknowledged on
   await expect(member.getByRole('heading', { name: 'My Free Time', exact: true })).toBeVisible();
   await expect(dialog).toHaveCount(0);
 
-  const homeTimeZone = member.getByLabel('Home Time Zone');
-  await homeTimeZone.selectOption('Asia/Tokyo');
+  await member.getByRole('button', { name: 'Add a Date and Time' }).click();
+  const draft = member.getByRole('group', { name: 'Window 1', exact: true });
+  await draft.getByLabel('From', { exact: true }).fill('13:00');
+  await draft.getByLabel('Until', { exact: true }).fill('14:00');
   await notifications.click();
   await expect(feedback).toHaveText('Notifications reminder queued.');
   const checked = member.waitForResponse('**/api/me/reminders', { timeout: 5000 });
   await member.evaluate(() => window.dispatchEvent(new Event('focus')));
   expect(await (await checked).json()).toMatchObject({ reminder: { kind: 'notifications' } });
   await expect(dialog).toBeHidden();
-  await expect(homeTimeZone).toHaveValue('Asia/Tokyo');
+  await expect(draft.getByLabel('From', { exact: true })).toHaveValue('13:00');
   await member.getByRole('button', { name: 'Save free time' }).click();
   await expect(dialog).toHaveAccessibleName('Review your notifications');
   await expect(dialog).toHaveAccessibleDescription('Check your notification settings so you don’t miss messages, meetup plans, and updates from your crew.');
   await dialog.getByRole('button', { name: 'Review Notifications' }).click();
   await expect(member).toHaveURL(/\/profile#notifications$/);
   await expect(member.getByRole('heading', { name: 'Notifications', exact: true })).toBeFocused();
-  expect(await (await member.request.get(app.origin + '/api/me/availability')).json())
-    .toMatchObject({ homeTimeZone: 'Asia/Tokyo' });
+  const availability = await (await member.request.get(app.origin + '/api/me/availability')).json();
+  expect(availability.windows).toHaveLength(1);
   await visit();
   await expect(dialog).toHaveCount(0);
 
@@ -3104,11 +3197,23 @@ app('Free Time adds editable presets without replacing same-day windows', async 
   const { origin } = app;
   await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
   await expect(await page.request.patch(origin + '/api/me/availability', {
-    data: { add: [], remove: [], homeTimeZone: 'America/New_York', weekly: [{ days: [2], start: '09:00', end: '11:00', exceptions: [] }] },
+    data: { add: [], remove: [], weekly: [{ days: [2], start: '09:00', end: '11:00', exceptions: [] }] },
   })).toBeOK();
 
   await page.goto(origin + '/free-time');
   const summary = page.getByRole('region', { name: 'Weekly Schedule Summary' });
+  const presets = page.getByRole('group', { name: 'Add weekly hours from a preset' });
+  const weekday = presets.getByRole('button', { name: 'Weekday Evenings' });
+  const weekend = presets.getByRole('button', { name: 'Weekend Mornings' });
+  for (const width of [390, 800]) {
+    await page.setViewportSize({ width, height: 844 });
+    const [group, first, second] = await Promise.all([presets, weekday, weekend].map(boundingBox));
+    expect(first.x).toBe(group.x);
+    expect(second.x + second.width).toBe(group.x + group.width);
+    expect(first.width).toBeCloseTo(second.width, 0);
+    if (width === 390) expect(second.y).toBeGreaterThan(first.y);
+    else expect(second.y).toBe(first.y);
+  }
   const first = page.getByRole('group', { name: 'Weekly window 1', exact: true });
   const second = page.getByRole('group', { name: 'Weekly window 2', exact: true });
   const preset = page.getByRole('group', { name: 'Weekly window 3', exact: true });
@@ -3118,7 +3223,7 @@ app('Free Time adds editable presets without replacing same-day windows', async 
   await second.getByRole('checkbox', { name: 'Tuesday' }).check();
   await second.getByLabel('From', { exact: true }).fill('18:00');
   await second.getByLabel('Until', { exact: true }).fill('20:00');
-  await page.getByRole('button', { name: 'Weekend Mornings', exact: true }).click();
+  await weekend.click();
   await expect(preset.getByLabel('From', { exact: true })).toHaveValue('09:00');
   await expect(preset.getByRole('checkbox', { name: 'Saturday' })).toBeChecked();
   await preset.getByRole('checkbox', { name: 'Sunday' }).uncheck();
@@ -3126,9 +3231,11 @@ app('Free Time adds editable presets without replacing same-day windows', async 
   await preset.getByLabel('Until', { exact: true }).fill('01:00');
 
   await expect(first.getByLabel('From', { exact: true })).toHaveValue('09:00');
-  await expect(summary).toContainText('America/New_York');
-  await expect(summary).toContainText(/Tuesday.*9:00 AM.*11:00 AM.*6:00 PM.*8:00 PM/);
-  await expect(summary).toContainText(/Saturday.*11:00 PM.*1:00 AM.*Sunday/);
+  await expect(summary.getByText('9:00 AM – 11:00 AM', { exact: true })).toBeVisible();
+  await expect(summary.getByText('6:00 PM – 8:00 PM', { exact: true })).toBeVisible();
+  await expect(summary).toContainText(/Saturday.*11:00 PM.*1:00 AM.*\(next day\)/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await summary.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   const addDate = page.getByRole('button', { name: 'Add a Date and Time', exact: true });
   const save = page.getByRole('button', { name: 'Save free time', exact: true });
   expect((await boundingBox(add)).y).toBeGreaterThan((await boundingBox(preset)).y);
@@ -3138,7 +3245,7 @@ app('Free Time adds editable presets without replacing same-day windows', async 
   await expect(page.getByText('Free time saved.', { exact: true })).toBeVisible();
   await page.reload();
   await expect(summary).toContainText(/Tuesday.*9:00 AM.*11:00 AM.*6:00 PM.*8:00 PM/);
-  await expect(summary).toContainText(/Saturday.*11:00 PM.*1:00 AM.*Sunday/);
+  await expect(summary).toContainText(/Saturday.*11:00 PM.*1:00 AM.*\(next day\)/);
   const availability = await (await page.request.get(origin + '/api/me/availability')).json();
   expect(availability.weekly).toEqual([
     { days: [2], start: '09:00', end: '11:00', exceptions: [] },
@@ -3394,7 +3501,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(weeklySchedule.getByText('Free on Tuesday from 9–11 am and 6–8 pm? Add two weekly windows and select Tuesday in each.', { exact: true })).toBeVisible();
   const datedHours = page.getByRole('region', { name: 'One-Time Windows' });
   await expect(datedHours.getByRole('button', { name: 'Add a Date and Time' })).toBeVisible();
-  await expect(datedHours.getByText('Add as many dates and times as you like, such as this Saturday morning and next Wednesday evening. These times don’t repeat.', { exact: true })).toBeVisible();
+  await expect(datedHours.getByText(/Add as many dates and times as you like/)).toHaveCount(0);
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(heading).toHaveAccessibleDescription('Step 4 of 9');
   await expect(progress).toHaveAttribute('value', '4');
@@ -3443,6 +3550,9 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(progress).toHaveAttribute('value', '8');
   await expect(page.getByText('Only crew members can see your bio. You can leave this blank for now. You can add or edit your bio anytime in your Profile Settings.')).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'About Me' })).toHaveValue('I like morning walks.');
+  const zone = page.getByLabel('Time Zone', { exact: true });
+  await expect(zone).toHaveValue(pacificZone);
+  await zone.selectOption('America/New_York');
   await expect(skip).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Back', exact: true })).toBeVisible();
   await page.getByRole('textbox', { name: 'About Me' }).fill('Saved bio draft');
@@ -3466,6 +3576,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   const saved = await (await page.request.get(`${app.origin}/api/me`)).json();
   expect(saved).toMatchObject({
     displayName: 'Saved Name', areas: ['Virtual'], aboutMe: 'Saved bio draft', phoneMemberIds: [peerId], shareChat: false,
+    homeTimeZone: 'America/New_York',
   });
   const availability = await (await page.request.get(`${app.origin}/api/me/availability`)).json();
   expect(availability.weekly).toEqual([{ days: [1], start: '11:00', end: '12:00', exceptions: [] }]);
@@ -4082,6 +4193,7 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   });
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(`${app.origin}/profile#notifications`);
+  await page.getByRole('button', { name: 'Keep my time zone' }).click();
   const settings = page.getByRole('region', { name: 'Notifications', exact: true });
   const checked = settings.getByRole('switch', { checked: true });
   const disable = settings.getByRole('button', { name: 'Disable all notifications', exact: true });
