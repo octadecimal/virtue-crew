@@ -5512,10 +5512,24 @@ app('virtual meetup fields, confirmation errors, and join retry', async ({ app, 
   await page.clock.setFixedTime(new Date(start.getTime() - 15 * 60_000));
   await page.reload();
   await expect(join).toBeEnabled();
-  const google = new URL((await page.getByRole('link', { name: 'Add to Google Calendar' }).getAttribute('href'))!);
+  const googleLink = page.getByRole('link', { name: 'Add to Google Calendar' });
+  const appleLink = page.getByRole('link', { name: 'Download for Apple Calendar' });
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const [googleBox, appleBox, row] = await Promise.all([
+      boundingBox(googleLink), boundingBox(appleLink), boundingBox(page.locator('.calendar-actions')),
+    ]);
+    expect(googleBox.y).toBeCloseTo(appleBox.y, 0);
+    expect(googleBox.width).toBeCloseTo(appleBox.width, 0);
+    expect(googleBox.height).toBeCloseTo(appleBox.height, 0);
+    expect(googleBox.x).toBeCloseTo(row.x, 0);
+    expect(appleBox.x + appleBox.width).toBeCloseTo(row.x + row.width, 0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  const google = new URL((await googleLink.getAttribute('href'))!);
   expect(google.searchParams.get('location')).toBe('Virtual');
   expect(google.searchParams.get('details')).toBe(meetupUrl);
-  const calendar = decodeURIComponent((await page.getByRole('link', { name: 'Download for Apple Calendar' }).getAttribute('href'))!);
+  const calendar = decodeURIComponent((await appleLink.getAttribute('href'))!);
   expect(calendar).toContain('LOCATION:Virtual');
   expect(calendar).toContain('URL:' + meetupUrl);
   expect(calendar).not.toMatch(/daily\.co|mock-token/);
