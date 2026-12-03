@@ -652,7 +652,7 @@
   }
 
   .meetup-actions > .button {
-    @apply min-w-0 w-fit gap-1 px-2;
+    @apply min-w-0 flex-1 gap-1 px-2;
   }
 
   .button:disabled {
