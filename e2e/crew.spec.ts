@@ -1835,7 +1835,7 @@ app('chat uses 90% bubble width on mobile and desktop with compact desktop text'
   }).toPass({ timeout: 5000 });
 });
 
-app('Crew sections link to the directory, About Virtue Crew, and The Crew Code', async ({ app, page }) => {
+app('Crew sections link to the directory and all three information pages', async ({ app, page }) => {
   const { origin } = app;
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto(`${origin}/crew`);
@@ -1844,8 +1844,9 @@ app('Crew sections link to the directory, About Virtue Crew, and The Crew Code',
   const directory = sections.getByRole('link', { name: 'The Crew', exact: true });
   const about = sections.getByRole('link', { name: 'About Virtue Crew' });
   const code = sections.getByRole('link', { name: 'The Crew Code' });
+  const openSource = sections.getByRole('link', { name: 'Our Commitment' });
   const member = page.getByRole('main').getByRole('link', { name: username, exact: true });
-  await expect(sections.getByRole('link')).toHaveText(['The Crew', 'About Virtue Crew', 'The Crew Code']);
+  await expect(sections.getByRole('link')).toHaveText(['The Crew', 'About Virtue Crew', 'The Crew Code', 'Our Commitment']);
   await expect(directory).toHaveAttribute('aria-current', 'page');
   await expect(member).toBeVisible();
 
@@ -1871,8 +1872,36 @@ app('Crew sections link to the directory, About Virtue Crew, and The Crew Code',
   }).toBeLessThanOrEqual(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
+  await openSource.click();
+  await expect(page).toHaveURL(`${origin}/crew/open-source`);
+  await expect(openSource).toHaveAttribute('aria-current', 'page');
+  await expect(code).not.toHaveAttribute('aria-current', 'page');
+  await page.reload();
+  await expect(openSource).toHaveAttribute('aria-current', 'page');
+  const openSourceInfo = page.getByRole('region', { name: 'Our Commitment', exact: true });
+  await expect(openSourceInfo.getByText('Virtue Crew is here to help us support one another in our recovery.', { exact: false })).toBeVisible();
+  await expect(openSourceInfo.getByRole('paragraph').filter({
+    hasText: /^(Supporting one another in recovery takes trust|We don’t sell members’ personal data|You also have the freedom to leave at any time|We’re committed to respecting your boundaries|Open source means our software is public)/,
+  })).toHaveCount(5);
+  await expect(openSourceInfo.getByRole('heading', { level: 3 })).toHaveText([
+    'Free by principle', 'Built in a spirit of service', 'A community built on trust', 'Open for everyone to improve', 'Privacy is part of the commitment',
+  ]);
+  await expect(openSourceInfo.getByText('MIT License', { exact: false })).toBeVisible();
+  await expect(openSourceInfo.getByText('Recent activity log entries remain until their 90-day retention period ends, and earlier backups may still contain copies.', { exact: false })).toBeVisible();
+  const deletion = openSourceInfo.getByRole('paragraph').filter({ hasText: 'You also have the freedom to leave at any time.' });
+  await expect(deletion.getByRole('link', { name: 'Privacy Policy', exact: true })).toHaveAttribute('href', '/privacy');
+  await expect(openSourceInfo.getByText('Open source means our software is public. Our community and members’ personal experiences are not.', { exact: true })).toBeVisible();
+  await expect(openSourceInfo.getByRole('link', { name: 'View the project on GitHub' })).toHaveAttribute('href', 'https://github.com/octadecimal/virtue-crew');
+  const privacy = openSourceInfo.getByRole('link', { name: 'Read our Privacy Policy' });
+  await expect(privacy).toHaveAttribute('href', '/privacy');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await privacy.click();
+  await expect(page).toHaveURL(`${origin}/privacy`);
+  await page.goBack();
+  await expect(openSource).toHaveAttribute('aria-current', 'page');
+
   await page.setViewportSize({ width: 1280, height: 800 });
-  for (const tab of [code, about]) {
+  for (const tab of [openSource, code, about]) {
     await tab.click();
     const information = page.getByRole('region', { name: await tab.innerText(), exact: true });
     const sectionWidth = (await boundingBox(information)).width;
@@ -1894,6 +1923,10 @@ app('Crew sections link to the directory, About Virtue Crew, and The Crew Code',
   await signIn(page, username);
   await expect(page).toHaveURL(`${origin}/crew/about`);
   await expect(about).toHaveAttribute('aria-current', 'page');
+  await page.goto(`${origin}/crew/open-source`);
+  await expect(page).toHaveURL(`${origin}/crew/open-source`);
+  await expect(openSource).toHaveAttribute('aria-current', 'page');
+  await expect(openSourceInfo).toBeVisible();
 
   const crewApi = `${origin}/api/crew`;
   const failure = 'The crew directory is temporarily unavailable.';
