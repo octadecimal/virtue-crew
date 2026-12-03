@@ -8,12 +8,27 @@ cd "$tmp"
 mkdir -p releases bin payload/server/dist payload/client/dist
 touch payload/server/dist/main.js payload/server/dist/admin.js
 export PATH="$tmp/bin:$PATH"
+printf '100000\n' > releases/clock
+cat > bin/clock-functions <<'EOF'
+centiseconds() {
+  local whole=${1%%.*} fraction=00
+  if [[ $1 == *.* ]]; then fraction=${1#*.}00; fi
+  printf '%s\n' "$((10#$whole * 100 + 10#${fraction:0:2}))"
+}
+
+advance_clock() {
+  printf '%s\n' "$(( $(cat clock) + $1 ))" > clock
+}
+EOF
 cat > bin/sudo <<'EOF'
 #!/bin/bash
 set -eu
 [[ $# == 4 && $1 == -n && $2 == /usr/bin/systemctl && $4 == virtue-crew.service ]]
 case $3 in
-  restart) readlink current > running ;;
+  restart)
+    readlink current > running
+    cat clock > started
+    ;;
   stop) rm -f running ;;
   *) exit 1 ;;
 esac
@@ -21,9 +36,31 @@ EOF
 cat > bin/curl <<'EOF'
 #!/bin/bash
 set -eu
+source "${0%/*}/clock-functions"
 running=$(cat running)
-if [[ -f fail && $running == "$(cat fail)" ]]; then exit 22; fi
-case ${!#} in
+endpoint=${!#}
+while [[ $1 != --max-time ]]; do shift; done
+budget=$(centiseconds "$2")
+if [[ -f slow && $running == "$(cat slow)" ]] && (( $(cat clock) - $(cat started) < 6400 )); then
+  exit 7
+fi
+if [[ $running == "$(cat fail)" ]]; then
+  # Charge for the health response as well when testing the HTML deadline.
+  duration=180
+  if [[ -f fail-html ]]; then
+    case $endpoint in
+      */api/health) duration=25 ;;
+      */) duration=190 ;;
+    esac
+  fi
+  if (( budget < duration )); then advance_clock "$budget"; exit 28; fi
+  advance_clock "$duration"
+  if [[ ! -f fail-html || $endpoint == */ ]]; then
+    printf 'private response body'
+    exit 0
+  fi
+fi
+case $endpoint in
   http://127.0.0.1:3081/api/health) printf '{"status":"ok"}' ;;
   http://127.0.0.1:3081/) cat "$running/client/dist/index.html" ;;
   *) exit 1 ;;
@@ -31,7 +68,16 @@ esac
 EOF
 cat > bin/sleep <<'EOF'
 #!/bin/bash
-exit 0
+set -eu
+source "${0%/*}/clock-functions"
+advance_clock "$(centiseconds "$1")"
+EOF
+cat > bin/cut <<'EOF'
+#!/bin/bash
+set -eu
+if [[ ${!#} != /proc/uptime ]]; then exec /usr/bin/cut "$@"; fi
+now=$(cat clock)
+printf '%d.%02d\n' "$((now / 100))" "$((now % 100))"
 EOF
 cat > bin/tar <<'EOF'
 #!/bin/bash
@@ -55,13 +101,28 @@ second=2222222222222222222222222222222222222222-102
 bad=3333333333333333333333333333333333333333-103
 if SSH_ORIGINAL_COMMAND="activate ../../bad" bash "$activate" </dev/null; then exit 1; fi
 printf '%s\n' "$bad" > releases/fail
-if deploy "$bad"; then exit 1; fi
+if deploy "$bad" > timeout 2>&1; then exit 1; fi
 [[ ! -e releases/running && ! -L releases/current && ! -e releases/$bad ]]
+first_timeout=$(( $(cat releases/clock) - $(cat releases/started) ))
 
-deploy "$first"
+printf '%s\n' "$first" > releases/slow
+deploy "$first" || { echo 'Activation rejected a release that becomes ready after 64 seconds' >&2; exit 1; }
+[[ $(( $(cat releases/clock) - $(cat releases/started) )) == 6400 ]]
+
+[[ $first_timeout == 12000 ]]
+[[ $(<timeout) == *"$bad"*'120 seconds'*'/api/health'* ]]
+[[ $(<timeout) != *'private response body'* ]]
+
 deploy "$second"
 [[ $(cat releases/running) == "$second" && $(readlink releases/previous) == "$first" ]]
-if deploy "$bad"; then exit 1; fi
+printf '%s\n' "$second" > releases/slow
+touch releases/fail-html
+before=$(cat releases/clock)
+if deploy "$bad" > timeout 2>&1; then exit 1; fi
+[[ $(( $(cat releases/started) - before )) == 12000 ]]
+[[ $(( $(cat releases/clock) - $(cat releases/started) )) == 6400 ]]
+[[ $(<timeout) == *"$bad"*'120 seconds'*'HTML'* ]]
+[[ $(<timeout) != *'private response body'* ]]
 [[ $(cat releases/running) == "$second" && $(readlink releases/current) == "$second" ]]
 [[ $(readlink releases/previous) == "$first" && ! -e releases/$bad ]]
 
@@ -74,9 +135,12 @@ mkdir -p "releases/$stale" releases/operator-data "releases/$stale.backup"
 cp -R "releases/$first" "releases/$incoming"
 touch "releases/$incoming/installed" "releases/$keep_file"
 ln -s operator-data "releases/$keep_link"
+printf '%s\n' "$first" > releases/slow
 bash "$activate" rollback </dev/null
+[[ $(( $(cat releases/clock) - $(cat releases/started) )) == 6400 ]]
 [[ $(cat releases/running) == "$first" && $(readlink releases/previous) == "$second" ]]
 [[ -d releases/$stale ]]
+rm -- releases/slow
 
 ln -sfn -- "$first"$'\n' releases/current
 if deploy "$incoming"; then echo 'Accepted a malformed current pointer' >&2; exit 1; fi
