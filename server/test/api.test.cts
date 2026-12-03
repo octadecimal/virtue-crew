@@ -3978,7 +3978,7 @@ test('joining adds one live crew chat notice using the member’s public name', 
   assert.equal(retry.status, 404);
   const update = (cookie: Session, body: unknown) => call('/me', { method: 'PATCH', cookie, body });
   assert.equal((await update(joined.cookie, { setupStep: 0 })).status, 400);
-  assert.equal((await update(joined.cookie, { displayName: 'Avery' })).status, 200);
+  assert.equal((await update(joined.cookie, { setupStep: 2 })).status, 200);
   const credentials = { username: 'another-private-login', password: peerPassword };
   assert.equal((await call('/admin/members', {
     method: 'POST', cookie: admin, body: { ...credentials, displayName: 'Sam' },
@@ -3991,16 +3991,35 @@ test('joining adds one live crew chat notice using the member’s public name', 
   const ready = socketOnce(socket, 'connect', { signal: AbortSignal.timeout(3000) });
   socket.connect();
   await ready;
+  let changes = 0;
+  socket.on('chat:changed', () => changes++);
+  const [, firstNotice] = await Promise.all([
+    socketOnce(socket, 'chat:changed', { signal: AbortSignal.timeout(3000) }),
+    (async () => {
+      const saves = await Promise.all([
+        update(joined.cookie, { displayName: 'Avery' }), update(joined.cookie, { displayName: 'Avery' }),
+      ]);
+      for (const save of saves) {
+        assert.equal(save.status, 200);
+        assert.equal(save.data.setupRequired, true);
+      }
+      const notices = await history(crew);
+      assert.deepEqual(notices, [{
+        id: notices[0]?.id, kind: 'member-joined', displayName: 'Avery', createdAt: notices[0]?.createdAt,
+      }]);
+      return notices[0];
+    })(),
+  ]);
+  assert.equal((await update(joined.cookie, { displayName: 'Avery B' })).status, 200);
   assert.deepEqual((await Promise.all([
     update(joined.cookie, { setupStep: 0 }), update(joined.cookie, { setupStep: 0 }),
   ])).map(response => response.status), [200, 200]);
-  const [inviteNotice] = await history(crew);
-  assert.deepEqual(await history(), [{
-    id: inviteNotice?.id, kind: 'member-joined', displayName: 'Avery', createdAt: inviteNotice?.createdAt,
-  }]);
+  const inviteNotice = { ...firstNotice, displayName: 'Avery B' };
+  assert.deepEqual(await history(), [inviteNotice]);
   const changed = socketOnce(socket, 'chat:changed', { signal: AbortSignal.timeout(3000) });
   assert.equal((await update(added, { setupStep: 0 })).status, 200);
   await changed;
+  assert.equal(changes, 2);
   const [adminNotice] = await history(`${crew}?after=${inviteNotice.id}`);
   assert.deepEqual(await history(), [inviteNotice, {
     id: adminNotice?.id, kind: 'member-joined', displayName: 'Sam', createdAt: adminNotice?.createdAt,
@@ -4686,7 +4705,10 @@ test('chat edits and removals preserve chronology, permissions, and moderation a
   ]);
   assert.ok(required(remaining.reactionRevision) > required(saved.data.reactionRevision));
   assert.equal((await remove(secondPath, author)).data.deletedByName, 'Message Author');
-  assert.deepEqual((await call(crew + '?before=' + second.id, { cookie: peer })).data, [deleted.data]);
+  const older = (await call(`${crew}?before=${second.id}`, { cookie: peer })).data;
+  assert.deepEqual(older, [{
+    id: older[0]?.id, kind: 'member-joined', displayName: 'Message Author', createdAt: older[0]?.createdAt,
+  }, deleted.data]);
 });
 
 test('focused direct-message suppression applies to the selected peer on one signed-in device', async t => {

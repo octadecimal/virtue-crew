@@ -6171,6 +6171,8 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(invite).toHaveValue(/\/join\//);
 
     await member.goto(await invite.inputValue());
+    await admin.getByRole('link', { name: 'Chat', exact: true }).click();
+    await expect(admin.getByText('No messages yet.', { exact: true })).toBeVisible();
     await expect(member.getByText(version, { exact: true })).toHaveCount(0);
     await expect(member.getByLabel('Display name')).toHaveCount(0);
     await expect(member.locator('form input').first()).toHaveAccessibleName('Username');
@@ -6195,6 +6197,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(nameField).toHaveValue('Crew member');
     await member.getByRole('button', { name: 'Save changes' }).click();
     await expect(member.getByText('Profile saved.', { exact: true })).toBeVisible();
+    await expect(admin.getByText('No messages yet.', { exact: true })).toBeVisible();
     await openProfileTab(member, 'Account');
     await member.getByRole('link', { name: 'Resume setup', exact: true }).click();
     await expect(setupHeading).toHaveAccessibleDescription('Step 3 of 9');
@@ -6202,6 +6205,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await nameField.fill(displayName);
     await continueSetup.click();
     await expect(setupHeading).toHaveAccessibleDescription('Step 4 of 9');
+    await expect(admin.getByRole('log').getByRole('listitem')).toHaveText([`${displayName} joined the crew.`]);
     await skipOptionalSetup(member, 4);
     await member.getByRole('link', { name: 'Find Someone to Talk To', exact: true }).click();
     await expect(member.getByRole('heading', { name: 'Crew', exact: true })).toBeVisible();
