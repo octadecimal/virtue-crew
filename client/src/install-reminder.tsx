@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { X } from 'lucide-react';
 import { requireJson, type ApiRequest } from './api';
+import { isAndroid } from './native';
 import { notificationPlatform } from './notifications';
 import { Button } from './ui';
 
@@ -12,6 +13,7 @@ function installed() {
 export function useInstallReminder(api: ApiRequest, memberId: number) {
   const [result, setResult] = useState<{ memberId: number; eligible: boolean } | null>(null);
   useEffect(() => {
+    if (isAndroid) return;
     let active = true;
     let revision = 0;
     let appInstalled = false;
@@ -55,7 +57,7 @@ export function useInstallReminder(api: ApiRequest, memberId: number) {
       window.removeEventListener('appinstalled', onInstalled);
     };
   }, [api, memberId]);
-  return result?.memberId === memberId ? result.eligible : null;
+  return isAndroid ? false : result?.memberId === memberId ? result.eligible : null;
 }
 
 export function InstallReminder({ onDismiss }: { onDismiss: () => void }) {

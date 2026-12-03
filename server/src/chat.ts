@@ -10,6 +10,7 @@ import type { EntityManager } from 'typeorm';
 import sharp from 'sharp';
 import { recordActivity, removalReason } from './admin-activity';
 import { Accounts, sessionHash } from './auth';
+import { chatPolls, pollOptions, type ChatPoll } from './chat-polls';
 import { Database } from './database';
 import { flag, id, object, trimmed } from './input';
 import { activePeer, blockedPair, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
@@ -28,9 +29,11 @@ function requireCurrentMember(request: Request, memberId: number) {
 }
 
 type Participants = [low: number, high: number, announcement: 0] | [low: null, high: null, announcement: 0 | 1];
+type ChatScope = { memberIds: [number, number] | null; announcement?: true };
 type ChatNotice = ['chat:changed', ('block' | 'mute' | 'announcements')?, 'announcements'?] | ['chat:read'] | ['chat:history-revision', string]
   | ['chat:role']
-  | ['chat:updated', { memberIds: [number, number] | null; announcement?: true; message: MessageSnapshot }];
+  | ['chat:poll-changed', ChatScope & { messageId: number }]
+  | ['chat:updated', ChatScope & { message: MessageSnapshot }];
 type Mention = { start: number; end: number; memberId: number | null };
 type StoredMentions = { hash: string; spans: Mention[] };
 type ReplyQuote = { id: number; deleted: true } | {
@@ -56,7 +59,7 @@ const reactionEmojis = ['👍', '❤️', '😂', '🎉', '😮', '🙏'] as con
 type Emoji = typeof reactionEmojis[number];
 type Reactor = { memberId: number; displayName: string };
 type Reaction = { emoji: Emoji; members: Reactor[] };
-type MessageSnapshot = Message & { reactionRevision?: number; reactions?: Reaction[] };
+type MessageSnapshot = Message & { reactionRevision?: number; reactions?: Reaction[]; poll?: ChatPoll };
 type MessageRow = Omit<Message, 'kind' | 'mentions' | 'photoUrl' | 'meetupId' | 'replyTo'> & {
   celebration?: number;
   mentions_json: string; photoUrl?: string | null; shared_meetup_id: number | null; reactionRevision: number;
@@ -81,6 +84,7 @@ const messageFrom = `FROM chat_messages c JOIN members m ON m.id = c.sender_id
     AND q.kind = 'message' AND q.deleted_at IS NULL AND c.deleted_at IS NULL
   LEFT JOIN members qm ON qm.id = q.sender_id`;
 const chatRoutes = (suffix: string) => ['crew', 'announcements', 'dm/:memberId'].map(prefix => `${prefix}/${suffix}`);
+const pollRoutes = chatRoutes('messages/:messageId/poll');
 const reactionRoutes = chatRoutes('messages/:messageId/reactions/:emoji');
 const readRoutes = chatRoutes('read');
 const muteRoutes = chatRoutes('mute');
@@ -124,6 +128,15 @@ async function withReactions(db: EntityManager, messages: MessageRow[], thread: 
       return members ? [{ emoji, members }] : [];
     });
     return { ...message, reactionRevision, ...(reactions.length ? { reactions } : {}) };
+  });
+}
+
+async function withMessageDetails(db: EntityManager, messages: MessageRow[], thread: Participants, viewerId: number) {
+  const snapshots = await withReactions(db, messages, thread);
+  const polls = await chatPolls(db, snapshots.filter(row => row.deletedAt === null).map(row => row.id), viewerId);
+  return snapshots.map(message => {
+    const poll = polls.get(message.id);
+    return poll ? { ...message, poll } : message;
   });
 }
 
@@ -230,11 +243,12 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
     if (posted) await this.publish([null, null, 0]);
   }
 
-  attach(server: HttpServer, sameOrigin: (request: IncomingMessage) => boolean) {
+  attach(server: HttpServer, sameOrigin: (request: IncomingMessage) => boolean, nativeOrigin?: string) {
     const io = this.io = new Server(server, {
       path: '/api/chat/socket.io',
       serveClient: false,
       maxHttpBufferSize: 1024,
+      cors: nativeOrigin ? { origin: (origin, accept) => accept(null, origin === nativeOrigin), credentials: true } : undefined,
       allowRequest: (request, allow) => {
         void this.accounts.asMember(request, async () => allow(null, true))
           .catch(() => allow('Sign in to continue.', false));
@@ -307,10 +321,17 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
     return this.notify([low, high, 0], announcement ? ['chat:changed', change, 'announcements'] : ['chat:changed', change]);
   }
 
-  publishUpdate(thread: Participants, message: MessageSnapshot) {
+  publishUpdate(thread: Participants, { poll: _privatePoll, ...message }: MessageSnapshot) {
     return this.notify(thread, ['chat:updated', {
       memberIds: thread[0] === null ? null : [thread[0], thread[1]],
       ...(thread[2] ? { announcement: true } : {}), message,
+    }]);
+  }
+
+  publishPollChange(thread: Participants, messageId: number) {
+    return this.notify(thread, ['chat:poll-changed', {
+      memberIds: thread[0] === null ? null : [thread[0], thread[1]],
+      ...(thread[2] ? { announcement: true } : {}), messageId,
     }]);
   }
 
@@ -518,7 +539,7 @@ export class ChatController {
         ORDER BY c.id ${forward ? 'ASC' : 'DESC'} LIMIT 50
       `, cursor === undefined ? thread : [...thread, after === '0' ? 0 : id(cursor)]);
       if (!forward) messages.reverse();
-      const snapshots = await withReactions(db, messages.map(({ kind, ...message }) => message), thread);
+      const snapshots = await withMessageDetails(db, messages.map(({ kind, ...message }) => message), thread, member.id);
       return snapshots.map((message, index) => messages[index].kind === 'member-joined'
         ? { kind: 'member-joined' as const, id: message.id, displayName: message.displayName, createdAt: message.createdAt }
         : message);
@@ -526,17 +547,25 @@ export class ChatController {
   }
 
   @Post(messageRoutes)
-  async send(@Req() request: Request, @Body() raw: unknown, @Param('memberId') memberId?: string) {
+  async send(@Req() request: Request, @Body() raw: unknown, @Param('memberId') memberId?: string): Promise<MessageSnapshot> {
     const { message, thread, inserted } = await this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
       requirePostingAccess(announcementRoute(request), member.is_admin);
       const input = object(raw);
-      if (Object.keys(input).some(field => !['body', 'clientId', 'photo', 'meetupId', 'replyToId'].includes(field))) {
+      if (Object.keys(input).some(field => !['body', 'clientId', 'photo', 'meetupId', 'replyToId', 'pollOptions', 'showResultsWhileOpen'].includes(field))) {
         throw new BadRequestException('Unknown message field.');
+      }
+      const options = input.pollOptions === undefined ? null : pollOptions(input.pollOptions);
+      const showResultsWhileOpen = input.showResultsWhileOpen === undefined ? false : flag(input.showResultsWhileOpen, 'Show results while voting is open');
+      if (!options && input.showResultsWhileOpen !== undefined) throw new BadRequestException('Result visibility applies to polls.');
+      if (options && (input.photo !== undefined || input.meetupId !== undefined)) {
+        throw new BadRequestException('A poll cannot include a photo or meetup.');
       }
       const meetupId = input.meetupId === undefined ? null : id(input.meetupId);
       const minBody = input.photo === undefined && meetupId === null ? 1 : 0;
-      const body = trimmed(input.body ?? (minBody ? undefined : ''), 'Message', 2000, minBody);
+      const body = trimmed(input.body ?? (minBody ? undefined : ''), options ? 'Question' : 'Message', 2000, minBody);
+      // Preserve the original poll identity for retries after removal.
+      const pollHash = options ? `poll:${bodyHash(JSON.stringify([body, options, showResultsWhileOpen]))}` : null;
       const jpeg = input.photo === undefined ? null : await chatPhoto(input.photo);
       const photoHash = jpeg ? bodyHash(String(input.photo)) : null;
       const replyToId = input.replyToId === undefined ? null : id(input.replyToId);
@@ -555,12 +584,15 @@ export class ChatController {
       `, [member.id, clientId]);
       if (existing) {
         const { member_low, member_high, announcement, original_body_hash, photo_hash, ...row } = existing;
-        const matches = original_body_hash === null ? row.body === body : original_body_hash === bodyHash(body);
+        // Legacy sends omitted the flag and always displayed live results.
+        const matches = options ? original_body_hash === pollHash || (input.showResultsWhileOpen !== false
+          && original_body_hash === `poll:${bodyHash(JSON.stringify([body, options]))}`)
+          : original_body_hash === null ? row.body === body : original_body_hash === bodyHash(body);
         if (!matches || photo_hash !== photoHash || row.shared_meetup_id !== meetupId || row.replyToId !== replyToId ||
           member_low !== thread[0] || member_high !== thread[1] || announcement !== thread[2]) {
           throw new ConflictException('This client message ID is already in use.');
         }
-        return { message: (await withReactions(db, [row], thread))[0], thread, inserted: false };
+        return { message: (await withMessageDetails(db, [row], thread, member.id))[0], thread, inserted: false };
       }
       if (meetupId !== null) {
         const [meetup] = await db.query<{ id: number }[]>('SELECT id FROM meetups WHERE id = ?', [meetupId]);
@@ -575,16 +607,19 @@ export class ChatController {
       const mentions = thread[0] === null ? await resolveMentions(db, body, Boolean(member.is_admin)) : [];
       const [row] = await db.query<MessageRow[]>(`
         INSERT INTO chat_messages(sender_id, client_id, member_low, member_high, announcement, body, created_at,
-          mentions_json, photo_hash, shared_meetup_id, reply_to_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          mentions_json, photo_hash, shared_meetup_id, reply_to_id, original_body_hash)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         RETURNING id, sender_id AS senderId, ? AS displayName, body, created_at AS createdAt, mentions_json, reaction_revision AS reactionRevision,
           edited_at AS editedAt, deleted_at AS deletedAt, deleted_by_name AS deletedByName, shared_meetup_id, reply_to_id AS replyToId
-      `, [member.id, clientId, ...thread, body, Date.now(), serializeMentions(body, mentions), photoHash, meetupId, replyToId, member.display_name]);
+      `, [member.id, clientId, ...thread, body, Date.now(), serializeMentions(body, mentions), photoHash, meetupId, replyToId, pollHash, member.display_name]);
       if (jpeg) {
         await db.query('INSERT INTO chat_photos(message_id, jpeg) VALUES (?, ?)', [row.id, jpeg]);
         row.photoUrl = `/api/chat/photos/${row.id}`;
       }
-      const message = toMessage(replyToId === null ? row : await findMessage(db, row.id, thread), thread);
+      if (options) await db.query('INSERT INTO chat_polls(message_id, options_json, show_results_while_open) VALUES (?, ?, ?)',
+        [row.id, JSON.stringify(options), Number(showResultsWhileOpen)]);
+      const fullRow = replyToId === null ? row : await findMessage(db, row.id, thread);
+      const message = options ? (await withMessageDetails(db, [fullRow], thread, member.id))[0] : toMessage(fullRow, thread);
       if (thread[0] === null) {
         const mentionedIds = new Set(mentions.map(mention => mention.memberId));
         const recipients = await db.query<{ id: number }[]>('SELECT id FROM members WHERE active = 1 AND id <> ?', [member.id]);
@@ -616,6 +651,65 @@ export class ChatController {
       if (!photo) throw new NotFoundException('Photo not found.');
       return new StreamableFile(photo.jpeg, { type: 'image/jpeg' });
     });
+  }
+
+  @Get(pollRoutes)
+  poll(@Req() request: Request, @Param('messageId') messageId: string, @Param('memberId') memberId?: string) {
+    return this.accounts.asMember(request, async (db, member) => {
+      requireCurrentMember(request, member.id);
+      const thread = await participants(db, request, member.id, memberId);
+      const row = await findMessage(db, id(messageId), thread);
+      const [message] = await withMessageDetails(db, [row], thread, member.id);
+      if (!message.poll) throw new NotFoundException('Poll not found.');
+      return message;
+    });
+  }
+
+  @Put(pollRoutes.map(route => `${route}/vote`))
+  vote(@Req() request: Request, @Param('messageId') messageId: string, @Body() raw: unknown, @Param('memberId') memberId?: string) {
+    const body = object(raw);
+    if (Object.keys(body).some(field => field !== 'optionId')) throw new BadRequestException('Unknown vote field.');
+    return this.changePoll(request, messageId, memberId, body.optionId === null ? null : id(body.optionId));
+  }
+
+  @Put(pollRoutes.map(route => `${route}/close`))
+  closePoll(@Req() request: Request, @Param('messageId') messageId: string, @Param('memberId') memberId?: string) {
+    return this.changePoll(request, messageId, memberId);
+  }
+
+  private async changePoll(request: Request, messageId: string, memberId: string | undefined, optionId?: number | null) {
+    const { thread, message, changed } = await this.accounts.asMember(request, async (db, member) => {
+      requireCurrentMember(request, member.id);
+      const thread = await participants(db, request, member.id, memberId);
+      const row = await findMessage(db, id(messageId), thread);
+      const [message] = await withMessageDetails(db, [row], thread, member.id);
+      const { poll } = message;
+      if (!poll) throw new NotFoundException('Poll not found.');
+      if (optionId === undefined) {
+        if (message.senderId !== member.id) throw new ForbiddenException('Only the creator can close this poll.');
+        requirePostingAccess(thread[2], member.is_admin);
+      }
+      if (thread[0] !== null) await requireOpenPair(db, thread[0], thread[1], 'Private messaging is blocked.');
+      if (poll.closedAt !== null) {
+        if (optionId !== undefined) throw new ConflictException('This poll is closed.');
+        return { thread, message, changed: false };
+      }
+      if (optionId === undefined) {
+        await db.query('UPDATE chat_polls SET closed_at = ?, revision = revision + 1 WHERE message_id = ?', [Date.now(), row.id]);
+      } else if (optionId === poll.selectedOptionId) {
+        return { thread, message, changed: false };
+      } else if (optionId === null) {
+        await db.query('DELETE FROM chat_poll_votes WHERE message_id = ? AND member_id = ?', [row.id, member.id]);
+      } else {
+        if (optionId > poll.options.length) throw new BadRequestException('Choose an available poll option.');
+        await db.query(`INSERT INTO chat_poll_votes(message_id, member_id, option_id) VALUES (?, ?, ?)
+          ON CONFLICT(message_id, member_id) DO UPDATE SET option_id = excluded.option_id`, [row.id, member.id, optionId]);
+      }
+      message.poll = (await chatPolls(db, [row.id], member.id)).get(row.id);
+      return { thread, message, changed: true };
+    }, { transaction: true });
+    if (changed) await this.notices.publishPollChange(thread, message.id);
+    return message;
   }
 
   @Patch(messageActionRoutes)
@@ -668,7 +762,7 @@ export class ChatController {
           await invalidateNotifications(db, tag, ['reaction']);
         }
       }
-      return { thread, message: (await withReactions(db, [message], thread))[0], changed: changed.length > 0 };
+      return { thread, message: (await withMessageDetails(db, [message], thread, member.id))[0], changed: changed.length > 0 };
     }, { transaction: true });
     if (changed) await this.notices.publishUpdate(thread, message);
     return message;
@@ -693,6 +787,8 @@ export class ChatController {
       const time = Math.max(Date.now(), (message.editedAt ?? message.createdAt) + 1);
       const originalBodyHash = bodyHash(message.body);
       if (action === 'edit') {
+        const [poll] = await db.query('SELECT message_id FROM chat_polls WHERE message_id = ?', [message.id]);
+        if (poll) throw new ConflictException('This poll cannot be edited.');
         if (thread[0] !== null) await requireOpenPair(db, thread[0], thread[1], 'Private messaging is blocked.');
         const input = object(raw);
         if (Object.keys(input).some(field => field !== 'body')) throw new BadRequestException('Unknown message field.');

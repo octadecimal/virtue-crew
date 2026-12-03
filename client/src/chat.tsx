@@ -1,12 +1,13 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, RefObject, SetStateAction, UIEvent, WheelEvent } from 'react';
 import { Link, NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
-import { CalendarDays, Ellipsis, ImagePlus, Pencil, Plus, Reply, Send, Flag, SmilePlus, Trash2, X } from 'lucide-react';
+import { CalendarDays, ChartNoAxesColumn, Check, Ellipsis, ImagePlus, Pencil, Plus, Reply, Send, Flag, SmilePlus, Trash2, X } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
 import { newClientId, requestError, requireJson, sessionChangeKey, useAction, useResource, type ApiRequest, type RequestOptions } from './api';
+import { isAndroid, nativeResume, urls } from './native';
 import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
 import { BioReminder } from './bio-reminder';
-import { BlockMember, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
+import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
 import { useMeetupEvents, type MeetupSummary } from './meetups';
 import { ModerationReason, reportEvidence } from './moderation';
 import { pushUnavailable } from './notifications';
@@ -14,7 +15,7 @@ import { useReminderDismissal } from './reminders';
 import { InstallReminder, useInstallReminder } from './install-reminder';
 import { photoPrefix, photoTypes } from './profile-photo';
 import { dateRange, localTimestamp } from './time.ts';
-import { Avatar, Button, Feedback, Loading, openDialogs, RequestError } from './ui';
+import { Avatar, Button, ConfirmAction, Feedback, Loading, openDialogs, RequestError } from './ui';
 
 const pageSize = 50;
 const maxMessageLength = 2000;
@@ -24,6 +25,14 @@ const reactionOptions = [
 ] as const;
 type Emoji = typeof reactionOptions[number][0];
 type Reaction = { emoji: Emoji; members: { memberId: number; displayName: string }[] };
+type Poll = {
+  options: { id: number; label: string; count?: number }[];
+  selectedOptionId: number | null;
+  closedAt: number | null;
+  revision: number;
+  showResultsWhileOpen: boolean;
+  totalVotes: number;
+};
 
 type Mention = { start: number; end: number; memberId: number | null };
 type ReplyQuote = { id: number; deleted: true } | {
@@ -43,6 +52,7 @@ type Message = {
   mentions?: Mention[];
   reactionRevision?: number;
   reactions?: Reaction[];
+  poll?: Poll;
   replyTo?: ReplyQuote;
   kind?: 'sobriety-celebration' | 'system';
 };
@@ -56,15 +66,19 @@ type ChatRow = Message | JoinNotice;
 type ChatSummary = { unreadCount: number; firstUnreadId: number | null; lastMessage: string | null; lastMessageAt: number | null };
 type Conversation = { memberId: number; displayName: string } & Partial<ChatSummary>;
 type ReadState = { firstUnreadId: number | null; hasOlder: boolean };
-type ChatUpdate = { memberIds: [number, number] | null; announcement?: true; message: Message };
+type ChatScope = { memberIds: [number, number] | null; announcement?: true };
+type ChatUpdate = ChatScope & { message: Message };
+type PollUpdate = ChatScope & { messageId: number };
 type ChatServerEvents = {
   'chat:changed': (change?: 'block' | 'mute' | 'announcements', channel?: 'announcements') => void;
   'chat:read': () => void;
   'chat:role': () => void;
   'chat:updated': (detail: ChatUpdate) => void;
+  'chat:poll-changed': (detail: PollUpdate) => void;
   'chat:history-revision': (revision: string) => void;
 };
 type ChatClientEvents = { 'chat:focused-dm': (peerId: number | null) => void };
+type ConversationSettings = BlockState & { muted: boolean };
 type ChatContext = {
   api: ApiRequest;
   photos: Map<number, string | null>;
@@ -73,6 +87,7 @@ type ChatContext = {
   historyRevision: string | null;
   updates: EventTarget;
   verified: boolean;
+  settings: ReturnType<typeof useResource<ConversationSettings>>;
   viewerId: number;
   isAdmin: boolean;
   setMember: SetMember;
@@ -84,9 +99,15 @@ type Edit = { id: number; text: string };
 type Author = Pick<Message, 'id' | 'displayName'> & { trigger: HTMLButtonElement };
 type Mutate = (id: number, method: 'PATCH' | 'DELETE', body?: { body?: string; reason?: string }) => Promise<void>;
 type ReactToMessage = (id: number, emoji: Emoji, selected: boolean) => Promise<void>;
+type ChangePoll = (id: number, optionId?: number | null) => Promise<void>;
+type CreatePoll = (draft: { body: string; pollOptions: string[]; showResultsWhileOpen: boolean; clientId: string }) => Promise<void>;
 
 class ChatMessageEvent extends CustomEvent<ChatUpdate> {
   constructor(detail: ChatUpdate) { super('message', { detail }); }
+}
+
+class ChatPollEvent extends CustomEvent<PollUpdate> {
+  constructor(detail: PollUpdate) { super('poll', { detail }); }
 }
 
 export function useChatConnection({ api, crew, member, setMember }: Pick<AppContext, 'api' | 'crew' | 'member' | 'setMember'>, enabled: boolean) {
@@ -123,7 +144,9 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
 
   useEffect(() => {
     if (!enabled) return;
-    const socket: Socket<ChatServerEvents, ChatClientEvents> = io({ path: '/api/chat/socket.io', autoConnect: false, auth: { memberId } });
+    const socket: Socket<ChatServerEvents, ChatClientEvents> = io(urls.apiOrigin, {
+      path: '/api/chat/socket.io', autoConnect: false, auth: { memberId }, withCredentials: isAndroid,
+    });
     let check: AbortController | undefined;
     let profileCheck: AbortController | undefined;
     let identityVerified = false;
@@ -227,9 +250,13 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
       void verify();
     });
     socket.on('chat:updated', updateMessage);
+    socket.on('chat:poll-changed', detail => {
+      if (identityVerified) updates.dispatchEvent(new ChatPollEvent(detail));
+    });
     socket.on('chat:history-revision', reviseHistory);
     window.addEventListener('offline', suspend);
     window.addEventListener('online', online);
+    if (isAndroid) window.addEventListener(nativeResume, online);
     window.addEventListener('storage', sessionChanged);
     window.addEventListener('focus', reportFocus);
     window.addEventListener('blur', reportFocus);
@@ -251,6 +278,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
       updates.removeEventListener('read', refresh);
       window.removeEventListener('offline', suspend);
       window.removeEventListener('online', online);
+      if (isAndroid) window.removeEventListener(nativeResume, online);
       window.removeEventListener('storage', sessionChanged);
       window.removeEventListener('focus', reportFocus);
       window.removeEventListener('blur', reportFocus);
@@ -283,6 +311,20 @@ export function Chat() {
     }
   });
   const chooser = useRef<HTMLElement>(null);
+  const settingsPath = peerId ? `/chat/dm/${encodeURIComponent(peerId)}/mute` : announcement ? '/chat/announcements/mute' : '/chat/crew/mute';
+  const settingsEvent = announcement ? 'announcement-settings' : 'boundaries';
+  const settings = useResource<ConversationSettings>(verified ? settingsPath : null, chatApi);
+  const { refresh: refreshSettings } = settings;
+
+  useEffect(() => {
+    updates.addEventListener(settingsEvent, refreshSettings);
+    updates.addEventListener('reconnect', refreshSettings);
+    return () => {
+      updates.removeEventListener(settingsEvent, refreshSettings);
+      updates.removeEventListener('reconnect', refreshSettings);
+    };
+  }, [updates, refreshSettings, settingsEvent]);
+
   function dismissActionsHint() {
     setShowActionsHint(false);
     try {
@@ -340,7 +382,7 @@ export function Chat() {
         {!connected && <p className="hint" role="status">Reconnecting to chat…</p>}
         {!announcement && <ChatReminder api={chatApi} member={member} onDismiss={focusContent} showActionsHint={showActionsHint}
           dismissActionsHint={dismissActionsHint} />}
-        <Outlet context={{ api: chatApi, photos, crewMembers, refreshCrew, historyRevision, updates, verified, viewerId: memberId,
+        <Outlet context={{ api: chatApi, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId: memberId,
           isAdmin, setMember, dismissActionsHint, announcement,
           summary: announcement ? overview?.announcements : peerId ? existingThread : overview?.crew } satisfies ChatContext} />
       </div>
@@ -380,18 +422,18 @@ function conversationTime(stamp: number) {
     : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-function ChatChoiceDialog({ title, onClose, children }: {
-  title: string; onClose: () => void; children: (close: () => void) => ReactNode;
+function ChatChoiceDialog({ title, onClose, busy, children }: {
+  title: string; onClose: () => void; busy?: boolean; children: (close: () => void) => ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
   const close = () => dialog.current?.close();
   useLayoutEffect(() => { dialog.current?.showModal(); }, []);
   return (
-    <dialog ref={dialog} className="dialog chat-choice-dialog" aria-labelledby={heading} onClose={onClose}>
+    <dialog ref={dialog} className="dialog chat-choice-dialog" aria-labelledby={heading} onClose={onClose}
+      onCancel={event => { if (busy) event.preventDefault(); }}>
       <h2 id={heading}>{title}</h2>
       {children(close)}
-      <div className="dialog-actions"><Button variant="quiet" onClick={close}>Cancel</Button></div>
     </dialog>
   );
 }
@@ -414,12 +456,78 @@ function ChatMemberSearch({ members, viewerId, error, refresh, onClose }: {
           </Link>
         </li>)}</ul>
       )}
+      <div className="dialog-actions"><Button variant="quiet" onClick={close}>Cancel</Button></div>
     </>}</ChatChoiceDialog>
   );
 }
 
+function ChatPollForm({ createPoll, onClose }: { createPoll: CreatePoll; onClose: () => void }) {
+  const [question, setQuestion] = useState('');
+  const [options, setOptions] = useState([{ id: 1, label: 'Yes' }, { id: 2, label: 'No' }]);
+  const [showResultsWhileOpen, setShowResultsWhileOpen] = useState(false);
+  const nextId = useRef(3);
+  const optionField = useId();
+  const visibilityHint = useId();
+  const attempt = useRef<{ content: string; clientId: string } | null>(null);
+  const action = useAction();
+  const labels = options.map(option => option.label.trim());
+  const filled = labels.filter(Boolean);
+  const duplicate = new Set(filled.map(label => label.toLowerCase())).size !== filled.length;
+  const valid = question.trim() && filled.length === options.length && !duplicate;
+
+  return <ChatChoiceDialog title="Create Poll" onClose={onClose} busy={action.pending}>{close => (
+    <form className="chat-poll-form" onSubmit={event => {
+      event.preventDefault();
+      if (!valid) return;
+      void action.run(async () => {
+        const body = question.trim();
+        const content = JSON.stringify([body, labels, showResultsWhileOpen]);
+        if (attempt.current?.content !== content) attempt.current = { content, clientId: newClientId() };
+        await createPoll({ body, pollOptions: labels, showResultsWhileOpen, clientId: attempt.current.clientId });
+        close();
+      });
+    }}>
+      <label className="field">Question
+        <textarea className="control" rows={3} maxLength={maxMessageLength} required autoFocus
+          value={question} readOnly={action.pending} onChange={event => setQuestion(event.target.value)} />
+      </label>
+      <fieldset disabled={action.pending}>
+        {options.map(({ id, label }, index) => (
+          <div className="chat-poll-form-option" key={id}>
+            <label className="field">Option {index + 1}
+              <input id={`${optionField}-${id}`} className="control" maxLength={120} required autoFocus={id > 2} value={label}
+                onChange={event => setOptions(options.map(option => option.id === id ? { id, label: event.target.value } : option))} />
+            </label>
+            {options.length > 2 && <Button variant="icon" aria-label={`Remove option ${index + 1}`} onClick={() => {
+              const neighbor = options[index + 1] ?? options[index - 1];
+              document.getElementById(`${optionField}-${neighbor.id}`)?.focus();
+              setOptions(options.filter(option => option.id !== id));
+            }}><X aria-hidden="true" /></Button>}
+          </div>
+        ))}
+        <Button variant="quiet" disabled={options.length === 6} onClick={() => setOptions([...options, { id: nextId.current++, label: '' }])}>
+          <Plus aria-hidden="true" />Add Option
+        </Button>
+      </fieldset>
+      <label className="mt-3 inline-flex min-h-10 cursor-pointer items-center gap-2 text-sm font-semibold">
+        <input type="checkbox" checked={showResultsWhileOpen} disabled={action.pending} aria-describedby={visibilityHint}
+          onChange={event => setShowResultsWhileOpen(event.target.checked)} />
+        Show results while voting is open
+      </label>
+      <p className="hint" id={visibilityHint}>When unchecked, results appear when the poll closes.</p>
+      <p className="hint">Individual votes aren’t shown to other members.</p>
+      {duplicate && <p className="text-error" role="status">Poll options must be distinct.</p>}
+      {action.error && <Feedback action={action} showPending={false} />}
+      <div className="dialog-actions">
+        <Button variant="quiet" disabled={action.pending} onClick={close}>Cancel</Button>
+        <Button type="submit" disabled={!valid || action.pending}>{action.pending ? 'Creating…' : 'Create Poll'}</Button>
+      </div>
+    </form>
+  )}</ChatChoiceDialog>;
+}
+
 function chatNotificationPermission() {
-  return pushUnavailable() ? null : Notification.permission;
+  return isAndroid || pushUnavailable() ? null : Notification.permission;
 }
 
 function ChatReminder({ api, member, onDismiss, showActionsHint, dismissActionsHint }: {
@@ -485,33 +593,13 @@ function ChatReminder({ api, member, onDismiss, showActionsHint, dismissActionsH
 
 export function ChatConversation() {
   const { memberId } = useParams();
-  const { api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, viewerId, isAdmin,
+  const { api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId, isAdmin,
     dismissActionsHint, summary, announcement } = useOutletContext<ChatContext>();
   const conversation = memberId ? `dm/${encodeURIComponent(memberId)}` : announcement ? 'announcements' : 'crew';
   const path = `/chat/${conversation}/messages`;
   return <ChatThread key={`${viewerId}:${path}`} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
-    historyRevision={historyRevision} verified={verified} viewerId={viewerId} peerId={memberId} isAdmin={isAdmin} crewMembers={crewMembers}
+    historyRevision={historyRevision} verified={verified} settings={settings} viewerId={viewerId} peerId={memberId} isAdmin={isAdmin} crewMembers={crewMembers}
     dismissActionsHint={dismissActionsHint} summary={summary} announcement={announcement} />;
-}
-
-function ConversationOptions({ path, state, api, peerId, viewerId, refresh }: {
-  path: string; state: BlockState & { muted: boolean }; api: ApiRequest; peerId?: string; viewerId: number; refresh: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const menu = useId();
-  const action = useAction();
-  return <div className="shrink-0 self-end">
-    <Button variant="quiet" aria-label="Conversation options" title="Conversation options" aria-controls={menu} aria-expanded={open}
-      onClick={() => setOpen(!open)}><Ellipsis size={18} aria-hidden="true" /></Button>
-    <div id={menu} hidden={!open}>
-      <Button variant="quiet" disabled={action.pending} onClick={() => action.run(async () => {
-        await api(path, { method: 'PUT', body: { ownerId: viewerId, muted: !state.muted } });
-        refresh();
-      })}>{state.muted ? 'Unmute Notifications' : 'Mute Notifications'}</Button>
-      {peerId && <BlockMember peerId={Number(peerId)} state={state} viewerId={viewerId} api={api} refresh={refresh} />}
-      <Feedback action={action} />
-    </div>
-  </div>;
 }
 
 function quoteOf(message: Message): ReplyQuote {
@@ -542,11 +630,10 @@ function newerMessage(previous: ChatRow | undefined, incoming: ChatRow): ChatRow
   const reactionOrder = (previous.reactionRevision ?? 0) - (incoming.reactionRevision ?? 0);
   const editOrder = (previous.deletedAt ?? previous.editedAt ?? 0) - (incoming.deletedAt ?? incoming.editedAt ?? 0);
   const row = (reactionOrder || editOrder) > 0 ? previous : incoming;
-  if (previous.kind !== 'member-joined' && incoming.kind !== 'member-joined' && row.kind !== 'member-joined'
-    && !row.deletedAt && previous.replyTo && incoming.replyTo) {
-    return { ...row, replyTo: newerQuote(previous.replyTo, incoming.replyTo) };
-  }
-  return row;
+  if (previous.kind === 'member-joined' || incoming.kind === 'member-joined' || row.kind === 'member-joined' || row.deletedAt) return row;
+  const poll = (previous.poll?.revision ?? -1) > (incoming.poll?.revision ?? -1) ? previous.poll : incoming.poll;
+  const replyTo = previous.replyTo && incoming.replyTo ? newerQuote(previous.replyTo, incoming.replyTo) : row.replyTo;
+  return row.poll === poll && row.replyTo === replyTo ? row : { ...row, poll, replyTo };
 }
 
 function canReadTimeline() {
@@ -720,7 +807,7 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
   return { history, messageList, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, jumpTo, pause };
 }
 
-function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, viewerId, peerId, isAdmin,
+function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId, peerId, isAdmin,
   dismissActionsHint, summary, announcement }: Omit<ChatContext, 'setMember'> & { path: string; peerId?: string }) {
   const [messages, setMessages] = useState<ChatRow[] | null>(null);
   const [resumeId, setResumeId] = useState<number | null>(null);
@@ -732,6 +819,9 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
   const [sendError, setSendError] = useState('');
   const [draft, setDraft] = useState('');
   const [photo, setPhoto] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState('');
+  const [preparingPhoto, setPreparingPhoto] = useState(false);
+  const photoInput = useRef<HTMLInputElement>(null);
   const [replyToId, setReplyToId] = useState<number | null>(null);
   const [jumpTarget, setJumpTarget] = useState<number | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
@@ -750,22 +840,10 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
   const rearmDivider = useRef(false);
   const editingId = edit?.id;
   const readPath = path.replace(/\/messages$/, '/read');
-  const settingsPath = path.replace(/\/messages$/, '/mute');
-  const { data: settings, error: settingsError, errorStatus: settingsErrorStatus, refresh: refreshSettings } =
-    useResource<BlockState & { muted: boolean }>(verified ? settingsPath : null, api);
-  const blocked = Boolean(settings?.blocked);
+  const { data: conversationSettings, error: settingsError, errorStatus: settingsErrorStatus, refresh: refreshSettings } = settings;
+  const blocked = Boolean(conversationSettings?.blocked);
   const canPost = !announcement || isAdmin;
   const changeEvent = announcement ? 'announcements' : 'change';
-  const settingsEvent = announcement ? 'announcement-settings' : 'boundaries';
-
-  useEffect(() => {
-    updates.addEventListener(settingsEvent, refreshSettings);
-    updates.addEventListener('reconnect', refreshSettings);
-    return () => {
-      updates.removeEventListener(settingsEvent, refreshSettings);
-      updates.removeEventListener('reconnect', refreshSettings);
-    };
-  }, [updates, refreshSettings, settingsEvent]);
   const firstUnreadId = summary?.firstUnreadId;
   const unread = summary?.unreadCount ?? 0;
   const dividerId = liveDividerId ?? resumeId;
@@ -1001,24 +1079,44 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
       sync();
     }
 
+    function matchesThread({ memberIds, announcement: updateAnnouncement }: ChatScope) {
+      return peerId ? memberIds?.includes(Number(peerId)) && memberIds.includes(viewerId)
+        : memberIds === null && Boolean(updateAnnouncement) === announcement;
+    }
+
     function onMessage(event: Event) {
       if (!(event instanceof ChatMessageEvent)) return;
-      const { memberIds, message } = event.detail;
-      const matches = peerId
-        ? memberIds?.includes(Number(peerId)) && memberIds.includes(viewerId)
-        : memberIds === null && Boolean(event.detail.announcement) === announcement;
-      if (!signal.aborted && matches) applyMessage(message);
+      if (!signal.aborted && matchesThread(event.detail)) applyMessage(event.detail.message);
+    }
+
+    async function onPoll(event: Event) {
+      if (signal.aborted || !(event instanceof ChatPollEvent)) return;
+      const { messageId } = event.detail;
+      if (!matchesThread(event.detail) || (!inFlightReads.current.size &&
+        (oldestId.current === null || messageId < oldestId.current || messageId > (newestId.current ?? 0)))) return;
+      try {
+        const message = requireJson(await api<Message>(`${path}/${messageId}/poll`, { signal }));
+        if (!signal.aborted) applyMessage(message);
+      } catch (error) {
+        const { status, message } = requestError(error);
+        if (!signal.aborted && status !== 404) {
+          reconcileLoaded = true;
+          setSyncError(message);
+        }
+      }
     }
 
     updates.addEventListener(changeEvent, sync);
     updates.addEventListener('reconnect', reconnect);
     updates.addEventListener('message', onMessage);
+    updates.addEventListener('poll', onPoll);
     sync();
     return () => {
       lifetime.abort();
       updates.removeEventListener(changeEvent, sync);
       updates.removeEventListener('reconnect', reconnect);
       updates.removeEventListener('message', onMessage);
+      updates.removeEventListener('poll', onPoll);
     };
   }, [announcement, api, applyMessage, changeEvent, historyRevision, makeUnavailable, peerId, readPage, readPath, refreshMeetups,
     rememberViewport, updates, verified, viewerId]);
@@ -1087,11 +1185,26 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
     if (!signal.aborted) applyMessage(message);
   };
 
+  const changePoll: ChangePoll = async (id, optionId) => {
+    const signal = controller.current?.signal;
+    if (!signal) return;
+    const action = optionId === undefined ? 'close' : 'vote';
+    const message = requireJson(await api<Message>(`${path}/${id}/poll/${action}`, {
+      method: 'PUT', body: optionId === undefined ? undefined : { optionId }, signal,
+    }));
+    if (!signal.aborted) applyMessage(message);
+  };
+
+  const createPoll: CreatePoll = async body => {
+    await api(path, { method: 'POST', body, signal: controller.current?.signal });
+    notify();
+  };
+
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const body = draft.trim();
     const signal = controller.current?.signal;
-    if (!verified || blocked || (!body && !photo) || sending || !signal) return;
+    if (!verified || blocked || !canPost || (!body && !photo) || sending || !signal) return;
     const attachment = photo?.slice(photoPrefix.length);
     const target = replyToId ?? undefined;
     if (attempt.current?.body !== body || attempt.current?.photo !== attachment || attempt.current?.replyToId !== target) {
@@ -1118,7 +1231,22 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
     }
   }
 
-  if (!verified) return null;
+  // Android can return the selected file while session verification hides the conversation.
+  const attachment = <input ref={photoInput} type="file" accept={photoTypes} hidden onChange={async event => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    setPreparingPhoto(true);
+    setPhotoError('');
+    try {
+      setPhoto(await prepareChatPhoto(file));
+    } catch (error) {
+      setPhotoError(requestError(error).message);
+    } finally {
+      setPreparingPhoto(false);
+    }
+  }} />;
+  if (!verified) return <>{attachment}</>;
 
   const today = new Date();
   const yesterday = new Date(today);
@@ -1127,8 +1255,7 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
   const yesterdayLabel = yesterday.toDateString();
   return (
     <>
-      {settings && <ConversationOptions path={settingsPath} state={settings} api={api} peerId={peerId}
-        viewerId={viewerId} refresh={refreshSettings} />}
+      {attachment}
       {settingsError && settingsErrorStatus !== 404 && <RequestError onRetry={refreshSettings}>{settingsError}</RequestError>}
       <div className="chat-timeline">
         <div ref={history} className="chat-history" role={messages ? 'log' : undefined}
@@ -1161,7 +1288,7 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
                       message={message} photo={photos.get(message.senderId)} viewerId={viewerId} isAdmin={isAdmin}
                       meetup={message.meetupId === undefined || meetups.error ? undefined : meetupCards.get(message.meetupId)}
                       meetupLoading={showMeetups && !meetups.data && !meetups.error} global={!peerId} canPost={canPost}
-                      onAuthor={setAuthor} mutate={mutate} reactToMessage={reactToMessage} onSheetOpen={dismissActionsHint}
+                      onAuthor={setAuthor} mutate={mutate} reactToMessage={reactToMessage} changePoll={changePoll} onSheetOpen={dismissActionsHint}
                       onReply={startReply} onJumpToReply={jumpToReply} sending={sending} blocked={blocked}
                       report={async reason => { await api(`${path}/${message.id}/report`, { method: 'POST', body: { reason } }); }}
                       edit={editingId === message.id ? edit : null} setEdit={setEdit} />
@@ -1179,8 +1306,9 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
       </div>
       {blocked && <p className="hint" role="status">Private messaging is blocked. You can still see your history and posts in Crew Chat and Announcements.</p>}
       {verified && !canPost && <p className="hint" role="status">Only admins can post announcements</p>}
-      {messages && !blocked && canPost && <ChatComposer draft={draft} setDraft={setDraft} photo={photo} setPhoto={setPhoto} send={send} sending={sending} error={sendError}
-        editor={composer} replyDraft={replyDraft} cancelReply={() => {
+      {messages && !blocked && canPost && <ChatComposer draft={draft} setDraft={setDraft} photo={photo} setPhoto={setPhoto} send={send} sending={sending}
+        attachPhoto={() => photoInput.current?.click()} preparingPhoto={preparingPhoto} error={sendError || photoError}
+        editor={composer} replyDraft={replyDraft} createPoll={createPoll} cancelReply={() => {
           setReplyToId(null);
           composer.current?.focus({ preventScroll: true });
         }}
@@ -1257,7 +1385,7 @@ function ChatQuoteText({ quote, composing = false, excerptId }: { quote: ReplyQu
   if (quote.deleted) return <span className="chat-message-tombstone">Message deleted</span>;
   return (
     <>
-      {quote.photoUrl && <img src={quote.photoUrl} alt="" />}
+      {quote.photoUrl && <img crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(quote.photoUrl)} alt="" />}
       <span className="chat-quote-text">
         <strong>{composing ? `Replying to ${quote.displayName}` : quote.displayName}</strong>
         <span id={excerptId} dir="auto">{quote.excerpt || 'Photo'}</span>
@@ -1266,7 +1394,45 @@ function ChatQuoteText({ quote, composing = false, excerptId }: { quote: ReplyQu
   );
 }
 
-function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, isAdmin, global, canPost, onAuthor, mutate, reactToMessage, onSheetOpen,
+function ChatPollCard({ poll, blocked, owned, onChange }: {
+  poll: Poll; blocked: boolean; owned: boolean; onChange: (optionId?: number | null) => Promise<void>;
+}) {
+  const action = useAction();
+  const card = useRef<HTMLDivElement>(null);
+  const closed = poll.closedAt !== null;
+  const { totalVotes: total } = poll;
+  const unavailable = blocked || closed || action.pending;
+  const change = (optionId?: number | null) => action.run(async () => {
+    await onChange(optionId);
+    if ((optionId === undefined || optionId === null) &&
+      (document.activeElement === document.body || card.current?.contains(document.activeElement))) card.current?.focus({ preventScroll: true });
+  });
+  return <div className="chat-poll" ref={card} tabIndex={-1} role="group" aria-label="Poll results">
+    <div className="chat-poll-options">
+      {poll.options.map(({ id, label, count }) => {
+        const selected = id === poll.selectedOptionId;
+        return <button key={id} type="button" className="chat-poll-option" aria-pressed={selected}
+          aria-label={count === undefined ? label : `${label}, ${count} ${count === 1 ? 'vote' : 'votes'}`} aria-disabled={unavailable || undefined}
+          onClick={() => { if (!unavailable && !selected) void change(id); }}>
+          {count !== undefined && <span className="chat-poll-bar" aria-hidden="true" style={{ width: `${total ? (count / total) * 100 : 0}%` }} />}
+          <span className="chat-poll-label">{selected && <Check aria-hidden="true" />}{label}</span>
+          {count !== undefined && <span className="chat-poll-count" aria-hidden="true">{count}</span>}
+        </button>;
+      })}
+    </div>
+    {!closed && !poll.showResultsWhileOpen && <p className="hint mt-1">Results appear when the poll closes.</p>}
+    <div className="chat-poll-footer">
+      <span className="hint">{closed && 'Poll Closed · '}{total} {total === 1 ? 'vote' : 'votes'}</span>
+      {!closed && !blocked && poll.selectedOptionId !== null &&
+        <Button variant="quiet" disabled={action.pending} onClick={() => void change(null)}>Withdraw Vote</Button>}
+      {!closed && !blocked && owned && <ConfirmAction title="Close Poll?" description="Voting will end and everyone in this conversation will see the results."
+        action={action} confirmLabel="Close Poll" onConfirm={() => void change()}>Close Poll</ConfirmAction>}
+    </div>
+    {action.error && <Feedback action={action} showPending={false} />}
+  </div>;
+}
+
+function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, isAdmin, global, canPost, onAuthor, mutate, reactToMessage, changePoll, onSheetOpen,
   onReply, onJumpToReply, sending, blocked, report, edit, setEdit }: {
   message: Message;
   rowRef?: Ref<HTMLLIElement>;
@@ -1280,6 +1446,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
   onAuthor: (author: Author) => void;
   mutate: Mutate;
   reactToMessage: ReactToMessage;
+  changePoll: ChangePoll;
   onSheetOpen: () => void;
   onReply: (id: number) => void;
   onJumpToReply: (id: number) => void;
@@ -1289,13 +1456,13 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
   edit: Edit | null;
   setEdit: Dispatch<SetStateAction<Edit | null>>;
 }) {
-  const { id, senderId, displayName, createdAt, body, editedAt, deletedAt, deletedByName, reactions, replyTo } = message;
+  const { id, senderId, displayName, createdAt, body, editedAt, deletedAt, deletedByName, reactions, replyTo, poll } = message;
   const owned = senderId === viewerId;
   const celebration = Boolean(message.kind);
   const systemSender = useRef<HTMLElement>(null);
   const actionable = !deletedAt;
   const canReply = canPost && !blocked;
-  const canEdit = owned && !celebration && actionable && canReply;
+  const canEdit = owned && !celebration && actionable && canReply && !poll;
   const canDelete = (owned || isAdmin) && actionable;
   const recordReason = global && !owned && isAdmin;
   const reason = useRef<HTMLSelectElement>(null);
@@ -1524,11 +1691,12 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
       )}
       {!deletedAt && message.photoUrl && <>
         <button ref={photoTrigger} type="button" className="chat-photo-button" aria-label="View photo" onClick={() => setViewPhoto(true)}>
-          <img src={message.photoUrl} alt="Chat attachment" />
+          <img crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(message.photoUrl)} alt="Chat attachment" />
         </button>
         {viewPhoto && <PhotoViewer src={message.photoUrl} onClose={() => { setViewPhoto(false); requestAnimationFrame(() => photoTrigger.current?.focus({ preventScroll: true })); }} />}
       </>}
       {!deletedAt && message.meetupId !== undefined && <ChatMeetupCard meetup={meetup} loading={meetupLoading} />}
+      {actionable && poll && <ChatPollCard poll={poll} blocked={blocked} owned={owned && canPost} onChange={optionId => changePoll(id, optionId)} />}
       <time dateTime={new Date(stamp).toISOString()}>
         {deletedAt && `Deleted by ${deletedByName} · `}
         {localTimestamp(stamp, { showZone: false })}
@@ -1646,7 +1814,7 @@ function PhotoViewer({ src, onClose }: { src: string; onClose: () => void }) {
   }, []);
   return <dialog ref={dialog} className="chat-photo-viewer" aria-label="Photo viewer" onClose={onClose}
     onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
-    <img src={src} alt="Chat attachment enlarged" />
+    <img crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(src)} alt="Chat attachment enlarged" />
     <button type="button" className="chat-photo-close" aria-label="Close photo" title="Close photo" onClick={() => dialog.current?.close()}><X aria-hidden="true" /></button>
   </dialog>;
 }
@@ -1786,14 +1954,16 @@ type MentionPicker = {
   selectedHandle?: string;
 };
 
-function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, crewChat, crewMembers, refreshCrew, isAdmin,
-  editor, replyDraft, cancelReply }: {
+function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, attachPhoto, preparingPhoto, error, crewChat, crewMembers, refreshCrew, isAdmin,
+  editor, replyDraft, cancelReply, createPoll }: {
   draft: string;
   setDraft: (draft: string) => void;
   photo: string | null;
   setPhoto: (photo: string | null) => void;
   send: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   sending: boolean;
+  attachPhoto: () => void;
+  preparingPhoto: boolean;
   error: string;
   crewChat: boolean;
   crewMembers: CrewMember[] | null;
@@ -1802,6 +1972,7 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, 
   editor: RefObject<HTMLDivElement>;
   replyDraft: ReplyQuote | null;
   cancelReply: () => void;
+  createPoll: CreatePoll;
 }) {
   const label = useId();
   const touchKeyboard = matchMedia('(hover: none), (pointer: coarse)').matches;
@@ -1868,9 +2039,25 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, 
     observer.observe(form);
     return () => observer.disconnect();
   }, [active, options.length]);
-  const fileInput = useRef<HTMLInputElement>(null);
-  const [photoError, setPhotoError] = useState('');
-  const [preparing, setPreparing] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [pollOpen, setPollOpen] = useState(false);
+  const actions = useRef<HTMLDivElement>(null);
+  const actionsButton = useRef<HTMLButtonElement>(null);
+  const actionsId = `${label}-actions`;
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const closeOutside = (event: globalThis.PointerEvent) => {
+      if (event.target instanceof Node && !actions.current?.contains(event.target)) setMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, [menuOpen]);
+
+  function closeActions() {
+    setMenuOpen(false);
+    actionsButton.current?.focus({ preventScroll: true });
+  }
 
   useLayoutEffect(() => {
     if (editor.current && editorText(editor.current) !== draft) writeEditor(editor.current, draft);
@@ -1969,9 +2156,9 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, 
   }
 
   const hasDraft = Boolean(draft.trim());
-  return (
+  return (<>
     <form className="chat-composer" data-release-editing={Boolean(hasDraft || photo || sending) || undefined} onSubmit={event => {
-      if (composing.current || preparing) {
+      if (composing.current || preparingPhoto) {
         event.preventDefault();
       } else {
         setPicker(null);
@@ -1985,7 +2172,27 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, 
         </Button>
       </div>}
       {photo && <div className="chat-photo-draft"><img src={photo} alt="Photo to send" /><Button variant="quiet" aria-label="Remove photo" title="Remove photo" disabled={sending} onClick={() => setPhoto(null)}><X aria-hidden="true" /></Button></div>}
-      <Button variant="quiet" aria-label="Attach photo" title="Attach photo" disabled={sending || preparing} onClick={() => fileInput.current?.click()}><ImagePlus aria-hidden="true" /></Button>
+      <div className="chat-composer-actions" ref={actions} onKeyDown={event => {
+        if (!menuOpen || event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeActions();
+      }} onBlur={event => {
+        if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
+      }}>
+        <Button ref={actionsButton} variant="quiet" aria-label="Chat actions" title="Chat actions" aria-expanded={menuOpen}
+          aria-controls={menuOpen ? actionsId : undefined} disabled={sending || preparingPhoto} onClick={() => setMenuOpen(!menuOpen)}>
+          <Plus aria-hidden="true" />
+        </Button>
+        {menuOpen && <div id={actionsId} className="chat-composer-menu">
+          <Button autoFocus variant="quiet" onClick={() => { closeActions(); setPollOpen(true); }}>
+            <ChartNoAxesColumn aria-hidden="true" />Create Poll
+          </Button>
+          <Button variant="quiet" onClick={() => { closeActions(); attachPhoto(); }}>
+            <ImagePlus aria-hidden="true" />Upload Image
+          </Button>
+        </div>}
+      </div>
       <div className="field relative">
         <span id={label} onClick={() => editor.current?.focus()}>Message</span>
         <span id={`${label}-help`} className="sr-only">
@@ -2040,16 +2247,13 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, error, 
           </ul>
         )}
       </div>
-      <input ref={fileInput} type="file" accept={photoTypes} hidden onChange={async event => {
-        const file = event.currentTarget.files?.[0];
-        event.currentTarget.value = '';
-        if (!file) return;
-        setPreparing(true); setPhotoError('');
-        try { setPhoto(await prepareChatPhoto(file)); } catch (error) { setPhotoError(requestError(error).message); } finally { setPreparing(false); }
-      }} />
       <Button type="submit" aria-label={sending ? 'Sending…' : 'Send'} title={sending ? 'Sending…' : 'Send'}
-        disabled={(!hasDraft && !photo) || sending || preparing}><Send aria-hidden="true" /></Button>
-      {(error || photoError) && <p className="col-span-full text-error" role="alert">{error || photoError}</p>}
+        disabled={(!hasDraft && !photo) || sending || preparingPhoto}><Send aria-hidden="true" /></Button>
+      {error && <p className="col-span-full text-error" role="alert">{error}</p>}
     </form>
-  );
+    {pollOpen && <ChatPollForm createPoll={createPoll} onClose={() => {
+      setPollOpen(false);
+      actionsButton.current?.focus({ preventScroll: true });
+    }} />}
+  </>);
 }

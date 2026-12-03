@@ -6,6 +6,7 @@ import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-d
 import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
 import { request, requireJson, useAction } from './api';
 import type { AppContext, ContactAudience, CrewMember, Member } from './app-types';
+import { isAndroid } from './native';
 import { revealNavigationLink } from './navigation';
 import { clearDeviceNotifications, NotificationSettings, useNotifications } from './notifications';
 import { photoPrefix, photoTypes, preparePhoto } from './profile-photo.ts';
@@ -572,9 +573,9 @@ function MemberPicker({ peers, crew, memberIds, disabled, onToggle, onDone }: Me
                 <span className="min-w-0 break-words">{person.pickerName}</span>
               </label>
               {person.ambiguousName && (
-                <a href={`/crew/${person.id}`} target="_blank" rel="noopener"
+                <Link to={`/crew/${person.id}`} target={isAndroid ? undefined : '_blank'} rel="noopener"
                   className="text-link flex min-h-11 shrink-0 items-center text-xs"
-                  aria-label={`View profile for ${person.pickerName} (opens in a new tab)`}>View profile</a>
+                  aria-label={`View profile for ${person.pickerName}${isAndroid ? '' : ' (opens in a new tab)'}`}>View profile</Link>
               )}
             </div>
           ))}

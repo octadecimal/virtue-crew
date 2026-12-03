@@ -68,6 +68,7 @@ type FreeTimeEditorProps = {
 };
 
 export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEditorProps) {
+  const templatesId = useId();
   const { showSaveSuccess } = useOutletContext<AppContext>();
   // Keep an open draft in its original zone so travel cannot reinterpret unsaved hours.
   const [inputTimeZone] = useState(data.homeTimeZone);
@@ -143,9 +144,14 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
         <p className="hint mb-3">
           Free on Tuesday from 9–11 am and 6–8 pm? Add two weekly windows and select Tuesday in each.
         </p>
-        <div className="mb-3 grid gap-2 sm:grid-cols-2" role="group" aria-label="Add weekly hours from a preset">
-          {weeklyPresets.map(preset => <Button key={preset.label} variant="quiet" className="w-full" disabled={save.pending}
-            onClick={() => addWeekly(preset)}><Plus size={15} aria-hidden="true" />{preset.label}</Button>)}
+        <div className="mb-3" role="group" aria-labelledby={templatesId}>
+          <p id={templatesId} className="mb-2 text-xs text-muted">Templates</p>
+          <div className="flex flex-wrap gap-2">
+            {weeklyPresets.map(preset => <Button key={preset.label} variant="quiet"
+              className="border-border bg-transparent px-3 font-normal text-muted" disabled={save.pending}
+              onClick={() => addWeekly(preset)}><Plus size={15} aria-hidden="true" />{preset.label}</Button>)}
+          </div>
+          <p className="hint mt-2">Add a starting point, then adjust the days and times.</p>
         </div>
         <div className="grid gap-2">
           {weekly.map((row, index) => <WeeklyRow key={row.id.get()} row={row} index={index}
