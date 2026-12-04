@@ -542,7 +542,7 @@
   }
 
   .chat-reaction-chips button, .chat-reaction-options button {
-    @apply rounded-full border border-border bg-card hover:border-primary;
+    @apply relative rounded-full border border-border bg-card hover:border-primary;
   }
 
   .chat-reaction-chips button {
@@ -843,6 +843,10 @@
     @apply font-semibold text-foreground;
   }
 
+  :where(.button, .switch) {
+    position: relative;
+  }
+
   .button {
     @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-center text-xs font-semibold;
     touch-action: manipulation;
@@ -855,6 +859,26 @@
 
   .button:disabled {
     @apply cursor-not-allowed opacity-60;
+  }
+
+  button[data-pending], button.button[data-pending] {
+    color: transparent;
+  }
+
+  button[data-pending] > :not(.pending-spinner), .switch[aria-busy="true"] > .switch-thumb {
+    opacity: 0;
+  }
+
+  .pending-spinner {
+    @apply pointer-events-none absolute inset-0 m-auto text-foreground;
+  }
+
+  .primary > .pending-spinner, .switch[data-state=checked] > .pending-spinner {
+    @apply text-primary-foreground;
+  }
+
+  .danger > .pending-spinner {
+    @apply text-background;
   }
 
   .member-actions {
@@ -964,7 +988,7 @@
     bottom: 1rem;
   }
 
-  .save-toast.above-profile-save {
+  .save-toast.above-bottom-actions {
     bottom: 4.5rem;
   }
 
@@ -1799,7 +1823,7 @@
     bottom: calc(61px + 1rem + env(safe-area-inset-bottom, 0px));
   }
 
-  .save-toast.above-profile-save {
+  .save-toast.above-bottom-actions {
     bottom: calc(61px + 4.5rem + env(safe-area-inset-bottom, 0px));
   }
 

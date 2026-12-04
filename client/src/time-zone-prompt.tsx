@@ -34,9 +34,9 @@ export function rememberTimeZoneChoice(member: TimeZoneMember, pair = zonePair(m
   }
 }
 
-type TimeZonePromptProps = Pick<AppContext, 'api' | 'member' | 'setMember' | 'crew'> & { paused: boolean };
+type TimeZonePromptProps = Pick<AppContext, 'api' | 'member' | 'setMember' | 'crew' | 'showSaveSuccess'> & { paused: boolean };
 
-export function TimeZonePrompt({ api, member, setMember, crew, paused }: TimeZonePromptProps) {
+export function TimeZonePrompt({ api, member, setMember, crew, showSaveSuccess, paused }: TimeZonePromptProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [offered, setOffered] = useState<ZonePair | null>(null);
   const action = useAction();
@@ -98,6 +98,7 @@ export function TimeZonePrompt({ api, member, setMember, crew, paused }: TimeZon
       setMember(updated);
       crew.refresh();
       dismiss();
+      showSaveSuccess('Time zone updated.');
     });
   }
 
@@ -111,7 +112,7 @@ export function TimeZonePrompt({ api, member, setMember, crew, paused }: TimeZon
     {action.error && <p role="alert" className="mt-3 text-error">{action.error}</p>}
     <div className="dialog-actions">
       <Button variant="quiet" disabled={action.pending} onClick={keep}>Keep my time zone</Button>
-      <Button disabled={action.pending} onClick={update}>Update time zone</Button>
+      <Button disabled={action.pending} pending={action.pending} onClick={update}>Update time zone</Button>
     </div>
   </dialog>;
 }

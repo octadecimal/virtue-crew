@@ -114,8 +114,9 @@ export function useAction(shared?: State<ActionStatus | undefined>) {
     error: message,
     clear() { state.set(idleAction); },
     async run<T>(work: () => T | PromiseLike<T>, feedback: string | ((result: Awaited<T>) => string) = '') {
-      if (state.get({ noproxy: true })?.pending) return;
-      state.set({ pending: true, feedback: '', message: '' });
+      const previous = state.get({ noproxy: true }) ?? idleAction;
+      if (previous.pending) return;
+      state.set({ ...previous, pending: true });
       try {
         const result = await work();
         state.set({ pending: false, feedback: typeof feedback === 'function' ? feedback(result) : feedback, message: '' });

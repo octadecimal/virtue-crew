@@ -76,7 +76,7 @@ const fieldsForStep: Partial<Record<Step['id'], (keyof ReturnType<typeof profile
 };
 
 export function SetupWizard() {
-  const { member, setMember, api, crew } = useOutletContext<AppContext>();
+  const { member, setMember, api, crew, showSaveSuccess } = useOutletContext<AppContext>();
   const navigate = useNavigate();
   const { pathname, search, hash, state } = useLocation();
   // History state retains the finish screen on reload after the server clears setup progress.
@@ -91,7 +91,7 @@ export function SetupWizard() {
   const shell = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const step = steps[stepIndex];
-  const notifications = useNotifications(api, member.id, !completed && step.id === notificationsStepId);
+  const notifications = useNotifications(api, member.id, showSaveSuccess, !completed && step.id === notificationsStepId);
   const closeDisabled = save.pending || member.setupOnNextOpen || notifications.action.pending || notifications.timingSaving;
   const title = completed ? 'What Would You Like to Do Next?' : step.title;
   const nextStep = steps[stepIndex + 1];
@@ -207,11 +207,13 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
 
   const photoAction = useAction();
   const [draftPhoto, setDraftPhoto] = useState<string | null>();
+  const [skipping, setSkipping] = useState(false);
   const pending = save.pending || photoAction.pending || notifications.action.pending || notifications.timingSaving;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
+    setSkipping(false);
     save.run(() => {
       const values = Object.fromEntries((fieldsForStep[step] ?? []).map((key) => [key, form[key].get({ noproxy: true })]));
       const changes = profileChanges(values, initial);
@@ -269,9 +271,12 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
         <div className="setup-actions">
           <Button variant="quiet" disabled={pending || step === 1} onClick={back}>Back</Button>
           <div className="ml-auto flex flex-wrap justify-end gap-2">
-            {typeof step === 'number' && [4, 5, 6].includes(step) && <Button variant="quiet" disabled={pending}
-              onClick={() => save.run(() => advance({}, step === 4 ? true : undefined))}>Skip for now</Button>}
-            <Button type="submit" form={setupFormId} disabled={pending || (step === 4 && !availability.data)}>
+            {typeof step === 'number' && [4, 5, 6].includes(step) && <Button variant="quiet" disabled={pending} pending={save.pending && skipping}
+              onClick={() => {
+                setSkipping(true);
+                void save.run(() => advance({}, step === 4 ? true : undefined)).finally(() => setSkipping(false));
+              }}>Skip for now</Button>}
+            <Button type="submit" form={setupFormId} pending={save.pending && !skipping} disabled={pending || (step === 4 && !availability.data)}>
               {finished ? 'Finish setup' : 'Continue'}
             </Button>
           </div>

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { requestError, requireJson, useAction, type ApiRequest } from './api';
 import { isAndroid, nativeResume } from './native';
 import { loadAndroidPreferences, loadNativeNotificationStatus, saveAndroidPreference, saveAndroidTiming } from './native-notifications';
-import { automaticDialogBlockers, Button, Feedback, Field, Setting } from './ui';
+import { automaticDialogBlockers, Button, Feedback, Field, Setting, Spinner } from './ui';
 import { deviceTimeZone } from './time';
 
 const workerPath = '/notification-worker.js';
@@ -160,7 +160,7 @@ export async function clearDeviceNotifications() {
   ]);
 }
 
-export function useNotifications(api: ApiRequest, memberId: number, active = true, onSaved?: () => void) {
+export function useNotifications(api: ApiRequest, memberId: number, showSaveSuccess: (message: string) => void, active = true) {
   const [android, setAndroid] = useState<{ available: boolean; bindingId?: string; permissionWarning: string }>();
   const webUnavailable = active && !isAndroid ? pushUnavailable() : '';
   const unavailable = active && android?.available === false ? androidNotificationsUnavailable : webUnavailable;
@@ -171,9 +171,12 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
   const lastTimingUpdate = useRef<TimingUpdate>();
   const [loadError, setLoadError] = useState('');
   const [revision, setRevision] = useState(0);
-  const [changedCategory, setChangedCategory] = useState<NotificationPreference>();
+  const [retrying, setRetrying] = useState(false);
+  const [changedPreference, setChangedPreference] = useState<{ category: NotificationPreference; enabled: boolean }>();
+  const feedbackCategory = useRef<NotificationPreference>();
   const change = useAction();
   const timingAction = useAction();
+  if (!change.pending) feedbackCategory.current = changedPreference?.category;
   const checkinEnabled = categories.includes('checkin');
   const quiet = draft.quietHours === undefined ? timing.quietHours : draft.quietHours;
   const times = draft.checkinTimes ?? timing.checkinTimes;
@@ -232,15 +235,19 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
       setCategories(Notification.permission === 'granted' ? categories : []);
       setTiming(timing ?? defaultTiming);
     }
-    load().catch((error: unknown) => {
+    load().then(() => {
+      if (!signal.aborted) setLoadError('');
+    }).catch((error: unknown) => {
       if (!signal.aborted) setLoadError(requestError(error).message);
+    }).finally(() => {
+      if (!signal.aborted) setRetrying(false);
     });
     return () => controller.abort();
   }, [active, api, memberId, webUnavailable, revision]);
 
   useEffect(() => {
     if (!active || !isAndroid) return;
-    const refresh = () => { setLoadError(''); setRevision(value => value + 1); };
+    const refresh = () => setRevision(value => value + 1);
     window.addEventListener(nativeResume, refresh);
     return () => window.removeEventListener(nativeResume, refresh);
   }, [active]);
@@ -248,7 +255,15 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
   function setCategory(category: NotificationPreference, enabled: boolean) {
     if (!device && !android) return;
     change.run(async () => {
-      setChangedCategory(category);
+      setChangedPreference({ category, enabled });
+      function confirmPreferenceSave(categories: NotificationCategory[]) {
+        if (!enabled && !categories.length) {
+          timingAction.clear();
+          showSaveSuccess('Notifications are off. Timing was reset.');
+        } else {
+          showSaveSuccess('Notification settings saved.');
+        }
+      }
       if (android) {
         try {
           const saved = await saveAndroidPreference<NotificationCategory>(api, memberId, category, enabled, android.bindingId);
@@ -256,12 +271,7 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
             setCategories(current => current.filter(category => saved.categories.includes(category)));
             setTiming(saved.timing ?? defaultTiming);
           }
-          if (!enabled && !saved.categories.length) {
-            timingAction.clear();
-            return 'Notifications are off. Timing was reset.';
-          }
-          onSaved?.();
-          return '';
+          confirmPreferenceSave(saved.categories);
         } finally {
           setRevision(value => value + 1);
         }
@@ -279,7 +289,7 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
           applicationServerKey: device.publicKey,
         });
       }
-      if (!subscription && category === 'all' && !enabled) return '';
+      if (!subscription && category === 'all' && !enabled) return;
       if (!subscription) throw new Error('This browser has no active notification subscription.');
       if (subscription !== device.subscription) setDevice({ ...device, subscription });
       const saved = requireJson(await api<NotificationStatus>('/notifications/preferences', {
@@ -288,16 +298,11 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
       }));
       setCategories(saved.categories);
       setTiming(saved.timing ?? defaultTiming);
-      if (!enabled && !saved.categories.length) {
-        timingAction.clear();
-        return 'Notifications are off. Timing was reset.';
-      }
-      onSaved?.();
-      return '';
-    }, message => message ?? '');
+      confirmPreferenceSave(saved.categories);
+    });
   }
 
-  function saveTiming(update: TimingUpdate, feedback: string) {
+  function saveTiming(update: TimingUpdate, message: string) {
     if (!subscription && !bindingId) return;
     timingAction.run(async () => {
       lastTimingUpdate.current = update;
@@ -306,7 +311,8 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
         body: { endpoint: subscription?.endpoint, ...update },
       }));
       setTiming(saved.timing ?? defaultTiming);
-    }, feedback);
+      showSaveSuccess(message);
+    });
   }
 
   function saveSchedule() {
@@ -320,8 +326,9 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
   }, [canSaveSchedule, timingAction.pending, quietUpdate, timesUpdate, saveImmediately, subscription, bindingId, api, memberId]);
 
   return {
-    categories, setCategory, changedCategory, action: change, unavailable, loadError,
-    timing, timingAction, saveTiming, quiet, times, quietError, timesError, checkinEnabled,
+    categories, setCategory, changedPreference, feedbackCategory: feedbackCategory.current, action: change, unavailable, loadError,
+    timing, timingAction, pendingTiming: timingAction.pending ? lastTimingUpdate.current : undefined,
+    saveTiming, quiet, times, quietError, timesError, checkinEnabled,
     scheduleFailed, saveSchedule, timingDirty: quietChanged || timesChanged,
     timingSaving: canSaveSchedule || timingAction.pending,
     editTiming(update: Partial<TimingSchedule>) {
@@ -331,17 +338,20 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
     loading: !device && !android && !unavailable && !loadError,
     permissionWarning: android?.permissionWarning,
     canDisableUnavailable: Boolean(android?.bindingId),
+    retrying,
     retry() {
-      setLoadError('');
-      setRevision(revision + 1);
+      setRetrying(true);
+      setRevision(value => value + 1);
     },
   };
 }
 
 export function NotificationSettings({ notifications, title, disabled }: { notifications: ReturnType<typeof useNotifications>; title?: boolean; disabled?: boolean }) {
-  const { categories, setCategory, changedCategory, action, unavailable, loadError, loading, retry,
-    permissionWarning, canDisableUnavailable, timing, timingAction, saveTiming, quiet, times, quietError, timesError,
+  const { categories, setCategory, changedPreference, feedbackCategory, action, unavailable, loadError, loading, retry, retrying,
+    permissionWarning, canDisableUnavailable, timing, timingAction, pendingTiming, saveTiming, quiet, times, quietError, timesError,
     checkinEnabled, scheduleFailed, saveSchedule, timingDirty, editTiming } = notifications;
+  const changedCategory = changedPreference?.category;
+  const allPending = action.pending && changedCategory === 'all';
   const busy = disabled || Boolean(loadError) || loading || action.pending;
   const controlsDisabled = busy || timingAction.pending;
   const timingDisabled = busy || Boolean(unavailable) || !categories.length;
@@ -384,28 +394,31 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
       {!isAndroid && !unavailable && window.Notification?.permission === 'denied' && <p className="note mt-3">{deniedGuidance()}</p>}
       {loadError && <div className="mt-3">
         <p role="alert" className="text-error">{loadError}</p>
-        <Button className="mt-2" variant="quiet" onClick={retry}>Try again</Button>
+        <Button className="mt-2" variant="quiet" disabled={retrying} pending={retrying} onClick={retry}>Try again</Button>
       </div>}
       <div className="notification-settings mt-3" onKeyDown={event => {
         if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault();
       }}>
         <p id={resetDescription} className="text-sm text-muted mb-2">Turning off all notifications resets timing on this device.</p>
         <div className="flex flex-wrap gap-2">
-          <Button variant="quiet" disabled={controlsDisabled || Boolean(unavailable && !canDisableUnavailable)} aria-describedby={resetDescription} onClick={() => setCategory('all', false)}>Disable all notifications</Button>
-          <Button disabled={controlsDisabled || Boolean(unavailable)} onClick={() => setCategory('all', true)}>Enable all notifications</Button>
+          <Button variant="quiet" pending={allPending && changedPreference?.enabled === false}
+            disabled={controlsDisabled || Boolean(unavailable && !canDisableUnavailable)} aria-describedby={resetDescription} onClick={() => setCategory('all', false)}>Disable all notifications</Button>
+          <Button pending={allPending && changedPreference?.enabled === true}
+            disabled={controlsDisabled || Boolean(unavailable)} onClick={() => setCategory('all', true)}>Enable all notifications</Button>
         </div>
-        {changedCategory === 'all' && <Feedback action={action} className="empty:mt-0 empty:min-h-0" />}
+        {feedbackCategory === 'all' && <Feedback action={action} className="empty:mt-0 empty:min-h-0" />}
         {groups.map(([name, settings]) => <div key={name} role="group" aria-label={name} className="mt-4">
           <GroupHeading className="mb-2 text-primary">{name}</GroupHeading>
           {settings.map(([category, label, description]) => <Fragment key={category}>
-            <Setting title={label}
-              description={title && action.pending && category === changedCategory ? `${description} Saving…` : description}
+            <Setting title={label} description={description} pending={action.pending && category === changedCategory}
               checked={categories.includes(category)} onCheckedChange={enabled => setCategory(category, enabled)}
               disabled={controlsDisabled || Boolean(unavailable)} />
-            {title && category === changedCategory && <Feedback action={action} showPending={false} className="empty:mt-0 empty:min-h-0" />}
+            {title && category === feedbackCategory && <Feedback action={action} className="empty:mt-0 empty:min-h-0" />}
           </Fragment>)}
-          {name === 'Daily Check-in' && <div role="group" aria-label="Check-in Times" className="space-y-2">
-            <p className="text-[13px] font-semibold">Check-in Times</p>
+          {name === 'Daily Check-in' && <div role="group" aria-label="Check-in Times" aria-busy={Boolean(pendingTiming?.checkinTimes && !scheduleFailed) || undefined} className="space-y-2">
+            <p className="relative pr-6 text-[13px] font-semibold">Check-in Times
+              {pendingTiming?.checkinTimes && !scheduleFailed && <Spinner className="absolute inset-y-0 right-0 my-auto" />}
+            </p>
             {checkinEnabled && <p className="hint">Choose two different times in this device’s local time.</p>}
             <div className="flex flex-wrap gap-3">
               <Field label="First Check-in Time" type="time" value={times[0]} disabled={timingDisabled || !checkinEnabled}
@@ -420,12 +433,12 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
             {timesError && <p id={checkinErrorId} className="text-sm text-error" role="alert">{timesError}</p>}
           </div>}
         </div>)}
-        <div role="group" aria-label="Notification Timing" className="mt-4"
+        <div role="group" aria-label="Notification Timing" className="mt-8"
           data-release-editing={timingDirty || timingAction.pending || undefined}>
           <GroupHeading className="mb-2 text-primary">Notification Timing</GroupHeading>
           <div className="space-y-3 border-t border-border [&>.setting]:border-t-0">
             {!categories.length && <p className="pt-4 text-sm">Turn on a notification to set the timing for this device.</p>}
-            <Setting title="Quiet Hours" description="Skip alerts during these hours each day."
+            <Setting title="Quiet Hours" description="Skip alerts during these hours each day." pending={pendingTiming?.quietHours !== undefined && !scheduleFailed}
               checked={quiet !== null} disabled={timingDisabled}
               onCheckedChange={enabled => editTiming({ quietHours: enabled ? timing.quietHours ?? { from: '22:00', until: '08:00' } : null })} />
             {quiet && <div className="flex flex-wrap gap-3">
@@ -442,11 +455,11 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
             <div role="group" aria-label="Pause Notifications" className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="mr-auto text-[13px] font-semibold">Pause Notifications</p>
-                <Button variant="quiet" className="w-fit shrink-0" disabled={timingDisabled || timingAction.pending}
+                <Button variant="quiet" className="w-fit shrink-0" pending={pendingTiming?.pauseHours === 1} disabled={timingDisabled || timingAction.pending}
                   onClick={() => saveTiming({ pauseHours: 1 }, 'Notifications paused.')}>1 Hour</Button>
-                <Button variant="quiet" className="w-fit shrink-0" disabled={timingDisabled || timingAction.pending}
+                <Button variant="quiet" className="w-fit shrink-0" pending={pendingTiming?.pauseHours === 24} disabled={timingDisabled || timingAction.pending}
                   onClick={() => saveTiming({ pauseHours: 24 }, 'Notifications paused.')}>24 Hours</Button>
-                {paused && <Button variant="quiet" className="w-fit shrink-0" disabled={timingDisabled || timingAction.pending}
+                {paused && <Button variant="quiet" className="w-fit shrink-0" pending={pendingTiming?.snoozeUntil === null} disabled={timingDisabled || timingAction.pending}
                   onClick={() => saveTiming({ snoozeUntil: null }, 'Notification pause ended.')}>Resume Now</Button>}
               </div>
               <div aria-live="polite">
@@ -455,12 +468,12 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
                 </time> ({zone})</p>}
               </div>
             </div>
-            {(timingAction.pending || timingAction.error || timingAction.feedback) && <Feedback action={timingAction} />}
-            {scheduleFailed && <Button variant="quiet" disabled={timingDisabled} onClick={saveSchedule}>Retry timing save</Button>}
+            {timingAction.error && <Feedback action={timingAction} />}
+            {scheduleFailed && <Button variant="quiet" disabled={timingDisabled || timingAction.pending} pending={timingAction.pending} onClick={saveSchedule}>Retry timing save</Button>}
           </div>
         </div>
       </div>
-      {!title && changedCategory !== 'all' && <Feedback action={action} />}
+      {!title && feedbackCategory !== 'all' && <Feedback action={action} className="empty:mt-0 empty:min-h-0" />}
     </section>
   );
 }

@@ -37,6 +37,13 @@ async function boundingBox(locator: Locator) {
   return bounds;
 }
 
+async function controlSize(locator: Locator) {
+  return locator.evaluate(node => {
+    const { width, height } = node.getBoundingClientRect();
+    return { width, height };
+  });
+}
+
 async function checkPopupBlockConfirmation(page: Page, popup: Locator) {
   const block = popup.getByRole('button', { name: 'Block', exact: true });
   await block.click();
@@ -60,6 +67,9 @@ async function checkPopupBlockConfirmation(page: Page, popup: Locator) {
   await confirmation.getByRole('button', { name: 'Block', exact: true }).click();
   const unblock = popup.getByRole('button', { name: 'Unblock', exact: true });
   await expect(unblock).toBeEnabled();
+  const toast = popup.locator('.save-toast');
+  await expect(toast.getByRole('status')).toHaveText('Member blocked.');
+  await toast.getByRole('button', { name: 'Dismiss notification' }).click();
   await expect(popup.getByRole('link', { name: 'Send Private Message' })).toHaveCount(0);
   await unblock.click();
   await confirmation.getByRole('button', { name: 'Unblock', exact: true }).click();
@@ -416,6 +426,7 @@ app('time zone changes defer to a schedule draft and can be retried safely', asy
   await expect(await page.request.patch(`${api}/me`, { data: { aboutMe: 'Updated in another tab.' } })).toBeOK();
   await update.click();
   await expect(prompt).toHaveCount(0);
+  await expect(page.locator('.save-toast').getByRole('status')).toHaveText('Time zone updated.');
 
   await expect(saved.getByLabel('From', { exact: true })).toHaveValue('12:00');
   await expect(saved.getByLabel('Until', { exact: true })).toHaveValue('13:00');
@@ -473,7 +484,7 @@ app('member reminders stay available after configuration and are acknowledged on
   const schedule = card.getByRole('button', { name: 'Schedule reminder' });
   await card.locator('summary').click();
   const notifications = card.getByRole('button', { name: 'Notification reminder' });
-  const feedback = card.getByRole('status').filter({ hasText: /reminder/ });
+  const feedback = page.locator('.save-toast').getByRole('status');
   await expect(schedule).toBeVisible();
   await expect(notifications).toBeVisible();
 
@@ -685,7 +696,9 @@ app('account deletion keeps confirmation open on errors and signs out after succ
       await route.continue();
     });
     await dialog.getByRole('button', { name: 'Delete my account' }).click();
-    await expect(dialog.getByRole('button', { name: 'Deleting…' })).toBeDisabled();
+    const deleting = dialog.getByRole('button', { name: 'Delete my account' });
+    await expect(deleting).toBeDisabled();
+    await expect(deleting).toHaveAttribute('aria-busy', 'true');
     await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
     await member.keyboard.press('Escape');
     await expect(dialog).toBeVisible();
@@ -1166,6 +1179,10 @@ app('chat shows unread counts on both layouts and resumes a long direct conversa
   }).toBeLessThan(55);
   const jump = page.getByRole('button', { name: 'Jump to bottom' });
   await expect(jump).toContainText(/\d+ new/);
+  await expect(jump).toHaveCSS('position', 'absolute');
+  const historyBounds = await boundingBox(history);
+  const jumpBounds = await boundingBox(jump);
+  expect(jumpBounds.y + jumpBounds.height).toBeLessThanOrEqual(historyBounds.y + historyBounds.height);
   await history.evaluate(node => { node.scrollTop = node.scrollHeight; });
   const lastReadMessage = history.getByText('Unread message 55', { exact: true });
   await expect(lastReadMessage).toBeInViewport();
@@ -1667,7 +1684,12 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
     await route.fulfill({ status: 409, json: { message: conflict } });
   }, { times: 1 });
   try {
-    await option(1, 'No').click();
+    const pendingNo = option(1, 'No');
+    await pendingNo.click();
+    await expect(pendingNo.locator('.pending-spinner')).toBeVisible();
+    const pendingBounds = await boundingBox(pendingNo);
+    expect(pendingBounds.width).toBeCloseTo(no.width, 0);
+    expect(pendingBounds.height).toBe(no.height);
     await expect(replies.first()).toHaveAttribute('aria-busy', 'true');
     await expect(option(0, 'Maybe')).toBeDisabled();
     const refreshed = member.waitForResponse(`${api}/meetups`, { timeout: 5000 });
@@ -2622,9 +2644,13 @@ app('crew profile controls share my selected contact details from the page and c
     }
 
     await expect(await update({ emailAudience: 'selected' })).toBeOK();
+    await expect(await peer.request.patch(`${origin}/api/me`, {
+      data: { aboutMe: 'Looking forward to the next meetup.\n'.repeat(24).trim() },
+    })).toBeOK();
     await expect(await peer.request.post(`${origin}/api/chat/crew/messages`, {
       data: { body: 'Hello from Jamie', clientId: 'jamie-sharing' },
     })).toBeOK();
+    await page.setViewportSize({ width: 390, height: 664 });
     await page.goto(`${origin}/chat`);
     await page.getByRole('log').getByRole('button', { name: 'Jamie Crew', exact: true }).click();
     const popup = page.getByRole('dialog', { name: 'Jamie Crew' });
@@ -2634,6 +2660,18 @@ app('crew profile controls share my selected contact details from the page and c
     await expect(popup.locator(emailToggle)).toBeVisible();
     await popup.locator(emailToggle).click();
     await expect(popup.locator(emailToggle)).toBeChecked();
+    const toast = popup.locator('.save-toast');
+    await expect(toast.getByRole('status')).toHaveText('Contact sharing saved.');
+    await popup.evaluate(node => { node.scrollTop = 0; });
+    const dismiss = toast.getByRole('button', { name: 'Dismiss notification' });
+    const beforeScroll = await boundingBox(dismiss);
+    expect(await popup.evaluate(node => {
+      node.scrollTop = node.scrollHeight;
+      return node.scrollTop;
+    })).toBeGreaterThan(0);
+    expect((await boundingBox(dismiss)).y).toBeCloseTo(beforeScroll.y, 0);
+    await dismiss.click();
+    await expect(toast).toHaveCount(0);
 
     await peer.reload();
     await expect(peer.getByRole('link', { name: email })).toBeVisible();
@@ -4939,10 +4977,17 @@ app('notification switches request permission only when enabled and save device 
   await page.reload();
   await page.evaluate(() => { window.allowPush = true; });
   const saved = page.getByRole('status').filter({ hasText: 'Notification settings saved.' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const directBounds = await boundingBox(direct);
+  const reminderBounds = await boundingBox(reminders);
   try {
     await direct.click();
     await expect(direct).toBeDisabled();
-    await expect(direct).toHaveAccessibleDescription('When someone sends you a direct message while you’re away from that conversation. Saving…');
+    await expect(direct).toHaveAccessibleDescription('When someone sends you a direct message while you’re away from that conversation.');
+    await expect(direct).toHaveAttribute('aria-busy', 'true');
+    await expect(direct.locator('.pending-spinner')).toBeVisible();
+    expect(await boundingBox(direct)).toEqual(directBounds);
+    expect(await boundingBox(reminders)).toEqual(reminderBounds);
     await expect(saved).toHaveCount(0);
   } finally {
     respond.resolve();
@@ -5062,6 +5107,10 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   const groupHeadings = settings.getByRole('heading', { level: 3 });
   await expect(groupHeadings).toHaveText(headings);
   const timing = settings.getByRole('group', { name: 'Notification Timing' });
+  const toast = page.locator('.save-toast');
+  const checkInBounds = await boundingBox(dailyCheckIn);
+  const timingHeadingBounds = await boundingBox(timing.getByRole('heading'));
+  expect(timingHeadingBounds.y - (checkInBounds.y + checkInBounds.height)).toBeGreaterThanOrEqual(32);
   const timingDivider = timing.locator('h2 + div, h3 + div');
   const firstSetting = settings.getByRole('group', { name: 'Chat', exact: true }).locator('.setting').first();
   const [dividerWidth, dividerColor] = await firstSetting.evaluate(node => {
@@ -5116,7 +5165,7 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await page.evaluate(() => { window.blockPush = false; window.allowPush = true; });
   try {
     await enable.click();
-    await expect(settings.getByRole('status')).toHaveText('Working…');
+    await expect(enable).toHaveAttribute('aria-busy', 'true');
     await expect(disable).toBeDisabled();
     await expect(settings.getByRole('switch', { name: 'Direct messages', exact: true })).toBeDisabled();
     await expect(firstCheckIn).toBeDisabled();
@@ -5132,6 +5181,14 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await expect(firstCheckIn).toBeEnabled();
   await expect(secondCheckIn).toBeEnabled();
   expect(await page.evaluate(() => window.permissionRequested)).toBe(2);
+  await timing.getByRole('button', { name: '1 Hour', exact: true }).click();
+  await expect(toast.getByRole('status')).toHaveText('Notifications paused.');
+  await expect(timing.getByText('Notifications paused.', { exact: true })).toHaveCount(0);
+  await toast.getByRole('button', { name: 'Dismiss notification' }).click();
+  await expect(timing.getByText(/Paused until/)).toBeVisible();
+  await timing.getByRole('button', { name: 'Resume Now' }).click();
+  await expect(toast.getByRole('status')).toHaveText('Notification pause ended.');
+  await expect(timing.getByText('Notification pause ended.', { exact: true })).toHaveCount(0);
   await page.reload();
   await expect(checked).toHaveCount(11);
   await disable.click();
@@ -5168,10 +5225,11 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   expect(hourBox.y).toBeCloseTo(dayBox.y, 0);
   expect(hourBox.x + hourBox.width).toBeLessThan(dayBox.x);
   expect(dayBox.width).toBeLessThan(pauseBox.width / 2);
-  const timingSaved = timing.getByRole('status').filter({ hasText: 'Notification timing saved.' });
+  const timingSaved = toast.getByRole('status').filter({ hasText: 'Notification timing saved.' });
   await expect(quiet).not.toBeChecked();
   await quiet.click();
   await expect(timingSaved).toBeVisible();
+  await expect(timing.getByText('Notification timing saved.', { exact: true })).toHaveCount(0);
   await page.reload();
   await expect(quiet).toBeChecked();
   await expect(from).toHaveValue('22:00');
@@ -5191,12 +5249,14 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await expect(dailyCheckIn.getByRole('alert')).toHaveCount(0);
   await expect(timing).not.toHaveAttribute('data-release-editing');
   await expect(page).toHaveURL(/\/setup$/);
+  await toast.getByRole('button', { name: 'Dismiss notification' }).click();
 
   await page.route('**/api/notifications/timing', route => route.fulfill({
     status: 503, json: { message: 'Could not save notification timing.' },
   }), { times: 1 });
   await from.fill('21:15');
   await expect(timing.getByRole('status')).toHaveText('Could not save notification timing.');
+  await expect(toast).toHaveCount(0);
   await expect(from).toHaveValue('21:15');
   await timing.getByRole('button', { name: 'Retry timing save' }).click();
   await expect(timingSaved).toBeVisible();
@@ -5210,6 +5270,7 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   }, { times: 1 });
   await firstCheckIn.fill('10:15');
   await saveStarted.promise;
+  const pendingTimingHeight = await timing.evaluate(node => node.getBoundingClientRect().height);
   try {
     await firstCheckIn.fill('09:15');
     await expect(pauseHour).toBeDisabled();
@@ -5217,6 +5278,7 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
     releaseSave.resolve();
   }
   await expect(timing).not.toHaveAttribute('data-release-editing');
+  expect(await timing.evaluate(node => node.getBoundingClientRect().height)).toBe(pendingTimingHeight);
   await page.reload();
   await expect(firstCheckIn).toHaveValue('09:15');
 
@@ -5227,9 +5289,14 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
     await releasePause.promise;
     await route.continue();
   }, { times: 1 });
+  const pauseHeight = await timing.evaluate(node => node.getBoundingClientRect().height);
+  const pauseSize = await controlSize(pauseHour);
   await pauseHour.click();
   await pauseStarted.promise;
   try {
+    await expect(pauseHour).toHaveAttribute('aria-busy', 'true');
+    expect(await controlSize(pauseHour)).toEqual(pauseSize);
+    expect(await timing.evaluate(node => node.getBoundingClientRect().height)).toBe(pauseHeight);
     await firstCheckIn.fill('10:15');
     await firstCheckIn.fill('09:30');
     await until.fill('08:15');
@@ -5260,6 +5327,7 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   // The pause duration is measured by the server even if the device clock runs ahead.
   await page.clock.setFixedTime(new Date(Date.now() + 5 * 60_000));
   await pauseDay.click();
+  await expect(toast.getByRole('status')).toHaveText('Notifications paused.');
   await expect(timing.getByText(/Paused until .+America\/Chicago/)).toBeVisible();
   await page.reload();
   await expect(timing.getByText(/Paused until .+America\/Chicago/)).toBeVisible();
@@ -5267,14 +5335,14 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await expect(timing).toHaveAttribute('data-release-editing', 'true');
   await expect(disable).toHaveAccessibleDescription('Turning off all notifications resets timing on this device.');
   await disable.click();
-  await expect(settings.getByText('Notifications are off. Timing was reset.')).toBeVisible();
+  await expect(toast.getByRole('status')).toHaveText('Notifications are off. Timing was reset.');
   await expect(timing).not.toHaveAttribute('data-release-editing');
   await enable.click();
   await expect(quiet).not.toBeChecked();
   await expect(firstCheckIn).toHaveValue('08:30');
   await expect(secondCheckIn).toHaveValue('18:30');
   await disable.click();
-  await expect(settings.getByText('Notifications are off. Timing was reset.')).toBeVisible();
+  await expect(toast.getByRole('status')).toHaveText('Notifications are off. Timing was reset.');
   await settings.getByRole('switch', { name: 'Direct messages', exact: true }).click();
   await expect(firstCheckIn).toBeDisabled();
   await expect(secondCheckIn).toBeDisabled();
@@ -5285,7 +5353,7 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await page.reload();
   await expect(quiet).not.toBeChecked();
   await settings.getByRole('switch', { name: 'Direct messages', exact: true }).click();
-  await expect(settings.getByText('Notifications are off. Timing was reset.')).toBeVisible();
+  await expect(toast.getByRole('status')).toHaveText('Notifications are off. Timing was reset.');
   await expect(quiet).not.toBeChecked();
   await page.close();
 });
@@ -5398,7 +5466,7 @@ app('profile save feedback waits for the server and supports repeat, pause, time
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(`${app.origin}/profile`);
   const save = page.getByRole('button', { name: 'Save changes' });
-  const saving = page.getByRole('button', { name: 'Saving…', exact: true });
+  const saving = save.and(page.locator('[aria-busy="true"]'));
   const saved = page.getByRole('status').filter({ hasText: 'Profile saved.' });
   const dismiss = page.getByRole('button', { name: 'Dismiss notification' });
   const name = page.getByLabel('Display name');
@@ -5411,9 +5479,12 @@ app('profile save feedback waits for the server and supports repeat, pause, time
     await respond.promise;
     await route.fulfill({ status: 503, json: { message: 'Could not save your profile.' } });
   });
+  const saveSize = await controlSize(save);
   try {
     await save.click();
     await expect(saving).toBeDisabled({ timeout: 2000 });
+    await expect(saving.locator('.pending-spinner')).toBeVisible();
+    expect(await controlSize(saving)).toEqual(saveSize);
     await page.getByRole('main').locator('form').evaluate(form => (form as HTMLFormElement).requestSubmit());
     await expect(saved).toHaveCount(0);
   } finally {
@@ -6413,7 +6484,7 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     await section.getByLabel('Username').fill('direct-user');
     await section.getByLabel('Password').fill('direct-test-password');
     await section.getByRole('button', { name: 'Create user' }).click();
-    await expect(section.getByText('Created user direct-user.')).toBeVisible();
+    await expect(admin.locator('.save-toast').getByRole('status')).toHaveText('Created user direct-user.');
     await expect(newName).toBeEmpty();
     await expect(section.getByLabel('Username')).toBeEmpty();
     await expect(section.getByLabel('Password')).toBeEmpty();
@@ -6769,8 +6840,8 @@ app('an admin can check notification status and queue a test from a member card'
   await targetButton.click();
   await expect(targetButton).toBeDisabled();
   waitForRelease.resolve();
-  const status = card('test-target').getByRole('status').filter({ hasText: /Test notification for|No eligible devices/ });
-  await expect(status).toHaveText('Test notification for Test Target queued on 2 devices.');
+  const status = card('test-target').getByRole('status').filter({ hasText: /No eligible devices/ });
+  await expect(page.locator('.save-toast').getByRole('status')).toHaveText('Test notification for Test Target queued on 2 devices.');
   await expect(targetButton).toBeEnabled();
 
   enabled = false;
@@ -6791,7 +6862,7 @@ app('a reactivated crew member can sign in with their existing admin access', as
     await users.getByLabel('Username').fill(login);
     await users.getByLabel('Password').fill(password);
     await users.getByRole('button', { name: 'Create user' }).click();
-    await expect(users.getByText(`Created user ${login}.`)).toBeVisible();
+    await expect(page.locator('.save-toast').getByRole('status')).toHaveText(`Created user ${login}.`);
     await page.getByRole('link', { name: 'Actions', exact: true }).click();
     const member = page.getByRole('listitem').filter({ hasText: `@${login}` });
     await member.locator('summary').click();
@@ -7115,12 +7186,15 @@ app('an admin can name an invite recipient and copy an invitation with or withou
   expect(new URL(url).pathname).toMatch(/^\/join\/[^/]+$/);
   const fullInvite = `Hey, ${recipient}!\n\n${message}\n\n${url}`;
   await expect(preview).toHaveValue(fullInvite);
+  const toast = page.locator('.save-toast').getByRole('status');
   await invitation.getByRole('button', { name: 'Copy invitation' }).click();
+  await expect(toast).toHaveText('Invitation copied.');
   await expect.poll(readClipboard).toBe(fullInvite);
 
   await includeMessage.uncheck();
   await expect(preview).toHaveValue(url);
   await invitation.getByRole('button', { name: 'Copy link' }).click();
+  await expect(toast).toHaveText('Link copied.');
   await expect.poll(readClipboard).toBe(url);
 
   await includeMessage.check();
@@ -7443,12 +7517,42 @@ app('exact meetup time uses the latest full-duration count and returns to the li
   await expect(propose).toBeDisabled();
   await acknowledgment.check();
   await expect(propose).toBeEnabled();
-  await time.fill('15:00');
+  const exactPanel = page.getByRole('tabpanel', { name: 'Choose a time' });
+  const priorSummary = exactPanel.getByRole('status').filter({ hasText: '0 of 1 available for the full 1 hour' });
+  const priorSummaryText = await priorSummary.innerText();
+  const priorHeight = (await boundingBox(exactPanel)).height;
+  const refreshed = Promise.withResolvers<void>();
+  const returned = Promise.withResolvers<void>();
+  const releaseRefresh = Promise.withResolvers<void>();
+  await page.route('**/api/meetups/time-options', async route => {
+    const { start } = route.request().postDataJSON();
+    if (start === new Date(`${date}T15:00:00${offset}`).toISOString()) refreshed.resolve();
+    else if (start === new Date(`${date}T14:30:00${offset}`).toISOString()) returned.resolve();
+    else return route.fallback();
+    await releaseRefresh.promise;
+    await route.fallback();
+  });
+  try {
+    await time.fill('15:00');
+    await refreshed.promise;
+    await expect(priorSummary).toHaveText(priorSummaryText, { useInnerText: true });
+    await expect(propose).toBeDisabled();
+    await expect(acknowledgment).toBeDisabled();
+    expect((await boundingBox(exactPanel)).height).toBe(priorHeight);
+    await time.fill('14:30');
+    await returned.promise;
+    await expect(priorSummary).toHaveText(priorSummaryText, { useInnerText: true });
+    await expect(propose).toBeDisabled();
+    await expect(acknowledgment).toBeDisabled();
+    expect((await boundingBox(exactPanel)).height).toBe(priorHeight);
+  } finally {
+    releaseRefresh.resolve();
+  }
+  await expect(acknowledgment).toBeEnabled();
   await expect(acknowledgment).not.toBeChecked();
   await expect(propose).toBeDisabled();
   await time.fill('14:00');
   await expect(page.getByText('1 of 1 available for the full 1 hour')).toBeVisible();
-  const exactPanel = page.getByRole('tabpanel', { name: 'Choose a time' });
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     const [button, panel] = await Promise.all([boundingBox(propose), boundingBox(exactPanel)]);
@@ -7858,7 +7962,8 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     for (const reply of replies) await expect(reply).toHaveCSS('color', neutralColor);
     await replies[0].focus();
     await replies[0].press('Enter');
-    await expect(meetupRow.getByRole('status')).toHaveText('Reply saved.');
+    const replyToast = member.locator('.save-toast').getByRole('status');
+    await expect(replyToast).toHaveText('Reply saved.');
     await expect(replies[0]).toBeFocused();
     await expect(member).toHaveURL(`${app.origin}/`);
     await expect(replies[0]).toHaveAttribute('aria-pressed', 'true');
@@ -7874,7 +7979,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     try {
       await replies[0].click();
       await refreshRequested;
-      await expect(meetupRow.getByRole('status')).toHaveText('Reply cleared.');
+      await expect(replyToast).toHaveText('Reply cleared.');
       await expect(replies[1]).toHaveAttribute('aria-disabled', 'true');
       await replies[1].press('Space');
     } finally {
@@ -7949,7 +8054,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     const selectedBorder = await detailReply.evaluate(element => getComputedStyle(element).borderTopColor);
     await detailReply.focus();
     await detailReply.press('Space');
-    await expect(member.getByRole('status').filter({ hasText: 'Reply cleared.' })).toBeVisible();
+    await expect(member.locator('.save-toast').getByRole('status')).toHaveText('Reply cleared.');
     await expect(detailReply).toHaveAttribute('aria-pressed', 'false');
     await expect(detailReply).not.toHaveCSS('border-top-color', selectedBorder);
     await expect(detailReply).toBeFocused();
@@ -8234,7 +8339,7 @@ app('creators can reschedule confirmed meetups and admins can edit their details
   }
 });
 
-app('nearby dates use the new and replacement meetup drafts and hide stale choices', async ({ app, page }) => {
+app('nearby dates keep previous choices visible and disabled while updating drafts', async ({ app, page }) => {
   const { origin } = app;
   const date = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
   const requested = date(7);
@@ -8251,6 +8356,7 @@ app('nearby dates use the new and replacement meetup drafts and hide stale choic
   const propose = results.getByRole('button', { name: 'Propose this time' });
   const duration = page.getByLabel('Duration (minutes)', { exact: true });
   await expect(propose).toBeVisible();
+  const priorHeight = (await boundingBox(results)).height;
 
   const requestedLonger = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -8265,7 +8371,9 @@ app('nearby dates use the new and replacement meetup drafts and hide stale choic
   try {
     await duration.fill('100');
     await requestedLonger.promise;
-    await expect(propose).toHaveCount(0);
+    await expect(propose).toBeVisible();
+    await expect(propose).toBeDisabled();
+    expect((await boundingBox(results)).height).toBe(priorHeight);
   } finally {
     release.resolve();
   }
@@ -8385,7 +8493,7 @@ app('members can block, mute, and report a selected private message', async ({ p
   await page.getByRole('button', { name: 'Submit Report', exact: true }).click();
   await expect(page.getByRole('alert')).toHaveText('Report limit reached.');
   await page.getByRole('button', { name: 'Submit Report', exact: true }).click();
-  await expect(page.getByText('Report submitted.')).toBeVisible();
+  await expect(page.locator('.save-toast').getByRole('status')).toHaveText('Report submitted.');
   await page.goto(`${origin}/crew/${id}`);
   await page.getByRole('button', { name: 'Unblock', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Unblock', exact: true }).click();
@@ -8400,6 +8508,7 @@ app('members can block, mute, and report a selected private message', async ({ p
   await expect(page.getByText('One selected message')).toBeVisible();
   await expect(page.getByText('Concern for the crew')).toBeVisible();
   await page.getByRole('button', { name: 'Resolve', exact: true }).click();
+  await expect(page.locator('.save-toast').getByRole('status')).toHaveText('Report resolved.');
   await page.getByRole('button', { name: 'Resolved', exact: true }).click();
   await expect(page.getByRole('button', { name: /Boundaries Peer/ })).toBeVisible();
 });

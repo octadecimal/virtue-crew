@@ -92,7 +92,7 @@ export function Profile() {
   const viewportRef = useDialogViewport();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
-  const notifications = useNotifications(api, member.id, true, () => showSaveSuccess('Notification settings saved.'));
+  const notifications = useNotifications(api, member.id, showSaveSuccess);
   const photoAction = useAction();
   const [draftPhoto, setDraftPhoto] = useState<DraftPhoto>();
   const [nameEdited, setNameEdited] = useState(false);
@@ -229,8 +229,8 @@ export function Profile() {
               </>
             )}
             <div className="form-actions profile-save">
-              <Button type="submit" disabled={photoBusy}>{save.pending ? 'Saving…' : 'Save changes'}</Button>
-              <Feedback action={save} showPending={false} />
+              <Button type="submit" disabled={photoBusy} pending={save.pending}>Save changes</Button>
+              <Feedback action={save} />
             </div>
           </form>
         )}
@@ -239,7 +239,7 @@ export function Profile() {
           <div className="py-6">
             <div className="grid gap-3">
               <p id="profile-sign-out-description">Sign out on this device. You can sign back in whenever you’re ready.</p>
-              <Button variant="quiet" disabled={photoBusy || notifications.action.pending} aria-describedby="profile-sign-out-description"
+              <Button variant="quiet" disabled={photoBusy || notifications.action.pending} pending={logout.pending} aria-describedby="profile-sign-out-description"
                 onClick={() => logout.run(async () => {
                   await request('/auth/logout', { method: 'POST' }).catch((error) => {
                     if (error.status !== 401) throw error;
@@ -292,7 +292,7 @@ export function Profile() {
                   <Feedback action={deletion} />
                   <div className="dialog-actions">
                     <AlertDialog.Cancel asChild><Button variant="quiet" disabled={deletion.pending}>Cancel</Button></AlertDialog.Cancel>
-                    <Button type="submit" variant="danger" disabled={deletion.pending}>{deletion.pending ? 'Deleting…' : 'Delete my account'}</Button>
+                    <Button type="submit" variant="danger" disabled={deletion.pending} pending={deletion.pending}>Delete my account</Button>
                   </div>
                 </form>
               </AlertDialog.Content>
@@ -319,10 +319,10 @@ export function Profile() {
             <AlertDialog.Description className="subtitle mt-2">
               Save or discard your changes before switching to {destination && profileTabs[destination]}.
             </AlertDialog.Description>
-            <Feedback action={save} showPending={false} />
+            <Feedback action={save} />
             <div className="dialog-actions">
-              <Button disabled={save.pending} onClick={() => { if (destination) saveProfile(destination); }}>
-                {save.pending ? 'Saving…' : 'Save and continue'}
+              <Button disabled={save.pending} pending={save.pending} onClick={() => { if (destination) saveProfile(destination); }}>
+                Save and continue
               </Button>
               <Button variant="quiet" disabled={save.pending} onClick={() => {
                 if (!destination || (tab !== 'about' && tab !== 'privacy')) return;
@@ -367,7 +367,7 @@ export function ProfilePhotoPicker({ displayName, savedPhoto, draftPhoto, setDra
               event.target.value = '';
               if (file) photoAction.run(async () => setDraftPhoto(await preparePhoto(file)));
             }} />
-          <Button ref={choosePhoto} variant="quiet" disabled={disabled} onClick={() => fileInput.current?.click()}>
+          <Button ref={choosePhoto} variant="quiet" disabled={disabled} pending={photoAction.pending} onClick={() => fileInput.current?.click()}>
             {photoUrl ? 'Change photo' : 'Choose photo'}
           </Button>
           {photoUrl && <Button variant="quiet" disabled={disabled} onClick={() => {
@@ -378,7 +378,7 @@ export function ProfilePhotoPicker({ displayName, savedPhoto, draftPhoto, setDra
         </div>
         <p className="hint mt-1.5" id={hintId}>Only crew members can see your photo.</p>
         {children}
-        {(photoAction.pending || photoAction.error) && <Feedback action={photoAction} />}
+        {photoAction.error && <Feedback action={photoAction} />}
       </div>
     </div>
   );
