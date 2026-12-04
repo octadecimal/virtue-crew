@@ -8,7 +8,7 @@ import { isAndroid, nativeResume, urls } from './native';
 import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
 import { BioReminder } from './bio-reminder';
 import { ChatMessageBody, ChatMessagePreview } from './chat-message-body';
-import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
+import { CrewProfileDialog } from './crew-profile';
 import { useMeetupEvents, type MeetupSummary } from './meetups';
 import { ModerationReason, reportEvidence } from './moderation';
 import { pushUnavailable } from './notifications';
@@ -598,12 +598,12 @@ function ChatReminder({ api, member, onDismiss, showActionsHint, dismissActionsH
 export function ChatConversation() {
   const { memberId } = useParams();
   const { api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId, isAdmin,
-    dismissActionsHint, summary, announcement } = useOutletContext<ChatContext>();
+    dismissActionsHint, summary, announcement, setMember } = useOutletContext<ChatContext>();
   const conversation = memberId ? `dm/${encodeURIComponent(memberId)}` : announcement ? 'announcements' : 'crew';
   const path = `/chat/${conversation}/messages`;
   return <ChatThread key={`${viewerId}:${path}`} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
     historyRevision={historyRevision} verified={verified} settings={settings} viewerId={viewerId} peerId={memberId} isAdmin={isAdmin} crewMembers={crewMembers}
-    dismissActionsHint={dismissActionsHint} summary={summary} announcement={announcement} />;
+    dismissActionsHint={dismissActionsHint} summary={summary} announcement={announcement} setMember={setMember} />;
 }
 
 function quoteOf(message: Message): ReplyQuote {
@@ -812,7 +812,7 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
 }
 
 function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId, peerId, isAdmin,
-  dismissActionsHint, summary, announcement }: Omit<ChatContext, 'setMember'> & { path: string; peerId?: string }) {
+  dismissActionsHint, summary, announcement, setMember }: ChatContext & { path: string; peerId?: string }) {
   const [messages, setMessages] = useState<ChatRow[] | null>(null);
   const [resumeId, setResumeId] = useState<number | null>(null);
   const [liveDividerId, setLiveDividerId] = useState<number | null>(null);
@@ -1317,7 +1317,7 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
           composer.current?.focus({ preventScroll: true });
         }}
         crewChat={!peerId} crewMembers={crewMembers} refreshCrew={refreshCrew} isAdmin={isAdmin} />}
-      {author && <ChatAuthorProfile author={author} api={api} viewerId={viewerId} peerId={peerId}
+      {author && <CrewProfileDialog author={author} api={api} viewerId={viewerId} peerId={peerId} setMember={setMember} updates={updates}
         onClose={() => {
           setAuthor(null);
           const trigger = author.trigger.isConnected ? author.trigger : history.current;
@@ -1819,50 +1819,6 @@ function ChatLoading() {
   return visible ? <Loading /> : null;
 }
 
-function ChatAuthorProfile({ author, api, viewerId, peerId, onClose }: {
-  author: Author; api: ApiRequest; viewerId: number; peerId?: string; onClose: () => void;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const title = useId();
-  const { setMember, updates } = useOutletContext<ChatContext>();
-  const { data, error, errorStatus, refresh, refreshing } = useCrewProfile(author.id, api, updates);
-  const profile = error ? null : data;
-
-  useLayoutEffect(() => {
-    if (dialog.current && !dialog.current.open) dialog.current.showModal();
-  }, []);
-
-  return (
-    <dialog className="dialog overscroll-contain" ref={dialog} aria-labelledby={title} onClose={onClose}
-      onClick={event => {
-        if (event.target !== event.currentTarget) return;
-        const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
-        if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) {
-          event.currentTarget.close();
-        }
-      }}>
-      <div className="flex items-start justify-between gap-2">
-        <div className="member-heading min-h-11">
-          <Avatar displayName={profile?.displayName ?? author.displayName} photoUrl={profile?.photoUrl} className="profile-avatar" />
-          <h2 id={title} className="min-w-0 break-words text-lg">{profile?.displayName ?? author.displayName}</h2>
-        </div>
-        <Button variant="quiet" className="shrink-0" onClick={() => dialog.current?.close()}>Close</Button>
-      </div>
-      {error && <RequestError onRetry={errorStatus === 404 ? undefined : refresh}>{error}</RequestError>}
-      {!data && !error && <Loading />}
-      {profile && (
-        <>
-          <PrivateMessage person={profile} viewerId={viewerId} onClick={event => {
-            if (String(profile.id) === peerId) event.preventDefault();
-            dialog.current?.close();
-          }} />
-          <CrewProfileDetails person={profile} heading="h3" api={api} viewerId={viewerId} setMember={setMember}
-            refresh={refresh} refreshing={refreshing} />
-        </>
-      )}
-    </dialog>
-  );
-}
 
 function editorText(editor: HTMLElement) {
   // Browsers leave an extra final line break to display the caret on an empty last line.

@@ -170,7 +170,7 @@ test('meetup attending lists expose only sanitized names for the organizer and a
       body: { title: 'Attendance', startDate: '2027-01-01', endDate: '2027-01-01', durationMinutes: 60 } });
     const path = `/meetups/${meetup.id}` as const;
     const attending = async () => (await call(path, { cookie: admin })).data.attendees;
-    assert.deepEqual(await attending(), { yes: ['crew-admin'], maybe: [], no: [] });
+    assert.deepEqual(await attending(), { yes: [{ id: 1, displayName: 'crew-admin' }], maybe: [], no: [] });
     await db.run(async sql => {
       await sql.query('UPDATE meetups SET proposal_version = 2, proposed_start = ? WHERE id = ?', [Date.parse('2027-01-01T20:00:00Z'), meetup.id]);
       for (const [memberId, version, answer] of [[1, 2, 'yes'], [2, 2, 'yes'], [3, 2, 'yes'], [4, 2, 'maybe'], [5, 2, 'no'], [6, 1, 'yes'], [7, 2, 'yes']]) {
@@ -179,15 +179,15 @@ test('meetup attending lists expose only sanitized names for the organizer and a
       await sql.query('UPDATE members SET active = 0 WHERE id = 7');
       await sql.query('UPDATE members SET show_meetup_attendance = 0 WHERE id = 3');
     });
-    assert.deepEqual(await attending(), { yes: ['Crew member', 'crew-admin', 'Zulu'], maybe: ['Maybe attendee'], no: ['No attendee'] });
+    assert.deepEqual(await attending(), { yes: [{ displayName: 'Crew member' }, { id: 1, displayName: 'crew-admin' }, { id: 2, displayName: 'Zulu' }], maybe: [{ id: 4, displayName: 'Maybe attendee' }], no: [{ id: 5, displayName: 'No attendee' }] });
     await db.run(sql => sql.query('UPDATE members SET show_meetup_attendance = 0 WHERE id IN (4, 5)'));
     assert.equal((await call('/me', { method: 'PATCH', cookie: admin, body: { showMeetupAttendance: false } })).status, 200);
-    assert.deepEqual(await attending(), { yes: ['Crew member', 'Crew member', 'Zulu'], maybe: ['Crew member'], no: ['Crew member'] });
+    assert.deepEqual(await attending(), { yes: [{ displayName: 'Crew member' }, { displayName: 'Crew member' }, { id: 2, displayName: 'Zulu' }], maybe: [{ displayName: 'Crew member' }], no: [{ displayName: 'Crew member' }] });
     const detail = (await call(path, { cookie: admin })).data;
     assert.equal(detail.organizerName, 'crew-admin');
     assert.deepEqual(detail.rsvpTally, { canMakeIt: 2, maybe: 1, cantMakeIt: 1, awaitingReply: 1 });
     await db.run(sql => sql.query('UPDATE meetups SET confirmed_start = proposed_start WHERE id = ?', [meetup.id]));
-    assert.deepEqual(await attending(), { yes: ['Crew member', 'Crew member', 'Zulu'], maybe: ['Crew member'], no: ['Crew member'] });
+    assert.deepEqual(await attending(), { yes: [{ displayName: 'Crew member' }, { displayName: 'Crew member' }, { id: 2, displayName: 'Zulu' }], maybe: [{ displayName: 'Crew member' }], no: [{ displayName: 'Crew member' }] });
     const viewer = (await register(call, await invite(call, admin), 'attendance-viewer')).cookie;
     const visible = (await call(path, { cookie: viewer })).data;
     assert.deepEqual(visible.attendees, await attending());

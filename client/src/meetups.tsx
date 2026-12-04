@@ -6,6 +6,7 @@ import { meetupDescriptionMaxLength, virtualMeetupWindow, type MeetupType } from
 import { AddToCalendar } from './add-to-calendar';
 import { newClientId, requestError, requireJson, useAction, useResource, type ActionStatus, type ApiRequest } from './api';
 import type { AppContext, Member } from './app-types';
+import { CrewProfileDialog } from './crew-profile';
 import { BioReminder } from './bio-reminder';
 import { InstallReminder, useInstallReminder } from './install-reminder';
 import type { Availability } from './free-time';
@@ -28,7 +29,7 @@ type TimePreview = { total: number; count: number; organizerFits: boolean; impac
 type MeetupSuggestion = { start: string; end: string; count: number; impact?: ScheduleImpact | null };
 type TimeSuggestions = { total: number; responded: number; suggestions: MeetupSuggestion[] };
 type MeetupDetails = MeetupSummary & {
-  description: string | null; canManage: boolean; attendees?: Record<Rsvp, string[]>;
+  description: string | null; canManage: boolean; attendees?: Record<Rsvp, { id?: number; displayName: string }[]>;
   rsvpTally?: { canMakeIt: number; maybe: number; cantMakeIt: number; awaitingReply: number };
 };
 type ScheduleSettings = { startDate: string; endDate: string; durationMinutes: number; planningTimeZone: string };
@@ -415,7 +416,8 @@ export function Meetup() {
 }
 
 function MeetupPage({ id }: { id?: string }) {
-  const { api, member, crew, showSaveSuccess } = useOutletContext<AppContext>();
+  const { api, member, crew, chat, setMember, showSaveSuccess } = useOutletContext<AppContext>();
+  const [profile, setProfile] = useState<{ person: { id: number; displayName: string }; trigger: HTMLButtonElement } | null>(null);
   const resource = useMeetupResource<MeetupDetails>(id);
   const { path, data, error, errorStatus, refresh } = resource;
   const meetup = errorStatus === 404 ? null : data;
@@ -529,11 +531,19 @@ function MeetupPage({ id }: { id?: string }) {
               <span className="ml-auto rounded-full bg-background px-2 py-0.5 text-xs font-semibold">{attendees[answer].length}</span>
             </div>
             {attendees[answer].length > 0
-              ? <ul className="mt-3 space-y-2 text-sm">{attendees[answer].map((name, index) => <li key={index} className="break-words">{name}</li>)}</ul>
+              ? <ul className="mt-3 space-y-2 text-sm">{attendees[answer].map(({ id, displayName }, index) => <li key={index} className="flex min-h-11 items-center break-words">
+                  {id === undefined ? displayName : <button type="button" className="text-link min-h-11 min-w-0 break-words text-left"
+                    onClick={event => setProfile({ person: { id, displayName }, trigger: event.currentTarget })}>{displayName}</button>}
+                </li>)}</ul>
               : <p className="hint mt-3">No replies yet.</p>}
           </div>)}
         </div>
       </section>}
+      {profile && <CrewProfileDialog author={profile.person} api={api} viewerId={member.id} setMember={setMember} updates={chat.updates}
+        onClose={() => {
+          setProfile(null);
+          if (profile.trigger.isConnected) profile.trigger.focus({ preventScroll: true });
+        }} />}
       <footer className="footer">
         <strong>Only invited crew members can open this meetup.</strong>
         {!confirmed && <p className="mt-1">Exact saved hours stay private.</p>}

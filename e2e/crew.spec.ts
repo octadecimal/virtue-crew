@@ -7582,6 +7582,30 @@ app('meetup response lists follow the name privacy saved in Profile and setup', 
     await expect(group('Maybe').getByText('No replies yet.')).toBeVisible();
     await expect(group('Can’t').getByText('No replies yet.')).toBeVisible();
     await expect(responses.getByRole('link')).toHaveCount(0);
+    await expect(await viewer.request.patch(`${api}/me`, { data: { aboutMe: 'Meetup profile details' } })).toBeOK();
+    const organizer = group('Attending').getByRole('button', { name: username, exact: true });
+    await organizer.click();
+    const organizerProfile = viewer.getByRole('dialog', { name: username, exact: true });
+    await expect(organizerProfile.getByRole('link', { name: 'Send Private Message' })).toHaveAttribute('href', '/chat/dm/1');
+    await organizerProfile.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(organizer).toBeFocused();
+    for (const [answer, label] of [['yes', 'Attending'], ['maybe', 'Maybe'], ['no', 'Can’t']] as const) {
+      await expect(await viewer.request.post(`${api}/meetups/${meetup.id}/rsvp`, {
+        data: { answer, proposalVersion: 1 },
+      })).toBeOK();
+      await viewer.reload();
+      const named = group(label).getByRole('button', { name: 'Response Viewer', exact: true });
+      await named.click();
+      const profile = viewer.getByRole('dialog', { name: 'Response Viewer', exact: true });
+      await expect(profile.getByText('Meetup profile details', { exact: true })).toBeVisible();
+      await profile.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(profile).toHaveCount(0);
+      await expect(named).toBeFocused();
+    }
+    await expect(await viewer.request.post(`${api}/meetups/${meetup.id}/rsvp`, {
+      data: { answer: 'yes', proposalVersion: 1 },
+    })).toBeOK();
+
 
     await viewer.goto(`${app.origin}/profile`);
     await openProfileTab(viewer, 'Privacy');
@@ -7594,6 +7618,7 @@ app('meetup response lists follow the name privacy saved in Profile and setup', 
     await expect(showName).not.toBeChecked();
     await viewer.goto(path);
     await expect(group('Attending').getByRole('listitem')).toHaveText(['Crew member', username]);
+    await expect(responses.getByRole('button', { name: 'Crew member', exact: true })).toHaveCount(0);
     for (const [answer, label] of [['maybe', 'Maybe'], ['no', 'Can’t']] as const) {
       await expect(await viewer.request.post(`${api}/meetups/${meetup.id}/rsvp`, {
         data: { answer, proposalVersion: 1 },
@@ -7601,6 +7626,8 @@ app('meetup response lists follow the name privacy saved in Profile and setup', 
       await viewer.reload();
       await expect(group('Attending').getByRole('listitem')).toHaveText([username]);
       await expect(group(label).getByRole('listitem')).toHaveText(['Crew member']);
+      await expect(group(label).getByRole('button')).toHaveCount(0);
+      await expect(group(label).getByRole('link')).toHaveCount(0);
       await expect(responses.getByText('Response Viewer', { exact: true })).toHaveCount(0);
     }
     await expect(await viewer.request.patch(`${api}/me`, { data: { setupStep: 6 } })).toBeOK();
