@@ -1242,7 +1242,7 @@
   }
 
   .chat-meetup-card .rsvp-option {
-    @apply h-[36px] min-h-[36px] w-full min-w-0;
+    @apply h-[28px] min-h-[28px] w-full min-w-0;
   }
 
   .rsvp-detail-options {
@@ -1264,8 +1264,12 @@
     }
   }
 
+  .rsvp-detail-option[aria-pressed="true"] {
+    @apply border-current ring-1 ring-foreground;
+  }
+
   .rsvp-detail-option[aria-pressed="true"], .chat-meetup-card .rsvp-option[aria-pressed="true"] {
-    @apply border-current text-background ring-1 ring-foreground;
+    @apply text-background;
     background-color: var(--rsvp-color);
   }
 

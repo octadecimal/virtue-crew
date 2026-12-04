@@ -1626,8 +1626,7 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   expect(no.width).toBeCloseTo(yes.width, 0);
   expect(maybe.y).toBeCloseTo(yes.y, 0);
   expect(no.y).toBeCloseTo(yes.y, 0);
-  expect(yes.height).toBeGreaterThanOrEqual(24);
-  expect(yes.height).toBeLessThan(44);
+  expect(yes.height).toBe(28);
   const expectReply = async (selected: string | null) => {
     for (const label of choices) {
       for (const share of [0, 1]) {
@@ -1650,6 +1649,7 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   });
   await expect(option(0, 'Yes')).toHaveCSS('background-color', detailStyle.backgroundColor);
   await expect(option(0, 'Yes')).toHaveCSS('color', detailStyle.color);
+  await expect(option(0, 'Yes')).toHaveCSS('box-shadow', 'none');
 
   const conflict = 'The proposed time changed. Refresh and try again.';
   const { promise: holdReply, resolve: releaseReply } = Promise.withResolvers<void>();
