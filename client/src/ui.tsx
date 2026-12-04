@@ -1,8 +1,8 @@
 import { useDialogViewport } from './dialog-viewport';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as Switch from '@radix-ui/react-switch';
-import { Check, Eye, EyeOff, X } from 'lucide-react';
-import { forwardRef, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef, type FocusEvent, type ReactNode } from 'react';
+import { Check, Eye, EyeOff, LoaderCircle, X } from 'lucide-react';
+import { forwardRef, useCallback, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef, type FocusEvent, type ReactNode } from 'react';
 import { Link, type To } from 'react-router-dom';
 import { version } from '../../package.json';
 import { useAction } from './api';
@@ -22,10 +22,20 @@ export function AppVersion({ className }: { className?: string }) {
   return <p className={`text-xs text-muted ${className}`}>v{appVersion}</p>;
 }
 
-type ButtonProps = ComponentPropsWithoutRef<'button'> & { variant?: string };
+export function Spinner({ className = '' }: { className?: string }) {
+  return <LoaderCircle size={16} aria-hidden="true" className={`shrink-0 motion-safe:animate-spin ${className}`} />;
+}
 
-export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button({ variant, className = '', type = 'button', ...props }, ref) {
-  return <button ref={ref} type={type} className={`button ${variant || 'primary'} ${className}`} {...props} />;
+type ButtonProps = ComponentPropsWithoutRef<'button'> & { variant?: string; pending?: boolean };
+
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button({
+  variant, className = '', type = 'button', pending, children, ...props
+}, ref) {
+  return <button ref={ref} type={type} className={`button ${variant || 'primary'} ${className}`}
+    data-pending={pending || undefined} aria-busy={pending || undefined} {...props}>
+    {children}
+    {pending && <Spinner className="pending-spinner" />}
+  </button>;
 });
 
 type AvatarProps = { displayName: string; photoUrl?: string | null; className?: string; lazy?: boolean };
@@ -110,10 +120,10 @@ export function Field({ label, optional, hint, ...control }: FieldProps) {
 
 type SettingProps = {
   title: ReactNode; description?: ReactNode; checked: boolean;
-  onCheckedChange: (checked: boolean) => void; disabled?: boolean; busy?: boolean;
+  onCheckedChange: (checked: boolean) => void; disabled?: boolean; busy?: boolean; pending?: boolean;
 };
 
-export function Setting({ title, description, checked, onCheckedChange, disabled, busy }: SettingProps) {
+export function Setting({ title, description, checked, onCheckedChange, disabled, busy, pending }: SettingProps) {
   const id = useId();
   return (
     <div className="setting">
@@ -122,9 +132,10 @@ export function Setting({ title, description, checked, onCheckedChange, disabled
         {description && <span id={`${id}-help`}>{description}</span>}
       </label>
       <Switch.Root id={id} checked={checked} disabled={disabled} aria-disabled={busy || undefined}
-        onCheckedChange={busy ? undefined : onCheckedChange}
+        aria-busy={pending || undefined} onCheckedChange={busy ? undefined : onCheckedChange}
         aria-labelledby={`${id}-label`} aria-describedby={description ? `${id}-help` : undefined} className="switch">
         <Switch.Thumb className="switch-thumb" />
+        {pending && <Spinner className="pending-spinner" />}
       </Switch.Root>
     </div>
   );
@@ -132,16 +143,27 @@ export function Setting({ title, description, checked, onCheckedChange, disabled
 
 type ActionFeedback = { pending: boolean; feedback: string; error: string };
 
-export function Feedback({ action, className = '', showPending = true }: { action: ActionFeedback; className?: string; showPending?: boolean }) {
+export function Feedback({ action, className = '' }: { action: ActionFeedback; className?: string }) {
   return <p className={`feedback ${action.error ? 'text-error' : ''} ${className}`} role="status">
-    {action.error || action.feedback || (showPending && action.pending ? 'Working…' : '')}
+    {action.error || action.feedback}
   </p>;
 }
 
-export type SaveNotice = { message: string; id: number };
+type SaveNotice = { message: string; id: number };
 
-export function SaveToast({ notice, onDismiss, aboveProfileSave }: {
-  notice: SaveNotice | null; onDismiss: (notice: SaveNotice) => void; aboveProfileSave: boolean;
+export function useSaveToast() {
+  const [notice, setNotice] = useState<SaveNotice | null>(null);
+  const showSaveSuccess = useCallback((message: string) => {
+    setNotice(previous => ({ message, id: (previous?.id ?? 0) + 1 }));
+  }, []);
+  const onDismiss = useCallback((notice: SaveNotice) => {
+    setNotice(current => current === notice ? null : current);
+  }, []);
+  return { notice, showSaveSuccess, onDismiss, setNotice };
+}
+
+export function SaveToast({ notice, onDismiss, aboveBottomActions }: {
+  notice: SaveNotice | null; onDismiss: (notice: SaveNotice) => void; aboveBottomActions?: boolean;
 }) {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -160,7 +182,7 @@ export function SaveToast({ notice, onDismiss, aboveProfileSave }: {
     };
   }, [notice, onDismiss, paused]);
 
-  return <div className={notice ? `save-toast${aboveProfileSave ? ' above-profile-save' : ''}` : undefined}
+  return <div className={notice ? `save-toast${aboveBottomActions ? ' above-bottom-actions' : ''}` : undefined}
     onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}>
     <div role="status">
       {notice && <span key={notice.id} className="flex items-center gap-2">
@@ -181,14 +203,14 @@ export function SaveToast({ notice, onDismiss, aboveProfileSave }: {
 }
 
 export function Loading() {
-  return <p className="mt-6 text-muted" role="status">Loading…</p>;
+  return <p className="mt-6 flex items-center text-muted" role="status"><Spinner /><span className="sr-only">Loading…</span></p>;
 }
 
-export function RequestError({ children, onRetry }: { children: ReactNode; onRetry?: () => void }) {
+export function RequestError({ children, onRetry, pending }: { children: ReactNode; onRetry?: () => void; pending?: boolean }) {
   return (
     <div className="panel mt-5">
       <p className="text-error" role="alert">{children}</p>
-      {onRetry && <Button variant="quiet" className="mt-3" onClick={onRetry}>Try again</Button>}
+      {onRetry && <Button variant="quiet" className="mt-3" disabled={pending} pending={pending} onClick={onRetry}>Try again</Button>}
     </div>
   );
 }
@@ -205,11 +227,12 @@ export type ConfirmActionProps = {
   variant?: string;
   confirmLabel?: string;
   confirmVariant?: string;
+  pending?: boolean;
 };
 
 export function ConfirmAction({
   children, title, description, fields, onConfirm, action, disabled, triggerLabel, variant = 'quiet',
-  confirmLabel = title, confirmVariant,
+  confirmLabel = title, confirmVariant, pending = action.pending,
 }: ConfirmActionProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [container, setContainer] = useState<HTMLDialogElement | undefined>();
@@ -220,7 +243,7 @@ export function ConfirmAction({
       if (open) setContainer(trigger.current?.closest('dialog') ?? undefined);
     }}>
       <AlertDialog.Trigger asChild>
-        <Button ref={trigger} variant={variant} disabled={disabled || action.pending} aria-label={triggerLabel}>{children}</Button>
+        <Button ref={trigger} variant={variant} disabled={disabled || action.pending} pending={pending} aria-label={triggerLabel}>{children}</Button>
       </AlertDialog.Trigger>
       <AlertDialog.Portal container={container}>
         <AlertDialog.Overlay className="dialog-overlay" />
@@ -238,9 +261,9 @@ export function ConfirmAction({
   );
 }
 
-type CopyLinkProps = { label: string; url: string; message?: string; autoFocus?: boolean; rows?: number };
+type CopyLinkProps = { label: string; url: string; message?: string; autoFocus?: boolean; rows?: number; onCopied: (message: string) => void };
 
-export function CopyLink({ label, url, message, autoFocus, rows }: CopyLinkProps) {
+export function CopyLink({ label, url, message, autoFocus, rows, onCopied }: CopyLinkProps) {
   const action = useAction();
   const id = useId();
   const Control = rows ? 'textarea' : 'input';
@@ -253,10 +276,11 @@ export function CopyLink({ label, url, message, autoFocus, rows }: CopyLinkProps
         <Control className="control" id={id} value={value} rows={rows} wrap={rows === 1 ? 'off' : undefined}
           readOnly spellCheck={false} autoFocus={autoFocus}
           onFocus={(event: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => event.target.select()} />
-        <Button variant="quiet" disabled={action.pending} onClick={() => action.run(async () => {
+        <Button variant="quiet" disabled={action.pending} pending={action.pending} onClick={() => action.run(async () => {
           if (navigator.clipboard?.writeText) {
             try {
               await navigator.clipboard.writeText(value);
+              onCopied(`${copyItem} copied.`);
               return;
             } catch {
               // Older or embedded browsers can require a selected field.
@@ -265,7 +289,8 @@ export function CopyLink({ label, url, message, autoFocus, rows }: CopyLinkProps
           const field = document.getElementById(id);
           if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.select();
           if (!document.execCommand('copy')) throw new Error(`Select the ${copyItem.toLowerCase()} and copy it manually.`);
-        }, `${copyItem} copied.`)}>Copy {copyItem.toLowerCase()}</Button>
+          onCopied(`${copyItem} copied.`);
+        })}>Copy {copyItem.toLowerCase()}</Button>
       </div>
       <Feedback action={action} />
     </>

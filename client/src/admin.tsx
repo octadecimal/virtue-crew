@@ -108,7 +108,7 @@ type ReportSummary = {
 type ReportDetail = ReportSummary & { body: string; reason: string; hasPhoto: number };
 
 function Reports() {
-  const { api } = useOutletContext<AppContext>();
+  const { api, showSaveSuccess } = useOutletContext<AppContext>();
   const [status, setStatus] = useState<'open' | 'resolved'>('open');
   const [cursors, setCursors] = useState<number[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
@@ -150,12 +150,13 @@ function Reports() {
         src={urls.photo(`/api/admin/reports/${current.id}/photo`)}
         alt="Photo attached to the reported message" /> : null}
       {current.reason && <div><h4>Reason</h4><p className="whitespace-pre-wrap break-words" dir="auto">{current.reason}</p></div>}
-      {current.resolvedAt === null ? <Button variant="quiet" disabled={action.pending}
+      {current.resolvedAt === null ? <Button variant="quiet" disabled={action.pending} pending={action.pending}
         onClick={() => action.run(async () => {
           await api(`/admin/reports/${current.id}`, { method: 'PATCH' });
           setSelected(value => value === current.id ? null : value);
           reports.refresh();
-        }, 'Report resolved.')}>Resolve</Button> : <p>Resolved · {localTimestamp(new Date(current.resolvedAt))}</p>}
+          showSaveSuccess('Report resolved.');
+        })}>Resolve</Button> : <p>Resolved · {localTimestamp(new Date(current.resolvedAt))}</p>}
     </article>}
     <Feedback action={action} />
   </section>;
@@ -290,7 +291,7 @@ function DatabaseAction({ disabled, scenario, onCleanup }: { disabled?: boolean;
             <Feedback action={action} />
             <div className="dialog-actions">
               <AlertDialog.Cancel asChild><Button variant="quiet" disabled={action.pending}>Cancel</Button></AlertDialog.Cancel>
-              <Button type="submit" disabled={action.pending}>{label}</Button>
+              <Button type="submit" disabled={action.pending} pending={action.pending}>{label}</Button>
             </div>
           </form>
         </AlertDialog.Content>
@@ -300,7 +301,7 @@ function DatabaseAction({ disabled, scenario, onCleanup }: { disabled?: boolean;
 }
 
 function CreateUser() {
-  const { api, crew } = useOutletContext<AppContext>();
+  const { api, crew, showSaveSuccess } = useOutletContext<AppContext>();
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -315,7 +316,8 @@ function CreateUser() {
       setUsername('');
       setPassword('');
       crew.refresh();
-    }, `Created user ${login}.`);
+      showSaveSuccess(`Created user ${login}.`);
+    });
   }
 
   return (
@@ -331,7 +333,7 @@ function CreateUser() {
           value={username} onChange={(event) => setUsername(event.target.value)} />
         <Field label="Password" name="password" type="password" autoComplete="new-password" required minLength={8} maxLength={128}
           value={password} onChange={(event) => setPassword(event.target.value)} />
-        <Button type="submit" disabled={action.pending}>Create user</Button>
+        <Button type="submit" disabled={action.pending} pending={action.pending}>Create user</Button>
       </form>
       <Feedback action={action} />
     </section>
@@ -390,16 +392,18 @@ function Users() {
 }
 
 function AdminSection({ section }: { section: LinkSection }) {
-  const { api } = useOutletContext<AppContext>();
+  const { api, showSaveSuccess } = useOutletContext<AppContext>();
   const links = useResource<LinkRecord[]>('/admin/links', api);
   const generated = useHookstate<GeneratedLink | null>(null);
   const [recipientName, setRecipientName] = useState('');
   const action = useAction();
+  const [pendingLink, setPendingLink] = useState<string>();
   const invites = section === 'invites';
   const kind = invites ? 'invite' : 'reset';
 
   function generate(details: LinkDetails) {
     action.run(async () => {
+      setPendingLink(invites ? 'invite' : `reset:${details.memberId}`);
       const link = requireJson(await api<CreatedLink>('/admin/links', {
         method: 'POST',
         body: { kind, ...details },
@@ -407,7 +411,8 @@ function AdminSection({ section }: { section: LinkSection }) {
       if (invites) setRecipientName('');
       generated.set({ ...link, memberId: details.memberId ?? null });
       links.refresh();
-    }, invites ? 'Invitation link generated.' : 'Password reset link generated.');
+      showSaveSuccess(invites ? 'Invitation link generated.' : 'Password reset link generated.');
+    });
   }
 
   function submitInvite(event: FormEvent<HTMLFormElement>) {
@@ -417,10 +422,12 @@ function AdminSection({ section }: { section: LinkSection }) {
 
   function revoke(id: number) {
     action.run(async () => {
+      setPendingLink(`revoke:${id}`);
       await api(`/admin/links/${id}`, { method: 'DELETE' });
       generated.set(null);
       links.refresh();
-    }, invites ? 'Invitation revoked.' : 'Reset link revoked.');
+      showSaveSuccess(invites ? 'Invitation revoked.' : 'Reset link revoked.');
+    });
   }
 
   function refreshAfterDeletion(id: number) {
@@ -456,6 +463,7 @@ function AdminSection({ section }: { section: LinkSection }) {
               {record.status === 'active' && (
                 <div className="mt-3">
                   <ConfirmAction title={invites ? 'Revoke invitation' : 'Revoke reset link'} action={action}
+                    pending={action.pending && pendingLink === `revoke:${record.id}`}
                     description="This link will stop working immediately." onConfirm={() => revoke(record.id)}>
                     {invites ? 'Revoke invite' : 'Revoke reset link'}
                   </ConfirmAction>
@@ -486,11 +494,11 @@ function AdminSection({ section }: { section: LinkSection }) {
               <Field label="Recipient name" name="recipientName" required maxLength={80} pattern={'.*\\S.*'}
                 title="Enter a recipient name." value={recipientName} disabled={action.pending}
                 onChange={(event) => setRecipientName(event.target.value)} />
-              <Button type="submit" disabled={action.pending}>Generate invite</Button>
+              <Button type="submit" disabled={action.pending} pending={action.pending && pendingLink === 'invite'}>Generate invite</Button>
             </form>
           </div>
         </>
-      ) : <MemberActions generate={generate} generating={action.pending} onDeleted={refreshAfterDeletion} />}
+      ) : <MemberActions generate={generate} generating={action.pending} pendingLink={pendingLink} onDeleted={refreshAfterDeletion} />}
       {current && <NewLink key={current.token} current={current} invite={invites} />}
       <Feedback action={action} className="mb-5" />
       {invites ? (
@@ -516,6 +524,7 @@ function AdminSection({ section }: { section: LinkSection }) {
 }
 
 function NewLink({ current, invite }: { current: GeneratedLink; invite: boolean }) {
+  const { showSaveSuccess } = useOutletContext<AppContext>();
   const [includeMessage, setIncludeMessage] = useState(true);
   const route = invite ? 'join' : 'reset';
   const url = urls.share(`/${route}/${current.token}`);
@@ -532,7 +541,7 @@ function NewLink({ current, invite }: { current: GeneratedLink; invite: boolean 
         </label>
       )}
       <CopyLink label={withMessage ? 'Invitation message and link' : invite ? 'New invitation link' : 'New password reset link'}
-        url={url} message={withMessage ? message : undefined} autoFocus
+        url={url} message={withMessage ? message : undefined} autoFocus onCopied={showSaveSuccess}
         rows={invite ? (withMessage ? 10 : 1) : undefined} />
       <p className="hint mt-1">Send this single-use link only to the person it’s for.</p>
     </section>
@@ -540,38 +549,45 @@ function NewLink({ current, invite }: { current: GeneratedLink; invite: boolean 
 }
 
 function MemberReminderActions({ person, disabled, refresh }: { person: AdminMember; disabled: boolean; refresh: () => void }) {
-  const { api } = useOutletContext<AppContext>();
+  const { api, showSaveSuccess } = useOutletContext<AppContext>();
   const reminders = useAction();
   const notification = useAction();
+  const [pendingReminder, setPendingReminder] = useState<ReminderKind>();
 
   function queue(kind: ReminderKind, label: string) {
-    void reminders.run(async () => requireJson(await api<{ queued: boolean }>(`/admin/members/${person.id}/reminders`, {
-      method: 'POST', body: { kind },
-    })), ({ queued }) => `${label} reminder ${queued ? 'queued' : 'already queued'}.`);
+    void reminders.run(async () => {
+      setPendingReminder(kind);
+      const { queued } = requireJson(await api<{ queued: boolean }>(`/admin/members/${person.id}/reminders`, {
+        method: 'POST', body: { kind },
+      }));
+      showSaveSuccess(`${label} reminder ${queued ? 'queued' : 'already queued'}.`);
+    });
   }
 
   function send() {
     notification.run(async () => {
       try {
-        return requireJson(await api<{ queued: number }>(`/admin/members/${person.id}/test-notification`, { method: 'POST' }));
+        const { queued } = requireJson(await api<{ queued: number }>(`/admin/members/${person.id}/test-notification`, { method: 'POST' }));
+        if (!queued) return `No eligible devices for ${person.displayName}.`;
+        showSaveSuccess(`Test notification for ${person.displayName} queued on ${queued} ${queued === 1 ? 'device' : 'devices'}.`);
       } finally {
         refresh();
       }
-    }, ({ queued }) => queued
-      ? `Test notification for ${person.displayName} queued on ${queued} ${queued === 1 ? 'device' : 'devices'}.`
-      : `No eligible devices for ${person.displayName}.`);
+    }, message => message ?? '');
   }
 
   return (
     <div className="mt-2">
       <div className="member-actions">
-        <Button variant="quiet" disabled={disabled || reminders.pending} onClick={() => queue('notifications', 'Notifications')}>
+        <Button variant="quiet" disabled={disabled || reminders.pending} pending={reminders.pending && pendingReminder === 'notifications'}
+          onClick={() => queue('notifications', 'Notifications')}>
           <Bell size={16} aria-hidden="true" /> Notification reminder
         </Button>
-        <Button variant="quiet" disabled={disabled || reminders.pending} onClick={() => queue('schedule', 'Schedule')}>
+        <Button variant="quiet" disabled={disabled || reminders.pending} pending={reminders.pending && pendingReminder === 'schedule'}
+          onClick={() => queue('schedule', 'Schedule')}>
           <CalendarClock size={16} aria-hidden="true" /> Schedule reminder
         </Button>
-        <Button variant="quiet" disabled={disabled || !person.notificationsEnabled || notification.pending} onClick={send}>
+        <Button variant="quiet" disabled={disabled || !person.notificationsEnabled || notification.pending} pending={notification.pending} onClick={send}>
           <Send size={16} aria-hidden="true" /> Test notification
         </Button>
       </div>
@@ -583,10 +599,13 @@ function MemberReminderActions({ person, disabled, refresh }: { person: AdminMem
 
 const memberFilters = ['All', 'Active', 'Admins', 'Deactivated'] as const;
 
-function MemberActions({ generate, generating, onDeleted }: { generate: (details: LinkDetails) => void; generating: boolean; onDeleted: (id: number) => void }) {
-  const { api, member, crew } = useOutletContext<AppContext>();
+function MemberActions({ generate, generating, pendingLink, onDeleted }: {
+  generate: (details: LinkDetails) => void; generating: boolean; pendingLink?: string; onDeleted: (id: number) => void;
+}) {
+  const { api, member, crew, showSaveSuccess } = useOutletContext<AppContext>();
   const { data, error, refresh, refreshing } = useResource<AdminMember[]>('/admin/members', api);
   const action = useAction();
+  const [pendingMemberAction, setPendingMemberAction] = useState<string>();
   const canDelete = member.username.toLowerCase() === 'dylanh';
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<(typeof memberFilters)[number]>('All');
@@ -598,26 +617,33 @@ function MemberActions({ generate, generating, onDeleted }: { generate: (details
     return person.displayName.toLowerCase().includes(query) || person.username.toLowerCase().includes(query);
   }).map(person => person.id));
 
-  function update(id: number, body: { isAdmin: boolean } | { active: boolean; reason?: string }, feedback: string) {
+  function update(id: number, body: { isAdmin: boolean } | { active: boolean; reason?: string }, message: string) {
     action.run(async () => {
+      setPendingMemberAction(`${id}:${'active' in body ? 'status' : 'access'}`);
       await api(`/admin/members/${id}`, { method: 'PATCH', body });
       refresh();
       if ('active' in body) crew.refresh();
-    }, feedback);
+      showSaveSuccess(message);
+    });
   }
 
   function scheduleSetup(person: AdminMember) {
-    action.run(() => api(`/admin/members/${person.id}/setup`, { method: 'POST' }),
-      `Setup will open for ${person.displayName} the next time they open the app.`);
+    action.run(async () => {
+      setPendingMemberAction(`${person.id}:setup`);
+      await api(`/admin/members/${person.id}/setup`, { method: 'POST' });
+      showSaveSuccess(`Setup will open for ${person.displayName} the next time they open the app.`);
+    });
   }
 
   function remove(id: number, reason?: string) {
     action.run(async () => {
+      setPendingMemberAction(`${id}:delete`);
       await api(`/admin/members/${id}`, { method: 'DELETE', body: { reason } });
       refresh();
       crew.refresh();
       onDeleted(id);
-    }, 'Member account permanently deleted.');
+      showSaveSuccess('Member account permanently deleted.');
+    });
   }
 
   return (
@@ -661,15 +687,18 @@ function MemberActions({ generate, generating, onDeleted }: { generate: (details
                       {person.operatorManaged && <p className="hint mt-1">Account access is managed by the operator.</p>}
                       {person.active && <div className="member-actions mt-2">
                         <Button variant="quiet" title="Show setup the next time they open the app"
-                          disabled={generating || action.pending} onClick={() => scheduleSetup(person)}>
+                          disabled={generating || action.pending} pending={action.pending && pendingMemberAction === `${person.id}:setup`}
+                          onClick={() => scheduleSetup(person)}>
                           <ListRestart size={16} aria-hidden="true" /> Show setup
                         </Button>
                         {!person.operatorManaged && <>
                           <Button variant="quiet" title="Generate a password reset link" disabled={generating || action.pending}
+                            pending={generating && pendingLink === `reset:${person.id}`}
                             onClick={() => generate({ memberId: person.id })}>
                             <KeyRound size={16} aria-hidden="true" /> Reset password
                           </Button>
                           {!self && <ConfirmAction title={person.isAdmin ? 'Remove admin access' : 'Grant admin access'} action={action}
+                            pending={action.pending && pendingMemberAction === `${person.id}:access`}
                             description={person.isAdmin
                               ? `${person.displayName} will keep their member account but can no longer manage access.`
                               : `${person.displayName} will be able to manage crew access and issue password reset links.`}
@@ -690,13 +719,13 @@ function MemberActions({ generate, generating, onDeleted }: { generate: (details
                       <h3 className="mb-2">Account status</h3>
                       <div className="member-actions">
                         {canChangeStatus && (person.active ? (
-                          <ConfirmModeration title="Deactivate member" action={action}
+                          <ConfirmModeration title="Deactivate member" action={action} pending={action.pending && pendingMemberAction === `${person.id}:status`}
                             description={`${person.displayName} will lose access to Virtue Crew and their active sessions will end.`}
                             onConfirm={reason => update(person.id, { active: false, reason }, 'Member deactivated.')}>
                             <UserX size={16} aria-hidden="true" /> Deactivate
                           </ConfirmModeration>
                         ) : (
-                          <ConfirmModeration title="Reactivate member" action={action}
+                          <ConfirmModeration title="Reactivate member" action={action} pending={action.pending && pendingMemberAction === `${person.id}:status`}
                             description={person.isAdmin
                               ? `${person.displayName} will be able to sign in again with their existing admin access.`
                               : `${person.displayName} will be able to sign in to Virtue Crew again.`}
@@ -706,6 +735,7 @@ function MemberActions({ generate, generating, onDeleted }: { generate: (details
                         ))}
                         {canDeleteAccount && (
                           <ConfirmModeration title={`Permanently delete @${person.username}?`} action={action}
+                            pending={action.pending && pendingMemberAction === `${person.id}:delete`}
                             variant="danger-quiet" confirmVariant="danger" confirmLabel="Permanently delete account" disabled={generating}
                             description={`This removes ${person.displayName}’s account, profile, group messages, direct conversations, availability, RSVPs, and access links. Meetups ${person.displayName} organized will also be deleted, including everyone’s responses. This cannot be undone.`}
                             onConfirm={reason => remove(person.id, reason)}>

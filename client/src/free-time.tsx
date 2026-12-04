@@ -213,9 +213,9 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
       {!onSave && (
         <div>
           <div className="form-actions mt-0">
-            <Button type="submit" disabled={save.pending}>{save.pending ? 'Saving…' : 'Save free time'}</Button>
+            <Button type="submit" disabled={save.pending} pending={save.pending}>Save free time</Button>
           </div>
-          <Feedback action={save} showPending={false} />
+          <Feedback action={save} />
         </div>
       )}
     </form>

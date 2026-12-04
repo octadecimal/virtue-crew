@@ -96,9 +96,9 @@ function ActivityResults({ name }: { name: string }) {
           </li>
         ))}
       </ol>
-      {more.error && <RequestError onRetry={loadMore}>{more.error}</RequestError>}
-      {nextCursor && !more.error && <Button variant="quiet" className="mt-3" disabled={more.pending} onClick={loadMore}>
-        {more.pending ? 'Loading…' : 'Load more'}
+      {more.error && <RequestError onRetry={loadMore} pending={more.pending}>{more.error}</RequestError>}
+      {nextCursor && !more.error && <Button variant="quiet" className="mt-3" disabled={more.pending} pending={more.pending} onClick={loadMore}>
+        Load more
       </Button>}
     </>
   );

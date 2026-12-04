@@ -3,6 +3,16 @@
 Always use TypeScript for client and server application code. JavaScript is
 allowed for scripts, but prefer TypeScript where appropriate.
 
+# Save confirmations
+
+Use the shared `SaveToast` and `showSaveSuccess` pattern for transient
+confirmations after a successful save or other user-initiated change. Keep
+errors, retry controls, and persistent status or instructions inline.
+
+Show pending work with a spinner inside the existing control or in a fixed
+slot. Preserve labels, dimensions, and existing content while requests are
+pending, and disable actions that depend on fresh data.
+
 # CI and merge workflow
 
 Implementation requests authorize local verification, commits, pushes, PR creation
