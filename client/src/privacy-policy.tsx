@@ -67,9 +67,14 @@ export function PrivacyPolicy() {
           <div className="space-y-1">
             <h3>Deactivation and deletion</h3>
             <p>Contact a crew administrator if you have a privacy concern or want to deactivate your account. You can permanently delete your own account from Profile using your current password. Operator-managed accounts must be handled by the operator. Deactivation signs you out, blocks sign-in, and hides your profile from the crew. Your data stays in the app, and your Crew Chat messages and announcements can still be seen.</p>
-            <p>You or the crew’s operator can permanently delete your account. This removes its profile, availability, RSVPs, sessions, push data, access links tied to the account, and your Crew Chat messages and announcements from the live database. It deletes entire direct conversations with you, including the other person’s messages, for both people. It also removes meetups the member organized and the RSVPs for those meetups. Earlier backups may still contain copies of deleted data.</p>
+            <p>You or the crew’s operator can permanently delete your account. This removes its profile, availability, RSVPs, sessions, push data, access links tied to the account, and your Crew Chat messages and announcements from the live database. It deletes entire direct conversations with you, including the other person’s messages, for both people. It also removes meetups the member organized and the RSVPs for those meetups.</p>
             <p>Recent activity log entries, including display names they already recorded and the deletion itself, remain until each entry’s 90-day retention period ends. Submitted message reports and their evidence also stay available to crew administrators until 90 days after submission.</p>
             <p>See <Link to="/account-deletion" className="text-link">how to delete your account</Link> if you can’t sign in or want more details.</p>
+          </div>
+          <div className="space-y-1">
+            <h3>Backups</h3>
+            <p>We store nightly backups in private Google Cloud storage with restricted access. We use them to recover the app after a failure and to test that recovery works.</p>
+            <p>Backups may still contain data deleted from the app. We schedule each backup for deletion after 30 days. Google Cloud keeps deleted backups recoverable for another seven days. Processing delays can extend how long the data remains in backup storage.</p>
           </div>
         </section>
         <section className="space-y-2">
