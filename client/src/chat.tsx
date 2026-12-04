@@ -9,7 +9,7 @@ import type { AppContext, BlockState, CrewMember, Member, SetMember } from './ap
 import { BioReminder } from './bio-reminder';
 import { ChatMessageBody, ChatMessagePreview } from './chat-message-body';
 import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
-import { useMeetupEvents, type MeetupSummary } from './meetups';
+import { meetupHistoryStatus, useMeetupEvents, type MeetupSummary } from './meetups';
 import { ModerationReason, reportEvidence } from './moderation';
 import { pushUnavailable } from './notifications';
 import { useReminderDismissal } from './reminders';
@@ -67,6 +67,7 @@ type ChatRow = Message | JoinNotice;
 type ChatSummary = {
   unreadCount: number; firstUnreadId: number | null; lastMessage: string | null; lastMessageAt: number | null;
   lastMessageIsCelebration?: true;
+  lastMessageHasCelebrationMarkdown?: true;
 };
 type Conversation = { memberId: number; displayName: string } & Partial<ChatSummary>;
 type ReadState = { firstUnreadId: number | null; hasOlder: boolean };
@@ -108,6 +109,7 @@ type Mutate = (id: number, method: 'PATCH' | 'DELETE', body?: { body?: string; r
 type ReactToMessage = (id: number, emoji: Emoji, selected: boolean) => Promise<void>;
 type ChangePoll = (id: number, optionId?: number | null) => Promise<void>;
 type CreatePoll = (draft: { body: string; pollOptions: string[]; showResultsWhileOpen: boolean; clientId: string }) => Promise<void>;
+type ShareMeetup = (draft: { meetupId: number; body: string; clientId: string }) => Promise<void>;
 
 class ChatMessageEvent extends CustomEvent<ChatUpdate> {
   constructor(detail: ChatUpdate) { super('message', { detail }); }
@@ -423,7 +425,8 @@ function ChatConversationLink({ to, name, summary }: { to: string; name: string;
     <NavLink to={to} end aria-label={name} aria-describedby={unread > 0 ? label : undefined}>
       <div className="chat-conversation-text">
         <span className="chat-conversation-name">{name}</span>
-        {summary?.lastMessage && <ChatMessagePreview body={summary.lastMessage} literal={summary.lastMessageIsCelebration} />}
+        {summary?.lastMessage && <ChatMessagePreview body={summary.lastMessage}
+          literal={summary.lastMessageIsCelebration && !summary.lastMessageHasCelebrationMarkdown} />}
       </div>
       <div className="chat-conversation-meta">
         {stamp != null && <time dateTime={new Date(stamp).toISOString()} className="chat-conversation-preview">{conversationTime(stamp)}</time>}
@@ -547,6 +550,65 @@ function ChatPollForm({ createPoll, onClose }: { createPoll: CreatePoll; onClose
   )}</ChatChoiceDialog>;
 }
 
+function ChatMeetupPicker({ api, shareMeetup, onClose }: { api: ApiRequest; shareMeetup: ShareMeetup; onClose: () => void }) {
+  const { data, error, refresh, refreshing } = useResource<MeetupSummary[]>('/meetups', api);
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<number | null>(null);
+  const [note, setNote] = useState('');
+  const attempts = useRef(new Map<string, string>());
+  const action = useAction();
+  const now = Date.now();
+  const upcoming = data?.filter(meetup => !meetupHistoryStatus(meetup, now)) ?? [];
+  const needle = query.trim().toLocaleLowerCase();
+  const matches = upcoming.filter(({ title, meetingSpot }) => title.toLocaleLowerCase().includes(needle) ||
+    meetingSpot?.toLocaleLowerCase().includes(needle));
+  const meetupId = matches.find(meetup => meetup.id === selected)?.id;
+
+  return <ChatChoiceDialog title="Share a Meetup" onClose={onClose} busy={action.pending}>{close => (
+    <form className="mt-4 grid gap-4" onSubmit={event => {
+      event.preventDefault();
+      if (meetupId === undefined || refreshing || error) return;
+      void action.run(async () => {
+        const body = note.trim();
+        const content = JSON.stringify([meetupId, body]);
+        const clientId = attempts.current.get(content) ?? newClientId();
+        attempts.current.set(content, clientId);
+        await shareMeetup({ meetupId, body, clientId });
+        close();
+      });
+    }}>
+      <label className="field">Search Meetups
+        <input autoFocus className="control" type="search" value={query} readOnly={action.pending} onChange={event => setQuery(event.target.value)} />
+      </label>
+      {refreshing ? <Loading /> : error ? <RequestError onRetry={refresh}>{error}</RequestError>
+        : !matches.length ? <p className="text-muted" role="status">{upcoming.length ? 'No meetups found.' : 'No upcoming meetups.'}</p>
+        : <fieldset disabled={action.pending} className="chat-choices my-0 p-1" aria-label="Upcoming meetups">
+          {matches.map(meetup => (
+            <label key={meetup.id} className="chat-meetup-choice">
+              <input type="radio" name="meetup" checked={selected === meetup.id} onChange={() => setSelected(meetup.id)} />
+              <span className="min-w-0 break-words">
+                <strong className="block text-foreground">{meetup.title}</strong>
+                <span className="block">{chatMeetupTime(meetup)}</span>
+                {meetup.meetingSpot && <span className="block">{meetup.meetingSpot}</span>}
+              </span>
+            </label>
+          ))}
+        </fieldset>}
+      <label className="field">Message (optional)
+        <textarea className="control" rows={2} maxLength={maxMessageLength} value={note} readOnly={action.pending}
+          onChange={event => setNote(event.target.value)} />
+      </label>
+      {action.error && <p className="text-error" role="alert">{action.error}</p>}
+      <div className="dialog-actions mt-0">
+        <Button variant="quiet" disabled={action.pending} onClick={close}>Cancel</Button>
+        <Button type="submit" disabled={meetupId === undefined || refreshing || Boolean(error) || action.pending}>
+          {action.pending ? 'Sharing…' : 'Share to Chat'}
+        </Button>
+      </div>
+    </form>
+  )}</ChatChoiceDialog>;
+}
+
 function chatNotificationPermission() {
   return isAndroid || pushUnavailable() ? null : Notification.permission;
 }
@@ -630,7 +692,11 @@ function quoteOf(message: Message): ReplyQuote {
   const characters = Array.from(body);
   const excerpt = characters.length > 160 ? `${characters.slice(0, 160).join('').trimEnd()}…`
     : body || (meetupId === undefined ? '' : 'Shared a meetup');
-  return { id, deleted: false, displayName, excerpt, editedAt, photoUrl };
+  return { id, deleted: false, displayName, excerpt: celebrationExcerpt(message, excerpt), editedAt, photoUrl };
+}
+
+function celebrationExcerpt(message: Message, excerpt: string) {
+  return message.kind === 'sobriety-celebration' && message.mentions?.length ? excerpt.replaceAll('**', '') : excerpt;
 }
 
 function newerQuote(previous: ReplyQuote, incoming: ReplyQuote) {
@@ -1226,9 +1292,11 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     if (!signal.aborted) applyMessage(message);
   };
 
-  const createPoll: CreatePoll = async body => {
-    await api(path, { method: 'POST', body, signal: controller.current?.signal });
-    notify();
+  const postComposerAction: CreatePoll & ShareMeetup = async body => {
+    const signal = controller.current?.signal;
+    if (!verified || blocked || !canPost || !signal) throw new Error('Conversation unavailable');
+    await api(path, { method: 'POST', body, signal });
+    if (!signal.aborted) notify();
   };
 
   async function send(event: FormEvent<HTMLFormElement>) {
@@ -1353,7 +1421,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       {verified && !canPost && <p className="hint" role="status">Only admins can post announcements</p>}
       {messages && !blocked && canPost && <ChatComposer draft={draft} setDraft={setDraft} photo={photo?.url ?? null} removePhoto={() => setPhoto(null)} send={send} sending={sending}
         attachPhoto={() => photoInput.current?.click()} preparingPhoto={preparingPhoto} error={sendError || photoError}
-        editor={composer} replyDraft={replyDraft} createPoll={createPoll} cancelReply={() => {
+        editor={composer} replyDraft={replyDraft} api={api} postComposerAction={postComposerAction} cancelReply={() => {
           setReplyToId(null);
           composer.current?.focus({ preventScroll: true });
         }}
@@ -1369,9 +1437,9 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
 }
 
 function chatMeetupTime(meetup: MeetupSummary) {
-  if (meetup.confirmedStart) return `Confirmed · ${localTimestamp(meetup.confirmedStart)}`;
-  if (meetup.proposedStart) return `Proposed · ${localTimestamp(meetup.proposedStart)}`;
-  return `Finding a Time · ${dateRange(meetup.startDate, meetup.endDate)}`;
+  if (meetup.confirmedStart) return `Confirmed · ${localTimestamp(meetup.confirmedStart, { showWeekday: true })}`;
+  if (meetup.proposedStart) return `Proposed · ${localTimestamp(meetup.proposedStart, { showWeekday: true })}`;
+  return `Finding a Time · ${dateRange(meetup.startDate, meetup.endDate, { showWeekday: true })}`;
 }
 
 function ChatMeetupCard({ meetup, loading }: { meetup?: MeetupSummary; loading: boolean }) {
@@ -1642,7 +1710,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
   });
   const cancel = (
     <Button ref={back} variant="quiet" disabled={pending} onClick={close}>
-      {sheet && <X aria-hidden="true" />}{viewing ? 'Close' : 'Cancel'}
+      {viewing ? 'Close' : 'Cancel'}
     </Button>
   );
   return (
@@ -1658,10 +1726,10 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
         </button>}
         {actionable && <>
           <div className="chat-message-desktop-actions" hidden={active === 'edit'}>
-            {canReply && <Button variant="quiet" aria-label="Reply to message" title="Reply to message" disabled={sending}
-              onClick={reply}><Reply aria-hidden="true" /></Button>}
             {!blocked && <Button ref={picker} variant="quiet" aria-label="Add reaction" title="Add reaction" aria-haspopup="dialog"
               onClick={event => open('picker', event.currentTarget)}><SmilePlus aria-hidden="true" /></Button>}
+            {canReply && <Button variant="quiet" aria-label="Reply to message" title="Reply to message" disabled={sending}
+              onClick={reply}><Reply aria-hidden="true" /></Button>}
             {canEdit && <Button ref={editButton} variant="quiet" aria-label="Edit message" title="Edit message"
               onClick={event => open('edit', event.currentTarget)}><Pencil aria-hidden="true" /></Button>}
             {canDelete && <Button variant="danger-quiet" aria-label="Delete message" title="Delete message"
@@ -1694,7 +1762,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
           </div>
         </form>
       ) : deletedAt ? <p className="chat-message-tombstone">Message Deleted</p>
-        : celebration ? <p className="whitespace-pre-wrap">{body}</p>
+        : celebration && !message.mentions?.length ? <p className="whitespace-pre-wrap">{body}</p>
           : <ChatMessageBody body={body} mentions={global ? message.mentions : undefined} />}
       {!deletedAt && message.photoUrl && <>
         <button ref={photoTrigger} type="button" className="chat-photo-button" aria-label="View photo" onClick={() => setViewPhoto(true)}>
@@ -1736,7 +1804,12 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
             backdropPressed.current = false;
             if (clickedBackdrop) close();
           }}>
-          <h2 id={heading}>{sheet ? 'Message actions' : reporting ? 'Report Message' : deleting ? 'Delete message?' : viewing ? 'Reactions' : 'Add reaction'}</h2>
+          {sheet ? <div className="chat-action-sheet-header">
+            <h2 id={heading}>Message actions</h2>
+            <Button ref={back} variant="quiet" className="chat-action-sheet-close" aria-label="Close" title="Close" onClick={close}>
+              <X aria-hidden="true" />
+            </Button>
+          </div> : <h2 id={heading}>{reporting ? 'Report Message' : deleting ? 'Delete message?' : viewing ? 'Reactions' : 'Add reaction'}</h2>}
           {picking && (
             <div className="chat-reaction-options" role="group" aria-label="Choose a reaction">
               {reactionOptions.map(([emoji, label]) => {
@@ -1763,7 +1836,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
           ) : <p>No reactions yet.</p>)}
           {deleting && (
             <blockquote id={excerpt} className="chat-message-excerpt" dir="auto">
-              {body.length > 160 ? `${limitText(body, 160).trimEnd()}…` : body}
+              {celebrationExcerpt(message, body.length > 160 ? `${limitText(body, 160).trimEnd()}…` : body)}
             </blockquote>
           )}
           {deleting && recordReason && <div className="mt-4"><ModerationReason inputRef={reason} /></div>}
@@ -1792,16 +1865,16 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
               )}
               <div className="dialog-actions">
                 {sheet && canReply && <Button variant="quiet" disabled={sending} onClick={reply}><Reply aria-hidden="true" />Reply</Button>}
-                {sheet && <Button variant="quiet" onClick={() => open('report')}><Flag aria-hidden="true" />Report Message</Button>}
                 {sheet && canEdit && <Button variant="quiet" onClick={() => open('edit')}>
                   <Pencil aria-hidden="true" />Edit
                 </Button>}
+                {sheet && !owned && <Button variant="quiet" onClick={() => open('report')}><Flag aria-hidden="true" />Report</Button>}
                 {sheet && canDelete && <Button variant="danger-quiet" onClick={event => {
                   // The confirmation can replace this button during the click.
                   event.preventDefault();
                   open('delete');
                 }}><Trash2 aria-hidden="true" />Delete</Button>}
-                {cancel}
+                {!sheet && cancel}
               </div>
             </>
           )}
@@ -1962,7 +2035,7 @@ type MentionPicker = {
 };
 
 function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, attachPhoto, preparingPhoto, error, crewChat, crewMembers, refreshCrew, isAdmin,
-  editor, replyDraft, cancelReply, createPoll }: {
+  editor, replyDraft, cancelReply, api, postComposerAction }: {
   draft: string;
   setDraft: (draft: string) => void;
   photo: string | null;
@@ -1979,7 +2052,8 @@ function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, atta
   editor: RefObject<HTMLDivElement>;
   replyDraft: ReplyQuote | null;
   cancelReply: () => void;
-  createPoll: CreatePoll;
+  api: ApiRequest;
+  postComposerAction: CreatePoll & ShareMeetup;
 }) {
   const label = useId();
   const touchKeyboard = matchMedia('(hover: none), (pointer: coarse)').matches;
@@ -2047,7 +2121,7 @@ function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, atta
     return () => observer.disconnect();
   }, [active, options.length]);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [pollOpen, setPollOpen] = useState(false);
+  const [choice, setChoice] = useState<'poll' | 'meetup' | null>(null);
   const actions = useRef<HTMLDivElement>(null);
   const actionsButton = useRef<HTMLButtonElement>(null);
   const actionsId = `${label}-actions`;
@@ -2063,6 +2137,11 @@ function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, atta
 
   function closeActions() {
     setMenuOpen(false);
+    actionsButton.current?.focus({ preventScroll: true });
+  }
+
+  function closeChoice() {
+    setChoice(null);
     actionsButton.current?.focus({ preventScroll: true });
   }
 
@@ -2192,8 +2271,11 @@ function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, atta
           <Plus aria-hidden="true" />
         </Button>
         {menuOpen && <div id={actionsId} className="chat-composer-menu">
-          <Button autoFocus variant="quiet" onClick={() => { closeActions(); setPollOpen(true); }}>
+          <Button autoFocus variant="quiet" aria-haspopup="dialog" onClick={() => { closeActions(); setChoice('poll'); }}>
             <ChartNoAxesColumn aria-hidden="true" />Create Poll
+          </Button>
+          <Button variant="quiet" aria-haspopup="dialog" onClick={() => { closeActions(); setChoice('meetup'); }}>
+            <CalendarDays aria-hidden="true" />Share a Meetup
           </Button>
           <Button variant="quiet" onClick={() => { closeActions(); attachPhoto(); }}>
             <ImagePlus aria-hidden="true" />Upload Image
@@ -2201,20 +2283,16 @@ function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, atta
         </div>}
       </div>
       <div className="field relative">
-        <div className="flex flex-wrap justify-between gap-x-2">
-          <span id={label} onClick={() => editor.current?.focus()}>Message</span>
-          <span className="font-normal text-muted">Markdown supported</span>
-        </div>
         <span id={`${label}-help`} className="sr-only">
           {crewChat
             && (touchKeyboard
               ? 'Type @ to find a crew member. Tap a suggestion to insert it. '
               : 'Type @ to find a crew member. Use the arrow keys to choose a suggestion and Tab or Enter to insert it. ')}
-          Markdown supported. {touchKeyboard
+          {touchKeyboard
             ? 'Enter adds a line break. Use the Send button to send.'
             : `${crewChat ? 'Enter sends when suggestions are closed.' : 'Enter sends.'} Shift+Enter adds a line break.`}
         </span>
-        <div ref={editor} className="control chat-editor" role="textbox" aria-labelledby={label}
+        <div ref={editor} className="control chat-editor" role="textbox" aria-label="Message"
           aria-describedby={`${label}-help`} aria-multiline="true" aria-readonly={sending}
           aria-autocomplete={crewChat ? 'list' : undefined}
           aria-controls={options.length ? listId : undefined}
@@ -2264,9 +2342,7 @@ function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, atta
         disabled={(!hasDraft && !photo) || sending || preparingPhoto}><Send aria-hidden="true" /></Button>
       {error && <p className="col-span-full text-error" role="alert">{error}</p>}
     </form>
-    {pollOpen && <ChatPollForm createPoll={createPoll} onClose={() => {
-      setPollOpen(false);
-      actionsButton.current?.focus({ preventScroll: true });
-    }} />}
+    {choice === 'poll' && <ChatPollForm createPoll={postComposerAction} onClose={closeChoice} />}
+    {choice === 'meetup' && <ChatMeetupPicker api={api} shareMeetup={postComposerAction} onClose={closeChoice} />}
   </>);
 }

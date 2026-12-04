@@ -712,7 +712,7 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
 
   async function send(page: Page, body: string, nextLine?: string) {
     const draft = page.getByRole('textbox', { name: 'Message', exact: true });
-    await page.getByText('Message', { exact: true }).click();
+    await draft.click();
     await expect(draft).toBeFocused();
     expect((await boundingBox(draft)).height).toBeLessThan(50);
     await draft.fill(body);
@@ -1692,6 +1692,10 @@ app('desktop chat reactions stay live and show who reacted', async ({ app, page,
     await expect(join).toBeVisible();
     await expect(join.getByRole('button')).toHaveCount(0);
     await expect(row.getByRole('button', { name: /Edit message|Delete message/ })).toHaveCount(0);
+    const toolbar = own.locator('.chat-message-desktop-actions');
+    expect(await toolbar.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')))).toEqual([
+      'Add reaction', 'Reply to message', 'Edit message', 'Delete message', 'Message actions',
+    ]);
 
     const open = row.getByRole('button', { name: 'Add reaction' });
     await open.focus();
@@ -1815,14 +1819,14 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     const boxes = await Promise.all(labels.map(label => boundingBox(sheet.getByRole('button', { name: label, exact: true }))));
     const first = boxes[0];
     const last = boxes[boxes.length - 1];
-    const content = await boundingBox(sheet.getByRole('heading'));
+    const content = await boundingBox(sheet.locator('.chat-action-sheet-header'));
     expect(first.x).toBeCloseTo(content.x, 0);
     expect(last.x + last.width).toBeCloseTo(content.x + content.width, 0);
     for (let index = 0; index < boxes.length; index++) {
       const box = boxes[index];
       expect(box.y).toBeCloseTo(first.y, 0);
       expect(box.width).toBeCloseTo(first.width, 0);
-      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(76);
       expect(box.width).toBeGreaterThanOrEqual(44);
       await expect(buttons.nth(index).locator('svg[aria-hidden="true"]')).toBeVisible();
     }
@@ -1896,6 +1900,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     async function holdMessage(session: typeof holdSession, body: Locator, actionSheet: Locator) {
       await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [await messagePoint(body)] });
       await expect(actionSheet).toBeVisible();
+      await expect(actionSheet.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
       await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       await expect(actionSheet).toBeVisible();
     }
@@ -1903,7 +1908,20 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await holdMessage(holdSession, body, sheet);
     await expect(sheet.getByText(/A direct message/)).toHaveCount(0);
     await expect(sheet).not.toHaveAttribute('aria-describedby');
-    await expectActionRow(sheet, ['Reply', 'Report Message', 'Edit', 'Delete', 'Cancel']);
+    await expectActionRow(sheet, ['Reply', 'Edit', 'Delete']);
+    await expect(sheet.getByRole('button', { name: 'Report', exact: true })).toHaveCount(0);
+    const closeSheet = sheet.getByRole('button', { name: 'Close', exact: true });
+    const closeBox = await boundingBox(closeSheet);
+    expect(closeBox.width).toBeGreaterThanOrEqual(44);
+    expect(closeBox.height).toBeGreaterThanOrEqual(44);
+    await closeSheet.tap();
+    await expect(sheet).toHaveCount(0);
+    await expect(log.getByRole('button', { name: 'Message actions' })).toBeFocused();
+    await holdMessage(holdSession, body, sheet);
+    await touchPage.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    await expect(log.getByRole('button', { name: 'Message actions' })).toBeFocused();
+    await holdMessage(holdSession, body, sheet);
     const sheetBox = await boundingBox(sheet);
     expect(sheetBox.y + sheetBox.height).toBeCloseTo(660, 0);
     const heart = sheet.getByRole('button', { name: 'Heart', exact: true });
@@ -1928,8 +1946,9 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
       const last = options[options.length - 1];
       expect(view.x).toBeCloseTo(row.x, 0);
       expect(view.width).toBeCloseTo(row.width, 0);
-      expect(first.x).toBeCloseTo(row.x, 0);
-      expect(last.x + last.width).toBeCloseTo(row.x + row.width, 0);
+      const inset = first.x - row.x;
+      expect(inset).toBeGreaterThan(0);
+      expect(row.x + row.width - last.x - last.width).toBeCloseTo(inset, 0);
       const gap = options[1].x - first.x - first.width;
       for (let index = 1; index < options.length; index++) {
         const previous = options[index - 1];
@@ -1982,7 +2001,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await expect(page.getByRole('log').getByText('Edited in the DM', { exact: true })).toBeVisible();
     const moderationSheet = page.getByRole('dialog', { name: 'Message actions' });
     await holdMessage(await moderator.newCDPSession(page), moderatorHistory.getByText('Edited in the DM', { exact: true }), moderationSheet);
-    await expectActionRow(moderationSheet, ['Reply', 'Report Message', 'Delete', 'Cancel']);
+    await expectActionRow(moderationSheet, ['Reply', 'Report', 'Delete']);
     await expect(moderationSheet.getByText('Edited in the DM', { exact: true })).toHaveCount(0);
     await page.touchscreen.tap(10, 10);
     await expect(moderationSheet).toHaveCount(0);
@@ -2092,6 +2111,7 @@ app('chat uses 90% bubble width on mobile and desktop with compact desktop text'
     expect(await widthRatio(shortBubble)).toBeCloseTo(0.9, 2);
     expect(await widthRatio(longBubble)).toBeCloseTo(0.9, 2);
     expect(await bodySize()).toBe(14);
+    expect(await shortBubble.locator('.chat-message-heading').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   }).toPass({ timeout: 5000 });
 
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -2100,6 +2120,9 @@ app('chat uses 90% bubble width on mobile and desktop with compact desktop text'
     const desktopBodySize = await bodySize();
     expect(desktopBodySize).toBeGreaterThanOrEqual(15);
     expect(desktopBodySize).toBeLessThanOrEqual(16);
+    const toolbarButton = await boundingBox(shortBubble.locator('.chat-message-desktop-actions button').first());
+    expect(toolbarButton.height).toBeCloseTo(24, 0);
+    expect((await boundingBox(shortBubble.locator('.chat-message-heading'))).height).toBeLessThanOrEqual(32);
     expect(await widthRatio(longBubble)).toBeCloseTo(0.9, 2);
     expect(await longBubble.locator('p').evaluate(node => node.clientWidth > 0 && node.scrollWidth <= node.clientWidth,
       undefined, { timeout: 1000 })).toBe(true);
@@ -2384,6 +2407,116 @@ app('crew profile controls share my selected contact details from the page and c
   }
 });
 
+app('chat composer shares a meetup in the current conversation and preserves drafts', async ({ app, page, context, appBrowser }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await using peer = await appBrowser.newContext();
+  await createViewer(context, peer, origin, 'meetup-picker-peer', 'Meetup Picker Peer');
+  const { id: peerId } = await (await peer.request.get(`${origin}/api/me`)).json();
+  const { id: senderId } = await (await context.request.get(`${origin}/api/me`)).json();
+  const path = `/chat/dm/${peerId}`;
+  const messages = `${origin}/api${path}/messages`;
+  const meetups = `${origin}/api/meetups`;
+  await expect(await peer.request.post(`${origin}/api/chat/dm/${senderId}/messages`, {
+    data: { body: 'Where are we going?', clientId: 'picker-reply' },
+  })).toBeOK();
+  await page.goto(origin + path);
+  const history = page.getByRole('log');
+  await history.getByText('Where are we going?', { exact: true }).hover();
+  await history.getByRole('button', { name: 'Reply to message' }).click();
+  const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+  await draft.fill('A separate reply draft');
+  const photo = await page.evaluate(() => document.createElement('canvas').toDataURL('image/png').split(',')[1]);
+  await page.locator('input[type=file]').setInputFiles({ name: 'draft.png', mimeType: 'image/png', buffer: Buffer.from(photo, 'base64') });
+  const draftsRemain = async () => {
+    await expect(draft).toHaveText('A separate reply draft');
+    await expect(page.getByAltText('Photo to send')).toBeVisible();
+    await expect(page.locator('.chat-reply-draft')).toContainText('Where are we going?');
+  };
+  await draftsRemain();
+
+  const actions = page.getByRole('button', { name: 'Chat actions' });
+  const dialog = page.getByRole('dialog', { name: 'Share a Meetup' });
+  const search = dialog.getByRole('searchbox', { name: 'Search Meetups' });
+  const submit = dialog.getByRole('button', { name: 'Share to Chat' });
+  const cancel = dialog.getByRole('button', { name: 'Cancel' });
+  const open = async () => {
+    await actions.click();
+    const share = page.getByRole('button', { name: 'Share a Meetup', exact: true });
+    await expect(share).toBeVisible();
+    await share.click();
+    await expect(search).toBeFocused();
+  };
+  await page.route(meetups, route => route.fulfill({ status: 503, json: { message: 'Could not load meetups' } }), { times: 1 });
+  await open();
+  await expect(dialog.getByRole('alert')).toHaveText('Could not load meetups');
+  await dialog.getByRole('button', { name: 'Try again' }).click();
+  await expect(dialog.getByText('No upcoming meetups.')).toBeVisible();
+  await expect(submit).toBeDisabled();
+  await cancel.click();
+  await expect(dialog).toBeHidden();
+  await expect(actions).toBeFocused();
+  await draftsRemain();
+
+  for (const [title, meetingSpot, date] of [['Saturday Coffee', 'North Cafe', '2099-01-03'],
+    ['Sunday Walk', 'West Park', '2099-01-04'], ['Past Coffee', 'Old Cafe', '2000-01-01']]) {
+    await expect(await context.request.post(meetups, {
+      data: { title, meetingSpot, startDate: date, endDate: date, durationMinutes: 60 },
+    })).toBeOK();
+  }
+  await open();
+  await expect(dialog.getByRole('radio')).toHaveCount(2);
+  await search.fill('no match');
+  await expect(dialog.getByText('No meetups found.')).toBeVisible();
+  await search.fill('north cafe');
+  await expect(dialog.getByRole('radio')).toHaveCount(1);
+  const coffee = dialog.getByRole('radio', { name: /Saturday Coffee.*Finding a Time.*North Cafe/ });
+  await coffee.check();
+  await search.fill('Sunday');
+  await expect(submit).toBeDisabled();
+  await search.fill('North Cafe');
+  await expect(coffee).toBeChecked();
+  const note = dialog.getByRole('textbox', { name: 'Message (optional)' });
+  await note.fill('Want to join me?');
+  await page.route(messages, async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    await expect(await route.fetch()).toBeOK();
+    await expect(cancel).toBeDisabled();
+    await expect(note).toHaveAttribute('readonly', '');
+    await search.press('Escape');
+    await expect(dialog).toBeVisible();
+    await route.fulfill({ status: 503, json: { message: 'Could not share meetup' } });
+  }, { times: 1 });
+  const posted = () => page.waitForRequest(request => request.url() === messages && request.method() === 'POST');
+  const first = posted();
+  await submit.click();
+  await expect(dialog.getByRole('alert')).toHaveText('Could not share meetup');
+  await expect(coffee).toBeChecked();
+  await expect(note).toHaveValue('Want to join me?');
+  const retry = posted();
+  await submit.click();
+  expect((await retry).postDataJSON()).toEqual((await first).postDataJSON());
+  await expect(dialog).toBeHidden();
+  await expect(actions).toBeFocused();
+  await expect(page).toHaveURL(origin + path);
+  await draftsRemain();
+  await expect(history.getByRole('link', { name: 'Saturday Coffee' })).toHaveCount(1);
+  await expect(history.getByText('Want to join me?', { exact: true })).toBeVisible();
+  const crew = await context.request.get(`${origin}/api/chat/crew/messages`);
+  await expect(crew).toBeOK();
+  expect((await crew.json()).filter((message: { meetupId?: number }) => message.meetupId !== undefined)).toEqual([]);
+
+  for (const destination of ['/chat', '/chat/announcements']) {
+    await page.goto(origin + destination);
+    await open();
+    await dialog.getByRole('radio', { name: /Sunday Walk/ }).check();
+    await submit.click();
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(origin + destination);
+    await expect(history.getByRole('link', { name: 'Sunday Walk' })).toBeVisible();
+  }
+});
+
 app('chat polls preserve the draft, update privately on each device, and show final totals', async ({ app, page, context, appBrowser }) => {
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
@@ -2401,11 +2534,15 @@ app('chat polls preserve the draft, update privately on each device, and show fi
   await draft.fill('A separate draft');
   await actions.press('Enter');
   const pollAction = page.getByRole('button', { name: 'Create Poll', exact: true });
+  const shareMeetup = page.getByRole('button', { name: 'Share a Meetup', exact: true });
   const upload = page.getByRole('button', { name: 'Upload Image' });
   await expect(pollAction).toBeFocused();
-  expect((await boundingBox(pollAction)).y).toBeLessThan((await boundingBox(upload)).y);
+  expect((await boundingBox(pollAction)).y).toBeLessThan((await boundingBox(shareMeetup)).y);
+  expect((await boundingBox(shareMeetup)).y).toBeLessThan((await boundingBox(upload)).y);
   expect((await boundingBox(upload)).y).toBeLessThan((await boundingBox(actions)).y);
   await pollAction.press('Tab');
+  await expect(shareMeetup).toBeFocused();
+  await shareMeetup.press('Tab');
   await expect(upload).toBeFocused();
   await upload.press('Escape');
   await expect(upload).toBeHidden();
@@ -4498,6 +4635,8 @@ app('installed Android shows native notification help without browser installati
   const settings = page.getByRole('region', { name: 'Notifications', exact: true });
   await expect(settings).toContainText('Notifications are blocked in Android settings.');
   await expect(settings).not.toContainText(/Chrome|Add to Home Screen|Site settings/);
+  // Drain the proxy before context teardown disposes its response bodies.
+  await page.unrouteAll({ behavior: 'wait' });
 });
 
 app('notification switches request permission only when enabled and save device choices', async ({ app, page }) => {
@@ -5033,7 +5172,7 @@ app('profile contact selections stay private until saved and apply independently
     await showDate.uncheck();
     await expect(showDate).toHaveAccessibleDescription('Sharing preview: Your sobriety date is hidden on your crew profile.');
     await celebrate.check();
-    await expect(celebrate).toHaveAccessibleDescription(/share your display name and milestone in Crew Chat/);
+    await expect(celebrate).toHaveAccessibleDescription(/mention you and share your milestone in Crew Chat, even if your date is hidden/);
     await showDate.check();
     await expect(showDate).toHaveAccessibleDescription('Sharing preview: Your sobriety date is visible on your crew profile.');
     await page.getByRole('textbox', { name: 'Email address', exact: true }).fill(email);
@@ -5151,7 +5290,7 @@ app('profile contact selections stay private until saved and apply independently
   }
 });
 
-app('sobriety privacy saves in Profile and setup, and Crew can react to the celebration', async ({ app, page, appBrowser }) => {
+app('sobriety privacy saves in Profile and setup, and Crew can open the celebration mention and react', async ({ app, page, appBrowser }) => {
   const { origin } = app;
   const api = `${origin}/api`;
   await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
@@ -5187,7 +5326,8 @@ app('sobriety privacy saves in Profile and setup, and Crew can react to the cele
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Choose what you share' })).toHaveCount(0);
     const mine = await page.request.get(`${api}/me`);
-    expect(await mine.json()).toMatchObject({ sobrietyDate: recent, showSobrietyDate: false, celebrateSobrietyMilestones: true });
+    const profile = await mine.json();
+    expect(profile).toMatchObject({ sobrietyDate: recent, showSobrietyDate: false, celebrateSobrietyMilestones: true });
     await peer.reload();
     await expect(peer.getByRole('heading', { name: username })).toBeVisible();
     await expect(peer.getByText(/^Sober since /)).toHaveCount(0);
@@ -5197,20 +5337,29 @@ app('sobriety privacy saves in Profile and setup, and Crew can react to the cele
     const restarted = await app.restart();
     await peer.setViewportSize({ width: 1440, height: 900 });
     await peer.goto(`${restarted}/chat`);
-    const row = peer.getByRole('listitem').filter({ hasText: 'is celebrating 1 week of sobriety today' });
+    const milestone = '1 week of sobriety!';
+    const row = peer.getByRole('listitem').filter({ hasText: milestone });
     await expect(row.getByText('Crew celebration', { exact: true })).toBeVisible();
-    await expect(row).toContainText(celebrationName);
-    await expect(row.getByRole('link')).toHaveCount(0);
+    await expect(row.locator('strong').getByText(milestone, { exact: true })).toBeVisible();
+    await expect(row).not.toContainText(celebrationName);
+    const mention = row.getByRole('link', { name: '@member-1', exact: true });
+    await expect(mention).toHaveAttribute('href', `/crew/${profile.id}`);
+    await expect(row.getByRole('link')).toHaveCount(1);
     const preview = peer.getByRole('navigation', { name: 'Conversations' }).getByRole('link', { name: 'Crew Chat' })
       .locator('span.chat-conversation-preview');
-    await expect(preview).toContainText(celebrationName);
+    await expect(preview).toContainText(milestone);
+    await expect(preview).not.toContainText('**');
+    await mention.click();
+    await expect(peer.getByRole('heading', { name: celebrationName, exact: true })).toBeVisible();
+    await peer.goBack();
+    await expect(row).toBeVisible();
     await row.hover();
     await row.getByRole('button', { name: 'Add reaction' }).click();
     await peer.getByRole('dialog', { name: 'Add reaction' }).getByRole('button', { name: 'Celebrate' }).click();
     await expect(row.getByRole('button', { name: 'Celebrate, 1 reaction' })).toHaveAttribute('aria-pressed', 'true');
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${restarted}/chat`);
-    const ownCelebration = page.getByRole('listitem').filter({ hasText: 'is celebrating 1 week of sobriety today' });
+    const ownCelebration = page.getByRole('listitem').filter({ hasText: milestone });
     await ownCelebration.hover();
     await ownCelebration.getByRole('button', { name: 'Delete message', exact: true }).click();
     await page.getByRole('alertdialog', { name: 'Delete message?' }).getByRole('button', { name: 'Delete message', exact: true }).click();
@@ -5219,6 +5368,35 @@ app('sobriety privacy saves in Profile and setup, and Crew can react to the cele
   } finally {
     await peer.close();
   }
+});
+
+app('an old sobriety celebration displays its original name as literal text', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const legacyBody = '🎉 **https://example.invalid** @member-1 is celebrating 1 week of sobriety today.';
+  await page.route('**/api/chat/crew/messages*', async route => {
+    const response = await route.fetch();
+    const history = await response.json();
+    await route.fulfill({ response, json: [...history, {
+      id: 1, kind: 'sobriety-celebration', displayName: 'Crew celebration', senderId: 1,
+      body: legacyBody, mentions: [], createdAt: Date.now(), editedAt: null, deletedAt: null, deletedByName: null,
+    }] });
+  });
+  await page.route('**/api/chat/conversations', async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    await route.fulfill({ response, json: {
+      ...data, crew: { ...data.crew, lastMessage: legacyBody, lastMessageAt: Date.now(), lastMessageIsCelebration: true },
+    } });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${origin}/chat`);
+  const row = page.getByRole('listitem').filter({ hasText: 'is celebrating 1 week of sobriety today' });
+  await expect(row.getByText(legacyBody, { exact: true })).toBeVisible();
+  await expect(row.getByRole('link')).toHaveCount(0);
+  const preview = page.getByRole('navigation', { name: 'Conversations' }).getByRole('link', { name: 'Crew Chat' })
+    .locator('span.chat-conversation-preview');
+  await expect(preview).toHaveText(legacyBody);
 });
 
 app('profile email can be shared with Crew, hidden, and cleared', async ({ app, page, appBrowser: browser }) => {
@@ -7513,7 +7691,7 @@ app('members can block, mute, and report a selected private message', async ({ p
   await expect(muted).toBeOK();
   expect(await muted.json()).toMatchObject({ muted: true, blocked: true });
   await page.getByRole('button', { name: 'Message actions' }).click();
-  await page.getByRole('button', { name: 'Report Message', exact: true }).click();
+  await page.getByRole('button', { name: 'Report', exact: true }).click();
   await expect(page.getByRole('dialog').getByText(/90 days/)).toBeVisible();
   await page.getByLabel('Reason (optional)').fill('Concern for the crew');
   await page.route('**/api/chat/**/report', route => route.fulfill({ status: 429, json: { message: 'Report limit reached.' } }), { times: 1 });

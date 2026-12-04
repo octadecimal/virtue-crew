@@ -496,9 +496,9 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
           Celebrate my milestones in Crew Chat
         </label>
         <p id={celebrationHelp} className="hint">Sharing preview: {celebrate && sobrietyDate
-          ? 'Celebrations share your display name and milestone in Crew Chat, even if your date is hidden.'
+          ? 'Celebrations mention you and share your milestone in Crew Chat, even if your date is hidden.'
           : celebrate
-            ? 'Add a sobriety date to share future milestones and your display name in Crew Chat.'
+            ? 'Add a sobriety date to be mentioned in future milestone celebrations in Crew Chat.'
             : 'Future milestone celebrations are off.'} Past posts stay in chat.</p>
       </div>
     </>
