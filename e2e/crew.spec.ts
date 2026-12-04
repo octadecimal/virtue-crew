@@ -1267,7 +1267,7 @@ app('copies the canonical meetup link and reports clipboard rejection', async ({
   const meetupUrl = `${origin}/meetups/${id}`;
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
   await page.goto(`${meetupUrl}?from=chat#details`);
-  const copy = page.getByRole('button', { name: 'Copy meetup link' });
+  const copy = page.getByRole('button', { name: 'Copy link', exact: true });
   await expect(copy).toBeVisible();
   await copy.click();
   const toast = page.locator('.save-toast');
@@ -3753,7 +3753,7 @@ async function expectNotificationDescriptions(page: Page, settings: Locator) {
     ['Meetup times to vote on', /vote on a new or changed meetup time/i],
     ['Confirmed meetup updates', /confirmed or canceled.*time or meeting spot changes/i],
     ['RSVPs for meetups I organize', /adds, changes, or removes an RSVP/i],
-    ['Starting-soon reminders (1 hour)', /one hour before confirmed meetups you organize.*can make it.*maybe/i],
+    ['Starting-soon reminders (1 hour)', /one hour before confirmed meetups you organize.*yes.*maybe/i],
     ['Daily check-in reminders', /two reminders to check in with your crew each day/i],
   ] as const) {
     await expect(settings.getByRole('switch', { name: label, exact: true })).toHaveAccessibleDescription(description);
@@ -6673,15 +6673,15 @@ app('an admin can name an invite recipient and copy an invitation with or withou
   await expect(historyEntry.getByText(recipient, { exact: true })).toBeVisible();
 });
 
-app('a member with no saved free time can see and explicitly RSVP from the meetup list', async ({ app, page, appBrowser }) => {
-  const viewer = await appBrowser.newPage({ viewport: { width: 390, height: 844 } });
+app('mobile meetup rows show the saved RSVP and open details to reply', async ({ app, page, appBrowser }) => {
+  const viewer = await appBrowser.newPage({ viewport: { width: 320, height: 844 }, isMobile: true, hasTouch: true });
   try {
     const api = `${app.origin}/api`;
     await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
     await createViewer(page, viewer, app.origin, 'no-free-time', 'No Free Time');
     const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
     const start = `${date}T20:00:00.000Z`;
-    const title = 'Open to the crew';
+    const title = 'Open to the crew for a long afternoon together';
     await expect(await page.request.put(`${api}/me/availability`, {
       data: { weekly: [], windows: [{ start, end: `${date}T22:00:00.000Z` }] },
     })).toBeOK();
@@ -6689,18 +6689,108 @@ app('a member with no saved free time can see and explicitly RSVP from the meetu
       data: { title, startDate: date, endDate: date, durationMinutes: 60, start },
     })).toBeOK();
     await viewer.goto(`${app.origin}/meetups`);
-    const row = viewer.getByRole('listitem').filter({ has: viewer.getByRole('link', { name: new RegExp(title) }) });
+    const link = viewer.getByRole('link', { name: new RegExp(title) });
+    const row = viewer.getByRole('listitem').filter({ has: link });
+    const replyStatus = link.getByRole('img', { name: /^Your reply: / });
     await expect(row).toBeVisible();
     await expect(row.getByText('No saved availability')).toBeVisible();
-    const yes = row.getByRole('button', { name: 'Can make it' });
-    await expect(yes).toHaveAttribute('aria-pressed', 'false');
-    await yes.click();
-    await expect(yes).toHaveAttribute('aria-pressed', 'true');
-    await row.getByRole('link').click();
+    await expect(row.getByRole('button')).toHaveCount(0);
+    await expect(replyStatus).toHaveCount(0);
+    const rowBox = await boundingBox(row);
+    const linkBox = await boundingBox(link);
+    expect(rowBox.width - linkBox.width).toBeLessThanOrEqual(32);
+    expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(320);
+
+    await link.click();
+    await expect(viewer.getByRole('main').locator('.facts .fact')).toHaveText([
+      'In Person', '1 hour together', `${username} is organizing`,
+    ]);
+    const replyGroup = viewer.getByRole('group', { name: 'Can you make it?' });
+    const card = viewer.getByRole('region').filter({ has: replyGroup });
+    const cardBox = await boundingBox(card);
+    const responsesBox = await boundingBox(viewer.getByRole('region', { name: 'Crew responses' }));
+    const main = viewer.getByRole('main');
+    const tools = [main.getByRole('link', { name: 'My Free Time', exact: true }),
+      main.getByRole('button', { name: 'Share to Chat', exact: true }),
+      main.getByRole('button', { name: 'Copy link', exact: true })];
+    for (const tool of tools) {
+      const box = await boundingBox(tool);
+      expect(box.y).toBeGreaterThanOrEqual(cardBox.y + cardBox.height);
+      expect(box.y + box.height).toBeLessThanOrEqual(responsesBox.y);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      await expect(tool).toHaveCSS('font-size', '11px');
+      await expect(tool).toHaveCSS('border-top-width', '0px');
+      await expect(tool).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(tool.locator('svg')).toHaveCSS('width', '14px');
+    }
+    const groupBox = await boundingBox(replyGroup);
+    let previousRight = groupBox.x;
+    let buttonWidth: number | undefined;
+    const replyColors = [
+      ['Yes', 'rgb(143, 215, 163)'],
+      ['Maybe', 'rgb(246, 202, 122)'],
+      ['No', 'rgb(255, 171, 159)'],
+    ];
+    const neutralBackground = 'rgb(28, 28, 28)';
+    const neutralText = 'rgb(240, 240, 240)';
+    for (const [label] of replyColors) {
+      const button = replyGroup.getByRole('button', { name: label, exact: true });
+      await expect(button.getByText(label, { exact: true })).toBeVisible();
+      await expect(button.locator('svg')).toBeVisible();
+      await expect(button).toHaveCSS('background-color', neutralBackground);
+      await expect(button).toHaveCSS('color', neutralText);
+      const box = await boundingBox(button);
+      if (buttonWidth === undefined) expect(box.x).toBeCloseTo(groupBox.x, 1);
+      buttonWidth ??= box.width;
+      expect(box.width).toBeCloseTo(buttonWidth, 1);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.y).toBeCloseTo(groupBox.y, 1);
+      expect(box.x).toBeGreaterThanOrEqual(previousRight);
+      expect(await button.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      previousRight = box.x + box.width;
+    }
+    expect(previousRight).toBeCloseTo(groupBox.x + groupBox.width, 1);
+    await viewer.getByRole('link', { name: '← Meetups', exact: true }).click();
+
+    for (const [label, color] of replyColors) {
+      await link.click();
+      const reply = viewer.getByRole('button', { name: label, exact: true });
+      await expect(reply).toHaveAttribute('aria-pressed', 'false');
+      await reply.click();
+      await expect(reply).toHaveAttribute('aria-pressed', 'true');
+      await expect(reply).toHaveCSS('background-color', color);
+      await expect(reply).toHaveCSS('color', 'rgb(16, 16, 16)');
+      const unselected = replyGroup.getByRole('button', { pressed: false });
+      await expect(unselected).toHaveCount(2);
+      for (const button of await unselected.all()) {
+        await expect(button).toHaveCSS('background-color', neutralBackground);
+        await expect(button).toHaveCSS('color', neutralText);
+      }
+      await viewer.getByRole('link', { name: '← Meetups', exact: true }).click();
+      await expect(replyStatus).toHaveAccessibleName(`Your reply: ${label}`);
+      await expect(replyStatus).toBeVisible();
+      await expect(row.getByRole('button')).toHaveCount(0);
+    }
+    await viewer.setViewportSize({ width: 760, height: 844 });
+    await expect(row.getByRole('button')).toHaveCount(3);
+    await expect(row.getByRole('button', { name: 'No', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(replyStatus).toHaveCount(0);
+    await viewer.setViewportSize({ width: 320, height: 844 });
+    await link.click();
     await expect(viewer.getByText('No saved availability')).toBeVisible();
-    await expect(viewer.getByRole('button', { name: 'Can make it' })).toHaveAttribute('aria-pressed', 'true');
     await expect(viewer.getByRole('link', { name: 'Duplicate meetup' })).toHaveCount(0);
     const source = new URL(viewer.url()).pathname.split('/').pop();
+    const no = viewer.getByRole('button', { name: 'No', exact: true });
+    await expect(no).toHaveAttribute('aria-pressed', 'true');
+    await no.press('Space');
+    await expect(no).toHaveAttribute('aria-pressed', 'false');
+    for (const button of await replyGroup.getByRole('button').all()) {
+      await expect(button).toHaveCSS('background-color', neutralBackground);
+      await expect(button).toHaveCSS('color', neutralText);
+    }
+    await viewer.getByRole('link', { name: '← Meetups', exact: true }).click();
+    await expect(row).toBeVisible();
+    await expect(replyStatus).toHaveCount(0);
     await viewer.goto(`${app.origin}/meetups/new?duplicate=${source}`);
     await expect(viewer.getByRole('alert')).toContainText('Only the organizer or an administrator can duplicate this meetup');
     await viewer.goto(`${app.origin}/meetups/new?duplicate=${source}&again=1`);
@@ -7189,7 +7279,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(member.getByText('Coffee shop counter', { exact: true })).toBeVisible();
     await expect(member.getByRole('region', { name: 'Nearby Dates' })).toHaveCount(0);
     await expect(member.getByRole('button', { name: 'Propose this time' })).toHaveCount(0);
-    await expect(member.getByRole('button', { name: 'Can make it' })).toHaveCount(0);
+    await expect(member.getByRole('button', { name: 'Yes', exact: true })).toHaveCount(0);
     await openFreeTime(member);
     const nextWrite = availabilityWrite();
     await member.getByRole('group', { name: 'Window 1', exact: true }).getByLabel('Until', { exact: true }).fill('14:45');
@@ -7285,28 +7375,26 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await member.setViewportSize({ width: 1280, height: 844 });
     await member.goto(`${app.origin}/`);
     await expectCompactReplies(member, 44, 46);
-    await member.setViewportSize({ width: 320, height: 844 });
-    await member.goto(`${app.origin}/`);
-    await expectCompactReplies(member, 44, 45);
     const meetupTitle = meetupLink.getByText(meetup, { exact: true });
     const fit = meetupRow.getByText('Fits your schedule', { exact: true });
     await expect(fit).toBeVisible();
     expect((await boundingBox(fit)).x).toBe((await boundingBox(meetupTitle)).x);
     await expect(fit).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     const replies = [
-      meetupRow.getByRole('button', { name: 'Can make it' }),
+      meetupRow.getByRole('button', { name: 'Yes', exact: true }),
       meetupRow.getByRole('button', { name: 'Maybe' }),
-      meetupRow.getByRole('button', { name: 'Can’t make it' }),
+      meetupRow.getByRole('button', { name: 'No', exact: true }),
     ];
     const linkBox = await boundingBox(meetupLink);
+    const rowBounds = await boundingBox(meetupRow);
     for (const [index, reply] of replies.entries()) {
       await expect(reply).toHaveAttribute('aria-pressed', 'false');
-      await expect(reply).toHaveAttribute('title', ['Can make it', 'Maybe', 'Can’t make it'][index]);
+      await expect(reply).toHaveAttribute('title', ['Yes', 'Maybe', 'No'][index]);
       const box = await boundingBox(reply);
       expect(box.width).toBeGreaterThanOrEqual(44);
       expect(box.height).toBeGreaterThanOrEqual(44);
       expect(box.x).toBeGreaterThanOrEqual(linkBox.x + linkBox.width);
-      expect(box.x + box.width).toBeLessThanOrEqual(320);
+      expect(box.x + box.width).toBeLessThan(rowBounds.x + rowBounds.width);
       expect(Math.abs(box.y + box.height / 2 - linkBox.y - linkBox.height / 2)).toBeLessThan(2);
     }
     const neutralColor = await replies[0].evaluate(element => getComputedStyle(element).color);
@@ -7383,31 +7471,30 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     expect(mismatchBox.x).toBe((await boundingBox(meetupTitle)).x);
     expect(mismatchBox.x + mismatchBox.width).toBeLessThan(rowBox.x + rowBox.width);
     await expect(mismatch).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    for (const name of ['Can make it', 'Maybe', 'Can’t make it']) {
-      await expect(member.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'false');
+    for (const name of ['Yes', 'Maybe', 'No']) {
+      await expect(member.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'false');
     }
     await replies[0].click();
     await expect(replies[0]).toHaveAttribute('aria-pressed', 'true');
-    await meetupRow.getByRole('button', { name: 'Can’t make it' }).click();
+    await meetupRow.getByRole('button', { name: 'No', exact: true }).click();
     await expect(member).toHaveURL(`${app.origin}/`);
     await expect(replies[2]).toHaveAttribute('aria-pressed', 'true');
     await member.reload();
     await expect(replies[2]).toHaveAttribute('aria-pressed', 'true');
+    await member.setViewportSize({ width: 390, height: 844 });
     await meetupLink.click();
     await expect(member).toHaveURL(`${app.origin}${path}`);
-    const detailReply = member.getByRole('button', { name: 'Can’t make it' });
+    const detailReply = member.getByRole('button', { name: 'No', exact: true });
     await expect(detailReply).toHaveAttribute('aria-pressed', 'true');
-    await detailReply.hover();
     await expect(detailReply).toHaveCSS('border-top-width', '1px');
-    await expect(detailReply).toHaveCSS('border-top-color', 'rgb(255, 171, 159)');
-    await expect(detailReply).toHaveCSS('background-color', 'rgba(255, 171, 159, 0.1)');
-    await expect(detailReply).toHaveText('Can’t make it');
+    await expect(detailReply).toHaveText('No');
     await expect(detailReply.locator('svg')).toBeVisible();
-    await expect(detailReply).toHaveCSS('box-shadow', 'none');
+    const selectedBorder = await detailReply.evaluate(element => getComputedStyle(element).borderTopColor);
     await detailReply.focus();
     await detailReply.press('Space');
     await expect(member.getByRole('status').filter({ hasText: 'Reply cleared.' })).toBeVisible();
     await expect(detailReply).toHaveAttribute('aria-pressed', 'false');
+    await expect(detailReply).not.toHaveCSS('border-top-color', selectedBorder);
     await expect(detailReply).toBeFocused();
     await expect(detailReply).toHaveCSS('outline-style', 'solid');
     await member.reload();
@@ -7596,7 +7683,7 @@ app('creators can reschedule confirmed meetups and admins can edit their details
     const confirm = creator.getByRole('button', { name: 'Confirm this time' });
     await expect(confirm).toBeVisible();
     await viewer.reload();
-    const reply = viewer.getByRole('button', { name: 'Can make it' });
+    const reply = viewer.getByRole('button', { name: 'Yes', exact: true });
     await reply.click();
     await expect(reply).toHaveAttribute('aria-pressed', 'true');
     await confirm.click();
@@ -7664,7 +7751,7 @@ app('creators can reschedule confirmed meetups and admins can edit their details
     await reschedule.getByRole('button', { name: 'Propose this time' }).click();
     await expect(creator).toHaveURL(`${app.origin}/meetups`);
     await expect(viewer.getByText('Awaiting your reply')).toBeVisible();
-    await expect(viewer.getByRole('button', { name: 'Can make it' })).toHaveAttribute('aria-pressed', 'false');
+    await expect(viewer.getByRole('button', { name: 'Yes', exact: true })).toHaveAttribute('aria-pressed', 'false');
     const updated = await (await page.request.get(api)).json();
     expect(updated).toMatchObject({ startDate: thirdDate, endDate: thirdDate, confirmedStart: null, meetingSpot: 'The park' });
     expect(updated.proposedStart.slice(0, 10)).toBe(thirdDate);
@@ -8075,7 +8162,7 @@ app('meetup response lists follow the name privacy saved in Profile and setup', 
       const bounds = await boundingBox(rsvp);
       const buttons = rsvp.getByRole('button');
       const widths: number[] = [];
-      for (const [index, label] of ['Can make it', 'Maybe', 'Can’t make it'].entries()) {
+      for (const [index, label] of ['Yes', 'Maybe', 'No'].entries()) {
         const button = buttons.nth(index);
         expect.soft(await button.innerText()).toBe(label);
         await expect(button.locator('svg')).toBeVisible();
@@ -8091,16 +8178,22 @@ app('meetup response lists follow the name privacy saved in Profile and setup', 
       await rsvp.getByRole('button', { name: 'Maybe', exact: true }).click();
       await expect(rsvp.getByRole('button', { name: 'Maybe', exact: true })).toHaveAttribute('aria-pressed', 'true');
       await expect(group('Maybe').getByRole('listitem')).toHaveText(['Response Viewer']);
-      await rsvp.getByRole('button', { name: 'Can make it', exact: true }).click();
+      await rsvp.getByRole('button', { name: 'Yes', exact: true }).click();
       await expect(group('Attending').getByRole('listitem')).toHaveText([username, 'Response Viewer']);
     }
     await viewer.setViewportSize({ width: 390, height: 844 });
     await viewer.goto(`${app.origin}/meetups`);
     const inline = viewer.getByRole('group', { name: 'Reply to Crew response privacy' });
+    await expect(inline).toHaveCount(0);
+    await expect(viewer.getByRole('link', { name: /Crew response privacy/ })
+      .getByRole('img', { name: 'Your reply: Yes', exact: true })).toBeVisible();
+    await viewer.setViewportSize({ width: 1280, height: 900 });
+    await expect(inline.getByRole('button')).toHaveCount(3);
     for (const button of await inline.getByRole('button').all()) {
       expect(await button.innerText()).toBe('');
       expect((await boundingBox(button)).width).toBeLessThanOrEqual(44);
     }
+    await viewer.setViewportSize({ width: 390, height: 844 });
     await viewer.goto(path);
 
     await expect(await viewer.request.patch(`${api}/me`, { data: { aboutMe: 'Meetup profile details' } })).toBeOK();
