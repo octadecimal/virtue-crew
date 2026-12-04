@@ -1,9 +1,38 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addDays, dateRange, localTimestamp, meetupDate, meetupHours, zonedInput, zonedInstants } from '../src/time.ts';
+import { addDays, dateRange, localTimestamp, meetupDate, meetupHours, sobrietyDuration, zonedInput, zonedInstants } from '../src/time.ts';
+
+test('sobriety duration shows only positive calendar units in order', () => {
+  const today = new Date(2026, 6, 20, 12);
+  assert.deepEqual(sobrietyDuration('2023-04-12', today), [['year', 3], ['month', 3], ['day', 8]]);
+  assert.deepEqual(sobrietyDuration('2025-07-20', today), [['year', 1]]);
+  assert.deepEqual(sobrietyDuration('2025-07-19', today), [['year', 1], ['day', 1]]);
+  assert.deepEqual(sobrietyDuration('2026-07-04', today), [['day', 16]]);
+  assert.deepEqual(sobrietyDuration('2026-07-20', today), []);
+  assert.deepEqual(sobrietyDuration('2026-07-21', today), []);
+});
+
+test('sobriety anniversaries clamp to shorter months and retain the original day later', () => {
+  assert.deepEqual(sobrietyDuration('2025-01-31', new Date(2025, 1, 28, 12)), [['month', 1]]);
+  assert.deepEqual(sobrietyDuration('2025-01-31', new Date(2025, 2, 31, 12)), [['month', 2]]);
+  assert.deepEqual(sobrietyDuration('2024-02-29', new Date(2025, 1, 27, 12)), [['month', 11], ['day', 29]]);
+  assert.deepEqual(sobrietyDuration('2024-02-29', new Date(2025, 1, 28, 12)), [['year', 1]]);
+  assert.deepEqual(sobrietyDuration('2024-02-29', new Date(2028, 1, 29, 12)), [['year', 4]]);
+});
 
 const pacificZone = 'America/Los_Angeles';
 const easternZone = 'America/New_York';
+
+test('sobriety duration uses the device date and counts across a spring clock change', () => {
+  const previous = process.env.TZ;
+  try {
+    process.env.TZ = pacificZone;
+    assert.deepEqual(sobrietyDuration('2026-03-07', new Date('2026-03-10T02:00:00Z')), [['day', 2]]);
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});
 
 test('local displays follow device zone changes without reloading the app', () => {
   const previous = process.env.TZ;

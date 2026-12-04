@@ -972,6 +972,53 @@
     @apply size-16 text-lg;
   }
 
+  .crew-profile-page {
+    @apply mx-auto max-w-screen-sm;
+  }
+
+  .crew-profile-hero {
+    @apply mb-6 mt-4;
+  }
+
+  .crew-profile-hero > .button {
+    @apply sm:w-auto;
+  }
+
+  .crew-profile-identity {
+    @apply flex items-center gap-4;
+  }
+
+  .crew-profile-identity .intro {
+    @apply min-w-0 p-0;
+    overflow-wrap: anywhere;
+  }
+
+  .crew-profile-avatar {
+    @apply size-[72px] text-xl;
+  }
+
+  .crew-profile-details {
+    @apply mt-4 grid min-w-0 gap-4;
+  }
+
+  .crew-profile-page .crew-profile-details {
+    @apply mt-0 gap-6;
+  }
+
+  .crew-profile-contact-link {
+    @apply flex min-h-11 items-center gap-3 rounded py-1.5 text-sm text-primary hover:underline;
+    overflow-wrap: anywhere;
+  }
+
+  .crew-profile-contact-label {
+    @apply block text-xs text-muted;
+  }
+
+  .crew-profile-sharing .setting {
+    @apply gap-3 py-3;
+    overflow-wrap: anywhere;
+  }
+
   .text-link {
     @apply underline decoration-input underline-offset-4 hover:text-primary;
   }

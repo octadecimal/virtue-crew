@@ -452,7 +452,7 @@ function CrewMember() {
   const { data, error, refresh, refreshing } = useCrewProfile(id, api, chat.updates);
 
   return (
-    <>
+    <div className="crew-profile-page">
       <Link to="/crew" className="back-link"><span aria-hidden="true" className="mr-1">←</span>Back to Crew</Link>
       {error && <>
         <Intro title="Crew profile" />
@@ -461,16 +461,18 @@ function CrewMember() {
       {!data && !error && <Loading />}
       {data && !error && (
         <>
-          <div className="member-heading mt-4">
-            <Avatar displayName={data.displayName} photoUrl={data.photoUrl} className="profile-avatar" />
-            <Intro title={data.displayName} />
-          </div>
-          <PrivateMessage person={data} viewerId={member.id} />
+          <header className="crew-profile-hero">
+            <div className="crew-profile-identity">
+              <Avatar displayName={data.displayName} photoUrl={data.photoUrl} className="crew-profile-avatar" />
+              <Intro eyebrow="Crew profile" title={data.displayName} />
+            </div>
+            <PrivateMessage person={data} viewerId={member.id} />
+          </header>
           <CrewProfileDetails person={data} api={api} viewerId={member.id} setMember={setMember}
             refresh={refresh} refreshing={refreshing} />
         </>
       )}
-    </>
+    </div>
   );
 }
 
