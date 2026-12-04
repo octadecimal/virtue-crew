@@ -93,7 +93,7 @@ function Credentials({ kind, token, setMember, params }: { kind: LinkKind | 'log
           autoComplete={login ? 'current-password' : 'new-password'} required minLength={login ? 1 : 8} maxLength={128}
           hint={passwordHint}
           value={form.password.get()} onChange={(event) => form.password.set(event.target.value)} />
-        <Button type="submit" disabled={action.pending}>{button}</Button>
+        <Button type="submit" disabled={action.pending} pending={action.pending}>{button}</Button>
       </form>
       <Feedback action={action} />
       {login

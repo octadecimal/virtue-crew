@@ -15,7 +15,7 @@ import { ConfirmModeration } from './moderation';
 import { isAndroid, nativeResume, openExternal, urls } from './native';
 import { useRandomReminder, useReminderDismissal } from './reminders';
 import { canonicalTimeZone, dateRange, durationLabel, localTimestamp, meetupDate, meetupHours, zonedInput, zonedInstants } from './time.ts';
-import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError } from './ui';
+import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError, Spinner, useSaveToast } from './ui';
 
 type Rsvp = 'yes' | 'maybe' | 'no';
 const meetupTypeLabels: Record<MeetupType, string> = { inPerson: 'In Person', virtual: 'Virtual' };
@@ -78,7 +78,7 @@ export function useMeetupEvents(refresh: () => void, memberId: number, id?: stri
 
 export function Meetups() {
   const { api, member, focusContent } = useOutletContext<AppContext>();
-  const { data, error, refresh, refreshing } = useResource<Availability>('/me/availability', api);
+  const { data, error, refresh } = useResource<Availability>('/me/availability', api);
   const setupDismissalKey = `setup-reminder-dismissed:${member.id}`;
   const [setupDismissed, setSetupDismissed] = useState(() => {
     try {
@@ -105,14 +105,14 @@ export function Meetups() {
   return (
     <>
       <MeetupList />
-      {(reminder || (!refreshing && !error && !hasFreeTime)) && <div className="meetup-reminders mt-5">
+      {(reminder || (!error && hasFreeTime === false)) && <div className="meetup-reminders mt-5">
         {reminder === 'setup' && <ProfileReminder memberId={member.id} onDismiss={() => {
           setSetupDismissed(true);
           focusContent();
         }} />}
         {reminder === 'install' && <InstallReminder onDismiss={() => { dismissInstall(); focusContent(); }} />}
         {reminder === 'bio' && <BioReminder onDismiss={() => { dismissBio(); focusContent(); }} />}
-        {!refreshing && !error && !hasFreeTime && <FreeTimeReminder card={reminder === 'free-time'} afterCard={Boolean(reminder && reminder !== 'free-time')} dismiss={dismissFreeTime} />}
+        {!error && hasFreeTime === false && <FreeTimeReminder card={reminder === 'free-time'} afterCard={Boolean(reminder && reminder !== 'free-time')} dismiss={dismissFreeTime} />}
       </div>}
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
     </>
@@ -454,6 +454,7 @@ export function Meetup() {
 function MeetupPage({ id }: { id?: string }) {
   const { api, member, crew, chat, setMember, showSaveSuccess } = useOutletContext<AppContext>();
   const [profile, setProfile] = useState<{ person: { id: number; displayName: string }; trigger: HTMLButtonElement } | null>(null);
+  const profileToast = useSaveToast();
   const resource = useMeetupResource<MeetupDetails>(id);
   const { path, data, error, errorStatus, refresh } = resource;
   const meetup = errorStatus === 404 ? null : data;
@@ -462,6 +463,7 @@ function MeetupPage({ id }: { id?: string }) {
   const copyLink = useAction();
   const choosingReplacement = useHookstate(false);
   const update = useAction();
+  const [confirming, setConfirming] = useState(false);
   const navigate = useNavigate();
   const confirmed = meetup?.confirmedStart;
   const attendees = meetup?.attendees;
@@ -472,6 +474,7 @@ function MeetupPage({ id }: { id?: string }) {
   function proposeTime(choice: ScheduleChoice, settings: ScheduleSettings) {
     if (!meetup) return;
     update.run(async () => {
+      setConfirming(false);
       try {
         await api(`${path}/proposal`, {
           method: 'POST', body: { ...settings, ...choice, proposalVersion: meetup.proposalVersion },
@@ -487,6 +490,7 @@ function MeetupPage({ id }: { id?: string }) {
   function confirmTime(meetingSpot?: string | null) {
     if (!meetup) return;
     update.run(async () => {
+      setConfirming(true);
       await api(`${path}/confirm`, {
         method: 'POST', body: { proposalVersion: meetup.proposalVersion, meetingSpot },
       });
@@ -527,7 +531,7 @@ function MeetupPage({ id }: { id?: string }) {
       </>
         : isOrganizer
           ? <OrganizerMeetup key={JSON.stringify([meetup.startDate, meetup.endDate, meetup.durationMinutes, meetup.meetingSpot, meetup.meetupType])}
-              path={path} meetup={meetup} action={update} choosingReplacement={choosingReplacement}
+              path={path} meetup={meetup} action={update} confirming={update.pending && confirming} choosingReplacement={choosingReplacement}
               api={api} onPropose={proposeTime} onConfirm={confirmTime} />
           : <InviteeMeetup meetup={meetup} resource={resource} />}
       <div className="mt-3">
@@ -539,7 +543,7 @@ function MeetupPage({ id }: { id?: string }) {
           }}>
             <Share2 size={14} aria-hidden="true" className="shrink-0" />Share to Chat
           </Button>
-          <Button variant="meetup-action" disabled={copyLink.pending} onClick={() => copyLink.run(async () => {
+          <Button variant="meetup-action" disabled={copyLink.pending} pending={copyLink.pending} onClick={() => copyLink.run(async () => {
             try {
               await navigator.clipboard.writeText(urls.share(path));
             } catch {
@@ -550,7 +554,7 @@ function MeetupPage({ id }: { id?: string }) {
             <Copy size={14} aria-hidden="true" className="shrink-0" />Copy link
           </Button>
         </div>
-        <Feedback action={copyLink} className="mt-4 w-full empty:hidden" showPending={false} />
+        <Feedback action={copyLink} className="mt-4 w-full empty:hidden" />
       </div>
       {attendees && <section className="mt-6" aria-labelledby="meetup-responses-title">
         <h2 id="meetup-responses-title">Crew responses</h2>
@@ -569,13 +573,17 @@ function MeetupPage({ id }: { id?: string }) {
             {attendees[answer].length > 0
               ? <ul className="mt-3 space-y-[4px] text-sm">{attendees[answer].map(({ id, displayName }, index) => <li key={index} className="flex min-h-[28px] items-center break-words">
                   {id === undefined ? displayName : <button type="button" className="text-link min-h-[28px] min-w-0 break-words text-left"
-                    onClick={event => setProfile({ person: { id, displayName }, trigger: event.currentTarget })}>{displayName}</button>}
+                    onClick={event => {
+                      profileToast.setNotice(null);
+                      setProfile({ person: { id, displayName }, trigger: event.currentTarget });
+                    }}>{displayName}</button>}
                 </li>)}</ul>
               : <p className="hint mt-3">No replies yet.</p>}
           </div>)}
         </div>
       </section>}
       {profile && <CrewProfileDialog author={profile.person} api={api} viewerId={member.id} setMember={setMember} updates={chat.updates}
+        saveToast={profileToast}
         onClose={() => {
           setProfile(null);
           if (profile.trigger.isConnected) profile.trigger.focus({ preventScroll: true });
@@ -644,7 +652,7 @@ function ShareMeetupDialog({ meetupId, onClose }: { meetupId: number; onClose: (
       {action.error && <p className="text-error" role="alert">{action.error}</p>}
       <div className="dialog-actions mt-0">
         <Button variant="quiet" disabled={action.pending} onClick={() => dialog.current?.close()}>Cancel</Button>
-        <Button type="submit" disabled={!conversation || action.pending}>{action.pending ? 'Sharing…' : 'Share'}</Button>
+        <Button type="submit" disabled={!conversation || action.pending} pending={action.pending}>Share</Button>
       </div>
     </form>
   </dialog>;
@@ -748,15 +756,15 @@ function EditMeetup({ api, meetup, path, refresh, completed, onClose }: {
       </p>}
       <div className="dialog-actions mt-0">
         <Button variant="quiet" disabled={action.pending} onClick={() => dialog.current?.close()}>Cancel</Button>
-        <Button type="submit" disabled={action.pending}>{action.pending ? 'Saving…' : 'Save changes'}</Button>
+        <Button type="submit" disabled={action.pending} pending={action.pending}>Save changes</Button>
       </div>
-      <Feedback action={action} showPending={false} className="empty:absolute" />
+      <Feedback action={action} className="empty:absolute" />
     </form>
   </dialog>;
 }
 
-function OrganizerMeetup({ path, meetup, action, choosingReplacement, api, onPropose, onConfirm }: {
-  path: string; meetup: MeetupDetails; action: MeetupAction; choosingReplacement: State<boolean>; api: ApiRequest;
+function OrganizerMeetup({ path, meetup, action, confirming, choosingReplacement, api, onPropose, onConfirm }: {
+  path: string; meetup: MeetupDetails; action: MeetupAction; confirming: boolean; choosingReplacement: State<boolean>; api: ApiRequest;
   onPropose: (choice: ScheduleChoice, settings: ScheduleSettings) => void; onConfirm: (meetingSpot?: string | null) => void;
 }) {
   const meetingSpot = useHookstate(meetup.meetingSpot ?? '');
@@ -779,7 +787,7 @@ function OrganizerMeetup({ path, meetup, action, choosingReplacement, api, onPro
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
         {!showChooser && <Button variant="quiet" onClick={() => choosingReplacement.set(true)}>Propose another time</Button>}
-        <ConfirmAction title="Confirm this time" variant="primary" action={action}
+        <ConfirmAction title="Confirm this time" variant="primary" action={action} pending={confirming}
         onConfirm={() => {
           const spot = meetingSpot.get().trim() || null;
           const originalSpot = meetup.meetingSpot?.trim() || null;
@@ -836,8 +844,9 @@ function RsvpIcon({ answer, path }: { answer: Rsvp; path: string }) {
 function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inlineReply }: {
   meetup: MeetupSummary; resource: MeetupResource; inlineReply?: InlineReply;
 }) {
-  const { api } = useOutletContext<AppContext>();
+  const { api, showSaveSuccess } = useOutletContext<AppContext>();
   const action = useAction(inlineReply?.state);
+  const [pendingReply, setPendingReply] = useState<Rsvp>();
   const inline = Boolean(inlineReply);
   const focus = inlineReply?.focus;
   const options = useRef<HTMLDivElement>(null);
@@ -864,6 +873,7 @@ function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inline
     if (blocked) return;
     const answer = meetup.rsvp === choice ? null : choice;
     action.run(async () => {
+      setPendingReply(choice);
       try {
         await api(`/meetups/${meetup.id}/rsvp`, {
           method: 'POST', body: { proposalVersion: meetup.proposalVersion, answer },
@@ -873,7 +883,8 @@ function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inline
         throw error;
       }
       refresh();
-    }, answer === null ? 'Reply cleared.' : inline ? 'Reply saved.' : '');
+      showSaveSuccess(answer === null ? 'Reply cleared.' : 'Reply saved.');
+    });
   }
 
   return <>
@@ -882,7 +893,7 @@ function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inline
       aria-busy={busy}>
       {rsvpOptions.map(([answer, label, className, path]) => <Button key={answer} value={answer} variant={inline ? 'rsvp-option' : 'rsvp-detail-option'}
         className={className} aria-label={inline ? label : undefined} title={inline ? label : undefined} aria-pressed={meetup.rsvp === answer}
-        aria-disabled={blocked} onClick={() => respond(answer)}>
+        aria-disabled={blocked} pending={action.pending && pendingReply === answer} onClick={() => respond(answer)}>
         <RsvpIcon answer={answer} path={path} />
         {!inline && label}
       </Button>)}
@@ -942,11 +953,16 @@ const timeTabs = ['Suggested times', 'Choose a time'] as const;
 
 function TimeChooser({ api, path, settings, action, onPropose, currentStart, currentDuration, proposalVersion }: TimeChooserProps) {
   const [tab, selectTab] = useState(0);
+  const [pendingChoice, setPendingChoice] = useState<ScheduleChoice>();
   const group = useRef<HTMLDivElement>(null);
   const id = useId();
   const { startDate, endDate, durationMinutes } = settings;
   const hasSettings = Boolean(startDate && endDate && Number.isInteger(durationMinutes) && durationMinutes >= 1 && durationMinutes <= 1440);
   const body = { ...settings, proposalVersion };
+  function propose(choice: ScheduleChoice) {
+    setPendingChoice(choice);
+    onPropose(choice);
+  }
   return <>
     <div className="subnav" role="tablist" aria-label="Meetup time" ref={group}>
       {timeTabs.map((label, index) => <button key={label} type="button" role="tab" id={`${id}-tab-${index}`}
@@ -964,48 +980,58 @@ function TimeChooser({ api, path, settings, action, onPropose, currentStart, cur
       {tab === 0 && (hasSettings ? <>
         <section aria-label="Selected dates">
           <SuggestedTimes path={path} api={api} body={body} action={action} currentStart={currentStart}
-            onPropose={start => onPropose({ start })} />
+            pendingStart={pendingChoice?.nearby ? undefined : pendingChoice?.start} onPropose={start => propose({ start })} />
         </section>
-        <NearbySuggestions key={JSON.stringify(body)} path={path} api={api} body={body} action={action}
+        <NearbySuggestions path={path} api={api} body={body} action={action}
           proposedStart={durationMinutes === currentDuration ? currentStart : undefined}
-          onPropose={start => onPropose({ start, nearby: true })} />
+          pendingStart={pendingChoice?.nearby ? pendingChoice.start : undefined} onPropose={start => propose({ start, nearby: true })} />
       </> : <p className="hint">Enter a meetup date and duration to see suggested times.</p>)}
     </div>
     <div role="tabpanel" id={`${id}-panel-1`} aria-labelledby={`${id}-tab-1`} hidden={tab !== 1} tabIndex={0}>
       {tab === 1 && <ExactTime path={path} api={api} body={body} action={action}
-        currentStart={currentStart} currentDuration={currentDuration} onPropose={onPropose}
-        hasSettings={hasSettings} />}
+        currentStart={currentStart} currentDuration={currentDuration} onPropose={propose}
+        hasSettings={hasSettings} pendingStart={pendingChoice?.nearby ? undefined : pendingChoice?.start} />}
     </div>
   </>;
 }
 
 function useTimeOptions<T>(path: string, api: ApiRequest, body: object | null) {
-  const fetchOptions = useCallback((key: string, options: Parameters<ApiRequest>[1]) =>
-    api<T>(path, { ...options, method: 'POST', body: JSON.parse(key) }), [api, path]);
-  return useResource<T>(body ? JSON.stringify(body) : null, fetchOptions);
+  const query = JSON.stringify([path, body]);
+  const [request, setRequest] = useState({ query, version: 0 });
+  if (request.query !== query) setRequest({ query, version: request.version + 1 });
+  const fetchOptions = useCallback((key: string, options: Parameters<ApiRequest>[1]) => {
+    const [path, body] = JSON.parse(key) as [string, object, number];
+    return api<T>(path, { ...options, method: 'POST', body });
+  }, [api]);
+  const result = useResource<T>(body ? JSON.stringify([path, body, request.version]) : null, fetchOptions);
+  const previous = useRef<{ path: string; data: T }>();
+  if (!body || previous.current?.path !== path) previous.current = undefined;
+  if (result.data && !result.refreshing) previous.current = { path, data: result.data };
+  return { ...result, data: result.data ?? (result.refreshing ? previous.current?.data ?? null : null) };
 }
 
-type SuggestionActions = { action: MeetupAction; onPropose: (start: string) => void };
+type SuggestionActions = { action: MeetupAction; onPropose: (start: string) => void; pendingStart?: string; refreshing?: boolean };
 type OptionsBody = ScheduleSettings & { proposalVersion?: number };
 
-function SuggestedTimes({ path, api, body, action, currentStart, onPropose }: SuggestionActions & {
+function SuggestedTimes({ path, api, body, action, currentStart, onPropose, pendingStart }: SuggestionActions & {
   path: string; api: ApiRequest; body: OptionsBody; currentStart?: string | null;
 }) {
   const { data, error, refresh, refreshing } = useTimeOptions<TimeSuggestions>(path, api, body);
-  if (error) return <RequestError onRetry={refresh}>{error}</RequestError>;
-  if (!data || refreshing) return <Loading />;
+  if (error) return <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>;
+  if (!data) return <Loading />;
   return <>
-    <p className="response"><span className="dot" aria-hidden="true" />
+    <p className="response relative pr-6" aria-busy={refreshing || undefined}><span className="dot" aria-hidden="true" />
+      {refreshing && <Spinner className="absolute inset-y-0 right-0 my-auto" />}
       {data.responded} of {data.total} have free time in this date range</p>
     {data.suggestions.length
-      ? <Suggestions suggestions={data.suggestions} total={data.total} action={action} onPropose={onPropose} />
+      ? <Suggestions suggestions={data.suggestions} total={data.total} action={action} onPropose={onPropose} pendingStart={pendingStart} refreshing={refreshing} />
       : <p className="note">{currentStart ? 'No other times on the selected dates fit your saved availability.'
         : 'Add enough free time for the full meetup on these dates to see suggestions.'}</p>}
   </>;
 }
 
-function ExactTime({ path, api, body, hasSettings, currentStart, currentDuration, action, onPropose }: Pick<TimeChooserProps, 'onPropose' | 'action'> & {
-  path: string; api: ApiRequest; body: OptionsBody; hasSettings: boolean; currentStart?: string | null; currentDuration?: number;
+function ExactTime({ path, api, body, hasSettings, currentStart, currentDuration, action, onPropose, pendingStart }: Pick<TimeChooserProps, 'onPropose' | 'action'> & {
+  path: string; api: ApiRequest; body: OptionsBody; hasSettings: boolean; currentStart?: string | null; currentDuration?: number; pendingStart?: string;
 }) {
   const { startDate, endDate, durationMinutes, planningTimeZone } = body;
   const [date, setDate] = useState(startDate);
@@ -1032,36 +1058,42 @@ function ExactTime({ path, api, body, hasSettings, currentStart, currentDuration
     {hasSettings && time && !instants.length && <p className="note" role="status">Choose a time that exists on this date.</p>}
     {unchanged && <p className="hint" role="status">This time is already scheduled.</p>}
     {!hasSettings && <p className="hint">Enter a meetup date and duration to check the time.</p>}
-    <ExactPreview key={JSON.stringify(preview)} path={path} api={api} preview={preview} duration={durationMinutes}
+    <ExactPreview path={path} api={api} preview={preview} duration={durationMinutes} proposing={Boolean(preview && action.pending && pendingStart === preview.start)}
       action={action} onPropose={onPropose} />
   </div>;
 }
 
-function ExactPreview({ path, api, preview, duration, action, onPropose }: Pick<TimeChooserProps, 'onPropose' | 'action'> & {
-  path: string; api: ApiRequest; preview: (OptionsBody & { start: string }) | null; duration: number;
+function ExactPreview({ path, api, preview, duration, action, onPropose, proposing }: Pick<TimeChooserProps, 'onPropose' | 'action'> & {
+  path: string; api: ApiRequest; preview: (OptionsBody & { start: string }) | null; duration: number; proposing: boolean;
 }) {
   const { data, error, refresh, refreshing } = useTimeOptions<TimePreview>(path, api, preview);
-  const [acknowledged, setAcknowledged] = useState(false);
+  const previewKey = preview ? JSON.stringify(preview) : undefined;
+  const [acknowledgement, setAcknowledgement] = useState({ key: previewKey, checked: false });
+  if (acknowledgement.key !== previewKey) setAcknowledgement({ key: previewKey, checked: false });
+  const acknowledged = acknowledgement.key === previewKey && acknowledgement.checked;
   const ready = preview && !refreshing && !error && data && (data.organizerFits || acknowledged);
-  const end = preview && new Date(Date.parse(preview.start) + duration * 60_000).toISOString();
+  const shownPreview = useRef(preview);
+  if (data && !refreshing) shownPreview.current = preview;
+  const shown = shownPreview.current;
+  const end = shown && new Date(Date.parse(shown.start) + shown.durationMinutes * 60_000).toISOString();
   return <>
-    {preview && !error && refreshing && <Loading />}
-    {error && <RequestError onRetry={refresh}>{error}</RequestError>}
-    {data && !error && !refreshing && <div className="panel" role="status">
-      {preview && end && <p className="hint mb-2">{meetupDate(preview.start, preview.planningTimeZone)} · {
-        meetupHours(preview.start, end, preview.planningTimeZone)
+    {preview && !error && !data && refreshing && <Loading />}
+    {error && <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>}
+    {data && !error && <div className="panel" role="status">
+      {shown && end && <p className="hint mb-2">{meetupDate(shown.start, shown.planningTimeZone)} · {
+        meetupHours(shown.start, end, shown.planningTimeZone)
       }</p>}
-      <p className="font-semibold">{data.count} of {data.total} available for the full {durationLabel(duration)}</p>
+      <p className="font-semibold">{data.count} of {data.total} available for the full {durationLabel(shown?.durationMinutes ?? duration)}</p>
       <p className="hint mt-1">{data.organizerFits ? 'Fits your saved availability.'
         : 'Your saved availability doesn’t cover the full meetup.'}</p>
       {data.impact && <ScheduleChanges impact={data.impact} />}
     </div>}
-    {data && !error && !refreshing && !data.organizerFits && <label className="flex items-start gap-2">
-      <input type="checkbox" className="mt-1" checked={acknowledged} disabled={action.pending}
-        onChange={event => setAcknowledged(event.target.checked)} />
+    {data && !error && !data.organizerFits && <label className="flex items-start gap-2">
+      <input type="checkbox" className="mt-1" checked={acknowledged} disabled={action.pending || refreshing}
+        onChange={event => setAcknowledgement({ key: previewKey, checked: event.target.checked })} />
       <span>I’m available for this meetup. Keep my saved free time as is.</span>
     </label>}
-    <Button className="w-full" disabled={!ready || action.pending} onClick={() => {
+    <Button className="w-full" disabled={!ready || action.pending} pending={Boolean(data && !error && refreshing) || proposing} onClick={() => {
       if (ready) onPropose({ start: preview.start, ...(!data.organizerFits && { acknowledgeAvailability: true }) });
     }}>Propose this time</Button>
   </>;
@@ -1097,31 +1129,34 @@ function ScheduleChanges({ impact }: { impact: ScheduleImpact }) {
   </div>;
 }
 
-function NearbySuggestions({ path, api, body, action, onPropose, proposedStart }: SuggestionActions & {
+function NearbySuggestions({ path, api, body, action, onPropose, proposedStart, pendingStart }: SuggestionActions & {
   path: string; api: ApiRequest; body: OptionsBody; proposedStart?: string | null;
 }) {
   const { data, error, refresh, refreshing } = useTimeOptions<{ suggestions: MeetupSuggestion[]; total: number }>(path, api, { ...body, nearby: true });
-  const suggestions = data?.suggestions.filter(suggestion => suggestion.start !== proposedStart) ?? [];
+  const shownProposedStart = useRef(proposedStart);
+  if (!refreshing) shownProposedStart.current = proposedStart;
+  const suggestions = data?.suggestions.filter(suggestion => suggestion.start !== shownProposedStart.current) ?? [];
   const heading = useId();
-  return <section className="results mt-5" aria-labelledby={heading}>
-    <div className="section-heading"><h2 id={heading}>Nearby Dates</h2>
+  return <section className="results mt-5" aria-labelledby={heading} aria-busy={refreshing || undefined}>
+    <div className="section-heading relative pr-6"><h2 id={heading}>Nearby Dates</h2>
+      {data && !error && refreshing && <Spinner className="absolute inset-y-0 right-0 my-auto" />}
       <span className="hint">Up to 3 days before or after</span></div>
-    {error && <RequestError onRetry={refresh}>{error}</RequestError>}
-    {(!data || refreshing) && !error && <Loading />}
-    {data && !refreshing && !error && (suggestions.length
-      ? <Suggestions suggestions={suggestions} total={data.total} action={action} onPropose={onPropose} />
-      : <p className="note" role="status">{proposedStart ? 'No other nearby times fit your saved availability for the full meetup.'
+    {error && <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>}
+    {!data && !error && <Loading />}
+    {data && !error && (suggestions.length
+      ? <Suggestions suggestions={suggestions} total={data.total} action={action} onPropose={onPropose} pendingStart={pendingStart} refreshing={refreshing} />
+      : <p className="note" role="status">{shownProposedStart.current ? 'No other nearby times fit your saved availability for the full meetup.'
         : 'No nearby times fit your saved availability for the full meetup.'}</p>)}
   </section>;
 }
 
-function Suggestions({ suggestions, total, action, onPropose }: SuggestionActions & { suggestions: MeetupSuggestion[]; total: number }) {
+function Suggestions({ suggestions, total, action, onPropose, pendingStart, refreshing }: SuggestionActions & { suggestions: MeetupSuggestion[]; total: number }) {
   return <div className="grid gap-2.5">{suggestions.map((suggestion, index) =>
     <Suggestion key={suggestion.start} suggestion={suggestion} first={index === 0}
-      total={total} action={action} onPropose={onPropose} />)}</div>;
+      total={total} action={action} onPropose={onPropose} pendingStart={pendingStart} refreshing={refreshing} />)}</div>;
 }
 
-function Suggestion({ suggestion, total, first, onPropose, action }: SuggestionActions & { suggestion: MeetupSuggestion; total: number; first: boolean }) {
+function Suggestion({ suggestion, total, first, onPropose, action, pendingStart, refreshing }: SuggestionActions & { suggestion: MeetupSuggestion; total: number; first: boolean }) {
   return <article className={`panel suggestion ${first ? 'best-suggestion' : ''}`}>
     {first && <p className="eyebrow col-span-full mb-0">Best overlap</p>}
     <div><h3>{meetupDate(suggestion.start)}</h3>
@@ -1131,7 +1166,8 @@ function Suggestion({ suggestion, total, first, onPropose, action }: SuggestionA
     {suggestion.impact && <ScheduleChanges impact={suggestion.impact} />}
     <div className="suggestion-actions">
       <p className="hint">Includes your availability</p>
-      <Button variant="quiet" className="w-full" disabled={action.pending} onClick={() => onPropose(suggestion.start)}>Propose this time</Button>
+      <Button variant="quiet" className="w-full" disabled={action.pending || refreshing}
+        pending={action.pending && pendingStart === suggestion.start} onClick={() => { if (!refreshing) onPropose(suggestion.start); }}>Propose this time</Button>
     </div>
   </article>;
 }
@@ -1172,11 +1208,11 @@ function JoinVirtualMeetup({ api, path, start, durationMinutes }: {
   }, [opensAt, closesAt]);
 
   return <div className="mt-4">
-    <Button className="w-full" disabled={action.pending || now < opensAt || now >= closesAt} aria-describedby="video-call-window"
+    <Button className="w-full" disabled={action.pending || now < opensAt || now >= closesAt} pending={action.pending} aria-describedby="video-call-window"
       onClick={() => action.run(async () => {
         const { url } = requireJson(await api<{ url: string }>(`${path}/join`, { method: 'POST' }));
         await openExternal(url);
-      })}>{action.pending ? 'Opening video call…' : 'Join video call'}</Button>
+      })}>Join video call</Button>
     <p id="video-call-window" className="hint mt-2">
       {now >= closesAt ? 'The video call has ended.' : 'The call opens 15 minutes before the meetup and closes one hour after it ends.'}
     </p>
