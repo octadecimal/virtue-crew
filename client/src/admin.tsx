@@ -2,6 +2,7 @@ import { useDialogViewport } from './dialog-viewport';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useHookstate } from '@hookstate/core';
+import { Bell, CalendarClock, ChevronDown, KeyRound, ListRestart, Send, ShieldMinus, ShieldPlus, Trash2, UserCheck, UserX } from 'lucide-react';
 import { NavLink, useOutletContext } from 'react-router-dom';
 import type { ReminderKind } from './member-reminder';
 import { ActivityLog } from './activity-log';
@@ -12,11 +13,11 @@ import { ConfirmModeration } from './moderation';
 import { isAndroid, urls } from './native';
 import { revealNavigationLink } from './navigation.ts';
 import { localTimestamp } from './time.ts';
-import { AppVersion, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui';
+import { AppVersion, Avatar, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
 const invitationMessage = 'You’re invited to join Virtue Crew! It’s a private, invite-only group for those of us in recovery who are at Virtue now or have spent time there.\n\nIt’s a place to stay in touch, plan get-togethers, and keep showing up for each other. We’d love to have you!';
 
-type LinkSection = 'invites' | 'members';
+type LinkSection = 'invites' | 'actions';
 type AdminSectionName = LinkSection | 'users' | 'activity' | 'reports' | 'changelog' | 'developer';
 type LinkDetails = { recipientName: string; memberId?: never } | { memberId: number; recipientName?: never };
 type CreatedLink = { token: string; recipientName?: string };
@@ -67,7 +68,7 @@ export function Admin({ section }: { section: AdminSectionName }) {
       <nav className="subnav" aria-label="Admin sections" ref={tabs}
         onFocus={({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
         <NavLink to="/admin/invites">Invites</NavLink>
-        <NavLink to="/admin/members">Members</NavLink>
+        <NavLink to="/admin/actions">Actions</NavLink>
         <NavLink to="/admin/users">Users</NavLink>
         <NavLink to="/admin/activity">Activity</NavLink>
         <NavLink to="/admin/reports">Reports</NavLink>
@@ -79,7 +80,7 @@ export function Admin({ section }: { section: AdminSectionName }) {
       {section === 'users' && <Users />}
       {section === 'activity' && <ActivityLog />}
       {section === 'reports' && <Reports />}
-      {(section === 'invites' || section === 'members') && <AdminSection key={section} section={section} />}
+      {(section === 'invites' || section === 'actions') && <AdminSection key={section} section={section} />}
       <AppVersion className="mt-6" />
     </>
   );
@@ -203,7 +204,7 @@ function CleanupResult({ result }: { result: CleanupSummary | null }) {
             </ul>
           )}
           {result.retained.members.some(member => member.needsPasswordReset) && (
-            <p>Retained accounts that used the demo password need a password reset. Send a reset link from Members.</p>
+            <p>Retained accounts that used the demo password need a password reset. Send a reset link from Actions.</p>
           )}
         </>
       )}
@@ -398,36 +399,8 @@ function AdminSection({ section }: { section: LinkSection }) {
 
   const current = generated.get();
   const records = links.data?.filter((record) => record.kind === kind);
-  return (
-    <section aria-label={invites ? 'Invites' : 'Members'}>
-      {invites ? (
-        <>
-          <div className="facts mb-4 mt-0">
-            <span className="fact">Single use</span>
-            <span className="fact">Expires after seven days</span>
-            <span className="fact">No email required</span>
-          </div>
-          <div className="invite-create">
-            <div>
-              <h2>Invite one person</h2>
-              <p className="hint mt-1 max-w-[42ch]">Send the link through any channel. They’ll choose a username and password to sign in.</p>
-            </div>
-            <form onSubmit={submitInvite} className="grid flex-1 gap-2"
-              data-release-editing={Boolean(recipientName || action.pending) || undefined}>
-              <Field label="Recipient name" name="recipientName" required maxLength={80} pattern={'.*\\S.*'}
-                title="Enter a recipient name." value={recipientName} disabled={action.pending}
-                onChange={(event) => setRecipientName(event.target.value)} />
-              <Button type="submit" disabled={action.pending}>Generate invite</Button>
-            </form>
-          </div>
-        </>
-      ) : <Members generate={generate} generating={action.pending} onDeleted={refreshAfterDeletion} />}
-      {current && <NewLink key={current.token} current={current} invite={invites} />}
-      <Feedback action={action} className="mb-5" />
-      <div className="section-heading">
-        <h2>{invites ? 'All invites' : 'All password reset links'}</h2>
-        {records && <span className="hint">{records.length} total</span>}
-      </div>
+  const history = (
+    <>
       <p className="hint mb-3">Any admin can revoke an active link.</p>
       {links.error && <RequestError onRetry={links.refresh}>{links.error}</RequestError>}
       {!records && !links.error && <Loading />}
@@ -458,6 +431,52 @@ function AdminSection({ section }: { section: LinkSection }) {
           ))}
         </ul>
       ) : <p className="note">{invites ? 'No invitations yet.' : 'No password reset links yet.'}</p>)}
+    </>
+  );
+  return (
+    <section aria-label={invites ? 'Invites' : 'Actions'}>
+      {invites ? (
+        <>
+          <div className="facts mb-4 mt-0">
+            <span className="fact">Single use</span>
+            <span className="fact">Expires after seven days</span>
+            <span className="fact">No email required</span>
+          </div>
+          <div className="invite-create">
+            <div>
+              <h2>Invite one person</h2>
+              <p className="hint mt-1 max-w-[42ch]">Send the link through any channel. They’ll choose a username and password to sign in.</p>
+            </div>
+            <form onSubmit={submitInvite} className="grid flex-1 gap-2"
+              data-release-editing={Boolean(recipientName || action.pending) || undefined}>
+              <Field label="Recipient name" name="recipientName" required maxLength={80} pattern={'.*\\S.*'}
+                title="Enter a recipient name." value={recipientName} disabled={action.pending}
+                onChange={(event) => setRecipientName(event.target.value)} />
+              <Button type="submit" disabled={action.pending}>Generate invite</Button>
+            </form>
+          </div>
+        </>
+      ) : <MemberActions generate={generate} generating={action.pending} onDeleted={refreshAfterDeletion} />}
+      {current && <NewLink key={current.token} current={current} invite={invites} />}
+      <Feedback action={action} className="mb-5" />
+      {invites ? (
+        <>
+          <div className="section-heading">
+            <h2>All invites</h2>
+            {records && <span className="hint">{records.length} total</span>}
+          </div>
+          {history}
+        </>
+      ) : (
+        <details className="admin-disclosure">
+          <summary>
+            <span className="grow font-semibold">All password reset links</span>
+            {records && <span className="hint">{records.length} total</span>}
+            <ChevronDown size={16} aria-hidden="true" />
+          </summary>
+          <div className="p-3 pt-0">{history}</div>
+        </details>
+      )}
     </section>
   );
 }
@@ -486,12 +505,19 @@ function NewLink({ current, invite }: { current: GeneratedLink; invite: boolean 
   );
 }
 
-function TestNotification({ person, disabled, refresh }: { person: AdminMember; disabled: boolean; refresh: () => void }) {
+function MemberReminderActions({ person, disabled, refresh }: { person: AdminMember; disabled: boolean; refresh: () => void }) {
   const { api } = useOutletContext<AppContext>();
-  const action = useAction();
+  const reminders = useAction();
+  const notification = useAction();
+
+  function queue(kind: ReminderKind, label: string) {
+    void reminders.run(async () => requireJson(await api<{ queued: boolean }>(`/admin/members/${person.id}/reminders`, {
+      method: 'POST', body: { kind },
+    })), ({ queued }) => `${label} reminder ${queued ? 'queued' : 'already queued'}.`);
+  }
 
   function send() {
-    action.run(async () => {
+    notification.run(async () => {
       try {
         return requireJson(await api<{ queued: number }>(`/admin/members/${person.id}/test-notification`, { method: 'POST' }));
       } finally {
@@ -504,44 +530,39 @@ function TestNotification({ person, disabled, refresh }: { person: AdminMember; 
 
   return (
     <div className="mt-2">
-      <Button variant="quiet" disabled={disabled || !person.notificationsEnabled || action.pending} onClick={send}>
-        Send test notification
-      </Button>
-      <Feedback action={action} className="empty:mt-0 empty:min-h-0" />
-    </div>
-  );
-}
-
-function MemberReminderActions({ person, disabled }: { person: AdminMember; disabled: boolean }) {
-  const { api } = useOutletContext<AppContext>();
-  const action = useAction();
-
-  function queue(kind: ReminderKind, label: string) {
-    void action.run(async () => requireJson(await api<{ queued: boolean }>(`/admin/members/${person.id}/reminders`, {
-      method: 'POST', body: { kind },
-    })), ({ queued }) => `${label} reminder ${queued ? 'queued' : 'already queued'}.`);
-  }
-
-  return (
-    <div className="mt-2">
       <div className="member-actions">
-        <Button variant="quiet" disabled={disabled || action.pending} onClick={() => queue('notifications', 'Notifications')}>
-          Remind About Notifications
+        <Button variant="quiet" disabled={disabled || reminders.pending} onClick={() => queue('notifications', 'Notifications')}>
+          <Bell size={16} aria-hidden="true" /> Notification reminder
         </Button>
-        <Button variant="quiet" disabled={disabled || action.pending} onClick={() => queue('schedule', 'Schedule')}>
-          Remind About Schedule
+        <Button variant="quiet" disabled={disabled || reminders.pending} onClick={() => queue('schedule', 'Schedule')}>
+          <CalendarClock size={16} aria-hidden="true" /> Schedule reminder
+        </Button>
+        <Button variant="quiet" disabled={disabled || !person.notificationsEnabled || notification.pending} onClick={send}>
+          <Send size={16} aria-hidden="true" /> Test notification
         </Button>
       </div>
-      <Feedback action={action} className="empty:mt-0 empty:min-h-0" />
+      <Feedback action={reminders} className="empty:mt-0 empty:min-h-0" />
+      <Feedback action={notification} className="empty:mt-0 empty:min-h-0" />
     </div>
   );
 }
 
-function Members({ generate, generating, onDeleted }: { generate: (details: LinkDetails) => void; generating: boolean; onDeleted: (id: number) => void }) {
+const memberFilters = ['All', 'Active', 'Admins', 'Deactivated'] as const;
+
+function MemberActions({ generate, generating, onDeleted }: { generate: (details: LinkDetails) => void; generating: boolean; onDeleted: (id: number) => void }) {
   const { api, member, crew } = useOutletContext<AppContext>();
   const { data, error, refresh, refreshing } = useResource<AdminMember[]>('/admin/members', api);
   const action = useAction();
   const canDelete = member.username.toLowerCase() === 'dylanh';
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<(typeof memberFilters)[number]>('All');
+  const query = search.trim().replace(/^@/, '').toLowerCase();
+  const matchingIds = new Set(data?.filter(person => {
+    if (filter === 'Active' && !person.active) return false;
+    if (filter === 'Admins' && !person.isAdmin) return false;
+    if (filter === 'Deactivated' && person.active) return false;
+    return person.displayName.toLowerCase().includes(query) || person.username.toLowerCase().includes(query);
+  }).map(person => person.id));
 
   function update(id: number, body: { isAdmin: boolean } | { active: boolean; reason?: string }, feedback: string) {
     action.run(async () => {
@@ -566,77 +587,106 @@ function Members({ generate, generating, onDeleted }: { generate: (details: Link
   }
 
   return (
-    <div className="border-b border-border pb-5">
-      <h2 className="mb-3">Crew members</h2>
+    <div className="border-b border-border pb-3">
+      <h2 className="mb-3">Actions</h2>
+      <Field label="Search members" type="search" placeholder="Display name or username" className="control"
+        value={search} onChange={event => setSearch(event.target.value)} />
+      <div className="my-3 flex flex-wrap gap-2" aria-label="Filter members" role="group">
+        {memberFilters.map(option => <Button key={option} variant={filter === option ? 'primary' : 'quiet'}
+          aria-pressed={filter === option} onClick={() => setFilter(option)}>{option}</Button>)}
+      </div>
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
-      {data && (
-        <ul className="grid gap-2.5">
-          {data.map((person) => (
-            <li key={person.id} className="panel">
-              <div className="section-heading">
-                <h3 className="min-w-0 break-words">{person.displayName}
-                  {person.id === member.id && <span className="hint ml-1.5 font-normal">You</span>}
-                </h3>
-                <span className={`status-badge ${person.active && person.isAdmin ? 'status-active' : ''}`}>
-                  {person.active ? (person.isAdmin ? 'Admin' : 'Member') : 'Deactivated'}
-                </span>
-              </div>
-              <p className="hint break-all">@{person.username}</p>
-              {person.operatorManaged && <p className="hint">Account access is managed by the operator.</p>}
-              {(person.active || !person.operatorManaged) && (
-                <div className="member-actions mt-3">
-                  {person.active && (
-                    <Button variant="quiet" disabled={generating || action.pending} onClick={() => scheduleSetup(person)}>
-                      Show setup on next open
-                    </Button>
-                  )}
-                  {!person.operatorManaged && (person.active ? (
-                    <>
-                      <Button variant="quiet" disabled={generating || action.pending}
-                        onClick={() => generate({ memberId: person.id })}>
-                        Generate reset link
-                      </Button>
-                      {person.id !== member.id && <>
-                        <ConfirmAction title={person.isAdmin ? 'Remove admin access' : 'Grant admin access'} action={action}
-                          description={person.isAdmin
-                            ? `${person.displayName} will keep their member account but can no longer manage access.`
-                            : `${person.displayName} will be able to manage crew access and issue password reset links.`}
-                          onConfirm={() => update(person.id, { isAdmin: !person.isAdmin }, 'Member access updated.')}>
-                          {person.isAdmin ? 'Remove admin access' : 'Grant admin access'}
-                        </ConfirmAction>
-                        <ConfirmModeration title="Deactivate member" action={action}
-                          description={`${person.displayName} will lose access to Virtue Crew and their active sessions will end.`}
-                          onConfirm={reason => update(person.id, { active: false, reason }, 'Member deactivated.')}>
-                          Deactivate member
-                        </ConfirmModeration>
-                      </>}
-                    </>
-                  ) : (
-                    <ConfirmModeration title="Reactivate member" action={action}
-                        description={person.isAdmin
-                          ? `${person.displayName} will be able to sign in again with their existing admin access.`
-                          : `${person.displayName} will be able to sign in to Virtue Crew again.`}
-                        onConfirm={reason => update(person.id, { active: true, reason }, 'Member reactivated.')}>
-                      Reactivate member
-                    </ConfirmModeration>
-                  ))}
-                  {!person.operatorManaged && canDelete && person.id !== member.id && (
-                    <ConfirmModeration title={`Permanently delete @${person.username}?`} action={action}
-                      variant="danger-quiet" confirmVariant="danger" confirmLabel="Permanently delete account" disabled={generating}
-                      description={`This removes ${person.displayName}’s account, profile, group messages, direct conversations, availability, RSVPs, and access links. Meetups ${person.displayName} organized will also be deleted, including everyone’s responses. This cannot be undone.`}
-                      onConfirm={reason => remove(person.id, reason)}>
-                      Delete account…
-                    </ConfirmModeration>
-                  )}
-                </div>
-              )}
-              <MemberReminderActions person={person} disabled={refreshing || Boolean(error) || generating || action.pending} />
-              <TestNotification person={person} refresh={refresh} disabled={refreshing || Boolean(error) || generating || action.pending} />
-            </li>
-          ))}
+      {data && <>
+        <p className="hint mb-2" role="status">{matchingIds.size} of {data.length} members</p>
+        {matchingIds.size === 0 && <p className="note">No members match your search or filter.</p>}
+        <ul className="grid grid-cols-1 gap-2">
+          {data.map(person => {
+            const self = person.id === member.id;
+            const canChangeStatus = !person.operatorManaged && (!person.active || !self);
+            const canDeleteAccount = !person.operatorManaged && canDelete && !self;
+            return (
+              <li key={person.id} hidden={!matchingIds.has(person.id)}>
+                <details className="admin-disclosure">
+                  <summary>
+                    <Avatar displayName={person.displayName} />
+                    <span className="min-w-0 grow break-words">
+                      <span className="block font-semibold">{person.displayName}
+                        {self && <span className="hint ml-1.5">You</span>}
+                      </span>
+                      <span className="hint block break-all">@{person.username}</span>
+                    </span>
+                    <span className={`status-badge ${person.active && person.isAdmin ? 'status-active' : ''}`}>
+                      {person.active ? (person.isAdmin ? 'Admin' : 'Member') : 'Deactivated'}
+                    </span>
+                    <ChevronDown size={16} aria-hidden="true" />
+                  </summary>
+                  <div className="space-y-3 px-3 pb-3">
+                    {(person.active || person.operatorManaged) && <div className="border-t border-border pt-3">
+                      <h3>Account &amp; access</h3>
+                      {person.operatorManaged && <p className="hint mt-1">Account access is managed by the operator.</p>}
+                      {person.active && <div className="member-actions mt-2">
+                        <Button variant="quiet" title="Show setup the next time they open the app"
+                          disabled={generating || action.pending} onClick={() => scheduleSetup(person)}>
+                          <ListRestart size={16} aria-hidden="true" /> Show setup
+                        </Button>
+                        {!person.operatorManaged && <>
+                          <Button variant="quiet" title="Generate a password reset link" disabled={generating || action.pending}
+                            onClick={() => generate({ memberId: person.id })}>
+                            <KeyRound size={16} aria-hidden="true" /> Reset password
+                          </Button>
+                          {!self && <ConfirmAction title={person.isAdmin ? 'Remove admin access' : 'Grant admin access'} action={action}
+                            description={person.isAdmin
+                              ? `${person.displayName} will keep their member account but can no longer manage access.`
+                              : `${person.displayName} will be able to manage crew access and issue password reset links.`}
+                            onConfirm={() => update(person.id, { isAdmin: !person.isAdmin }, 'Member access updated.')}>
+                            {person.isAdmin
+                              ? <><ShieldMinus size={16} aria-hidden="true" /> Remove admin</>
+                              : <><ShieldPlus size={16} aria-hidden="true" /> Make admin</>}
+                          </ConfirmAction>}
+                        </>}
+                      </div>}
+                    </div>}
+                    <div className="border-t border-border pt-3">
+                      <h3>Reminders &amp; notifications</h3>
+                      <MemberReminderActions person={person} refresh={refresh}
+                        disabled={refreshing || Boolean(error) || generating || action.pending} />
+                    </div>
+                    {(canChangeStatus || canDeleteAccount) && <div className="border-t border-border pt-3">
+                      <h3 className="mb-2">Account status</h3>
+                      <div className="member-actions">
+                        {canChangeStatus && (person.active ? (
+                          <ConfirmModeration title="Deactivate member" action={action}
+                            description={`${person.displayName} will lose access to Virtue Crew and their active sessions will end.`}
+                            onConfirm={reason => update(person.id, { active: false, reason }, 'Member deactivated.')}>
+                            <UserX size={16} aria-hidden="true" /> Deactivate
+                          </ConfirmModeration>
+                        ) : (
+                          <ConfirmModeration title="Reactivate member" action={action}
+                            description={person.isAdmin
+                              ? `${person.displayName} will be able to sign in again with their existing admin access.`
+                              : `${person.displayName} will be able to sign in to Virtue Crew again.`}
+                            onConfirm={reason => update(person.id, { active: true, reason }, 'Member reactivated.')}>
+                            <UserCheck size={16} aria-hidden="true" /> Reactivate
+                          </ConfirmModeration>
+                        ))}
+                        {canDeleteAccount && (
+                          <ConfirmModeration title={`Permanently delete @${person.username}?`} action={action}
+                            variant="danger-quiet" confirmVariant="danger" confirmLabel="Permanently delete account" disabled={generating}
+                            description={`This removes ${person.displayName}’s account, profile, group messages, direct conversations, availability, RSVPs, and access links. Meetups ${person.displayName} organized will also be deleted, including everyone’s responses. This cannot be undone.`}
+                            onConfirm={reason => remove(person.id, reason)}>
+                            <Trash2 size={16} aria-hidden="true" /> Delete account…
+                          </ConfirmModeration>
+                        )}
+                      </div>
+                    </div>}
+                  </div>
+                </details>
+              </li>
+            );
+          })}
         </ul>
-      )}
+      </>}
       <Feedback action={action} />
     </div>
   );

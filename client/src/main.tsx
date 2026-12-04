@@ -43,6 +43,7 @@ const navigation = [
 ];
 
 function App() {
+  const { search, hash } = useLocation();
   const session = useHookstate<{ member: Member | null; loading: boolean; error: string }>({ member: null, loading: true, error: '' });
   const memberId = useRef<number | undefined>(undefined);
   const setMember = useCallback((member: Member | null, { signedIn = false } = {}) => {
@@ -134,7 +135,8 @@ function App() {
         <Route path="/admin/reports" element={<Admin section="reports" />} />
         <Route path="/admin/changelog" element={<Admin section="changelog" />} />
         <Route path="/admin/developer" element={<Admin section="developer" />} />
-        <Route path="/admin/members" element={<Admin section="members" />} />
+        <Route path="/admin/actions" element={<Admin section="actions" />} />
+        <Route path="/admin/members" element={<Navigate to={{ pathname: '/admin/actions', search, hash }} replace />} />
         <Route path="*" element={<>
           <Intro title="Page unavailable" summary="Check the address or return to your meetups." />
           <Link to="/" className="text-link">Back to Meetups</Link>
