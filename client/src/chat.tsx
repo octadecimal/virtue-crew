@@ -85,6 +85,8 @@ type ChatServerEvents = {
 };
 type ChatClientEvents = { 'chat:focused-dm': (peerId: number | null) => void };
 type ConversationSettings = BlockState & { muted: boolean };
+type ChatDrafts = Map<string, { text: string }>;
+type ChatSendAttempt = { body: string; photoKey?: symbol; replyToId?: number; clientId: string };
 type ChatContext = {
   api: ApiRequest;
   photos: Map<number, string | null>;
@@ -100,6 +102,7 @@ type ChatContext = {
   dismissActionsHint: () => void;
   announcement: boolean;
   summary?: Partial<ChatSummary>;
+  draftSession: Pick<ReturnType<typeof useChatConnection>, 'drafts' | 'setDrafts' | 'sendLifetime' | 'sendAttempts' | 'pendingSends' | 'setPendingSends'>;
 };
 type Edit = { id: number; text: string };
 type Author = Pick<Message, 'id' | 'displayName'> & { trigger: HTMLButtonElement };
@@ -122,6 +125,18 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
   const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
   const { refresh: refreshCrew } = crew;
   const [updates] = useState(() => new EventTarget());
+  const [drafts, setDrafts] = useState<ChatDrafts>(() => new Map());
+  const [pendingSends, setPendingSends] = useState<ReadonlySet<string>>(() => new Set());
+  const [sendAttempts] = useState(() => new Map<string, ChatSendAttempt>());
+  const sendLifetime = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const lifetime = new AbortController();
+    sendLifetime.current = lifetime;
+    return () => {
+      lifetime.abort();
+      sendAttempts.clear();
+    };
+  }, [sendAttempts]);
   const [connected, setConnected] = useState(false);
   const [verified, setVerified] = useState(false);
   const [historyRevision, setHistoryRevision] = useState<string | null>(null);
@@ -297,12 +312,13 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
     ? overview.direct.reduce((total, thread) => total + (thread.unreadCount ?? 0),
       overview.crew.unreadCount + overview.announcements.unreadCount)
     : null;
-  return { chatApi, connected, verified, historyRevision, updates, overview, error, refresh, unreadCount };
+  return { chatApi, connected, verified, historyRevision, updates, overview, error, refresh, unreadCount,
+    drafts, setDrafts, sendLifetime, sendAttempts, pendingSends, setPendingSends };
 }
 
 export function Chat() {
   const { chat, crew, member, setMember, focusContent } = useOutletContext<AppContext>();
-  const { chatApi, connected, verified, historyRevision, updates, overview, error, refresh } = chat;
+  const { chatApi, connected, verified, historyRevision, updates, overview, error, refresh, drafts } = chat;
   const { id: memberId, isAdmin } = member;
   const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
   const announcement = Boolean(useMatch('/chat/announcements'));
@@ -344,7 +360,8 @@ export function Chat() {
   const peer = verified && peerId !== String(memberId) ? crewMembers?.find(person => String(person.id) === peerId) : undefined;
   const direct = new Map(overview?.direct.map(thread => [thread.memberId, thread]));
   const order = overview?.order ?? ['crew', 'announcements'] as const;
-  const newThread = peer && !existingThread ? peer : null;
+  const draftThreads = verified ? (crewMembers ?? []).filter(person => !direct.has(person.id) &&
+    (person.id === peer?.id || (!person.blocked && drafts.has(`dm/${person.id}`)))) : [];
   const hasPeerLink = Boolean(peer || existingThread);
   const title = !verified ? 'Chat' : announcement ? 'Announcements'
     : peerId ? existingThread?.displayName ?? peer?.displayName ?? 'Direct message' : 'Crew Chat';
@@ -378,7 +395,7 @@ export function Chat() {
               const thread = direct.get(key);
               return thread && <ChatConversationLink key={key} to={`/chat/dm/${key}`} name={thread.displayName} summary={thread} />;
             })}
-            {newThread && <ChatConversationLink to={`/chat/dm/${newThread.id}`} name={newThread.displayName} />}
+            {draftThreads.map(thread => <ChatConversationLink key={thread.id} to={`/chat/dm/${thread.id}`} name={thread.displayName} />)}
           </nav>
         </div>
         {verified && searchMembers && <ChatMemberSearch members={crewMembers} viewerId={memberId} error={crewError}
@@ -390,7 +407,7 @@ export function Chat() {
         {!announcement && <ChatReminder api={chatApi} member={member} onDismiss={focusContent} showActionsHint={showActionsHint}
           dismissActionsHint={dismissActionsHint} />}
         <Outlet context={{ api: chatApi, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId: memberId,
-          isAdmin, setMember, dismissActionsHint, announcement,
+          isAdmin, setMember, dismissActionsHint, announcement, draftSession: chat,
           summary: announcement ? overview?.announcements : peerId ? existingThread : overview?.crew } satisfies ChatContext} />
       </div>
     </div>
@@ -406,7 +423,7 @@ function ChatConversationLink({ to, name, summary }: { to: string; name: string;
   const label = useId();
   const stamp = summary?.lastMessageAt;
   return (
-    <NavLink to={to} end aria-label={name} aria-describedby={unread ? label : undefined}>
+    <NavLink to={to} end aria-label={name} aria-describedby={unread > 0 ? label : undefined}>
       <div className="chat-conversation-text">
         <span className="chat-conversation-name">{name}</span>
         {summary?.lastMessage && <ChatMessagePreview body={summary.lastMessage}
@@ -662,12 +679,13 @@ function ChatReminder({ api, member, onDismiss, showActionsHint, dismissActionsH
 export function ChatConversation() {
   const { memberId } = useParams();
   const { api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId, isAdmin,
-    dismissActionsHint, summary, announcement } = useOutletContext<ChatContext>();
+    dismissActionsHint, summary, announcement, draftSession } = useOutletContext<ChatContext>();
   const conversation = memberId ? `dm/${encodeURIComponent(memberId)}` : announcement ? 'announcements' : 'crew';
   const path = `/chat/${conversation}/messages`;
-  return <ChatThread key={`${viewerId}:${path}`} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
+  return <ChatThread key={`${viewerId}:${path}`} conversation={conversation} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
     historyRevision={historyRevision} verified={verified} settings={settings} viewerId={viewerId} peerId={memberId} isAdmin={isAdmin} crewMembers={crewMembers}
-    dismissActionsHint={dismissActionsHint} summary={summary} announcement={announcement} />;
+    dismissActionsHint={dismissActionsHint} summary={summary} announcement={announcement}
+    draftSession={draftSession} />;
 }
 
 function quoteOf(message: Message): ReplyQuote {
@@ -879,8 +897,10 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
   return { history, messageList, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, jumpTo, pause };
 }
 
-function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId, peerId, isAdmin,
-  dismissActionsHint, summary, announcement }: Omit<ChatContext, 'setMember'> & { path: string; peerId?: string }) {
+function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId, peerId, isAdmin,
+  dismissActionsHint, summary, announcement, draftSession }: Omit<ChatContext, 'setMember'> & {
+    conversation: string; path: string; peerId?: string;
+  }) {
   const [messages, setMessages] = useState<ChatRow[] | null>(null);
   const [resumeId, setResumeId] = useState<number | null>(null);
   const [liveDividerId, setLiveDividerId] = useState<number | null>(null);
@@ -889,20 +909,29 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
   const [syncError, setSyncError] = useState('');
   const [olderError, setOlderError] = useState('');
   const [sendError, setSendError] = useState('');
-  const [draft, setDraft] = useState('');
-  const [photo, setPhoto] = useState<string | null>(null);
+  const { drafts, setDrafts, sendLifetime, sendAttempts, setPendingSends } = draftSession;
+  const draftEntry = drafts.get(conversation);
+  const draft = draftEntry?.text ?? '';
+  function setDraft(text: string) {
+    setDrafts(current => {
+      const next = new Map(current);
+      if (text) next.set(conversation, { text });
+      else next.delete(conversation);
+      return next;
+    });
+  }
+  const [photo, setPhoto] = useState<{ url: string; key: symbol } | null>(null);
   const [photoError, setPhotoError] = useState('');
   const [preparingPhoto, setPreparingPhoto] = useState(false);
   const photoInput = useRef<HTMLInputElement>(null);
   const [replyToId, setReplyToId] = useState<number | null>(null);
   const [jumpTarget, setJumpTarget] = useState<number | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
-  const [sending, setSending] = useState(false);
+  const sending = draftSession.pendingSends.has(conversation);
   const [unavailable, setUnavailable] = useState(false);
   const [author, setAuthor] = useState<Author | null>(null);
   const controller = useRef<AbortController | null>(null);
   const composer = useRef<HTMLDivElement>(null);
-  const attempt = useRef<{ body: string; photo?: string; replyToId?: number; clientId: string } | null>(null);
   const newestId = useRef<number | null>(null);
   const oldestId = useRef<number | null>(null);
   const inFlightReads = useRef(new Set<Map<number, ChatRow>>());
@@ -1019,17 +1048,16 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
     controller.current?.abort();
     newestId.current = null;
     oldestId.current = null;
-    attempt.current = null;
+    sendAttempts.delete(conversation);
     setUnavailable(true);
     setMessages(null);
-    setDraft('');
     setPhoto(null);
     setReplyToId(null);
     setJumpTarget(null);
     setEdit(null);
     refreshCrew();
     notify();
-  }, [refreshCrew, notify]);
+  }, [conversation, sendAttempts, refreshCrew, notify]);
 
   const readPage = useCallback(async (query: string, signal: AbortSignal) => {
     const changes = new Map<number, ChatRow>();
@@ -1080,7 +1108,6 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
     controller.current = lifetime;
     const { signal } = lifetime;
     setLoadingOlder(false);
-    setSending(false);
     let pending = false;
     let requested = false;
     let reconcileLoaded = oldestId.current !== null;
@@ -1278,19 +1305,29 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
     event.preventDefault();
     const body = draft;
     const signal = controller.current?.signal;
-    if (!verified || blocked || !canPost || (!body.trim() && !photo) || sending || !signal) return;
-    const attachment = photo?.slice(photoPrefix.length);
+    const sendSignal = sendLifetime.current?.signal;
+    if (!verified || blocked || !canPost || (!body.trim() && !photo) || sending || !signal || !sendSignal) return;
     const target = replyToId ?? undefined;
-    if (attempt.current?.body !== body || attempt.current?.photo !== attachment || attempt.current?.replyToId !== target) {
-      attempt.current = { body, photo: attachment, replyToId: target, clientId: newClientId() };
+    let attempt = sendAttempts.get(conversation);
+    if (attempt?.body !== body || attempt.photoKey !== photo?.key || attempt.replyToId !== target) {
+      attempt = { body, photoKey: photo?.key, replyToId: target, clientId: newClientId() };
+      sendAttempts.set(conversation, attempt);
     }
-    setSending(true);
+    setPendingSends(current => new Set(current).add(conversation));
     setSendError('');
     try {
-      await api(path, { method: 'POST', body: attempt.current, signal });
-      if (signal.aborted) return;
-      attempt.current = null;
-      setDraft('');
+      // A send can finish after leaving the thread. Only clear the draft that was sent.
+      await api(path, { method: 'POST', signal: sendSignal, body: {
+        body, photo: photo?.url.slice(photoPrefix.length), replyToId: target, clientId: attempt.clientId,
+      } });
+      if (sendSignal.aborted) return;
+      if (draftEntry) setDrafts(current => {
+        if (current.get(conversation) !== draftEntry) return current;
+        const next = new Map(current);
+        next.delete(conversation);
+        return next;
+      });
+      sendAttempts.delete(conversation);
       setPhoto(null);
       setReplyToId(null);
       notify();
@@ -1301,7 +1338,11 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
         else setSendError(message);
       }
     } finally {
-      if (!signal.aborted) setSending(false);
+      if (!sendSignal.aborted) setPendingSends(current => {
+        const next = new Set(current);
+        next.delete(conversation);
+        return next;
+      });
     }
   }
 
@@ -1313,7 +1354,7 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
     setPreparingPhoto(true);
     setPhotoError('');
     try {
-      setPhoto(await prepareChatPhoto(file));
+      setPhoto({ url: await prepareChatPhoto(file), key: Symbol() });
     } catch (error) {
       setPhotoError(requestError(error).message);
     } finally {
@@ -1380,7 +1421,7 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
       </div>
       {blocked && <p className="hint" role="status">Private messaging is blocked. You can still see your history and posts in Crew Chat and Announcements.</p>}
       {verified && !canPost && <p className="hint" role="status">Only admins can post announcements</p>}
-      {messages && !blocked && canPost && <ChatComposer draft={draft} setDraft={setDraft} photo={photo} setPhoto={setPhoto} send={send} sending={sending}
+      {messages && !blocked && canPost && <ChatComposer draft={draft} setDraft={setDraft} photo={photo?.url ?? null} removePhoto={() => setPhoto(null)} send={send} sending={sending}
         attachPhoto={() => photoInput.current?.click()} preparingPhoto={preparingPhoto} error={sendError || photoError}
         editor={composer} replyDraft={replyDraft} api={api} postComposerAction={postComposerAction} cancelReply={() => {
           setReplyToId(null);
@@ -1996,12 +2037,12 @@ type MentionPicker = {
   selectedHandle?: string;
 };
 
-function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, attachPhoto, preparingPhoto, error, crewChat, crewMembers, refreshCrew, isAdmin,
+function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, attachPhoto, preparingPhoto, error, crewChat, crewMembers, refreshCrew, isAdmin,
   editor, replyDraft, cancelReply, api, postComposerAction }: {
   draft: string;
   setDraft: (draft: string) => void;
   photo: string | null;
-  setPhoto: (photo: string | null) => void;
+  removePhoto: () => void;
   send: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   sending: boolean;
   attachPhoto: () => void;
@@ -2219,7 +2260,7 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, attachP
           <X aria-hidden="true" />
         </Button>
       </div>}
-      {photo && <div className="chat-photo-draft"><img src={photo} alt="Photo to send" /><Button variant="quiet" aria-label="Remove photo" title="Remove photo" disabled={sending} onClick={() => setPhoto(null)}><X aria-hidden="true" /></Button></div>}
+      {photo && <div className="chat-photo-draft"><img src={photo} alt="Photo to send" /><Button variant="quiet" aria-label="Remove photo" title="Remove photo" disabled={sending} onClick={removePhoto}><X aria-hidden="true" /></Button></div>}
       <div className="chat-composer-actions" ref={actions} onKeyDown={event => {
         if (!menuOpen || event.key !== 'Escape') return;
         event.preventDefault();
