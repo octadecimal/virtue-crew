@@ -6396,6 +6396,35 @@ app('admin Users pins both headers and usernames while single-line rows scroll w
   expect((await boundingBox(usernameHeader)).y).toBeCloseTo(scrollerTop);
   expect((await boundingBox(table.getByRole('rowheader', { name: 'scroll-test-29' }))).x).toBeCloseTo(pinned.x);
 
+  const mobileNav = page.getByRole('navigation', { name: 'Main navigation' });
+  const lastRowHeader = table.getByRole('rowheader', { name: 'scroll-test-29' });
+  for (const { width, height, pagePositions } of [
+    { width: 320, height: 800, pagePositions: [0, 1] },
+    { width: 390, height: 844, pagePositions: [0, 1] },
+    { width: 375, height: 667, pagePositions: [0, 1] },
+    { width: 540, height: 360, pagePositions: [1] },
+  ]) {
+    await page.setViewportSize({ width, height });
+    for (const pagePosition of pagePositions) {
+      const mobileScroll = await scroller.evaluate((element, pagePosition) => {
+        window.scrollTo(0, document.documentElement.scrollHeight * pagePosition);
+        element.scrollLeft = element.scrollWidth;
+        element.scrollTop = element.scrollHeight;
+        return { left: element.scrollLeft, top: element.scrollTop, page: window.scrollY };
+      }, pagePosition);
+      expect(mobileScroll.left).toBeGreaterThan(0);
+      expect(mobileScroll.top).toBeGreaterThan(0);
+      if (pagePosition) expect(mobileScroll.page).toBeGreaterThan(0);
+      else expect(mobileScroll.page).toBe(0);
+      const tableBounds = await boundingBox(scroller);
+      expect(tableBounds.y + tableBounds.height).toBeLessThanOrEqual((await boundingBox(mobileNav)).y);
+      expect(await lastRowHeader.evaluate(element => {
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      })).toBe(true);
+    }
+  }
+
   for (const [width, height] of [[2000, 1157], [1024, 600], [1024, 500]]) {
     await page.setViewportSize({ width, height });
     await expectNotificationWidths();

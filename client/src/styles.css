@@ -1648,6 +1648,11 @@
     padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
   }
 
+  .admin-users-scroll {
+    /* Reserve space for the Admin intro and fixed mobile navigation. */
+    max-height: min(70dvh, max(10rem, calc(100dvh - 24rem - env(safe-area-inset-bottom, 0px))));
+  }
+
   .chat-page {
     padding-bottom: 8px;
   }
