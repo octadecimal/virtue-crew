@@ -105,6 +105,14 @@ jobs:
           tar -xzf "$RUNNER_TEMP/virtue-crew.tar.gz" -C "$E2E_APP_DIR"
           npm run test:e2e
       - run: bash deploy/gce/test-activate-release.sh
+      - name: Test SQLite backup and restore
+        run: |
+          if ! command -v sqlite3 >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y sqlite3
+          fi
+          bash deploy/gce/test-database-backup.sh
+          node --test deploy/gce/test-backup-cloud.mjs
       - name: Test service network policy
         run: |
           if ! command -v nft >/dev/null; then
