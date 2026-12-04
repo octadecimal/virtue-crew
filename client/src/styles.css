@@ -1310,7 +1310,9 @@
   }
 
   .admin-users-scroll {
-    @apply relative mt-2 max-h-[70dvh] max-w-full overflow-auto overscroll-x-contain;
+    @apply relative mt-2 max-w-full overflow-auto overscroll-x-contain;
+    /* Leave room for the app header and footer when the page scrolls to the bottom. */
+    max-height: calc(min(70dvh, 100dvh - 16rem) / var(--shell-zoom, 1));
   }
 
   .admin-users-table {
@@ -1335,17 +1337,6 @@
 
   .admin-users-table thead th:first-child {
     @apply z-[3];
-  }
-
-  .admin-users-yes {
-    @apply bg-gray-300;
-  }
-
-  @media (forced-colors: active) {
-    .admin-users-yes {
-      forced-color-adjust: none;
-      background-color: CanvasText;
-    }
   }
 
   .invite-create {

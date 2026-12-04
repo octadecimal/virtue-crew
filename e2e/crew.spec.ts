@@ -6317,15 +6317,15 @@ app('admin Users pins both headers and usernames while single-line rows scroll w
   ]);
   const cells = (name: string) => table.getByRole('row').filter({ has: page.getByRole('rowheader', { name, exact: true }) }).getByRole('cell');
   await expect(cells(longUsername).nth(3)).toHaveAccessibleName('Yes');
-  await expect(cells(longUsername).nth(3)).toHaveCSS('background-color', 'rgb(209, 213, 219)');
+  await expect(cells(longUsername).nth(3).locator('svg')).toBeVisible();
   await expect(cells(username).nth(3)).toHaveAccessibleName('No');
-  await expect(cells(username).nth(3)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(cells(username).nth(3).locator('svg')).toHaveCount(0);
   const schedule = (name: string) => cells(name).nth(5);
   await expect(schedule(username)).toHaveAccessibleName('Yes');
-  await expect(schedule(username)).toHaveCSS('background-color', 'rgb(209, 213, 219)');
+  await expect(schedule(username).locator('svg')).toBeVisible();
   expect((await schedule(username).getByText('Yes', { exact: true }).boundingBox())?.width ?? 0).toBeLessThanOrEqual(1);
   await expect(schedule(longUsername)).toHaveAccessibleName('No');
-  await expect(schedule(longUsername)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(schedule(longUsername).locator('svg')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
   const scroller = page.getByRole('region', { name: 'Users table' });
@@ -6355,6 +6355,29 @@ app('admin Users pins both headers and usernames while single-line rows scroll w
   expect((await boundingBox(usernameHeader)).x).toBeCloseTo(pinned.x);
   expect((await boundingBox(usernameHeader)).y).toBeCloseTo(scrollerTop);
   expect((await boundingBox(table.getByRole('rowheader', { name: 'scroll-test-29' }))).x).toBeCloseTo(pinned.x);
+
+  for (const [width, height] of [[2000, 1157], [1024, 600], [1024, 500]]) {
+    await page.setViewportSize({ width, height });
+    const desktopScroll = await scroller.evaluate(element => {
+      element.scrollLeft = element.scrollWidth;
+      element.scrollTop = element.scrollHeight;
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      return { left: element.scrollLeft, top: element.scrollTop, page: window.scrollY };
+    });
+    expect(desktopScroll.left).toBeGreaterThan(0);
+    expect(desktopScroll.top).toBeGreaterThan(0);
+    expect(desktopScroll.page).toBeGreaterThan(0);
+    const topbar = await boundingBox(page.getByRole('banner'));
+    for (const header of [usernameHeader, headers.last()]) {
+      const bounds = await boundingBox(header);
+      expect(bounds.y).toBeGreaterThanOrEqual(topbar.y + topbar.height);
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(height);
+      expect(await header.evaluate(element => {
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      })).toBe(true);
+    }
+  }
 });
 
 app('an admin can check notification status and queue a test from a member card', async ({ app, page }) => {
@@ -6380,10 +6403,17 @@ app('an admin can check notification status and queue a test from a member card'
   const targetCells = page.getByRole('row', { name: /test-target/ }).getByRole('cell');
   await expect(targetCells.nth(4)).toHaveText('2');
   await expect(targetCells.nth(6)).toHaveAccessibleName('Yes');
-  await expect(targetCells.nth(6)).toHaveCSS('background-color', 'rgb(209, 213, 219)');
+  const checked = targetCells.nth(6).locator('svg');
+  await expect(checked).toBeVisible();
+  await expect(checked).toHaveClass(/lucide-square-check/);
+  await expect(checked).toHaveCSS('color', 'rgb(143, 215, 163)');
+  await expect(checked).toHaveAttribute('aria-hidden', 'true');
+  await expect(targetCells.nth(6)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(targetCells.nth(7)).toHaveAccessibleName('No');
-  await expect(targetCells.nth(7)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(targetCells.nth(7).locator('svg')).toHaveCount(0);
   await expect(targetCells.last()).toHaveAccessibleName('Yes');
+  await expect(page.getByText('Gray means yes. Blank means no.', { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/Each notification column reflects/)).toHaveCount(0);
   await expect(page.getByRole('row', { name: /e2e-admin/ }).getByRole('cell', { name: 'Yes', exact: true })).toHaveCount(0);
 
   await page.getByRole('link', { name: 'Members', exact: true }).click();

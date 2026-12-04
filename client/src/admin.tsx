@@ -2,6 +2,7 @@ import { useDialogViewport } from './dialog-viewport';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useHookstate } from '@hookstate/core';
+import { SquareCheck } from 'lucide-react';
 import { NavLink, useOutletContext } from 'react-router-dom';
 import type { ReminderKind } from './member-reminder';
 import { ActivityLog } from './activity-log';
@@ -340,7 +341,10 @@ function CreateUser() {
 
 function UserStatusCell({ enabled }: { enabled: boolean }) {
   const status = enabled ? 'Yes' : 'No';
-  return <td className={enabled ? 'admin-users-yes' : undefined} title={status}><span className="sr-only">{status}</span></td>;
+  return <td title={status}>
+    {enabled && <SquareCheck className="size-4 text-success" aria-hidden="true" />}
+    <span className="sr-only">{status}</span>
+  </td>;
 }
 
 function Users() {
@@ -351,9 +355,7 @@ function Users() {
       <h2>Users</h2>
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
-      {data && (data.length ? <>
-        <p className="hint mt-2 flex items-center gap-2"><span className="admin-users-yes size-3" aria-hidden="true" />Gray means yes. Blank means no.</p>
-        <p className="hint">Each notification column reflects whether at least one eligible device has it enabled. Quiet hours and mutes still apply.</p>
+      {data && (data.length ? (
         <div className="admin-users-scroll" role="region" aria-label="Users table" tabIndex={0}>
           <table className="admin-users-table">
             <thead><tr>
@@ -381,7 +383,7 @@ function Users() {
             </tr>)}</tbody>
           </table>
         </div>
-      </> : <p className="note mt-3">No users yet.</p>)}
+      ) : <p className="note mt-3">No users yet.</p>)}
     </section>
   );
 }
