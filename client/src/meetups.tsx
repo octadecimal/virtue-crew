@@ -1,12 +1,13 @@
 import { useDialogViewport } from './dialog-viewport';
 import { useHookstate, type State } from '@hookstate/core';
-import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, ChevronRight, Clock, Copy, Pencil, Plus, Share2, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, Check, ChevronRight, HelpCircle, Clock, Copy, Pencil, Plus, Share2, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MutableRefObject } from 'react';
 import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import { meetupDescriptionMaxLength, virtualMeetupWindow, type MeetupType } from '../../server/src/meetup-limits.ts';
 import { AddToCalendar } from './add-to-calendar';
 import { newClientId, requestError, requireJson, useAction, useResource, type ActionStatus, type ApiRequest } from './api';
 import type { AppContext, Member } from './app-types';
+import { CrewProfileDialog } from './crew-profile';
 import { BioReminder } from './bio-reminder';
 import { InstallReminder, useInstallReminder } from './install-reminder';
 import type { Availability } from './free-time';
@@ -29,7 +30,7 @@ type TimePreview = { total: number; count: number; organizerFits: boolean; impac
 type MeetupSuggestion = { start: string; end: string; count: number; impact?: ScheduleImpact | null };
 type TimeSuggestions = { total: number; responded: number; suggestions: MeetupSuggestion[] };
 type MeetupDetails = MeetupSummary & {
-  description: string | null; canManage: boolean;
+  description: string | null; canManage: boolean; attendees?: Record<Rsvp, { id?: number; displayName: string }[]>;
   rsvpTally?: { canMakeIt: number; maybe: number; cantMakeIt: number; awaitingReply: number };
 };
 type ScheduleSettings = { startDate: string; endDate: string; durationMinutes: number; planningTimeZone: string };
@@ -451,7 +452,8 @@ export function Meetup() {
 }
 
 function MeetupPage({ id }: { id?: string }) {
-  const { api, member, crew, showSaveSuccess } = useOutletContext<AppContext>();
+  const { api, member, crew, chat, setMember, showSaveSuccess } = useOutletContext<AppContext>();
+  const [profile, setProfile] = useState<{ person: { id: number; displayName: string }; trigger: HTMLButtonElement } | null>(null);
   const resource = useMeetupResource<MeetupDetails>(id);
   const { path, data, error, errorStatus, refresh } = resource;
   const meetup = errorStatus === 404 ? null : data;
@@ -462,6 +464,7 @@ function MeetupPage({ id }: { id?: string }) {
   const update = useAction();
   const navigate = useNavigate();
   const confirmed = meetup?.confirmedStart;
+  const attendees = meetup?.attendees;
   const confirmedDate = confirmed && zonedInput(confirmed).date;
   const isOrganizer = member.id === meetup?.organizerId;
   const now = useMeetupNow();
@@ -529,11 +532,6 @@ function MeetupPage({ id }: { id?: string }) {
               path={path} meetup={meetup} action={update} choosingReplacement={choosingReplacement}
               api={api} onPropose={proposeTime} onConfirm={confirmTime} />
           : <InviteeMeetup meetup={meetup} resource={resource} />}
-      {completed && <section className="panel mt-5" aria-labelledby="meet-again-title">
-        <h2 id="meet-again-title">Plan Another Meetup</h2>
-        <p className="subtitle mt-1">Start with the same details and choose a new date.</p>
-        <Link to={`/meetups/new?duplicate=${meetup.id}&again=1`} className="button primary mt-3 w-full">Meet Again</Link>
-      </section>}
       <div className="mt-3">
         <div className="flex gap-1.5">
           {!confirmed && <Link to="/free-time" className="button meetup-action"><Clock size={14} aria-hidden="true" className="shrink-0" />My Free Time</Link>}
@@ -556,6 +554,39 @@ function MeetupPage({ id }: { id?: string }) {
         </div>
         <Feedback action={copyLink} className="mt-4 w-full empty:hidden" showPending={false} />
       </div>
+      {attendees && <section className="mt-6" aria-labelledby="meetup-responses-title">
+        <h2 id="meetup-responses-title">Crew responses</h2>
+        <p className="hint mt-1">For the current meetup time.</p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          {([
+            ['yes', 'Attending', Check, 'text-success'],
+            ['maybe', 'Maybe', HelpCircle, 'text-[#f6ca7a]'],
+            ['no', 'Can’t', X, 'text-error'],
+          ] as const).map(([answer, label, Icon, color]) => <div key={answer} className="min-w-0 rounded-xl border border-border bg-card p-4">
+            <div className={`flex items-center gap-2 ${color}`}>
+              <Icon size={16} aria-hidden="true" />
+              <h3>{label}</h3>
+              <span className="ml-auto rounded-full bg-background px-2 py-0.5 text-xs font-semibold">{attendees[answer].length}</span>
+            </div>
+            {attendees[answer].length > 0
+              ? <ul className="mt-3 space-y-[4px] text-sm">{attendees[answer].map(({ id, displayName }, index) => <li key={index} className="flex min-h-[28px] items-center break-words">
+                  {id === undefined ? displayName : <button type="button" className="text-link min-h-[28px] min-w-0 break-words text-left"
+                    onClick={event => setProfile({ person: { id, displayName }, trigger: event.currentTarget })}>{displayName}</button>}
+                </li>)}</ul>
+              : <p className="hint mt-3">No replies yet.</p>}
+          </div>)}
+        </div>
+      </section>}
+      {profile && <CrewProfileDialog author={profile.person} api={api} viewerId={member.id} setMember={setMember} updates={chat.updates}
+        onClose={() => {
+          setProfile(null);
+          if (profile.trigger.isConnected) profile.trigger.focus({ preventScroll: true });
+        }} />}
+      {completed && <section className="panel mt-5" aria-labelledby="meet-again-title">
+        <h2 id="meet-again-title">Plan Another Meetup</h2>
+        <p className="subtitle mt-1">Start with the same details and choose a new date.</p>
+        <Link to={`/meetups/new?duplicate=${meetup.id}&again=1`} className="button primary mt-3 w-full">Meet Again</Link>
+      </section>}
       <footer className="footer">
         <strong>Only invited crew members can open this meetup.</strong>
         {!confirmed && <p className="mt-1">Exact saved hours stay private.</p>}

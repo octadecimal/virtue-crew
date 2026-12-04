@@ -1,11 +1,11 @@
 import { Mail, MessageCircle, Phone } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef } from 'react';
 import { Link, type LinkProps } from 'react-router-dom';
 import { requireJson, useAction, useResource } from './api';
 import type { ApiRequest } from './api';
 import type { BlockState, CrewMember, Member, SetMember } from './app-types';
 import { sobrietyDuration } from './time';
-import { ConfirmAction, Feedback, Setting } from './ui';
+import { Avatar, Button, ConfirmAction, Feedback, Loading, RequestError, Setting } from './ui';
 
 const contactLabels = [['phone', 'phone number'], ['email', 'email address']] as const;
 const sobrietyDateFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', dateStyle: 'long' });
@@ -153,4 +153,49 @@ export function PrivateMessage({ person, viewerId, onClick }: { person: Pick<Cre
   return <Link to={`/chat/dm/${person.id}`} className="button primary mt-4 w-full" onClick={onClick}>
     <MessageCircle size={16} aria-hidden="true" />Send Private Message
   </Link>;
+}
+
+export function CrewProfileDialog({ author, api, viewerId, peerId, setMember, updates, onClose }: {
+  author: Pick<CrewMember, 'id' | 'displayName'>; api: ApiRequest; viewerId: number; peerId?: string;
+  setMember: SetMember; updates: EventTarget; onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  const { data, error, errorStatus, refresh, refreshing } = useCrewProfile(author.id, api, updates);
+  const profile = error ? null : data;
+
+  useLayoutEffect(() => {
+    if (dialog.current && !dialog.current.open) dialog.current.showModal();
+  }, []);
+
+  return (
+    <dialog className="dialog overscroll-contain" ref={dialog} aria-labelledby={title} onClose={onClose}
+      onClick={event => {
+        if (event.target !== event.currentTarget) return;
+        const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) {
+          event.currentTarget.close();
+        }
+      }}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="member-heading min-h-11">
+          <Avatar displayName={profile?.displayName ?? author.displayName} photoUrl={profile?.photoUrl} className="profile-avatar" />
+          <h2 id={title} className="min-w-0 break-words text-lg">{profile?.displayName ?? author.displayName}</h2>
+        </div>
+        <Button variant="quiet" className="shrink-0" onClick={() => dialog.current?.close()}>Close</Button>
+      </div>
+      {error && <RequestError onRetry={errorStatus === 404 ? undefined : refresh}>{error}</RequestError>}
+      {!data && !error && <Loading />}
+      {profile && (
+        <>
+          <PrivateMessage person={profile} viewerId={viewerId} onClick={event => {
+            if (String(profile.id) === peerId) event.preventDefault();
+            dialog.current?.close();
+          }} />
+          <CrewProfileDetails person={profile} heading="h3" api={api} viewerId={viewerId} setMember={setMember}
+            refresh={refresh} refreshing={refreshing} />
+        </>
+      )}
+    </dialog>
+  );
 }

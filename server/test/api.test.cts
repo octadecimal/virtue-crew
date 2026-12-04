@@ -115,6 +115,88 @@ function messageBody(message: ResponseOf<ChatController['history']>[number]) {
 const adminCredentials = { username: 'crew-admin', password: 'admin-test-password' };
 const peerPassword = 'peer-test-password';
 
+test('meetup attendance migration enables names for existing members and defaults new members on', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-attendance-migration-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'crew.sqlite');
+  const legacy = await new DataSource({
+    type: 'better-sqlite3', database: path, migrationsRun: true,
+    migrations: Object.values(migrationTypes).filter(migration => Number(migration.name.slice(-13)) < 1760000000031),
+  }).initialize();
+  try {
+    await legacy.query("INSERT INTO members(username, display_name, password_hash) VALUES ('legacy', 'Legacy', '')");
+  } finally {
+    await legacy.destroy();
+  }
+  const upgraded = await openDatabase(path);
+  try {
+    await upgraded.run(async db => {
+      assert.deepEqual(await db.query('SELECT show_meetup_attendance FROM members'), [{ show_meetup_attendance: 1 }]);
+      assert.deepEqual(await db.query("INSERT INTO members(username, display_name, password_hash) VALUES ('new', 'New', '') RETURNING show_meetup_attendance"),
+        [{ show_meetup_attendance: 1 }]);
+    });
+  } finally {
+    await upgraded.onApplicationShutdown();
+  }
+});
+
+test('meetup attendance privacy defaults on and requires a persisted boolean', async t => {
+  const { call, admin } = await fixture(t);
+  const { cookie } = await register(call, await invite(call, admin), 'attendance-member');
+  const setting = (data: ResponseOf<MemberController['me']>) => data.showMeetupAttendance;
+  assert.equal(setting((await call('/me', { cookie: admin })).data), true);
+  assert.equal(setting((await call('/me', { cookie })).data), true);
+  for (const invalid of [0, 1, 'false', null, [], {}]) {
+    assert.equal((await call('/me', { method: 'PATCH', cookie, body: { showMeetupAttendance: invalid } })).status, 400);
+  }
+  assert.equal((await call('/me', { method: 'PATCH', cookie, body: { showMeetupAttendance: false } })).status, 200);
+  assert.equal(setting((await call('/me', { cookie })).data), false);
+  await call('/me', { method: 'PATCH', cookie, body: { aboutMe: 'Still private' } });
+  assert.equal(setting((await call('/me', { cookie })).data), false);
+  assert.equal((await call('/me', { method: 'PATCH', cookie, body: { showMeetupAttendance: true } })).status, 200);
+  assert.equal(setting((await call('/me', { cookie })).data), true);
+});
+
+test('meetup attending lists expose only sanitized names for the organizer and active current replies', async t => {
+  const { call, admin, path: databasePath } = await fixture(t);
+  const db = await openDatabase(databasePath);
+  try {
+    await db.run(async sql => {
+      for (const name of ['Zulu', 'Hidden attendee', 'Maybe attendee', 'No attendee', 'Stale attendee', 'Inactive attendee']) {
+        await sql.query('INSERT INTO members(username, display_name, password_hash) VALUES (?, ?, ?)', [name, name, '']);
+      }
+    });
+    const { data: meetup } = await call('/meetups', { method: 'POST', cookie: admin,
+      body: { title: 'Attendance', startDate: '2027-01-01', endDate: '2027-01-01', durationMinutes: 60 } });
+    const path = `/meetups/${meetup.id}` as const;
+    const attending = async () => (await call(path, { cookie: admin })).data.attendees;
+    assert.deepEqual(await attending(), { yes: [{ id: 1, displayName: 'crew-admin' }], maybe: [], no: [] });
+    await db.run(async sql => {
+      await sql.query('UPDATE meetups SET proposal_version = 2, proposed_start = ? WHERE id = ?', [Date.parse('2027-01-01T20:00:00Z'), meetup.id]);
+      for (const [memberId, version, answer] of [[1, 2, 'yes'], [2, 2, 'yes'], [3, 2, 'yes'], [4, 2, 'maybe'], [5, 2, 'no'], [6, 1, 'yes'], [7, 2, 'yes']]) {
+        await sql.query('INSERT INTO meetup_rsvps(meetup_id, member_id, proposal_version, answer) VALUES (?, ?, ?, ?)', [meetup.id, memberId, version, answer]);
+      }
+      await sql.query('UPDATE members SET active = 0 WHERE id = 7');
+      await sql.query('UPDATE members SET show_meetup_attendance = 0 WHERE id = 3');
+    });
+    assert.deepEqual(await attending(), { yes: [{ displayName: 'Crew member' }, { id: 1, displayName: 'crew-admin' }, { id: 2, displayName: 'Zulu' }], maybe: [{ id: 4, displayName: 'Maybe attendee' }], no: [{ id: 5, displayName: 'No attendee' }] });
+    await db.run(sql => sql.query('UPDATE members SET show_meetup_attendance = 0 WHERE id IN (4, 5)'));
+    assert.equal((await call('/me', { method: 'PATCH', cookie: admin, body: { showMeetupAttendance: false } })).status, 200);
+    assert.deepEqual(await attending(), { yes: [{ displayName: 'Crew member' }, { displayName: 'Crew member' }, { id: 2, displayName: 'Zulu' }], maybe: [{ displayName: 'Crew member' }], no: [{ displayName: 'Crew member' }] });
+    const detail = (await call(path, { cookie: admin })).data;
+    assert.equal(detail.organizerName, 'crew-admin');
+    assert.deepEqual(detail.rsvpTally, { canMakeIt: 2, maybe: 1, cantMakeIt: 1, awaitingReply: 1 });
+    await db.run(sql => sql.query('UPDATE meetups SET confirmed_start = proposed_start WHERE id = ?', [meetup.id]));
+    assert.deepEqual(await attending(), { yes: [{ displayName: 'Crew member' }, { displayName: 'Crew member' }, { id: 2, displayName: 'Zulu' }], maybe: [{ displayName: 'Crew member' }], no: [{ displayName: 'Crew member' }] });
+    const viewer = (await register(call, await invite(call, admin), 'attendance-viewer')).cookie;
+    const visible = (await call(path, { cookie: viewer })).data;
+    assert.deepEqual(visible.attendees, await attending());
+    assert.equal(Object.hasOwn(visible, 'rsvpTally'), false);
+  } finally {
+    await db.onApplicationShutdown();
+  }
+});
+
 async function seedLegacyAdmin(db: import('typeorm').DataSource) {
   const { username, password } = adminCredentials;
   await db.query('INSERT INTO members(username, password_hash, display_name, is_admin) VALUES (?, ?, ?, 1)',
@@ -1225,7 +1307,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
         ...member, setup_required: 0, setup_step: 0, setup_skipped_free_time: 0, setup_name_pending: 0,
         setup_on_next_open: 0, setup_at_crew_code: 0, last_active_at: null, mention_handle: member.id === 1 ? 'root' : 'alex',
         notification_prompt_at: null, home_time_zone: legacyTimeZone, chat_read_baseline: 1,
-        sobriety_date: null, show_sobriety_date: 1, celebrate_sobriety_milestones: 1,
+        sobriety_date: null, show_sobriety_date: 1, celebrate_sobriety_milestones: 1, show_meetup_attendance: 1,
       }));
       const expectedMessages = legacyMessages.map(message => ({
         ...message, edited_at: null, deleted_at: null, deleted_by_name: null, original_body_hash: null, kind: 'message',
@@ -1313,7 +1395,8 @@ test('upgrading chat and released databases applies only their missing migration
   const pollVisibilityRelease = [...pollsRelease, pollVisibility];
   const pollsAndAnnouncementsRelease = [...pollsRelease, chatAnnouncements, pollVisibility];
   const combinedRelease = [...androidTiming, chatPolls, chatAnnouncements, pollVisibility];
-  const current = [...combinedRelease, 'SobrietyMilestones1760000000030'];
+  const sobrietyRelease = [...combinedRelease, 'SobrietyMilestones1760000000030'];
+  const current = [...sobrietyRelease, 'MeetupAttendancePrivacy1760000000031'];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -1321,7 +1404,7 @@ test('upgrading chat and released databases applies only their missing migration
     [...released, joinNotices, activity, mentions, photos, reactions], [...released, joinNotices, activity, lastActive], masterMigrations.slice(0, -1), masterMigrations,
     recent, scheduleRelease, chatRepliesRelease, preview, deviceCheckinRelease, masterRelease, featurePreview,
     boundariesRelease, timingRelease, announcementRelease, androidPreview, androidTiming, androidRelease,
-    pollsRelease, pollVisibilityRelease, pollsAndAnnouncementsRelease, combinedRelease, current,
+    pollsRelease, pollVisibilityRelease, pollsAndAnnouncementsRelease, combinedRelease, sobrietyRelease, current,
     [...activityRelease, legacyReminders]]) {
     const missing = current.filter(name => !applied.includes(name));
     const hasLegacyReminders = applied.includes(legacyReminders);
@@ -1707,6 +1790,7 @@ test('invite claims are atomic and directory responses respect profile sharing',
     emailMemberIds: [],
     shareChat: false,
     sobrietyDate: null,
+    showMeetupAttendance: true,
     showSobrietyDate: true,
     celebrateSobrietyMilestones: true,
     homeTimeZone: legacyTimeZone,
