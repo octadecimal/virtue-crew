@@ -1334,6 +1334,63 @@ app('chat renders Markdown after sending and preserves the source when editing',
   await expect(codeRow.locator('pre code')).toHaveText('@all\necho hi\ndone');
 });
 
+app('announcement links use the app router for Virtue Crew and open external sites in a new tab', async ({ app, page, context }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const github = 'https://github.com/octadecimal/virtue-crew';
+  const body = [
+    '[Profile Privacy](https://www.virtue-crew.com:443/profile?from=announcement#privacy "Privacy settings")',
+    '[Bare domain](http://virtue-crew.com:80/crew)',
+    `[Current origin](${origin}/crew)`,
+    '[Root relative](/profile#privacy)',
+    `[GitHub](${github})`,
+    '[Spoof](https://www.virtue-crew.com.example.test/profile)',
+    '[Nondefault port](https://virtue-crew.com:444/profile)',
+    '[Credentials](https://user:pass@virtue-crew.com/profile)',
+    '[Scheme relative](//example.test/profile)',
+    '[Ambiguous path](https://virtue-crew.com//example.test/profile)',
+    '[Unsafe](javascript:alert(1))',
+  ].join('\n');
+  await expect(await context.request.post(`${origin}/api/chat/announcements/messages`, {
+    data: { body, clientId: 'announcement-links' },
+  })).toBeOK();
+  const announcements = `${origin}/chat/announcements`;
+  await page.goto(announcements);
+  const history = page.getByRole('log');
+  const link = (name: string) => history.getByRole('link', { name, exact: true });
+  const privacy = link('Profile Privacy');
+  await expect(privacy).toHaveAttribute('href', '/profile?from=announcement#privacy');
+  await expect(privacy).toHaveAttribute('title', 'Privacy settings');
+  for (const [label, path] of [['Bare domain', '/crew'], ['Current origin', '/crew'], ['Root relative', '/profile#privacy']]) {
+    await expect(link(label)).toHaveAttribute('href', path);
+    await expect(link(label)).not.toHaveAttribute('target', '_blank');
+  }
+  for (const [label, href] of [['GitHub', github], ['Spoof', 'https://www.virtue-crew.com.example.test/profile'], ['Nondefault port', 'https://virtue-crew.com:444/profile']]) {
+    await expect(link(label)).toHaveAttribute('href', href);
+    await expect(link(label)).toHaveAttribute('target', '_blank');
+    await expect(link(label)).toHaveAttribute('rel', 'noopener noreferrer');
+  }
+  for (const label of ['Credentials', 'Scheme relative', 'Ambiguous path', 'Unsafe']) {
+    await expect(history).toContainText(label);
+    await expect(link(label)).toHaveCount(0);
+  }
+
+  await context.route(github, route => route.fulfill({ body: 'GitHub destination' }));
+  const popup = page.waitForEvent('popup');
+  await link('GitHub').click();
+  const external = await popup;
+  await expect(external).toHaveURL(github);
+  await expect(page).toHaveURL(announcements);
+  await external.close();
+
+  await page.evaluate(() => { document.documentElement.dataset.linkTest = 'same document'; });
+  await privacy.click();
+  await expect(page).toHaveURL(`${origin}/profile?from=announcement#privacy`);
+  await expect(page.getByRole('tab', { name: 'Privacy', selected: true })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-link-test', 'same document');
+  expect(context.pages()).toEqual([page]);
+});
+
 app('chat links URLs alongside mentions and keeps shared meetup cards current', async ({ app, page, context, appBrowser }) => {
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
