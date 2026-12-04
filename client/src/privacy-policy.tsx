@@ -10,13 +10,13 @@ export function PrivacyPolicy() {
       <div className="space-y-6">
         <p>Virtue Crew is free and open source under the MIT License. You can <a className="text-link" href="https://github.com/octadecimal/virtue-crew">review the source code on GitHub</a>. Contributions are welcome.</p>
         <section className="space-y-2">
-          <h2>Community privacy</h2>
+          <h2 className="text-primary">Community privacy</h2>
           <p>What’s said in the crew stays in the crew. That goes for who’s here, too. Before you tell anyone outside the crew that you saw a member here or at a meetup, ask that member’s permission.</p>
           <p>Your own story is yours to share. Before repeating someone else’s words, forwarding a message, sharing a screenshot, or passing along a phone number, ask the person first. That care applies in direct messages, Crew Chat, and Announcements.</p>
         </section>
         <section className="space-y-4">
           <div className="space-y-2">
-            <h2>Data privacy</h2>
+            <h2 className="text-primary">Data privacy</h2>
             <p>Virtue Crew is an independent, invite-only community. The app stores your data in a database on its server.</p>
             <p>Invitation links can be used once and expire after seven days. Administrators can see the name entered for an invite, who created it, when it expires, its status, and which account used it.</p>
           </div>
@@ -78,13 +78,13 @@ export function PrivacyPolicy() {
           </div>
         </section>
         <section className="space-y-2">
-          <h2>Privacy limitations</h2>
+          <h2 className="text-primary">Privacy limitations</h2>
           <p>Invites limit who can join. Members can still copy or share what they see. Changing your settings or deleting your account cannot recall screenshots, messages, or other copies someone already saved.</p>
           <p>Direct messages are not end-to-end encrypted. Someone with access to the app’s database can read them.</p>
         </section>
         <p>If you’re unsure about sharing something, you’re welcome to leave it out. You can still be part of the crew.</p>
         <section className="space-y-2">
-          <h2>Privacy contact</h2>
+          <h2 className="text-primary">Privacy contact</h2>
           <p>For privacy questions about Virtue Crew, email <a className="text-link" href={`mailto:${privacyEmail}`}>{privacyEmail}</a>.</p>
         </section>
       </div>
