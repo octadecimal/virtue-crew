@@ -160,7 +160,7 @@ export async function clearDeviceNotifications() {
   ]);
 }
 
-export function useNotifications(api: ApiRequest, memberId: number, active = true, onSaved?: () => void) {
+export function useNotifications(api: ApiRequest, memberId: number, showSaveSuccess: (message: string) => void, active = true) {
   const [android, setAndroid] = useState<{ available: boolean; bindingId?: string; permissionWarning: string }>();
   const webUnavailable = active && !isAndroid ? pushUnavailable() : '';
   const unavailable = active && android?.available === false ? androidNotificationsUnavailable : webUnavailable;
@@ -249,6 +249,14 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
     if (!device && !android) return;
     change.run(async () => {
       setChangedCategory(category);
+      function confirmPreferenceSave(categories: NotificationCategory[]) {
+        if (!enabled && !categories.length) {
+          timingAction.clear();
+          showSaveSuccess('Notifications are off. Timing was reset.');
+        } else {
+          showSaveSuccess('Notification settings saved.');
+        }
+      }
       if (android) {
         try {
           const saved = await saveAndroidPreference<NotificationCategory>(api, memberId, category, enabled, android.bindingId);
@@ -256,12 +264,7 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
             setCategories(current => current.filter(category => saved.categories.includes(category)));
             setTiming(saved.timing ?? defaultTiming);
           }
-          if (!enabled && !saved.categories.length) {
-            timingAction.clear();
-            return 'Notifications are off. Timing was reset.';
-          }
-          onSaved?.();
-          return '';
+          confirmPreferenceSave(saved.categories);
         } finally {
           setRevision(value => value + 1);
         }
@@ -279,7 +282,7 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
           applicationServerKey: device.publicKey,
         });
       }
-      if (!subscription && category === 'all' && !enabled) return '';
+      if (!subscription && category === 'all' && !enabled) return;
       if (!subscription) throw new Error('This browser has no active notification subscription.');
       if (subscription !== device.subscription) setDevice({ ...device, subscription });
       const saved = requireJson(await api<NotificationStatus>('/notifications/preferences', {
@@ -288,16 +291,11 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
       }));
       setCategories(saved.categories);
       setTiming(saved.timing ?? defaultTiming);
-      if (!enabled && !saved.categories.length) {
-        timingAction.clear();
-        return 'Notifications are off. Timing was reset.';
-      }
-      onSaved?.();
-      return '';
-    }, message => message ?? '');
+      confirmPreferenceSave(saved.categories);
+    });
   }
 
-  function saveTiming(update: TimingUpdate, feedback: string) {
+  function saveTiming(update: TimingUpdate, message: string) {
     if (!subscription && !bindingId) return;
     timingAction.run(async () => {
       lastTimingUpdate.current = update;
@@ -306,7 +304,8 @@ export function useNotifications(api: ApiRequest, memberId: number, active = tru
         body: { endpoint: subscription?.endpoint, ...update },
       }));
       setTiming(saved.timing ?? defaultTiming);
-    }, feedback);
+      showSaveSuccess(message);
+    });
   }
 
   function saveSchedule() {
@@ -420,7 +419,7 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
             {timesError && <p id={checkinErrorId} className="text-sm text-error" role="alert">{timesError}</p>}
           </div>}
         </div>)}
-        <div role="group" aria-label="Notification Timing" className="mt-4"
+        <div role="group" aria-label="Notification Timing" className="mt-8"
           data-release-editing={timingDirty || timingAction.pending || undefined}>
           <GroupHeading className="mb-2 text-primary">Notification Timing</GroupHeading>
           <div className="space-y-3 border-t border-border [&>.setting]:border-t-0">
@@ -455,7 +454,7 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
                 </time> ({zone})</p>}
               </div>
             </div>
-            {(timingAction.pending || timingAction.error || timingAction.feedback) && <Feedback action={timingAction} />}
+            {(timingAction.pending || timingAction.error) && <Feedback action={timingAction} />}
             {scheduleFailed && <Button variant="quiet" disabled={timingDisabled} onClick={saveSchedule}>Retry timing save</Button>}
           </div>
         </div>

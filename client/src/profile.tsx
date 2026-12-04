@@ -92,7 +92,7 @@ export function Profile() {
   const viewportRef = useDialogViewport();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
-  const notifications = useNotifications(api, member.id, true, () => showSaveSuccess('Notification settings saved.'));
+  const notifications = useNotifications(api, member.id, showSaveSuccess);
   const photoAction = useAction();
   const [draftPhoto, setDraftPhoto] = useState<DraftPhoto>();
   const [nameEdited, setNameEdited] = useState(false);

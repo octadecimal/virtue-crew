@@ -17,7 +17,7 @@ import { useReminderDismissal } from './reminders';
 import { InstallReminder, useInstallReminder } from './install-reminder';
 import { photoPrefix, photoTypes } from './profile-photo';
 import { dateRange, localTimestamp } from './time.ts';
-import { Avatar, Button, ConfirmAction, Feedback, Loading, openDialogs, RequestError } from './ui';
+import { Avatar, Button, ConfirmAction, Feedback, Loading, openDialogs, RequestError, useSaveToast } from './ui';
 
 const pageSize = 50;
 const maxMessageLength = 2000;
@@ -99,6 +99,7 @@ type ChatContext = {
   viewerId: number;
   isAdmin: boolean;
   setMember: SetMember;
+  showSaveSuccess: AppContext['showSaveSuccess'];
   dismissActionsHint: () => void;
   announcement: boolean;
   summary?: Partial<ChatSummary>;
@@ -317,7 +318,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
 }
 
 export function Chat() {
-  const { chat, crew, member, setMember, focusContent } = useOutletContext<AppContext>();
+  const { chat, crew, member, setMember, focusContent, showSaveSuccess } = useOutletContext<AppContext>();
   const { chatApi, connected, verified, historyRevision, updates, overview, error, refresh, drafts } = chat;
   const { id: memberId, isAdmin } = member;
   const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
@@ -407,7 +408,7 @@ export function Chat() {
         {!announcement && <ChatReminder api={chatApi} member={member} onDismiss={focusContent} showActionsHint={showActionsHint}
           dismissActionsHint={dismissActionsHint} />}
         <Outlet context={{ api: chatApi, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId: memberId,
-          isAdmin, setMember, dismissActionsHint, announcement, draftSession: chat,
+          isAdmin, setMember, showSaveSuccess, dismissActionsHint, announcement, draftSession: chat,
           summary: announcement ? overview?.announcements : peerId ? existingThread : overview?.crew } satisfies ChatContext} />
       </div>
     </div>
@@ -679,13 +680,13 @@ function ChatReminder({ api, member, onDismiss, showActionsHint, dismissActionsH
 export function ChatConversation() {
   const { memberId } = useParams();
   const { api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId, isAdmin,
-    dismissActionsHint, summary, announcement, draftSession, setMember } = useOutletContext<ChatContext>();
+    dismissActionsHint, summary, announcement, draftSession, setMember, showSaveSuccess } = useOutletContext<ChatContext>();
   const conversation = memberId ? `dm/${encodeURIComponent(memberId)}` : announcement ? 'announcements' : 'crew';
   const path = `/chat/${conversation}/messages`;
   return <ChatThread key={`${viewerId}:${path}`} conversation={conversation} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
     historyRevision={historyRevision} verified={verified} settings={settings} viewerId={viewerId} peerId={memberId} isAdmin={isAdmin} crewMembers={crewMembers}
     dismissActionsHint={dismissActionsHint} summary={summary} announcement={announcement}
-    draftSession={draftSession} setMember={setMember} />;
+    draftSession={draftSession} setMember={setMember} showSaveSuccess={showSaveSuccess} />;
 }
 
 function quoteOf(message: Message): ReplyQuote {
@@ -898,7 +899,7 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
 }
 
 function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId, peerId, isAdmin,
-  dismissActionsHint, summary, announcement, draftSession, setMember }: ChatContext & {
+  dismissActionsHint, summary, announcement, draftSession, setMember, showSaveSuccess }: ChatContext & {
     conversation: string; path: string; peerId?: string;
   }) {
   const [messages, setMessages] = useState<ChatRow[] | null>(null);
@@ -930,6 +931,8 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const sending = draftSession.pendingSends.has(conversation);
   const [unavailable, setUnavailable] = useState(false);
   const [author, setAuthor] = useState<Author | null>(null);
+  // A profile save can briefly hide the thread while chat revalidates the session.
+  const profileToast = useSaveToast();
   const controller = useRef<AbortController | null>(null);
   const composer = useRef<HTMLDivElement>(null);
   const newestId = useRef<number | null>(null);
@@ -1403,9 +1406,13 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                       message={message} photo={photos.get(message.senderId)} viewerId={viewerId} isAdmin={isAdmin}
                       meetup={message.meetupId === undefined || meetups.error ? undefined : meetupCards.get(message.meetupId)}
                       meetupLoading={showMeetups && !meetups.data && !meetups.error} global={!peerId} canPost={canPost}
-                      onAuthor={setAuthor} mutate={mutate} reactToMessage={reactToMessage} changePoll={changePoll} onSheetOpen={dismissActionsHint}
+                      onAuthor={author => { profileToast.setNotice(null); setAuthor(author); }}
+                      mutate={mutate} reactToMessage={reactToMessage} changePoll={changePoll} onSheetOpen={dismissActionsHint}
                       onReply={startReply} onJumpToReply={jumpToReply} sending={sending} blocked={blocked}
-                      report={async reason => { await api(`${path}/${message.id}/report`, { method: 'POST', body: { reason } }); }}
+                      report={async reason => {
+                        await api(`${path}/${message.id}/report`, { method: 'POST', body: { reason } });
+                        showSaveSuccess('Report submitted.');
+                      }}
                       edit={editingId === message.id ? edit : null} setEdit={setEdit} />
                   )}
                 </Fragment>;
@@ -1429,6 +1436,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
         }}
         crewChat={!peerId} crewMembers={crewMembers} refreshCrew={refreshCrew} isAdmin={isAdmin} />}
       {author && <CrewProfileDialog author={author} api={api} viewerId={viewerId} peerId={peerId} setMember={setMember} updates={updates}
+        saveToast={profileToast}
         onClose={() => {
           setAuthor(null);
           const trigger = author.trigger.isConnected ? author.trigger : history.current;
@@ -1546,7 +1554,6 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
   const recordReason = global && !owned && isAdmin;
   const reason = useRef<HTMLSelectElement>(null);
   const [action, setAction] = useState<'sheet' | 'picker' | 'reactions' | 'delete' | 'report' | null>(null);
-  const [reported, setReported] = useState(false);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [reactionError, setReactionError] = useState('');
@@ -1671,7 +1678,6 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
     try {
       if (active === 'report') {
         await report(String(new FormData(event.currentTarget).get('reportReason') ?? ''));
-        setReported(true);
       } else if (editing) await mutate(id, 'PATCH', { body });
       else await mutate(id, 'DELETE', recordReason ? { reason: reason.current?.value } : undefined);
       dialog.current?.close();
@@ -1794,7 +1800,6 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
         </div>
       )}
       {reactionError && actionable && !picking && <div className="text-error" role="alert">{reactionError}</div>}
-      {reported && <p className="hint" role="status">Report submitted.</p>}
       {(picking || viewing || deleting || reporting) && (
         <dialog ref={element => { dialog.current = element; viewportRef(reporting || (deleting && recordReason) ? element : null); }} className={`dialog chat-action-dialog${reporting || (deleting && recordReason) ? ' form-dialog' : ''}${sheet ? ' chat-action-sheet' : active === 'picker' ? ' chat-reaction-picker' : ''}`}
           role={deleting ? 'alertdialog' : 'dialog'} aria-labelledby={heading} aria-describedby={deleting || reporting ? excerpt : undefined}

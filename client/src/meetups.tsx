@@ -15,7 +15,7 @@ import { ConfirmModeration } from './moderation';
 import { isAndroid, nativeResume, openExternal, urls } from './native';
 import { useRandomReminder, useReminderDismissal } from './reminders';
 import { canonicalTimeZone, dateRange, durationLabel, localTimestamp, meetupDate, meetupHours, zonedInput, zonedInstants } from './time.ts';
-import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError } from './ui';
+import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError, useSaveToast } from './ui';
 
 type Rsvp = 'yes' | 'maybe' | 'no';
 const meetupTypeLabels: Record<MeetupType, string> = { inPerson: 'In Person', virtual: 'Virtual' };
@@ -454,6 +454,7 @@ export function Meetup() {
 function MeetupPage({ id }: { id?: string }) {
   const { api, member, crew, chat, setMember, showSaveSuccess } = useOutletContext<AppContext>();
   const [profile, setProfile] = useState<{ person: { id: number; displayName: string }; trigger: HTMLButtonElement } | null>(null);
+  const profileToast = useSaveToast();
   const resource = useMeetupResource<MeetupDetails>(id);
   const { path, data, error, errorStatus, refresh } = resource;
   const meetup = errorStatus === 404 ? null : data;
@@ -569,13 +570,17 @@ function MeetupPage({ id }: { id?: string }) {
             {attendees[answer].length > 0
               ? <ul className="mt-3 space-y-[4px] text-sm">{attendees[answer].map(({ id, displayName }, index) => <li key={index} className="flex min-h-[28px] items-center break-words">
                   {id === undefined ? displayName : <button type="button" className="text-link min-h-[28px] min-w-0 break-words text-left"
-                    onClick={event => setProfile({ person: { id, displayName }, trigger: event.currentTarget })}>{displayName}</button>}
+                    onClick={event => {
+                      profileToast.setNotice(null);
+                      setProfile({ person: { id, displayName }, trigger: event.currentTarget });
+                    }}>{displayName}</button>}
                 </li>)}</ul>
               : <p className="hint mt-3">No replies yet.</p>}
           </div>)}
         </div>
       </section>}
       {profile && <CrewProfileDialog author={profile.person} api={api} viewerId={member.id} setMember={setMember} updates={chat.updates}
+        saveToast={profileToast}
         onClose={() => {
           setProfile(null);
           if (profile.trigger.isConnected) profile.trigger.focus({ preventScroll: true });
@@ -836,7 +841,7 @@ function RsvpIcon({ answer, path }: { answer: Rsvp; path: string }) {
 function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inlineReply }: {
   meetup: MeetupSummary; resource: MeetupResource; inlineReply?: InlineReply;
 }) {
-  const { api } = useOutletContext<AppContext>();
+  const { api, showSaveSuccess } = useOutletContext<AppContext>();
   const action = useAction(inlineReply?.state);
   const inline = Boolean(inlineReply);
   const focus = inlineReply?.focus;
@@ -873,7 +878,8 @@ function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inline
         throw error;
       }
       refresh();
-    }, answer === null ? 'Reply cleared.' : inline ? 'Reply saved.' : '');
+      showSaveSuccess(answer === null ? 'Reply cleared.' : 'Reply saved.');
+    });
   }
 
   return <>

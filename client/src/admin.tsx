@@ -93,7 +93,7 @@ type ReportSummary = {
 type ReportDetail = ReportSummary & { body: string; reason: string; hasPhoto: number };
 
 function Reports() {
-  const { api } = useOutletContext<AppContext>();
+  const { api, showSaveSuccess } = useOutletContext<AppContext>();
   const [status, setStatus] = useState<'open' | 'resolved'>('open');
   const [cursors, setCursors] = useState<number[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
@@ -140,7 +140,8 @@ function Reports() {
           await api(`/admin/reports/${current.id}`, { method: 'PATCH' });
           setSelected(value => value === current.id ? null : value);
           reports.refresh();
-        }, 'Report resolved.')}>Resolve</Button> : <p>Resolved · {localTimestamp(new Date(current.resolvedAt))}</p>}
+          showSaveSuccess('Report resolved.');
+        })}>Resolve</Button> : <p>Resolved · {localTimestamp(new Date(current.resolvedAt))}</p>}
     </article>}
     <Feedback action={action} />
   </section>;
@@ -285,7 +286,7 @@ function DatabaseAction({ disabled, scenario, onCleanup }: { disabled?: boolean;
 }
 
 function CreateUser() {
-  const { api, crew } = useOutletContext<AppContext>();
+  const { api, crew, showSaveSuccess } = useOutletContext<AppContext>();
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -300,7 +301,8 @@ function CreateUser() {
       setUsername('');
       setPassword('');
       crew.refresh();
-    }, `Created user ${login}.`);
+      showSaveSuccess(`Created user ${login}.`);
+    });
   }
 
   return (
@@ -356,7 +358,7 @@ function Users() {
 }
 
 function AdminSection({ section }: { section: LinkSection }) {
-  const { api } = useOutletContext<AppContext>();
+  const { api, showSaveSuccess } = useOutletContext<AppContext>();
   const links = useResource<LinkRecord[]>('/admin/links', api);
   const generated = useHookstate<GeneratedLink | null>(null);
   const [recipientName, setRecipientName] = useState('');
@@ -373,7 +375,8 @@ function AdminSection({ section }: { section: LinkSection }) {
       if (invites) setRecipientName('');
       generated.set({ ...link, memberId: details.memberId ?? null });
       links.refresh();
-    }, invites ? 'Invitation link generated.' : 'Password reset link generated.');
+      showSaveSuccess(invites ? 'Invitation link generated.' : 'Password reset link generated.');
+    });
   }
 
   function submitInvite(event: FormEvent<HTMLFormElement>) {
@@ -386,7 +389,8 @@ function AdminSection({ section }: { section: LinkSection }) {
       await api(`/admin/links/${id}`, { method: 'DELETE' });
       generated.set(null);
       links.refresh();
-    }, invites ? 'Invitation revoked.' : 'Reset link revoked.');
+      showSaveSuccess(invites ? 'Invitation revoked.' : 'Reset link revoked.');
+    });
   }
 
   function refreshAfterDeletion(id: number) {
@@ -482,6 +486,7 @@ function AdminSection({ section }: { section: LinkSection }) {
 }
 
 function NewLink({ current, invite }: { current: GeneratedLink; invite: boolean }) {
+  const { showSaveSuccess } = useOutletContext<AppContext>();
   const [includeMessage, setIncludeMessage] = useState(true);
   const route = invite ? 'join' : 'reset';
   const url = urls.share(`/${route}/${current.token}`);
@@ -498,7 +503,7 @@ function NewLink({ current, invite }: { current: GeneratedLink; invite: boolean 
         </label>
       )}
       <CopyLink label={withMessage ? 'Invitation message and link' : invite ? 'New invitation link' : 'New password reset link'}
-        url={url} message={withMessage ? message : undefined} autoFocus
+        url={url} message={withMessage ? message : undefined} autoFocus onCopied={showSaveSuccess}
         rows={invite ? (withMessage ? 10 : 1) : undefined} />
       <p className="hint mt-1">Send this single-use link only to the person it’s for.</p>
     </section>
@@ -506,26 +511,29 @@ function NewLink({ current, invite }: { current: GeneratedLink; invite: boolean 
 }
 
 function MemberReminderActions({ person, disabled, refresh }: { person: AdminMember; disabled: boolean; refresh: () => void }) {
-  const { api } = useOutletContext<AppContext>();
+  const { api, showSaveSuccess } = useOutletContext<AppContext>();
   const reminders = useAction();
   const notification = useAction();
 
   function queue(kind: ReminderKind, label: string) {
-    void reminders.run(async () => requireJson(await api<{ queued: boolean }>(`/admin/members/${person.id}/reminders`, {
-      method: 'POST', body: { kind },
-    })), ({ queued }) => `${label} reminder ${queued ? 'queued' : 'already queued'}.`);
+    void reminders.run(async () => {
+      const { queued } = requireJson(await api<{ queued: boolean }>(`/admin/members/${person.id}/reminders`, {
+        method: 'POST', body: { kind },
+      }));
+      showSaveSuccess(`${label} reminder ${queued ? 'queued' : 'already queued'}.`);
+    });
   }
 
   function send() {
     notification.run(async () => {
       try {
-        return requireJson(await api<{ queued: number }>(`/admin/members/${person.id}/test-notification`, { method: 'POST' }));
+        const { queued } = requireJson(await api<{ queued: number }>(`/admin/members/${person.id}/test-notification`, { method: 'POST' }));
+        if (!queued) return `No eligible devices for ${person.displayName}.`;
+        showSaveSuccess(`Test notification for ${person.displayName} queued on ${queued} ${queued === 1 ? 'device' : 'devices'}.`);
       } finally {
         refresh();
       }
-    }, ({ queued }) => queued
-      ? `Test notification for ${person.displayName} queued on ${queued} ${queued === 1 ? 'device' : 'devices'}.`
-      : `No eligible devices for ${person.displayName}.`);
+    }, message => message ?? '');
   }
 
   return (
@@ -550,7 +558,7 @@ function MemberReminderActions({ person, disabled, refresh }: { person: AdminMem
 const memberFilters = ['All', 'Active', 'Admins', 'Deactivated'] as const;
 
 function MemberActions({ generate, generating, onDeleted }: { generate: (details: LinkDetails) => void; generating: boolean; onDeleted: (id: number) => void }) {
-  const { api, member, crew } = useOutletContext<AppContext>();
+  const { api, member, crew, showSaveSuccess } = useOutletContext<AppContext>();
   const { data, error, refresh, refreshing } = useResource<AdminMember[]>('/admin/members', api);
   const action = useAction();
   const canDelete = member.username.toLowerCase() === 'dylanh';
@@ -564,17 +572,20 @@ function MemberActions({ generate, generating, onDeleted }: { generate: (details
     return person.displayName.toLowerCase().includes(query) || person.username.toLowerCase().includes(query);
   }).map(person => person.id));
 
-  function update(id: number, body: { isAdmin: boolean } | { active: boolean; reason?: string }, feedback: string) {
+  function update(id: number, body: { isAdmin: boolean } | { active: boolean; reason?: string }, message: string) {
     action.run(async () => {
       await api(`/admin/members/${id}`, { method: 'PATCH', body });
       refresh();
       if ('active' in body) crew.refresh();
-    }, feedback);
+      showSaveSuccess(message);
+    });
   }
 
   function scheduleSetup(person: AdminMember) {
-    action.run(() => api(`/admin/members/${person.id}/setup`, { method: 'POST' }),
-      `Setup will open for ${person.displayName} the next time they open the app.`);
+    action.run(async () => {
+      await api(`/admin/members/${person.id}/setup`, { method: 'POST' });
+      showSaveSuccess(`Setup will open for ${person.displayName} the next time they open the app.`);
+    });
   }
 
   function remove(id: number, reason?: string) {
@@ -583,7 +594,8 @@ function MemberActions({ generate, generating, onDeleted }: { generate: (details
       refresh();
       crew.refresh();
       onDeleted(id);
-    }, 'Member account permanently deleted.');
+      showSaveSuccess('Member account permanently deleted.');
+    });
   }
 
   return (

@@ -76,7 +76,7 @@ const fieldsForStep: Partial<Record<Step['id'], (keyof ReturnType<typeof profile
 };
 
 export function SetupWizard() {
-  const { member, setMember, api, crew } = useOutletContext<AppContext>();
+  const { member, setMember, api, crew, showSaveSuccess } = useOutletContext<AppContext>();
   const navigate = useNavigate();
   const { pathname, search, hash, state } = useLocation();
   // History state retains the finish screen on reload after the server clears setup progress.
@@ -91,7 +91,7 @@ export function SetupWizard() {
   const shell = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const step = steps[stepIndex];
-  const notifications = useNotifications(api, member.id, !completed && step.id === notificationsStepId);
+  const notifications = useNotifications(api, member.id, showSaveSuccess, !completed && step.id === notificationsStepId);
   const closeDisabled = save.pending || member.setupOnNextOpen || notifications.action.pending || notifications.timingSaving;
   const title = completed ? 'What Would You Like to Do Next?' : step.title;
   const nextStep = steps[stepIndex + 1];

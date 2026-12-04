@@ -30,7 +30,7 @@ import { Profile } from './profile';
 import { AccountDeletion, PublicInformation } from './public-information';
 import { SetupWizard } from './setup';
 import { TimeZonePrompt } from './time-zone-prompt';
-import { Avatar, Brand, Button, Intro, Loading, RequestError, SaveToast, type SaveNotice } from './ui';
+import { Avatar, Brand, Button, Intro, Loading, RequestError, SaveToast, useSaveToast } from './ui';
 import './styles.css';
 
 const navigation = [
@@ -194,13 +194,7 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
   const crew = useResource<CrewPerson[]>('/crew', api);
   const chat = useChatConnection({ member, setMember, api, crew }, !setup);
   const [betaDismissed, setBetaDismissed] = useState(true); // Keep the notice available for a future beta launch.
-  const [saveNotice, setSaveNotice] = useState<SaveNotice | null>(null);
-  const showSaveSuccess = useCallback((message: string) => {
-    setSaveNotice(previous => ({ message, id: (previous?.id ?? 0) + 1 }));
-  }, []);
-  const dismissSaveNotice = useCallback((notice: SaveNotice) => {
-    setSaveNotice(current => current === notice ? null : current);
-  }, []);
+  const { notice, showSaveSuccess, onDismiss, setNotice } = useSaveToast();
   const main = useRef<HTMLElement>(null);
   const focusContent = () => main.current?.focus({ preventScroll: true });
 
@@ -250,8 +244,8 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
   }, [api, member.id, navigate]);
 
   useEffect(() => {
-    setSaveNotice(null);
-  }, [setup]);
+    setNotice(null);
+  }, [setup, setNotice]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -315,7 +309,8 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
 
   const context: AppContext = { member, setMember, api, crew, chat, focusContent, showSaveSuccess };
   const releaseUpdate = !isAndroid && <ReleaseUpdate paused={setup} />;
-  if (setup) return <>{releaseUpdate}<Outlet context={context} /></>;
+  const saveToast = <SaveToast notice={notice} onDismiss={onDismiss} aboveBottomActions={setup || section === 'profile'} />;
+  if (setup) return <>{releaseUpdate}<Outlet context={context} />{saveToast}</>;
 
   return (
     <>
@@ -333,13 +328,13 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
         <Outlet context={context} />
       </main>
       <Navigation className="mobile-tabbar" section={section} isAdmin={member.isAdmin} unreadCount={chat.unreadCount ?? 0} mobile />
-      <SaveToast notice={saveNotice} onDismiss={dismissSaveNotice} aboveProfileSave={section === 'profile'} />
+      {saveToast}
       {!betaDismissed && <BetaNotice member={member} onClose={() => {
         setBetaDismissed(true);
         focusContent();
       }} />}
       {!member.setupRequired && !member.setupOnNextOpen && <MemberReminder api={api} memberId={member.id} focusContent={focusContent} />}
-      <TimeZonePrompt member={member} api={api} setMember={setMember} crew={crew}
+      <TimeZonePrompt member={member} api={api} setMember={setMember} crew={crew} showSaveSuccess={showSaveSuccess}
         paused={member.setupRequired || member.setupOnNextOpen || Boolean(member.setupStep) || member.setupNamePending} />
       <NotificationPrompt api={api} memberId={member.id} paused={member.setupRequired || member.setupOnNextOpen ||
         (pathname === '/profile' && hash === '#notifications')} />
@@ -449,7 +444,7 @@ function CrewDirectory() {
 }
 
 function CrewMember() {
-  const { api, member, setMember, chat } = useOutletContext<AppContext>();
+  const { api, member, setMember, chat, showSaveSuccess } = useOutletContext<AppContext>();
   const { id } = useParams();
   const { data, error, refresh, refreshing } = useCrewProfile(id, api, chat.updates);
 
@@ -471,7 +466,7 @@ function CrewMember() {
             <PrivateMessage person={data} viewerId={member.id} />
           </header>
           <CrewProfileDetails person={data} api={api} viewerId={member.id} setMember={setMember}
-            refresh={refresh} refreshing={refreshing} />
+            refresh={refresh} refreshing={refreshing} showSaveSuccess={showSaveSuccess} />
         </>
       )}
     </div>

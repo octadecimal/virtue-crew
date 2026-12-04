@@ -3,15 +3,15 @@ import { useEffect, useId, useLayoutEffect, useRef } from 'react';
 import { Link, type LinkProps } from 'react-router-dom';
 import { requireJson, useAction, useResource } from './api';
 import type { ApiRequest } from './api';
-import type { BlockState, CrewMember, Member, SetMember } from './app-types';
+import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
 import { sobrietyDuration } from './time';
-import { Avatar, Button, ConfirmAction, Feedback, Loading, RequestError, Setting } from './ui';
+import { Avatar, Button, ConfirmAction, Feedback, Loading, RequestError, SaveToast, Setting, type useSaveToast } from './ui';
 
 const contactLabels = [['phone', 'phone number'], ['email', 'email address']] as const;
 const sobrietyDateFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', dateStyle: 'long' });
 type ContactGrants = Partial<Record<typeof contactLabels[number][0], boolean>>;
 type CrewProfile = CrewMember & { contactSharing?: ContactGrants };
-type CrewProfileDetailsProps = {
+type CrewProfileDetailsProps = Pick<AppContext, 'showSaveSuccess'> & {
   person: CrewProfile; heading?: 'h2' | 'h3'; api: ApiRequest; viewerId: number;
   setMember: SetMember; refresh: () => void; refreshing: boolean;
 };
@@ -57,7 +57,7 @@ export function CrewContact({ person, directory }: { person: CrewMember; directo
   );
 }
 
-export function CrewProfileDetails({ person, heading: Heading = 'h2', api, viewerId, setMember, refresh, refreshing }: CrewProfileDetailsProps) {
+export function CrewProfileDetails({ person, heading: Heading = 'h2', api, viewerId, setMember, refresh, refreshing, showSaveSuccess }: CrewProfileDetailsProps) {
   return (
     <div className="crew-profile-details">
       {person.sobrietyDate && <SobrietyCard date={person.sobrietyDate} />}
@@ -75,10 +75,10 @@ export function CrewProfileDetails({ person, heading: Heading = 'h2', api, viewe
       )}
       {person.contactSharing && person.id !== viewerId && (
         <ContactSharing key={person.id} person={person} contactSharing={person.contactSharing} heading={Heading} api={api} viewerId={viewerId}
-          setMember={setMember} refresh={refresh} refreshing={refreshing} />
+          setMember={setMember} refresh={refresh} refreshing={refreshing} showSaveSuccess={showSaveSuccess} />
       )}
       {person.id !== viewerId && <div className="border-t border-border pt-4">
-        <BlockMember peerId={person.id} state={person} viewerId={viewerId} api={api} refresh={refresh} />
+        <BlockMember peerId={person.id} state={person} viewerId={viewerId} api={api} refresh={refresh} showSaveSuccess={showSaveSuccess} />
       </div>}
     </div>
   );
@@ -104,7 +104,7 @@ function SobrietyCard({ date }: { date: string }) {
   );
 }
 
-export function BlockMember({ peerId, state, viewerId, api, refresh }: {
+export function BlockMember({ peerId, state, viewerId, api, refresh, showSaveSuccess }: Pick<AppContext, 'showSaveSuccess'> & {
   peerId: number; state: BlockState; viewerId: number; api: ApiRequest; refresh: () => void;
 }) {
   const action = useAction();
@@ -118,12 +118,13 @@ export function BlockMember({ peerId, state, viewerId, api, refresh }: {
       onConfirm={() => action.run(async () => {
         await api(`/me/blocks/${peerId}`, { method: unblocking ? 'DELETE' : 'PUT', body: { ownerId: viewerId } });
         refresh();
+        showSaveSuccess(unblocking ? 'Member unblocked.' : 'Member blocked.');
       })}>{label}</ConfirmAction>
     <Feedback action={action} />
   </>;
 }
 
-function ContactSharing({ person, contactSharing, heading: Heading, api, viewerId, setMember, refresh, refreshing }: CrewProfileDetailsProps & {
+function ContactSharing({ person, contactSharing, heading: Heading, api, viewerId, setMember, refresh, refreshing, showSaveSuccess }: CrewProfileDetailsProps & {
   contactSharing: ContactGrants; heading: NonNullable<CrewProfileDetailsProps['heading']>;
 }) {
   const save = useAction();
@@ -141,6 +142,7 @@ function ContactSharing({ person, contactSharing, heading: Heading, api, viewerI
             }));
             setMember(updated);
             refresh();
+            showSaveSuccess('Contact sharing saved.');
           })} />;
       })}
       {(save.pending || save.error) && <Feedback action={save} />}
@@ -155,21 +157,22 @@ export function PrivateMessage({ person, viewerId, onClick }: { person: Pick<Cre
   </Link>;
 }
 
-export function CrewProfileDialog({ author, api, viewerId, peerId, setMember, updates, onClose }: {
+export function CrewProfileDialog({ author, api, viewerId, peerId, setMember, updates, saveToast, onClose }: {
   author: Pick<CrewMember, 'id' | 'displayName'>; api: ApiRequest; viewerId: number; peerId?: string;
-  setMember: SetMember; updates: EventTarget; onClose: () => void;
+  setMember: SetMember; updates: EventTarget; saveToast: ReturnType<typeof useSaveToast>; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
   const { data, error, errorStatus, refresh, refreshing } = useCrewProfile(author.id, api, updates);
   const profile = error ? null : data;
+  const { notice, onDismiss, showSaveSuccess } = saveToast;
 
   useLayoutEffect(() => {
     if (dialog.current && !dialog.current.open) dialog.current.showModal();
   }, []);
 
   return (
-    <dialog className="dialog overscroll-contain" ref={dialog} aria-labelledby={title} onClose={onClose}
+    <dialog className="dialog overscroll-contain !transform-none" ref={dialog} aria-labelledby={title} onClose={onClose}
       onClick={event => {
         if (event.target !== event.currentTarget) return;
         const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
@@ -193,9 +196,10 @@ export function CrewProfileDialog({ author, api, viewerId, peerId, setMember, up
             dialog.current?.close();
           }} />
           <CrewProfileDetails person={profile} heading="h3" api={api} viewerId={viewerId} setMember={setMember}
-            refresh={refresh} refreshing={refreshing} />
+            refresh={refresh} refreshing={refreshing} showSaveSuccess={showSaveSuccess} />
         </>
       )}
+      <SaveToast notice={notice} onDismiss={onDismiss} />
     </dialog>
   );
 }

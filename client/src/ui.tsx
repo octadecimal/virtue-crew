@@ -2,7 +2,7 @@ import { useDialogViewport } from './dialog-viewport';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as Switch from '@radix-ui/react-switch';
 import { Check, Eye, EyeOff, X } from 'lucide-react';
-import { forwardRef, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef, type FocusEvent, type ReactNode } from 'react';
+import { forwardRef, useCallback, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef, type FocusEvent, type ReactNode } from 'react';
 import { Link, type To } from 'react-router-dom';
 import { version } from '../../package.json';
 import { useAction } from './api';
@@ -138,10 +138,21 @@ export function Feedback({ action, className = '', showPending = true }: { actio
   </p>;
 }
 
-export type SaveNotice = { message: string; id: number };
+type SaveNotice = { message: string; id: number };
 
-export function SaveToast({ notice, onDismiss, aboveProfileSave }: {
-  notice: SaveNotice | null; onDismiss: (notice: SaveNotice) => void; aboveProfileSave: boolean;
+export function useSaveToast() {
+  const [notice, setNotice] = useState<SaveNotice | null>(null);
+  const showSaveSuccess = useCallback((message: string) => {
+    setNotice(previous => ({ message, id: (previous?.id ?? 0) + 1 }));
+  }, []);
+  const onDismiss = useCallback((notice: SaveNotice) => {
+    setNotice(current => current === notice ? null : current);
+  }, []);
+  return { notice, showSaveSuccess, onDismiss, setNotice };
+}
+
+export function SaveToast({ notice, onDismiss, aboveBottomActions }: {
+  notice: SaveNotice | null; onDismiss: (notice: SaveNotice) => void; aboveBottomActions?: boolean;
 }) {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -160,7 +171,7 @@ export function SaveToast({ notice, onDismiss, aboveProfileSave }: {
     };
   }, [notice, onDismiss, paused]);
 
-  return <div className={notice ? `save-toast${aboveProfileSave ? ' above-profile-save' : ''}` : undefined}
+  return <div className={notice ? `save-toast${aboveBottomActions ? ' above-bottom-actions' : ''}` : undefined}
     onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}>
     <div role="status">
       {notice && <span key={notice.id} className="flex items-center gap-2">
@@ -238,9 +249,9 @@ export function ConfirmAction({
   );
 }
 
-type CopyLinkProps = { label: string; url: string; message?: string; autoFocus?: boolean; rows?: number };
+type CopyLinkProps = { label: string; url: string; message?: string; autoFocus?: boolean; rows?: number; onCopied: (message: string) => void };
 
-export function CopyLink({ label, url, message, autoFocus, rows }: CopyLinkProps) {
+export function CopyLink({ label, url, message, autoFocus, rows, onCopied }: CopyLinkProps) {
   const action = useAction();
   const id = useId();
   const Control = rows ? 'textarea' : 'input';
@@ -257,6 +268,7 @@ export function CopyLink({ label, url, message, autoFocus, rows }: CopyLinkProps
           if (navigator.clipboard?.writeText) {
             try {
               await navigator.clipboard.writeText(value);
+              onCopied(`${copyItem} copied.`);
               return;
             } catch {
               // Older or embedded browsers can require a selected field.
@@ -265,7 +277,8 @@ export function CopyLink({ label, url, message, autoFocus, rows }: CopyLinkProps
           const field = document.getElementById(id);
           if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.select();
           if (!document.execCommand('copy')) throw new Error(`Select the ${copyItem.toLowerCase()} and copy it manually.`);
-        }, `${copyItem} copied.`)}>Copy {copyItem.toLowerCase()}</Button>
+          onCopied(`${copyItem} copied.`);
+        })}>Copy {copyItem.toLowerCase()}</Button>
       </div>
       <Feedback action={action} />
     </>
