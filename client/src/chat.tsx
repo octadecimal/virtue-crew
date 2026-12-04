@@ -1,4 +1,5 @@
 import { useDialogViewport } from './dialog-viewport';
+import { useHookstate, type State } from '@hookstate/core';
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, RefObject, SetStateAction, UIEvent, WheelEvent } from 'react';
 import { Link, NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
@@ -10,7 +11,7 @@ import type { AppContext, BlockState, CrewMember, Member, SetMember } from './ap
 import { BioReminder } from './bio-reminder';
 import { ChatMessageBody, ChatMessagePreview } from './chat-message-body';
 import { CrewProfileDialog } from './crew-profile';
-import { meetupHistoryStatus, useMeetupEvents, type MeetupSummary } from './meetups';
+import { canReplyToProposal, meetupHistoryStatus, RsvpControls, useMeetupEvents, type MeetupResource, type MeetupSummary } from './meetups';
 import { ModerationReason, reportEvidence } from './moderation';
 import { pushUnavailable } from './notifications';
 import { useReminderDismissal } from './reminders';
@@ -595,7 +596,7 @@ function ChatMeetupPicker({ api, shareMeetup, onClose }: { api: ApiRequest; shar
               <input type="radio" name="meetup" checked={selected === meetup.id} onChange={() => setSelected(meetup.id)} />
               <span className="min-w-0 break-words">
                 <strong className="block text-foreground">{meetup.title}</strong>
-                <span className="block">{chatMeetupTime(meetup)}</span>
+                <span className="block">{chatMeetupStatus(meetup)} · {chatMeetupTime(meetup)}</span>
                 {meetup.meetingSpot && <span className="block">{meetup.meetingSpot}</span>}
               </span>
             </label>
@@ -966,6 +967,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const notify = useCallback(() => updates.dispatchEvent(new Event(changeEvent)), [changeEvent, updates]);
   const showMeetups = verified && Boolean(messages?.some(row => !row.kind && row.meetupId !== undefined));
   const meetups = useResource<MeetupSummary[]>(showMeetups ? '/meetups' : null, api);
+  const meetupReplyPending = useHookstate<Record<number, boolean | undefined>>({});
   const refreshMeetups = meetups.refresh;
   useMeetupEvents(refreshMeetups, viewerId, undefined, showMeetups);
   const meetupCards = useMemo(() => new Map(meetups.data?.map(meetup => [meetup.id, meetup])), [meetups.data]);
@@ -1408,8 +1410,10 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                   ) : (
                     <ChatMessage rowRef={index === 0 ? oldest : undefined}
                       message={message} photo={photos.get(message.senderId)} viewerId={viewerId} isAdmin={isAdmin}
-                      meetup={message.meetupId === undefined || meetups.error ? undefined : meetupCards.get(message.meetupId)}
-                      meetupLoading={showMeetups && !meetups.data && !meetups.error} global={!peerId} canPost={canPost}
+                      meetupCard={message.meetupId === undefined ? undefined : <ChatMeetupCard viewerId={viewerId} resource={meetups}
+                        meetup={meetups.error ? undefined : meetupCards.get(message.meetupId)} loading={showMeetups && !meetups.data && !meetups.error}
+                        replyPending={meetupReplyPending.nested(message.meetupId)} />}
+                      global={!peerId} canPost={canPost}
                       onAuthor={author => { profileToast.setNotice(null); setAuthor(author); }}
                       mutate={mutate} reactToMessage={reactToMessage} changePoll={changePoll} onSheetOpen={dismissActionsHint}
                       onReply={startReply} onJumpToReply={jumpToReply} sending={sending} blocked={blocked}
@@ -1450,25 +1454,43 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   );
 }
 
-function chatMeetupTime(meetup: MeetupSummary) {
-  if (meetup.confirmedStart) return `Confirmed · ${localTimestamp(meetup.confirmedStart, { showWeekday: true })}`;
-  if (meetup.proposedStart) return `Proposed · ${localTimestamp(meetup.proposedStart, { showWeekday: true })}`;
-  return `Finding a Time · ${dateRange(meetup.startDate, meetup.endDate, { showWeekday: true })}`;
+function chatMeetupStatus(meetup: MeetupSummary) {
+  if (meetup.confirmedStart) return 'Confirmed';
+  return meetup.proposedStart ? 'Proposed' : 'Finding a Time';
 }
 
-function ChatMeetupCard({ meetup, loading }: { meetup?: MeetupSummary; loading: boolean }) {
-  const status = useId();
+function chatMeetupTime(meetup: MeetupSummary, { showZone = true } = {}) {
+  const start = meetup.confirmedStart ?? meetup.proposedStart;
+  return start ? localTimestamp(start, { showWeekday: true, showZone }) : dateRange(meetup.startDate, meetup.endDate, { showWeekday: true });
+}
+
+const chatRsvpMessages = { yes: 'You’re going.', maybe: 'You might go.', no: 'You’re not going.' };
+
+function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending }: {
+  meetup?: MeetupSummary; loading: boolean; viewerId: number; resource: MeetupResource; replyPending: State<boolean | undefined>;
+}) {
+  const { showSaveSuccess } = useOutletContext<ChatContext>();
+  const details = useId();
   if (!meetup) return <div className="chat-meetup-card">{loading ? 'Loading meetup…' : 'Meetup unavailable'}</div>;
+  const canReply = canReplyToProposal(meetup, viewerId) && !meetupHistoryStatus(meetup, Date.now());
   return (
-    <Link to={`/meetups/${meetup.id}`} className="chat-meetup-card" aria-label={meetup.title} aria-describedby={status}>
-      <CalendarDays size={18} className="shrink-0" aria-hidden="true" />
-      <div className="min-w-0">
-        <strong className="text-foreground">{meetup.title}</strong>
-        <div id={status}>{chatMeetupTime(meetup)}</div>
-        {meetup.meetingSpot && <div>{meetup.meetingSpot}</div>}
-        <span className="text-link">{meetup.proposedStart && !meetup.confirmedStart ? 'View Meetup / RSVP' : 'View Meetup'}</span>
-      </div>
-    </Link>
+    <div className="chat-meetup-card">
+      <Link to={`/meetups/${meetup.id}`} className="group flex items-start gap-2" aria-label={meetup.title} aria-describedby={details}>
+        <CalendarDays size={18} className="shrink-0" aria-hidden="true" />
+        <div className="min-w-0">
+          <strong className="text-foreground group-hover:underline">{meetup.title}</strong>
+          <div id={details}>
+            <div>{chatMeetupTime(meetup, { showZone: false })}</div>
+            <div className="text-xs">{chatMeetupStatus(meetup)}</div>
+          </div>
+          {meetup.meetingSpot && <div>{meetup.meetingSpot}</div>}
+        </div>
+      </Link>
+      {canReply && <div className="mt-2 border-t border-border">
+        <RsvpControls meetup={meetup} resource={resource} compact pending={replyPending}
+          onSaved={answer => showSaveSuccess(answer === null ? 'Reply cleared.' : chatRsvpMessages[answer])} />
+      </div>}
+    </div>
   );
 }
 
@@ -1528,13 +1550,12 @@ function ChatPollCard({ poll, blocked, owned, onChange }: {
   </div>;
 }
 
-function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, isAdmin, global, canPost, onAuthor, mutate, reactToMessage, changePoll, onSheetOpen,
+function ChatMessage({ message, rowRef, photo, meetupCard, viewerId, isAdmin, global, canPost, onAuthor, mutate, reactToMessage, changePoll, onSheetOpen,
   onReply, onJumpToReply, sending, blocked, report, edit, setEdit }: {
   message: Message;
   rowRef?: Ref<HTMLLIElement>;
   photo?: string | null;
-  meetup?: MeetupSummary;
-  meetupLoading: boolean;
+  meetupCard?: ReactNode;
   viewerId: number;
   isAdmin: boolean;
   global: boolean;
@@ -1789,7 +1810,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
         </button>
         {viewPhoto && <PhotoViewer src={message.photoUrl} onClose={() => { setViewPhoto(false); requestAnimationFrame(() => photoTrigger.current?.focus({ preventScroll: true })); }} />}
       </>}
-      {!deletedAt && message.meetupId !== undefined && <ChatMeetupCard meetup={meetup} loading={meetupLoading} />}
+      {!deletedAt && meetupCard}
       {actionable && poll && <ChatPollCard poll={poll} blocked={blocked} owned={owned && canPost} onChange={optionId => changePoll(id, optionId)} />}
       <time dateTime={new Date(stamp).toISOString()}>
         {deletedAt && `Deleted by ${deletedByName} · `}

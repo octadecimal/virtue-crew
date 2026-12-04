@@ -35,7 +35,7 @@ type MeetupDetails = MeetupSummary & {
 };
 type ScheduleSettings = { startDate: string; endDate: string; durationMinutes: number; planningTimeZone: string };
 type ScheduleChoice = { start: string; nearby?: boolean; acknowledgeAvailability?: boolean };
-type MeetupResource = Pick<ReturnType<typeof useMeetupResource>, 'refresh' | 'refreshing' | 'error'>;
+export type MeetupResource = Pick<ReturnType<typeof useMeetupResource>, 'refresh' | 'refreshing' | 'error'>;
 type MeetupAction = ReturnType<typeof useAction>;
 type ReplyFocus = MutableRefObject<{ meetupId: number; answer: string } | null>;
 type InlineReply = { state: State<ActionStatus | undefined>; focus: ReplyFocus };
@@ -142,7 +142,7 @@ function FreeTimeReminder({ card, afterCard, dismiss }: { card: boolean; afterCa
   );
 }
 
-function canReplyToProposal(meetup: MeetupSummary, memberId: number) {
+export function canReplyToProposal(meetup: MeetupSummary, memberId: number) {
   return meetup.organizerId !== memberId && !meetup.confirmedStart && Boolean(meetup.proposedStart);
 }
 
@@ -841,16 +841,16 @@ function RsvpIcon({ answer, path }: { answer: Rsvp; path: string }) {
   </svg>;
 }
 
-function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inlineReply }: {
-  meetup: MeetupSummary; resource: MeetupResource; inlineReply?: InlineReply;
+export function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inlineReply, compact = Boolean(inlineReply), pending, onSaved }: {
+  meetup: MeetupSummary; resource: MeetupResource; inlineReply?: InlineReply; compact?: boolean;
+  pending?: State<boolean | undefined>; onSaved?: (answer: Rsvp | null) => void;
 }) {
   const { api, showSaveSuccess } = useOutletContext<AppContext>();
   const action = useAction(inlineReply?.state);
   const [pendingReply, setPendingReply] = useState<Rsvp>();
-  const inline = Boolean(inlineReply);
   const focus = inlineReply?.focus;
   const options = useRef<HTMLDivElement>(null);
-  const busy = action.pending || refreshing;
+  const busy = Boolean(pending?.get()) || action.pending || refreshing;
   const blocked = busy || Boolean(error);
   const reply = rsvpOptions.find(([value]) => value === meetup.rsvp)?.[1];
 
@@ -870,9 +870,10 @@ function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inline
   }, [focus, meetup.id]);
 
   function respond(choice: Rsvp) {
-    if (blocked) return;
+    if (blocked || pending?.get()) return;
     const answer = meetup.rsvp === choice ? null : choice;
-    action.run(async () => {
+    pending?.set(true);
+    void action.run(async () => {
       setPendingReply(choice);
       try {
         await api(`/meetups/${meetup.id}/rsvp`, {
@@ -883,25 +884,26 @@ function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inline
         throw error;
       }
       refresh();
-      showSaveSuccess(answer === null ? 'Reply cleared.' : 'Reply saved.');
-    });
+      if (onSaved) onSaved(answer);
+      else showSaveSuccess(answer === null ? 'Reply cleared.' : 'Reply saved.');
+    }).finally(() => pending?.set(false));
   }
 
   return <>
-    <div ref={options} className={inline ? 'rsvp-options' : 'rsvp-detail-options'} role="group"
-      aria-label={inline ? `Reply to ${meetup.title}` : undefined} aria-labelledby={inline ? undefined : 'rsvp-question'}
+    <div ref={options} className={compact ? 'rsvp-options' : 'rsvp-detail-options'} role="group"
+      aria-label={compact ? `Reply to ${meetup.title}` : undefined} aria-labelledby={compact ? undefined : 'rsvp-question'}
       aria-busy={busy}>
-      {rsvpOptions.map(([answer, label, className, path]) => <Button key={answer} value={answer} variant={inline ? 'rsvp-option' : 'rsvp-detail-option'}
-        className={className} aria-label={inline ? label : undefined} title={inline ? label : undefined} aria-pressed={meetup.rsvp === answer}
+      {rsvpOptions.map(([answer, label, className, path]) => <Button key={answer} value={answer} variant={compact ? 'rsvp-option' : 'rsvp-detail-option'}
+        className={className} aria-label={compact ? label : undefined} title={compact ? label : undefined} aria-pressed={meetup.rsvp === answer}
         aria-disabled={blocked} pending={action.pending && pendingReply === answer} onClick={() => respond(answer)}>
         <RsvpIcon answer={answer} path={path} />
-        {!inline && label}
+        {!compact && label}
       </Button>)}
     </div>
-    {!inline && <p className="hint mt-3" role="status">
+    {!compact && <p className="hint mt-3" role="status">
       {reply ? 'Your reply: ' + reply : 'Awaiting your reply'}
     </p>}
-    <Feedback action={action} className={inline ? `meetup-inline-feedback col-span-full mt-0 ${action.error ? '' : 'sr-only'}` : ''} />
+    <Feedback action={action} className={compact ? `${inlineReply ? 'meetup-inline-feedback col-span-full ' : ''}mt-0 ${action.error ? '' : 'sr-only'}` : ''} />
   </>;
 }
 

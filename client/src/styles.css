@@ -725,7 +725,7 @@
   }
 
   .chat-meetup-card {
-    @apply my-1 flex items-start gap-2 rounded-lg border border-border bg-card p-2 text-sm text-muted;
+    @apply my-1 rounded-lg border border-border bg-card p-2 text-sm text-muted;
   }
 
   .chat-reply-draft {
@@ -1272,6 +1272,14 @@
     @apply h-11 min-h-[44px] w-11 min-w-[44px] shrink-0 justify-center border-0 bg-transparent p-0 text-muted;
   }
 
+  .chat-meetup-card .rsvp-options {
+    @apply grid grid-cols-3;
+  }
+
+  .chat-meetup-card .rsvp-option {
+    @apply h-[28px] min-h-[28px] w-full min-w-0;
+  }
+
   .rsvp-detail-options {
     @apply mt-2 grid grid-cols-3 gap-2;
   }
@@ -1292,7 +1300,11 @@
   }
 
   .rsvp-detail-option[aria-pressed="true"] {
-    @apply border-current text-background ring-1 ring-foreground;
+    @apply border-current ring-1 ring-foreground;
+  }
+
+  .rsvp-detail-option[aria-pressed="true"], .chat-meetup-card .rsvp-option[aria-pressed="true"] {
+    @apply text-background;
     background-color: var(--rsvp-color);
   }
 
