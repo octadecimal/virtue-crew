@@ -2478,6 +2478,7 @@ app('Crew sections link to the directory and all three information pages', async
   })).toHaveCount(5);
   await expect(openSourceInfo.getByRole('heading', { level: 3 })).toHaveText([
     'Free by principle', 'Built in a spirit of service', 'A community built on trust', 'Open for everyone to improve', 'Privacy is part of the commitment',
+    'Shared expectations',
   ]);
   await expect(openSourceInfo.getByText('MIT License', { exact: false })).toBeVisible();
   await expect(openSourceInfo.getByText('Recent activity log entries remain until their 90-day retention period ends, and earlier backups may still contain copies.', { exact: false })).toBeVisible();
