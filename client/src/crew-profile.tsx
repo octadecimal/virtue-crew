@@ -4,6 +4,7 @@ import { Link, type LinkProps } from 'react-router-dom';
 import { requireJson, useAction, useResource } from './api';
 import type { ApiRequest } from './api';
 import type { BlockState, CrewMember, Member, SetMember } from './app-types';
+import { sobrietyDuration } from './time';
 import { ConfirmAction, Feedback, Setting } from './ui';
 
 const contactLabels = [['phone', 'phone number'], ['email', 'email address']] as const;
@@ -32,23 +33,24 @@ export function useCrewProfile(id: string | number | undefined, api: ApiRequest,
 }
 
 export function CrewContact({ person, directory }: { person: CrewMember; directory?: boolean }) {
-  const phoneIcon = directory && <Phone className="crew-contact-icon" size={14} aria-hidden="true" />;
-  const emailIcon = directory && <Mail className="crew-contact-icon" size={14} aria-hidden="true" />;
+  const iconClass = directory ? 'crew-contact-icon' : 'shrink-0 text-muted';
   return (
     <>
       {person.phone && (
-        <a className="phone-link text-link" href={`tel:+1${person.phone.replace(/-/g, '')}`}>
-          {phoneIcon}<span>{person.phone}</span>
+        <a className={directory ? 'phone-link text-link' : 'crew-profile-contact-link'} href={`tel:+1${person.phone.replace(/-/g, '')}`}>
+          <Phone className={iconClass} size={14} aria-hidden="true" />
+          <span>{!directory && <span className="crew-profile-contact-label">Phone</span>}{person.phone}</span>
         </a>
       )}
       {person.email && (
-        <a className="email-link text-link" href={`mailto:${encodeURIComponent(person.email).replace('%40', '@')}`} title={directory ? person.email : undefined}>
-          {emailIcon}<span>{person.email}</span>
+        <a className={directory ? 'email-link text-link' : 'crew-profile-contact-link'} href={`mailto:${encodeURIComponent(person.email).replace('%40', '@')}`} title={directory ? person.email : undefined}>
+          <Mail className={iconClass} size={14} aria-hidden="true" />
+          <span>{!directory && <span className="crew-profile-contact-label">Email</span>}{person.email}</span>
         </a>
       )}
       {person.availableToChat && (
-        <div className="chat-status">
-          <span className="font-semibold text-success"><span className="dot" aria-hidden="true" />Available to call</span>
+        <div className={directory ? 'chat-status' : 'mt-2 text-xs text-success/85'}>
+          <span className={directory ? 'font-semibold text-success' : undefined}><span className="dot" aria-hidden="true" />Available to call</span>
         </div>
       )}
     </>
@@ -57,19 +59,17 @@ export function CrewContact({ person, directory }: { person: CrewMember; directo
 
 export function CrewProfileDetails({ person, heading: Heading = 'h2', api, viewerId, setMember, refresh, refreshing }: CrewProfileDetailsProps) {
   return (
-    <>
-      {person.sobrietyDate && <p className="mt-4">Sober since <time dateTime={person.sobrietyDate}>
-        {sobrietyDateFormat.format(new Date(person.sobrietyDate))}
-      </time></p>}
+    <div className="crew-profile-details">
+      {person.sobrietyDate && <SobrietyCard date={person.sobrietyDate} heading={Heading} />}
       {person.aboutMe && (
-        <section className="panel mt-4">
+        <section className="panel">
           <Heading className="font-semibold">About Me</Heading>
-          <p className="mt-2 whitespace-pre-wrap break-words">{person.aboutMe}</p>
+          <p className="mt-2 whitespace-pre-wrap break-words leading-[1.65]">{person.aboutMe}</p>
         </section>
       )}
       {(person.phone || person.email || person.availableToChat) && (
-        <section className="panel mt-4">
-          <Heading className="font-semibold">Contact</Heading>
+        <section className="panel">
+          <Heading className="mb-2 font-semibold">Contact</Heading>
           <CrewContact person={person} />
         </section>
       )}
@@ -77,10 +77,31 @@ export function CrewProfileDetails({ person, heading: Heading = 'h2', api, viewe
         <ContactSharing key={person.id} person={person} contactSharing={person.contactSharing} heading={Heading} api={api} viewerId={viewerId}
           setMember={setMember} refresh={refresh} refreshing={refreshing} />
       )}
-      {person.id !== viewerId && <section className="panel mt-4">
+      {person.id !== viewerId && <div className="border-t border-border pt-4">
         <BlockMember peerId={person.id} state={person} viewerId={viewerId} api={api} refresh={refresh} />
-      </section>}
-    </>
+      </div>}
+    </div>
+  );
+}
+
+function SobrietyCard({ date, heading: Heading }: { date: string; heading: 'h2' | 'h3' }) {
+  const units = sobrietyDuration(date);
+  const sinceDate = <>Sober since <time dateTime={date}>{sobrietyDateFormat.format(new Date(date))}</time></>;
+  if (!units.length) return <p>{sinceDate}</p>;
+
+  return (
+    <section className="panel">
+      <Heading className="text-sm font-semibold text-muted">Time sober</Heading>
+      <ul className="my-3 grid auto-cols-fr grid-flow-col divide-x divide-border text-center">
+        {units.map(([unit, value]) => (
+          <li key={unit}>
+            <span className="block text-[34px] font-semibold leading-none tabular-nums">{value}</span>
+            <span className="mt-1 block text-xs text-muted">{unit}{value === 1 ? '' : 's'}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="border-t border-border pt-3 text-sm text-muted">{sinceDate}</p>
+    </section>
   );
 }
 
@@ -108,8 +129,8 @@ function ContactSharing({ person, contactSharing, heading: Heading, api, viewerI
 }) {
   const save = useAction();
   return (
-    <section className="panel mt-4">
-      <Heading className="font-semibold">What I Share</Heading>
+    <section className="panel crew-profile-sharing">
+      <Heading className="mb-3 font-semibold">What I Share</Heading>
       {contactLabels.map(([field, label]) => {
         const shared = contactSharing[field];
         if (shared === undefined) return null;
