@@ -388,7 +388,7 @@ function NotificationTimingSettings({ notifications, heading: Heading, disabled 
           onChange={event => edit({ quietHours: { ...quiet, until: event.target.value } })} />
       </div>}
       <div role="group" aria-label="Pause Notifications" className="space-y-2">
-        <p className="font-semibold">Pause Notifications</p>
+        <p className="text-[13px] font-semibold">Pause Notifications</p>
         <div className="flex flex-wrap gap-2">
           <Button variant="quiet" disabled={disabled}
             onClick={() => saveTiming({ pauseHours: 1 }, 'Notifications paused.')}>1 Hour</Button>
@@ -404,8 +404,8 @@ function NotificationTimingSettings({ notifications, heading: Heading, disabled 
         </div>
       </div>
       <div role="group" aria-label="Check-in Times" className="space-y-2">
-        <p className="font-semibold">Check-in Times</p>
-        {checkinEnabled && <p className="text-sm text-muted">Choose two different times in this device’s local time.</p>}
+        <p className="text-[13px] font-semibold">Check-in Times</p>
+        {checkinEnabled && <p className="hint">Choose two different times in this device’s local time.</p>}
         <div className="flex flex-wrap gap-3">
           <Field label="First Check-in Time" type="time" value={times[0]} disabled={disabled || !checkinEnabled}
             onChange={event => edit({ checkinTimes: [event.target.value, times[1]] })} />

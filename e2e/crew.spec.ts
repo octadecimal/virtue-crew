@@ -1324,6 +1324,63 @@ app('chat renders Markdown after sending and preserves the source when editing',
   await expect(codeRow.locator('pre code')).toHaveText('@all\necho hi\ndone');
 });
 
+app('announcement links use the app router for Virtue Crew and open external sites in a new tab', async ({ app, page, context }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const github = 'https://github.com/octadecimal/virtue-crew';
+  const body = [
+    '[Profile Privacy](https://www.virtue-crew.com:443/profile?from=announcement#privacy "Privacy settings")',
+    '[Bare domain](http://virtue-crew.com:80/crew)',
+    `[Current origin](${origin}/crew)`,
+    '[Root relative](/profile#privacy)',
+    `[GitHub](${github})`,
+    '[Spoof](https://www.virtue-crew.com.example.test/profile)',
+    '[Nondefault port](https://virtue-crew.com:444/profile)',
+    '[Credentials](https://user:pass@virtue-crew.com/profile)',
+    '[Scheme relative](//example.test/profile)',
+    '[Ambiguous path](https://virtue-crew.com//example.test/profile)',
+    '[Unsafe](javascript:alert(1))',
+  ].join('\n');
+  await expect(await context.request.post(`${origin}/api/chat/announcements/messages`, {
+    data: { body, clientId: 'announcement-links' },
+  })).toBeOK();
+  const announcements = `${origin}/chat/announcements`;
+  await page.goto(announcements);
+  const history = page.getByRole('log');
+  const link = (name: string) => history.getByRole('link', { name, exact: true });
+  const privacy = link('Profile Privacy');
+  await expect(privacy).toHaveAttribute('href', '/profile?from=announcement#privacy');
+  await expect(privacy).toHaveAttribute('title', 'Privacy settings');
+  for (const [label, path] of [['Bare domain', '/crew'], ['Current origin', '/crew'], ['Root relative', '/profile#privacy']]) {
+    await expect(link(label)).toHaveAttribute('href', path);
+    await expect(link(label)).not.toHaveAttribute('target', '_blank');
+  }
+  for (const [label, href] of [['GitHub', github], ['Spoof', 'https://www.virtue-crew.com.example.test/profile'], ['Nondefault port', 'https://virtue-crew.com:444/profile']]) {
+    await expect(link(label)).toHaveAttribute('href', href);
+    await expect(link(label)).toHaveAttribute('target', '_blank');
+    await expect(link(label)).toHaveAttribute('rel', 'noopener noreferrer');
+  }
+  for (const label of ['Credentials', 'Scheme relative', 'Ambiguous path', 'Unsafe']) {
+    await expect(history).toContainText(label);
+    await expect(link(label)).toHaveCount(0);
+  }
+
+  await context.route(github, route => route.fulfill({ body: 'GitHub destination' }));
+  const popup = page.waitForEvent('popup');
+  await link('GitHub').click();
+  const external = await popup;
+  await expect(external).toHaveURL(github);
+  await expect(page).toHaveURL(announcements);
+  await external.close();
+
+  await page.evaluate(() => { document.documentElement.dataset.linkTest = 'same document'; });
+  await privacy.click();
+  await expect(page).toHaveURL(`${origin}/profile?from=announcement#privacy`);
+  await expect(page.getByRole('tab', { name: 'Privacy', selected: true })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-link-test', 'same document');
+  expect(context.pages()).toEqual([page]);
+});
+
 app('chat links URLs alongside mentions and keeps shared meetup cards current', async ({ app, page, context, appBrowser }) => {
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
@@ -5292,16 +5349,30 @@ app('sobriety privacy saves in Profile and setup, and Crew can open the celebrat
   const api = `${origin}/api`;
   await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(`${origin}/profile`);
-  const date = page.getByLabel('Sobriety date', { exact: true });
-  const show = page.getByRole('checkbox', { name: 'Show my sobriety date on my crew profile' });
-  const celebrate = page.getByRole('checkbox', { name: 'Celebrate my milestones in Crew Chat' });
+  const sobriety = page.getByRole('group', { name: 'Sobriety', exact: true });
+  const contacts = page.getByRole('group', { name: 'Contact details', exact: true });
+  const availability = page.getByRole('group', { name: 'Availability', exact: true });
+  const date = sobriety.getByLabel('Sobriety date', { exact: true });
+  const show = sobriety.getByRole('switch', { name: 'Show my sobriety date on my crew profile' });
+  const celebrate = sobriety.getByRole('switch', { name: 'Celebrate my milestones in Crew Chat' });
+  const callAvailability = { name: 'Show when I’m available to call', exact: true };
+  async function expectSharingGroups() {
+    const contactsTop = (await boundingBox(contacts)).y;
+    expect((await boundingBox(sobriety)).y).toBeLessThan(contactsTop);
+    expect(contactsTop).toBeLessThan((await boundingBox(availability)).y);
+    await expect(contacts.getByLabel('Phone number', { exact: true })).toBeVisible();
+    await expect(contacts.getByLabel('Email address', { exact: true })).toBeVisible();
+    await expect(contacts.getByRole('switch', callAvailability)).toHaveCount(0);
+    await expect(availability.getByRole('switch', callAvailability)).toBeVisible();
+  }
   await expect(date).toHaveCount(0);
   await openProfileTab(page, 'Privacy');
   await expect(date).toBeEmpty();
+  await expectSharingGroups();
   await expect(show).toBeChecked();
   await expect(celebrate).toBeChecked();
   await date.fill('2020-02-29');
-  await celebrate.uncheck();
+  await celebrate.click();
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
 
@@ -5314,12 +5385,13 @@ app('sobriety privacy saves in Profile and setup, and Crew can open the celebrat
     await page.goto(`${origin}/setup`);
     await expect(page.getByRole('heading', { name: 'Choose what you share' })).toBeVisible();
     await expect(date).toHaveValue('2020-02-29');
+    await expectSharingGroups();
     await expect(celebrate).not.toBeChecked();
     const today = new Intl.DateTimeFormat('sv-SE', { timeZone: pacificZone }).format();
     const recent = new Date(Date.parse(today) - 7 * 86_400_000).toISOString().slice(0, 10);
     await date.fill(recent);
-    await show.uncheck();
-    await celebrate.check();
+    await show.click();
+    await celebrate.click();
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Choose what you share' })).toHaveCount(0);
     const mine = await page.request.get(`${api}/me`);
