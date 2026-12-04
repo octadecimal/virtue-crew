@@ -1,3 +1,4 @@
+import { useDialogViewport } from './dialog-viewport';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useHookstate } from '@hookstate/core';
@@ -256,12 +257,13 @@ function DatabaseAction({ disabled, scenario, onCleanup }: { disabled?: boolean;
     });
   }
 
+  const viewportRef = useDialogViewport();
   return (
     <AlertDialog.Root open={open} onOpenChange={changeOpen}>
       <AlertDialog.Trigger asChild><Button variant={scenario || onCleanup ? 'quiet' : undefined} disabled={disabled}>{label}</Button></AlertDialog.Trigger>
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="dialog-overlay" />
-        <AlertDialog.Content className="dialog" onEscapeKeyDown={(event) => action.pending && event.preventDefault()}>
+        <AlertDialog.Content ref={viewportRef} className="dialog form-dialog" onEscapeKeyDown={(event) => action.pending && event.preventDefault()}>
           <AlertDialog.Title asChild><h2>{label}</h2></AlertDialog.Title>
           <AlertDialog.Description className="subtitle">{description}</AlertDialog.Description>
           <form onSubmit={submit} className="grid gap-3 mt-4">
