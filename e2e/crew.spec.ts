@@ -4601,6 +4601,8 @@ app('installed Android shows native notification help without browser installati
   const settings = page.getByRole('region', { name: 'Notifications', exact: true });
   await expect(settings).toContainText('Notifications are blocked in Android settings.');
   await expect(settings).not.toContainText(/Chrome|Add to Home Screen|Site settings/);
+  // Drain the proxy before context teardown disposes its response bodies.
+  await page.unrouteAll({ behavior: 'wait' });
 });
 
 app('notification switches request permission only when enabled and save device choices', async ({ app, page }) => {
