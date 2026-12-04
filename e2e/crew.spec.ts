@@ -1902,7 +1902,8 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await holdMessage(holdSession, body, sheet);
     await expect(sheet.getByText(/A direct message/)).toHaveCount(0);
     await expect(sheet).not.toHaveAttribute('aria-describedby');
-    await expectActionRow(sheet, ['Reply', 'Edit', 'Report', 'Delete']);
+    await expectActionRow(sheet, ['Reply', 'Edit', 'Delete']);
+    await expect(sheet.getByRole('button', { name: 'Report', exact: true })).toHaveCount(0);
     const closeSheet = sheet.getByRole('button', { name: 'Close', exact: true });
     const closeBox = await boundingBox(closeSheet);
     expect(closeBox.width).toBeGreaterThanOrEqual(44);
@@ -2113,6 +2114,9 @@ app('chat uses 90% bubble width on mobile and desktop with compact desktop text'
     const desktopBodySize = await bodySize();
     expect(desktopBodySize).toBeGreaterThanOrEqual(15);
     expect(desktopBodySize).toBeLessThanOrEqual(16);
+    const toolbarButton = await boundingBox(shortBubble.locator('.chat-message-desktop-actions button').first());
+    expect(toolbarButton.height).toBeCloseTo(24, 0);
+    expect((await boundingBox(shortBubble.locator('.chat-message-heading'))).height).toBeLessThanOrEqual(32);
     expect(await widthRatio(longBubble)).toBeCloseTo(0.9, 2);
     expect(await longBubble.locator('p').evaluate(node => node.clientWidth > 0 && node.scrollWidth <= node.clientWidth,
       undefined, { timeout: 1000 })).toBe(true);

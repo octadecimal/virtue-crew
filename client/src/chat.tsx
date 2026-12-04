@@ -1765,7 +1765,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
                 {sheet && canEdit && <Button variant="quiet" onClick={() => open('edit')}>
                   <Pencil aria-hidden="true" />Edit
                 </Button>}
-                {sheet && <Button variant="quiet" onClick={() => open('report')}><Flag aria-hidden="true" />Report</Button>}
+                {sheet && !owned && <Button variant="quiet" onClick={() => open('report')}><Flag aria-hidden="true" />Report</Button>}
                 {sheet && canDelete && <Button variant="danger-quiet" onClick={event => {
                   // The confirmation can replace this button during the click.
                   event.preventDefault();
