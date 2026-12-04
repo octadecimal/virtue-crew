@@ -5008,43 +5008,119 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await expect(checked).toHaveCount(10);
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
   const timing = settings.getByRole('group', { name: 'Notification Timing' });
+  await expect(settings.getByRole('button', { name: 'Save Timing' })).toHaveCount(0);
   await expect(settings.getByText(/^This Device ·/)).toHaveCount(0);
   await expect(timing.getByLabel(/Check-in Time/)).toHaveCount(0);
   await expect(timing.locator('.setting')).toHaveCSS('border-top-width', '0px');
   const quiet = timing.getByRole('switch', { name: 'Quiet Hours' });
+  const from = timing.getByLabel('From', { exact: true });
+  const until = timing.getByLabel('Until', { exact: true });
+  const pause = timing.getByRole('group', { name: 'Pause Notifications' });
+  const pauseLabel = pause.getByText('Pause Notifications', { exact: true });
+  const pauseHour = pause.getByRole('button', { name: '1 Hour', exact: true });
+  const pauseDay = pause.getByRole('button', { name: '24 Hours', exact: true });
+  const resume = pause.getByRole('button', { name: 'Resume Now' });
+  const [labelBox, hourBox, dayBox, pauseBox] = await Promise.all([pauseLabel, pauseHour, pauseDay, pause].map(boundingBox));
+  expect(labelBox.y + labelBox.height / 2).toBeCloseTo(hourBox.y + hourBox.height / 2, 0);
+  expect(hourBox.y).toBeCloseTo(dayBox.y, 0);
+  expect(hourBox.x + hourBox.width).toBeLessThan(dayBox.x);
+  expect(dayBox.width).toBeLessThan(pauseBox.width / 2);
+  const timingSaved = timing.getByRole('status').filter({ hasText: 'Notification timing saved.' });
   await expect(quiet).not.toBeChecked();
   await quiet.click();
-  await expect(timing.getByLabel('From', { exact: true })).toHaveValue('22:00');
-  await expect(timing.getByLabel('Until', { exact: true })).toHaveValue('08:00');
+  await expect(timingSaved).toBeVisible();
+  await page.reload();
+  await expect(quiet).toBeChecked();
+  await expect(from).toHaveValue('22:00');
+  await expect(until).toHaveValue('08:00');
   await firstCheckIn.fill('09:15');
   await expect(timing).toHaveAttribute('data-release-editing', 'true');
   await firstCheckIn.press('Enter');
   await expect(page).toHaveURL(/\/setup$/);
   await secondCheckIn.fill('09:15');
-  await timing.getByRole('button', { name: 'Save Timing' }).click();
-  await expect(timing.getByRole('status')).toContainText(/different/i);
+  await expect(dailyCheckIn.getByRole('alert')).toContainText(/different/i);
   await expect(firstCheckIn).toHaveValue('09:15');
   await expect(secondCheckIn).toHaveValue('09:15');
+  await secondCheckIn.fill('');
+  await expect(dailyCheckIn.getByRole('alert')).toContainText(/enter/i);
   await secondCheckIn.fill('19:45');
-  await timing.getByRole('button', { name: 'Save Timing' }).click();
-  await expect(timing.getByRole('status')).toHaveText('Notification timing saved.');
+  await expect(timingSaved).toBeVisible();
+  await expect(dailyCheckIn.getByRole('alert')).toHaveCount(0);
   await expect(timing).not.toHaveAttribute('data-release-editing');
   await expect(page).toHaveURL(/\/setup$/);
+
+  await page.route('**/api/notifications/timing', route => route.fulfill({
+    status: 503, json: { message: 'Could not save notification timing.' },
+  }), { times: 1 });
+  await from.fill('21:15');
+  await expect(timing.getByRole('status')).toHaveText('Could not save notification timing.');
+  await expect(from).toHaveValue('21:15');
+  await timing.getByRole('button', { name: 'Retry timing save' }).click();
+  await expect(timingSaved).toBeVisible();
+
+  const saveStarted = Promise.withResolvers<void>();
+  const releaseSave = Promise.withResolvers<void>();
+  await page.route('**/api/notifications/timing', async route => {
+    saveStarted.resolve();
+    await releaseSave.promise;
+    await route.continue();
+  }, { times: 1 });
+  await firstCheckIn.fill('10:15');
+  await saveStarted.promise;
+  try {
+    await firstCheckIn.fill('09:15');
+    await expect(pauseHour).toBeDisabled();
+  } finally {
+    releaseSave.resolve();
+  }
+  await expect(timing).not.toHaveAttribute('data-release-editing');
+  await page.reload();
+  await expect(firstCheckIn).toHaveValue('09:15');
+
+  const pauseStarted = Promise.withResolvers<void>();
+  const releasePause = Promise.withResolvers<void>();
+  await page.route('**/api/notifications/timing', async route => {
+    pauseStarted.resolve();
+    await releasePause.promise;
+    await route.continue();
+  }, { times: 1 });
+  await pauseHour.click();
+  await pauseStarted.promise;
+  try {
+    await firstCheckIn.fill('10:15');
+    await firstCheckIn.fill('09:30');
+    await until.fill('08:15');
+  } finally {
+    releasePause.resolve();
+  }
+  await expect(timingSaved).toBeVisible();
   await page.reload();
   await expect(quiet).toBeChecked();
-  await expect(firstCheckIn).toHaveValue('09:15');
+  await expect(from).toHaveValue('21:15');
+  await expect(until).toHaveValue('08:15');
+  await expect(firstCheckIn).toHaveValue('09:30');
   await expect(secondCheckIn).toHaveValue('19:45');
-  await timing.getByRole('button', { name: '1 Hour', exact: true }).click();
-  await expect(timing.getByText(/Paused until .+America\/Chicago/)).toBeVisible();
-  await timing.getByRole('button', { name: 'Resume Now' }).click();
+  const pausedUntil = pause.getByText(/Paused until .+America\/Chicago/);
+  await expect(pausedUntil).toBeVisible();
+  await page.setViewportSize({ width: 320, height: viewport.height });
+  const narrowPause = await boundingBox(pause);
+  const narrowStatus = await boundingBox(pausedUntil);
+  for (const control of [pauseLabel, pauseHour, pauseDay, resume]) {
+    const bounds = await boundingBox(control);
+    expect(bounds.x).toBeGreaterThanOrEqual(narrowPause.x - 0.5);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(narrowPause.x + narrowPause.width + 0.5);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(narrowStatus.y);
+  }
+  await page.setViewportSize(viewport);
+  await resume.click();
   await expect(timing.getByText(/Paused until/)).toHaveCount(0);
   // The pause duration is measured by the server even if the device clock runs ahead.
   await page.clock.setFixedTime(new Date(Date.now() + 5 * 60_000));
-  await timing.getByRole('button', { name: '24 Hours', exact: true }).click();
+  await pauseDay.click();
   await expect(timing.getByText(/Paused until .+America\/Chicago/)).toBeVisible();
   await page.reload();
   await expect(timing.getByText(/Paused until .+America\/Chicago/)).toBeVisible();
-  await firstCheckIn.fill('10:15');
+  await firstCheckIn.fill('19:45');
   await expect(timing).toHaveAttribute('data-release-editing', 'true');
   await expect(disable).toHaveAccessibleDescription('Turning off all notifications resets timing on this device.');
   await disable.click();
@@ -5060,8 +5136,11 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await expect(firstCheckIn).toBeDisabled();
   await expect(secondCheckIn).toBeDisabled();
   await quiet.click();
-  await timing.getByRole('button', { name: 'Save Timing' }).click();
-  await expect(timing.getByRole('status')).toHaveText('Notification timing saved.');
+  await expect(timingSaved).toBeVisible();
+  await quiet.click();
+  await expect(timingSaved).toBeVisible();
+  await page.reload();
+  await expect(quiet).not.toBeChecked();
   await settings.getByRole('switch', { name: 'Direct messages', exact: true }).click();
   await expect(settings.getByText('Notifications are off. Timing was reset.')).toBeVisible();
   await expect(quiet).not.toBeChecked();

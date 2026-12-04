@@ -92,7 +92,7 @@ export function SetupWizard() {
   const heading = useRef<HTMLHeadingElement>(null);
   const step = steps[stepIndex];
   const notifications = useNotifications(api, member.id, !completed && step.id === notificationsStepId);
-  const closeDisabled = save.pending || member.setupOnNextOpen || notifications.action.pending;
+  const closeDisabled = save.pending || member.setupOnNextOpen || notifications.action.pending || notifications.timingSaving;
   const title = completed ? 'What Would You Like to Do Next?' : step.title;
   const nextStep = steps[stepIndex + 1];
 
@@ -207,7 +207,7 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
 
   const photoAction = useAction();
   const [draftPhoto, setDraftPhoto] = useState<string | null>();
-  const pending = save.pending || photoAction.pending || notifications.action.pending || notifications.timingAction.pending;
+  const pending = save.pending || photoAction.pending || notifications.action.pending || notifications.timingSaving;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -260,7 +260,7 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
                 <ProfileTimeZone form={form} disabled={pending} />
               </>
             )}
-            {step === notificationsStepId && <NotificationSettings notifications={notifications} disabled={pending} />}
+            {step === notificationsStepId && <NotificationSettings notifications={notifications} disabled={save.pending || photoAction.pending} />}
           </form>
         )}
       </main>
