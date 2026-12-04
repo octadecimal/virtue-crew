@@ -468,7 +468,7 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
             onToggle={(id, checked) => memberIds.set((ids) => checked ? [...ids, id] : ids.filter((item) => item !== id))}>
             {field === 'phone' && <div className="[&>.setting]:border-0 [&>.setting]:pb-0">
               <Setting title="Show when I’m available to call"
-                description="Use my saved availability to show a badge in Crew. No need to enter hours again."
+                description="Let the crew know when you’re available to listen and offer support. Your badge follows your saved availability."
                 checked={form.shareChat.get()} onCheckedChange={(checked) => form.shareChat.set(checked)} disabled={disabled} />
             </div>}
           </ContactSharing>
