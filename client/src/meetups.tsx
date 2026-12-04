@@ -809,13 +809,14 @@ function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inline
   }
 
   return <>
-    <div ref={options} className={`rsvp-options ${inline ? '' : 'mt-2'}`} role="group"
+    <div ref={options} className={inline ? 'rsvp-options' : 'rsvp-detail-options'} role="group"
       aria-label={inline ? `Reply to ${meetup.title}` : undefined} aria-labelledby={inline ? undefined : 'rsvp-question'}
       aria-busy={busy}>
-      {rsvpOptions.map(([answer, label, className, path]) => <Button key={answer} value={answer} variant="rsvp-option"
-        className={className} aria-label={label} title={label} aria-pressed={meetup.rsvp === answer}
+      {rsvpOptions.map(([answer, label, className, path]) => <Button key={answer} value={answer} variant={inline ? 'rsvp-option' : 'quiet'}
+        className={className} aria-label={inline ? label : undefined} title={inline ? label : undefined} aria-pressed={meetup.rsvp === answer}
         aria-disabled={blocked} onClick={() => respond(answer)}>
         <RsvpIcon answer={answer} path={path} />
+        {!inline && label}
       </Button>)}
     </div>
     {!inline && <p className="hint mt-3" role="status">

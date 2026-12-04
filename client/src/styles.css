@@ -1189,7 +1189,19 @@
     @apply h-11 min-h-[44px] w-11 min-w-[44px] shrink-0 justify-center border-0 bg-transparent p-0 text-muted;
   }
 
-  .rsvp-option[aria-disabled="true"] {
+  .rsvp-detail-options {
+    @apply mt-2 grid gap-2;
+  }
+
+  .rsvp-detail-options .button {
+    @apply justify-start text-left;
+  }
+
+  .rsvp-detail-options .button[aria-pressed="true"] {
+    @apply border-current bg-secondary;
+  }
+
+  .rsvp-option[aria-disabled="true"], .rsvp-detail-options .button[aria-disabled="true"] {
     @apply cursor-wait opacity-60;
   }
 

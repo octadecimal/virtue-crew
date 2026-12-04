@@ -6611,6 +6611,23 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
     expect(rowBox.width - linkBox.width).toBeLessThanOrEqual(32);
     expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(320);
 
+    await link.click();
+    const replyGroup = viewer.getByRole('group', { name: 'Can you make it?' });
+    const groupBox = await boundingBox(replyGroup);
+    let previousBottom = groupBox.y;
+    for (const label of ['Can make it', 'Maybe', 'Can’t make it']) {
+      const button = replyGroup.getByRole('button', { name: label, exact: true });
+      await expect(button.getByText(label, { exact: true })).toBeVisible();
+      await expect(button.locator('svg')).toBeVisible();
+      const box = await boundingBox(button);
+      expect(box.x).toBeCloseTo(groupBox.x, 1);
+      expect(box.width).toBeCloseTo(groupBox.width, 1);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.y).toBeGreaterThanOrEqual(previousBottom);
+      previousBottom = box.y + box.height;
+    }
+    await viewer.getByRole('link', { name: '← Meetups', exact: true }).click();
+
     for (const label of ['Can make it', 'Maybe', 'Can’t make it']) {
       await link.click();
       const reply = viewer.getByRole('button', { name: label, exact: true });
@@ -7260,14 +7277,13 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(member).toHaveURL(`${app.origin}${path}`);
     const detailReply = member.getByRole('button', { name: 'Can’t make it' });
     await expect(detailReply).toHaveAttribute('aria-pressed', 'true');
-    await detailReply.hover();
-    await expect(detailReply).toHaveCSS('border-top-width', '0px');
-    await expect(detailReply).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    await expect(detailReply).toHaveCSS('box-shadow', 'none');
+    await expect(detailReply).toHaveCSS('border-top-width', '1px');
+    const selectedBorder = await detailReply.evaluate(element => getComputedStyle(element).borderTopColor);
     await detailReply.focus();
     await detailReply.press('Space');
     await expect(member.getByRole('status').filter({ hasText: 'Reply cleared.' })).toBeVisible();
     await expect(detailReply).toHaveAttribute('aria-pressed', 'false');
+    await expect(detailReply).not.toHaveCSS('border-top-color', selectedBorder);
     await expect(detailReply).toBeFocused();
     await expect(detailReply).toHaveCSS('outline-style', 'solid');
     await member.reload();
