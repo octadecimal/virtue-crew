@@ -326,6 +326,18 @@
     @apply size-7;
   }
 
+  .chat-meetup-choice {
+    @apply flex cursor-pointer items-center gap-3 rounded-lg border border-input p-3 text-sm text-muted;
+  }
+
+  .chat-meetup-choice:has(input:checked) {
+    @apply border-primary bg-secondary;
+  }
+
+  .chat-meetup-choice input {
+    @apply size-4 shrink-0 accent-primary;
+  }
+
   .chat-conversations a:focus-visible {
     @apply -outline-offset-2;
   }
