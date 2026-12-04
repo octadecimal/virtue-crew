@@ -1327,12 +1327,16 @@
     @apply border-r border-border;
   }
 
+  .admin-users-notification {
+    @apply w-28 min-w-28 max-w-28;
+  }
+
   .admin-users-table tbody tr + tr > * {
     @apply border-t border-border;
   }
 
   .admin-users-table thead th {
-    @apply sticky top-0 z-[2] border-b border-border bg-background;
+    @apply sticky top-0 z-[2] border-b border-border bg-background text-xs;
   }
 
   .admin-users-table th:first-child {

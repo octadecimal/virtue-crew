@@ -6316,9 +6316,30 @@ app('admin Users pins both headers and usernames while single-line rows scroll w
   const headers = table.getByRole('columnheader');
   await expect(headers).toHaveText([
     'Username', 'Display name', 'Last active', 'Role', 'Deactivated', 'Push devices', 'Schedule set',
-    'Direct messages', 'Crew chat', 'Announcements', 'Mentions',
-    'Reactions', 'Invitations', 'Time votes', 'Meetup updates', 'RSVPs', 'Starting soon', 'Daily check-in',
+    'DMs', 'Crew chat', 'Announce.', 'Mentions', 'Reactions', 'Invites', 'Time votes', 'Updates', 'RSVPs', 'Reminders', 'Check-ins',
   ]);
+  expect(await headers.evaluateAll(elements => elements.slice(7).map(element => element.getAttribute('title')))).toEqual([
+    'Direct messages', 'Crew chat', 'Announcements', 'Chat mentions', 'Chat reactions', 'Meetup invitations',
+    'Meetup times to vote on', 'Confirmed meetup updates', 'RSVPs for meetups I organize', 'Starting-soon reminders',
+    'Daily check-in reminders',
+  ]);
+  async function expectNotificationWidths() {
+    const metrics = await table.evaluate((element: HTMLTableElement) => {
+      const header = [...element.tHead!.rows[0].cells];
+      const row = [...element.tBodies[0].rows[0].cells];
+      const notifications = [...header.slice(7), ...row.slice(7)];
+      return {
+        widths: notifications.map(cell => cell.offsetWidth),
+        renderedWidths: notifications.map(cell => cell.getBoundingClientRect().width),
+        headerFont: Number.parseFloat(getComputedStyle(header[7]).fontSize),
+        bodyFont: Number.parseFloat(getComputedStyle(row[7]).fontSize),
+      };
+    });
+    expect(metrics.widths).toEqual(Array(22).fill(98));
+    expect(Math.max(...metrics.renderedWidths) - Math.min(...metrics.renderedWidths)).toBeLessThan(0.5);
+    expect(metrics.headerFont).toBeLessThan(metrics.bodyFont);
+  }
+  await expectNotificationWidths();
   const cells = (name: string) => table.getByRole('row').filter({ has: page.getByRole('rowheader', { name, exact: true }) }).getByRole('cell');
   await expect(cells(longUsername).nth(3)).toHaveAccessibleName('Yes');
   await expect(cells(longUsername).nth(3).locator('svg')).toBeVisible();
@@ -6367,6 +6388,7 @@ app('admin Users pins both headers and usernames while single-line rows scroll w
 
   for (const [width, height] of [[2000, 1157], [1024, 600], [1024, 500]]) {
     await page.setViewportSize({ width, height });
+    await expectNotificationWidths();
     const desktopScroll = await scroller.evaluate(element => {
       element.scrollLeft = element.scrollWidth;
       element.scrollTop = element.scrollHeight;

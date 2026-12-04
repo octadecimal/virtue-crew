@@ -18,18 +18,18 @@ import { Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, Reque
 
 const invitationMessage = 'You’re invited to join Virtue Crew! It’s a private, invite-only group for those of us in recovery who are at Virtue now or have spent time there.\n\nIt’s a place to stay in touch, plan get-togethers, and keep showing up for each other. We’d love to have you!';
 const notificationColumns = Object.entries({
-  direct: 'Direct messages',
-  crew: 'Crew chat',
-  announcements: 'Announcements',
-  mention: 'Mentions',
-  reaction: 'Reactions',
-  invitation: 'Invitations',
-  proposal: 'Time votes',
-  confirmed: 'Meetup updates',
-  rsvp: 'RSVPs',
-  reminder: 'Starting soon',
-  checkin: 'Daily check-in',
-} satisfies Record<NotificationCategory, string>);
+  direct: ['DMs', 'Direct messages'],
+  crew: ['Crew chat', 'Crew chat'],
+  announcements: ['Announce.', 'Announcements'],
+  mention: ['Mentions', 'Chat mentions'],
+  reaction: ['Reactions', 'Chat reactions'],
+  invitation: ['Invites', 'Meetup invitations'],
+  proposal: ['Time votes', 'Meetup times to vote on'],
+  confirmed: ['Updates', 'Confirmed meetup updates'],
+  rsvp: ['RSVPs', 'RSVPs for meetups I organize'],
+  reminder: ['Reminders', 'Starting-soon reminders'],
+  checkin: ['Check-ins', 'Daily check-in reminders'],
+} satisfies Record<NotificationCategory, [label: string, title: string]>);
 
 type LinkSection = 'invites' | 'members';
 type AdminSectionName = LinkSection | 'users' | 'activity' | 'reports' | 'changelog' | 'developer';
@@ -338,9 +338,9 @@ function CreateUser() {
   );
 }
 
-function UserStatusCell({ enabled }: { enabled: boolean }) {
+function UserStatusCell({ enabled, className }: { enabled: boolean; className?: string }) {
   const status = enabled ? 'Yes' : 'No';
-  return <td title={status}>
+  return <td className={className} title={status}>
     {enabled && <SquareCheck className="size-4 text-success" aria-hidden="true" />}
     <span className="sr-only">{status}</span>
   </td>;
@@ -365,7 +365,9 @@ function Users() {
               <th scope="col">Deactivated</th>
               <th scope="col" title="Eligible devices with notifications enabled">Push devices</th>
               <th scope="col">Schedule set</th>
-              {notificationColumns.map(([category, label]) => <th key={category} scope="col">{label}</th>)}
+              {notificationColumns.map(([category, [label, title]]) => (
+                <th key={category} scope="col" className="admin-users-notification" title={title}>{label}</th>
+              ))}
             </tr></thead>
             <tbody>{data.map(user => <tr key={user.id}>
               <th scope="row">
@@ -377,7 +379,7 @@ function Users() {
               <UserStatusCell enabled={!user.active} />
               <td>{user.pushDeviceCount}</td>
               <UserStatusCell enabled={user.scheduleSet} />
-              {notificationColumns.map(([category]) => <UserStatusCell key={category}
+              {notificationColumns.map(([category]) => <UserStatusCell key={category} className="admin-users-notification"
                 enabled={user.notificationCategories.some(enabled => enabled === category)} />)}
             </tr>)}</tbody>
           </table>
