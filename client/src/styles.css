@@ -862,7 +862,12 @@
   }
 
   .member-actions > .button {
+    @apply min-w-0 px-2;
     overflow-wrap: anywhere;
+  }
+
+  .member-actions > .button > svg {
+    @apply shrink-0;
   }
 
   .primary {
@@ -1330,6 +1335,26 @@
     @apply border-primary bg-primary text-primary-foreground;
   }
 
+  .admin-disclosure {
+    @apply rounded-xl border border-border bg-card;
+  }
+
+  .admin-disclosure > summary {
+    @apply flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl p-3 text-sm hover:bg-secondary;
+  }
+
+  .admin-disclosure > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .admin-disclosure > summary > svg {
+    @apply shrink-0 text-muted;
+  }
+
+  .admin-disclosure[open] > summary > svg {
+    @apply rotate-180;
+  }
+
   .invite-meta {
     @apply mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1 text-muted;
     font-size: 11px;
@@ -1642,7 +1667,7 @@
   }
 
   .member-actions > .button {
-    @apply px-1;
+    @apply flex-col gap-1.5 px-1;
   }
 
   .chat-layout {

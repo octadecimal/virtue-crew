@@ -61,7 +61,7 @@ The root admin username is reserved regardless of case. If startup reports a leg
 
 Point `DB_PATH` at a disposable local SQLite database and set `$env:DEMO_SCENARIOS = '1'` before starting the app outside production. Sign in as the root admin and select **Admin → Developer → Load Crew demo**. Loading the scenario keeps the operator account and profile, clears all availability, meetups, chat messages, links and sessions, and replaces all other members with demo accounts. Sign back in as the root admin or select a demo account from `demo01` through `demo19` with password `test`. The fixture includes an inactive account, `demo20`, and dates its meetups relative to the next Monday in Las Vegas.
 
-Use **Admin → Developer → Remove seeded data** to clear tracked demo data and stay signed in as the root admin. The result lists demo accounts and meetups retained because of later crew activity. Retained accounts that used the demo password need a reset link from **Admin → Members**. Older demo loads lack tracking. Use **Reset database** for those only if all crew data can be deleted.
+Use **Admin → Developer → Remove seeded data** to clear tracked demo data and stay signed in as the root admin. The result lists demo accounts and meetups retained because of later crew activity. Retained accounts that used the demo password need a reset link from **Admin → Actions**. Older demo loads lack tracking. Use **Reset database** for those only if all crew data can be deleted.
 
 ## Run the bundled Android app locally
 

@@ -468,10 +468,11 @@ app('member reminders stay available after configuration and are acknowledged on
   await using member = await appBrowser.newPage();
   await createViewer(page, member, app.origin, 'reminder-viewer', 'Reminder Viewer');
 
-  await page.goto(`${app.origin}/admin/members`);
+  await page.goto(`${app.origin}/admin/actions`);
   const card = page.getByRole('listitem').filter({ hasText: '@reminder-viewer' });
-  const schedule = card.getByRole('button', { name: 'Remind About Schedule' });
-  const notifications = card.getByRole('button', { name: 'Remind About Notifications' });
+  const schedule = card.getByRole('button', { name: 'Schedule reminder' });
+  await card.locator('summary').click();
+  const notifications = card.getByRole('button', { name: 'Notification reminder' });
   const feedback = card.getByRole('status').filter({ hasText: /reminder/ });
   await expect(schedule).toBeVisible();
   await expect(notifications).toBeVisible();
@@ -490,7 +491,8 @@ app('member reminders stay available after configuration and are acknowledged on
     ) });
   }, { times: 1 });
   await page.reload();
-  await expect(card.getByRole('button', { name: 'Send test notification' })).toBeEnabled();
+  await card.locator('summary').click();
+  await expect(card.getByRole('button', { name: 'Test notification' })).toBeEnabled();
   await expect(schedule).toBeVisible();
   await expect(notifications).toBeVisible();
 
@@ -559,6 +561,7 @@ app('member reminders stay available after configuration and are acknowledged on
   await expect(await page.request.patch(`${app.origin}/api/admin/members/${id}`, { data: { active: false } })).toBeOK();
   await page.reload();
   await expect(card.getByText('Deactivated', { exact: true })).toBeVisible();
+  await card.locator('summary').click();
   await expect(schedule).toBeVisible();
   await expect(notifications).toBeVisible();
 });
@@ -4218,9 +4221,10 @@ app('an admin can show setup on a completed member’s next app open or sign-in'
     await member.goto(destination);
     await expect(member.getByRole('heading', { name: 'Crew', exact: true })).toBeVisible();
 
-    await page.goto(`${origin}/admin/members`);
+    await page.goto(`${origin}/admin/actions`);
     const row = page.getByRole('listitem').filter({ hasText: '@' + login });
-    const schedule = row.getByRole('button', { name: 'Show setup on next open' });
+    const schedule = row.getByRole('button', { name: 'Show setup' });
+    await row.locator('summary').click();
     const feedback = page.getByRole('status').filter({ hasText: 'Setup will open for Setup Peer the next time they open the app.' });
     await expect(schedule).toBeVisible();
     await schedule.click();
@@ -5865,9 +5869,10 @@ app('admins can find account activity by a former display name', async ({ app, p
     await expect(member.getByRole('heading', { name: 'Admin access required' })).toBeVisible();
 
     const tabs = page.getByRole('navigation', { name: 'Admin sections' });
-    await tabs.getByRole('link', { name: 'Members', exact: true }).click();
+    await tabs.getByRole('link', { name: 'Actions', exact: true }).click();
     const row = page.getByRole('listitem').filter({ hasText: `@${login}` });
-    await row.getByRole('button', { name: 'Deactivate member' }).click();
+    await row.locator('summary').click();
+    await row.getByRole('button', { name: 'Deactivate', exact: true }).click();
     const dialog = page.getByRole('alertdialog');
     await expectKeyboardDialog(page, dialog, dialog.getByRole('combobox', { name: 'Reason' }));
     await dialog.getByRole('combobox', { name: 'Reason' }).selectOption('abuse');
@@ -5908,7 +5913,7 @@ app('Admin Changelog restores a deep link and renders release history for admins
     await expect(admin).toHaveURL(url);
     const tabs = admin.getByRole('navigation', { name: 'Admin sections' });
     const links = tabs.getByRole('link');
-    await expect(links).toHaveText(['Invites', 'Members', 'Users', 'Activity', 'Reports', 'Changelog', 'Developer']);
+    await expect(links).toHaveText(['Invites', 'Actions', 'Users', 'Activity', 'Reports', 'Changelog', 'Developer']);
     const changelogTab = tabs.getByRole('link', { name: 'Changelog' });
     const developerTab = tabs.getByRole('link', { name: 'Developer' });
     async function expectDeveloperTabInView() {
@@ -6288,7 +6293,7 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     await admin.goBack();
     await admin.setViewportSize({ width: 320, height: 800 });
     const tabs = admin.getByRole('navigation', { name: 'Admin sections' });
-    for (const name of ['Invites', 'Members', 'Users', 'Developer']) await expect(tabs.getByRole('link', { name })).toBeVisible();
+    for (const name of ['Invites', 'Actions', 'Users', 'Developer']) await expect(tabs.getByRole('link', { name })).toBeVisible();
     await tabs.getByRole('link', { name: 'Users' }).click();
     const table = admin.getByRole('table');
     const newUser = table.getByRole('row').filter({ hasText: 'direct-user' });
@@ -6307,9 +6312,10 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     };
     const resetUser = async () => {
       const member = admin.getByRole('listitem').filter({ hasText: '@direct-user' });
+      await member.locator('summary').click();
       const link = admin.getByLabel('New password reset link');
       const previous = await link.count() ? await link.inputValue() : '';
-      await member.getByRole('button', { name: 'Generate reset link' }).click();
+      await member.getByRole('button', { name: 'Reset password' }).click();
       await expect(link).not.toHaveValue(previous);
       await user.goto(await link.inputValue());
       await user.getByLabel('Password').fill('direct-test-password');
@@ -6391,7 +6397,7 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     await expect(user).toHaveURL(`${app.origin}/login`);
     await signInUser();
     await expect(user.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
-    await tabs.getByRole('link', { name: 'Members' }).click();
+    await tabs.getByRole('link', { name: 'Actions' }).click();
     await resetUser();
     await expect(user.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
     await tabs.getByRole('link', { name: 'Users' }).click();
@@ -6445,9 +6451,11 @@ app('an admin can check notification status and queue a test from a member card'
   await expect(page.getByRole('row', { name: /test-target/ }).getByRole('cell', { name: 'Enabled', exact: true })).toBeVisible();
   await expect(page.getByRole('row', { name: /e2e-admin/ }).getByRole('cell', { name: 'Not enabled', exact: true })).toBeVisible();
 
-  await page.getByRole('link', { name: 'Members', exact: true }).click();
+  await page.getByRole('link', { name: 'Actions', exact: true }).click();
   const card = (name: string) => page.getByRole('listitem').filter({ hasText: `@${name}` });
-  const send = (name: string) => card(name).getByRole('button', { name: 'Send test notification' });
+  await card(username).locator('summary').click();
+  await card('test-target').locator('summary').click();
+  const send = (name: string) => card(name).getByRole('button', { name: 'Test notification' });
   await expect(send(username)).toBeDisabled();
   const targetButton = send('test-target');
   let requests = 0;
@@ -6484,17 +6492,18 @@ app('a reactivated crew member can sign in with their existing admin access', as
     await users.getByLabel('Password').fill(password);
     await users.getByRole('button', { name: 'Create user' }).click();
     await expect(users.getByText(`Created user ${login}.`)).toBeVisible();
-    await page.getByRole('link', { name: 'Members', exact: true }).click();
+    await page.getByRole('link', { name: 'Actions', exact: true }).click();
     const member = page.getByRole('listitem').filter({ hasText: `@${login}` });
+    await member.locator('summary').click();
     const dialog = page.getByRole('alertdialog');
-    await member.getByRole('button', { name: 'Grant admin access' }).click();
+    await member.getByRole('button', { name: 'Make admin' }).click();
     await dialog.getByRole('button', { name: 'Grant admin access' }).click();
     await expect(member.getByText('Admin', { exact: true })).toBeVisible();
-    await member.getByRole('button', { name: 'Deactivate member' }).click();
+    await member.getByRole('button', { name: 'Deactivate', exact: true }).click();
     await dialog.getByRole('button', { name: 'Deactivate member' }).click();
     await expect(member.getByText('Deactivated', { exact: true })).toBeVisible();
 
-    const reactivate = member.getByRole('button', { name: 'Reactivate member' });
+    const reactivate = member.getByRole('button', { name: 'Reactivate', exact: true });
     await expect(reactivate).toBeVisible();
     await reactivate.click();
     await expect(dialog.getByText(/admin access/i)).toBeVisible();
@@ -6507,7 +6516,7 @@ app('a reactivated crew member can sign in with their existing admin access', as
 
     await page.getByRole('link', { name: 'Crew', exact: true }).click();
     await expect(page.getByText('2 members', { exact: true })).toBeVisible();
-    await user.goto(`${app.origin}/admin/members`);
+    await user.goto(`${app.origin}/admin/actions`);
     await signIn(user, login);
     await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 1 of 9');
     await user.getByRole('link', { name: 'Close setup', exact: true }).click();
@@ -6515,77 +6524,93 @@ app('a reactivated crew member can sign in with their existing admin access', as
     await user.getByRole('link', { name: 'Resume setup', exact: true }).click();
     await skipOptionalSetup(user);
     await user.getByRole('link', { name: 'Return to Previous Page', exact: true }).click();
-    await expect(user.getByRole('heading', { name: 'Crew members' })).toBeVisible();
+    await expect(user.getByRole('heading', { name: 'Actions' })).toBeVisible();
   } finally {
     await user.close();
   }
 });
 
-app('member action rows fill the card evenly at phone and desktop widths', async ({ app, page }) => {
+app('admin Actions opens from legacy links and lets admins search and filter collapsed member rows', async ({ app, page }) => {
   const origin = await app.configureRoot();
-  const login = (name: string) => page.request.post(`${origin}/api/auth/login`, { data: { username: name, password } });
-  await expect(await login(username)).toBeOK();
-  for (const name of ['layout-active', 'layout-inactive']) {
-    await expect(await page.request.post(`${origin}/api/admin/members`, {
-      data: { username: name, password, displayName: name },
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username: 'dylanh', password } })).toBeOK();
+  const membersPath = `${origin}/api/admin/members`;
+  for (const [username, displayName] of [['harbor-active', 'Sam Harbor'], ['ridge-inactive', 'Pat Ridge']]) {
+    await expect(await page.request.post(membersPath, {
+      data: { username, password, displayName },
     })).toBeOK();
   }
-  const members: { id: number; username: string }[] = await (await page.request.get(`${origin}/api/admin/members`)).json();
-  const inactive = members.find(member => member.username === 'layout-inactive');
+  const members: { id: number; username: string }[] = await (await page.request.get(membersPath)).json();
+  const inactive = members.find(member => member.username === 'ridge-inactive');
   assert.ok(inactive);
-  const inactiveId = inactive.id;
-  await expect(await page.request.patch(`${origin}/api/admin/members/${inactiveId}`, { data: { active: false } })).toBeOK();
+  await expect(await page.request.patch(`${membersPath}/${inactive.id}`, { data: { active: false } })).toBeOK();
 
-  async function checkRow(name: string, count: number) {
-    const card = page.getByRole('listitem').filter({ hasText: '@' + name });
-    const actionRows = card.locator('.member-actions');
-    await expect(actionRows).toHaveCount(2);
-    await expect(actionRows.nth(0).getByRole('button')).toHaveCount(count);
-    await expect(actionRows.nth(1).getByRole('button')).toHaveCount(2);
-    const testButton = card.getByRole('button', { name: 'Send test notification', exact: true });
-    await expect(testButton).toBeVisible();
-    const { left, right, bottom, rows } = await card.evaluate(node => {
-      const panel = node.getBoundingClientRect();
-      const styles = getComputedStyle(node);
-      const zoom = node.currentCSSZoom;
-      return {
-        left: panel.left + (parseFloat(styles.paddingLeft) + parseFloat(styles.borderLeftWidth)) * zoom,
-        right: panel.right - (parseFloat(styles.paddingRight) + parseFloat(styles.borderRightWidth)) * zoom,
-        bottom: panel.bottom,
-        rows: Array.from(node.querySelectorAll('.member-actions'), row => Array.from(row.querySelectorAll('button'), button => ({
-          ...button.getBoundingClientRect().toJSON(),
-          fits: button.scrollWidth <= button.clientWidth,
-        }))),
-      };
-    });
-    for (const buttons of rows) {
-      expect(buttons[0].left).toBeCloseTo(left, 0);
-      expect(buttons[buttons.length - 1].right).toBeCloseTo(right, 0);
-      for (const button of buttons) {
-        expect(button.top).toBeCloseTo(buttons[0].top);
-        expect(button.width).toBeCloseTo(buttons[0].width, 0);
-        expect(button.height).toBeGreaterThanOrEqual(44);
-        expect(button.fits).toBe(true);
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto(`${origin}/admin/members?from=bookmark#content`);
+  await expect(page).toHaveURL(`${origin}/admin/actions?from=bookmark#content`);
+  const actions = page.getByRole('region', { name: 'Actions' });
+  const search = actions.getByRole('searchbox', { name: 'Search members' });
+  const row = (username: string) => actions.getByRole('listitem').filter({ hasText: `@${username}` });
+  const count = actions.getByRole('status').filter({ hasText: /\d+ of \d+ members/ });
+  const active = row('harbor-active');
+  const reset = active.getByRole('button', { name: 'Reset password' });
+  await expect(count).toHaveText('4 of 4 members');
+  await expect(active).toBeVisible();
+  await expect(reset).toBeHidden();
+  await search.fill('  sAm HaR  ');
+  await expect(count).toHaveText('1 of 4 members');
+  await expect(active).toBeVisible();
+  await active.locator('summary').press('Enter');
+  await expect(reset).toBeVisible();
+  await expect(active.getByRole('heading')).toHaveText(['Account & access', 'Reminders & notifications', 'Account status']);
+  const groups = active.locator('.member-actions');
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const layout = await groups.evaluateAll(rows => rows.map(row => ({
+      ...row.getBoundingClientRect().toJSON(),
+      overflow: row.scrollWidth - row.clientWidth,
+      controls: Array.from(row.querySelectorAll('button'), button => ({
+        ...button.getBoundingClientRect().toJSON(),
+        fits: button.scrollWidth <= button.clientWidth,
+        icon: Boolean(button.querySelector('svg[aria-hidden="true"]')),
+      })),
+    })));
+    expect(layout.map(group => group.controls.length)).toEqual([3, 3, 2]);
+    for (const { controls, left, right, overflow } of layout) {
+      expect(controls[0].left).toBeCloseTo(left);
+      expect(controls[controls.length - 1].right).toBeCloseTo(right);
+      expect(overflow).toBe(0);
+      for (const control of controls) {
+        expect(control.top).toBeCloseTo(controls[0].top);
+        expect(control.width).toBeCloseTo(controls[0].width, 1);
+        expect(control.height).toBeCloseTo(controls[0].height);
+        expect(control.height).toBeGreaterThanOrEqual(44);
+        expect(control.fits).toBe(true);
+        expect(control.icon).toBe(true);
       }
     }
-    const notification = await testButton.evaluate(button => button.getBoundingClientRect().toJSON());
-    expect(notification.left).toBeGreaterThanOrEqual(left - 0.5);
-    expect(notification.right).toBeLessThanOrEqual(right + 0.5);
-    expect(notification.top).toBeGreaterThanOrEqual(Math.max(...rows.flat().map(button => button.bottom)));
-    expect(notification.bottom).toBeLessThanOrEqual(bottom);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
   }
+  await active.locator('summary').click();
+  await expect(reset).toBeHidden();
 
-  for (const root of [false, true]) {
-    if (root) await expect(await login('dylanh')).toBeOK();
-    await page.goto(`${origin}/admin/members`);
-    for (const width of [320, 1280]) {
-      await page.setViewportSize({ width, height: 800 });
-      await checkRow('layout-active', root ? 5 : 4);
-      await checkRow('layout-inactive', root ? 2 : 1);
-      if (root) await checkRow('dylanh', 1);
-      else await checkRow(username, 2);
-    }
-  }
+  await search.fill('  @RIDGE  ');
+  await expect(row('ridge-inactive')).toBeVisible();
+  await actions.getByRole('button', { name: 'Active', exact: true }).click();
+  await expect(count).toHaveText('0 of 4 members');
+  await expect(actions.getByText('No members match your search or filter.')).toBeVisible();
+  await actions.getByRole('button', { name: 'Deactivated', exact: true }).click();
+  await expect(row('ridge-inactive')).toBeVisible();
+  await search.clear();
+  await actions.getByRole('button', { name: 'Admins', exact: true }).click();
+  await expect(count).toHaveText('2 of 4 members');
+  await expect(active).toHaveCount(0);
+  const root = row('dylanh');
+  await root.locator('summary').click();
+  await expect(root.getByText('Account access is managed by the operator.')).toBeVisible();
+  await expect(root.getByRole('button', { name: 'Reset password' })).toHaveCount(0);
+  await expect(root.getByRole('button', { name: 'Delete account…' })).toHaveCount(0);
+  await actions.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(count).toHaveText('4 of 4 members');
 });
 
 app('only root can permanently delete a member after confirmation', async ({ app, page, appBrowser: browser }) => {
@@ -6596,14 +6621,15 @@ app('only root can permanently delete a member after confirmation', async ({ app
   const memberRow = (current: Page) => current.getByRole('listitem').filter({ hasText: '@alexr' });
   const deleteAccount = (row: Locator) => row.getByRole('button', { name: 'Delete account…', exact: true });
   try {
-    await ordinary.goto(`${origin}/admin/members`);
+    await ordinary.goto(`${origin}/admin/actions`);
     await signIn(ordinary, username);
-    await expect(ordinary.getByRole('heading', { name: 'Crew members' })).toBeVisible();
+    await expect(ordinary.getByRole('heading', { name: 'Actions' })).toBeVisible();
     await expect(await ordinary.request.post(`${origin}/api/admin/members`, {
       data: { username: 'alexr', password, displayName: 'Alex' },
     })).toBeOK();
     await ordinary.reload();
     await expect(memberRow(ordinary)).toBeVisible();
+    await memberRow(ordinary).locator('summary').click();
     await expect(deleteAccount(memberRow(ordinary))).toHaveCount(0);
     await expect(await author.request.post(`${origin}/api/auth/login`, { data: { username: 'alexr', password } })).toBeOK();
     const messages = `${origin}/api/chat/crew/messages`;
@@ -6626,13 +6652,20 @@ app('only root can permanently delete a member after confirmation', async ({ app
     await offlineViewer.context().setOffline(true);
     await expect(offlineViewer.getByText('Reconnecting to chat…')).toBeVisible();
 
-    await page.goto(`${origin}/admin/members`);
+    await page.goto(`${origin}/admin/actions`);
     await signIn(page, 'dylanh');
     const alex = memberRow(page);
-    await expect(deleteAccount(page.getByRole('listitem').filter({ hasText: '@dylanh' }))).toHaveCount(0);
-    await alex.getByRole('button', { name: 'Generate reset link' }).click();
+    const self = page.getByRole('listitem').filter({ hasText: '@dylanh' });
+    await self.locator('summary').click();
+    await expect(deleteAccount(self)).toHaveCount(0);
+    await alex.locator('summary').click();
+    await alex.getByRole('button', { name: 'Reset password' }).click();
     await expect(page.getByRole('region', { name: 'New password reset' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Password reset link #1' })).toBeVisible();
+    await expect(page.getByText('Password reset link generated.', { exact: true })).toBeVisible();
+    const historyHeading = page.getByRole('heading', { name: 'Password reset link #1' });
+    await expect(historyHeading).toBeHidden();
+    await page.locator('summary').filter({ hasText: 'All password reset links' }).click();
+    await expect(historyHeading).toBeVisible();
 
     await deleteAccount(alex).click();
     const dialog = page.getByRole('alertdialog', { name: 'Permanently delete @alexr?' });
@@ -6642,7 +6675,7 @@ app('only root can permanently delete a member after confirmation', async ({ app
     await expect(alex).toBeVisible();
     await expect(deleteAccount(alex)).toBeFocused();
 
-    await alex.getByRole('button', { name: 'Deactivate member' }).click();
+    await alex.getByRole('button', { name: 'Deactivate', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Deactivate member' }).click();
     await expect(alex.getByText('Deactivated', { exact: true })).toBeVisible();
     await deleteAccount(alex).click();
