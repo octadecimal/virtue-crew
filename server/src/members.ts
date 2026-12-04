@@ -646,12 +646,17 @@ export class AdminController {
         )) AS schedule_set
         FROM members m ORDER BY m.username COLLATE NOCASE
       `, [Date.now()]);
-      const enabled = await this.notifications.enabledMembers(db);
-      return members.map(member => ({
-        ...adminMember(member),
-        notificationsEnabled: enabled.has(member.id),
-        scheduleSet: Boolean(member.schedule_set),
-      }));
+      const notifications = await this.notifications.memberNotificationStatus(db);
+      return members.map(member => {
+        const status = notifications.get(member.id);
+        return {
+          ...adminMember(member),
+          notificationsEnabled: Boolean(status),
+          notificationCategories: status?.categories ?? [],
+          pushDeviceCount: status?.deviceCount ?? 0,
+          scheduleSet: Boolean(member.schedule_set),
+        };
+      });
     }, { admin: true });
   }
 

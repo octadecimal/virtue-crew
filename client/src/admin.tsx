@@ -2,7 +2,7 @@ import { useDialogViewport } from './dialog-viewport';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useHookstate } from '@hookstate/core';
-import { Bell, CalendarClock, ChevronDown, KeyRound, ListRestart, Send, ShieldMinus, ShieldPlus, Trash2, UserCheck, UserX } from 'lucide-react';
+import { Bell, CalendarClock, Check, ChevronDown, KeyRound, ListRestart, Send, ShieldMinus, ShieldPlus, Trash2, UserCheck, UserX } from 'lucide-react';
 import { NavLink, useOutletContext } from 'react-router-dom';
 import type { ReminderKind } from './member-reminder';
 import { ActivityLog } from './activity-log';
@@ -12,10 +12,24 @@ import { ChangelogEntries } from './changelog';
 import { ConfirmModeration } from './moderation';
 import { isAndroid, urls } from './native';
 import { revealNavigationLink } from './navigation.ts';
+import type { NotificationCategory } from './notifications';
 import { localTimestamp } from './time.ts';
-import { AppVersion, Avatar, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui';
+import { Avatar, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
 const invitationMessage = 'You’re invited to join Virtue Crew! It’s a private, invite-only group for those of us in recovery who are at Virtue now or have spent time there.\n\nIt’s a place to stay in touch, plan get-togethers, and keep showing up for each other. We’d love to have you!';
+const notificationColumns = Object.entries({
+  direct: ['DMs', 'Direct messages'],
+  crew: ['Crew chat', 'Crew chat'],
+  announcements: ['Announce.', 'Announcements'],
+  mention: ['Mentions', 'Chat mentions'],
+  reaction: ['Reactions', 'Chat reactions'],
+  invitation: ['Invites', 'Meetup invitations'],
+  proposal: ['Time votes', 'Meetup times to vote on'],
+  confirmed: ['Updates', 'Confirmed meetup updates'],
+  rsvp: ['RSVPs', 'RSVPs for meetups I organize'],
+  reminder: ['Reminders', 'Starting-soon reminders'],
+  checkin: ['Check-ins', 'Daily check-in reminders'],
+} satisfies Record<NotificationCategory, [label: string, title: string]>);
 
 type LinkSection = 'invites' | 'actions';
 type AdminSectionName = LinkSection | 'users' | 'activity' | 'reports' | 'changelog' | 'developer';
@@ -41,6 +55,8 @@ type AdminMember = {
   lastActiveAt: string | null;
   operatorManaged: boolean;
   notificationsEnabled: boolean;
+  notificationCategories: NotificationCategory[];
+  pushDeviceCount: number;
   scheduleSet: boolean;
 };
 type DatabaseScenario = { id: string; title: string; requiresDemoPassword: boolean };
@@ -81,7 +97,6 @@ export function Admin({ section }: { section: AdminSectionName }) {
       {section === 'activity' && <ActivityLog />}
       {section === 'reports' && <Reports />}
       {(section === 'invites' || section === 'actions') && <AdminSection key={section} section={section} />}
-      <AppVersion className="mt-6" />
     </>
   );
 }
@@ -323,6 +338,14 @@ function CreateUser() {
   );
 }
 
+function UserStatusCell({ enabled, className }: { enabled: boolean; className?: string }) {
+  const status = enabled ? 'Yes' : 'No';
+  return <td className={className} title={status}>
+    {enabled && <Check className="mx-auto size-4 text-success" aria-hidden="true" />}
+    <span className="sr-only">{status}</span>
+  </td>;
+}
+
 function Users() {
   const { api } = useOutletContext<AppContext>();
   const { data, error, refresh } = useResource<AdminMember[]>('/admin/members', api);
@@ -332,21 +355,32 @@ function Users() {
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
       {data && (data.length ? (
-        <div className="overflow-x-auto mt-3">
-          <table className="w-full text-left text-sm">
+        <div className="admin-users-scroll" role="region" aria-label="Users table" tabIndex={0}>
+          <table className="admin-users-table">
             <thead><tr>
-              <th scope="col" className="p-2">Username</th>
-              <th scope="col" className="p-2">Last active</th>
-              <th scope="col" className="p-2">Role</th>
-              <th scope="col" className="p-2">Notifications</th>
-              <th scope="col" className="p-2">Schedule</th>
+              <th scope="col">Username</th>
+              <th scope="col">Display name</th>
+              <th scope="col">Last active</th>
+              <th scope="col">Role</th>
+              <th scope="col">Deactivated</th>
+              <th scope="col" title="Eligible devices with notifications enabled">Push devices</th>
+              <th scope="col">Schedule set</th>
+              {notificationColumns.map(([category, [label, title]]) => (
+                <th key={category} scope="col" className="admin-users-notification" title={title}>{label}</th>
+              ))}
             </tr></thead>
-            <tbody>{data.map(user => <tr key={user.id} className="border-t border-border">
-              <th scope="row" className="p-2 break-all">{user.username}{!user.active && <span className="hint block">Deactivated</span>}</th>
-              <td className="p-2">{user.lastActiveAt ? localTimestamp(user.lastActiveAt) : 'No activity recorded'}</td>
-              <td className="p-2">{user.isAdmin ? 'Admin' : 'Member'}</td>
-              <td className="p-2">{user.notificationsEnabled ? 'Enabled' : 'Not enabled'}</td>
-              <td className="p-2">{user.scheduleSet ? 'Set' : 'Not set'}</td>
+            <tbody>{data.map(user => <tr key={user.id}>
+              <th scope="row">
+                <span className="block max-w-32 truncate sm:max-w-40" title={user.username}>{user.username}</span>
+              </th>
+              <td>{user.displayName}</td>
+              <td>{user.lastActiveAt ? localTimestamp(user.lastActiveAt) : 'No activity recorded'}</td>
+              <td>{user.isAdmin ? 'Admin' : 'Member'}</td>
+              <UserStatusCell enabled={!user.active} />
+              <td>{user.pushDeviceCount}</td>
+              <UserStatusCell enabled={user.scheduleSet} />
+              {notificationColumns.map(([category]) => <UserStatusCell key={category} className="admin-users-notification"
+                enabled={user.notificationCategories.some(enabled => enabled === category)} />)}
             </tr>)}</tbody>
           </table>
         </div>
