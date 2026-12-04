@@ -6337,7 +6337,10 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     await admin.setViewportSize({ width: 1280, height: 720 });
     const crewLink = admin.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Crew', exact: true });
     const main = admin.getByRole('main');
-    await expect(main.getByText(version, { exact: true })).toBeVisible();
+    const headerVersion = admin.getByRole('banner').getByRole('button', { name: /^Open changelog, version / });
+    await expect(headerVersion).toBeVisible();
+    await expect(headerVersion).toHaveText(version);
+    await expect(main.getByText(version, { exact: true })).toHaveCount(0);
     await crewLink.click();
     await expect(main.getByText('1 member', { exact: true })).toBeVisible();
     await admin.goBack();
@@ -6368,7 +6371,8 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     await expect(newUser).toContainText('Member');
     await expect(table.getByRole('row').filter({ hasText: username })).toContainText('Admin');
     await expect(admin).toHaveURL(`${app.origin}/admin/users`);
-    await expect(main.getByText(version, { exact: true })).toBeVisible();
+    await expect(headerVersion).toBeVisible();
+    await expect(main.getByText(version, { exact: true })).toHaveCount(0);
     await tabs.getByRole('link', { name: 'Developer' }).click();
     await expect(admin).toHaveURL(`${app.origin}/admin/developer`);
     const signInUser = async () => {
@@ -6474,25 +6478,179 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
   }
 });
 
-app('admin Users shows whether each member has set a schedule', async ({ app, page }) => {
+app('admin Users pins display names while single-line rows scroll within the page', async ({ app, page }) => {
   const { origin } = app;
+  const longUsername = 'W'.repeat(32);
+  const displayName = 'A display name that stays on one line even in a narrow Users table';
+  const membersUrl = `${origin}/api/admin/members`;
+  await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(`${origin}/login`);
   await signIn(page, username);
   await expect(page.getByRole('link', { name: 'Virtue Crew' })).toBeVisible();
-  await expect(await page.request.post(`${origin}/api/admin/members`, {
-    data: { username: 'no-schedule', displayName: 'No Schedule', password },
-  })).toBeOK();
+  const created = await page.request.post(membersUrl, { data: { username: longUsername, displayName, password } });
+  await expect(created).toBeOK();
+  type TableMember = { id: number; username: string };
+  const members: TableMember[] = await (await page.request.get(membersUrl)).json();
+  const inactive = members.find(member => member.username === longUsername);
+  assert.ok(inactive);
+  await expect(await page.request.patch(`${membersUrl}/${inactive.id}`, { data: { active: false } })).toBeOK();
   await expect(await page.request.put(`${origin}/api/me/availability`, {
     data: { windows: [], weekly: [{ days: [1], start: '09:00', end: '12:00', exceptions: [] }] },
   })).toBeOK();
+  await page.route(membersUrl, async route => {
+    const response = await route.fetch();
+    const members: TableMember[] = await response.json();
+    const deactivated = members.find(member => member.username === longUsername);
+    assert.ok(deactivated);
+    await route.fulfill({ json: [...members, ...Array.from({ length: 30 }, (_, index) => ({
+      ...deactivated, id: 10_000 + index, username: `scroll-test-${index}`, displayName: `scroll-test-${index}`,
+    }))] });
+  });
 
   await page.goto(`${origin}/admin/users`);
   const table = page.getByRole('table');
-  await expect(table.getByRole('columnheader', { name: 'Schedule', exact: true })).toBeVisible();
-  await expect(table.getByRole('row', { name: new RegExp(username) })
-    .getByRole('cell', { name: 'Set', exact: true })).toBeVisible();
-  await expect(table.getByRole('row', { name: /no-schedule/ })
-    .getByRole('cell', { name: 'Not set', exact: true })).toBeVisible();
+  const headers = table.getByRole('columnheader');
+  await expect(headers).toHaveText([
+    'Display name', 'Username', 'Last active', 'Role', 'Deactivated', 'Push devices', 'Schedule set',
+    'DMs', 'Crew chat', 'Announce.', 'Mentions', 'Reactions', 'Invites', 'Time votes', 'Updates', 'RSVPs', 'Reminders', 'Check-ins',
+  ]);
+  expect(await headers.evaluateAll(elements => elements.slice(7).map(element => element.getAttribute('title')))).toEqual([
+    'Direct messages', 'Crew chat', 'Announcements', 'Chat mentions', 'Chat reactions', 'Meetup invitations',
+    'Meetup times to vote on', 'Confirmed meetup updates', 'RSVPs for meetups I organize', 'Starting-soon reminders',
+    'Daily check-in reminders',
+  ]);
+  async function expectNotificationWidths() {
+    const metrics = await table.evaluate((element: HTMLTableElement) => {
+      const header = [...element.tHead!.rows[0].cells];
+      const row = [...element.tBodies[0].rows[0].cells];
+      const notifications = [...header.slice(7), ...row.slice(7)];
+      return {
+        widths: notifications.map(cell => cell.offsetWidth),
+        renderedWidths: notifications.map(cell => cell.getBoundingClientRect().width),
+        headerFont: Number.parseFloat(getComputedStyle(header[7]).fontSize),
+        bodyFont: Number.parseFloat(getComputedStyle(row[7]).fontSize),
+      };
+    });
+    expect(metrics.widths).toEqual(Array(22).fill(98));
+    expect(Math.max(...metrics.renderedWidths) - Math.min(...metrics.renderedWidths)).toBeLessThan(0.5);
+    expect(metrics.headerFont).toBeLessThan(metrics.bodyFont);
+  }
+  await expectNotificationWidths();
+  const cells = (name: string) => table.getByRole('row').filter({ has: page.getByRole('rowheader', { name, exact: true }) }).getByRole('cell');
+  const deactivatedCell = cells(displayName).nth(3);
+  await expect(deactivatedCell).toHaveAccessibleName('Yes');
+  await expect(deactivatedCell.locator('svg')).toBeVisible();
+  await expect(cells(username).nth(3)).toHaveAccessibleName('No');
+  await expect(cells(username).nth(3).locator('svg')).toHaveCount(0);
+  const schedule = (name: string) => cells(name).nth(5);
+  await expect(schedule(username)).toHaveAccessibleName('Yes');
+  await expect(schedule(username).locator('svg')).toBeVisible();
+  async function expectCenteredChecks() {
+    for (const cell of [deactivatedCell, schedule(username)]) {
+      const bounds = await boundingBox(cell);
+      const icon = await boundingBox(cell.locator('svg'));
+      expect(Math.abs(icon.x + icon.width / 2 - (bounds.x + bounds.width / 2))).toBeLessThanOrEqual(1);
+      expect(Math.abs(icon.y + icon.height / 2 - (bounds.y + bounds.height / 2))).toBeLessThanOrEqual(1);
+    }
+  }
+  await expectCenteredChecks();
+  expect((await schedule(username).getByText('Yes', { exact: true }).boundingBox())?.width ?? 0).toBeLessThanOrEqual(1);
+  await expect(schedule(displayName)).toHaveAccessibleName('No');
+  await expect(schedule(displayName).locator('svg')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+  const scroller = page.getByRole('region', { name: 'Users table' });
+  const displayNameHeader = headers.first();
+  const rowHeader = table.getByRole('rowheader', { name: displayName });
+  for (const cell of [displayNameHeader, rowHeader, headers.nth(1), cells(displayName).first()]) {
+    await expect(cell).toHaveCSS('border-right-width', '1px');
+    await expect(cell).toHaveCSS('border-right-color', 'rgb(59, 59, 59)');
+  }
+  await expect(headers.last()).toHaveCSS('border-right-width', '0px');
+  await expect(rowHeader).toHaveText(displayName);
+  await expect(rowHeader.getByText(displayName)).toHaveAttribute('title', displayName);
+  for (const cell of [rowHeader, cells(displayName).first(), headers.last()]) {
+    await expect(cell).toHaveCSS('white-space', 'nowrap');
+  }
+  const pinned = await boundingBox(rowHeader);
+  const last = await boundingBox(headers.last());
+  await expect(cells(displayName).first()).toHaveText(longUsername);
+  expect(pinned.width).toBeLessThan(160);
+  await scroller.press('ArrowRight');
+  await expect.poll(() => scroller.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+  const scrollerTop = (await boundingBox(scroller)).y;
+  const scroll = await scroller.evaluate(element => {
+    element.scrollLeft = element.scrollWidth;
+    element.scrollTop = element.scrollHeight;
+    return { left: element.scrollLeft, top: element.scrollTop };
+  });
+  expect(scroll.left).toBeGreaterThan(0);
+  expect(scroll.top).toBeGreaterThan(0);
+  expect((await boundingBox(headers.last())).x).toBeLessThan(last.x);
+  expect((await boundingBox(headers.last())).y).toBeCloseTo(scrollerTop);
+  expect((await boundingBox(displayNameHeader)).x).toBeCloseTo(pinned.x);
+  expect((await boundingBox(displayNameHeader)).y).toBeCloseTo(scrollerTop);
+  expect((await boundingBox(table.getByRole('rowheader', { name: 'scroll-test-29' }))).x).toBeCloseTo(pinned.x);
+
+  const mobileNav = page.getByRole('navigation', { name: 'Main navigation' });
+  const lastRowHeader = table.getByRole('rowheader', { name: 'scroll-test-29' });
+  async function expectMobileTableClear(pagePosition: number) {
+    const mobileScroll = await scroller.evaluate((element, pagePosition) => {
+      window.scrollTo(0, document.documentElement.scrollHeight * pagePosition);
+      element.scrollLeft = element.scrollWidth;
+      element.scrollTop = element.scrollHeight;
+      return { left: element.scrollLeft, top: element.scrollTop, page: window.scrollY };
+    }, pagePosition);
+    expect(mobileScroll.left).toBeGreaterThan(0);
+    expect(mobileScroll.top).toBeGreaterThan(0);
+    if (pagePosition) expect(mobileScroll.page).toBeGreaterThan(0);
+    else expect(mobileScroll.page).toBe(0);
+    const tableBounds = await boundingBox(scroller);
+    expect(tableBounds.y + tableBounds.height).toBeLessThanOrEqual((await boundingBox(mobileNav)).y);
+    expect(await lastRowHeader.evaluate(element => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    })).toBe(true);
+  }
+  for (const { width, height, pagePositions } of [
+    { width: 320, height: 800, pagePositions: [0, 1] },
+    { width: 390, height: 844, pagePositions: [0, 1] },
+    { width: 375, height: 667, pagePositions: [0, 1] },
+    { width: 540, height: 360, pagePositions: [1] },
+  ]) {
+    await page.setViewportSize({ width, height });
+    for (const pagePosition of pagePositions) await expectMobileTableClear(pagePosition);
+  }
+  await page.setViewportSize({ width: 320, height: 800 });
+  const wrappedLabel = await page.addStyleTag({ content: '.mobile-tabbar a[href="/free-time"] span { max-width: 28px; }' });
+  expect((await boundingBox(mobileNav)).height).toBeGreaterThan(70);
+  await expectMobileTableClear(0);
+  await wrappedLabel.evaluate(element => { element.parentNode?.removeChild(element); });
+
+  for (const [width, height] of [[2000, 1157], [1024, 600], [1024, 500]]) {
+    await page.setViewportSize({ width, height });
+    await expectNotificationWidths();
+    await expectCenteredChecks();
+    const desktopScroll = await scroller.evaluate(element => {
+      element.scrollLeft = element.scrollWidth;
+      element.scrollTop = element.scrollHeight;
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      return { left: element.scrollLeft, top: element.scrollTop, page: window.scrollY };
+    });
+    expect(desktopScroll.left).toBeGreaterThan(0);
+    expect(desktopScroll.top).toBeGreaterThan(0);
+    expect(desktopScroll.page).toBeGreaterThan(0);
+    const topbar = await boundingBox(page.getByRole('banner'));
+    for (const header of [displayNameHeader, headers.last()]) {
+      const bounds = await boundingBox(header);
+      expect(bounds.y).toBeGreaterThanOrEqual(topbar.y + topbar.height);
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(height);
+      expect(await header.evaluate(element => {
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      })).toBe(true);
+    }
+  }
 });
 
 app('an admin can check notification status and queue a test from a member card', async ({ app, page }) => {
@@ -6510,12 +6668,26 @@ app('an admin can check notification status and queue a test from a member card'
   let enabled = true;
   await page.route(list, route => route.fulfill({ json: members.map(member => ({
     ...member, notificationsEnabled: member.id === target.id && enabled,
+    notificationCategories: member.id === target.id && enabled ? ['direct', 'checkin'] : [],
+    pushDeviceCount: member.id === target.id && enabled ? 2 : 0,
   })) }));
 
   await page.goto(`${origin}/admin/users`);
-  await expect(page.getByRole('columnheader', { name: 'Notifications' })).toBeVisible();
-  await expect(page.getByRole('row', { name: /test-target/ }).getByRole('cell', { name: 'Enabled', exact: true })).toBeVisible();
-  await expect(page.getByRole('row', { name: /e2e-admin/ }).getByRole('cell', { name: 'Not enabled', exact: true })).toBeVisible();
+  const targetCells = page.getByRole('row', { name: /test-target/ }).getByRole('cell');
+  await expect(targetCells.nth(4)).toHaveText('2');
+  await expect(targetCells.nth(6)).toHaveAccessibleName('Yes');
+  const checked = targetCells.nth(6).locator('svg');
+  await expect(checked).toBeVisible();
+  await expect(checked).toHaveClass(/(?:^|\s)lucide-check(?:\s|$)/);
+  await expect(checked).toHaveCSS('color', 'rgb(143, 215, 163)');
+  await expect(checked).toHaveAttribute('aria-hidden', 'true');
+  await expect(targetCells.nth(6)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(targetCells.nth(7)).toHaveAccessibleName('No');
+  await expect(targetCells.nth(7).locator('svg')).toHaveCount(0);
+  await expect(targetCells.last()).toHaveAccessibleName('Yes');
+  await expect(page.getByText('Gray means yes. Blank means no.', { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/Each notification column reflects/)).toHaveCount(0);
+  await expect(page.getByRole('row', { name: /e2e-admin/ }).getByRole('cell', { name: 'Yes', exact: true })).toHaveCount(0);
 
   await page.getByRole('link', { name: 'Actions', exact: true }).click();
   const card = (name: string) => page.getByRole('listitem').filter({ hasText: `@${name}` });

@@ -1338,6 +1338,44 @@
     font-size: 13px;
   }
 
+  .admin-users-scroll {
+    @apply relative mt-2 max-w-full overflow-auto overscroll-x-contain;
+    /* Leave room for the app header and bottom spacing when the page scrolls to the bottom. */
+    max-height: calc(min(70dvh, 100dvh - 16rem) / var(--shell-zoom, 1));
+  }
+
+  .admin-users-table {
+    @apply w-full border-separate border-spacing-0 text-left text-sm;
+  }
+
+  .admin-users-table :is(th, td) {
+    @apply whitespace-nowrap p-2;
+  }
+
+  .admin-users-table :is(th, td):not(:last-child) {
+    @apply border-r border-border;
+  }
+
+  .admin-users-notification {
+    @apply w-28 min-w-28 max-w-28;
+  }
+
+  .admin-users-table tbody tr + tr > * {
+    @apply border-t border-border;
+  }
+
+  .admin-users-table thead th {
+    @apply sticky top-0 z-[2] border-b border-border bg-background text-xs;
+  }
+
+  .admin-users-table th:first-child {
+    @apply sticky left-0 z-[1] bg-background;
+  }
+
+  .admin-users-table thead th:first-child {
+    @apply z-[3];
+  }
+
   .invite-create {
     @apply flex items-center justify-between gap-6 rounded-xl bg-secondary p-4;
   }
@@ -1657,6 +1695,11 @@
 
   .page {
     padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .admin-users-scroll {
+    /* Reserve space for the Admin intro and mobile navigation, including wrapped labels. */
+    max-height: min(70dvh, max(10rem, calc(100dvh - 25rem - env(safe-area-inset-bottom, 0px))));
   }
 
   .chat-page {
