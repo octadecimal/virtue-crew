@@ -6702,6 +6702,9 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
     expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(320);
 
     await link.click();
+    await expect(viewer.getByRole('main').locator('.facts .fact')).toHaveText([
+      'In Person', '1 hour together', `${username} is organizing`,
+    ]);
     const replyGroup = viewer.getByRole('group', { name: 'Can you make it?' });
     const card = viewer.getByRole('region').filter({ has: replyGroup });
     const cardBox = await boundingBox(card);

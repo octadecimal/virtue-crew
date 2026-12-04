@@ -465,7 +465,6 @@ function MeetupPage({ id }: { id?: string }) {
   const navigate = useNavigate();
   const confirmed = meetup?.confirmedStart;
   const attendees = meetup?.attendees;
-  const confirmedDate = confirmed && zonedInput(confirmed).date;
   const isOrganizer = member.id === meetup?.organizerId;
   const now = useMeetupNow();
   const completed = !!meetup && meetupHistoryStatus(meetup, now) === 'completed';
@@ -507,9 +506,8 @@ function MeetupPage({ id }: { id?: string }) {
       <Intro eyebrow={completed ? 'Completed' : confirmed ? 'Meetup confirmed' : 'Finding a time'} title={meetup.title}>
         {meetup.description && <p className="mt-2 whitespace-pre-wrap break-words">{meetup.description}</p>}
         <div className="facts">
-          <span className="fact">{dateRange(confirmedDate || meetup.startDate, confirmedDate || meetup.endDate)}</span>
-          <span className="fact">{durationLabel(meetup.durationMinutes)} together</span>
           <span className="fact">{meetupTypeLabels[meetup.meetupType]}</span>
+          <span className="fact">{durationLabel(meetup.durationMinutes)} together</span>
           <span className="fact">{meetup.organizerName} is organizing</span>
         </div>
         {!confirmed && meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
