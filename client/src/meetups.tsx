@@ -833,9 +833,9 @@ function RsvpIcon({ answer, path }: { answer: Rsvp; path: string }) {
   </svg>;
 }
 
-export function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inlineReply, compact = Boolean(inlineReply), pending }: {
+export function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inlineReply, compact = Boolean(inlineReply), pending, onSaved }: {
   meetup: MeetupSummary; resource: MeetupResource; inlineReply?: InlineReply; compact?: boolean;
-  pending?: State<boolean | undefined>;
+  pending?: State<boolean | undefined>; onSaved?: (answer: Rsvp | null) => void;
 }) {
   const { api } = useOutletContext<AppContext>();
   const action = useAction(inlineReply?.state);
@@ -874,7 +874,8 @@ export function RsvpControls({ meetup, resource: { refresh, refreshing, error },
         throw error;
       }
       refresh();
-    }, answer === null ? 'Reply cleared.' : compact ? 'Reply saved.' : '').finally(() => pending?.set(false));
+      onSaved?.(answer);
+    }, onSaved ? '' : answer === null ? 'Reply cleared.' : compact ? 'Reply saved.' : '').finally(() => pending?.set(false));
   }
 
   return <>

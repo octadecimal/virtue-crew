@@ -90,6 +90,7 @@ type ChatDrafts = Map<string, { text: string }>;
 type ChatSendAttempt = { body: string; photoKey?: symbol; replyToId?: number; clientId: string };
 type ChatContext = {
   api: ApiRequest;
+  showSaveSuccess: AppContext['showSaveSuccess'];
   photos: Map<number, string | null>;
   crewMembers: CrewMember[] | null;
   refreshCrew: () => void;
@@ -318,7 +319,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
 }
 
 export function Chat() {
-  const { chat, crew, member, setMember, focusContent } = useOutletContext<AppContext>();
+  const { chat, crew, member, setMember, focusContent, showSaveSuccess } = useOutletContext<AppContext>();
   const { chatApi, connected, verified, historyRevision, updates, overview, error, refresh, drafts } = chat;
   const { id: memberId, isAdmin } = member;
   const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
@@ -407,7 +408,7 @@ export function Chat() {
         {!connected && <p className="hint" role="status">Reconnecting to chat…</p>}
         {!announcement && <ChatReminder api={chatApi} member={member} onDismiss={focusContent} showActionsHint={showActionsHint}
           dismissActionsHint={dismissActionsHint} />}
-        <Outlet context={{ api: chatApi, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId: memberId,
+        <Outlet context={{ api: chatApi, showSaveSuccess, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId: memberId,
           isAdmin, setMember, dismissActionsHint, announcement, draftSession: chat,
           summary: announcement ? overview?.announcements : peerId ? existingThread : overview?.crew } satisfies ChatContext} />
       </div>
@@ -591,7 +592,7 @@ function ChatMeetupPicker({ api, shareMeetup, onClose }: { api: ApiRequest; shar
               <input type="radio" name="meetup" checked={selected === meetup.id} onChange={() => setSelected(meetup.id)} />
               <span className="min-w-0 break-words">
                 <strong className="block text-foreground">{meetup.title}</strong>
-                <span className="block">{chatMeetupTime(meetup)}</span>
+                <span className="block">{chatMeetupStatus(meetup)} · {chatMeetupTime(meetup)}</span>
                 {meetup.meetingSpot && <span className="block">{meetup.meetingSpot}</span>}
               </span>
             </label>
@@ -899,7 +900,7 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
 }
 
 function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId, peerId, isAdmin,
-  dismissActionsHint, summary, announcement, draftSession, setMember }: ChatContext & {
+  dismissActionsHint, summary, announcement, draftSession, setMember }: Omit<ChatContext, 'showSaveSuccess'> & {
     conversation: string; path: string; peerId?: string;
   }) {
   const [messages, setMessages] = useState<ChatRow[] | null>(null);
@@ -1442,31 +1443,41 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   );
 }
 
-function chatMeetupTime(meetup: MeetupSummary) {
-  if (meetup.confirmedStart) return `Confirmed · ${localTimestamp(meetup.confirmedStart, { showWeekday: true })}`;
-  if (meetup.proposedStart) return `Proposed · ${localTimestamp(meetup.proposedStart, { showWeekday: true })}`;
-  return `Finding a Time · ${dateRange(meetup.startDate, meetup.endDate, { showWeekday: true })}`;
+function chatMeetupStatus(meetup: MeetupSummary) {
+  if (meetup.confirmedStart) return 'Confirmed';
+  return meetup.proposedStart ? 'Proposed' : 'Finding a Time';
 }
+
+function chatMeetupTime(meetup: MeetupSummary, { showZone = true } = {}) {
+  const start = meetup.confirmedStart ?? meetup.proposedStart;
+  return start ? localTimestamp(start, { showWeekday: true, showZone }) : dateRange(meetup.startDate, meetup.endDate, { showWeekday: true });
+}
+
+const chatRsvpMessages = { yes: 'You’re going.', maybe: 'You might go.', no: 'You’re not going.' };
 
 function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending }: {
   meetup?: MeetupSummary; loading: boolean; viewerId: number; resource: MeetupResource; replyPending: State<boolean | undefined>;
 }) {
-  const status = useId();
+  const { showSaveSuccess } = useOutletContext<ChatContext>();
+  const details = useId();
   if (!meetup) return <div className="chat-meetup-card">{loading ? 'Loading meetup…' : 'Meetup unavailable'}</div>;
   const canReply = canReplyToProposal(meetup, viewerId) && !meetupHistoryStatus(meetup, Date.now());
   return (
     <div className="chat-meetup-card">
-      <Link to={`/meetups/${meetup.id}`} className="flex items-start gap-2" aria-label={meetup.title} aria-describedby={status}>
+      <Link to={`/meetups/${meetup.id}`} className="group flex items-start gap-2" aria-label={meetup.title} aria-describedby={details}>
         <CalendarDays size={18} className="shrink-0" aria-hidden="true" />
         <div className="min-w-0">
-          <strong className="text-foreground">{meetup.title}</strong>
-          <div id={status}>{chatMeetupTime(meetup)}</div>
+          <strong className="text-foreground group-hover:underline">{meetup.title}</strong>
+          <div id={details}>
+            <div>{chatMeetupTime(meetup, { showZone: false })}</div>
+            <div className="text-xs">{chatMeetupStatus(meetup)}</div>
+          </div>
           {meetup.meetingSpot && <div>{meetup.meetingSpot}</div>}
-          <span className="text-link">{meetup.proposedStart && !meetup.confirmedStart ? 'View Meetup / RSVP' : 'View Meetup'}</span>
         </div>
       </Link>
       {canReply && <div className="mt-2 border-t border-border">
-        <RsvpControls meetup={meetup} resource={resource} compact pending={replyPending} />
+        <RsvpControls meetup={meetup} resource={resource} compact pending={replyPending}
+          onSaved={answer => showSaveSuccess(answer === null ? 'Reply cleared.' : chatRsvpMessages[answer])} />
       </div>}
     </div>
   );

@@ -1477,7 +1477,7 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   await expect(page.getByRole('button', { name: 'Share Meetup' })).toHaveCount(0);
   const card = history.getByRole('link', { name: 'Saturday Coffee', exact: true });
   await expect(card).toHaveAttribute('href', `/meetups/${id}`);
-  await expect(card).toContainText('Finding a Time · ');
+  await expect(card).toContainText('Finding a Time');
   await expect(history.getByText('North Cafe', { exact: true })).toBeVisible();
   const shared = history.getByRole('listitem').filter({ has: page.getByRole('link', { name: 'Saturday Coffee', exact: true }) });
   await expect(shared).toBeVisible();
@@ -1496,16 +1496,22 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   await expect(await context.request.post(`${origin}/api/meetups/${id}/proposal`, { data: {
     start: proposed, proposalVersion: 0,
   } })).toBeOK();
-  await expect(updatedCard).toContainText('Proposed · ');
-  await expect(updatedCard).toContainText('View Meetup / RSVP');
+  const date = updatedCard.getByText('Sat, Jan 3, 2099, 10:00 AM', { exact: true });
+  const proposedStatus = updatedCard.getByText('Proposed', { exact: true });
+  await expect(date).toBeVisible();
+  await expect(proposedStatus).toBeVisible();
+  await expect(updatedCard).not.toContainText('View Meetup');
+  expect((await boundingBox(proposedStatus)).y).toBeGreaterThan((await boundingBox(date)).y);
+  const fontSize = (element: Element) => parseFloat(getComputedStyle(element).fontSize);
+  expect(await proposedStatus.evaluate(fontSize)).toBeLessThan(await date.evaluate(fontSize));
   await source.goto(meetupUrl);
   await shareToCrew();
   await expect(updatedCard).toHaveCount(2);
-  await expect(updatedCard.last()).toContainText('Proposed · ');
+  await expect(updatedCard.last().getByText('Proposed', { exact: true })).toBeVisible();
   await expect(updatedCard.last()).toHaveAttribute('href', `/meetups/${id}`);
   await expect(await context.request.post(`${origin}/api/meetups/${id}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
-  await expect(updatedCard.first()).toContainText('Confirmed · ');
-  await expect(updatedCard.last()).toContainText('Confirmed · ');
+  await expect(updatedCard.first().getByText('Confirmed', { exact: true })).toBeVisible();
+  await expect(updatedCard.last().getByText('Confirmed', { exact: true })).toBeVisible();
   const admin: { id: number } = await (await context.request.get(`${origin}/api/me`)).json();
   await using phone = await appBrowser.newPage({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 700 },
     storageState: await peer.storageState() });
@@ -1552,7 +1558,7 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   expect(attemptIds[1]).toBe(attemptIds[0]);
   const privateCard = phone.getByRole('log').getByRole('link', { name: 'Sunday Coffee', exact: true });
   await expect(privateCard).toHaveCount(1);
-  await expect(privateCard).toContainText('Confirmed · ');
+  await expect(privateCard.getByText('Confirmed', { exact: true })).toBeVisible();
   await expect(privateCard).toHaveAttribute('href', `/meetups/${id}`);
   await expect(phone.getByRole('button', { name: 'Share Meetup' })).toHaveCount(0);
   await expect(await context.request.delete(`${origin}/api/meetups/${id}`)).toBeOK();
@@ -1638,6 +1644,9 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   await expectReply(null);
   await option(0, 'Yes').click();
   await expectReply('Yes');
+  const toast = member.locator('.save-toast');
+  await expect(toast.getByRole('status')).toHaveText('You’re going.');
+  await toast.getByRole('button', { name: 'Dismiss notification' }).click();
 
   await using details = await peer.newPage();
   await details.goto(`${origin}/meetups/${id}`);
@@ -1669,13 +1678,18 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   }
   await expect(history.getByText(conflict, { exact: true })).toBeVisible();
   await expectReply('Yes');
+  await expect(toast).toHaveCount(0);
 
   await option(1, 'Maybe').click();
   await expectReply('Maybe');
+  await expect(toast.getByRole('status')).toHaveText('You might go.');
   await option(0, 'No').click();
   await expectReply('No');
+  await expect(toast.getByRole('status')).toHaveText('You’re not going.');
   await option(1, 'No').click();
   await expectReply(null);
+  await expect(toast.getByRole('status')).toHaveText('Reply cleared.');
+  await expect(history.getByText('Reply cleared.', { exact: true })).toHaveCount(0);
 
   await expect(await context.request.post(`${api}/meetups/${id}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
   await expect(cards.last()).toContainText('Confirmed');
