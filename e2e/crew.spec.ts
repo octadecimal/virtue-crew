@@ -125,7 +125,11 @@ async function localAddress(stdout: Readable) {
   }
 }
 
-const withApp = test.extend<{ app: AppFixture }>({
+const withApp = test.extend<{
+  app: AppFixture;
+  appBrowser: Pick<Browser, 'newContext' | 'newPage'>;
+  suppressNotificationPrompt: boolean;
+}>({
   app: async ({}, use) => {
     const name = `virtue-crew-e2e-${randomUUID()}`;
     const directory = image ? undefined : await mkdtemp(join(tmpdir(), 'virtue-crew-e2e-'));
@@ -200,31 +204,62 @@ const withApp = test.extend<{ app: AppFixture }>({
       else if (directory) await rm(directory, { recursive: true, force: true });
     }
   },
+  suppressNotificationPrompt: false,
+  context: async ({ app, context, suppressNotificationPrompt }, use) => {
+    try {
+      if (suppressNotificationPrompt) await skipNotificationPrompt(context);
+      await use(context);
+    } finally {
+      // The inherited context fixture may tear down after the app.
+      await context.close();
+    }
+  },
+  appBrowser: async ({ app, browser, suppressNotificationPrompt }, use) => {
+    const contexts: BrowserContext[] = [];
+
+    async function prepareContext(context: BrowserContext) {
+      contexts.push(context);
+      if (suppressNotificationPrompt) await skipNotificationPrompt(context);
+      return context;
+    }
+
+    try {
+      await use({
+        async newContext(options) {
+          return prepareContext(await browser.newContext({ timezoneId: pacificZone, ...options }));
+        },
+        async newPage(options) {
+          const page = await browser.newPage({ timezoneId: pacificZone, ...options });
+          await prepareContext(page.context());
+          return page;
+        },
+      });
+    } finally {
+      const results = await Promise.allSettled(contexts.map(context => context.close()));
+      const failure = results.find(result => result.status === 'rejected');
+      if (failure) throw failure.reason;
+    }
+  },
 });
 
 async function skipNotificationPrompt(context: BrowserContext) {
   await context.route('**/api/notifications/prompt', route => route.fulfill({ json: { show: false } }));
 }
 
-const app = withApp.extend<{ appBrowser: Pick<Browser, 'newContext' | 'newPage'> }>({
-  context: async ({ context }, use) => {
-    await skipNotificationPrompt(context);
-    await use(context);
+const app = withApp.extend({ suppressNotificationPrompt: true });
+
+const checkShutdownOrder = app.extend({
+  app: async ({ app, browser }, use) => {
+    await use(app);
+    expect(browser.contexts().length, 'Open browser contexts at app teardown').toBe(0);
   },
-  appBrowser: async ({ browser }, use) => {
-    await use({
-      async newContext(options) {
-        const context = await browser.newContext({ timezoneId: pacificZone, ...options });
-        await skipNotificationPrompt(context);
-        return context;
-      },
-      async newPage(options) {
-        const page = await browser.newPage({ timezoneId: pacificZone, ...options });
-        await skipNotificationPrompt(page.context());
-        return page;
-      },
-    });
-  },
+});
+
+checkShutdownOrder('graceful shutdown starts after browser contexts close', async ({ page, appBrowser, app }) => {
+  await page.goto(app.origin);
+  const context = await appBrowser.newContext();
+  await context.newPage();
+  await appBrowser.newPage();
 });
 
 app('opening the app and interacting reports activity without idle reports', async ({ app, appBrowser }) => {
@@ -588,7 +623,7 @@ async function expectFullWidth(action: Locator) {
 
 withApp.describe.configure({ timeout: 90_000 });
 
-withApp('member reminders wait for setup, then check on return', async ({ app, page, browser }) => {
+withApp('member reminders wait for setup, then check on return', async ({ app, page, appBrowser: browser }) => {
   const { origin } = app;
   await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await using member = await browser.newPage();
@@ -1570,7 +1605,7 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   await expect(history.getByRole('separator', { name: 'Yesterday' })).toBeVisible();
 });
 
-withApp('chat keeps messages unread while a modal covers the timeline', async ({ app, page, context, browser }) => {
+withApp('chat keeps messages unread while a modal covers the timeline', async ({ app, page, context, appBrowser: browser }) => {
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await using peer = await browser.newContext();
@@ -8220,10 +8255,7 @@ app('nearby dates load with the organizer’s time chooser and can be proposed',
   expect(saved.confirmedStart.slice(0, 10)).toBe(nearby);
 });
 
-app('members can block, mute, and report a selected private message', async ({ app, appBrowser }) => {
-  // Dispose the shared context before the app fixture starts graceful shutdown.
-  await using context = await appBrowser.newContext();
-  const page = await context.newPage();
+app('members can block, mute, and report a selected private message', async ({ page, app, appBrowser }) => {
   const { origin } = app;
   await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await using peer = await appBrowser.newPage();
@@ -8235,7 +8267,7 @@ app('members can block, mute, and report a selected private message', async ({ a
   await expect(await peer.request.post(`${origin}/api/chat/dm/1/messages`, {
     data: { body: 'One selected message', clientId: 'boundaries-reported' },
   })).toBeOK();
-  await using otherTab = await context.newPage();
+  await using otherTab = await page.context().newPage();
   await otherTab.goto(`${origin}/chat/dm/${id}`);
   await expect(otherTab.getByRole('log').getByText('One selected message')).toBeVisible();
   await page.goto(`${origin}/crew/${id}`);
