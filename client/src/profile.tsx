@@ -465,7 +465,13 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
               audience.set(value);
               setEditingMembers(value === 'selected' ? field : null);
             }}
-            onToggle={(id, checked) => memberIds.set((ids) => checked ? [...ids, id] : ids.filter((item) => item !== id))} />
+            onToggle={(id, checked) => memberIds.set((ids) => checked ? [...ids, id] : ids.filter((item) => item !== id))}>
+            {field === 'phone' && <div className="[&>.setting]:border-0 [&>.setting]:pb-0">
+              <Setting title="Show when I’m available to call"
+                description="Use my saved availability to show a badge in Crew. No need to enter hours again."
+                checked={form.shareChat.get()} onCheckedChange={(checked) => form.shareChat.set(checked)} disabled={disabled} />
+            </div>}
+          </ContactSharing>
         );
       })}
       <div className="grid gap-2 border-t border-border py-4">
@@ -485,9 +491,6 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
         <p id={celebrationHelp} className="hint">Celebrations share your display name and milestone, even if you hide your date.
           Turning them off or clearing your date stops future celebrations. Past posts stay in chat.</p>
       </div>
-      <Setting title="Show when I’m available to call"
-        description="Use my saved availability to show a badge in Crew. No need to enter hours again."
-        checked={form.shareChat.get()} onCheckedChange={(checked) => form.shareChat.set(checked)} disabled={disabled} />
     </>
   );
 }
@@ -497,11 +500,11 @@ type MemberPickerProps = {
   peers: Peer[]; crew: AppContext['crew']; memberIds: readonly number[]; disabled: boolean; onToggle: (id: number, checked: boolean) => void;
 };
 type ContactSharingProps = MemberPickerProps & {
-  label: string; audienceLabel?: string; value: string; input?: ReactNode; audience: ContactAudience; editing: boolean;
+  label: string; audienceLabel?: string; value: string; input?: ReactNode; children?: ReactNode; audience: ContactAudience; editing: boolean;
   onEdit: (open: boolean) => void; onChange: (audience: ContactAudience) => void;
 };
 
-function ContactSharing({ label, audienceLabel, value, input, audience, memberIds, crew, peers, disabled, editing, onEdit, onChange, onToggle }: ContactSharingProps) {
+function ContactSharing({ label, audienceLabel, value, input, children, audience, memberIds, crew, peers, disabled, editing, onEdit, onChange, onToggle }: ContactSharingProps) {
   const id = useId();
   const editButton = useRef<HTMLButtonElement>(null);
   const names = peers.filter((person) => memberIds.includes(person.id)).map((person) => person.pickerName);
@@ -542,6 +545,7 @@ function ContactSharing({ label, audienceLabel, value, input, audience, memberId
             }} />}
         </>
       )}
+      {children}
     </div>
   );
 }
