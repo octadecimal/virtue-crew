@@ -153,7 +153,7 @@ const historyLabels = {
 };
 type HistoryStatus = keyof typeof historyLabels;
 
-function meetupHistoryStatus(meetup: MeetupSummary, now: number): HistoryStatus | null {
+export function meetupHistoryStatus(meetup: MeetupSummary, now: number): HistoryStatus | null {
   const start = meetup.confirmedStart ?? meetup.proposedStart;
   if (start) {
     if (Date.parse(start) + meetup.durationMinutes * 60_000 > now) return null;
