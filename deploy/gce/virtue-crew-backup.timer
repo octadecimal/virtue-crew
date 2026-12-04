@@ -1,0 +1,9 @@
+[Unit]
+Description=Back up Virtue Crew each night at 03:00 Pacific time
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 America/Los_Angeles
+Persistent=true
+
+[Install]
+WantedBy=timers.target
