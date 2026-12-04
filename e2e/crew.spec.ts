@@ -724,9 +724,13 @@ withApp('the weekly notification prompt opens check-in settings', async ({ app, 
   await expect(page).toHaveURL(`${origin}/profile#notifications`);
   await expect(prompt).toBeHidden();
   await expect(page.getByRole('heading', { name: 'Notifications', exact: true })).toBeFocused();
-  const checkIn = page.getByRole('switch', { name: 'Daily check-in reminders' });
+  const dailyCheckIn = page.getByRole('group', { name: 'Daily Check-in', exact: true });
+  const checkIn = dailyCheckIn.getByRole('switch', { name: 'Daily check-in reminders' });
   await expect(checkIn).not.toBeChecked();
-  await expect(checkIn).toHaveAccessibleDescription('Two reminders to check in with your crew each day. Choose the times in Notification Timing.');
+  await expect(dailyCheckIn.getByLabel('First Check-in Time')).toBeDisabled();
+  await expect(dailyCheckIn.getByLabel('Second Check-in Time')).toBeDisabled();
+  await expect(checkIn).toHaveAccessibleDescription('Two reminders to check in with your crew each day.');
+  await expect(page.getByText(/^This Device ·/)).toHaveCount(0);
 
   const response = page.waitForResponse(`${origin}/api/notifications/prompt`);
   await page.goto(`${origin}/crew`);
@@ -4916,13 +4920,28 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await page.goto(`${app.origin}/profile#notifications`);
   await page.getByRole('button', { name: 'Keep my time zone' }).click();
   const settings = page.getByRole('region', { name: 'Notifications', exact: true });
+  const dailyCheckIn = settings.getByRole('group', { name: 'Daily Check-in', exact: true });
+  const firstCheckIn = dailyCheckIn.getByLabel('First Check-in Time');
+  const secondCheckIn = dailyCheckIn.getByLabel('Second Check-in Time');
   const checked = settings.getByRole('switch', { checked: true });
   const disable = settings.getByRole('button', { name: 'Disable all notifications', exact: true });
   const enable = settings.getByRole('button', { name: 'Enable all notifications', exact: true });
-  for (const [name, rows] of [['Chat', 5], ['Meetups', 5], ['Daily Check-in', 1]] as const) {
-    const group = settings.getByRole('group', { name, exact: true });
-    await expect(group.getByRole('heading', { name, exact: true })).toBeVisible();
-    await expect(group.getByRole('switch')).toHaveCount(rows);
+  const headings = ['Chat', 'Meetups', 'Daily Check-in', 'Notification Timing'];
+  const groupHeadings = settings.getByRole('heading', { level: 3 });
+  await expect(groupHeadings).toHaveText(headings);
+  for (const property of ['font-size', 'font-weight', 'color', 'margin-bottom']) {
+    const expected = await groupHeadings.first().evaluate((node, property) => getComputedStyle(node).getPropertyValue(property), property);
+    for (const heading of (await groupHeadings.all()).slice(1)) await expect(heading).toHaveCSS(property, expected);
+  }
+  for (const [group, names] of [
+    ['Chat', ['Direct messages', 'Chat mentions', 'Crew chat', 'Announcements', 'Chat reactions']],
+    ['Meetups', ['Meetup invitations', 'Meetup times to vote on', 'Confirmed meetup updates',
+      'Starting-soon reminders (1 hour)', 'RSVPs for meetups I organize']],
+    ['Daily Check-in', ['Daily check-in reminders']],
+  ] as const) {
+    const switches = settings.getByRole('group', { name: group, exact: true }).getByRole('switch');
+    await expect(switches).toHaveCount(names.length);
+    for (const [index, name] of names.entries()) await expect(switches.nth(index)).toHaveAccessibleName(name);
   }
   const [disableBounds, enableBounds, settingsBounds] = await Promise.all(
     [disable, enable, settings].map(boundingBox),
@@ -4958,6 +4977,8 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
     await expect(settings.getByRole('status')).toHaveText('Working…');
     await expect(disable).toBeDisabled();
     await expect(settings.getByRole('switch', { name: 'Direct messages', exact: true })).toBeDisabled();
+    await expect(firstCheckIn).toBeDisabled();
+    await expect(secondCheckIn).toBeDisabled();
     await expect(checked).toHaveCount(0);
   } finally {
     respond.resolve();
@@ -4966,6 +4987,8 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await expect(checked).toHaveCount(0);
   await enable.click();
   await expect(checked).toHaveCount(11);
+  await expect(firstCheckIn).toBeEnabled();
+  await expect(secondCheckIn).toBeEnabled();
   expect(await page.evaluate(() => window.permissionRequested)).toBe(2);
   await page.reload();
   await expect(checked).toHaveCount(11);
@@ -4985,26 +5008,32 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await expect(checked).toHaveCount(10);
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
   const timing = settings.getByRole('group', { name: 'Notification Timing' });
-  await expect(timing.getByText(/This Device.*America\/Chicago/)).toBeVisible();
+  await expect(settings.getByText(/^This Device ·/)).toHaveCount(0);
+  await expect(timing.getByLabel(/Check-in Time/)).toHaveCount(0);
+  await expect(timing.locator('.setting')).toHaveCSS('border-top-width', '0px');
   const quiet = timing.getByRole('switch', { name: 'Quiet Hours' });
   await expect(quiet).not.toBeChecked();
   await quiet.click();
   await expect(timing.getByLabel('From', { exact: true })).toHaveValue('22:00');
   await expect(timing.getByLabel('Until', { exact: true })).toHaveValue('08:00');
-  await timing.getByLabel('First Check-in Time').fill('09:15');
-  await timing.getByLabel('Second Check-in Time').fill('09:15');
+  await firstCheckIn.fill('09:15');
   await expect(timing).toHaveAttribute('data-release-editing', 'true');
+  await firstCheckIn.press('Enter');
+  await expect(page).toHaveURL(/\/setup$/);
+  await secondCheckIn.fill('09:15');
   await timing.getByRole('button', { name: 'Save Timing' }).click();
   await expect(timing.getByRole('status')).toContainText(/different/i);
-  await expect(timing.getByLabel('First Check-in Time')).toHaveValue('09:15');
-  await timing.getByLabel('Second Check-in Time').fill('19:45');
+  await expect(firstCheckIn).toHaveValue('09:15');
+  await expect(secondCheckIn).toHaveValue('09:15');
+  await secondCheckIn.fill('19:45');
   await timing.getByRole('button', { name: 'Save Timing' }).click();
   await expect(timing.getByRole('status')).toHaveText('Notification timing saved.');
   await expect(timing).not.toHaveAttribute('data-release-editing');
   await expect(page).toHaveURL(/\/setup$/);
   await page.reload();
   await expect(quiet).toBeChecked();
-  await expect(timing.getByLabel('First Check-in Time')).toHaveValue('09:15');
+  await expect(firstCheckIn).toHaveValue('09:15');
+  await expect(secondCheckIn).toHaveValue('19:45');
   await timing.getByRole('button', { name: '1 Hour', exact: true }).click();
   await expect(timing.getByText(/Paused until .+America\/Chicago/)).toBeVisible();
   await timing.getByRole('button', { name: 'Resume Now' }).click();
@@ -5015,16 +5044,21 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await expect(timing.getByText(/Paused until .+America\/Chicago/)).toBeVisible();
   await page.reload();
   await expect(timing.getByText(/Paused until .+America\/Chicago/)).toBeVisible();
+  await firstCheckIn.fill('10:15');
+  await expect(timing).toHaveAttribute('data-release-editing', 'true');
   await expect(disable).toHaveAccessibleDescription('Turning off all notifications resets timing on this device.');
   await disable.click();
   await expect(settings.getByText('Notifications are off. Timing was reset.')).toBeVisible();
+  await expect(timing).not.toHaveAttribute('data-release-editing');
   await enable.click();
   await expect(quiet).not.toBeChecked();
-  await expect(timing.getByLabel('First Check-in Time')).toHaveValue('08:30');
+  await expect(firstCheckIn).toHaveValue('08:30');
+  await expect(secondCheckIn).toHaveValue('18:30');
   await disable.click();
   await expect(settings.getByText('Notifications are off. Timing was reset.')).toBeVisible();
   await settings.getByRole('switch', { name: 'Direct messages', exact: true }).click();
-  await expect(timing.getByLabel('First Check-in Time')).toBeDisabled();
+  await expect(firstCheckIn).toBeDisabled();
+  await expect(secondCheckIn).toBeDisabled();
   await quiet.click();
   await timing.getByRole('button', { name: 'Save Timing' }).click();
   await expect(timing.getByRole('status')).toHaveText('Notification timing saved.');
