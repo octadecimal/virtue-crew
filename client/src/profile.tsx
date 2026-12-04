@@ -458,8 +458,6 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
         <Setting title="Show my sobriety date on my crew profile" disabled={disabled}
           checked={form.showSobrietyDate.get()} onCheckedChange={(checked) => form.showSobrietyDate.set(checked)} />
         <Setting title="Celebrate my milestones in Crew Chat" disabled={disabled}
-          description={<>Celebrations mention you and share your milestone, even if you hide your date.
-            {' '}Turning them off or clearing your date stops future celebrations. Past posts stay in chat.</>}
           checked={form.celebrateSobrietyMilestones.get()} onCheckedChange={(checked) => form.celebrateSobrietyMilestones.set(checked)} />
       </fieldset>
       <fieldset className="grid min-w-0 gap-5">

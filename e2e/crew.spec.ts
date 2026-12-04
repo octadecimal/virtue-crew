@@ -5294,7 +5294,6 @@ app('sobriety privacy saves in Profile and setup, and Crew can open the celebrat
   await expectSharingGroups();
   await expect(show).toBeChecked();
   await expect(celebrate).toBeChecked();
-  await expect(celebrate).toHaveAccessibleDescription(/Celebrations mention you and share your milestone/);
   await date.fill('2020-02-29');
   await celebrate.click();
   await page.getByRole('button', { name: 'Save changes' }).click();
