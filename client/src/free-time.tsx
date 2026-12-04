@@ -39,13 +39,10 @@ export function FreeTime() {
     <>
       <Intro title="My Free Time"
         summary="Set the hours you’re usually free and add extra windows for specific dates. Meetups use your saved hours to find times that work for the crew.">
-        <div className="mt-4 flex items-start gap-3 rounded-xl border border-primary/25 bg-primary/10 px-4 py-3">
-          <Lock aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
-          <div>
-            <h2>Your schedule is private</h2>
-            <p className="mt-1 text-xs text-muted">No one else can see your saved hours.</p>
-          </div>
-        </div>
+        <p className="hint mt-3 flex items-start gap-2">
+          <Lock size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-primary" />
+          <span>Your schedule is private. No one else can see your saved hours.</span>
+        </p>
       </Intro>
       <SavedFreeTime api={api} key={member.homeTimeZone} />
     </>
@@ -136,7 +133,7 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
   }
 
   const overview = (
-    <section className="panel" aria-labelledby="weekly-summary-title">
+    <section className="panel detail-panel" aria-labelledby="weekly-summary-title">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h2 id="weekly-summary-title">Weekly Schedule Summary</h2>
         {!inSetup && <span className="hint">{inputTimeZone}</span>}
@@ -160,14 +157,14 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
             </div>)}
           </dd>
         </div>)}
-      </dl> : <p className="hint mt-2">No weekly hours entered.</p>}
+      </dl> : <p className="empty-state mt-3">No weekly hours entered. Add a time under Usual Week to see it here.</p>}
     </section>
   );
 
   return (
-    <form id={formId} className="grid gap-5" onSubmit={submit} data-release-editing={editing || undefined}>
+    <form id={formId} className="grid gap-[24px]" onSubmit={submit} data-release-editing={editing || undefined}>
       {!inSetup && overview}
-      <section aria-labelledby="weekly-title">
+      <section className="panel detail-panel" aria-labelledby="weekly-title">
         <div className="section-heading">
           <h2 id="weekly-title">Usual Week</h2>
         </div>
@@ -176,7 +173,7 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
           Free on Tuesday from 9–11 am and 6–8 pm? Add two weekly windows and select Tuesday in each.
         </p>
         <div className="mb-3" role="group" aria-labelledby={templatesId}>
-          <p id={templatesId} className="mb-2 text-xs text-muted">Templates</p>
+          <p id={templatesId} className="hint mb-2">Templates</p>
           <div className="flex flex-wrap gap-2">
             {weeklyPresets.map(preset => <Button key={preset.label} variant="quiet"
               className="border-border bg-transparent px-3 font-normal text-muted" disabled={save.pending}
@@ -184,7 +181,7 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
           </div>
           <p className="hint mt-2">Add a starting point, then adjust the days and times.</p>
         </div>
-        <div className="grid gap-2">
+        <div className="grid">
           {weekly.map((row, index) => <WeeklyRow key={row.id.get()} row={row} index={index}
             disabled={save.pending} remove={() => weekly.set((current) => current.filter((item) => item.id !== row.id.get()))} />)}
         </div>
@@ -193,13 +190,10 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
         </Button>
       </section>
 
-      <section className="border-t border-border pt-5" aria-labelledby="one-time-title">
+      <section className="panel detail-panel" aria-labelledby="one-time-title">
         <div className="section-heading"><h2 id="one-time-title">Specific Dates</h2></div>
-        <p className="hint mb-3">
-          Add an opening for a particular date.
-          {!inSetup && ' To change a usual opening for one date, choose Change one date in that weekly window.'}
-        </p>
-        <div className="grid gap-2">
+        <p className="hint mb-3">Add an opening for a particular date.</p>
+        <div className="grid">
           {windows.map((row, index) => <WindowRow key={row.id.get()} row={row} index={index} disabled={save.pending} timeZone={inputTimeZone}
             remove={() => windows.set((current) => current.filter((item) => item.id !== row.id.get()))} />)}
         </div>
@@ -226,7 +220,7 @@ function WeeklyRow({ row, index, disabled, remove }: RowControls & { row: State<
   const { days, start, end, focus } = row.get({ noproxy: true });
 
   return (
-    <fieldset className="panel weekly-row" disabled={disabled} aria-label={`Weekly window ${index + 1}`}>
+    <fieldset className="weekly-row" disabled={disabled} aria-label={`Weekly window ${index + 1}`}>
       <fieldset className="min-w-0">
         <legend className="hint font-semibold mb-1">Days of week</legend>
         <div className="flex flex-wrap gap-1.5">
@@ -300,7 +294,7 @@ function WindowRow({ row, index, disabled, remove, timeZone }: RowControls & { r
   const changeEndTime = (event: ChangeEvent<HTMLInputElement>) => row.merge({ end: event.target.value, endInstant: '' });
 
   return (
-    <fieldset className="panel window-row" disabled={disabled} aria-label={`Window ${index + 1}`}>
+    <fieldset className="window-row" disabled={disabled} aria-label={`Window ${index + 1}`}>
       <div className="window-date">
         <Field label="Date" type="date" required value={value.date} autoFocus={value.focus} onChange={changeStartDate} />
       </div>
