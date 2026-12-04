@@ -479,28 +479,6 @@ function MeetupPage({ id }: { id?: string }) {
         </div>
         {!confirmed && meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
       </Intro>
-      <div className="mb-5">
-        <div className="meetup-actions flex flex-nowrap gap-1.5">
-          {!confirmed && <Link to="/free-time" className="button quiet"><Clock size={16} aria-hidden="true" className="shrink-0" />My Free Time</Link>}
-          <Button ref={shareButton} variant="quiet" aria-haspopup="dialog" onClick={() => {
-            crew.refresh();
-            setSharing(true);
-          }}>
-            <Share2 size={16} aria-hidden="true" className="shrink-0" />Share to Chat
-          </Button>
-          <Button variant="quiet" disabled={copyLink.pending} onClick={() => copyLink.run(async () => {
-            try {
-              await navigator.clipboard.writeText(urls.share(path));
-            } catch {
-              throw new Error('Could not copy the link. Copy the URL from your browser’s address bar.');
-            }
-            showSaveSuccess('Meetup link copied.');
-          })}>
-            <Copy size={16} aria-hidden="true" className="shrink-0" />Copy link
-          </Button>
-        </div>
-        <Feedback action={copyLink} className="mt-4 w-full empty:hidden" showPending={false} />
-      </div>
       {sharing && <ShareMeetupDialog meetupId={meetup.id} onClose={() => {
         setSharing(false);
         shareButton.current?.focus({ preventScroll: true });
@@ -519,6 +497,28 @@ function MeetupPage({ id }: { id?: string }) {
               path={path} meetup={meetup} action={update} choosingReplacement={choosingReplacement}
               api={api} onPropose={proposeTime} onConfirm={confirmTime} />
           : <InviteeMeetup meetup={meetup} resource={resource} />}
+      <div className="mt-3">
+        <div className="flex gap-1.5">
+          {!confirmed && <Link to="/free-time" className="button meetup-action"><Clock size={14} aria-hidden="true" className="shrink-0" />My Free Time</Link>}
+          <Button ref={shareButton} variant="meetup-action" aria-haspopup="dialog" onClick={() => {
+            crew.refresh();
+            setSharing(true);
+          }}>
+            <Share2 size={14} aria-hidden="true" className="shrink-0" />Share to Chat
+          </Button>
+          <Button variant="meetup-action" disabled={copyLink.pending} onClick={() => copyLink.run(async () => {
+            try {
+              await navigator.clipboard.writeText(urls.share(path));
+            } catch {
+              throw new Error('Could not copy the link. Copy the URL from your browser’s address bar.');
+            }
+            showSaveSuccess('Meetup link copied.');
+          })}>
+            <Copy size={14} aria-hidden="true" className="shrink-0" />Copy link
+          </Button>
+        </div>
+        <Feedback action={copyLink} className="mt-4 w-full empty:hidden" showPending={false} />
+      </div>
       <footer className="footer">
         <strong>Only invited crew members can open this meetup.</strong>
         {!confirmed && <p className="mt-1">Exact saved hours stay private.</p>}

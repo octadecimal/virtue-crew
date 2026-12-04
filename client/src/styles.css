@@ -806,8 +806,9 @@
     touch-action: manipulation;
   }
 
-  .meetup-actions > .button {
-    @apply min-w-0 flex-1 gap-1 px-2;
+  .meetup-action {
+    @apply min-w-0 flex-1 gap-1 px-2 font-medium text-muted hover:text-foreground;
+    font-size: 11px;
   }
 
   .button:disabled {
@@ -1194,8 +1195,7 @@
   }
 
   .rsvp-detail-option {
-    @apply min-w-0 gap-1 border border-transparent px-2 text-background;
-    background-color: var(--rsvp-color);
+    @apply min-w-0 gap-1 border border-input bg-card px-2 text-foreground;
     overflow-wrap: anywhere;
   }
 
@@ -1203,12 +1203,15 @@
     @apply shrink-0;
   }
 
-  .rsvp-detail-option:not([aria-disabled="true"]):hover {
-    @apply brightness-95;
+  @media (hover: hover) {
+    .rsvp-detail-option[aria-pressed="false"]:not([aria-disabled="true"]):hover {
+      @apply bg-secondary;
+    }
   }
 
   .rsvp-detail-option[aria-pressed="true"] {
-    @apply border-current ring-1 ring-foreground;
+    @apply border-current text-background ring-1 ring-foreground;
+    background-color: var(--rsvp-color);
   }
 
   .rsvp-option[aria-disabled="true"], .rsvp-detail-option[aria-disabled="true"] {

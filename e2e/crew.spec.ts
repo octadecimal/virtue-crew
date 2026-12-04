@@ -6613,6 +6613,21 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
 
     await link.click();
     const replyGroup = viewer.getByRole('group', { name: 'Can you make it?' });
+    const card = viewer.getByRole('region').filter({ has: replyGroup });
+    const cardBox = await boundingBox(card);
+    const main = viewer.getByRole('main');
+    const tools = [main.getByRole('link', { name: 'My Free Time', exact: true }),
+      main.getByRole('button', { name: 'Share to Chat', exact: true }),
+      main.getByRole('button', { name: 'Copy link', exact: true })];
+    for (const tool of tools) {
+      const box = await boundingBox(tool);
+      expect(box.y).toBeGreaterThanOrEqual(cardBox.y + cardBox.height);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      await expect(tool).toHaveCSS('font-size', '11px');
+      await expect(tool).toHaveCSS('border-top-width', '0px');
+      await expect(tool).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(tool.locator('svg')).toHaveCSS('width', '14px');
+    }
     const groupBox = await boundingBox(replyGroup);
     let previousRight = groupBox.x;
     let buttonWidth: number | undefined;
@@ -6621,12 +6636,14 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
       ['Maybe', 'rgb(246, 202, 122)'],
       ['Can’t make it', 'rgb(255, 171, 159)'],
     ];
-    for (const [label, color] of replyColors) {
+    const neutralBackground = 'rgb(28, 28, 28)';
+    const neutralText = 'rgb(240, 240, 240)';
+    for (const [label] of replyColors) {
       const button = replyGroup.getByRole('button', { name: label, exact: true });
       await expect(button.getByText(label, { exact: true })).toBeVisible();
       await expect(button.locator('svg')).toBeVisible();
-      await expect(button).toHaveCSS('background-color', color);
-      await expect(button).toHaveCSS('color', 'rgb(16, 16, 16)');
+      await expect(button).toHaveCSS('background-color', neutralBackground);
+      await expect(button).toHaveCSS('color', neutralText);
       const box = await boundingBox(button);
       if (buttonWidth === undefined) expect(box.x).toBeCloseTo(groupBox.x, 1);
       buttonWidth ??= box.width;
@@ -6648,6 +6665,12 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
       await expect(reply).toHaveAttribute('aria-pressed', 'true');
       await expect(reply).toHaveCSS('background-color', color);
       await expect(reply).toHaveCSS('color', 'rgb(16, 16, 16)');
+      const unselected = replyGroup.getByRole('button', { pressed: false });
+      await expect(unselected).toHaveCount(2);
+      for (const button of await unselected.all()) {
+        await expect(button).toHaveCSS('background-color', neutralBackground);
+        await expect(button).toHaveCSS('color', neutralText);
+      }
       await viewer.getByRole('link', { name: '← Meetups', exact: true }).click();
       await expect(replyStatus).toHaveAccessibleName(`Your reply: ${label}`);
       await expect(replyStatus).toBeVisible();
@@ -6664,8 +6687,12 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
     const source = new URL(viewer.url()).pathname.split('/').pop();
     const no = viewer.getByRole('button', { name: 'Can’t make it', exact: true });
     await expect(no).toHaveAttribute('aria-pressed', 'true');
-    await no.click();
+    await no.press('Space');
     await expect(no).toHaveAttribute('aria-pressed', 'false');
+    for (const button of await replyGroup.getByRole('button').all()) {
+      await expect(button).toHaveCSS('background-color', neutralBackground);
+      await expect(button).toHaveCSS('color', neutralText);
+    }
     await viewer.getByRole('link', { name: '← Meetups', exact: true }).click();
     await expect(row).toBeVisible();
     await expect(replyStatus).toHaveCount(0);
