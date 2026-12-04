@@ -148,16 +148,16 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
           </div>
         </div>)}
       </div>}
-      {summary.length ? <dl className="mt-2 divide-y divide-border">
-        {summary.map(({ day, times }) => <div key={day} className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-3 py-2 sm:grid-cols-[7rem_minmax(0,1fr)]">
-          <dt className="font-semibold">{day}</dt>
-          <dd className="grid gap-1 tabular-nums">
-            {times.map(({ range, overnight }, index) => <div key={`${range}:${index}`}>
-              {range}{overnight && <span className="whitespace-nowrap text-xs text-muted"> (next day)</span>}
-            </div>)}
-          </dd>
-        </div>)}
-      </dl> : <p className="empty-state mt-3">No weekly hours entered. Add a time under Usual Week to see it here.</p>}
+      {summary.length ? <table className="mt-2 w-full border-collapse">
+        <thead className="sr-only"><tr><th scope="col">Day</th><th scope="col">Start</th><th scope="col">End</th></tr></thead>
+        {summary.map(({ day, times }) => <tbody key={day} className="border-b border-border last:border-0">
+          {times.map(({ start, end, overnight }, index) => <tr key={`${start}/${end}:${index}`}>
+            {index === 0 && <th scope="rowgroup" rowSpan={times.length} className="py-2 pr-3 text-left font-semibold">{day}</th>}
+            <td className="py-2 pr-3 text-sm tabular-nums">{start}</td>
+            <td className="py-2 text-sm tabular-nums">{end}{overnight && <span className="text-xs text-muted"> (next day)</span>}</td>
+          </tr>)}
+        </tbody>)}
+      </table> : <p className="empty-state mt-3">No weekly hours entered. Add a time under Usual Week to see it here.</p>}
     </section>
   );
 
