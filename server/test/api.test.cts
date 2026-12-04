@@ -4435,11 +4435,12 @@ test('chat persists, retries safely, pages in order, and keeps DMs private', asy
   const privateSend = await send(dm(2), admin, ' Private \n message ', 'private');
   assert.equal(privateSend.status, 201);
   assert.deepEqual(privateSend.data, {
-    id: 1, senderId: 1, displayName: 'crew-admin', body: 'Private \n message', createdAt: privateSend.data.createdAt,
+    id: 1, senderId: 1, displayName: 'crew-admin', body: ' Private \n message ', createdAt: privateSend.data.createdAt,
     editedAt: null, deletedAt: null, deletedByName: null,
   });
   assert.equal(Number.isSafeInteger(privateSend.data.createdAt), true);
-  assert.deepEqual((await send(dm(2), admin, 'Private \n message', 'private')).data, privateSend.data);
+  assert.deepEqual((await send(dm(2), admin, ' Private \n message ', 'private')).data, privateSend.data);
+  assert.equal((await send(dm(2), admin, 'Private \n message', 'private')).status, 409);
   assert.equal((await send(dm(2), admin, 'Changed content', 'private')).status, 409);
   assert.equal((await send(crew, admin, 'Private \n message', 'private')).status, 409);
   assert.deepEqual((await call(dm(1), { cookie: peer })).data, [privateSend.data]);
@@ -4494,7 +4495,8 @@ test('chat resumes at the first unread message and saves a private monotonic rea
   const second = await send(crew, peer, 'Second unread');
   const deleted = await send(crew, peer, 'Deleted message');
   assert.equal((await call(`${crew}/${deleted.data.id}`, { cookie: peer, method: 'DELETE' })).status, 200);
-  const direct = await send('/chat/dm/1/messages', peer, 'Private preview');
+  const preview = `**${'Private preview '.repeat(12).trim()}**`;
+  const direct = await call('/chat/dm/1/messages', { method: 'POST', cookie: peer, body: { body: preview, clientId: 'private-preview' } });
   assert.equal(direct.status, 201);
 
   const conversations = await call('/chat/conversations', { cookie: admin });
@@ -4503,7 +4505,7 @@ test('chat resumes at the first unread message and saves a private monotonic rea
     crew: { unreadCount: 2, firstUnreadId: first.data.id, lastMessage: 'Second unread', lastMessageAt: second.data.createdAt },
     announcements: { unreadCount: 0, firstUnreadId: null, lastMessage: null, lastMessageAt: null },
     direct: [{ memberId: 2, displayName: 'Crew member', unreadCount: 1, firstUnreadId: direct.data.id,
-      lastMessage: 'Private preview', lastMessageAt: direct.data.createdAt }],
+      lastMessage: preview, lastMessageAt: direct.data.createdAt }],
     order: ['crew', 2, 'announcements'],
   });
   assert.deepEqual((await call(read, { cookie: admin })).data, { firstUnreadId: first.data.id, hasOlder: true });
@@ -5199,7 +5201,7 @@ test('chat edits and removals preserve chronology, permissions, and moderation a
   const edited = await edit(firstPath, author, ' Corrected message ');
   assert.equal(edited.status, 200);
   assert.ok(required(edited.data.editedAt) > first.createdAt);
-  assert.deepEqual(edited.data, { ...first, body: 'Corrected message', editedAt: edited.data.editedAt });
+  assert.deepEqual(edited.data, { ...first, body: ' Corrected message ', editedAt: edited.data.editedAt });
   assert.deepEqual((await send(crew, author, 'First message', 'first')).data, edited.data);
   assert.equal((await send(crew, author, 'Different text', 'first')).status, 409);
 
@@ -5397,6 +5399,44 @@ test('Crew Chat persists authorized @all spans through history, retries and edit
   assert.deepEqual((await send(admin, body, 'admin')).data, deleted.data);
   assert.deepEqual((await call(`${crew}?from=${sent.data.id}`, { cookie: peer })).data, [deleted.data]);
   assert.deepEqual(await jobs(), outbox);
+});
+
+test('Crew Markdown mentions notify for visible text with exact source spans', async t => {
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const { cookie: peer } = await register(call, await invite(call, admin), 'markdown-peer');
+  const jobs = await pushOutbox(path, [peer], ['mention']);
+  const send = (body: string, clientId: string) =>
+    call('/chat/crew/messages', { method: 'POST', cookie: admin, body: { body, clientId } });
+  const code = '    @all\n    echo hi\n';
+  const indented = await send(code, 'markdown-indented');
+  assert.equal(indented.status, 201);
+  assert.equal(indented.data.body, code);
+  assert.deepEqual(indented.data.mentions, []);
+  const indentedEdit = await call(`/chat/crew/messages/${indented.data.id}`, { method: 'PATCH', cookie: admin, body: { body: code + '    done' } });
+  assert.equal(indentedEdit.data.body, code + '    done');
+  assert.deepEqual(indentedEdit.data.mentions, []);
+  assert.equal((await send(' '.repeat(2000) + 'x', 'markdown-over-limit')).status, 400);
+  assert.equal((await send('   ', 'markdown-empty')).status, 400);
+  const hidden = await send([
+    '`Hi @all`', '```\nHi @all\n```', '[Hello](https://example.test "Hi @all")',
+    '[@all](https://example.test)', '[@all][website]\n\n[website]: https://example.test',
+    'https://example.test/(@all) www.example.test/(@all) mail@all.test', '<span title="Hi @all">Hello</span>',
+    '![Hi @all](https://example.test/image.png)', '\\@all &commat;all',
+  ].join('\n\n'), 'markdown-hidden');
+  assert.equal(hidden.status, 201);
+  assert.deepEqual(hidden.data.mentions, []);
+  assert.deepEqual(await jobs(), []);
+
+  const body = '👋 \\* &amp; **@ALL**\r\n> (@all)';
+  const sent = await send(body, 'markdown-visible');
+  assert.equal(sent.status, 201);
+  assert.equal(sent.data.body, body);
+  assert.deepEqual(sent.data.mentions, [{ start: 14, end: 18, memberId: null }, { start: 25, end: 29, memberId: null }]);
+  assert.deepEqual((await jobs()).map(job => [job.member_id, job.payload.tag]), [[2, `mention-${sent.data.id}`]]);
+
+  const edited = await call(`/chat/crew/messages/${sent.data.id}`, { method: 'PATCH', cookie: admin, body: { body: '_@all_ and `@all`' } });
+  assert.deepEqual(edited.data.mentions, [{ start: 1, end: 5, memberId: null }]);
+  assert.deepEqual((await jobs()).map(job => job.payload.tag), [`mention-${sent.data.id}`]);
 });
 
 test('Crew photo captions preserve mentions and reactions through edits and retries', async t => {

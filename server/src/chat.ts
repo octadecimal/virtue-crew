@@ -21,6 +21,13 @@ import { recordSobrietyCelebrations } from './sobriety';
 
 const accountChanged = { code: 'CHAT_ACCOUNT_CHANGED', message: 'Your signed-in account changed.' };
 
+function messageBody(value: unknown, min: number) {
+  if (typeof value !== 'string' || value.trim().length < min || value.length > 2000) {
+    throw new BadRequestException(`Message must be ${min}–2000 characters.`);
+  }
+  return value;
+}
+
 function requireCurrentMember(request: Request, memberId: number) {
   const expected = request.get('x-chat-member-id');
   if (expected !== undefined && id(expected) !== memberId) {
@@ -34,7 +41,7 @@ type ChatNotice = ['chat:changed', ('block' | 'mute' | 'announcements')?, 'annou
   | ['chat:role']
   | ['chat:poll-changed', ChatScope & { messageId: number }]
   | ['chat:updated', ChatScope & { message: MessageSnapshot }];
-type Mention = { start: number; end: number; memberId: number | null };
+type Mention = import('./chat-markdown.mjs', { with: { 'resolution-mode': 'import' } }).ChatMention;
 type StoredMentions = { hash: string; spans: Mention[] };
 type ReplyQuote = { id: number; deleted: true } | {
   id: number; deleted: false; displayName: string; excerpt: string; editedAt: number | null; photoUrl?: string;
@@ -99,6 +106,7 @@ const directActivity = `activity AS (
 
 type ChatSummary = {
   unreadCount: number; firstUnreadId: number | null; lastMessage: string | null; lastMessageAt: number | null;
+  lastMessageIsCelebration?: true;
 };
 
 async function withReactions(db: EntityManager, messages: MessageRow[], thread: Participants): Promise<MessageSnapshot[]> {
@@ -169,17 +177,18 @@ function toMessage({ mentions_json, photoUrl, shared_meetup_id, reactionRevision
 }
 
 async function resolveMentions(db: EntityManager, body: string, admin: boolean): Promise<Mention[]> {
-  const tokens = [...body.matchAll(/(?<=^|[\s([{'"“‘])@([A-Za-z0-9_-]+)(?![\p{L}\p{M}\p{N}_@-]|\.[\p{L}\p{M}\p{N}])/gu)];
-  const handles = [...new Set(tokens.map(token => token[1].toLowerCase()))].filter(handle => handle !== 'all');
+  if (!body.includes('@')) return [];
+  const { markdownMentionTokens } = await import('./chat-markdown.mjs');
+  const tokens = markdownMentionTokens(body);
+  const handles = [...new Set(tokens.map(token => token.handle))].filter(handle => handle !== 'all');
   const matches = handles.length ? await db.query<{ id: number; mention_handle: string }[]>(`
     SELECT id, mention_handle FROM members WHERE active = 1 AND mention_handle IN (${handles.map(() => '?').join(', ')})
   `, handles) : [];
   const memberIds = new Map(matches.map(({ id, mention_handle }) => [mention_handle, id]));
   const mentions: Mention[] = [];
-  for (const token of tokens) {
-    const handle = token[1].toLowerCase();
+  for (const { handle, start, end } of tokens) {
     const memberId = admin && handle === 'all' ? null : memberIds.get(handle);
-    if (memberId !== undefined) mentions.push({ start: token.index, end: token.index + token[0].length, memberId });
+    if (memberId !== undefined) mentions.push({ start, end, memberId });
   }
   return mentions;
 }
@@ -380,7 +389,7 @@ export class ChatController {
   conversations(@Req() request: Request) {
     return this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
-      const rows = await db.query<(ChatSummary & { memberId: number | null; displayName: string | null; announcement: number })[]>(`
+      const rows = await db.query<(ChatSummary & { memberId: number | null; displayName: string | null; announcement: number; celebration: number })[]>(`
         WITH ${directActivity}, conversations AS (
           SELECT NULL AS memberId, NULL AS displayName, NULL AS low, NULL AS high, NULL AS activityId, 0 AS announcement
           UNION ALL
@@ -391,10 +400,10 @@ export class ChatController {
           FROM activity JOIN members peer ON peer.id = activity.peer_id WHERE peer.active = 1
         )
         SELECT t.memberId, t.displayName, t.announcement, COUNT(unread.id) AS unreadCount, MIN(unread.id) AS firstUnreadId,
-          CASE WHEN latest.body <> '' THEN SUBSTR(latest.body, 1, 160)
+          CASE WHEN latest.body <> '' THEN latest.body
             WHEN latest.shared_meetup_id IS NOT NULL THEN 'Shared a meetup'
             WHEN latest.id IS NOT NULL THEN 'Shared a photo' END AS lastMessage,
-          latest.created_at AS lastMessageAt
+          latest.created_at AS lastMessageAt, latest.sobriety_milestone_day IS NOT NULL AS celebration
         FROM conversations t
         LEFT JOIN chat_read_cursors r ON t.announcement = 0 AND r.member_id = ? AND r.peer_id = COALESCE(t.memberId, ?)
         LEFT JOIN announcement_read_cursors a ON t.announcement = 1 AND a.member_id = ?
@@ -409,8 +418,9 @@ export class ChatController {
         ORDER BY (t.memberId IS NOT NULL OR t.announcement = 1), t.activityId DESC, t.memberId
       `, [member.id, member.id, member.id, member.id, member.id, member.id, member.id, member.chat_read_baseline, member.id]);
       const globals = rows.filter(row => row.memberId === null);
-      const [crew, announcements] = globals.map(({ memberId, displayName, announcement, ...summary }) => summary);
-      const direct = rows.flatMap(({ memberId, displayName, announcement, ...summary }) =>
+      const [crew, announcements] = globals.map(({ memberId, displayName, announcement, celebration, ...summary }): ChatSummary =>
+        celebration ? { ...summary, lastMessageIsCelebration: true } : summary);
+      const direct = rows.flatMap(({ memberId, displayName, announcement, celebration, ...summary }) =>
         memberId !== null && displayName !== null ? [{ memberId, displayName, ...summary }] : []);
       const order = rows.map<number | 'crew' | 'announcements'>(({ memberId, announcement }) =>
         memberId ?? (announcement ? 'announcements' : 'crew'));
@@ -563,7 +573,7 @@ export class ChatController {
       }
       const meetupId = input.meetupId === undefined ? null : id(input.meetupId);
       const minBody = input.photo === undefined && meetupId === null ? 1 : 0;
-      const body = trimmed(input.body ?? (minBody ? undefined : ''), options ? 'Question' : 'Message', 2000, minBody);
+      const body = options ? trimmed(input.body, 'Question', 2000) : messageBody(input.body ?? (minBody ? undefined : ''), minBody);
       // Preserve the original poll identity for retries after removal.
       const pollHash = options ? `poll:${bodyHash(JSON.stringify([body, options, showResultsWhileOpen]))}` : null;
       const jpeg = input.photo === undefined ? null : await chatPhoto(input.photo);
@@ -792,7 +802,7 @@ export class ChatController {
         if (thread[0] !== null) await requireOpenPair(db, thread[0], thread[1], 'Private messaging is blocked.');
         const input = object(raw);
         if (Object.keys(input).some(field => field !== 'body')) throw new BadRequestException('Unknown message field.');
-        const body = trimmed(input.body, 'Message', 2000, message.photoUrl || message.shared_meetup_id !== null ? 0 : 1);
+        const body = messageBody(input.body, message.photoUrl || message.shared_meetup_id !== null ? 0 : 1);
         if (body === message.body) return snapshot(false);
         const mentions = thread[0] === null ? await resolveMentions(db, body, Boolean(member.is_admin)) : [];
         const mentions_json = serializeMentions(body, mentions);

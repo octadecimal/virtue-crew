@@ -7,6 +7,7 @@ import { newClientId, requestError, requireJson, sessionChangeKey, useAction, us
 import { isAndroid, nativeResume, urls } from './native';
 import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
 import { BioReminder } from './bio-reminder';
+import { ChatMessageBody, ChatMessagePreview } from './chat-message-body';
 import { CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
 import { useMeetupEvents, type MeetupSummary } from './meetups';
 import { ModerationReason, reportEvidence } from './moderation';
@@ -63,7 +64,10 @@ type JoinNotice = Pick<Message, 'id' | 'displayName' | 'createdAt'> & {
   reactionRevision?: never;
 };
 type ChatRow = Message | JoinNotice;
-type ChatSummary = { unreadCount: number; firstUnreadId: number | null; lastMessage: string | null; lastMessageAt: number | null };
+type ChatSummary = {
+  unreadCount: number; firstUnreadId: number | null; lastMessage: string | null; lastMessageAt: number | null;
+  lastMessageIsCelebration?: true;
+};
 type Conversation = { memberId: number; displayName: string } & Partial<ChatSummary>;
 type ReadState = { firstUnreadId: number | null; hasOlder: boolean };
 type ChatScope = { memberIds: [number, number] | null; announcement?: true };
@@ -402,7 +406,7 @@ function ChatConversationLink({ to, name, summary }: { to: string; name: string;
     <NavLink to={to} end aria-label={name} aria-describedby={unread ? label : undefined}>
       <div className="chat-conversation-text">
         <span className="chat-conversation-name">{name}</span>
-        {summary?.lastMessage && <span className="chat-conversation-preview">{summary.lastMessage}</span>}
+        {summary?.lastMessage && <ChatMessagePreview body={summary.lastMessage} literal={summary.lastMessageIsCelebration} />}
       </div>
       <div className="chat-conversation-meta">
         {stamp != null && <time dateTime={new Date(stamp).toISOString()} className="chat-conversation-preview">{conversationTime(stamp)}</time>}
@@ -1202,9 +1206,9 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const body = draft.trim();
+    const body = draft;
     const signal = controller.current?.signal;
-    if (!verified || blocked || !canPost || (!body && !photo) || sending || !signal) return;
+    if (!verified || blocked || !canPost || (!body.trim() && !photo) || sending || !signal) return;
     const attachment = photo?.slice(photoPrefix.length);
     const target = replyToId ?? undefined;
     if (attempt.current?.body !== body || attempt.current?.photo !== attachment || attempt.current?.replyToId !== target) {
@@ -1321,42 +1325,6 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
         }} />}
     </>
   );
-}
-
-function messageBody(body: string, mentions?: Mention[]) {
-  const spans = (mentions ?? []).map(({ start, end, memberId }) => {
-    const text = body.slice(start, end);
-    return { start, end, node: memberId === null
-      ? <strong key={start} className="chat-mention">{text}</strong>
-      : <Link key={start} className="chat-mention text-link" to={`/crew/${memberId}`}>{text}</Link> };
-  });
-  for (const match of body.matchAll(/(?<![\p{L}\p{N}_:/])https?:\/\/[^\s<>"'“”‘’\\]+/giu)) {
-    let text = match[0].replace(/[.,!?;:]+$/, '');
-    const delimiters: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
-    while (delimiters[text.at(-1) ?? '']) {
-      const close = text.at(-1)!;
-      if (text.split(close).length <= text.split(delimiters[close]).length) break;
-      text = text.slice(0, -1).replace(/[.,!?;:]+$/, '');
-    }
-    let url: URL;
-    try { url = new URL(text); } catch { continue; }
-    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password) continue;
-    const start = match.index;
-    const end = start + text.length;
-    if (mentions?.some(mention => start < mention.end && end > mention.start)) continue;
-    spans.push({ start, end, node: (
-      <a key={start} className="text-link" href={url.href} target="_blank" rel="noopener noreferrer">{text}</a>
-    ) });
-  }
-  if (!spans.length) return body;
-  const parts: ReactNode[] = [];
-  let offset = 0;
-  for (const { start, end, node } of spans.sort((left, right) => left.start - right.start)) {
-    if (start < offset) continue;
-    parts.push(body.slice(offset, start), node);
-    offset = end;
-  }
-  return [...parts, body.slice(offset)];
 }
 
 function chatMeetupTime(meetup: MeetupSummary) {
@@ -1584,15 +1552,15 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const editing = active === 'edit';
-    const trimmed = edit?.text.trim();
-    if (pending || (editing && ((!trimmed && !message.photoUrl && message.meetupId === undefined) || (trimmed?.length ?? 0) > maxMessageLength))) return;
+    const body = edit?.text ?? '';
+    if (pending || (editing && ((!body.trim() && !message.photoUrl && message.meetupId === undefined) || body.length > maxMessageLength))) return;
     setPending(true);
     setError('');
     try {
       if (active === 'report') {
         await report(String(new FormData(event.currentTarget).get('reportReason') ?? ''));
         setReported(true);
-      } else if (editing) await mutate(id, 'PATCH', { body: trimmed ?? '' });
+      } else if (editing) await mutate(id, 'PATCH', { body });
       else await mutate(id, 'DELETE', recordReason ? { reason: reason.current?.value } : undefined);
       dialog.current?.close();
       if (editing) setEdit(current => current?.id === id ? null : current);
@@ -1684,11 +1652,9 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
             <Button type="submit" disabled={pending || (!edit.text.trim() && !message.photoUrl && message.meetupId === undefined)}>{pending ? 'Saving…' : 'Save'}</Button>
           </div>
         </form>
-      ) : (
-        <p className={deletedAt ? 'chat-message-tombstone' : 'whitespace-pre-wrap'}>
-          {deletedAt ? 'Message Deleted' : celebration ? body : messageBody(body, global ? message.mentions : undefined)}
-        </p>
-      )}
+      ) : deletedAt ? <p className="chat-message-tombstone">Message Deleted</p>
+        : celebration ? <p className="whitespace-pre-wrap">{body}</p>
+          : <ChatMessageBody body={body} mentions={global ? message.mentions : undefined} />}
       {!deletedAt && message.photoUrl && <>
         <button ref={photoTrigger} type="button" className="chat-photo-button" aria-label="View photo" onClick={() => setViewPhoto(true)}>
           <img crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(message.photoUrl)} alt="Chat attachment" />
@@ -2194,13 +2160,16 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, attachP
         </div>}
       </div>
       <div className="field relative">
-        <span id={label} onClick={() => editor.current?.focus()}>Message</span>
+        <div className="flex flex-wrap justify-between gap-x-2">
+          <span id={label} onClick={() => editor.current?.focus()}>Message</span>
+          <span className="font-normal text-muted">Markdown supported</span>
+        </div>
         <span id={`${label}-help`} className="sr-only">
           {crewChat
             && (touchKeyboard
               ? 'Type @ to find a crew member. Tap a suggestion to insert it. '
               : 'Type @ to find a crew member. Use the arrow keys to choose a suggestion and Tab or Enter to insert it. ')}
-          {touchKeyboard
+          Markdown supported. {touchKeyboard
             ? 'Enter adds a line break. Use the Send button to send.'
             : `${crewChat ? 'Enter sends when suggestions are closed.' : 'Enter sends.'} Shift+Enter adds a line break.`}
         </span>
@@ -2231,8 +2200,11 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, attachP
             event.preventDefault();
             const text = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
             const inserted = limitText(text, remainingCharacters(event.currentTarget));
-            // Use the editing command to retain the browser's undo history.
-            if (inserted) document.execCommand('insertText', false, inserted);
+            if (!inserted) return;
+            // Inserting escaped text as a single edit preserves blank lines and undo history.
+            const plain = document.createElement('div');
+            plain.textContent = inserted;
+            if (!document.execCommand('insertHTML', false, plain.innerHTML)) document.execCommand('insertText', false, inserted);
           }}
           onDrop={event => event.preventDefault()} />
         {options.length > 0 && (
