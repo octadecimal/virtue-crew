@@ -18,6 +18,8 @@ jobs:
     if: github.event_name == 'pull_request'
     name: Semantic commits
     runs-on: ubuntu-latest
+    outputs:
+      docs-only: ${{ steps.changes.outputs.docs-only }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -40,9 +42,19 @@ jobs:
             fi
           done <<< "$commits"
           exit "$status"
+      - name: Classify PR changes
+        id: changes
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          docs_only=$(node scripts/docs-only.mjs "$BASE_SHA" "$GITHUB_SHA")
+          printf 'docs-only=%s\n' "$docs_only" >> "$GITHUB_OUTPUT"
 
   unit-tests:
     name: Unit tests
+    needs: semantic-commits
+    if: ${{ !cancelled() && (needs.semantic-commits.result != 'success' || needs.semantic-commits.outputs.docs-only != 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -59,6 +71,8 @@ jobs:
 
   production:
     name: Native build and release tests
+    needs: semantic-commits
+    if: ${{ !cancelled() && (needs.semantic-commits.result != 'success' || needs.semantic-commits.outputs.docs-only != 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -96,7 +110,7 @@ jobs:
           cp -r client/dist "$release/client/"
           npm ci --prefix "$release" --omit=dev --workspace server
           tar -czf "$RUNNER_TEMP/virtue-crew.tar.gz" --mode='u+rwX,g+rX,o-rwx' -C "$release" .
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --only-shell chromium
       - name: Run Playwright against the extracted release
         shell: bash
         run: |
@@ -124,18 +138,24 @@ jobs:
 
   ci-result:
     name: Native build, tests, and restart
-    needs: [unit-tests, production]
+    needs: [semantic-commits, unit-tests, production]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     steps:
-      - name: Require both test jobs to pass
-        if: needs.unit-tests.result != 'success' || needs.production.result != 'success'
+      - name: Require passing tests or a docs-only PR
+        if: >-
+          ${{ !(needs.unit-tests.result == 'success' && needs.production.result == 'success') &&
+              !(github.event_name == 'pull_request' && needs.semantic-commits.result == 'success' &&
+                needs.semantic-commits.outputs.docs-only == 'true' &&
+                needs.unit-tests.result == 'skipped' && needs.production.result == 'skipped') }}
         run: exit 1
 
   deploy:
     name: Deploy Virtue Crew
     needs: [unit-tests, production]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.VIRTUE_CREW_DEPLOY_ENABLED == 'true'
+    if: >-
+      ${{ !cancelled() && needs.unit-tests.result == 'success' && needs.production.result == 'success' &&
+          github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.VIRTUE_CREW_DEPLOY_ENABLED == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: production

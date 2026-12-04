@@ -3,14 +3,21 @@
 Always use TypeScript for client and server application code. JavaScript is
 allowed for scripts, but prefer TypeScript where appropriate.
 
-# Remote CI approval
+# CI and merge workflow
 
-Implementation requests authorize local verification and commits. Wait for the
-user's explicit approval of the current thread before triggering remote CI.
-This includes manual runs, reruns, pushes, and pull request actions that start
-checks. An implementation request or design sign-off alone does not approve CI.
+Implementation requests authorize local verification, commits, pushes, PR creation
+and updates, and remote CI. Do not ask for a separate thread, publication, or CI
+approval. Complete local checks and batch related fixes before pushing. Reuse valid
+results for unchanged revisions; do not trigger redundant reruns.
 
-When local work is ready, ask for thread approval if it is still pending. Once
-approved, push the branch, open or update the pull request, and get the current
-head green. Ordinary CI repairs and reruns are covered by that approval. Honor
-any explicit plan-only, local-only, no-push, or no-PR instructions.
+For UI/runtime changes, prepare and check a local preview before PR/CI and keep it
+running while CI runs. This does not require a separate approval pause unless the
+user explicitly requested one. Get the current PR head green, then ask once for
+hands-on testing and merge approval. Carry prior testing and explicit conditional
+merge approval forward when the tested behavior is unchanged. Meaningful changes
+after testing require renewed testing and approval. Ordinary CI repairs and
+verification-only changes do not require renewed CI approval.
+
+Merge still requires hands-on testing and explicit merge approval; implementation
+approval alone does not authorize merge or deployment. Honor explicit plan-only,
+local-only, no-push, and no-PR instructions.
