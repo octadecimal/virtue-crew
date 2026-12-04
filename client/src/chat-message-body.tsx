@@ -3,15 +3,27 @@ import { Link } from 'react-router-dom';
 import Markdown, { type Components } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import { remarkChatMentions, type ChatMention, type MentionToken } from '../../server/src/chat-markdown.mts';
+import { publicWebsite } from './native-urls';
 
 type Props = { body: string; mentions?: ChatMention[] };
+
+const publicHostname = new URL(publicWebsite).hostname;
+const barePublicHostname = publicHostname.replace(/^www\./, '');
 
 const components: Components = {
   a: ({ children, href, node, title }) => {
     if (node?.properties.dataChatMention && href) return <Link className="chat-mention text-link" to={href}>{children}</Link>;
     try {
-      const url = new URL(href ?? '');
+      const origin = window.location.origin;
+      const rootRelative = /^\/(?![\/\\])/.test(href ?? '');
+      const url = new URL(href ?? '', rootRelative ? origin : undefined);
       if ((url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password) {
+        if (rootRelative && url.origin !== origin) return <>{children}</>;
+        if (url.origin === origin || (!url.port && (url.hostname === publicHostname || url.hostname === barePublicHostname))) {
+          // A double slash becomes a network-path reference when the origin is removed.
+          if (url.pathname.startsWith('//')) return <>{children}</>;
+          return <Link className="text-link" to={url.pathname + url.search + url.hash} title={title}>{children}</Link>;
+        }
         return <a className="text-link" href={url.href} title={title} target="_blank" rel="noopener noreferrer">{children}</a>;
       }
     } catch { /* Render unsupported URLs as text. */ }
