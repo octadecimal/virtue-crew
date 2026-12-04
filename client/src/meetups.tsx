@@ -496,7 +496,7 @@ function MeetupPage({ id }: { id?: string }) {
             }
             showSaveSuccess('Meetup link copied.');
           })}>
-            <Copy size={16} aria-hidden="true" className="shrink-0" />Copy meetup link
+            <Copy size={16} aria-hidden="true" className="shrink-0" />Copy link
           </Button>
         </div>
         <Feedback action={copyLink} className="mt-4 w-full empty:hidden" showPending={false} />
@@ -812,7 +812,7 @@ function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inline
     <div ref={options} className={inline ? 'rsvp-options' : 'rsvp-detail-options'} role="group"
       aria-label={inline ? `Reply to ${meetup.title}` : undefined} aria-labelledby={inline ? undefined : 'rsvp-question'}
       aria-busy={busy}>
-      {rsvpOptions.map(([answer, label, className, path]) => <Button key={answer} value={answer} variant={inline ? 'rsvp-option' : 'quiet'}
+      {rsvpOptions.map(([answer, label, className, path]) => <Button key={answer} value={answer} variant={inline ? 'rsvp-option' : 'rsvp-detail-option'}
         className={className} aria-label={inline ? label : undefined} title={inline ? label : undefined} aria-pressed={meetup.rsvp === answer}
         aria-disabled={blocked} onClick={() => respond(answer)}>
         <RsvpIcon answer={answer} path={path} />

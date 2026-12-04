@@ -1211,7 +1211,7 @@ app('copies the canonical meetup link and reports clipboard rejection', async ({
   const meetupUrl = `${origin}/meetups/${id}`;
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
   await page.goto(`${meetupUrl}?from=chat#details`);
-  const copy = page.getByRole('button', { name: 'Copy meetup link' });
+  const copy = page.getByRole('button', { name: 'Copy link', exact: true });
   await expect(copy).toBeVisible();
   await copy.click();
   const toast = page.locator('.save-toast');
@@ -6616,10 +6616,17 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
     const groupBox = await boundingBox(replyGroup);
     let previousRight = groupBox.x;
     let buttonWidth: number | undefined;
-    for (const label of ['Can make it', 'Maybe', 'Can’t make it']) {
+    const replyColors = [
+      ['Can make it', 'rgb(143, 215, 163)'],
+      ['Maybe', 'rgb(246, 202, 122)'],
+      ['Can’t make it', 'rgb(255, 171, 159)'],
+    ];
+    for (const [label, color] of replyColors) {
       const button = replyGroup.getByRole('button', { name: label, exact: true });
       await expect(button.getByText(label, { exact: true })).toBeVisible();
       await expect(button.locator('svg')).toBeVisible();
+      await expect(button).toHaveCSS('background-color', color);
+      await expect(button).toHaveCSS('color', 'rgb(16, 16, 16)');
       const box = await boundingBox(button);
       if (buttonWidth === undefined) expect(box.x).toBeCloseTo(groupBox.x, 1);
       buttonWidth ??= box.width;
@@ -6633,12 +6640,14 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
     expect(previousRight).toBeCloseTo(groupBox.x + groupBox.width, 1);
     await viewer.getByRole('link', { name: '← Meetups', exact: true }).click();
 
-    for (const label of ['Can make it', 'Maybe', 'Can’t make it']) {
+    for (const [label, color] of replyColors) {
       await link.click();
       const reply = viewer.getByRole('button', { name: label, exact: true });
       await expect(reply).toHaveAttribute('aria-pressed', 'false');
       await reply.click();
       await expect(reply).toHaveAttribute('aria-pressed', 'true');
+      await expect(reply).toHaveCSS('background-color', color);
+      await expect(reply).toHaveCSS('color', 'rgb(16, 16, 16)');
       await viewer.getByRole('link', { name: '← Meetups', exact: true }).click();
       await expect(replyStatus).toHaveAccessibleName(`Your reply: ${label}`);
       await expect(replyStatus).toBeVisible();
