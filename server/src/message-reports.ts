@@ -16,6 +16,7 @@ export async function pruneMessageReports(db: EntityManager) {
 export async function submitMessageReport(db: EntityManager, reporter: { id: number; display_name: string },
   message: { id: number; senderId: number; displayName: string; body: string; createdAt: number; deletedAt: number | null },
   direct: boolean, announcement: 0 | 1, raw: unknown) {
+  if (message.senderId === reporter.id) throw new BadRequestException('You cannot report your own messages.');
   const input = object(raw);
   if (Object.keys(input).some(field => field !== 'reason')) throw new BadRequestException('Unknown report field.');
   const reason = input.reason === undefined ? '' : trimmed(input.reason, 'Reason', 1000, 0);
