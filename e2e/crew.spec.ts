@@ -2404,6 +2404,116 @@ app('crew profile controls share my selected contact details from the page and c
   }
 });
 
+app('chat composer shares a meetup in the current conversation and preserves drafts', async ({ app, page, context, appBrowser }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await using peer = await appBrowser.newContext();
+  await createViewer(context, peer, origin, 'meetup-picker-peer', 'Meetup Picker Peer');
+  const { id: peerId } = await (await peer.request.get(`${origin}/api/me`)).json();
+  const { id: senderId } = await (await context.request.get(`${origin}/api/me`)).json();
+  const path = `/chat/dm/${peerId}`;
+  const messages = `${origin}/api${path}/messages`;
+  const meetups = `${origin}/api/meetups`;
+  await expect(await peer.request.post(`${origin}/api/chat/dm/${senderId}/messages`, {
+    data: { body: 'Where are we going?', clientId: 'picker-reply' },
+  })).toBeOK();
+  await page.goto(origin + path);
+  const history = page.getByRole('log');
+  await history.getByText('Where are we going?', { exact: true }).hover();
+  await history.getByRole('button', { name: 'Reply to message' }).click();
+  const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+  await draft.fill('A separate reply draft');
+  const photo = await page.evaluate(() => document.createElement('canvas').toDataURL('image/png').split(',')[1]);
+  await page.locator('input[type=file]').setInputFiles({ name: 'draft.png', mimeType: 'image/png', buffer: Buffer.from(photo, 'base64') });
+  const draftsRemain = async () => {
+    await expect(draft).toHaveText('A separate reply draft');
+    await expect(page.getByAltText('Photo to send')).toBeVisible();
+    await expect(page.locator('.chat-reply-draft')).toContainText('Where are we going?');
+  };
+  await draftsRemain();
+
+  const actions = page.getByRole('button', { name: 'Chat actions' });
+  const dialog = page.getByRole('dialog', { name: 'Share a Meetup' });
+  const search = dialog.getByRole('searchbox', { name: 'Search Meetups' });
+  const submit = dialog.getByRole('button', { name: 'Share to Chat' });
+  const cancel = dialog.getByRole('button', { name: 'Cancel' });
+  const open = async () => {
+    await actions.click();
+    const share = page.getByRole('button', { name: 'Share a Meetup', exact: true });
+    await expect(share).toBeVisible();
+    await share.click();
+    await expect(search).toBeFocused();
+  };
+  await page.route(meetups, route => route.fulfill({ status: 503, json: { message: 'Could not load meetups' } }), { times: 1 });
+  await open();
+  await expect(dialog.getByRole('alert')).toHaveText('Could not load meetups');
+  await dialog.getByRole('button', { name: 'Try again' }).click();
+  await expect(dialog.getByText('No upcoming meetups.')).toBeVisible();
+  await expect(submit).toBeDisabled();
+  await cancel.click();
+  await expect(dialog).toBeHidden();
+  await expect(actions).toBeFocused();
+  await draftsRemain();
+
+  for (const [title, meetingSpot, date] of [['Saturday Coffee', 'North Cafe', '2099-01-03'],
+    ['Sunday Walk', 'West Park', '2099-01-04'], ['Past Coffee', 'Old Cafe', '2000-01-01']]) {
+    await expect(await context.request.post(meetups, {
+      data: { title, meetingSpot, startDate: date, endDate: date, durationMinutes: 60 },
+    })).toBeOK();
+  }
+  await open();
+  await expect(dialog.getByRole('radio')).toHaveCount(2);
+  await search.fill('no match');
+  await expect(dialog.getByText('No meetups found.')).toBeVisible();
+  await search.fill('north cafe');
+  await expect(dialog.getByRole('radio')).toHaveCount(1);
+  const coffee = dialog.getByRole('radio', { name: /Saturday Coffee.*Finding a Time.*North Cafe/ });
+  await coffee.check();
+  await search.fill('Sunday');
+  await expect(submit).toBeDisabled();
+  await search.fill('North Cafe');
+  await expect(coffee).toBeChecked();
+  const note = dialog.getByRole('textbox', { name: 'Message (optional)' });
+  await note.fill('Want to join me?');
+  await page.route(messages, async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    await expect(await route.fetch()).toBeOK();
+    await expect(cancel).toBeDisabled();
+    await expect(note).toHaveAttribute('readonly', '');
+    await search.press('Escape');
+    await expect(dialog).toBeVisible();
+    await route.fulfill({ status: 503, json: { message: 'Could not share meetup' } });
+  }, { times: 1 });
+  const posted = () => page.waitForRequest(request => request.url() === messages && request.method() === 'POST');
+  const first = posted();
+  await submit.click();
+  await expect(dialog.getByRole('alert')).toHaveText('Could not share meetup');
+  await expect(coffee).toBeChecked();
+  await expect(note).toHaveValue('Want to join me?');
+  const retry = posted();
+  await submit.click();
+  expect((await retry).postDataJSON()).toEqual((await first).postDataJSON());
+  await expect(dialog).toBeHidden();
+  await expect(actions).toBeFocused();
+  await expect(page).toHaveURL(origin + path);
+  await draftsRemain();
+  await expect(history.getByRole('link', { name: 'Saturday Coffee' })).toHaveCount(1);
+  await expect(history.getByText('Want to join me?', { exact: true })).toBeVisible();
+  const crew = await context.request.get(`${origin}/api/chat/crew/messages`);
+  await expect(crew).toBeOK();
+  expect((await crew.json()).filter((message: { meetupId?: number }) => message.meetupId !== undefined)).toEqual([]);
+
+  for (const destination of ['/chat', '/chat/announcements']) {
+    await page.goto(origin + destination);
+    await open();
+    await dialog.getByRole('radio', { name: /Sunday Walk/ }).check();
+    await submit.click();
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(origin + destination);
+    await expect(history.getByRole('link', { name: 'Sunday Walk' })).toBeVisible();
+  }
+});
+
 app('chat polls preserve the draft, update privately on each device, and show final totals', async ({ app, page, context, appBrowser }) => {
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
@@ -2421,11 +2531,15 @@ app('chat polls preserve the draft, update privately on each device, and show fi
   await draft.fill('A separate draft');
   await actions.press('Enter');
   const pollAction = page.getByRole('button', { name: 'Create Poll', exact: true });
+  const shareMeetup = page.getByRole('button', { name: 'Share a Meetup', exact: true });
   const upload = page.getByRole('button', { name: 'Upload Image' });
   await expect(pollAction).toBeFocused();
-  expect((await boundingBox(pollAction)).y).toBeLessThan((await boundingBox(upload)).y);
+  expect((await boundingBox(pollAction)).y).toBeLessThan((await boundingBox(shareMeetup)).y);
+  expect((await boundingBox(shareMeetup)).y).toBeLessThan((await boundingBox(upload)).y);
   expect((await boundingBox(upload)).y).toBeLessThan((await boundingBox(actions)).y);
   await pollAction.press('Tab');
+  await expect(shareMeetup).toBeFocused();
+  await shareMeetup.press('Tab');
   await expect(upload).toBeFocused();
   await upload.press('Escape');
   await expect(upload).toBeHidden();
@@ -4518,6 +4632,8 @@ app('installed Android shows native notification help without browser installati
   const settings = page.getByRole('region', { name: 'Notifications', exact: true });
   await expect(settings).toContainText('Notifications are blocked in Android settings.');
   await expect(settings).not.toContainText(/Chrome|Add to Home Screen|Site settings/);
+  // Drain the proxy before context teardown disposes its response bodies.
+  await page.unrouteAll({ behavior: 'wait' });
 });
 
 app('notification switches request permission only when enabled and save device choices', async ({ app, page }) => {
