@@ -267,11 +267,17 @@ function MeetupRow({ meetup, resource, memberId, highlight, historyStatus, inlin
 }) {
   const start = meetup.confirmedStart ?? meetup.proposedStart;
   const canReply = !historyStatus && canReplyToProposal(meetup, memberId);
+  const reply = rsvpOptions.find(([value]) => value === meetup.rsvp);
   return <li className={`panel meetup-row${highlight ? ' best-suggestion' : ''}`}>
     <Link to={`/meetups/${meetup.id}`} className="meetup-link">
       <span className="avatar"><CalendarDays size={17} aria-hidden="true" /></span>
       <span className="min-w-0 break-words">
-        <strong className="block font-semibold">{meetup.title}</strong>
+        <strong className="block font-semibold">
+          {meetup.title}
+          {reply && <span className={`meetup-reply-status ${reply[2]}`} role="img" aria-label={`Your reply: ${reply[1]}`}>
+            <RsvpIcon answer={reply[0]} path={reply[3]} />
+          </span>}
+        </strong>
         <span className="hint mt-1 block">
           {meetup.confirmedStart ? 'Confirmed · ' : meetup.proposedStart && 'Proposed · '}
           {start ? localTimestamp(start, { showWeekday: true }) : dateRange(meetup.startDate, meetup.endDate, { showWeekday: true })}
@@ -282,7 +288,7 @@ function MeetupRow({ meetup, resource, memberId, highlight, historyStatus, inlin
         {!historyStatus && !start && <span className="schedule-fit">Waiting for a proposed time</span>}
         {!historyStatus && meetup.organizerId === memberId && start && !meetup.confirmedStart && <span className="schedule-fit">Awaiting replies</span>}
       </span>
-      {!canReply && <ChevronRight size={17} className="ml-auto shrink-0 text-muted" aria-hidden="true" />}
+      <ChevronRight size={17} className={`ml-auto shrink-0 text-muted${canReply ? ' meetup-reply-chevron' : ''}`} aria-hidden="true" />
     </Link>
     {canReply && <>
       <RsvpControls meetup={meetup} resource={resource} inlineReply={inlineReply} />
@@ -751,6 +757,14 @@ const rsvpOptions = [
   ['no', 'Can’t make it', 'rsvp-no', 'm4.7 4.7 10.6 10.6m0-10.6L4.7 15.3'],
 ] as const;
 
+function RsvpIcon({ answer, path }: { answer: Rsvp; path: string }) {
+  return <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.85"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={path} />
+    {answer === 'maybe' && <circle cx="10" cy="16.1" r="1.05" fill="currentColor" stroke="none" />}
+  </svg>;
+}
+
 function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inlineReply }: {
   meetup: MeetupSummary; resource: MeetupResource; inlineReply?: InlineReply;
 }) {
@@ -801,17 +815,13 @@ function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inline
       {rsvpOptions.map(([answer, label, className, path]) => <Button key={answer} value={answer} variant="rsvp-option"
         className={className} aria-label={label} title={label} aria-pressed={meetup.rsvp === answer}
         aria-disabled={blocked} onClick={() => respond(answer)}>
-        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.85"
-          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d={path} />
-          {answer === 'maybe' && <circle cx="10" cy="16.1" r="1.05" fill="currentColor" stroke="none" />}
-        </svg>
+        <RsvpIcon answer={answer} path={path} />
       </Button>)}
     </div>
     {!inline && <p className="hint mt-3" role="status">
       {reply ? 'Your reply: ' + reply : 'Awaiting your reply'}
     </p>}
-    <Feedback action={action} className={inline ? `col-span-full mt-0 ${action.error ? '' : 'sr-only'}` : ''} />
+    <Feedback action={action} className={inline ? `meetup-inline-feedback col-span-full mt-0 ${action.error ? '' : 'sr-only'}` : ''} />
   </>;
 }
 

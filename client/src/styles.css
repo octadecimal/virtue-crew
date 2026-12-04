@@ -1080,6 +1080,10 @@
     @apply flex min-h-11 min-w-0 items-center gap-2 rounded-md hover:text-primary;
   }
 
+  .meetup-reply-status, .meetup-reply-chevron {
+    @apply hidden;
+  }
+
   .meetup-row .rsvp-options {
     --rsvp-target-size: 44px;
     @apply gap-0;
@@ -1189,15 +1193,15 @@
     @apply cursor-wait opacity-60;
   }
 
-  .rsvp-yes[aria-pressed="true"] {
+  .rsvp-yes[aria-pressed="true"], .meetup-reply-status.rsvp-yes {
     @apply text-success;
   }
 
-  .rsvp-maybe[aria-pressed="true"] {
+  .rsvp-maybe[aria-pressed="true"], .meetup-reply-status.rsvp-maybe {
     color: #f6ca7a;
   }
 
-  .rsvp-no[aria-pressed="true"] {
+  .rsvp-no[aria-pressed="true"], .meetup-reply-status.rsvp-no {
     @apply text-error;
   }
 
@@ -1403,9 +1407,21 @@
   }
 }
 
-@media (pointer: fine) and (not (any-pointer: coarse)) {
-  .meetup-row .rsvp-options {
-    --rsvp-target-size: 32px;
+@media (width < 760px) {
+  .meetup-row > .rsvp-options, .meetup-inline-feedback {
+    @apply hidden;
+  }
+
+  .meetup-link {
+    @apply col-span-full;
+  }
+
+  .meetup-reply-status {
+    @apply ms-1 inline-block align-middle;
+  }
+
+  .meetup-reply-chevron {
+    @apply block;
   }
 }
 

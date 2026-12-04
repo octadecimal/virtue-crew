@@ -6583,15 +6583,15 @@ app('an admin can name an invite recipient and copy an invitation with or withou
   await expect(historyEntry.getByText(recipient, { exact: true })).toBeVisible();
 });
 
-app('a member with no saved free time can see and explicitly RSVP from the meetup list', async ({ app, page, appBrowser }) => {
-  const viewer = await appBrowser.newPage({ viewport: { width: 390, height: 844 } });
+app('mobile meetup rows show the saved RSVP and open details to reply', async ({ app, page, appBrowser }) => {
+  const viewer = await appBrowser.newPage({ viewport: { width: 320, height: 844 }, isMobile: true, hasTouch: true });
   try {
     const api = `${app.origin}/api`;
     await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
     await createViewer(page, viewer, app.origin, 'no-free-time', 'No Free Time');
     const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
     const start = `${date}T20:00:00.000Z`;
-    const title = 'Open to the crew';
+    const title = 'Open to the crew for a long afternoon together';
     await expect(await page.request.put(`${api}/me/availability`, {
       data: { weekly: [], windows: [{ start, end: `${date}T22:00:00.000Z` }] },
     })).toBeOK();
@@ -6599,18 +6599,45 @@ app('a member with no saved free time can see and explicitly RSVP from the meetu
       data: { title, startDate: date, endDate: date, durationMinutes: 60, start },
     })).toBeOK();
     await viewer.goto(`${app.origin}/meetups`);
-    const row = viewer.getByRole('listitem').filter({ has: viewer.getByRole('link', { name: new RegExp(title) }) });
+    const link = viewer.getByRole('link', { name: new RegExp(title) });
+    const row = viewer.getByRole('listitem').filter({ has: link });
+    const replyStatus = link.getByRole('img', { name: /^Your reply: / });
     await expect(row).toBeVisible();
     await expect(row.getByText('No saved availability')).toBeVisible();
-    const yes = row.getByRole('button', { name: 'Can make it' });
-    await expect(yes).toHaveAttribute('aria-pressed', 'false');
-    await yes.click();
-    await expect(yes).toHaveAttribute('aria-pressed', 'true');
-    await row.getByRole('link').click();
+    await expect(row.getByRole('button')).toHaveCount(0);
+    await expect(replyStatus).toHaveCount(0);
+    const rowBox = await boundingBox(row);
+    const linkBox = await boundingBox(link);
+    expect(rowBox.width - linkBox.width).toBeLessThanOrEqual(32);
+    expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(320);
+
+    for (const label of ['Can make it', 'Maybe', 'Can’t make it']) {
+      await link.click();
+      const reply = viewer.getByRole('button', { name: label, exact: true });
+      await expect(reply).toHaveAttribute('aria-pressed', 'false');
+      await reply.click();
+      await expect(reply).toHaveAttribute('aria-pressed', 'true');
+      await viewer.getByRole('link', { name: '← Meetups', exact: true }).click();
+      await expect(replyStatus).toHaveAccessibleName(`Your reply: ${label}`);
+      await expect(replyStatus).toBeVisible();
+      await expect(row.getByRole('button')).toHaveCount(0);
+    }
+    await viewer.setViewportSize({ width: 760, height: 844 });
+    await expect(row.getByRole('button')).toHaveCount(3);
+    await expect(row.getByRole('button', { name: 'Can’t make it' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(replyStatus).toHaveCount(0);
+    await viewer.setViewportSize({ width: 320, height: 844 });
+    await link.click();
     await expect(viewer.getByText('No saved availability')).toBeVisible();
-    await expect(viewer.getByRole('button', { name: 'Can make it' })).toHaveAttribute('aria-pressed', 'true');
     await expect(viewer.getByRole('link', { name: 'Duplicate meetup' })).toHaveCount(0);
     const source = new URL(viewer.url()).pathname.split('/').pop();
+    const no = viewer.getByRole('button', { name: 'Can’t make it', exact: true });
+    await expect(no).toHaveAttribute('aria-pressed', 'true');
+    await no.click();
+    await expect(no).toHaveAttribute('aria-pressed', 'false');
+    await viewer.getByRole('link', { name: '← Meetups', exact: true }).click();
+    await expect(row).toBeVisible();
+    await expect(replyStatus).toHaveCount(0);
     await viewer.goto(`${app.origin}/meetups/new?duplicate=${source}`);
     await expect(viewer.getByRole('alert')).toContainText('Only the organizer or an administrator can duplicate this meetup');
   } finally {
@@ -7122,9 +7149,6 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await member.setViewportSize({ width: 1280, height: 844 });
     await member.goto(`${app.origin}/`);
     await expectCompactReplies(member, 44, 46);
-    await member.setViewportSize({ width: 320, height: 844 });
-    await member.goto(`${app.origin}/`);
-    await expectCompactReplies(member, 44, 45);
     const meetupTitle = meetupLink.getByText(meetup, { exact: true });
     const fit = meetupRow.getByText('Fits your schedule', { exact: true });
     await expect(fit).toBeVisible();
@@ -7136,6 +7160,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
       meetupRow.getByRole('button', { name: 'Can’t make it' }),
     ];
     const linkBox = await boundingBox(meetupLink);
+    const rowBounds = await boundingBox(meetupRow);
     for (const [index, reply] of replies.entries()) {
       await expect(reply).toHaveAttribute('aria-pressed', 'false');
       await expect(reply).toHaveAttribute('title', ['Can make it', 'Maybe', 'Can’t make it'][index]);
@@ -7143,7 +7168,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
       expect(box.width).toBeGreaterThanOrEqual(44);
       expect(box.height).toBeGreaterThanOrEqual(44);
       expect(box.x).toBeGreaterThanOrEqual(linkBox.x + linkBox.width);
-      expect(box.x + box.width).toBeLessThanOrEqual(320);
+      expect(box.x + box.width).toBeLessThan(rowBounds.x + rowBounds.width);
       expect(Math.abs(box.y + box.height / 2 - linkBox.y - linkBox.height / 2)).toBeLessThan(2);
     }
     const neutralColor = await replies[0].evaluate(element => getComputedStyle(element).color);
@@ -7230,6 +7255,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(replies[2]).toHaveAttribute('aria-pressed', 'true');
     await member.reload();
     await expect(replies[2]).toHaveAttribute('aria-pressed', 'true');
+    await member.setViewportSize({ width: 390, height: 844 });
     await meetupLink.click();
     await expect(member).toHaveURL(`${app.origin}${path}`);
     const detailReply = member.getByRole('button', { name: 'Can’t make it' });
