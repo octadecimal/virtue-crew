@@ -332,8 +332,28 @@
     @apply absolute top-0 left-1/2 ml-2;
   }
 
-  .chat-choice-dialog {
+  .dialog.form-dialog {
     @apply overscroll-contain;
+    top: calc((var(--dialog-viewport-top, 0px) + var(--dialog-viewport-height, 100dvh) / 2) / var(--shell-zoom, 1));
+    bottom: auto;
+    margin: 0 auto;
+    max-height: calc((var(--dialog-viewport-height, 100dvh) - 2rem) / var(--shell-zoom, 1));
+    transform: translate(-50%, -50%);
+    overflow-y: auto;
+    scroll-padding-bottom: 6rem;
+    padding-bottom: 2.5rem;
+  }
+
+  dialog.dialog.form-dialog {
+    transform: translateY(-50%);
+  }
+
+  .form-dialog .dialog-actions {
+    @apply bg-card;
+    position: sticky;
+    bottom: -1.25rem;
+    padding: 0.75rem 0 1.25rem;
+    margin-bottom: -1.25rem;
   }
 
   .chat-choices {

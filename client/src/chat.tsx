@@ -1,3 +1,4 @@
+import { useDialogViewport } from './dialog-viewport';
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, RefObject, SetStateAction, UIEvent, WheelEvent } from 'react';
 import { Link, NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
@@ -449,12 +450,13 @@ function conversationTime(stamp: number) {
 function ChatChoiceDialog({ title, onClose, busy, children }: {
   title: string; onClose: () => void; busy?: boolean; children: (close: () => void) => ReactNode;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useRef<HTMLDialogElement | null>(null);
   const heading = useId();
   const close = () => dialog.current?.close();
+  const viewportRef = useDialogViewport();
   useLayoutEffect(() => { dialog.current?.showModal(); }, []);
   return (
-    <dialog ref={dialog} className="dialog chat-choice-dialog" aria-labelledby={heading} onClose={onClose}
+    <dialog ref={element => { dialog.current = element; viewportRef(element); }} className="dialog form-dialog" aria-labelledby={heading} onClose={onClose}
       onCancel={event => { if (busy) event.preventDefault(); }}>
       <h2 id={heading}>{title}</h2>
       {children(close)}
@@ -1558,7 +1560,8 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
   const chip = useRef<HTMLButtonElement | null>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useRef<HTMLDialogElement | null>(null);
+  const viewportRef = useDialogViewport();
   const back = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const interaction = useRef(0);
@@ -1793,7 +1796,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
       {reactionError && actionable && !picking && <div className="text-error" role="alert">{reactionError}</div>}
       {reported && <p className="hint" role="status">Report submitted.</p>}
       {(picking || viewing || deleting || reporting) && (
-        <dialog ref={dialog} className={`dialog chat-action-dialog${sheet ? ' chat-action-sheet' : active === 'picker' ? ' chat-reaction-picker' : ''}`}
+        <dialog ref={element => { dialog.current = element; viewportRef(reporting || (deleting && recordReason) ? element : null); }} className={`dialog chat-action-dialog${reporting || (deleting && recordReason) ? ' form-dialog' : ''}${sheet ? ' chat-action-sheet' : active === 'picker' ? ' chat-reaction-picker' : ''}`}
           role={deleting ? 'alertdialog' : 'dialog'} aria-labelledby={heading} aria-describedby={deleting || reporting ? excerpt : undefined}
           onCancel={event => { event.preventDefault(); close(); }}
           onPointerDown={event => { backdropPressed.current = isBackdrop(event); }}
@@ -1885,7 +1888,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
 }
 
 function PhotoViewer({ src, onClose }: { src: string; onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useRef<HTMLDialogElement | null>(null);
   useLayoutEffect(() => {
     const overflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';

@@ -1,3 +1,4 @@
+import { useDialogViewport } from './dialog-viewport';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as Switch from '@radix-ui/react-switch';
 import { Check, Eye, EyeOff, X } from 'lucide-react';
@@ -212,6 +213,7 @@ export function ConfirmAction({
 }: ConfirmActionProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [container, setContainer] = useState<HTMLDialogElement | undefined>();
+  const viewportRef = useDialogViewport();
   return (
     <AlertDialog.Root onOpenChange={open => {
       // Native modal dialogs sit above portals mounted on the page body.
@@ -222,7 +224,7 @@ export function ConfirmAction({
       </AlertDialog.Trigger>
       <AlertDialog.Portal container={container}>
         <AlertDialog.Overlay className="dialog-overlay" />
-        <AlertDialog.Content className="dialog">
+        <AlertDialog.Content ref={fields ? viewportRef : undefined} className={`dialog${fields ? ' form-dialog' : ''}`}>
           <AlertDialog.Title asChild><h2>{title}</h2></AlertDialog.Title>
           <AlertDialog.Description className="subtitle">{description}</AlertDialog.Description>
           {fields && <div className="mt-4">{fields}</div>}
