@@ -858,11 +858,16 @@
   }
 
   .member-actions {
-    @apply flex gap-2 overflow-x-auto;
+    @apply grid auto-cols-fr grid-flow-col gap-2;
   }
 
   .member-actions > .button {
-    @apply flex-none whitespace-nowrap focus-visible:outline-offset-[-3px];
+    @apply min-w-0 px-2;
+    overflow-wrap: anywhere;
+  }
+
+  .member-actions > .button > svg {
+    @apply shrink-0;
   }
 
   .primary {
@@ -1659,6 +1664,10 @@
 
   .member-actions {
     @apply gap-1.5;
+  }
+
+  .member-actions > .button {
+    @apply flex-col gap-1.5 px-1;
   }
 
   .chat-layout {

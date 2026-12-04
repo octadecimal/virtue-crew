@@ -6442,6 +6442,7 @@ app('admin Actions opens from legacy links and lets admins search and filter col
   for (const width of [320, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     const layout = await groups.evaluateAll(rows => rows.map(row => ({
+      ...row.getBoundingClientRect().toJSON(),
       overflow: row.scrollWidth - row.clientWidth,
       controls: Array.from(row.querySelectorAll('button'), button => ({
         ...button.getBoundingClientRect().toJSON(),
@@ -6450,30 +6451,20 @@ app('admin Actions opens from legacy links and lets admins search and filter col
       })),
     })));
     expect(layout.map(group => group.controls.length)).toEqual([3, 3, 2]);
-    for (const { controls } of layout) {
-      expect(new Set(controls.map(control => control.width)).size).toBeGreaterThan(1);
+    for (const { controls, left, right, overflow } of layout) {
+      expect(controls[0].left).toBeCloseTo(left);
+      expect(controls[controls.length - 1].right).toBeCloseTo(right);
+      expect(overflow).toBe(0);
       for (const control of controls) {
         expect(control.top).toBeCloseTo(controls[0].top);
+        expect(control.width).toBeCloseTo(controls[0].width, 1);
+        expect(control.height).toBeCloseTo(controls[0].height);
         expect(control.height).toBeGreaterThanOrEqual(44);
         expect(control.fits).toBe(true);
         expect(control.icon).toBe(true);
       }
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
-    if (width === 320) {
-      expect(layout[1].overflow).toBeGreaterThan(0);
-      await reset.focus();
-      await page.keyboard.press('Tab');
-      const makeAdmin = active.getByRole('button', { name: 'Make admin' });
-      await expect(makeAdmin).toBeFocused();
-      await expect.poll(() => makeAdmin.evaluate(button => {
-        const row = button.parentElement!.getBoundingClientRect();
-        const control = button.getBoundingClientRect();
-        return control.left >= row.left - 1 && control.right <= row.right + 1;
-      })).toBe(true);
-    } else {
-      expect(layout.every(group => group.overflow === 0)).toBe(true);
-    }
   }
   await active.locator('summary').click();
   await expect(reset).toBeHidden();

@@ -621,11 +621,7 @@ function MemberActions({ generate, generating, onDeleted }: { generate: (details
                     </span>
                     <ChevronDown size={16} aria-hidden="true" />
                   </summary>
-                  <div className="space-y-3 px-3 pb-3" onFocus={({ target }) => {
-                    if (target instanceof HTMLButtonElement && target.parentElement?.classList.contains('member-actions')) {
-                      target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-                    }
-                  }}>
+                  <div className="space-y-3 px-3 pb-3">
                     {(person.active || person.operatorManaged) && <div className="border-t border-border pt-3">
                       <h3>Account &amp; access</h3>
                       {person.operatorManaged && <p className="hint mt-1">Account access is managed by the operator.</p>}
