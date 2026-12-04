@@ -37,6 +37,26 @@ async function boundingBox(locator: Locator) {
   return bounds;
 }
 
+async function expectKeyboardDialog(page: Page, dialog: Locator, field: Locator) {
+  await field.focus();
+  await page.evaluate(() => {
+    Object.defineProperty(window.visualViewport!, 'height', { configurable: true, value: 340 });
+    Object.defineProperty(window.visualViewport!, 'offsetTop', { configurable: true, value: 80 });
+    window.visualViewport!.dispatchEvent(new Event('resize'));
+  });
+  await expect.poll(async () => {
+    const box = await boundingBox(dialog);
+    const input = await boundingBox(field);
+    const footer = await boundingBox(dialog.getByRole('button', { name: 'Cancel' }));
+    return box.y >= 80 && box.y + box.height <= 420 && input.y >= 80 && input.y + input.height <= footer.y && footer.y + footer.height <= 420;
+  }).toBe(true);
+  await page.evaluate(() => {
+    delete (window.visualViewport as unknown as { height?: number }).height;
+    delete (window.visualViewport as unknown as { offsetTop?: number }).offsetTop;
+    window.visualViewport!.dispatchEvent(new Event('resize'));
+  });
+}
+
 async function checkMeetupReminder(card: Locator, dismiss: Locator, content?: Locator) {
   const box = await card.boundingBox();
   const button = await dismiss.boundingBox();
@@ -5694,6 +5714,7 @@ app('admins can find account activity by a former display name', async ({ app, p
     const row = page.getByRole('listitem').filter({ hasText: `@${login}` });
     await row.getByRole('button', { name: 'Deactivate member' }).click();
     const dialog = page.getByRole('alertdialog');
+    await expectKeyboardDialog(page, dialog, dialog.getByRole('combobox', { name: 'Reason' }));
     await dialog.getByRole('combobox', { name: 'Reason' }).selectOption('abuse');
     await dialog.getByRole('button', { name: 'Deactivate member' }).click();
     await expect(row.getByText('Deactivated', { exact: true })).toBeVisible();
@@ -6913,6 +6934,7 @@ app('virtual meetup fields, confirmation errors, and join retry', async ({ app, 
   const meetupApi = meetupUrl.replace('/meetups/', '/api/meetups/');
   await page.getByRole('button', { name: 'Edit meetup' }).click();
   const edit = page.getByRole('dialog', { name: 'Edit meetup' });
+  await expectKeyboardDialog(page, edit, edit.getByLabel('Title', { exact: true }));
   await expect(edit.getByRole('radio', { name: 'Virtual' })).toBeChecked();
   await expect(edit.getByLabel('Location')).toHaveCount(0);
   await edit.getByRole('button', { name: 'Cancel' }).click();
@@ -7919,6 +7941,67 @@ app('installation tip hides for standalone and unknown status, and shows without
   await expect(tip).toHaveCount(0);
 });
 
+app('chat form dialog follows the visible viewport while the keyboard is open', async ({ app, page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${app.origin}/chat`);
+  const open = async () => {
+    await page.getByRole('button', { name: 'Chat actions' }).click();
+    await page.getByRole('button', { name: 'Share a Meetup', exact: true }).click();
+  };
+  await open();
+  const dialog = page.getByRole('dialog', { name: 'Share a Meetup' });
+  const note = dialog.getByRole('textbox', { name: 'Message (optional)' });
+  await note.fill('Keep this text');
+  await page.evaluate(() => {
+    Object.defineProperty(window.visualViewport!, 'height', { configurable: true, value: 340 });
+    Object.defineProperty(window.visualViewport!, 'offsetTop', { configurable: true, value: 80 });
+    window.visualViewport!.dispatchEvent(new Event('resize'));
+  });
+  const bounds = await boundingBox(dialog);
+  const footer = await boundingBox(dialog.getByRole('button', { name: 'Cancel' }));
+  expect(bounds.y).toBeGreaterThanOrEqual(80);
+  expect(bounds.y + bounds.height).toBeLessThanOrEqual(420);
+  expect(footer.y + footer.height).toBeLessThanOrEqual(420);
+  await expect(note).toBeFocused();
+  await expect(note).toHaveValue('Keep this text');
+  const noteBounds = await boundingBox(note);
+  expect(noteBounds.y).toBeGreaterThanOrEqual(80);
+  expect(noteBounds.y + noteBounds.height).toBeLessThanOrEqual(footer.y);
+  await page.setViewportSize({ width: 800, height: 360 });
+  await page.evaluate(() => {
+    Object.defineProperty(window.visualViewport!, 'height', { configurable: true, value: 200 });
+    Object.defineProperty(window.visualViewport!, 'offsetTop', { configurable: true, value: 40 });
+    window.visualViewport!.dispatchEvent(new Event('resize'));
+  });
+  await expect.poll(async () => {
+    const box = await boundingBox(dialog);
+    return box.y >= 40 && box.y + box.height <= 240;
+  }).toBe(true);
+  const landscapeFooter = await boundingBox(dialog.getByRole('button', { name: 'Cancel' }));
+  expect(landscapeFooter.y + landscapeFooter.height).toBeLessThanOrEqual(240);
+  await expect.poll(async () => {
+    const box = await boundingBox(note);
+    return box.y + box.height;
+  }).toBeLessThanOrEqual(landscapeFooter.y);
+  await dialog.getByRole('searchbox', { name: 'Search Meetups' }).focus();
+  await note.focus();
+  await expect.poll(async () => {
+    const box = await boundingBox(note);
+    return box.y + box.height;
+  }).toBeLessThanOrEqual(landscapeFooter.y);
+  await page.evaluate(() => {
+    delete (window.visualViewport as unknown as { height?: number }).height;
+    delete (window.visualViewport as unknown as { offsetTop?: number }).offsetTop;
+    window.visualViewport!.dispatchEvent(new Event('resize'));
+  });
+  await expect.poll(async () => (await boundingBox(dialog)).height).toBeGreaterThan(200);
+  await expect(note).toHaveValue('Keep this text');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await open();
+  await expect(dialog).toBeVisible();
+  await expect(note).toHaveValue('');
+});
 
 app('empty Meetups offers a chat introduction without sending a message', async ({ app, page }) => {
   const { origin } = app;
