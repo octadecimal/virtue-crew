@@ -729,7 +729,7 @@
   }
 
   .chat-meetup-card {
-    @apply my-1 flex items-start gap-2 rounded-lg border border-border bg-card p-2 text-sm text-muted;
+    @apply my-1 rounded-lg border border-border bg-card p-2 text-sm text-muted;
   }
 
   .chat-reply-draft {

@@ -1570,6 +1570,98 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   await expect(history.getByRole('separator', { name: 'Yesterday' })).toBeVisible();
 });
 
+app('chat lets members set, change, and clear RSVP on shared meetups', async ({ app, page, context, appBrowser }) => {
+  const { origin } = app;
+  const api = `${origin}/api`;
+  const date = '2099-01-03';
+  const start = `${date}T18:00:00.000Z`;
+  const title = 'Coffee in chat';
+  await expect(await context.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+  await using peer = await appBrowser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 700 } });
+  await createViewer(context, peer, origin, 'chat-rsvp-peer');
+  const created = await context.request.post(`${api}/meetups`, {
+    data: { title, startDate: date, endDate: date, durationMinutes: 60 },
+  });
+  await expect(created).toBeOK();
+  const { id }: { id: number } = await created.json();
+  await expect(await context.request.put(`${api}/me/availability`, { data: {
+    windows: [{ start, end: `${date}T19:00:00.000Z` }], weekly: [],
+  } })).toBeOK();
+  await expect(await context.request.post(`${api}/meetups/${id}/proposal`, {
+    data: { start, proposalVersion: 0 },
+  })).toBeOK();
+  for (const clientId of ['coffee-first', 'coffee-second']) {
+    await expect(await context.request.post(`${api}/chat/crew/messages`, { data: { meetupId: id, clientId } })).toBeOK();
+  }
+
+  await page.goto(`${origin}/chat`);
+  await expect(page.getByRole('log').getByRole('link', { name: title, exact: true })).toHaveCount(2);
+  await expect(page.getByRole('group', { name: `Reply to ${title}` })).toHaveCount(0);
+
+  const member = await peer.newPage();
+  await member.goto(`${origin}/chat`);
+  const history = member.getByRole('log');
+  const cards = history.getByRole('link', { name: title, exact: true });
+  const replies = history.getByRole('group', { name: `Reply to ${title}` });
+  await expect(cards).toHaveCount(2);
+  await expect(replies).toHaveCount(2);
+  await expect(cards.first()).toHaveAttribute('href', `/meetups/${id}`);
+  await expect(cards.first().getByRole('button')).toHaveCount(0);
+
+  const choices = ['Yes', 'Maybe', 'No'];
+  const option = (share: number, label: string) => replies.nth(share).getByRole('button', { name: label, exact: true });
+  const cardLinkBounds = await boundingBox(cards.last());
+  for (const label of choices) {
+    const button = option(1, label);
+    await expect(button).toHaveText('');
+    const bounds = await boundingBox(button);
+    expect(bounds.y).toBeGreaterThanOrEqual(cardLinkBounds.y + cardLinkBounds.height);
+  }
+  const expectReply = async (selected: string | null) => {
+    for (const label of choices) {
+      for (const share of [0, 1]) {
+        await expect(option(share, label)).toHaveAttribute('aria-pressed', String(label === selected));
+      }
+    }
+    await expect(member).toHaveURL(`${origin}/chat`);
+  };
+  await expectReply(null);
+  await option(0, 'Yes').click();
+  await expectReply('Yes');
+
+  const conflict = 'The proposed time changed. Refresh and try again.';
+  const { promise: holdReply, resolve: releaseReply } = Promise.withResolvers<void>();
+  await member.route(`${api}/meetups/${id}/rsvp`, async route => {
+    await holdReply;
+    await route.fulfill({ status: 409, json: { message: conflict } });
+  }, { times: 1 });
+  try {
+    await option(1, 'No').click();
+    await expect(replies.first()).toHaveAttribute('aria-busy', 'true');
+    await expect(option(0, 'Maybe')).toBeDisabled();
+    const refreshed = member.waitForResponse(`${api}/meetups`, { timeout: 5000 });
+    releaseReply();
+    expect((await refreshed).ok()).toBe(true);
+  } finally {
+    releaseReply();
+  }
+  await expect(history.getByText(conflict, { exact: true })).toBeVisible();
+  await expectReply('Yes');
+
+  await option(1, 'Maybe').click();
+  await expectReply('Maybe');
+  await option(0, 'No').click();
+  await expectReply('No');
+  await option(1, 'No').click();
+  await expectReply(null);
+
+  await expect(await context.request.post(`${api}/meetups/${id}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
+  await expect(cards.last()).toContainText('Confirmed');
+  await expect(replies).toHaveCount(0);
+  await cards.last().click();
+  await expect(member).toHaveURL(`${origin}/meetups/${id}`);
+});
+
 withApp('chat keeps messages unread while a modal covers the timeline', async ({ app, page, context, browser }) => {
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
