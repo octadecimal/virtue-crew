@@ -1190,11 +1190,16 @@
   }
 
   .rsvp-detail-options {
-    @apply mt-2 grid gap-2;
+    @apply mt-2 grid grid-cols-3 gap-2;
   }
 
   .rsvp-detail-options .button {
-    @apply justify-start text-left;
+    @apply min-w-0 gap-1 px-2;
+    overflow-wrap: anywhere;
+  }
+
+  .rsvp-detail-options .button svg {
+    @apply shrink-0;
   }
 
   .rsvp-detail-options .button[aria-pressed="true"] {

@@ -6614,18 +6614,23 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
     await link.click();
     const replyGroup = viewer.getByRole('group', { name: 'Can you make it?' });
     const groupBox = await boundingBox(replyGroup);
-    let previousBottom = groupBox.y;
+    let previousRight = groupBox.x;
+    let buttonWidth: number | undefined;
     for (const label of ['Can make it', 'Maybe', 'Can’t make it']) {
       const button = replyGroup.getByRole('button', { name: label, exact: true });
       await expect(button.getByText(label, { exact: true })).toBeVisible();
       await expect(button.locator('svg')).toBeVisible();
       const box = await boundingBox(button);
-      expect(box.x).toBeCloseTo(groupBox.x, 1);
-      expect(box.width).toBeCloseTo(groupBox.width, 1);
+      if (buttonWidth === undefined) expect(box.x).toBeCloseTo(groupBox.x, 1);
+      buttonWidth ??= box.width;
+      expect(box.width).toBeCloseTo(buttonWidth, 1);
       expect(box.height).toBeGreaterThanOrEqual(44);
-      expect(box.y).toBeGreaterThanOrEqual(previousBottom);
-      previousBottom = box.y + box.height;
+      expect(box.y).toBeCloseTo(groupBox.y, 1);
+      expect(box.x).toBeGreaterThanOrEqual(previousRight);
+      expect(await button.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      previousRight = box.x + box.width;
     }
+    expect(previousRight).toBeCloseTo(groupBox.x + groupBox.width, 1);
     await viewer.getByRole('link', { name: '← Meetups', exact: true }).click();
 
     for (const label of ['Can make it', 'Maybe', 'Can’t make it']) {
