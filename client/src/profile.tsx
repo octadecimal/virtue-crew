@@ -434,7 +434,6 @@ type SharingFieldsProps = { form: ProfileForm; crew: AppContext['crew']; member:
 
 export function SharingFields({ form, crew, member, disabled, withContactFields }: SharingFieldsProps) {
   const [editingMembers, setEditingMembers] = useState<ContactFieldName | null>(null);
-  const celebrationHelp = useId();
   const { refresh } = crew;
   const otherMembers = (crew.data ?? []).filter((person) => person.id !== member.id);
   const names = new Map<string, number>();
@@ -450,48 +449,44 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
   useEffect(() => { refresh(); }, [refresh]);
 
   return (
-    <>
-      {contactFields.map((field) => {
-        const audience = form[`${field}Audience`];
-        const memberIds = form[`${field}MemberIds`];
-        return (
-          <ContactSharing key={field} label={contactDetails[field].label}
-            audienceLabel={withContactFields ? audienceLabels[field] : undefined}
-            value={withContactFields ? '' : form[field].get()} audience={audience.get()} memberIds={memberIds.get()}
-            input={withContactFields && <ContactField field={field} form={form} disabled={disabled} />}
-            crew={crew} peers={peers} disabled={disabled}
-            editing={editingMembers === field} onEdit={(open) => setEditingMembers(open ? field : null)}
-            onChange={(value) => {
-              audience.set(value);
-              setEditingMembers(value === 'selected' ? field : null);
-            }}
-            onToggle={(id, checked) => memberIds.set((ids) => checked ? [...ids, id] : ids.filter((item) => item !== id))}>
-            {field === 'phone' && <div className="[&>.setting]:border-0 [&>.setting]:pb-0">
-              <Setting title="Show when I’m available to call"
-                description="Let the crew know when you’re available to listen and offer support. Your badge follows your saved availability."
-                checked={form.shareChat.get()} onCheckedChange={(checked) => form.shareChat.set(checked)} disabled={disabled} />
-            </div>}
-          </ContactSharing>
-        );
-      })}
-      <div className="grid gap-2 border-t border-border py-4">
+    <div className="grid gap-7">
+      <fieldset className="grid min-w-0 gap-4 [&>.setting]:min-h-[44px] [&>.setting]:border-0 [&>.setting]:p-0">
+        <legend className="mb-3 text-[13px] font-semibold text-primary">Sobriety</legend>
         <Field label="Sobriety date" name="sobrietyDate" type="date" optional disabled={disabled}
           max={zonedInput(Date.now(), member.homeTimeZone).date} value={form.sobrietyDate.get() ?? ''}
           onChange={event => form.sobrietyDate.set(event.target.value || null)} />
-        <label className="area-option">
-          <input type="checkbox" disabled={disabled} checked={form.showSobrietyDate.get()}
-            onChange={event => form.showSobrietyDate.set(event.target.checked)} />
-          Show my sobriety date on my crew profile
-        </label>
-        <label className="area-option">
-          <input type="checkbox" disabled={disabled} checked={form.celebrateSobrietyMilestones.get()} aria-describedby={celebrationHelp}
-            onChange={event => form.celebrateSobrietyMilestones.set(event.target.checked)} />
-          Celebrate my milestones in Crew Chat
-        </label>
-        <p id={celebrationHelp} className="hint">Celebrations mention you and share your milestone, even if you hide your date.
-          Turning them off or clearing your date stops future celebrations. Past posts stay in chat.</p>
-      </div>
-    </>
+        <Setting title="Show my sobriety date on my crew profile" disabled={disabled}
+          checked={form.showSobrietyDate.get()} onCheckedChange={(checked) => form.showSobrietyDate.set(checked)} />
+        <Setting title="Celebrate my milestones in Crew Chat" disabled={disabled}
+          checked={form.celebrateSobrietyMilestones.get()} onCheckedChange={(checked) => form.celebrateSobrietyMilestones.set(checked)} />
+      </fieldset>
+      <fieldset className="grid min-w-0 gap-5">
+        <legend className="mb-3 text-[13px] font-semibold text-primary">Contact details</legend>
+        {contactFields.map((field) => {
+          const audience = form[`${field}Audience`];
+          const memberIds = form[`${field}MemberIds`];
+          return (
+            <ContactSharing key={field} label={contactDetails[field].label}
+              audienceLabel={withContactFields ? audienceLabels[field] : undefined}
+              value={withContactFields ? '' : form[field].get()} audience={audience.get()} memberIds={memberIds.get()}
+              input={withContactFields && <ContactField field={field} form={form} disabled={disabled} />}
+              crew={crew} peers={peers} disabled={disabled}
+              editing={editingMembers === field} onEdit={(open) => setEditingMembers(open ? field : null)}
+              onChange={(value) => {
+                audience.set(value);
+                setEditingMembers(value === 'selected' ? field : null);
+              }}
+              onToggle={(id, checked) => memberIds.set((ids) => checked ? [...ids, id] : ids.filter((item) => item !== id))} />
+          );
+        })}
+      </fieldset>
+      <fieldset className="min-w-0 [&>.setting]:min-h-[44px] [&>.setting]:border-0 [&>.setting]:p-0">
+        <legend className="mb-3 text-[13px] font-semibold text-primary">Availability</legend>
+        <Setting title="Show when I’m available to call"
+          description="Let the crew know when you’re available to listen and offer support. Your badge follows your saved availability."
+          checked={form.shareChat.get()} onCheckedChange={(checked) => form.shareChat.set(checked)} disabled={disabled} />
+      </fieldset>
+    </div>
   );
 }
 
@@ -500,11 +495,11 @@ type MemberPickerProps = {
   peers: Peer[]; crew: AppContext['crew']; memberIds: readonly number[]; disabled: boolean; onToggle: (id: number, checked: boolean) => void;
 };
 type ContactSharingProps = MemberPickerProps & {
-  label: string; audienceLabel?: string; value: string; input?: ReactNode; children?: ReactNode; audience: ContactAudience; editing: boolean;
+  label: string; audienceLabel?: string; value: string; input?: ReactNode; audience: ContactAudience; editing: boolean;
   onEdit: (open: boolean) => void; onChange: (audience: ContactAudience) => void;
 };
 
-function ContactSharing({ label, audienceLabel, value, input, children, audience, memberIds, crew, peers, disabled, editing, onEdit, onChange, onToggle }: ContactSharingProps) {
+function ContactSharing({ label, audienceLabel, value, input, audience, memberIds, crew, peers, disabled, editing, onEdit, onChange, onToggle }: ContactSharingProps) {
   const id = useId();
   const editButton = useRef<HTMLButtonElement>(null);
   const names = peers.filter((person) => memberIds.includes(person.id)).map((person) => person.pickerName);
@@ -513,7 +508,7 @@ function ContactSharing({ label, audienceLabel, value, input, children, audience
     : `Shared with ${names.length === memberIds.length ? memberNames.format(names) : `${memberIds.length} selected members`}`;
 
   return (
-    <div className="border-t border-border py-4">
+    <div>
       {input}
       <div className={`flex flex-wrap items-center justify-between gap-x-5 gap-y-2${input ? ' mt-3' : ''}`}>
         <div className="min-w-0">
@@ -545,7 +540,6 @@ function ContactSharing({ label, audienceLabel, value, input, children, audience
             }} />}
         </>
       )}
-      {children}
     </div>
   );
 }
