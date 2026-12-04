@@ -210,7 +210,7 @@ function MeetupList() {
       </p>}
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
-      {empty && <section className="panel best-suggestion mb-5" aria-labelledby="empty-meetups-title">
+      {empty && <section className="panel detail-panel mb-5" aria-labelledby="empty-meetups-title">
         <h2 id="empty-meetups-title">Start With Hello</h2>
         <p className="subtitle mt-1">No meetups yet. Say hello in Crew Chat or make the first plan.</p>
         <div className="mt-4 flex flex-wrap gap-2">
@@ -232,7 +232,7 @@ function MeetupList() {
 }
 
 function NextConfirmedMeetup({ meetup, start }: { meetup: MeetupSummary; start: string }) {
-  const end = new Date(Date.parse(start) + meetup.durationMinutes * 60_000).toISOString();
+  const end = meetupEnd(start, meetup.durationMinutes);
   return <section className="panel best-suggestion mb-6" aria-labelledby="next-confirmed-meetup">
     <h2 id="next-confirmed-meetup" className="eyebrow">Next Confirmed Meetup</h2>
     <h3 className="mt-2 break-words text-xl font-semibold">{meetup.title}</h3>
@@ -771,7 +771,7 @@ function OrganizerMeetup({ path, meetup, action, confirming, choosingReplacement
   const editing = action.pending || meetingSpot.get() !== (meetup.meetingSpot ?? '');
   const showChooser = !meetup.proposedStart || choosingReplacement.get();
   return <>
-    {meetup.proposedStart && meetup.rsvpTally && <section className="panel best-suggestion mb-5" aria-labelledby="proposal-title"
+    {meetup.proposedStart && meetup.rsvpTally && <section className="panel detail-panel best-suggestion mb-5" aria-labelledby="proposal-title"
       data-release-editing={editing || undefined}>
       <h2 id="proposal-title">Replies</h2>
       <dl className="rsvp-tally">
@@ -781,9 +781,9 @@ function OrganizerMeetup({ path, meetup, action, confirming, choosingReplacement
         <div><dt>Awaiting reply</dt><dd>{meetup.rsvpTally.awaitingReply}</dd></div>
       </dl>
       {meetup.rsvpTally.awaitingReply > 0 && <p className="hint mt-3">Waiting for the crew to respond. Give everyone a day or two to reply before confirming.</p>}
-      <div className="mt-5">
+      <div className="mt-6">
         <p className="eyebrow">Proposed time</p>
-        <ProposedTime start={meetup.proposedStart} durationMinutes={meetup.durationMinutes} />
+        <MeetupTime start={meetup.proposedStart} end={meetupEnd(meetup.proposedStart, meetup.durationMinutes)} />
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
         {!showChooser && <Button variant="quiet" onClick={() => choosingReplacement.set(true)}>Propose another time</Button>}
@@ -812,9 +812,9 @@ function InviteeMeetup({ meetup, resource }: { meetup: MeetupDetails; resource: 
   if (!meetup.proposedStart) return <section className="panel"><h2>Finding a time</h2>
     <p className="hint mt-2">{meetup.organizerName} hasn’t proposed a time yet.</p></section>;
 
-  return <section className="panel best-suggestion" aria-labelledby="proposed-time-title">
+  return <section className="panel detail-panel best-suggestion" aria-labelledby="proposed-time-title">
     <p className="eyebrow">Proposed time</p>
-    <ProposedTime start={meetup.proposedStart} durationMinutes={meetup.durationMinutes} id="proposed-time-title" />
+    <MeetupTime start={meetup.proposedStart} end={meetupEnd(meetup.proposedStart, meetup.durationMinutes)} id="proposed-time-title" />
     <ScheduleFit fits={meetup.proposalFitsSchedule} />
     <h3 className="mt-4" id="rsvp-question">Can you make it?</h3>
     <RsvpControls meetup={meetup} resource={resource} />
@@ -907,10 +907,13 @@ export function RsvpControls({ meetup, resource: { refresh, refreshing, error },
   </>;
 }
 
-function ProposedTime({ start, durationMinutes, id }: { start: string; durationMinutes: number; id?: string }) {
-  const end = new Date(Date.parse(start) + durationMinutes * 60_000).toISOString();
-  return <><h2 id={id}>{meetupDate(start)}</h2>
-    <p className="subtitle mt-1">{meetupHours(start, end)}</p></>;
+function meetupEnd(start: string, durationMinutes: number) {
+  return new Date(Date.parse(start) + durationMinutes * 60_000).toISOString();
+}
+
+function MeetupTime({ start, end, id }: { start: string; end: string; id?: string }) {
+  return <><h2 id={id} className="text-[22px] leading-tight">{meetupDate(start)}</h2>
+    <p className="subtitle mt-1 text-[16px]">{meetupHours(start, end)}</p></>;
 }
 
 function OrganizerTimeChooser({ meetup, path, api, action, onPropose, onCancel }: {
@@ -1112,7 +1115,7 @@ function ScheduleChanges({ impact }: { impact: ScheduleImpact }) {
       </>}
     </p>
     <p className="mb-3 mt-1 text-muted">{impact.gained} newly available · {impact.lost} no longer available</p>
-    <dl className="grid grid-cols-2 gap-2">
+    <dl className="grid grid-cols-2 divide-x divide-border">
       <div className="schedule-impact-metric">
         <dt>Yes replies kept</dt>
         <dd className={impact.retainedYes > 0 ? 'text-success' : 'text-muted'}>{impact.retainedYes}</dd>
@@ -1172,14 +1175,13 @@ function Suggestion({ suggestion, total, first, onPropose, action, pendingStart,
 }
 
 function ConfirmedMeetup({ path, meetup, start, api }: { path: string; meetup: MeetupSummary; start: string; api: ApiRequest }) {
-  const end = new Date(Date.parse(start) + meetup.durationMinutes * 60_000).toISOString();
+  const end = meetupEnd(start, meetup.durationMinutes);
   const url = urls.share(path);
   const virtual = meetup.meetupType === 'virtual';
   return (
-    <section className="panel best-suggestion">
+    <section className="panel detail-panel best-suggestion">
       <p className="eyebrow">Confirmed time</p>
-      <h2>{meetupDate(start)}</h2>
-      <p className="subtitle mt-1">{meetupHours(start, end)}</p>
+      <MeetupTime start={start} end={end} />
       {meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
       {virtual && <JoinVirtualMeetup api={api} path={path} start={start} durationMinutes={meetup.durationMinutes} />}
       <div className="mt-4"><AddToCalendar title={meetup.title} start={start} end={end}

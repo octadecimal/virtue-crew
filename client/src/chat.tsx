@@ -479,7 +479,9 @@ function ChatMemberSearch({ members, viewerId, error, refresh, onClose }: {
     <ChatChoiceDialog title="New Message" onClose={onClose}>{close => <>
       <label className="field">Search Members<input autoFocus className="control" type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
       {error ? <RequestError onRetry={refresh}>{error}</RequestError>
-        : !matches ? <Loading /> : matches.length === 0 ? <p className="text-muted">No members found.</p> : (
+        : !matches ? <Loading /> : matches.length === 0 ? <p className="empty-state" role="status">
+          {needle ? 'No members found. Try a different name or handle.' : 'No other members are available to message yet.'}
+        </p> : (
         <ul className="chat-choices">{matches.map(member => <li key={member.id}>
           <Link className="button quiet" to={`/chat/dm/${member.id}`} onClick={close}>
             <Avatar displayName={member.displayName} photoUrl={member.photoUrl} lazy />{member.displayName}
@@ -587,7 +589,7 @@ function ChatMeetupPicker({ api, shareMeetup, onClose }: { api: ApiRequest; shar
         <input autoFocus className="control" type="search" value={query} readOnly={action.pending} onChange={event => setQuery(event.target.value)} />
       </label>
       {error ? <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError> : !data ? <Loading />
-        : !matches.length ? <p className="text-muted" role="status">{upcoming.length ? 'No meetups found.' : 'No upcoming meetups.'}</p>
+        : !matches.length ? <p className="empty-state" role="status">{upcoming.length ? 'No meetups found.' : 'No upcoming meetups.'}</p>
         : <fieldset disabled={action.pending || refreshing} className="chat-choices my-0 p-1" aria-label="Upcoming meetups">
           {matches.map(meetup => (
             <label key={meetup.id} className="chat-meetup-choice">
@@ -1425,7 +1427,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
               })}
             </ul>
           )}
-          {messages?.length === 0 && <p className="py-3 text-muted">No messages yet.</p>}
+          {messages?.length === 0 && <p className="empty-state">No messages yet.</p>}
         </div>
         {messages && !following && <Button className="chat-jump" variant="quiet" aria-label="Jump to bottom"
           aria-description={unread ? unreadLabel(unread) : undefined} onClick={jump}>

@@ -408,7 +408,9 @@ function CrewDirectory() {
     <>
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
-      {data && !error && (
+      {data && !error && (data.length === 0
+        ? <p className="empty-state">No crew members to show yet. Members will appear here as they join.</p>
+        : (
         <>
           <div className="crew-summary">
             <div>
@@ -437,7 +439,7 @@ function CrewDirectory() {
             <p>Members choose which contact details to share and whether to show when they’re available to call.</p>
           </footer>
         </>
-      )}
+      ))}
     </>
   );
 }
