@@ -2160,20 +2160,16 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, attachP
         </div>}
       </div>
       <div className="field relative">
-        <div className="flex flex-wrap justify-between gap-x-2">
-          <span id={label} onClick={() => editor.current?.focus()}>Message</span>
-          <span className="font-normal text-muted">Markdown supported</span>
-        </div>
         <span id={`${label}-help`} className="sr-only">
           {crewChat
             && (touchKeyboard
               ? 'Type @ to find a crew member. Tap a suggestion to insert it. '
               : 'Type @ to find a crew member. Use the arrow keys to choose a suggestion and Tab or Enter to insert it. ')}
-          Markdown supported. {touchKeyboard
+          {touchKeyboard
             ? 'Enter adds a line break. Use the Send button to send.'
             : `${crewChat ? 'Enter sends when suggestions are closed.' : 'Enter sends.'} Shift+Enter adds a line break.`}
         </span>
-        <div ref={editor} className="control chat-editor" role="textbox" aria-labelledby={label}
+        <div ref={editor} className="control chat-editor" role="textbox" aria-label="Message"
           aria-describedby={`${label}-help`} aria-multiline="true" aria-readonly={sending}
           aria-autocomplete={crewChat ? 'list' : undefined}
           aria-controls={options.length ? listId : undefined}
