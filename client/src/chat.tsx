@@ -1396,9 +1396,9 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
 }
 
 function chatMeetupTime(meetup: MeetupSummary) {
-  if (meetup.confirmedStart) return `Confirmed · ${localTimestamp(meetup.confirmedStart)}`;
-  if (meetup.proposedStart) return `Proposed · ${localTimestamp(meetup.proposedStart)}`;
-  return `Finding a Time · ${dateRange(meetup.startDate, meetup.endDate)}`;
+  if (meetup.confirmedStart) return `Confirmed · ${localTimestamp(meetup.confirmedStart, { showWeekday: true })}`;
+  if (meetup.proposedStart) return `Proposed · ${localTimestamp(meetup.proposedStart, { showWeekday: true })}`;
+  return `Finding a Time · ${dateRange(meetup.startDate, meetup.endDate, { showWeekday: true })}`;
 }
 
 function ChatMeetupCard({ meetup, loading }: { meetup?: MeetupSummary; loading: boolean }) {
@@ -1669,7 +1669,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
   });
   const cancel = (
     <Button ref={back} variant="quiet" disabled={pending} onClick={close}>
-      {sheet && <X aria-hidden="true" />}{viewing ? 'Close' : 'Cancel'}
+      {viewing ? 'Close' : 'Cancel'}
     </Button>
   );
   return (
@@ -1685,10 +1685,10 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
         </button>}
         {actionable && <>
           <div className="chat-message-desktop-actions" hidden={active === 'edit'}>
-            {canReply && <Button variant="quiet" aria-label="Reply to message" title="Reply to message" disabled={sending}
-              onClick={reply}><Reply aria-hidden="true" /></Button>}
             {!blocked && <Button ref={picker} variant="quiet" aria-label="Add reaction" title="Add reaction" aria-haspopup="dialog"
               onClick={event => open('picker', event.currentTarget)}><SmilePlus aria-hidden="true" /></Button>}
+            {canReply && <Button variant="quiet" aria-label="Reply to message" title="Reply to message" disabled={sending}
+              onClick={reply}><Reply aria-hidden="true" /></Button>}
             {canEdit && <Button ref={editButton} variant="quiet" aria-label="Edit message" title="Edit message"
               onClick={event => open('edit', event.currentTarget)}><Pencil aria-hidden="true" /></Button>}
             {canDelete && <Button variant="danger-quiet" aria-label="Delete message" title="Delete message"
@@ -1763,7 +1763,12 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
             backdropPressed.current = false;
             if (clickedBackdrop) close();
           }}>
-          <h2 id={heading}>{sheet ? 'Message actions' : reporting ? 'Report Message' : deleting ? 'Delete message?' : viewing ? 'Reactions' : 'Add reaction'}</h2>
+          {sheet ? <div className="chat-action-sheet-header">
+            <h2 id={heading}>Message actions</h2>
+            <Button ref={back} variant="quiet" className="chat-action-sheet-close" aria-label="Close" title="Close" onClick={close}>
+              <X aria-hidden="true" />
+            </Button>
+          </div> : <h2 id={heading}>{reporting ? 'Report Message' : deleting ? 'Delete message?' : viewing ? 'Reactions' : 'Add reaction'}</h2>}
           {picking && (
             <div className="chat-reaction-options" role="group" aria-label="Choose a reaction">
               {reactionOptions.map(([emoji, label]) => {
@@ -1819,16 +1824,16 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
               )}
               <div className="dialog-actions">
                 {sheet && canReply && <Button variant="quiet" disabled={sending} onClick={reply}><Reply aria-hidden="true" />Reply</Button>}
-                {sheet && <Button variant="quiet" onClick={() => open('report')}><Flag aria-hidden="true" />Report Message</Button>}
                 {sheet && canEdit && <Button variant="quiet" onClick={() => open('edit')}>
                   <Pencil aria-hidden="true" />Edit
                 </Button>}
+                {sheet && !owned && <Button variant="quiet" onClick={() => open('report')}><Flag aria-hidden="true" />Report</Button>}
                 {sheet && canDelete && <Button variant="danger-quiet" onClick={event => {
                   // The confirmation can replace this button during the click.
                   event.preventDefault();
                   open('delete');
                 }}><Trash2 aria-hidden="true" />Delete</Button>}
-                {cancel}
+                {!sheet && cancel}
               </div>
             </>
           )}

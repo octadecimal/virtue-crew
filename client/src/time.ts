@@ -6,9 +6,11 @@ export function timeZoneOptions(selected: string) {
   return [...new Set(['UTC', deviceTimeZone(), selected, ...supportedTimeZones])].sort();
 }
 
-const calendar = new Intl.DateTimeFormat('en-US', {
+const calendarOptions: Intl.DateTimeFormatOptions = {
   timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric',
-});
+};
+const calendar = new Intl.DateTimeFormat('en-US', calendarOptions);
+const calendarWithWeekday = new Intl.DateTimeFormat('en-US', { ...calendarOptions, weekday: 'short' });
 const weekdayOptions: Intl.DateTimeFormatOptions = {
   weekday: 'long', month: 'long', day: 'numeric',
 };
@@ -85,8 +87,8 @@ export function zonedInstants(date: string, time: string, timeZone = deviceTimeZ
     .map((instant) => new Date(instant).toISOString());
 }
 
-export function dateRange(start: string, end: string) {
-  return calendar.formatRange(midnight(start), midnight(end));
+export function dateRange(start: string, end: string, { showWeekday = false } = {}) {
+  return (showWeekday ? calendarWithWeekday : calendar).formatRange(midnight(start), midnight(end));
 }
 
 export function meetupDate(instant: string | number | Date, timeZone = deviceTimeZone()) {
@@ -108,9 +110,9 @@ export function meetupHours(start: string, end: string, timeZone = deviceTimeZon
   return lastZone && !range.endsWith(lastZone) ? `${range} ${lastZone}` : range;
 }
 
-export function localTimestamp(instant: string | number | Date, { showZone = true } = {}) {
+export function localTimestamp(instant: string | number | Date, { showZone = true, showWeekday = false } = {}) {
   return new Intl.DateTimeFormat('en-US', {
-    ...timestampOptions, ...(showZone && { timeZoneName: 'short' }),
+    ...timestampOptions, ...(showWeekday && { weekday: 'short' }), ...(showZone && { timeZoneName: 'short' }),
   }).format(new Date(instant));
 }
 

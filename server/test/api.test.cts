@@ -5850,6 +5850,11 @@ test('message reports capture one authorized immutable snapshot and enforce repo
   const image = await call(`/chat/photos/${selected.data.id}`, { cookie: peer });
   const report = (messageId: number, cookie: Session = peer, reason: unknown = 'Concern', path = '/chat/dm/1/messages') =>
     call(`${path}/${messageId}/report`, { method: 'POST', cookie, body: { reason } });
+  const ownReport = await report(selected.data.id, admin, '', dm);
+  assert.equal(ownReport.status, 400);
+  assert.ok(ownReport.data && typeof ownReport.data === 'object' && 'message' in ownReport.data);
+  assert.equal(ownReport.data.message, 'You cannot report your own messages.');
+  assert.deepEqual((await call('/admin/reports', { cookie: admin })).data, []);
   assert.equal((await report(selected.data.id, outsider)).status, 404);
   assert.equal((await report(selected.data.id, peer, '', '/chat/crew/messages')).status, 404);
   assert.equal((await report(selected.data.id, peer, 'x'.repeat(1001))).status, 400);
