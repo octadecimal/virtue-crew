@@ -6940,7 +6940,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
 
     await admin.goto(`${app.origin}${path}`);
     await expect(admin.getByText('Awaiting reply').locator('..').getByText('0', { exact: true })).toBeVisible();
-    await expect(admin.getByText('Maybe', { exact: true }).locator('..').getByText('1', { exact: true })).toBeVisible();
+    await expect(admin.getByRole('term').filter({ hasText: /^Maybe$/ }).locator('..').getByText('1', { exact: true })).toBeVisible();
     await admin.getByRole('button', { name: 'Propose another time' }).click();
     const alternatives = admin.getByRole('region', { name: 'Selected dates' }).getByRole('button', { name: 'Propose this time' });
     await expect(alternatives).toHaveCount(1);
@@ -7552,4 +7552,84 @@ app('installation tip hides for standalone and unknown status, and shows without
   await Promise.all([page.waitForResponse('**/api/notifications/status'), page.reload()]);
   await expect(page.getByRole('link', { name: 'Set up My Free Time' })).toBeVisible();
   await expect(tip).toHaveCount(0);
+});
+
+
+app('meetup response lists follow the name privacy saved in Profile and setup', async ({ app, page, appBrowser }) => {
+  const api = `${app.origin}/api`;
+  await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+  const viewer = await appBrowser.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    await createViewer(page, viewer, app.origin, 'response-viewer', 'Response Viewer');
+    const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+    const start = `${date}T20:00:00.000Z`;
+    await expect(await page.request.put(`${api}/me/availability`, {
+      data: { weekly: [], windows: [{ start, end: `${date}T22:00:00.000Z` }] },
+    })).toBeOK();
+    const created = await page.request.post(`${api}/meetups`, {
+      data: { title: 'Crew response privacy', startDate: date, endDate: date, durationMinutes: 60, start },
+    });
+    expect(created.ok()).toBe(true);
+    const meetup = await created.json();
+    const path = `${app.origin}/meetups/${meetup.id}`;
+    await expect(await viewer.request.post(`${api}/meetups/${meetup.id}/rsvp`, {
+      data: { answer: 'yes', proposalVersion: 1 },
+    })).toBeOK();
+    await viewer.goto(path);
+    const responses = viewer.getByRole('region', { name: 'Crew responses' });
+    const group = (name: string) => responses.locator('div.min-w-0').filter({ has: viewer.getByRole('heading', { name, exact: true }) });
+    await expect(group('Attending').getByRole('listitem')).toHaveText([username, 'Response Viewer']);
+    await expect(group('Maybe').getByText('No replies yet.')).toBeVisible();
+    await expect(group('Can’t').getByText('No replies yet.')).toBeVisible();
+    await expect(responses.getByRole('link')).toHaveCount(0);
+
+    await viewer.goto(`${app.origin}/profile`);
+    await openProfileTab(viewer, 'Privacy');
+    const showName = viewer.getByRole('switch', { name: 'Show my name in meetup response lists' });
+    await expect(showName).toBeChecked();
+    await showName.click();
+    await viewer.getByRole('button', { name: 'Save changes' }).click();
+    await expect(viewer.getByText('Profile saved.', { exact: true })).toBeVisible();
+    await viewer.reload();
+    await expect(showName).not.toBeChecked();
+    await viewer.goto(path);
+    await expect(group('Attending').getByRole('listitem')).toHaveText(['Crew member', username]);
+    for (const [answer, label] of [['maybe', 'Maybe'], ['no', 'Can’t']] as const) {
+      await expect(await viewer.request.post(`${api}/meetups/${meetup.id}/rsvp`, {
+        data: { answer, proposalVersion: 1 },
+      })).toBeOK();
+      await viewer.reload();
+      await expect(group('Attending').getByRole('listitem')).toHaveText([username]);
+      await expect(group(label).getByRole('listitem')).toHaveText(['Crew member']);
+      await expect(responses.getByText('Response Viewer', { exact: true })).toHaveCount(0);
+    }
+    await expect(await viewer.request.patch(`${api}/me`, { data: { setupStep: 6 } })).toBeOK();
+    await viewer.goto(`${app.origin}/setup`);
+    await expect(viewer.getByRole('heading', { name: 'Choose what you share' })).toBeVisible();
+    await expect(showName).not.toBeChecked();
+    await showName.click();
+    await viewer.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(viewer.getByRole('heading', { name: 'Choose what you share' })).toHaveCount(0);
+    expect(await (await viewer.request.get(`${api}/me`)).json()).toMatchObject({ showMeetupAttendance: true });
+    await viewer.goto(path);
+    await expect(group('Can’t').getByRole('listitem')).toHaveText(['Response Viewer']);
+    await viewer.route(`${api}/meetups/${meetup.id}`, async route => {
+      const response = await route.fetch();
+      const { attendees, ...legacy } = await response.json();
+      await route.fulfill({ response, json: legacy });
+    });
+    await viewer.reload();
+    await expect(viewer.getByRole('heading', { name: 'Crew response privacy' })).toBeVisible();
+    await expect(responses).toHaveCount(0);
+    await viewer.route(`${api}/me`, async route => {
+      const response = await route.fetch();
+      const { showMeetupAttendance, ...legacy } = await response.json();
+      await route.fulfill({ response, json: legacy });
+    });
+    await viewer.goto(`${app.origin}/profile#privacy`);
+    await expect(viewer.getByRole('heading', { name: 'Your profile' })).toBeVisible();
+    await expect(showName).toHaveCount(0);
+  } finally {
+    await viewer.close();
+  }
 });

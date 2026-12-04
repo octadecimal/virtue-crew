@@ -34,6 +34,7 @@ export interface Member {
   phone_audience: ContactAudience;
   email_audience: ContactAudience;
   share_chat: number;
+  show_meetup_attendance: number;
   sobriety_date: string | null;
   show_sobriety_date: number;
   celebrate_sobriety_milestones: number;

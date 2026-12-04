@@ -23,7 +23,7 @@ const tabOrder = Object.keys(profileTabs) as ProfileTab[];
 
 type ContactFieldName = typeof contactFields[number];
 type ProfileValues = Pick<Member, 'displayName' | 'phone' | 'email' | 'aboutMe' | 'areas' | 'phoneAudience' | 'emailAudience'
-  | 'phoneMemberIds' | 'emailMemberIds' | 'shareChat' | 'homeTimeZone'
+  | 'phoneMemberIds' | 'emailMemberIds' | 'shareChat' | 'showMeetupAttendance' | 'homeTimeZone'
   | 'sobrietyDate' | 'showSobrietyDate' | 'celebrateSobrietyMilestones'>;
 export type ProfileChanges = { [Key in keyof ProfileValues]?: Immutable<ProfileValues[Key]> } & {
   photo?: string | null;
@@ -35,15 +35,15 @@ type DraftPhoto = string | null | undefined;
 
 export function profileForm({
   displayName, phone, email, aboutMe, areas, phoneAudience, emailAudience, phoneMemberIds, emailMemberIds, shareChat, homeTimeZone,
-  sobrietyDate, showSobrietyDate, celebrateSobrietyMilestones,
+  sobrietyDate, showSobrietyDate, celebrateSobrietyMilestones, showMeetupAttendance,
 }: ProfileValues): ProfileValues {
   return { displayName, phone, email, aboutMe, areas, phoneAudience, emailAudience, phoneMemberIds, emailMemberIds, shareChat, homeTimeZone,
-    sobrietyDate, showSobrietyDate, celebrateSobrietyMilestones };
+    sobrietyDate, showSobrietyDate, celebrateSobrietyMilestones, showMeetupAttendance };
 }
 
 export function profileChanges(values: ProfileChanges, member: ProfileValues): ProfileChanges {
   const body: ProfileChanges = { ...values };
-  for (const key of ['homeTimeZone', 'shareChat', 'sobrietyDate', 'showSobrietyDate', 'celebrateSobrietyMilestones'] as const) {
+  for (const key of ['homeTimeZone', 'shareChat', 'showMeetupAttendance', 'sobrietyDate', 'showSobrietyDate', 'celebrateSobrietyMilestones'] as const) {
     if (body[key] === member[key]) delete body[key];
   }
   for (const field of contactFields) {
@@ -474,6 +474,9 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
           </ContactSharing>
         );
       })}
+      {typeof form.showMeetupAttendance.get() === 'boolean' && <Setting title="Show my name in meetup response lists"
+        description="When turned off, you appear as “Crew member” in meetup response lists."
+        checked={Boolean(form.showMeetupAttendance.get())} onCheckedChange={(checked) => form.showMeetupAttendance.set(checked)} disabled={disabled} />}
       <div className="grid gap-2 border-t border-border py-4">
         <Field label="Sobriety date" name="sobrietyDate" type="date" optional disabled={disabled}
           max={zonedInput(Date.now(), member.homeTimeZone).date} value={form.sobrietyDate.get() ?? ''}

@@ -1014,3 +1014,14 @@ export class SobrietyMilestones1760000000030 implements MigrationInterface {
     }
   }
 }
+
+
+export class MeetupAttendancePrivacy1760000000031 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE members ADD COLUMN show_meetup_attendance INTEGER NOT NULL DEFAULT 1 CHECK (show_meetup_attendance IN (0, 1))');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE members DROP COLUMN show_meetup_attendance');
+  }
+}

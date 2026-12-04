@@ -39,7 +39,7 @@ export function PrivacyPolicy() {
           <div className="space-y-1">
             <h3>Free time and meetups</h3>
             <p>Other members can’t view your saved schedule or preferred meetup areas. For each meetup, members can see how many people have free time in its date range. We use overlapping free time to suggest times to the organizer, who can see how many people are free at each one. In a small crew, those counts may reveal when someone is free. If you turn on call availability, other members see an Available to call badge during your saved free time.</p>
-            <p>Crew members can see meetup details, including the organizer’s display name and any meeting spot. You can see your own RSVP. The organizer can see the totals for each response without a list of who answered what.</p>
+            <p>Crew members can see meetup details, including the organizer’s display name and any meeting spot. You can see your own RSVP. The organizer can see the totals for each response. Crew members can see who can attend, might attend, or can’t attend, with the organizer included under Attending. Your name appears in these response lists by default. Turn off “Show my name in meetup response lists” in Profile Privacy to appear as “Crew member” instead. The organizer’s name still appears in the meetup details.</p>
           </div>
           <div className="space-y-1">
             <h3>Video meetups</h3>

@@ -1,5 +1,5 @@
 import { useHookstate, type State } from '@hookstate/core';
-import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, ChevronRight, Clock, Copy, Pencil, Plus, Share2, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, Check, ChevronRight, HelpCircle, Clock, Copy, Pencil, Plus, Share2, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MutableRefObject } from 'react';
 import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import { meetupDescriptionMaxLength, virtualMeetupWindow, type MeetupType } from '../../server/src/meetup-limits.ts';
@@ -28,7 +28,7 @@ type TimePreview = { total: number; count: number; organizerFits: boolean; impac
 type MeetupSuggestion = { start: string; end: string; count: number; impact?: ScheduleImpact | null };
 type TimeSuggestions = { total: number; responded: number; suggestions: MeetupSuggestion[] };
 type MeetupDetails = MeetupSummary & {
-  description: string | null; canManage: boolean;
+  description: string | null; canManage: boolean; attendees?: Record<Rsvp, string[]>;
   rsvpTally?: { canMakeIt: number; maybe: number; cantMakeIt: number; awaitingReply: number };
 };
 type ScheduleSettings = { startDate: string; endDate: string; durationMinutes: number; planningTimeZone: string };
@@ -426,6 +426,7 @@ function MeetupPage({ id }: { id?: string }) {
   const update = useAction();
   const navigate = useNavigate();
   const confirmed = meetup?.confirmedStart;
+  const attendees = meetup?.attendees;
   const confirmedDate = confirmed && zonedInput(confirmed).date;
   const isOrganizer = member.id === meetup?.organizerId;
 
@@ -513,6 +514,26 @@ function MeetupPage({ id }: { id?: string }) {
               path={path} meetup={meetup} action={update} choosingReplacement={choosingReplacement}
               api={api} onPropose={proposeTime} onConfirm={confirmTime} />
           : <InviteeMeetup meetup={meetup} resource={resource} />}
+      {attendees && <section className="mt-6" aria-labelledby="meetup-responses-title">
+        <h2 id="meetup-responses-title">Crew responses</h2>
+        <p className="hint mt-1">For the current meetup time.</p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          {([
+            ['yes', 'Attending', Check, 'text-success'],
+            ['maybe', 'Maybe', HelpCircle, 'text-[#f6ca7a]'],
+            ['no', 'Can’t', X, 'text-error'],
+          ] as const).map(([answer, label, Icon, color]) => <div key={answer} className="min-w-0 rounded-xl border border-border bg-card p-4">
+            <div className={`flex items-center gap-2 ${color}`}>
+              <Icon size={16} aria-hidden="true" />
+              <h3>{label}</h3>
+              <span className="ml-auto rounded-full bg-background px-2 py-0.5 text-xs font-semibold">{attendees[answer].length}</span>
+            </div>
+            {attendees[answer].length > 0
+              ? <ul className="mt-3 space-y-2 text-sm">{attendees[answer].map((name, index) => <li key={index} className="break-words">{name}</li>)}</ul>
+              : <p className="hint mt-3">No replies yet.</p>}
+          </div>)}
+        </div>
+      </section>}
       <footer className="footer">
         <strong>Only invited crew members can open this meetup.</strong>
         {!confirmed && <p className="mt-1">Exact saved hours stay private.</p>}
