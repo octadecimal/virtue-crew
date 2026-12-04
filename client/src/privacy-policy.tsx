@@ -10,13 +10,13 @@ export function PrivacyPolicy() {
       <div className="space-y-6">
         <p>Virtue Crew is free and open source under the MIT License. You can <a className="text-link" href="https://github.com/octadecimal/virtue-crew">review the source code on GitHub</a>. Contributions are welcome.</p>
         <section className="space-y-2">
-          <h2>Community privacy</h2>
+          <h2 className="text-primary">Community privacy</h2>
           <p>What’s said in the crew stays in the crew. That goes for who’s here, too. Before you tell anyone outside the crew that you saw a member here or at a meetup, ask that member’s permission.</p>
           <p>Your own story is yours to share. Before repeating someone else’s words, forwarding a message, sharing a screenshot, or passing along a phone number, ask the person first. That care applies in direct messages, Crew Chat, and Announcements.</p>
         </section>
         <section className="space-y-4">
           <div className="space-y-2">
-            <h2>Data privacy</h2>
+            <h2 className="text-primary">Data privacy</h2>
             <p>Virtue Crew is an independent, invite-only community. The app stores your data in a database on its server.</p>
             <p>Invitation links can be used once and expire after seven days. Administrators can see the name entered for an invite, who created it, when it expires, its status, and which account used it.</p>
           </div>
@@ -67,19 +67,24 @@ export function PrivacyPolicy() {
           <div className="space-y-1">
             <h3>Deactivation and deletion</h3>
             <p>Contact a crew administrator if you have a privacy concern or want to deactivate your account. You can permanently delete your own account from Profile using your current password. Operator-managed accounts must be handled by the operator. Deactivation signs you out, blocks sign-in, and hides your profile from the crew. Your data stays in the app, and your Crew Chat messages and announcements can still be seen.</p>
-            <p>You or the crew’s operator can permanently delete your account. This removes its profile, availability, RSVPs, sessions, push data, access links tied to the account, and your Crew Chat messages and announcements from the live database. It deletes entire direct conversations with you, including the other person’s messages, for both people. It also removes meetups the member organized and the RSVPs for those meetups. Earlier backups may still contain copies of deleted data.</p>
+            <p>You or the crew’s operator can permanently delete your account. This removes its profile, availability, RSVPs, sessions, push data, access links tied to the account, and your Crew Chat messages and announcements from the live database. It deletes entire direct conversations with you, including the other person’s messages, for both people. It also removes meetups the member organized and the RSVPs for those meetups.</p>
             <p>Recent activity log entries, including display names they already recorded and the deletion itself, remain until each entry’s 90-day retention period ends. Submitted message reports and their evidence also stay available to crew administrators until 90 days after submission.</p>
             <p>See <Link to="/account-deletion" className="text-link">how to delete your account</Link> if you can’t sign in or want more details.</p>
           </div>
+          <div className="space-y-1">
+            <h3>Backups</h3>
+            <p>We store nightly backups in private Google Cloud storage with restricted access. We use them to recover the app after a failure and to test that recovery works.</p>
+            <p>Backups may still contain data deleted from the app. We schedule each backup for deletion after 30 days. Google Cloud keeps deleted backups recoverable for another seven days. Processing delays can extend how long the data remains in backup storage.</p>
+          </div>
         </section>
         <section className="space-y-2">
-          <h2>Privacy limitations</h2>
+          <h2 className="text-primary">Privacy limitations</h2>
           <p>Invites limit who can join. Members can still copy or share what they see. Changing your settings or deleting your account cannot recall screenshots, messages, or other copies someone already saved.</p>
           <p>Direct messages are not end-to-end encrypted. Someone with access to the app’s database can read them.</p>
         </section>
         <p>If you’re unsure about sharing something, you’re welcome to leave it out. You can still be part of the crew.</p>
         <section className="space-y-2">
-          <h2>Privacy contact</h2>
+          <h2 className="text-primary">Privacy contact</h2>
           <p>For privacy questions about Virtue Crew, email <a className="text-link" href={`mailto:${privacyEmail}`}>{privacyEmail}</a>.</p>
         </section>
       </div>
