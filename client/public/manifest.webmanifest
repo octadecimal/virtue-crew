@@ -8,7 +8,8 @@
   "background_color": "#101010",
   "theme_color": "#101010",
   "icons": [
-    { "src": "/icons/virtue-crew-starburst-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/icons/virtue-crew-starburst-512.png", "sizes": "512x512", "type": "image/png" }
+    { "src": "/icons/virtue-crew-install-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/virtue-crew-install-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/virtue-crew-install-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }
