@@ -592,7 +592,7 @@ export class MeetupController implements OnModuleDestroy {
 
   @Get(':id')
   async meetup(@Req() request: Request, @Param('id') meetupId: string) {
-    const { meetup, bounds, schedules, memberId, canManage, total, rsvp, tally, proposalFitsSchedule } = await this.accounts.asMember(request, async (db, member) => {
+    const { meetup, bounds, schedules, memberId, canManage, total, rsvp, tally, attendees, proposalFitsSchedule } = await this.accounts.asMember(request, async (db, member) => {
       const meetup = await findMeetup(db, meetupId);
       const members = await activeMembers(db);
       const bounds = dateBounds(meetup.start_date, meetup.end_date, meetup.planning_time_zone);
@@ -601,6 +601,19 @@ export class MeetupController implements OnModuleDestroy {
         'SELECT answer FROM meetup_rsvps WHERE meetup_id = ? AND member_id = ? AND proposal_version = ?',
         [meetup.id, member.id, meetup.proposal_version],
       );
+      const responses = await db.query<{ id: number | null; displayName: string; answer: 'yes' | 'maybe' | 'no' }[]>(`
+        SELECT CASE WHEN m.show_meetup_attendance = 1 THEN m.id END AS id,
+          CASE WHEN m.show_meetup_attendance = 1 THEN m.display_name ELSE 'Crew member' END AS displayName,
+          CASE WHEN m.id = ? THEN 'yes' ELSE r.answer END AS answer
+        FROM members m LEFT JOIN meetup_rsvps r ON r.member_id = m.id
+          AND r.meetup_id = ? AND r.proposal_version = ?
+        WHERE m.active = 1 AND (m.id = ? OR r.answer IS NOT NULL)
+      `, [meetup.organizer_id, meetup.id, meetup.proposal_version, meetup.organizer_id]);
+      const attendees: Record<'yes' | 'maybe' | 'no', { id?: number; displayName: string }[]> = { yes: [], maybe: [], no: [] };
+      for (const { id, displayName, answer } of responses) {
+        attendees[answer].push(id === null ? { displayName } : { id, displayName });
+      }
+      for (const names of Object.values(attendees)) names.sort((a, b) => a.displayName.localeCompare(b.displayName));
       let tally;
       if (member.id === meetup.organizer_id) {
         const [counts] = await db.query<{ yes: number; maybe: number; no: number }[]>(`
@@ -619,7 +632,7 @@ export class MeetupController implements OnModuleDestroy {
       const fits = await proposalScheduleFits(db, member, inviteeProposal(meetup, member.id));
       return {
         meetup, bounds, schedules, memberId: member.id, canManage: canManageMeetup(meetup, member), total: members.length,
-        rsvp: saved?.answer ?? null, tally, proposalFitsSchedule: fits.get(meetup.id) ?? null,
+        rsvp: saved?.answer ?? null, tally, attendees, proposalFitsSchedule: fits.get(meetup.id) ?? null,
       };
     });
     const organizer = memberId === meetup.organizer_id;
@@ -635,6 +648,7 @@ export class MeetupController implements OnModuleDestroy {
       total,
       rsvp,
       proposalFitsSchedule,
+      attendees,
       ...(organizer && { rsvpTally: tally }),
     };
   }

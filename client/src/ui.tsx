@@ -211,13 +211,18 @@ export function ConfirmAction({
   children, title, description, fields, onConfirm, action, disabled, triggerLabel, variant = 'quiet',
   confirmLabel = title, confirmVariant,
 }: ConfirmActionProps) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [container, setContainer] = useState<HTMLDialogElement | undefined>();
   const viewportRef = useDialogViewport();
   return (
-    <AlertDialog.Root>
+    <AlertDialog.Root onOpenChange={open => {
+      // Native modal dialogs sit above portals mounted on the page body.
+      if (open) setContainer(trigger.current?.closest('dialog') ?? undefined);
+    }}>
       <AlertDialog.Trigger asChild>
-        <Button variant={variant} disabled={disabled || action.pending} aria-label={triggerLabel}>{children}</Button>
+        <Button ref={trigger} variant={variant} disabled={disabled || action.pending} aria-label={triggerLabel}>{children}</Button>
       </AlertDialog.Trigger>
-      <AlertDialog.Portal>
+      <AlertDialog.Portal container={container}>
         <AlertDialog.Overlay className="dialog-overlay" />
         <AlertDialog.Content ref={fields ? viewportRef : undefined} className={`dialog${fields ? ' form-dialog' : ''}`}>
           <AlertDialog.Title asChild><h2>{title}</h2></AlertDialog.Title>

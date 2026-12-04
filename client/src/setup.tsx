@@ -71,7 +71,7 @@ const setupFormId = 'setup-step-form';
 const fieldsForStep: Partial<Record<Step['id'], (keyof ReturnType<typeof profileForm>)[]>> = {
   2: ['displayName'], 5: ['areas'],
   6: ['phone', 'email', 'phoneAudience', 'emailAudience', 'phoneMemberIds', 'emailMemberIds', 'shareChat',
-    'sobrietyDate', 'showSobrietyDate', 'celebrateSobrietyMilestones'],
+    'showMeetupAttendance', 'sobrietyDate', 'showSobrietyDate', 'celebrateSobrietyMilestones'],
   7: ['aboutMe', 'homeTimeZone'],
 };
 
