@@ -3,13 +3,14 @@ import {
   NotFoundException, type OnApplicationBootstrap, type OnModuleDestroy, Param, Patch, Post, Put, Query, Req, StreamableFile,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http';
 import { Server, type Socket } from 'socket.io';
 import type { EntityManager } from 'typeorm';
 import sharp from 'sharp';
 import { recordActivity, removalReason } from './admin-activity';
 import { Accounts, sessionHash } from './auth';
+import { bodyHash, readMentions, serializeMentions } from './chat-mentions';
 import { chatPolls, pollOptions, type ChatPoll } from './chat-polls';
 import { Database } from './database';
 import { flag, id, object, trimmed } from './input';
@@ -42,7 +43,6 @@ type ChatNotice = ['chat:changed', ('block' | 'mute' | 'announcements')?, 'annou
   | ['chat:poll-changed', ChatScope & { messageId: number }]
   | ['chat:updated', ChatScope & { message: MessageSnapshot }];
 type Mention = import('./chat-markdown.mjs', { with: { 'resolution-mode': 'import' } }).ChatMention;
-type StoredMentions = { hash: string; spans: Mention[] };
 type ReplyQuote = { id: number; deleted: true } | {
   id: number; deleted: false; displayName: string; excerpt: string; editedAt: number | null; photoUrl?: string;
 };
@@ -81,7 +81,9 @@ const messageFields = `c.id, c.sender_id AS senderId, c.body, c.created_at AS cr
   c.reaction_revision AS reactionRevision, c.reply_to_id AS replyToId,
   CASE WHEN q.sobriety_milestone_day IS NOT NULL THEN 'Crew celebration' ELSE qm.display_name END AS quoteName,
   q.edited_at AS quoteEditedAt,
-  CASE WHEN length(q.body) > 160 THEN rtrim(substr(q.body, 1, 160)) || '…'
+  CASE WHEN q.sobriety_milestone_day IS NOT NULL AND q.mentions_json <> '[]'
+    THEN replace(CASE WHEN length(q.body) > 160 THEN rtrim(substr(q.body, 1, 160)) || '…' ELSE q.body END, '**', '')
+    WHEN length(q.body) > 160 THEN rtrim(substr(q.body, 1, 160)) || '…'
     WHEN q.body = '' AND q.shared_meetup_id IS NOT NULL THEN 'Shared a meetup' ELSE q.body END AS quoteExcerpt,
   CASE WHEN EXISTS (SELECT 1 FROM chat_photos p WHERE p.message_id = q.id) THEN '/api/chat/photos/' || q.id END AS quotePhotoUrl,
   CASE WHEN EXISTS (SELECT 1 FROM chat_photos p WHERE p.message_id = c.id) THEN '/api/chat/photos/' || c.id END AS photoUrl`;
@@ -107,6 +109,7 @@ const directActivity = `activity AS (
 type ChatSummary = {
   unreadCount: number; firstUnreadId: number | null; lastMessage: string | null; lastMessageAt: number | null;
   lastMessageIsCelebration?: true;
+  lastMessageHasCelebrationMarkdown?: true;
 };
 
 async function withReactions(db: EntityManager, messages: MessageRow[], thread: Participants): Promise<MessageSnapshot[]> {
@@ -170,10 +173,7 @@ function toMessage({ mentions_json, photoUrl, shared_meetup_id, reactionRevision
     };
   }
   if (thread[0] !== null) return message;
-  if (message.deletedAt !== null || mentions_json === '[]') return { ...message, mentions: [] };
-  const { hash, spans } = JSON.parse(mentions_json) as StoredMentions;
-  // A rolled-back app can edit the body without replacing these spans.
-  return { ...message, mentions: hash === bodyHash(message.body) ? spans : [] };
+  return { ...message, mentions: message.deletedAt === null ? readMentions(message.body, mentions_json) : [] };
 }
 
 async function resolveMentions(db: EntityManager, body: string, admin: boolean): Promise<Mention[]> {
@@ -203,14 +203,6 @@ async function chatPhoto(value: unknown) {
     if (info.format !== 'jpeg' || !info.width || !info.height || info.width > 2000 || info.height > 2000) throw new Error();
     return await image.jpeg({ quality: 85 }).toBuffer();
   } catch { throw new BadRequestException('Choose a valid photo.'); }
-}
-
-function bodyHash(body: string) {
-  return createHash('sha256').update(body).digest('hex');
-}
-
-function serializeMentions(body: string, spans: Mention[]) {
-  return spans.length ? JSON.stringify({ hash: bodyHash(body), spans } satisfies StoredMentions) : '[]';
 }
 
 function announcementRoute(request: Request) {
@@ -389,7 +381,9 @@ export class ChatController {
   conversations(@Req() request: Request) {
     return this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
-      const rows = await db.query<(ChatSummary & { memberId: number | null; displayName: string | null; announcement: number; celebration: number })[]>(`
+      const rows = await db.query<(ChatSummary & {
+        memberId: number | null; displayName: string | null; announcement: number; celebrationMentions: string | null;
+      })[]>(`
         WITH ${directActivity}, conversations AS (
           SELECT NULL AS memberId, NULL AS displayName, NULL AS low, NULL AS high, NULL AS activityId, 0 AS announcement
           UNION ALL
@@ -403,7 +397,8 @@ export class ChatController {
           CASE WHEN latest.body <> '' THEN latest.body
             WHEN latest.shared_meetup_id IS NOT NULL THEN 'Shared a meetup'
             WHEN latest.id IS NOT NULL THEN 'Shared a photo' END AS lastMessage,
-          latest.created_at AS lastMessageAt, latest.sobriety_milestone_day IS NOT NULL AS celebration
+          latest.created_at AS lastMessageAt,
+          CASE WHEN latest.sobriety_milestone_day IS NOT NULL THEN latest.mentions_json END AS celebrationMentions
         FROM conversations t
         LEFT JOIN chat_read_cursors r ON t.announcement = 0 AND r.member_id = ? AND r.peer_id = COALESCE(t.memberId, ?)
         LEFT JOIN announcement_read_cursors a ON t.announcement = 1 AND a.member_id = ?
@@ -418,9 +413,12 @@ export class ChatController {
         ORDER BY (t.memberId IS NOT NULL OR t.announcement = 1), t.activityId DESC, t.memberId
       `, [member.id, member.id, member.id, member.id, member.id, member.id, member.id, member.chat_read_baseline, member.id]);
       const globals = rows.filter(row => row.memberId === null);
-      const [crew, announcements] = globals.map(({ memberId, displayName, announcement, celebration, ...summary }): ChatSummary =>
-        celebration ? { ...summary, lastMessageIsCelebration: true } : summary);
-      const direct = rows.flatMap(({ memberId, displayName, announcement, celebration, ...summary }) =>
+      const [crew, announcements] = globals.map(({ memberId, displayName, announcement, celebrationMentions, ...summary }): ChatSummary => {
+        if (celebrationMentions === null || summary.lastMessage === null) return summary;
+        return { ...summary, lastMessageIsCelebration: true,
+          ...(readMentions(summary.lastMessage, celebrationMentions).length ? { lastMessageHasCelebrationMarkdown: true } : {}) };
+      });
+      const direct = rows.flatMap(({ memberId, displayName, announcement, celebrationMentions, ...summary }) =>
         memberId !== null && displayName !== null ? [{ memberId, displayName, ...summary }] : []);
       const order = rows.map<number | 'crew' | 'announcements'>(({ memberId, announcement }) =>
         memberId ?? (announcement ? 'announcements' : 'crew'));

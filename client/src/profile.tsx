@@ -488,7 +488,7 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
             onChange={event => form.celebrateSobrietyMilestones.set(event.target.checked)} />
           Celebrate my milestones in Crew Chat
         </label>
-        <p id={celebrationHelp} className="hint">Celebrations share your display name and milestone, even if you hide your date.
+        <p id={celebrationHelp} className="hint">Celebrations mention you and share your milestone, even if you hide your date.
           Turning them off or clearing your date stops future celebrations. Past posts stay in chat.</p>
       </div>
     </>

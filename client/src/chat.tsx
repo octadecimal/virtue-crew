@@ -67,6 +67,7 @@ type ChatRow = Message | JoinNotice;
 type ChatSummary = {
   unreadCount: number; firstUnreadId: number | null; lastMessage: string | null; lastMessageAt: number | null;
   lastMessageIsCelebration?: true;
+  lastMessageHasCelebrationMarkdown?: true;
 };
 type Conversation = { memberId: number; displayName: string } & Partial<ChatSummary>;
 type ReadState = { firstUnreadId: number | null; hasOlder: boolean };
@@ -407,7 +408,8 @@ function ChatConversationLink({ to, name, summary }: { to: string; name: string;
     <NavLink to={to} end aria-label={name} aria-describedby={unread ? label : undefined}>
       <div className="chat-conversation-text">
         <span className="chat-conversation-name">{name}</span>
-        {summary?.lastMessage && <ChatMessagePreview body={summary.lastMessage} literal={summary.lastMessageIsCelebration} />}
+        {summary?.lastMessage && <ChatMessagePreview body={summary.lastMessage}
+          literal={summary.lastMessageIsCelebration && !summary.lastMessageHasCelebrationMarkdown} />}
       </div>
       <div className="chat-conversation-meta">
         {stamp != null && <time dateTime={new Date(stamp).toISOString()} className="chat-conversation-preview">{conversationTime(stamp)}</time>}
@@ -672,7 +674,11 @@ function quoteOf(message: Message): ReplyQuote {
   const characters = Array.from(body);
   const excerpt = characters.length > 160 ? `${characters.slice(0, 160).join('').trimEnd()}…`
     : body || (meetupId === undefined ? '' : 'Shared a meetup');
-  return { id, deleted: false, displayName, excerpt, editedAt, photoUrl };
+  return { id, deleted: false, displayName, excerpt: celebrationExcerpt(message, excerpt), editedAt, photoUrl };
+}
+
+function celebrationExcerpt(message: Message, excerpt: string) {
+  return message.kind === 'sobriety-celebration' && message.mentions?.length ? excerpt.replaceAll('**', '') : excerpt;
 }
 
 function newerQuote(previous: ReplyQuote, incoming: ReplyQuote) {
@@ -1715,7 +1721,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
           </div>
         </form>
       ) : deletedAt ? <p className="chat-message-tombstone">Message Deleted</p>
-        : celebration ? <p className="whitespace-pre-wrap">{body}</p>
+        : celebration && !message.mentions?.length ? <p className="whitespace-pre-wrap">{body}</p>
           : <ChatMessageBody body={body} mentions={global ? message.mentions : undefined} />}
       {!deletedAt && message.photoUrl && <>
         <button ref={photoTrigger} type="button" className="chat-photo-button" aria-label="View photo" onClick={() => setViewPhoto(true)}>
@@ -1784,7 +1790,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
           ) : <p>No reactions yet.</p>)}
           {deleting && (
             <blockquote id={excerpt} className="chat-message-excerpt" dir="auto">
-              {body.length > 160 ? `${limitText(body, 160).trimEnd()}…` : body}
+              {celebrationExcerpt(message, body.length > 160 ? `${limitText(body, 160).trimEnd()}…` : body)}
             </blockquote>
           )}
           {deleting && recordReason && <div className="mt-4"><ModerationReason inputRef={reason} /></div>}
