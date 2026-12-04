@@ -8112,13 +8112,26 @@ app('empty Meetups offers a chat introduction without sending a message', async 
   const { origin } = app;
   await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
   await page.route('**/api/meetups', route => route.fulfill({ status: 503, json: { message: 'Meetups unavailable.' } }));
-  await page.goto(origin + '/meetups');
+  const stream = Promise.withResolvers<void>();
+  await page.route('**/api/meetups/events', async route => {
+    await stream.promise;
+    await route.continue();
+  });
   const hello = page.getByRole('link', { name: 'Say Hello in Crew Chat' });
-  await expect(page.getByRole('alert')).toHaveText('Meetups unavailable.');
-  await expect(hello).toHaveCount(0);
-  await page.unroute('**/api/meetups');
-  await page.getByRole('button', { name: 'Try again' }).click();
-  await expect(hello).toBeVisible();
+  try {
+    await page.goto(origin + '/meetups');
+    await expect(page.getByRole('alert')).toHaveText('Meetups unavailable.');
+    await expect(hello).toHaveCount(0);
+    await page.unroute('**/api/meetups');
+    // Keep SSE's initial refresh from recovering the list before the retry click.
+    const recovered = page.waitForResponse(response => response.url() === origin + '/api/meetups' && response.ok());
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await recovered;
+    await expect(hello).toBeVisible();
+  } finally {
+    stream.resolve();
+    await page.unrouteAll({ behavior: 'wait' });
+  }
   await expect(page.getByRole('link', { name: 'Organize a Meetup', exact: true })).toHaveCount(1);
   const path = origin + '/api/chat/crew/messages';
   const before = await (await page.request.get(path)).json();
