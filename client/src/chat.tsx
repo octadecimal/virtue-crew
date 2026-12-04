@@ -1334,9 +1334,9 @@ function ChatThread({ path, api, photos, crewMembers, refreshCrew, historyRevisi
 }
 
 function chatMeetupTime(meetup: MeetupSummary) {
-  if (meetup.confirmedStart) return `Confirmed · ${localTimestamp(meetup.confirmedStart)}`;
-  if (meetup.proposedStart) return `Proposed · ${localTimestamp(meetup.proposedStart)}`;
-  return `Finding a Time · ${dateRange(meetup.startDate, meetup.endDate)}`;
+  if (meetup.confirmedStart) return `Confirmed · ${localTimestamp(meetup.confirmedStart, { showWeekday: true })}`;
+  if (meetup.proposedStart) return `Proposed · ${localTimestamp(meetup.proposedStart, { showWeekday: true })}`;
+  return `Finding a Time · ${dateRange(meetup.startDate, meetup.endDate, { showWeekday: true })}`;
 }
 
 function ChatMeetupCard({ meetup, loading }: { meetup?: MeetupSummary; loading: boolean }) {
