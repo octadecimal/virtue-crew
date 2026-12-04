@@ -712,7 +712,7 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
 
   async function send(page: Page, body: string, nextLine?: string) {
     const draft = page.getByRole('textbox', { name: 'Message', exact: true });
-    await page.getByText('Message', { exact: true }).click();
+    await draft.click();
     await expect(draft).toBeFocused();
     expect((await boundingBox(draft)).height).toBeLessThan(50);
     await draft.fill(body);
@@ -5128,7 +5128,7 @@ app('profile contact selections stay private until saved and apply independently
   }
 });
 
-app('sobriety privacy saves in Profile and setup, and Crew can react to the celebration', async ({ app, page, appBrowser }) => {
+app('sobriety privacy saves in Profile and setup, and Crew can open the celebration mention and react', async ({ app, page, appBrowser }) => {
   const { origin } = app;
   const api = `${origin}/api`;
   await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
@@ -5164,7 +5164,8 @@ app('sobriety privacy saves in Profile and setup, and Crew can react to the cele
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Choose what you share' })).toHaveCount(0);
     const mine = await page.request.get(`${api}/me`);
-    expect(await mine.json()).toMatchObject({ sobrietyDate: recent, showSobrietyDate: false, celebrateSobrietyMilestones: true });
+    const profile = await mine.json();
+    expect(profile).toMatchObject({ sobrietyDate: recent, showSobrietyDate: false, celebrateSobrietyMilestones: true });
     await peer.reload();
     await expect(peer.getByRole('heading', { name: username })).toBeVisible();
     await expect(peer.getByText(/^Sober since /)).toHaveCount(0);
@@ -5174,20 +5175,29 @@ app('sobriety privacy saves in Profile and setup, and Crew can react to the cele
     const restarted = await app.restart();
     await peer.setViewportSize({ width: 1440, height: 900 });
     await peer.goto(`${restarted}/chat`);
-    const row = peer.getByRole('listitem').filter({ hasText: 'is celebrating 1 week of sobriety today' });
+    const milestone = '1 week of sobriety!';
+    const row = peer.getByRole('listitem').filter({ hasText: milestone });
     await expect(row.getByText('Crew celebration', { exact: true })).toBeVisible();
-    await expect(row).toContainText(celebrationName);
-    await expect(row.getByRole('link')).toHaveCount(0);
+    await expect(row.locator('strong').getByText(milestone, { exact: true })).toBeVisible();
+    await expect(row).not.toContainText(celebrationName);
+    const mention = row.getByRole('link', { name: '@member-1', exact: true });
+    await expect(mention).toHaveAttribute('href', `/crew/${profile.id}`);
+    await expect(row.getByRole('link')).toHaveCount(1);
     const preview = peer.getByRole('navigation', { name: 'Conversations' }).getByRole('link', { name: 'Crew Chat' })
       .locator('span.chat-conversation-preview');
-    await expect(preview).toContainText(celebrationName);
+    await expect(preview).toContainText(milestone);
+    await expect(preview).not.toContainText('**');
+    await mention.click();
+    await expect(peer.getByRole('heading', { name: celebrationName, exact: true })).toBeVisible();
+    await peer.goBack();
+    await expect(row).toBeVisible();
     await row.hover();
     await row.getByRole('button', { name: 'Add reaction' }).click();
     await peer.getByRole('dialog', { name: 'Add reaction' }).getByRole('button', { name: 'Celebrate' }).click();
     await expect(row.getByRole('button', { name: 'Celebrate, 1 reaction' })).toHaveAttribute('aria-pressed', 'true');
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${restarted}/chat`);
-    const ownCelebration = page.getByRole('listitem').filter({ hasText: 'is celebrating 1 week of sobriety today' });
+    const ownCelebration = page.getByRole('listitem').filter({ hasText: milestone });
     await ownCelebration.hover();
     await ownCelebration.getByRole('button', { name: 'Delete message', exact: true }).click();
     await page.getByRole('alertdialog', { name: 'Delete message?' }).getByRole('button', { name: 'Delete message', exact: true }).click();
@@ -5196,6 +5206,35 @@ app('sobriety privacy saves in Profile and setup, and Crew can react to the cele
   } finally {
     await peer.close();
   }
+});
+
+app('an old sobriety celebration displays its original name as literal text', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const legacyBody = '🎉 **https://example.invalid** @member-1 is celebrating 1 week of sobriety today.';
+  await page.route('**/api/chat/crew/messages*', async route => {
+    const response = await route.fetch();
+    const history = await response.json();
+    await route.fulfill({ response, json: [...history, {
+      id: 1, kind: 'sobriety-celebration', displayName: 'Crew celebration', senderId: 1,
+      body: legacyBody, mentions: [], createdAt: Date.now(), editedAt: null, deletedAt: null, deletedByName: null,
+    }] });
+  });
+  await page.route('**/api/chat/conversations', async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    await route.fulfill({ response, json: {
+      ...data, crew: { ...data.crew, lastMessage: legacyBody, lastMessageAt: Date.now(), lastMessageIsCelebration: true },
+    } });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${origin}/chat`);
+  const row = page.getByRole('listitem').filter({ hasText: 'is celebrating 1 week of sobriety today' });
+  await expect(row.getByText(legacyBody, { exact: true })).toBeVisible();
+  await expect(row.getByRole('link')).toHaveCount(0);
+  const preview = page.getByRole('navigation', { name: 'Conversations' }).getByRole('link', { name: 'Crew Chat' })
+    .locator('span.chat-conversation-preview');
+  await expect(preview).toHaveText(legacyBody);
 });
 
 app('profile email can be shared with Crew, hidden, and cleared', async ({ app, page, appBrowser: browser }) => {

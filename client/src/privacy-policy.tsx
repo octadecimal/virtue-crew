@@ -34,7 +34,7 @@ export function PrivacyPolicy() {
             <h3>Your profile</h3>
             <p>Crew members can see your display name, profile photo, and About Me. They can mention you using a public handle based on your display name. That handle stays the same if you change your display name. When you first finish setup, the app automatically announces your display name in Crew Chat. You can’t delete that notice from chat.</p>
             <p>Your phone number and email address are optional. You can keep either one private, share it with selected members, or share it with the whole crew. You choose the audience for each one separately.</p>
-            <p>Your sobriety date is optional. If you save a date, you can choose separately whether to show it on your crew profile and whether to celebrate milestones in Crew Chat. Celebrations share your display name and milestone duration on the day they occur, which can help others infer your date. Turning celebrations off or clearing the date stops future posts. Existing celebrations stay in chat unless removed.</p>
+            <p>Your sobriety date is optional. If you save a date, you can choose separately whether to show it on your crew profile and whether to celebrate milestones in Crew Chat. Celebrations mention you and share your milestone duration on the day it occurs, which can help others infer your date. Turning celebrations off or clearing the date stops future posts. Existing celebrations stay in chat unless removed.</p>
           </div>
           <div className="space-y-1">
             <h3>Free time and meetups</h3>
