@@ -1686,6 +1686,10 @@ app('desktop chat reactions stay live and show who reacted', async ({ app, page,
     await expect(join).toBeVisible();
     await expect(join.getByRole('button')).toHaveCount(0);
     await expect(row.getByRole('button', { name: /Edit message|Delete message/ })).toHaveCount(0);
+    const toolbar = own.locator('.chat-message-desktop-actions');
+    expect(await toolbar.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')))).toEqual([
+      'Add reaction', 'Reply to message', 'Edit message', 'Delete message', 'Message actions',
+    ]);
 
     const open = row.getByRole('button', { name: 'Add reaction' });
     await open.focus();
@@ -1809,14 +1813,14 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     const boxes = await Promise.all(labels.map(label => boundingBox(sheet.getByRole('button', { name: label, exact: true }))));
     const first = boxes[0];
     const last = boxes[boxes.length - 1];
-    const content = await boundingBox(sheet.getByRole('heading'));
+    const content = await boundingBox(sheet.locator('.chat-action-sheet-header'));
     expect(first.x).toBeCloseTo(content.x, 0);
     expect(last.x + last.width).toBeCloseTo(content.x + content.width, 0);
     for (let index = 0; index < boxes.length; index++) {
       const box = boxes[index];
       expect(box.y).toBeCloseTo(first.y, 0);
       expect(box.width).toBeCloseTo(first.width, 0);
-      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(76);
       expect(box.width).toBeGreaterThanOrEqual(44);
       await expect(buttons.nth(index).locator('svg[aria-hidden="true"]')).toBeVisible();
     }
@@ -1890,6 +1894,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     async function holdMessage(session: typeof holdSession, body: Locator, actionSheet: Locator) {
       await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [await messagePoint(body)] });
       await expect(actionSheet).toBeVisible();
+      await expect(actionSheet.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
       await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       await expect(actionSheet).toBeVisible();
     }
@@ -1897,7 +1902,19 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await holdMessage(holdSession, body, sheet);
     await expect(sheet.getByText(/A direct message/)).toHaveCount(0);
     await expect(sheet).not.toHaveAttribute('aria-describedby');
-    await expectActionRow(sheet, ['Reply', 'Report Message', 'Edit', 'Delete', 'Cancel']);
+    await expectActionRow(sheet, ['Reply', 'Edit', 'Report', 'Delete']);
+    const closeSheet = sheet.getByRole('button', { name: 'Close', exact: true });
+    const closeBox = await boundingBox(closeSheet);
+    expect(closeBox.width).toBeGreaterThanOrEqual(44);
+    expect(closeBox.height).toBeGreaterThanOrEqual(44);
+    await closeSheet.tap();
+    await expect(sheet).toHaveCount(0);
+    await expect(log.getByRole('button', { name: 'Message actions' })).toBeFocused();
+    await holdMessage(holdSession, body, sheet);
+    await touchPage.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    await expect(log.getByRole('button', { name: 'Message actions' })).toBeFocused();
+    await holdMessage(holdSession, body, sheet);
     const sheetBox = await boundingBox(sheet);
     expect(sheetBox.y + sheetBox.height).toBeCloseTo(660, 0);
     const heart = sheet.getByRole('button', { name: 'Heart', exact: true });
@@ -1922,8 +1939,9 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
       const last = options[options.length - 1];
       expect(view.x).toBeCloseTo(row.x, 0);
       expect(view.width).toBeCloseTo(row.width, 0);
-      expect(first.x).toBeCloseTo(row.x, 0);
-      expect(last.x + last.width).toBeCloseTo(row.x + row.width, 0);
+      const inset = first.x - row.x;
+      expect(inset).toBeGreaterThan(0);
+      expect(row.x + row.width - last.x - last.width).toBeCloseTo(inset, 0);
       const gap = options[1].x - first.x - first.width;
       for (let index = 1; index < options.length; index++) {
         const previous = options[index - 1];
@@ -1976,7 +1994,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await expect(page.getByRole('log').getByText('Edited in the DM', { exact: true })).toBeVisible();
     const moderationSheet = page.getByRole('dialog', { name: 'Message actions' });
     await holdMessage(await moderator.newCDPSession(page), moderatorHistory.getByText('Edited in the DM', { exact: true }), moderationSheet);
-    await expectActionRow(moderationSheet, ['Reply', 'Report Message', 'Delete', 'Cancel']);
+    await expectActionRow(moderationSheet, ['Reply', 'Report', 'Delete']);
     await expect(moderationSheet.getByText('Edited in the DM', { exact: true })).toHaveCount(0);
     await page.touchscreen.tap(10, 10);
     await expect(moderationSheet).toHaveCount(0);
@@ -2086,6 +2104,7 @@ app('chat uses 90% bubble width on mobile and desktop with compact desktop text'
     expect(await widthRatio(shortBubble)).toBeCloseTo(0.9, 2);
     expect(await widthRatio(longBubble)).toBeCloseTo(0.9, 2);
     expect(await bodySize()).toBe(14);
+    expect(await shortBubble.locator('.chat-message-heading').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   }).toPass({ timeout: 5000 });
 
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -7453,7 +7472,7 @@ app('members can block, mute, and report a selected private message', async ({ p
   await expect(muted).toBeOK();
   expect(await muted.json()).toMatchObject({ muted: true, blocked: true });
   await page.getByRole('button', { name: 'Message actions' }).click();
-  await page.getByRole('button', { name: 'Report Message', exact: true }).click();
+  await page.getByRole('button', { name: 'Report', exact: true }).click();
   await expect(page.getByRole('dialog').getByText(/90 days/)).toBeVisible();
   await page.getByLabel('Reason (optional)').fill('Concern for the crew');
   await page.route('**/api/chat/**/report', route => route.fulfill({ status: 429, json: { message: 'Report limit reached.' } }), { times: 1 });
