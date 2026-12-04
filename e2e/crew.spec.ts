@@ -712,7 +712,7 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
 
   async function send(page: Page, body: string, nextLine?: string) {
     const draft = page.getByRole('textbox', { name: 'Message', exact: true });
-    await page.getByText('Message', { exact: true }).click();
+    await draft.click();
     await expect(draft).toBeFocused();
     expect((await boundingBox(draft)).height).toBeLessThan(50);
     await draft.fill(body);
