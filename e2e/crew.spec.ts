@@ -9056,3 +9056,66 @@ app('retrying a draft after navigation sends each version only once', async ({ a
   const messages: { body: string }[] = await history.json();
   expect(messages.map(message => message.body)).toEqual(['Unchanged draft', 'Original draft', 'Edited draft']);
 });
+
+app('one-time exceptions save independently, confirm deletion, and expire while editing', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
+  const saved = { windows: [], weekly: [{ days: [2], start: '09:00', end: '11:00', exceptions: [] }] };
+  await expect(await page.request.put(origin + '/api/me/availability', { data: saved })).toBeOK();
+  await page.goto(origin + '/free-time');
+  const card = page.getByRole('region', { name: 'One-time Exceptions' });
+  await expect(card.getByText('No upcoming exceptions.')).toBeVisible();
+  const weekly = page.getByRole('group', { name: 'Weekly window 1', exact: true });
+  await weekly.getByLabel('From', { exact: true }).fill('10:00');
+  const add = card.getByRole('button', { name: 'Add an Exception', exact: true });
+  await add.click();
+  await page.getByRole('button', { name: 'Add a Date and Time' }).click();
+  // Incomplete parent fields must not stop the independent exception form saving.
+  const firstDate = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+  const lastDate = new Date(Date.now() + 6 * 86_400_000).toISOString().slice(0, 10);
+  await card.getByLabel('Start date', { exact: true }).fill(firstDate);
+  await card.getByLabel('Start time', { exact: true }).fill('12:00');
+  await card.getByLabel('End date', { exact: true }).fill(lastDate);
+  await card.getByLabel('End time', { exact: true }).fill('14:00');
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await card.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await card.getByRole('button', { name: 'Save exception', exact: true }).click();
+  await expect(page.getByText('Exception added.', { exact: true })).toBeVisible();
+  await expect(card.getByRole('listitem')).toHaveCount(1);
+  await expect(weekly.getByLabel('From', { exact: true })).toHaveValue('10:00');
+  const persisted = await (await page.request.get(origin + '/api/me/availability')).json();
+  expect(persisted.weekly).toEqual(saved.weekly);
+  expect(persisted.windows).toEqual([]);
+  const exceptions = await (await page.request.get(origin + '/api/me/availability-exceptions')).json();
+  expect(exceptions).toHaveLength(1);
+  expect(exceptions[0].start).toContain(firstDate);
+  expect(exceptions[0].end).toContain(lastDate);
+  await card.getByRole('button', { name: /^Delete exception/ }).click();
+  const dialog = page.getByRole('alertdialog');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(card.getByRole('listitem')).toHaveCount(1);
+  await card.getByRole('button', { name: /^Delete exception/ }).click();
+  await dialog.getByRole('button', { name: 'Delete exception', exact: true }).click();
+  await expect(card.getByText('No upcoming exceptions.')).toBeVisible();
+  expect(await (await page.request.get(origin + '/api/me/availability-exceptions')).json()).toEqual([]);
+
+  const now = Date.now();
+  await expect(await page.request.post(origin + '/api/me/availability-exceptions', {
+    data: { start: new Date(now).toISOString(), end: new Date(now + 300_000).toISOString() },
+  })).toBeOK();
+  await page.clock.install({ time: new Date(now) });
+  await page.reload();
+  await expect(card.getByRole('listitem')).toHaveCount(1);
+  await add.click();
+  await card.getByLabel('Start time', { exact: true }).fill('15:00');
+  // The browser clock advances independently; a stale server list must still hide expired rows.
+  await page.clock.fastForward(300_001);
+  await expect(card.getByRole('listitem')).toHaveCount(0);
+  await expect(card.getByLabel('Start time', { exact: true })).toHaveValue('15:00');
+  await page.route('**/api/me/availability-exceptions', route => route.request().method() === 'GET'
+    ? route.fulfill({ status: 503, json: { message: 'Exceptions temporarily unavailable.' } }) : route.continue());
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(card.getByText('Exceptions temporarily unavailable.')).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Save exception', exact: true })).toBeDisabled();
+  await expect(card.getByLabel('Start time', { exact: true })).toHaveValue('15:00');
+});

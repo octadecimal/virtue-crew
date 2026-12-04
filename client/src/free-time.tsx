@@ -1,12 +1,12 @@
 import { useHookstate, type Immutable, type State } from '@hookstate/core';
-import { Lock, Plus, X } from 'lucide-react';
-import { useId, useRef, useState, type ChangeEvent, type ChangeEventHandler, type ComponentPropsWithoutRef, type FormEvent } from 'react';
+import { CalendarOff, Lock, Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type ChangeEvent, type ChangeEventHandler, type ComponentPropsWithoutRef, type FormEvent } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { useAction, useResource, type ApiRequest } from './api';
 import type { AppContext } from './app-types';
 import { availabilityEndDate, availabilityInput, availabilityWindow, daysOfWeek, displayDays, selectedOccurrence, weeklyOverview, weeklySummary } from './availability.ts';
 import { zonedInput, zonedInstants } from './time.ts';
-import { Button, Feedback, Field, Intro, Loading, RequestError } from './ui';
+import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
 const overnightExplanation = 'An earlier end time continues into the next day.';
 type TimeWindow = { start: string; end: string };
@@ -66,6 +66,8 @@ type FreeTimeEditorProps = {
 
 export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEditorProps) {
   const templatesId = useId();
+  const generatedFormId = useId();
+  const editorFormId = formId ?? generatedFormId;
   const { showSaveSuccess } = useOutletContext<AppContext>();
   // Keep an open draft in its original zone so travel cannot reinterpret unsaved hours.
   const [inputTimeZone] = useState(data.homeTimeZone);
@@ -162,7 +164,8 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
   );
 
   return (
-    <form id={formId} className="grid gap-[24px]" onSubmit={submit} data-release-editing={editing || undefined}>
+    <div className="grid gap-[24px]">
+    <form id={editorFormId} className="contents" onSubmit={submit} data-release-editing={editing || undefined}>
       {!inSetup && overview}
       <section className="panel detail-panel" aria-labelledby="weekly-title">
         <div className="section-heading">
@@ -203,17 +206,131 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
       </section>
 
       {inSetup && overview}
+    </form>
+
+      {!inSetup && <OneTimeExceptions api={api} timeZone={inputTimeZone} />}
 
       {!onSave && (
         <div>
           <div className="form-actions mt-0">
-            <Button type="submit" disabled={save.pending} pending={save.pending}>Save free time</Button>
+            <Button type="submit" form={editorFormId} disabled={save.pending} pending={save.pending}>Save free time</Button>
           </div>
           <Feedback action={save} />
         </div>
       )}
-    </form>
+    </div>
   );
+}
+
+type AvailabilityException = TimeWindow & { id: number };
+
+function OneTimeExceptions({ api, timeZone }: { api: ApiRequest; timeZone: string }) {
+  const { data, error, refresh, refreshing } = useResource<AvailabilityException[]>('/me/availability-exceptions', api);
+  const action = useAction();
+  const { showSaveSuccess } = useOutletContext<AppContext>();
+  const [adding, setAdding] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const [draft, setDraft] = useState({ date: '', endDate: '', start: '', end: '', startInstant: '', endInstant: '' });
+  const occurrenceId = useId();
+  const titleId = useId();
+  const addButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
+  const startOptions = zonedInstants(draft.date, draft.start, timeZone);
+  const endOptions = zonedInstants(draft.endDate, draft.end, timeZone);
+  const pending = action.pending || refreshing || Boolean(error);
+  const entries = data?.filter(entry => Date.parse(entry.end) > now) ?? [];
+
+  useEffect(() => {
+    const check = () => { setNow(Date.now()); refresh(); };
+    const earliest = data?.reduce((end, entry) => Date.parse(entry.end) > Date.now()
+      ? Math.min(end, Date.parse(entry.end)) : end, Infinity) ?? Infinity;
+    const timer = window.setTimeout(check, Math.max(100, Math.min(60_000, earliest - Date.now())));
+    window.addEventListener('focus', check);
+    return () => { window.clearTimeout(timer); window.removeEventListener('focus', check); };
+  }, [data, now, refresh]);
+
+  useEffect(() => {
+    if (!adding && !pending && returnFocus.current) {
+      addButton.current?.focus();
+      returnFocus.current = false;
+    }
+  }, [adding, pending]);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    void action.run(async () => {
+      const window = availabilityWindow(draft, timeZone);
+      if (Date.parse(window.end) <= Date.now()) throw new Error('Choose an exception that has not ended.');
+      await api('/me/availability-exceptions', { method: 'POST', body: window });
+      returnFocus.current = true;
+      setAdding(false);
+      setDraft({ date: '', endDate: '', start: '', end: '', startInstant: '', endInstant: '' });
+      refresh();
+      showSaveSuccess('Exception added.');
+    });
+  }
+
+  const format = (instant: string) => new Intl.DateTimeFormat('en-US', {
+    timeZone, timeZoneName: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit',
+  }).format(new Date(instant));
+
+  return <section className="panel detail-panel border-l-primary/40" aria-labelledby={titleId}>
+    <div className="section-heading"><h2 id={titleId} className="flex items-center gap-2">
+      <CalendarOff size={19} className="text-primary" aria-hidden="true" />One-time Exceptions
+    </h2></div>
+    <p className="hint">Mark time you won’t be available, like a vacation. These exceptions override your usual week and specific dates.</p>
+    <p className="hint mt-2">{timeZone} · Exceptions are saved immediately and removed after they end.</p>
+    {error && <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>}
+    {!data && !error && <Loading />}
+    {data && <>
+      {entries.length ? <ul className="mt-3 divide-y divide-border">
+        {entries.map(entry => <li key={entry.id} className="flex items-center justify-between gap-3 py-3">
+          <span className="min-w-0 text-sm tabular-nums">{format(entry.start)} – {format(entry.end)}</span>
+          <ConfirmAction variant="icon" title="Delete this exception?" confirmLabel="Delete exception"
+            description="This time will be available again according to your usual week and specific dates."
+            triggerLabel={`Delete exception ${format(entry.start)} to ${format(entry.end)}`} disabled={pending}
+            action={action} onConfirm={() => { void action.run(async () => {
+              await api(`/me/availability-exceptions/${entry.id}`, { method: 'DELETE' });
+              refresh();
+              showSaveSuccess('Exception deleted.');
+            }); }}><Trash2 size={18} aria-hidden="true" /></ConfirmAction>
+        </li>)}
+      </ul> : <p className="hint mt-4">No upcoming exceptions.</p>}
+      {adding ? <form className="mt-4 grid gap-4 border-t border-border pt-4" onSubmit={submit} data-release-editing>
+        <fieldset disabled={action.pending} className="grid gap-4 sm:grid-cols-2">
+          <div className="grid content-start gap-3">
+            <Field label="Start date" type="date" required autoFocus value={draft.date}
+              onChange={event => setDraft(current => ({ ...current, date: event.target.value, startInstant: '' }))} />
+            <Field label="Start time" type="time" required value={draft.start}
+              onChange={event => setDraft(current => ({ ...current, start: event.target.value, startInstant: '' }))} />
+            {startOptions.length > 1 && <Occurrence id={`${occurrenceId}-start`} label="Start time occurrence" options={startOptions}
+              value={draft.startInstant} onChange={event => setDraft(current => ({ ...current, startInstant: event.target.value }))} />}
+          </div>
+          <div className="grid content-start gap-3">
+            <Field label="End date" type="date" required min={draft.date} value={draft.endDate}
+              onChange={event => setDraft(current => ({ ...current, endDate: event.target.value, endInstant: '' }))} />
+            <Field label="End time" type="time" required value={draft.end}
+              onChange={event => setDraft(current => ({ ...current, end: event.target.value, endInstant: '' }))} />
+            {endOptions.length > 1 && <Occurrence id={`${occurrenceId}-end`} label="End time occurrence" options={endOptions}
+              value={draft.endInstant} onChange={event => setDraft(current => ({ ...current, endInstant: event.target.value }))} />}
+          </div>
+        </fieldset>
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" disabled={pending} pending={action.pending}>Save exception</Button>
+          <Button variant="quiet" disabled={action.pending} onClick={() => {
+            returnFocus.current = true; setAdding(false); action.clear();
+          }}>Cancel</Button>
+        </div>
+      </form> : <Button ref={addButton} variant="quiet" className="mt-3" disabled={pending} onClick={() => {
+        const date = zonedInput(Date.now(), timeZone).date;
+        setDraft(current => ({ ...current, date: current.date || date, endDate: current.endDate || date }));
+        setAdding(true);
+        action.clear();
+      }}><Plus size={15} aria-hidden="true" />Add an Exception</Button>}
+    </>}
+    <Feedback action={action} />
+  </section>;
 }
 
 function WeeklyRow({ row, index, disabled, remove }: RowControls & { row: State<WeeklyRuleRow>; disabled: boolean }) {
