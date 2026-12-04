@@ -848,8 +848,9 @@
     touch-action: manipulation;
   }
 
-  .meetup-actions > .button {
-    @apply min-w-0 flex-1 gap-1 px-2;
+  .meetup-action {
+    @apply min-w-0 flex-1 gap-1 px-2 font-medium text-muted hover:text-foreground;
+    font-size: 11px;
   }
 
   .button:disabled {
@@ -1122,6 +1123,10 @@
     @apply flex min-h-11 min-w-0 items-center gap-2 rounded-md hover:text-primary;
   }
 
+  .meetup-reply-status, .meetup-reply-chevron {
+    @apply hidden;
+  }
+
   .meetup-row .rsvp-options {
     --rsvp-target-size: 44px;
     @apply gap-0;
@@ -1227,45 +1232,48 @@
     @apply h-11 min-h-[44px] w-11 min-w-[44px] shrink-0 justify-center border-0 bg-transparent p-0 text-muted;
   }
 
-  .rsvp-option[aria-disabled="true"] {
-    @apply cursor-wait opacity-60;
+  .rsvp-detail-options {
+    @apply mt-2 grid grid-cols-3 gap-2;
   }
 
-  .rsvp-yes[aria-pressed="true"] {
-    @apply text-success;
+  .rsvp-detail-option {
+    @apply min-w-0 gap-1 border border-input bg-card px-2 text-foreground;
+    overflow-wrap: anywhere;
   }
 
-  .rsvp-maybe[aria-pressed="true"] {
-    color: #f6ca7a;
-  }
-
-  .rsvp-no[aria-pressed="true"] {
-    @apply text-error;
-  }
-
-  .rsvp-options-detail {
-    @apply grid grid-cols-3 gap-2;
-  }
-
-  .rsvp-options-detail .rsvp-option {
-    @apply h-auto min-h-[44px] w-full min-w-0 gap-2 border border-input bg-background px-2 py-2;
-  }
-
-  .rsvp-options-detail .rsvp-option svg {
+  .rsvp-detail-option svg {
     @apply shrink-0;
   }
 
-  .rsvp-options-detail .rsvp-yes[aria-pressed="true"] {
-    @apply border-success bg-success/10;
+  @media (hover: hover) {
+    .rsvp-detail-option[aria-pressed="false"]:not([aria-disabled="true"]):hover {
+      @apply bg-secondary;
+    }
   }
 
-  .rsvp-options-detail .rsvp-maybe[aria-pressed="true"] {
-    border-color: #f6ca7a;
-    background-color: rgb(246 202 122 / 10%);
+  .rsvp-detail-option[aria-pressed="true"] {
+    @apply border-current text-background ring-1 ring-foreground;
+    background-color: var(--rsvp-color);
   }
 
-  .rsvp-options-detail .rsvp-no[aria-pressed="true"] {
-    @apply border-error bg-error/10;
+  .rsvp-option[aria-disabled="true"], .rsvp-detail-option[aria-disabled="true"] {
+    @apply cursor-wait opacity-60;
+  }
+
+  .rsvp-yes {
+    --rsvp-color: theme('colors.success');
+  }
+
+  .rsvp-maybe {
+    --rsvp-color: #f6ca7a;
+  }
+
+  .rsvp-no {
+    --rsvp-color: theme('colors.error');
+  }
+
+  .rsvp-option[aria-pressed="true"], .meetup-reply-status {
+    color: var(--rsvp-color);
   }
 
   .schedule-fit {
@@ -1470,9 +1478,21 @@
   }
 }
 
-@media (pointer: fine) and (not (any-pointer: coarse)) {
-  .meetup-row .rsvp-options {
-    --rsvp-target-size: 32px;
+@media (width < 760px) {
+  .meetup-row > .rsvp-options, .meetup-inline-feedback {
+    @apply hidden;
+  }
+
+  .meetup-link {
+    @apply col-span-full;
+  }
+
+  .meetup-reply-status {
+    @apply ms-1 inline-block align-middle;
+  }
+
+  .meetup-reply-chevron {
+    @apply block;
   }
 }
 

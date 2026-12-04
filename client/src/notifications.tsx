@@ -23,7 +23,7 @@ const groups = [
     ['proposal', 'Meetup times to vote on', 'When you can vote on a new or changed meetup time.'],
     ['confirmed', 'Confirmed meetup updates', 'When a meetup is confirmed or canceled, or its time or meeting spot changes.'],
     ['rsvp', 'RSVPs for meetups I organize', 'When someone adds, changes, or removes an RSVP for a meetup you organize.'],
-    ['reminder', 'Starting-soon reminders (1 hour)', 'One hour before confirmed meetups you organize or mark as “Can make it” or “Maybe”.'],
+    ['reminder', 'Starting-soon reminders (1 hour)', 'One hour before confirmed meetups you organize or mark as “Yes” or “Maybe”.'],
   ]],
   ['Daily Check-in', [
     ['checkin', 'Daily check-in reminders', 'Two reminders to check in with your crew each day. Choose the times in Notification Timing.'],

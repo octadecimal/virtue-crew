@@ -294,11 +294,17 @@ function MeetupRow({ meetup, resource, memberId, highlight, historyStatus, inlin
 }) {
   const start = meetup.confirmedStart ?? meetup.proposedStart;
   const canReply = !historyStatus && canReplyToProposal(meetup, memberId);
+  const reply = rsvpOptions.find(([value]) => value === meetup.rsvp);
   return <li className={`panel meetup-row${highlight ? ' best-suggestion' : ''}`}>
     <Link to={`/meetups/${meetup.id}`} className="meetup-link">
       <span className="avatar"><CalendarDays size={17} aria-hidden="true" /></span>
       <span className="min-w-0 break-words">
-        <strong className="block font-semibold">{meetup.title}</strong>
+        <strong className="block font-semibold">
+          {meetup.title}
+          {reply && <span className={`meetup-reply-status ${reply[2]}`} role="img" aria-label={`Your reply: ${reply[1]}`}>
+            <RsvpIcon answer={reply[0]} path={reply[3]} />
+          </span>}
+        </strong>
         <span className="hint mt-1 block">
           {meetup.confirmedStart ? 'Confirmed · ' : meetup.proposedStart && 'Proposed · '}
           {start ? localTimestamp(start, { showWeekday: true }) : dateRange(meetup.startDate, meetup.endDate, { showWeekday: true })}
@@ -309,7 +315,7 @@ function MeetupRow({ meetup, resource, memberId, highlight, historyStatus, inlin
         {!historyStatus && !start && <span className="schedule-fit">Waiting for a proposed time</span>}
         {!historyStatus && meetup.organizerId === memberId && start && !meetup.confirmedStart && <span className="schedule-fit">Awaiting replies</span>}
       </span>
-      {!canReply && <ChevronRight size={17} className="ml-auto shrink-0 text-muted" aria-hidden="true" />}
+      <ChevronRight size={17} className={`ml-auto shrink-0 text-muted${canReply ? ' meetup-reply-chevron' : ''}`} aria-hidden="true" />
     </Link>
     {canReply && <>
       <RsvpControls meetup={meetup} resource={resource} inlineReply={inlineReply} />
@@ -459,7 +465,6 @@ function MeetupPage({ id }: { id?: string }) {
   const navigate = useNavigate();
   const confirmed = meetup?.confirmedStart;
   const attendees = meetup?.attendees;
-  const confirmedDate = confirmed && zonedInput(confirmed).date;
   const isOrganizer = member.id === meetup?.organizerId;
   const now = useMeetupNow();
   const completed = !!meetup && meetupHistoryStatus(meetup, now) === 'completed';
@@ -501,35 +506,12 @@ function MeetupPage({ id }: { id?: string }) {
       <Intro eyebrow={completed ? 'Completed' : confirmed ? 'Meetup confirmed' : 'Finding a time'} title={meetup.title}>
         {meetup.description && <p className="mt-2 whitespace-pre-wrap break-words">{meetup.description}</p>}
         <div className="facts">
-          <span className="fact">{dateRange(confirmedDate || meetup.startDate, confirmedDate || meetup.endDate)}</span>
-          <span className="fact">{durationLabel(meetup.durationMinutes)} together</span>
           <span className="fact">{meetupTypeLabels[meetup.meetupType]}</span>
+          <span className="fact">{durationLabel(meetup.durationMinutes)} together</span>
           <span className="fact">{meetup.organizerName} is organizing</span>
         </div>
         {!confirmed && meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
       </Intro>
-      <div className="mb-5">
-        <div className="meetup-actions flex flex-nowrap gap-1.5">
-          {!confirmed && <Link to="/free-time" className="button quiet"><Clock size={16} aria-hidden="true" className="shrink-0" />My Free Time</Link>}
-          <Button ref={shareButton} variant="quiet" aria-haspopup="dialog" onClick={() => {
-            crew.refresh();
-            setSharing(true);
-          }}>
-            <Share2 size={16} aria-hidden="true" className="shrink-0" />Share to Chat
-          </Button>
-          <Button variant="quiet" disabled={copyLink.pending} onClick={() => copyLink.run(async () => {
-            try {
-              await navigator.clipboard.writeText(urls.share(path));
-            } catch {
-              throw new Error('Could not copy the link. Copy the URL from your browser’s address bar.');
-            }
-            showSaveSuccess('Meetup link copied.');
-          })}>
-            <Copy size={16} aria-hidden="true" className="shrink-0" />Copy meetup link
-          </Button>
-        </div>
-        <Feedback action={copyLink} className="mt-4 w-full empty:hidden" showPending={false} />
-      </div>
       {sharing && <ShareMeetupDialog meetupId={meetup.id} onClose={() => {
         setSharing(false);
         shareButton.current?.focus({ preventScroll: true });
@@ -548,6 +530,28 @@ function MeetupPage({ id }: { id?: string }) {
               path={path} meetup={meetup} action={update} choosingReplacement={choosingReplacement}
               api={api} onPropose={proposeTime} onConfirm={confirmTime} />
           : <InviteeMeetup meetup={meetup} resource={resource} />}
+      <div className="mt-3">
+        <div className="flex gap-1.5">
+          {!confirmed && <Link to="/free-time" className="button meetup-action"><Clock size={14} aria-hidden="true" className="shrink-0" />My Free Time</Link>}
+          <Button ref={shareButton} variant="meetup-action" aria-haspopup="dialog" onClick={() => {
+            crew.refresh();
+            setSharing(true);
+          }}>
+            <Share2 size={14} aria-hidden="true" className="shrink-0" />Share to Chat
+          </Button>
+          <Button variant="meetup-action" disabled={copyLink.pending} onClick={() => copyLink.run(async () => {
+            try {
+              await navigator.clipboard.writeText(urls.share(path));
+            } catch {
+              throw new Error('Could not copy the link. Copy the URL from your browser’s address bar.');
+            }
+            showSaveSuccess('Meetup link copied.');
+          })}>
+            <Copy size={14} aria-hidden="true" className="shrink-0" />Copy link
+          </Button>
+        </div>
+        <Feedback action={copyLink} className="mt-4 w-full empty:hidden" showPending={false} />
+      </div>
       {attendees && <section className="mt-6" aria-labelledby="meetup-responses-title">
         <h2 id="meetup-responses-title">Crew responses</h2>
         <p className="hint mt-1">For the current meetup time.</p>
@@ -816,10 +820,18 @@ function ScheduleFit({ fits }: { fits: boolean | null }) {
 }
 
 const rsvpOptions = [
-  ['yes', 'Can make it', 'rsvp-yes', 'm2.8 10 4.8 5.2 9.6-10.4'],
+  ['yes', 'Yes', 'rsvp-yes', 'm2.8 10 4.8 5.2 9.6-10.4'],
   ['maybe', 'Maybe', 'rsvp-maybe', 'M6 7c.2-2 1.8-3.4 4-3.4 2.3 0 4 1.4 4 3.4 0 2.8-4 3.1-4 5.8'],
-  ['no', 'Can’t make it', 'rsvp-no', 'm4.7 4.7 10.6 10.6m0-10.6L4.7 15.3'],
+  ['no', 'No', 'rsvp-no', 'm4.7 4.7 10.6 10.6m0-10.6L4.7 15.3'],
 ] as const;
+
+function RsvpIcon({ answer, path }: { answer: Rsvp; path: string }) {
+  return <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.85"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={path} />
+    {answer === 'maybe' && <circle cx="10" cy="16.1" r="1.05" fill="currentColor" stroke="none" />}
+  </svg>;
+}
 
 function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inlineReply }: {
   meetup: MeetupSummary; resource: MeetupResource; inlineReply?: InlineReply;
@@ -865,24 +877,20 @@ function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inline
   }
 
   return <>
-    <div ref={options} className={`rsvp-options ${inline ? '' : 'rsvp-options-detail mt-2'}`} role="group"
+    <div ref={options} className={inline ? 'rsvp-options' : 'rsvp-detail-options'} role="group"
       aria-label={inline ? `Reply to ${meetup.title}` : undefined} aria-labelledby={inline ? undefined : 'rsvp-question'}
       aria-busy={busy}>
-      {rsvpOptions.map(([answer, label, className, path]) => <Button key={answer} value={answer} variant="rsvp-option"
-        className={className} aria-label={label} title={label} aria-pressed={meetup.rsvp === answer}
+      {rsvpOptions.map(([answer, label, className, path]) => <Button key={answer} value={answer} variant={inline ? 'rsvp-option' : 'rsvp-detail-option'}
+        className={className} aria-label={inline ? label : undefined} title={inline ? label : undefined} aria-pressed={meetup.rsvp === answer}
         aria-disabled={blocked} onClick={() => respond(answer)}>
-        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.85"
-          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d={path} />
-          {answer === 'maybe' && <circle cx="10" cy="16.1" r="1.05" fill="currentColor" stroke="none" />}
-        </svg>
-        {!inline && <span>{label}</span>}
+        <RsvpIcon answer={answer} path={path} />
+        {!inline && label}
       </Button>)}
     </div>
     {!inline && <p className="hint mt-3" role="status">
       {reply ? 'Your reply: ' + reply : 'Awaiting your reply'}
     </p>}
-    <Feedback action={action} className={inline ? `col-span-full mt-0 ${action.error ? '' : 'sr-only'}` : ''} />
+    <Feedback action={action} className={inline ? `meetup-inline-feedback col-span-full mt-0 ${action.error ? '' : 'sr-only'}` : ''} />
   </>;
 }
 
