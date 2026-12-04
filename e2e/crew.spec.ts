@@ -71,6 +71,7 @@ async function checkPopupBlockConfirmation(page: Page, popup: Locator) {
   await expect(toast.getByRole('status')).toHaveText('Member blocked.');
   await toast.getByRole('button', { name: 'Dismiss notification' }).click();
   await expect(popup.getByRole('link', { name: 'Send Private Message' })).toHaveCount(0);
+  await expect(popup.getByRole('link', { name: 'View Full Profile' })).toBeVisible();
   await unblock.click();
   await confirmation.getByRole('button', { name: 'Unblock', exact: true }).click();
   await expect(block).toBeEnabled();
@@ -2563,6 +2564,7 @@ app('chat authors open crew profiles in place and can start a private message', 
     const popup = page.getByRole('dialog', { name: 'Jamie Crew', exact: true });
     const close = popup.getByRole('button', { name: 'Close', exact: true });
     const message = popup.getByRole('link', { name: /Private Message$/ });
+    const fullProfile = popup.getByRole('link', { name: 'View Full Profile' });
     await expect(history.getByText('Hello from Jamie')).toBeVisible();
     await editor.fill('Keep my crew draft');
     await history.press('Home');
@@ -2579,6 +2581,7 @@ app('chat authors open crew profiles in place and can start a private message', 
     await expect(popup.getByRole('heading', { name: 'Contact' })).toBeVisible();
     await expect(popup.getByRole('link', { name: 'jamie@example.com' })).toHaveAttribute('href', 'mailto:jamie@example.com');
     await expect(popup.getByText('415-555-0106')).toHaveCount(0);
+    await expect(fullProfile).toHaveAttribute('href', `/crew/${id}`);
     await expectFullWidth(message);
     await expect(message).toHaveAccessibleName('Send Private Message');
     await checkPopupBlockConfirmation(page, popup);
@@ -2598,6 +2601,7 @@ app('chat authors open crew profiles in place and can start a private message', 
     await own.click();
     const ownPopup = page.getByRole('dialog', { name: username, exact: true });
     await expect(ownPopup).toBeVisible();
+    await expect(ownPopup.getByRole('link', { name: 'View Full Profile' })).toBeVisible();
     await expect(ownPopup.getByRole('link', { name: 'Send Private Message', exact: true })).toHaveCount(0);
     await ownPopup.getByRole('button', { name: 'Close' }).click();
     await expect(own).toBeFocused();
@@ -2620,11 +2624,18 @@ app('chat authors open crew profiles in place and can start a private message', 
     await expect(editor).toHaveText('Keep my private draft');
     await expect(trigger).toBeFocused();
 
+    await trigger.click();
+    await fullProfile.click();
+    await expect(page).toHaveURL(`${origin}/crew/${id}`);
+    await expect(page.getByRole('heading', { name: 'Jamie Crew', level: 1 })).toBeVisible();
+    await expect(popup).toHaveCount(0);
+
     await expect(await context.request.patch(`${origin}/api/admin/members/${id}`, { data: { active: false } })).toBeOK();
-    await page.getByRole('link', { name: 'Crew Chat', exact: true }).click();
+    await page.goto(`${origin}/chat`);
     await trigger.click();
     await expect(popup.getByRole('alert')).toHaveText('This crew profile is unavailable.');
     await expect(message).toHaveCount(0);
+    await expect(fullProfile).toHaveCount(0);
   } finally {
     await peer.close();
   }
