@@ -36,7 +36,8 @@ const activeDevice = `m.active = 1 AND s.expires_at > ?
 const deviceJoins = `FROM push_subscriptions p JOIN sessions s ON s.token_hash = p.session_hash AND s.member_id = p.member_id
   JOIN members m ON m.id = p.member_id`;
 const eligibleDevice = `${activeDevice} AND (m.username <> ? OR m.root_credential_id = ?)`;
-const optedIn = `EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value IN (${categories.map(category => `'${category}'`).join(', ')}))`;
+const optedInCategory = `value IN (${categories.map(category => `'${category}'`).join(', ')})`;
+const optedIn = `EXISTS (SELECT 1 FROM json_each(p.categories) WHERE ${optedInCategory})`;
 const checkinOptedIn = "EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = 'checkin')";
 const eligibleJob = `${eligibleDevice} AND (CASE WHEN j.category = 'test' THEN ${optedIn}
   ELSE EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = j.category) END)`;
@@ -378,11 +379,19 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
     return [now, now, rootUsername, this.database.rootCredential?.id ?? null];
   }
 
-  async enabledMembers(db: EntityManager) {
-    const rows = await db.query<{ member_id: number }[]>(`
-      SELECT DISTINCT p.member_id ${deviceJoins} WHERE ${eligibleDevice} AND ${optedIn}
+  async memberNotificationStatus(db: EntityManager) {
+    const rows = await db.query<{ member_id: number; device_count: number; categories: string }[]>(`
+      SELECT p.member_id, COUNT(DISTINCT p.id) AS device_count,
+        json_group_array(DISTINCT preference.value) AS categories
+      ${deviceJoins}
+      CROSS JOIN json_each(p.categories) preference
+      WHERE ${eligibleDevice} AND ${optedInCategory}
+      GROUP BY p.member_id
     `, this.deviceParams(Date.now()));
-    return new Set(rows.map(row => row.member_id));
+    return new Map(rows.map(row => [row.member_id, {
+      categories: JSON.parse(row.categories) as NotificationCategory[],
+      deviceCount: row.device_count,
+    }]));
   }
 
   async claimPrompt(db: EntityManager, memberId: number) {

@@ -11,10 +11,24 @@ import { ChangelogEntries } from './changelog';
 import { ConfirmModeration } from './moderation';
 import { isAndroid, urls } from './native';
 import { revealNavigationLink } from './navigation.ts';
+import type { NotificationCategory } from './notifications';
 import { localTimestamp } from './time.ts';
 import { AppVersion, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
 const invitationMessage = 'You’re invited to join Virtue Crew! It’s a private, invite-only group for those of us in recovery who are at Virtue now or have spent time there.\n\nIt’s a place to stay in touch, plan get-togethers, and keep showing up for each other. We’d love to have you!';
+const notificationColumns = Object.entries({
+  direct: 'Direct messages',
+  crew: 'Crew chat',
+  announcements: 'Announcements',
+  mention: 'Mentions',
+  reaction: 'Reactions',
+  invitation: 'Invitations',
+  proposal: 'Time votes',
+  confirmed: 'Meetup updates',
+  rsvp: 'RSVPs',
+  reminder: 'Starting soon',
+  checkin: 'Daily check-in',
+} satisfies Record<NotificationCategory, string>);
 
 type LinkSection = 'invites' | 'members';
 type AdminSectionName = LinkSection | 'users' | 'activity' | 'reports' | 'changelog' | 'developer';
@@ -40,6 +54,8 @@ type AdminMember = {
   lastActiveAt: string | null;
   operatorManaged: boolean;
   notificationsEnabled: boolean;
+  notificationCategories: NotificationCategory[];
+  pushDeviceCount: number;
   scheduleSet: boolean;
 };
 type DatabaseScenario = { id: string; title: string; requiresDemoPassword: boolean };
@@ -322,6 +338,11 @@ function CreateUser() {
   );
 }
 
+function UserStatusCell({ enabled }: { enabled: boolean }) {
+  const status = enabled ? 'Yes' : 'No';
+  return <td className={enabled ? 'admin-users-yes' : undefined} title={status}><span className="sr-only">{status}</span></td>;
+}
+
 function Users() {
   const { api } = useOutletContext<AppContext>();
   const { data, error, refresh } = useResource<AdminMember[]>('/admin/members', api);
@@ -330,26 +351,36 @@ function Users() {
       <h2>Users</h2>
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
-      {data && (data.length ? (
-        <div className="overflow-x-auto mt-3">
-          <table className="w-full text-left text-sm">
+      {data && (data.length ? <>
+        <p className="hint mt-2 flex items-center gap-2"><span className="admin-users-yes size-3" aria-hidden="true" />Gray means yes. Blank means no.</p>
+        <p className="hint">Each notification column reflects whether at least one eligible device has it enabled. Quiet hours and mutes still apply.</p>
+        <div className="admin-users-scroll" role="region" aria-label="Users table" tabIndex={0}>
+          <table className="admin-users-table">
             <thead><tr>
-              <th scope="col" className="p-2">Username</th>
-              <th scope="col" className="p-2">Last active</th>
-              <th scope="col" className="p-2">Role</th>
-              <th scope="col" className="p-2">Notifications</th>
-              <th scope="col" className="p-2">Schedule</th>
+              <th scope="col">Username</th>
+              <th scope="col" className="min-w-28">Display name</th>
+              <th scope="col" className="min-w-28">Last active</th>
+              <th scope="col">Role</th>
+              <th scope="col" title="Eligible devices with notifications enabled">Push devices</th>
+              <th scope="col">Schedule set</th>
+              {notificationColumns.map(([category, label]) => <th key={category} scope="col">{label}</th>)}
             </tr></thead>
-            <tbody>{data.map(user => <tr key={user.id} className="border-t border-border">
-              <th scope="row" className="p-2 break-all">{user.username}{!user.active && <span className="hint block">Deactivated</span>}</th>
-              <td className="p-2">{user.lastActiveAt ? localTimestamp(user.lastActiveAt) : 'No activity recorded'}</td>
-              <td className="p-2">{user.isAdmin ? 'Admin' : 'Member'}</td>
-              <td className="p-2">{user.notificationsEnabled ? 'Enabled' : 'Not enabled'}</td>
-              <td className="p-2">{user.scheduleSet ? 'Set' : 'Not set'}</td>
+            <tbody>{data.map(user => <tr key={user.id}>
+              <th scope="row">
+                <span className="block w-24 [overflow-wrap:anywhere] sm:w-32">{user.username}</span>
+                {!user.active && <span className="hint block">Deactivated</span>}
+              </th>
+              <td className="max-w-40 [overflow-wrap:anywhere]">{user.displayName}</td>
+              <td>{user.lastActiveAt ? localTimestamp(user.lastActiveAt) : 'No activity recorded'}</td>
+              <td>{user.isAdmin ? 'Admin' : 'Member'}</td>
+              <td>{user.pushDeviceCount}</td>
+              <UserStatusCell enabled={user.scheduleSet} />
+              {notificationColumns.map(([category]) => <UserStatusCell key={category}
+                enabled={user.notificationCategories.some(enabled => enabled === category)} />)}
             </tr>)}</tbody>
           </table>
         </div>
-      ) : <p className="note mt-3">No users yet.</p>)}
+      </> : <p className="note mt-3">No users yet.</p>)}
     </section>
   );
 }

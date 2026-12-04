@@ -30,7 +30,7 @@ const groups = [
   ]],
 ] as const;
 
-type NotificationCategory = typeof groups[number][1][number][0];
+export type NotificationCategory = typeof groups[number][1][number][0];
 type NotificationPreference = NotificationCategory | 'all';
 type TimingSchedule = { quietHours: { from: string; until: string } | null; checkinTimes: [string, string] };
 export type NotificationTiming = TimingSchedule & { snoozeUntil: number | null };

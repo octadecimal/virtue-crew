@@ -735,7 +735,7 @@ test('upgrading check-in reminders retains the previous slot for opted-in device
   }
 });
 
-test('admins see opted-in members and can queue a test for just the selected member’s eligible devices', async t => {
+test('admins see opted-in categories and can queue a test for just the selected member’s eligible devices', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
   const now = Date.now();
   const app = await createApp(':memory:');
@@ -746,12 +746,13 @@ test('admins see opted-in members and can queue a test for just the selected mem
   const [admin, target, other] = await seed(db, [1, 2, 3, 4, 5, 6]);
   const secondSession = newToken();
   const devices = [
-    { name: 'multiple-categories', member: 2, session: target, categories: ['crew', 'direct'] },
-    { name: 'only-reminders', member: 2, session: secondSession, categories: ['reminder'] },
+    { name: 'multiple-categories', member: 2, session: target, categories: ['crew', 'direct', 'unknown'] },
+    { name: 'mixed-reminders', member: 2, session: secondSession, categories: ['direct', 'reminder'] },
     { name: 'other-member', member: 3, session: other, categories: ['direct'] },
-    { name: 'expired-session', member: 2, sessionExpires: now, categories: ['direct'] },
-    { name: 'expired-subscription', member: 2, expires: now, categories: ['direct'] },
+    { name: 'expired-session', member: 2, sessionExpires: now, categories: ['proposal'] },
+    { name: 'expired-subscription', member: 2, expires: now, categories: ['confirmed'] },
     { name: 'opted-out', member: 4, categories: [] },
+    { name: 'invalid-category', member: 4, categories: ['unknown'] },
     { name: 'inactive', member: 5, categories: ['direct'] },
     { name: 'old-root', member: 6, categories: ['direct'] },
   ].map(device => ({ ...device, push: subscription(device.name) }));
@@ -783,15 +784,20 @@ test('admins see opted-in members and can queue a test for just the selected mem
   });
   const send = (target: number | string, token = admin) => request(`admin/members/${target}/test-notification`, token, 'POST');
   const memberStatus = async () => {
-    const members: { id: number; notificationsEnabled: boolean }[] = await (await request('admin/members', admin)).json();
-    return Object.fromEntries(members.map(member => [member.id, member.notificationsEnabled]));
+    const members: { id: number; notificationsEnabled: boolean; notificationCategories: NotificationCategory[]; pushDeviceCount: number }[] =
+      await (await request('admin/members', admin)).json();
+    return Object.fromEntries(members.map(({ id, notificationsEnabled, notificationCategories, pushDeviceCount }) =>
+      [id, [notificationsEnabled, notificationCategories?.sort(), pushDeviceCount]]));
   };
 
   assert.equal((await send(2, 'invalid')).status, 401);
   assert.equal((await send(2, other)).status, 403);
   assert.equal((await send('invalid')).status, 400);
   assert.equal((await send(99)).status, 404);
-  assert.deepEqual(await memberStatus(), { 1: false, 2: true, 3: true, 4: false, 5: false, 6: false });
+  assert.deepEqual(await memberStatus(), {
+    1: [false, [], 0], 2: [true, ['crew', 'direct', 'reminder'], 2], 3: [true, ['direct'], 1],
+    4: [false, [], 0], 5: [false, [], 0], 6: [false, [], 0],
+  });
   for (const member of [1, 4, 5, 6]) {
     assert.deepEqual(await (await send(member)).json(), { queued: 0 });
   }
@@ -818,10 +824,11 @@ test('admins see opted-in members and can queue a test for just the selected mem
 
   assert.deepEqual(await (await send(2)).json(), { queued: 2 });
   assert.equal((await disable(target, devices[0].push, 'direct')).status, 200);
+  assert.equal((await disable(secondSession, devices[1].push, 'direct')).status, 200);
   assert.equal((await disable(secondSession, devices[1].push, 'reminder')).status, 200);
   await worker.deliverPending();
   assert.equal(deliveries.length, 2);
-  assert.equal((await memberStatus())[2], false);
+  assert.deepEqual((await memberStatus())[2], [false, [], 0]);
   assert.deepEqual(await (await send(2)).json(), { queued: 0 });
 });
 
