@@ -354,7 +354,7 @@ export class ChatController {
           FROM activity JOIN members peer ON peer.id = activity.peer_id WHERE peer.active = 1
         )
         SELECT t.memberId, t.displayName, t.announcement, COUNT(unread.id) AS unreadCount, MIN(unread.id) AS firstUnreadId,
-          CASE WHEN latest.body <> '' THEN SUBSTR(latest.body, 1, 160)
+          CASE WHEN latest.body <> '' THEN latest.body
             WHEN latest.shared_meetup_id IS NOT NULL THEN 'Shared a meetup'
             WHEN latest.id IS NOT NULL THEN 'Shared a photo' END AS lastMessage,
           latest.created_at AS lastMessageAt

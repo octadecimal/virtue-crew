@@ -6,7 +6,7 @@ import { io, type Socket } from 'socket.io-client';
 import { newClientId, requestError, requireJson, sessionChangeKey, useAction, useResource, type ApiRequest, type RequestOptions } from './api';
 import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
 import { BioReminder } from './bio-reminder';
-import { ChatMessageBody } from './chat-message-body';
+import { ChatMessageBody, ChatMessagePreview } from './chat-message-body';
 import { BlockMember, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
 import { useMeetupEvents, type MeetupSummary } from './meetups';
 import { ModerationReason, reportEvidence } from './moderation';
@@ -361,7 +361,7 @@ function ChatConversationLink({ to, name, summary }: { to: string; name: string;
     <NavLink to={to} end aria-label={name} aria-describedby={unread ? label : undefined}>
       <div className="chat-conversation-text">
         <span className="chat-conversation-name">{name}</span>
-        {summary?.lastMessage && <span className="chat-conversation-preview">{summary.lastMessage}</span>}
+        {summary?.lastMessage && <ChatMessagePreview body={summary.lastMessage} />}
       </div>
       <div className="chat-conversation-meta">
         {stamp != null && <time dateTime={new Date(stamp).toISOString()} className="chat-conversation-preview">{conversationTime(stamp)}</time>}

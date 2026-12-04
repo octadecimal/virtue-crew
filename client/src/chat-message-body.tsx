@@ -43,3 +43,10 @@ export const ChatMessageBody = memo(function ChatMessageBody({ body, mentions }:
       return mention?.start === start && mention.end === end && mention.memberId === memberId;
     });
 });
+
+export const ChatMessagePreview = memo(function ChatMessagePreview({ body }: { body: string }) {
+  return <span className="chat-conversation-preview">
+    <Markdown skipHtml unwrapDisallowed allowedElements={['strong', 'em', 'code', 'br']}
+      components={{ br: () => <> </> }} remarkPlugins={[[remarkChatMentions, () => undefined]]}>{body}</Markdown>
+  </span>;
+});

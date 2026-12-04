@@ -4208,7 +4208,8 @@ test('chat resumes at the first unread message and saves a private monotonic rea
   const second = await send(crew, peer, 'Second unread');
   const deleted = await send(crew, peer, 'Deleted message');
   assert.equal((await call(`${crew}/${deleted.data.id}`, { cookie: peer, method: 'DELETE' })).status, 200);
-  const direct = await send('/chat/dm/1/messages', peer, 'Private preview');
+  const preview = `**${'Private preview '.repeat(12).trim()}**`;
+  const direct = await call('/chat/dm/1/messages', { method: 'POST', cookie: peer, body: { body: preview, clientId: 'private-preview' } });
   assert.equal(direct.status, 201);
 
   const conversations = await call('/chat/conversations', { cookie: admin });
@@ -4217,7 +4218,7 @@ test('chat resumes at the first unread message and saves a private monotonic rea
     crew: { unreadCount: 2, firstUnreadId: first.data.id, lastMessage: 'Second unread', lastMessageAt: second.data.createdAt },
     announcements: { unreadCount: 0, firstUnreadId: null, lastMessage: null, lastMessageAt: null },
     direct: [{ memberId: 2, displayName: 'Crew member', unreadCount: 1, firstUnreadId: direct.data.id,
-      lastMessage: 'Private preview', lastMessageAt: direct.data.createdAt }],
+      lastMessage: preview, lastMessageAt: direct.data.createdAt }],
     order: ['crew', 2, 'announcements'],
   });
   assert.deepEqual((await call(read, { cookie: admin })).data, { firstUnreadId: first.data.id, hasOlder: true });

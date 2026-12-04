@@ -1215,11 +1215,13 @@ app('chat renders Markdown after sending and preserves the source when editing',
   const { id: peerId } = await (await peer.request.get(`${origin}/api/me`)).json();
   await page.goto(`${origin}/chat`);
   const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+  const longBold = 'Long formatted preview '.repeat(9).trim();
   const body = [
     '👋 \\* &amp; **@jordan-kim** and *emphasis*', 'Next line', '', '- First', '- Second', '',
     '> A quote with `@jordan-kim`', '', '```ts', 'const name = "@jordan-kim";', '```', '',
     '[@jordan-kim](https://example.test/) [Unsafe](javascript:alert(1))',
     '![Remote](https://example.test/remote.png) <img src="/raw.png">',
+    '', `**${longBold}**`,
   ].join('\n');
   await composer.focus();
   await composer.evaluate((node, text) => {
@@ -1248,6 +1250,18 @@ app('chat renders Markdown after sending and preserves the source when editing',
   await expect(row.getByRole('link', { name: 'Unsafe' })).toHaveCount(0);
   await expect(row.locator('img')).toHaveCount(0);
 
+  const conversation = page.getByRole('navigation', { name: 'Conversations' }).getByRole('link', { name: 'Crew Chat' });
+  const preview = conversation.locator('span.chat-conversation-preview');
+  await expect(preview.locator('strong')).toHaveText(['@jordan-kim', longBold]);
+  await expect(preview.locator('em')).toHaveText('emphasis');
+  await expect(preview).toContainText('emphasis Next line First Second A quote with @jordan-kim const name =');
+  await expect(preview).toContainText('@jordan-kim Unsafe');
+  await expect(preview.locator('a, img, p, ul, blockquote, pre')).toHaveCount(0);
+  expect(await preview.evaluate(node => {
+    const style = getComputedStyle(node);
+    return node.scrollWidth > node.clientWidth && style.whiteSpace === 'nowrap' && style.textOverflow === 'ellipsis';
+  })).toBe(true);
+
   await row.hover();
   await row.getByRole('button', { name: 'Edit message' }).click();
   const editor = row.getByRole('textbox', { name: 'Edit message' });
@@ -1255,6 +1269,7 @@ app('chat renders Markdown after sending and preserves the source when editing',
   await editor.fill('**Updated**');
   await row.getByRole('button', { name: 'Save' }).click();
   await expect(row.locator('.chat-markdown strong')).toHaveText('Updated');
+  await expect(preview.locator('strong')).toHaveText('Updated');
   const indented = '    @all\n    echo hi';
   await composer.fill(indented);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
