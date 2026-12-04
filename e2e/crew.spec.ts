@@ -6386,6 +6386,8 @@ app('a member with no saved free time can see and explicitly RSVP from the meetu
     const source = new URL(viewer.url()).pathname.split('/').pop();
     await viewer.goto(`${app.origin}/meetups/new?duplicate=${source}`);
     await expect(viewer.getByRole('alert')).toContainText('Only the organizer or an administrator can duplicate this meetup');
+    await viewer.goto(`${app.origin}/meetups/new?duplicate=${source}&again=1`);
+    await expect(viewer.getByRole('alert')).toContainText('Only the organizer or an administrator can duplicate this meetup');
   } finally {
     await viewer.close();
   }
@@ -6459,6 +6461,63 @@ app('duplicating a meetup opens a fresh editable draft and requires a date', asy
   await page.goto(`${app.origin}/meetups/new?duplicate=9007199254740992`);
   await expect(page.getByRole('alert')).toContainText('Invalid meetup to duplicate');
   await expect(page.getByRole('tablist', { name: 'Meetup time' })).toHaveCount(0);
+});
+
+app('a crew member can meet again without managing the original meetup', async ({ app, page, appBrowser }) => {
+  const { origin } = app;
+  const endpoint = `${origin}/api/meetups`;
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await using member = await appBrowser.newPage();
+  await createViewer(page, member, origin, 'repeat-guest', 'Repeat Guest');
+  const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+  const nextDate = new Date(Date.now() + 8 * 86_400_000).toISOString().slice(0, 10);
+  const start = `${date}T20:00:00.000Z`;
+  const nextStart = `${nextDate}T20:00:00.000Z`;
+  for (const [account, availableStart] of [[page, start], [member, nextStart]] as const) {
+    await expect(await account.request.put(`${origin}/api/me/availability`, {
+      data: { weekly: [], windows: [{ start: availableStart, end: new Date(Date.parse(availableStart) + 75 * 60_000).toISOString() }] },
+    })).toBeOK();
+  }
+  const original = { title: 'Crew coffee', description: 'Bring a book', meetingSpot: 'Library', meetupType: 'inPerson',
+    startDate: date, endDate: date, durationMinutes: 75 };
+  const created = await page.request.post(endpoint, { data: { ...original, start } });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  const detail = `${endpoint}/${id}`;
+  await expect(await member.request.post(`${detail}/rsvp`, { data: { answer: 'no', proposalVersion: 1 } })).toBeOK();
+  await expect(await page.request.post(`${detail}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
+  const originalDetails = await (await member.request.get(detail)).json();
+  expect(originalDetails).toMatchObject({ ...original, confirmedStart: start, rsvp: 'no', canManage: false });
+
+  const currentTime = new Date();
+  await member.clock.setFixedTime(new Date(Date.parse(start) + 75 * 60_000));
+  await member.goto(`${origin}/meetups/${id}`);
+  await expect(member.getByRole('heading', { name: original.title })).toBeVisible();
+  const meetAgain = member.getByRole('link', { name: 'Meet Again', exact: true });
+  await expect(meetAgain).toBeVisible();
+  await expect(member.getByRole('button', { name: /^(Edit|Delete|Reschedule) meetup$/ })).toHaveCount(0);
+  await meetAgain.click();
+  await expect(member.getByRole('heading', { name: 'Meet Again', exact: true })).toBeVisible();
+  await expect(member.getByLabel('Title', { exact: true })).toHaveValue(original.title);
+  await expect(member.getByLabel('Description', { exact: true })).toHaveValue('Bring a book');
+  await expect(member.getByLabel('Location', { exact: true })).toHaveValue('Library');
+  await expect(member.getByRole('radio', { name: 'In Person' })).toBeChecked();
+  await expect(member.getByLabel('Duration (minutes)')).toHaveValue('75');
+  const draftDate = member.getByLabel('Date', { exact: true });
+  await expect(draftDate).toHaveValue('');
+
+  await member.clock.setFixedTime(currentTime);
+  await draftDate.fill(nextDate);
+  await member.getByRole('region', { name: 'Selected dates' }).getByRole('button', { name: 'Propose this time' }).click();
+  await expect(member).toHaveURL(`${origin}/meetups`);
+  const meetups = await (await member.request.get(endpoint)).json();
+  expect(meetups).toHaveLength(2);
+  const copy = meetups.find((meetup: { id: number }) => meetup.id !== id);
+  expect(copy).toMatchObject({ title: original.title, organizerName: 'Repeat Guest', startDate: nextDate, endDate: nextDate,
+    proposedStart: nextStart, proposalVersion: 1, confirmedStart: null, rsvp: null });
+  const copyDetails = await (await member.request.get(`${endpoint}/${copy.id}`)).json();
+  expect(copyDetails).toMatchObject({ canManage: true, rsvpTally: { canMakeIt: 0, maybe: 0, cantMakeIt: 0, awaitingReply: 1 } });
+  expect(await (await member.request.get(detail)).json()).toEqual(originalDetails);
 });
 
 app('exact meetup time uses the latest full-duration count and returns to the list after proposing', async ({ app, page }) => {
@@ -7231,6 +7290,10 @@ app('creators can reschedule confirmed meetups and admins can edit their details
     const calendar = creator.getByRole('link', { name: 'Add to Google Calendar' });
     await expect(calendar).toBeVisible();
     expect(await (await page.request.get(api)).json()).toMatchObject({ meetingSpot: 'Library north doors' });
+
+    await page.goto(detail);
+    await page.getByRole('link', { name: 'Duplicate meetup' }).click();
+    await expect(page.getByRole('heading', { name: 'Duplicate Meetup', exact: true })).toBeVisible();
 
     // Another member's details edit updates the creator's confirmed view.
     await page.goto(detail);

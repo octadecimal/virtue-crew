@@ -324,9 +324,11 @@ export function NewMeetup() {
   const { api, member } = useOutletContext<AppContext>();
   const { data, error, refresh } = useResource<MeetupDetails>(valid ? `/meetups/${source}` : null, api);
   const draftKey = `${source ?? 'new'}:${member.homeTimeZone}`;
+  const meetAgain = !!data && params.get('again') === '1' && meetupHistoryStatus(data, Date.now()) === 'completed';
   if (!sources.length) return <MeetupDraft key={draftKey} />;
-  if (valid && data?.canManage && !error) return <MeetupDraft key={draftKey} source={data}
-    meetAgain={params.get('again') === '1' && data.organizerId === member.id && meetupHistoryStatus(data, Date.now()) === 'completed'} />;
+  if (valid && data && !error && (meetAgain || data.canManage)) {
+    return <MeetupDraft key={draftKey} source={data} meetAgain={meetAgain} />;
+  }
   return <>
     <Link to="/" className="back-link">← Meetups</Link>
     {!valid ? <RequestError>Invalid meetup to duplicate.</RequestError>
@@ -457,7 +459,6 @@ function MeetupPage({ id }: { id?: string }) {
   const isOrganizer = member.id === meetup?.organizerId;
   const now = useMeetupNow();
   const completed = !!meetup && meetupHistoryStatus(meetup, now) === 'completed';
-  const meetAgain = completed && isOrganizer && meetup?.canManage;
 
   function proposeTime(choice: ScheduleChoice, settings: ScheduleSettings) {
     if (!meetup) return;
@@ -543,7 +544,7 @@ function MeetupPage({ id }: { id?: string }) {
               path={path} meetup={meetup} action={update} choosingReplacement={choosingReplacement}
               api={api} onPropose={proposeTime} onConfirm={confirmTime} />
           : <InviteeMeetup meetup={meetup} resource={resource} />}
-      {meetAgain && <section className="panel mt-5" aria-labelledby="meet-again-title">
+      {completed && <section className="panel mt-5" aria-labelledby="meet-again-title">
         <h2 id="meet-again-title">Plan Another Meetup</h2>
         <p className="subtitle mt-1">Start with the same details and choose a new date.</p>
         <Link to={`/meetups/new?duplicate=${meetup.id}&again=1`} className="button primary mt-3 w-full">Meet Again</Link>
@@ -622,7 +623,7 @@ function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, err
   const disabled = refreshing || Boolean(error);
 
   return <div className="ml-auto flex min-w-0 items-center gap-1">
-    {!(completed && isOrganizer) && <Link to={`/meetups/new?duplicate=${meetup.id}`} className="button quiet icon"
+    {!completed && <Link to={`/meetups/new?duplicate=${meetup.id}`} className="button quiet icon"
       aria-label="Duplicate meetup" title="Duplicate meetup">
       <Copy size={16} aria-hidden="true" />
     </Link>}
