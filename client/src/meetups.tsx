@@ -531,8 +531,8 @@ function MeetupPage({ id }: { id?: string }) {
               <span className="ml-auto rounded-full bg-background px-2 py-0.5 text-xs font-semibold">{attendees[answer].length}</span>
             </div>
             {attendees[answer].length > 0
-              ? <ul className="mt-3 space-y-2 text-sm">{attendees[answer].map(({ id, displayName }, index) => <li key={index} className="flex min-h-11 items-center break-words">
-                  {id === undefined ? displayName : <button type="button" className="text-link min-h-11 min-w-0 break-words text-left"
+              ? <ul className="mt-3 space-y-[4px] text-sm">{attendees[answer].map(({ id, displayName }, index) => <li key={index} className="flex min-h-[28px] items-center break-words">
+                  {id === undefined ? displayName : <button type="button" className="text-link min-h-[28px] min-w-0 break-words text-left"
                     onClick={event => setProfile({ person: { id, displayName }, trigger: event.currentTarget })}>{displayName}</button>}
                 </li>)}</ul>
               : <p className="hint mt-3">No replies yet.</p>}
@@ -826,7 +826,7 @@ function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inline
   }
 
   return <>
-    <div ref={options} className={`rsvp-options ${inline ? '' : 'mt-2'}`} role="group"
+    <div ref={options} className={`rsvp-options ${inline ? '' : 'rsvp-options-detail mt-2'}`} role="group"
       aria-label={inline ? `Reply to ${meetup.title}` : undefined} aria-labelledby={inline ? undefined : 'rsvp-question'}
       aria-busy={busy}>
       {rsvpOptions.map(([answer, label, className, path]) => <Button key={answer} value={answer} variant="rsvp-option"
@@ -837,6 +837,7 @@ function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inline
           <path d={path} />
           {answer === 'maybe' && <circle cx="10" cy="16.1" r="1.05" fill="currentColor" stroke="none" />}
         </svg>
+        {!inline && <span>{label}</span>}
       </Button>)}
     </div>
     {!inline && <p className="hint mt-3" role="status">
