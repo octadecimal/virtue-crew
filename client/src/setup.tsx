@@ -69,7 +69,10 @@ const steps: Step[] = [
 
 const setupFormId = 'setup-step-form';
 const fieldsForStep: Partial<Record<Step['id'], (keyof ReturnType<typeof profileForm>)[]>> = {
-  2: ['displayName'], 5: ['areas'], 6: ['phone', 'email', 'phoneAudience', 'emailAudience', 'phoneMemberIds', 'emailMemberIds', 'shareChat'], 7: ['aboutMe', 'homeTimeZone'],
+  2: ['displayName'], 5: ['areas'],
+  6: ['phone', 'email', 'phoneAudience', 'emailAudience', 'phoneMemberIds', 'emailMemberIds', 'shareChat',
+    'sobrietyDate', 'showSobrietyDate', 'celebrateSobrietyMilestones'],
+  7: ['aboutMe', 'homeTimeZone'],
 };
 
 export function SetupWizard() {
@@ -212,9 +215,7 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
     save.run(() => {
       const values = Object.fromEntries((fieldsForStep[step] ?? []).map((key) => [key, form[key].get({ noproxy: true })]));
       const changes = profileChanges(values, initial);
-      for (const key of ['shareChat', 'aboutMe'] as const) {
-        if (changes[key] === initial[key]) delete changes[key];
-      }
+      if (changes.aboutMe === initial.aboutMe) delete changes.aboutMe;
       if (changes.areas?.length === initial.areas.length && changes.areas.every((area) => initial.areas.includes(area))) {
         delete changes.areas;
       }

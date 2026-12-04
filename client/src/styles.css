@@ -593,6 +593,76 @@
     @apply grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-2 border-t border-border pt-2;
   }
 
+  .chat-composer-actions {
+    @apply relative;
+  }
+
+  .chat-composer-menu {
+    @apply absolute bottom-full left-0 z-[3] mb-1 grid min-w-max gap-1 rounded-lg border border-border bg-card p-1 shadow-lg;
+  }
+
+  .chat-composer-menu .button {
+    @apply justify-start border-transparent;
+  }
+
+  .chat-poll-form fieldset {
+    @apply mt-3 grid gap-2;
+  }
+
+  .chat-poll-form fieldset > .button {
+    @apply justify-self-start;
+  }
+
+  .chat-poll-form-option {
+    @apply flex items-end gap-1;
+  }
+
+  .chat-poll-form-option .field {
+    @apply min-w-0 flex-1;
+  }
+
+  .chat-poll-form > .hint + .hint {
+    @apply mt-2;
+  }
+
+  .chat-poll {
+    @apply my-1;
+  }
+
+  .chat-poll-options {
+    @apply grid gap-1;
+  }
+
+  .chat-poll-option {
+    @apply relative isolate flex min-h-[44px] w-full items-center justify-between gap-2 overflow-hidden rounded-lg border border-input bg-card px-3 py-1.5 text-left text-sm;
+  }
+
+  .chat-poll-option:not([aria-disabled="true"]):hover,
+  .chat-poll-option[aria-pressed="true"] {
+    @apply border-primary;
+  }
+
+  .chat-poll-bar {
+    @apply absolute inset-y-0 left-0 -z-[1] bg-secondary;
+  }
+
+  .chat-poll-label {
+    @apply flex min-w-0 items-center gap-2;
+    overflow-wrap: anywhere;
+  }
+
+  .chat-poll-label svg {
+    @apply size-4 shrink-0 text-primary;
+  }
+
+  .chat-poll-count {
+    @apply shrink-0 font-semibold tabular-nums;
+  }
+
+  .chat-poll-footer {
+    @apply mt-1 flex flex-wrap items-center gap-2;
+  }
+
   .chat-meetup-card {
     @apply my-1 flex items-start gap-2 rounded-lg border border-border bg-card p-2 text-sm text-muted;
   }

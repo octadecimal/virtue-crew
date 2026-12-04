@@ -44,9 +44,9 @@ export const ChatMessageBody = memo(function ChatMessageBody({ body, mentions }:
     });
 });
 
-export const ChatMessagePreview = memo(function ChatMessagePreview({ body }: { body: string }) {
+export const ChatMessagePreview = memo(function ChatMessagePreview({ body, literal }: { body: string; literal?: boolean }) {
   return <span className="chat-conversation-preview">
-    <Markdown skipHtml unwrapDisallowed allowedElements={['strong', 'em', 'code', 'br']}
-      components={{ br: () => <> </> }} remarkPlugins={[[remarkChatMentions, () => undefined]]}>{body}</Markdown>
+    {literal ? body : <Markdown skipHtml unwrapDisallowed allowedElements={['strong', 'em', 'code', 'br']}
+      components={{ br: () => <> </> }} remarkPlugins={[[remarkChatMentions, () => undefined]]}>{body}</Markdown>}
   </span>;
 });
