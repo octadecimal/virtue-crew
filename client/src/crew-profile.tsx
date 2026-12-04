@@ -60,7 +60,7 @@ export function CrewContact({ person, directory }: { person: CrewMember; directo
 export function CrewProfileDetails({ person, heading: Heading = 'h2', api, viewerId, setMember, refresh, refreshing }: CrewProfileDetailsProps) {
   return (
     <div className="crew-profile-details">
-      {person.sobrietyDate && <SobrietyCard date={person.sobrietyDate} heading={Heading} />}
+      {person.sobrietyDate && <SobrietyCard date={person.sobrietyDate} />}
       {person.aboutMe && (
         <section className="panel">
           <Heading className="font-semibold">About Me</Heading>
@@ -84,14 +84,13 @@ export function CrewProfileDetails({ person, heading: Heading = 'h2', api, viewe
   );
 }
 
-function SobrietyCard({ date, heading: Heading }: { date: string; heading: 'h2' | 'h3' }) {
+function SobrietyCard({ date }: { date: string }) {
   const units = sobrietyDuration(date);
   const sinceDate = <>Sober since <time dateTime={date}>{sobrietyDateFormat.format(new Date(date))}</time></>;
   if (!units.length) return <p className="text-center">{sinceDate}</p>;
 
   return (
     <section className="panel">
-      <Heading className="text-sm font-semibold text-muted">Time sober</Heading>
       <ul className="my-3 grid auto-cols-fr grid-flow-col divide-x divide-border text-center">
         {units.map(([unit, value]) => (
           <li key={unit}>
