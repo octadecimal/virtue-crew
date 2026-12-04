@@ -1,5 +1,5 @@
 import { Mail, MessageCircle, Phone } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link, type LinkProps } from 'react-router-dom';
 import { requireJson, useAction, useResource } from './api';
 import type { ApiRequest } from './api';
@@ -128,6 +128,7 @@ function ContactSharing({ person, contactSharing, heading: Heading, api, viewerI
   contactSharing: ContactGrants; heading: NonNullable<CrewProfileDetailsProps['heading']>;
 }) {
   const save = useAction();
+  const [savingField, setSavingField] = useState<typeof contactLabels[number][0]>();
   return (
     <section className="panel crew-profile-sharing">
       <Heading className="mb-3 font-semibold">What I Share</Heading>
@@ -135,8 +136,9 @@ function ContactSharing({ person, contactSharing, heading: Heading, api, viewerI
         const shared = contactSharing[field];
         if (shared === undefined) return null;
         return <Setting key={field} title={`Share my ${label} with ${person.displayName}`}
-          checked={shared} busy={save.pending || refreshing}
+          checked={shared} busy={save.pending || refreshing} pending={save.pending && savingField === field}
           onCheckedChange={next => save.run(async () => {
+            setSavingField(field);
             const updated = requireJson(await api<Member>(`/me/contact-grants/${person.id}/${field}`, {
               method: 'PUT', body: { ownerId: viewerId, shared: next },
             }));
@@ -145,7 +147,7 @@ function ContactSharing({ person, contactSharing, heading: Heading, api, viewerI
             showSaveSuccess('Contact sharing saved.');
           })} />;
       })}
-      {(save.pending || save.error) && <Feedback action={save} />}
+      {save.error && <Feedback action={save} />}
     </section>
   );
 }
@@ -187,7 +189,7 @@ export function CrewProfileDialog({ author, api, viewerId, peerId, setMember, up
         </div>
         <Button variant="quiet" className="shrink-0" onClick={() => dialog.current?.close()}>Close</Button>
       </div>
-      {error && <RequestError onRetry={errorStatus === 404 ? undefined : refresh}>{error}</RequestError>}
+      {error && <RequestError onRetry={errorStatus === 404 ? undefined : refresh} pending={refreshing}>{error}</RequestError>}
       {!data && !error && <Loading />}
       {profile && (
         <>

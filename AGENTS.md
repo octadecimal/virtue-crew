@@ -7,8 +7,11 @@ allowed for scripts, but prefer TypeScript where appropriate.
 
 Use the shared `SaveToast` and `showSaveSuccess` pattern for transient
 confirmations after a successful save or other user-initiated change. Keep
-pending states, errors, retry controls, and persistent status or instructions
-inline where they apply.
+errors, retry controls, and persistent status or instructions inline.
+
+Show pending work with a spinner inside the existing control or in a fixed
+slot. Preserve labels, dimensions, and existing content while requests are
+pending, and disable actions that depend on fresh data.
 
 # CI and merge workflow
 

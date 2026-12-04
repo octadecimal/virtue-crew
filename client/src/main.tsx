@@ -65,7 +65,7 @@ function App() {
     }
   }, [setMember]);
   const loadSession = useCallback(async (signal?: AbortSignal) => {
-    session.merge({ loading: true, error: '' });
+    session.loading.set(true);
     try {
       const member = await request<Member>('/me', { signal });
       if (!signal?.aborted) {
@@ -99,8 +99,7 @@ function App() {
     return (
       <main className="auth-page">
         <Brand />
-        {loading && <Loading />}
-        {error && <RequestError onRetry={() => loadSession()}>{error}</RequestError>}
+        {error ? <RequestError onRetry={() => loadSession()} pending={loading}>{error}</RequestError> : <Loading />}
       </main>
     );
   }
@@ -453,7 +452,7 @@ function CrewMember() {
       <Link to="/crew" className="back-link"><span aria-hidden="true" className="mr-1">←</span>Back to Crew</Link>
       {error && <>
         <Intro title="Crew profile" />
-        <RequestError onRetry={refresh}>{error}</RequestError>
+        <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>
       </>}
       {!data && !error && <Loading />}
       {data && !error && (

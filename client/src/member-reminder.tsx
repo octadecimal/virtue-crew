@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { useAction, useResource, type ApiRequest } from './api';
-import { automaticDialogBlockers, Button } from './ui';
+import { automaticDialogBlockers, Button, Spinner } from './ui';
 
 export type ReminderKind = 'schedule' | 'notifications';
 type Reminder = { id: number; kind: ReminderKind; memberId: number };
@@ -30,6 +30,7 @@ export function MemberReminder({ api, memberId, focusContent }: { api: ApiReques
   const shownId = useRef<number>();
   const followed = useRef(false);
   const action = useAction();
+  const [following, setFollowing] = useState(false);
   const navigate = useNavigate();
   const candidate = !refreshing && data?.reminder?.memberId === memberId ? data.reminder : null;
 
@@ -75,6 +76,7 @@ export function MemberReminder({ api, memberId, focusContent }: { api: ApiReques
 
   function acknowledge(reminder: Reminder, next?: string) {
     void action.run(async () => {
+      setFollowing(Boolean(next));
       await api(`/me/reminders/${reminder.id}`, { method: 'DELETE' });
       followed.current = Boolean(next);
       setActive(null);
@@ -93,14 +95,14 @@ export function MemberReminder({ api, memberId, focusContent }: { api: ApiReques
           <Dialog.Title asChild><h2 className="pr-10">{title}</h2></Dialog.Title>
           <Dialog.Description className="subtitle mt-2">{description}</Dialog.Description>
           <Dialog.Close asChild>
-            <button type="button" aria-label="Close reminder" disabled={action.pending}
+            <button type="button" aria-label="Close reminder" disabled={action.pending} aria-busy={(action.pending && !following) || undefined}
               className="absolute right-2 top-2 grid size-10 place-items-center rounded-lg bg-transparent text-muted hover:text-foreground">
-              <X size={20} aria-hidden="true" />
+              {action.pending && !following ? <Spinner /> : <X size={20} aria-hidden="true" />}
             </button>
           </Dialog.Close>
           {action.error && <p role="alert" className="mt-3 text-error">{action.error}</p>}
           <div className="dialog-actions">
-            <Button disabled={action.pending} onClick={() => acknowledge(active, destination)}>{label}</Button>
+            <Button disabled={action.pending} pending={action.pending && following} onClick={() => acknowledge(active, destination)}>{label}</Button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

@@ -17,7 +17,7 @@ import { useReminderDismissal } from './reminders';
 import { InstallReminder, useInstallReminder } from './install-reminder';
 import { photoPrefix, photoTypes } from './profile-photo';
 import { dateRange, localTimestamp } from './time.ts';
-import { Avatar, Button, ConfirmAction, Feedback, Loading, openDialogs, RequestError, useSaveToast } from './ui';
+import { Avatar, Button, ConfirmAction, Feedback, Loading, openDialogs, RequestError, Spinner, useSaveToast } from './ui';
 
 const pageSize = 50;
 const maxMessageLength = 2000;
@@ -403,8 +403,10 @@ export function Chat() {
           refresh={refreshCrew} onClose={() => setSearchMembers(false)} />}
         {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       </div>
-      <div className="panel chat-surface">
-        {!connected && <p className="hint" role="status">Reconnecting to chat…</p>}
+      <div className="relative panel chat-surface">
+        {!connected && <span className="pointer-events-none absolute right-3 top-3 z-10" role="status">
+          <Spinner /><span className="sr-only">Reconnecting to chat…</span>
+        </span>}
         {!announcement && <ChatReminder api={chatApi} member={member} onDismiss={focusContent} showActionsHint={showActionsHint}
           dismissActionsHint={dismissActionsHint} />}
         <Outlet context={{ api: chatApi, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId: memberId,
@@ -544,10 +546,10 @@ function ChatPollForm({ createPoll, onClose }: { createPoll: CreatePoll; onClose
       <p className="hint" id={visibilityHint}>When unchecked, results appear when the poll closes.</p>
       <p className="hint">Individual votes aren’t shown to other members.</p>
       {duplicate && <p className="text-error" role="status">Poll options must be distinct.</p>}
-      {action.error && <Feedback action={action} showPending={false} />}
+      {action.error && <Feedback action={action} />}
       <div className="dialog-actions">
         <Button variant="quiet" disabled={action.pending} onClick={close}>Cancel</Button>
-        <Button type="submit" disabled={!valid || action.pending}>{action.pending ? 'Creating…' : 'Create Poll'}</Button>
+        <Button type="submit" disabled={!valid || action.pending} pending={action.pending}>Create Poll</Button>
       </div>
     </form>
   )}</ChatChoiceDialog>;
@@ -583,9 +585,9 @@ function ChatMeetupPicker({ api, shareMeetup, onClose }: { api: ApiRequest; shar
       <label className="field">Search Meetups
         <input autoFocus className="control" type="search" value={query} readOnly={action.pending} onChange={event => setQuery(event.target.value)} />
       </label>
-      {refreshing ? <Loading /> : error ? <RequestError onRetry={refresh}>{error}</RequestError>
+      {error ? <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError> : !data ? <Loading />
         : !matches.length ? <p className="text-muted" role="status">{upcoming.length ? 'No meetups found.' : 'No upcoming meetups.'}</p>
-        : <fieldset disabled={action.pending} className="chat-choices my-0 p-1" aria-label="Upcoming meetups">
+        : <fieldset disabled={action.pending || refreshing} className="chat-choices my-0 p-1" aria-label="Upcoming meetups">
           {matches.map(meetup => (
             <label key={meetup.id} className="chat-meetup-choice">
               <input type="radio" name="meetup" checked={selected === meetup.id} onChange={() => setSelected(meetup.id)} />
@@ -604,8 +606,8 @@ function ChatMeetupPicker({ api, shareMeetup, onClose }: { api: ApiRequest; shar
       {action.error && <p className="text-error" role="alert">{action.error}</p>}
       <div className="dialog-actions mt-0">
         <Button variant="quiet" disabled={action.pending} onClick={close}>Cancel</Button>
-        <Button type="submit" disabled={meetupId === undefined || refreshing || Boolean(error) || action.pending}>
-          {action.pending ? 'Sharing…' : 'Share to Chat'}
+        <Button type="submit" pending={Boolean(data && refreshing) || action.pending} disabled={meetupId === undefined || refreshing || Boolean(error) || action.pending}>
+          Share to Chat
         </Button>
       </div>
     </form>
@@ -1229,10 +1231,10 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     if (!signal || cursor === null) return;
     pause();
     setLoadingOlder(true);
-    setOlderError('');
     try {
       const page = await readPage(`?before=${cursor}`, signal);
       if (signal.aborted) return;
+      setOlderError('');
       rememberOldest();
       oldestId.current = page[0]?.id ?? oldestId.current;
       setMessages(previous => previous ? [...page, ...previous] : page);
@@ -1317,13 +1319,13 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       sendAttempts.set(conversation, attempt);
     }
     setPendingSends(current => new Set(current).add(conversation));
-    setSendError('');
     try {
       // A send can finish after leaving the thread. Only clear the draft that was sent.
       await api(path, { method: 'POST', signal: sendSignal, body: {
         body, photo: photo?.url.slice(photoPrefix.length), replyToId: target, clientId: attempt.clientId,
       } });
       if (sendSignal.aborted) return;
+      setSendError('');
       if (draftEntry) setDrafts(current => {
         if (current.get(conversation) !== draftEntry) return current;
         const next = new Map(current);
@@ -1355,9 +1357,9 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     event.currentTarget.value = '';
     if (!file) return;
     setPreparingPhoto(true);
-    setPhotoError('');
     try {
       setPhoto({ url: await prepareChatPhoto(file), key: Symbol() });
+      setPhotoError('');
     } catch (error) {
       setPhotoError(requestError(error).message);
     } finally {
@@ -1383,8 +1385,8 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
           {!unavailable && syncError && <RequestError onRetry={notify}>{syncError}</RequestError>}
           {meetups.error && <RequestError onRetry={meetups.refresh}>{meetups.error}</RequestError>}
           {!unavailable && !messages && !syncError && <ChatLoading />}
-          {messages && hasOlder && <Button variant="quiet" disabled={loadingOlder} onClick={loadOlder}>
-            {loadingOlder ? 'Loading…' : 'Load older messages'}
+          {messages && hasOlder && <Button variant="quiet" disabled={loadingOlder} pending={loadingOlder} onClick={loadOlder}>
+            Load older messages
           </Button>}
           {messages && olderError && <p className="mt-2 text-error" role="alert">{olderError}</p>}
           {messages && messages.length > 0 && (
@@ -1485,11 +1487,13 @@ function ChatPollCard({ poll, blocked, owned, onChange }: {
   poll: Poll; blocked: boolean; owned: boolean; onChange: (optionId?: number | null) => Promise<void>;
 }) {
   const action = useAction();
+  const [pendingVote, setPendingVote] = useState<number | 'withdraw' | 'close'>();
   const card = useRef<HTMLDivElement>(null);
   const closed = poll.closedAt !== null;
   const { totalVotes: total } = poll;
   const unavailable = blocked || closed || action.pending;
   const change = (optionId?: number | null) => action.run(async () => {
+    setPendingVote(optionId === undefined ? 'close' : optionId === null ? 'withdraw' : optionId);
     await onChange(optionId);
     if ((optionId === undefined || optionId === null) &&
       (document.activeElement === document.body || card.current?.contains(document.activeElement))) card.current?.focus({ preventScroll: true });
@@ -1498,12 +1502,15 @@ function ChatPollCard({ poll, blocked, owned, onChange }: {
     <div className="chat-poll-options">
       {poll.options.map(({ id, label, count }) => {
         const selected = id === poll.selectedOptionId;
-        return <button key={id} type="button" className="chat-poll-option" aria-pressed={selected}
+        const pending = action.pending && pendingVote === id;
+        return <button key={id} type="button" className="chat-poll-option" aria-pressed={selected} data-pending={pending || undefined}
+          aria-busy={pending || undefined}
           aria-label={count === undefined ? label : `${label}, ${count} ${count === 1 ? 'vote' : 'votes'}`} aria-disabled={unavailable || undefined}
           onClick={() => { if (!unavailable && !selected) void change(id); }}>
           {count !== undefined && <span className="chat-poll-bar" aria-hidden="true" style={{ width: `${total ? (count / total) * 100 : 0}%` }} />}
           <span className="chat-poll-label">{selected && <Check aria-hidden="true" />}{label}</span>
           {count !== undefined && <span className="chat-poll-count" aria-hidden="true">{count}</span>}
+          {pending && <Spinner className="pending-spinner" />}
         </button>;
       })}
     </div>
@@ -1511,11 +1518,11 @@ function ChatPollCard({ poll, blocked, owned, onChange }: {
     <div className="chat-poll-footer">
       <span className="hint">{closed && 'Poll Closed · '}{total} {total === 1 ? 'vote' : 'votes'}</span>
       {!closed && !blocked && poll.selectedOptionId !== null &&
-        <Button variant="quiet" disabled={action.pending} onClick={() => void change(null)}>Withdraw Vote</Button>}
+        <Button variant="quiet" disabled={action.pending} pending={action.pending && pendingVote === 'withdraw'} onClick={() => void change(null)}>Withdraw Vote</Button>}
       {!closed && !blocked && owned && <ConfirmAction title="Close Poll?" description="Voting will end and everyone in this conversation will see the results."
-        action={action} confirmLabel="Close Poll" onConfirm={() => void change()}>Close Poll</ConfirmAction>}
+        action={action} pending={action.pending && pendingVote === 'close'} confirmLabel="Close Poll" onConfirm={() => void change()}>Close Poll</ConfirmAction>}
     </div>
-    {action.error && <Feedback action={action} showPending={false} />}
+    {action.error && <Feedback action={action} />}
   </div>;
 }
 
@@ -1557,7 +1564,8 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [reactionError, setReactionError] = useState('');
-  const [reactionPending, setReactionPending] = useState(false);
+  const [pendingReaction, setPendingReaction] = useState<Emoji>();
+  const reactionPending = pendingReaction !== undefined;
   const [viewPhoto, setViewPhoto] = useState(false);
   const photoTrigger = useRef<HTMLButtonElement>(null);
   const active = canEdit && edit ? 'edit' : actionable ? action : null;
@@ -1674,13 +1682,13 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
     const body = edit?.text ?? '';
     if (pending || (editing && ((!body.trim() && !message.photoUrl && message.meetupId === undefined) || body.length > maxMessageLength))) return;
     setPending(true);
-    setError('');
     try {
       if (active === 'report') {
         await report(String(new FormData(event.currentTarget).get('reportReason') ?? ''));
       } else if (editing) await mutate(id, 'PATCH', { body });
       else await mutate(id, 'DELETE', recordReason ? { reason: reason.current?.value } : undefined);
       dialog.current?.close();
+      setError('');
       if (editing) setEdit(current => current?.id === id ? null : current);
       setAction(null);
     } catch (error) {
@@ -1694,16 +1702,16 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
     if (reactionPending || (blocked && !selected)) return;
     const started = interaction.current;
     chip.current = element === document.activeElement ? element : null;
-    setReactionPending(true);
-    setReactionError('');
+    setPendingReaction(emoji);
     try {
       await reactToMessage(id, emoji, selected);
+      setReactionError('');
       if (!element && interaction.current === started) setAction(null);
     } catch (error) {
       if (element && document.activeElement === element && interaction.current === started) open('picker', element);
       setReactionError(requestError(error).message);
     } finally {
-      setReactionPending(false);
+      setPendingReaction(undefined);
     }
   }
 
@@ -1767,7 +1775,7 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
           {error && <div className="text-error" role="alert">{error}</div>}
           <div className="chat-message-form-actions">
             <Button variant="quiet" disabled={pending} onClick={close}>Cancel</Button>
-            <Button type="submit" disabled={pending || (!edit.text.trim() && !message.photoUrl && message.meetupId === undefined)}>{pending ? 'Saving…' : 'Save'}</Button>
+            <Button type="submit" pending={pending} disabled={pending || (!edit.text.trim() && !message.photoUrl && message.meetupId === undefined)}>Save</Button>
           </div>
         </form>
       ) : deletedAt ? <p className="chat-message-tombstone">Message Deleted</p>
@@ -1791,10 +1799,12 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
           {groups.map(({ emoji, label, members, selected }) => (
             <button key={emoji} type="button" aria-label={`${label}, ${members.length} ${members.length === 1 ? 'reaction' : 'reactions'}`}
               title={members.map(member => member.displayName).join(', ')}
+              data-pending={pendingReaction === emoji || undefined} aria-busy={pendingReaction === emoji || undefined}
               aria-pressed={selected} aria-disabled={reactionPending || (blocked && !selected) || undefined}
               onFocus={event => { chip.current = event.currentTarget; }}
               onClick={event => void toggleReaction(emoji, selected, event.currentTarget)}>
               <span aria-hidden="true">{emoji}</span> {members.length}
+              {pendingReaction === emoji && <Spinner className="pending-spinner" />}
             </button>
           ))}
         </div>
@@ -1824,8 +1834,10 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
                 const selected = groups.some(group => group.emoji === emoji && group.selected);
                 return (
                   <button key={emoji} type="button" aria-label={label} aria-pressed={selected}
+                    data-pending={pendingReaction === emoji || undefined} aria-busy={pendingReaction === emoji || undefined}
                     aria-disabled={reactionPending || (blocked && !selected) || undefined} onClick={() => void toggleReaction(emoji, selected)}>
                     <span aria-hidden="true">{emoji}</span>
+                    {pendingReaction === emoji && <Spinner className="pending-spinner" />}
                   </button>
                 );
               })}
@@ -1858,13 +1870,13 @@ function ChatMessage({ message, rowRef, photo, meetup, meetupLoading, viewerId, 
               </label>
               <div className="dialog-actions">
                 {cancel}
-                <Button type="submit" disabled={pending}>{pending ? 'Submitting…' : 'Submit Report'}</Button>
+                <Button type="submit" disabled={pending} pending={pending}>Submit Report</Button>
               </div>
             </form>
           ) : deleting ? (
             <form className="dialog-actions" onSubmit={submit}>
               {cancel}
-              <Button variant="danger" type="submit" disabled={pending}>{pending ? 'Deleting…' : 'Delete message'}</Button>
+              <Button variant="danger" type="submit" disabled={pending} pending={pending}>Delete message</Button>
             </form>
           ) : (
             <>
@@ -2231,7 +2243,7 @@ function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, atta
         if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
       }}>
         <Button ref={actionsButton} variant="quiet" aria-label="Chat actions" title="Chat actions" aria-expanded={menuOpen}
-          aria-controls={menuOpen ? actionsId : undefined} disabled={sending || preparingPhoto} onClick={() => setMenuOpen(!menuOpen)}>
+          aria-controls={menuOpen ? actionsId : undefined} pending={preparingPhoto} disabled={sending || preparingPhoto} onClick={() => setMenuOpen(!menuOpen)}>
           <Plus aria-hidden="true" />
         </Button>
         {menuOpen && <div id={actionsId} className="chat-composer-menu">
@@ -2302,7 +2314,7 @@ function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, atta
           </ul>
         )}
       </div>
-      <Button type="submit" aria-label={sending ? 'Sending…' : 'Send'} title={sending ? 'Sending…' : 'Send'}
+      <Button type="submit" aria-label="Send" title="Send" pending={sending}
         disabled={(!hasDraft && !photo) || sending || preparingPhoto}><Send aria-hidden="true" /></Button>
       {error && <p className="col-span-full text-error" role="alert">{error}</p>}
     </form>

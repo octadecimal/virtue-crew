@@ -112,7 +112,7 @@ export function TimeZonePrompt({ api, member, setMember, crew, showSaveSuccess, 
     {action.error && <p role="alert" className="mt-3 text-error">{action.error}</p>}
     <div className="dialog-actions">
       <Button variant="quiet" disabled={action.pending} onClick={keep}>Keep my time zone</Button>
-      <Button disabled={action.pending} onClick={update}>Update time zone</Button>
+      <Button disabled={action.pending} pending={action.pending} onClick={update}>Update time zone</Button>
     </div>
   </dialog>;
 }

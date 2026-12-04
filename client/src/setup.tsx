@@ -207,11 +207,13 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
 
   const photoAction = useAction();
   const [draftPhoto, setDraftPhoto] = useState<string | null>();
+  const [skipping, setSkipping] = useState(false);
   const pending = save.pending || photoAction.pending || notifications.action.pending || notifications.timingSaving;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
+    setSkipping(false);
     save.run(() => {
       const values = Object.fromEntries((fieldsForStep[step] ?? []).map((key) => [key, form[key].get({ noproxy: true })]));
       const changes = profileChanges(values, initial);
@@ -269,9 +271,12 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
         <div className="setup-actions">
           <Button variant="quiet" disabled={pending || step === 1} onClick={back}>Back</Button>
           <div className="ml-auto flex flex-wrap justify-end gap-2">
-            {typeof step === 'number' && [4, 5, 6].includes(step) && <Button variant="quiet" disabled={pending}
-              onClick={() => save.run(() => advance({}, step === 4 ? true : undefined))}>Skip for now</Button>}
-            <Button type="submit" form={setupFormId} disabled={pending || (step === 4 && !availability.data)}>
+            {typeof step === 'number' && [4, 5, 6].includes(step) && <Button variant="quiet" disabled={pending} pending={save.pending && skipping}
+              onClick={() => {
+                setSkipping(true);
+                void save.run(() => advance({}, step === 4 ? true : undefined)).finally(() => setSkipping(false));
+              }}>Skip for now</Button>}
+            <Button type="submit" form={setupFormId} pending={save.pending && !skipping} disabled={pending || (step === 4 && !availability.data)}>
               {finished ? 'Finish setup' : 'Continue'}
             </Button>
           </div>
