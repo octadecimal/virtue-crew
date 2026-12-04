@@ -599,7 +599,7 @@ function MemberPicker({ peers, crew, memberIds, disabled, onToggle, onDone }: Me
               )}
             </div>
           ))}
-          {!matches.length && <p className="hint" role="status">{peers.length ? 'No matching members.' : 'No other members yet.'}</p>}
+          {!matches.length && <p className="empty-state" role="status">{peers.length ? 'No matching members. Try a different name.' : 'No other members yet.'}</p>}
         </div>
       )}
       <Button className="mt-2" onClick={onDone}>Done</Button>

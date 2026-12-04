@@ -1,7 +1,7 @@
 import { useDialogViewport } from './dialog-viewport';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as Switch from '@radix-ui/react-switch';
-import { Check, Eye, EyeOff, X } from 'lucide-react';
+import { Check, Ellipsis, Eye, EyeOff, X } from 'lucide-react';
 import { forwardRef, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef, type FocusEvent, type ReactNode } from 'react';
 import { Link, type To } from 'react-router-dom';
 import { version } from '../../package.json';
@@ -181,7 +181,9 @@ export function SaveToast({ notice, onDismiss, aboveProfileSave }: {
 }
 
 export function Loading() {
-  return <p className="mt-6 text-muted" role="status">Loading…</p>;
+  return <p className="my-3 flex items-center gap-2 text-[13px] text-muted" role="status">
+    <Ellipsis size={16} className="shrink-0 text-primary" aria-hidden="true" />Loading…
+  </p>;
 }
 
 export function RequestError({ children, onRetry }: { children: ReactNode; onRetry?: () => void }) {
