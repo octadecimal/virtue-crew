@@ -358,21 +358,22 @@ function Users() {
           <table className="admin-users-table">
             <thead><tr>
               <th scope="col">Username</th>
-              <th scope="col" className="min-w-28">Display name</th>
-              <th scope="col" className="min-w-28">Last active</th>
+              <th scope="col">Display name</th>
+              <th scope="col">Last active</th>
               <th scope="col">Role</th>
+              <th scope="col">Deactivated</th>
               <th scope="col" title="Eligible devices with notifications enabled">Push devices</th>
               <th scope="col">Schedule set</th>
               {notificationColumns.map(([category, label]) => <th key={category} scope="col">{label}</th>)}
             </tr></thead>
             <tbody>{data.map(user => <tr key={user.id}>
               <th scope="row">
-                <span className="block w-24 [overflow-wrap:anywhere] sm:w-32">{user.username}</span>
-                {!user.active && <span className="hint block">Deactivated</span>}
+                <span className="block max-w-32 truncate sm:max-w-40" title={user.username}>{user.username}</span>
               </th>
-              <td className="max-w-40 [overflow-wrap:anywhere]">{user.displayName}</td>
+              <td>{user.displayName}</td>
               <td>{user.lastActiveAt ? localTimestamp(user.lastActiveAt) : 'No activity recorded'}</td>
               <td>{user.isAdmin ? 'Admin' : 'Member'}</td>
+              <UserStatusCell enabled={!user.active} />
               <td>{user.pushDeviceCount}</td>
               <UserStatusCell enabled={user.scheduleSet} />
               {notificationColumns.map(([category]) => <UserStatusCell key={category}

@@ -1310,7 +1310,7 @@
   }
 
   .admin-users-scroll {
-    @apply relative mt-2 max-w-full overflow-x-auto overscroll-x-contain;
+    @apply relative mt-2 max-h-[70dvh] max-w-full overflow-auto overscroll-x-contain;
   }
 
   .admin-users-table {
@@ -1318,15 +1318,23 @@
   }
 
   .admin-users-table :is(th, td) {
-    @apply p-2;
+    @apply whitespace-nowrap p-2;
   }
 
-  .admin-users-table tbody tr > * {
+  .admin-users-table tbody tr + tr > * {
     @apply border-t border-border;
+  }
+
+  .admin-users-table thead th {
+    @apply sticky top-0 z-[2] border-b border-border bg-background;
   }
 
   .admin-users-table th:first-child {
     @apply sticky left-0 z-[1] border-r border-border bg-background;
+  }
+
+  .admin-users-table thead th:first-child {
+    @apply z-[3];
   }
 
   .admin-users-yes {

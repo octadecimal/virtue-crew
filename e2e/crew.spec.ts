@@ -6278,29 +6278,49 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
   }
 });
 
-app('admin Users pins usernames while the schedule and notification columns scroll within the page', async ({ app, page }) => {
+app('admin Users pins both headers and usernames while single-line rows scroll within the page', async ({ app, page }) => {
   const { origin } = app;
-  const longUsername = 'abcdefghijklmnopqrstuvwxyz123456';
+  const longUsername = 'W'.repeat(32);
+  const displayName = 'A display name that stays on one line even in a narrow Users table';
+  const membersUrl = `${origin}/api/admin/members`;
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(`${origin}/login`);
   await signIn(page, username);
   await expect(page.getByRole('link', { name: 'Virtue Crew' })).toBeVisible();
-  await expect(await page.request.post(`${origin}/api/admin/members`, {
-    data: { username: longUsername, displayName: 'No Schedule', password },
-  })).toBeOK();
+  const created = await page.request.post(membersUrl, { data: { username: longUsername, displayName, password } });
+  await expect(created).toBeOK();
+  type TableMember = { id: number; username: string };
+  const members: TableMember[] = await (await page.request.get(membersUrl)).json();
+  const inactive = members.find(member => member.username === longUsername);
+  assert.ok(inactive);
+  await expect(await page.request.patch(`${membersUrl}/${inactive.id}`, { data: { active: false } })).toBeOK();
   await expect(await page.request.put(`${origin}/api/me/availability`, {
     data: { windows: [], weekly: [{ days: [1], start: '09:00', end: '12:00', exceptions: [] }] },
   })).toBeOK();
+  await page.route(membersUrl, async route => {
+    const response = await route.fetch();
+    const members: TableMember[] = await response.json();
+    const deactivated = members.find(member => member.username === longUsername);
+    assert.ok(deactivated);
+    await route.fulfill({ json: [...members, ...Array.from({ length: 30 }, (_, index) => ({
+      ...deactivated, id: 10_000 + index, username: `scroll-test-${index}`,
+    }))] });
+  });
 
   await page.goto(`${origin}/admin/users`);
   const table = page.getByRole('table');
   const headers = table.getByRole('columnheader');
   await expect(headers).toHaveText([
-    'Username', 'Display name', 'Last active', 'Role', 'Push devices', 'Schedule set',
+    'Username', 'Display name', 'Last active', 'Role', 'Deactivated', 'Push devices', 'Schedule set',
     'Direct messages', 'Crew chat', 'Announcements', 'Mentions',
     'Reactions', 'Invitations', 'Time votes', 'Meetup updates', 'RSVPs', 'Starting soon', 'Daily check-in',
   ]);
-  const schedule = (name: string) => table.getByRole('row').filter({ hasText: name }).getByRole('cell').nth(4);
+  const cells = (name: string) => table.getByRole('row').filter({ has: page.getByRole('rowheader', { name, exact: true }) }).getByRole('cell');
+  await expect(cells(longUsername).nth(3)).toHaveAccessibleName('Yes');
+  await expect(cells(longUsername).nth(3)).toHaveCSS('background-color', 'rgb(209, 213, 219)');
+  await expect(cells(username).nth(3)).toHaveAccessibleName('No');
+  await expect(cells(username).nth(3)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  const schedule = (name: string) => cells(name).nth(5);
   await expect(schedule(username)).toHaveAccessibleName('Yes');
   await expect(schedule(username)).toHaveCSS('background-color', 'rgb(209, 213, 219)');
   expect((await schedule(username).getByText('Yes', { exact: true }).boundingBox())?.width ?? 0).toBeLessThanOrEqual(1);
@@ -6311,19 +6331,30 @@ app('admin Users pins usernames while the schedule and notification columns scro
   const scroller = page.getByRole('region', { name: 'Users table' });
   const usernameHeader = headers.first();
   const rowHeader = table.getByRole('rowheader', { name: longUsername });
+  await expect(rowHeader).toHaveText(longUsername);
+  await expect(rowHeader.getByText(longUsername)).toHaveAttribute('title', longUsername);
+  for (const cell of [rowHeader, cells(longUsername).first(), headers.last()]) {
+    await expect(cell).toHaveCSS('white-space', 'nowrap');
+  }
   const pinned = await boundingBox(rowHeader);
   const last = await boundingBox(headers.last());
-  await expect(table.getByRole('row', { name: new RegExp(longUsername) }).getByRole('cell', { name: 'No Schedule' })).toBeVisible();
+  await expect(cells(longUsername).first()).toHaveText(displayName);
   expect(pinned.width).toBeLessThan(160);
   await scroller.press('ArrowRight');
   await expect.poll(() => scroller.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
-  expect(await scroller.evaluate(element => {
+  const scrollerTop = (await boundingBox(scroller)).y;
+  const scroll = await scroller.evaluate(element => {
     element.scrollLeft = element.scrollWidth;
-    return element.scrollLeft;
-  })).toBeGreaterThan(0);
+    element.scrollTop = element.scrollHeight;
+    return { left: element.scrollLeft, top: element.scrollTop };
+  });
+  expect(scroll.left).toBeGreaterThan(0);
+  expect(scroll.top).toBeGreaterThan(0);
   expect((await boundingBox(headers.last())).x).toBeLessThan(last.x);
+  expect((await boundingBox(headers.last())).y).toBeCloseTo(scrollerTop);
   expect((await boundingBox(usernameHeader)).x).toBeCloseTo(pinned.x);
-  expect((await boundingBox(rowHeader)).x).toBeCloseTo(pinned.x);
+  expect((await boundingBox(usernameHeader)).y).toBeCloseTo(scrollerTop);
+  expect((await boundingBox(table.getByRole('rowheader', { name: 'scroll-test-29' }))).x).toBeCloseTo(pinned.x);
 });
 
 app('an admin can check notification status and queue a test from a member card', async ({ app, page }) => {
@@ -6347,11 +6378,11 @@ app('an admin can check notification status and queue a test from a member card'
 
   await page.goto(`${origin}/admin/users`);
   const targetCells = page.getByRole('row', { name: /test-target/ }).getByRole('cell');
-  await expect(targetCells.nth(3)).toHaveText('2');
-  await expect(targetCells.nth(5)).toHaveAccessibleName('Yes');
-  await expect(targetCells.nth(5)).toHaveCSS('background-color', 'rgb(209, 213, 219)');
-  await expect(targetCells.nth(6)).toHaveAccessibleName('No');
-  await expect(targetCells.nth(6)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(targetCells.nth(4)).toHaveText('2');
+  await expect(targetCells.nth(6)).toHaveAccessibleName('Yes');
+  await expect(targetCells.nth(6)).toHaveCSS('background-color', 'rgb(209, 213, 219)');
+  await expect(targetCells.nth(7)).toHaveAccessibleName('No');
+  await expect(targetCells.nth(7)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(targetCells.last()).toHaveAccessibleName('Yes');
   await expect(page.getByRole('row', { name: /e2e-admin/ }).getByRole('cell', { name: 'Yes', exact: true })).toHaveCount(0);
 
