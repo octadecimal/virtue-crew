@@ -1237,6 +1237,14 @@
     @apply h-11 min-h-[44px] w-11 min-w-[44px] shrink-0 justify-center border-0 bg-transparent p-0 text-muted;
   }
 
+  .chat-meetup-card .rsvp-options {
+    @apply grid grid-cols-3;
+  }
+
+  .chat-meetup-card .rsvp-option {
+    @apply h-[36px] min-h-[36px] w-full min-w-0;
+  }
+
   .rsvp-detail-options {
     @apply mt-2 grid grid-cols-3 gap-2;
   }
@@ -1256,7 +1264,7 @@
     }
   }
 
-  .rsvp-detail-option[aria-pressed="true"] {
+  .rsvp-detail-option[aria-pressed="true"], .chat-meetup-card .rsvp-option[aria-pressed="true"] {
     @apply border-current text-background ring-1 ring-foreground;
     background-color: var(--rsvp-color);
   }

@@ -1611,12 +1611,23 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   const choices = ['Yes', 'Maybe', 'No'];
   const option = (share: number, label: string) => replies.nth(share).getByRole('button', { name: label, exact: true });
   const cardLinkBounds = await boundingBox(cards.last());
+  const buttonBounds = [];
   for (const label of choices) {
     const button = option(1, label);
     await expect(button).toHaveText('');
     const bounds = await boundingBox(button);
     expect(bounds.y).toBeGreaterThanOrEqual(cardLinkBounds.y + cardLinkBounds.height);
+    buttonBounds.push(bounds);
   }
+  const [yes, maybe, no] = buttonBounds;
+  expect(yes.x).toBeCloseTo(cardLinkBounds.x, 0);
+  expect(no.x + no.width).toBeCloseTo(cardLinkBounds.x + cardLinkBounds.width, 0);
+  expect(maybe.width).toBeCloseTo(yes.width, 0);
+  expect(no.width).toBeCloseTo(yes.width, 0);
+  expect(maybe.y).toBeCloseTo(yes.y, 0);
+  expect(no.y).toBeCloseTo(yes.y, 0);
+  expect(yes.height).toBeGreaterThanOrEqual(24);
+  expect(yes.height).toBeLessThan(44);
   const expectReply = async (selected: string | null) => {
     for (const label of choices) {
       for (const share of [0, 1]) {
@@ -1628,6 +1639,17 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   await expectReply(null);
   await option(0, 'Yes').click();
   await expectReply('Yes');
+
+  await using details = await peer.newPage();
+  await details.goto(`${origin}/meetups/${id}`);
+  const detailYes = details.getByRole('button', { name: 'Yes', exact: true });
+  await expect(detailYes).toHaveAttribute('aria-pressed', 'true');
+  const detailStyle = await detailYes.evaluate(button => {
+    const { backgroundColor, color } = getComputedStyle(button);
+    return { backgroundColor, color };
+  });
+  await expect(option(0, 'Yes')).toHaveCSS('background-color', detailStyle.backgroundColor);
+  await expect(option(0, 'Yes')).toHaveCSS('color', detailStyle.color);
 
   const conflict = 'The proposed time changed. Refresh and try again.';
   const { promise: holdReply, resolve: releaseReply } = Promise.withResolvers<void>();

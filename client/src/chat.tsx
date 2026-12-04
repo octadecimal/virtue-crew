@@ -1465,7 +1465,7 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending }: {
           <span className="text-link">{meetup.proposedStart && !meetup.confirmedStart ? 'View Meetup / RSVP' : 'View Meetup'}</span>
         </div>
       </Link>
-      {canReply && <div className="mt-2 border-t border-border pl-[26px]">
+      {canReply && <div className="mt-2 border-t border-border">
         <RsvpControls meetup={meetup} resource={resource} compact pending={replyPending} />
       </div>}
     </div>
