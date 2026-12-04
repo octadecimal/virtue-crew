@@ -6142,7 +6142,10 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     await admin.setViewportSize({ width: 1280, height: 720 });
     const crewLink = admin.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Crew', exact: true });
     const main = admin.getByRole('main');
-    await expect(main.getByText(version, { exact: true })).toBeVisible();
+    const headerVersion = admin.getByRole('banner').getByRole('button', { name: /^Open changelog, version / });
+    await expect(headerVersion).toBeVisible();
+    await expect(headerVersion).toHaveText(version);
+    await expect(main.getByText(version, { exact: true })).toHaveCount(0);
     await crewLink.click();
     await expect(main.getByText('1 member', { exact: true })).toBeVisible();
     await admin.goBack();
@@ -6173,7 +6176,8 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     await expect(newUser).toContainText('Member');
     await expect(table.getByRole('row').filter({ hasText: username })).toContainText('Admin');
     await expect(admin).toHaveURL(`${app.origin}/admin/users`);
-    await expect(main.getByText(version, { exact: true })).toBeVisible();
+    await expect(headerVersion).toBeVisible();
+    await expect(main.getByText(version, { exact: true })).toHaveCount(0);
     await tabs.getByRole('link', { name: 'Developer' }).click();
     await expect(admin).toHaveURL(`${app.origin}/admin/developer`);
     const signInUser = async () => {
@@ -6331,6 +6335,11 @@ app('admin Users pins both headers and usernames while single-line rows scroll w
   const scroller = page.getByRole('region', { name: 'Users table' });
   const usernameHeader = headers.first();
   const rowHeader = table.getByRole('rowheader', { name: longUsername });
+  for (const cell of [usernameHeader, rowHeader, headers.nth(1), cells(longUsername).first()]) {
+    await expect(cell).toHaveCSS('border-right-width', '1px');
+    await expect(cell).toHaveCSS('border-right-color', 'rgb(59, 59, 59)');
+  }
+  await expect(headers.last()).toHaveCSS('border-right-width', '0px');
   await expect(rowHeader).toHaveText(longUsername);
   await expect(rowHeader.getByText(longUsername)).toHaveAttribute('title', longUsername);
   for (const cell of [rowHeader, cells(longUsername).first(), headers.last()]) {

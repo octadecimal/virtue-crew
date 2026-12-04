@@ -14,7 +14,7 @@ import { isAndroid, urls } from './native';
 import { revealNavigationLink } from './navigation.ts';
 import type { NotificationCategory } from './notifications';
 import { localTimestamp } from './time.ts';
-import { AppVersion, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui';
+import { Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
 const invitationMessage = 'You’re invited to join Virtue Crew! It’s a private, invite-only group for those of us in recovery who are at Virtue now or have spent time there.\n\nIt’s a place to stay in touch, plan get-togethers, and keep showing up for each other. We’d love to have you!';
 const notificationColumns = Object.entries({
@@ -97,7 +97,6 @@ export function Admin({ section }: { section: AdminSectionName }) {
       {section === 'activity' && <ActivityLog />}
       {section === 'reports' && <Reports />}
       {(section === 'invites' || section === 'members') && <AdminSection key={section} section={section} />}
-      <AppVersion className="mt-6" />
     </>
   );
 }

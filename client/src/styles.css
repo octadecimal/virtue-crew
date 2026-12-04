@@ -1311,7 +1311,7 @@
 
   .admin-users-scroll {
     @apply relative mt-2 max-w-full overflow-auto overscroll-x-contain;
-    /* Leave room for the app header and footer when the page scrolls to the bottom. */
+    /* Leave room for the app header and bottom spacing when the page scrolls to the bottom. */
     max-height: calc(min(70dvh, 100dvh - 16rem) / var(--shell-zoom, 1));
   }
 
@@ -1323,6 +1323,10 @@
     @apply whitespace-nowrap p-2;
   }
 
+  .admin-users-table :is(th, td):not(:last-child) {
+    @apply border-r border-border;
+  }
+
   .admin-users-table tbody tr + tr > * {
     @apply border-t border-border;
   }
@@ -1332,7 +1336,7 @@
   }
 
   .admin-users-table th:first-child {
-    @apply sticky left-0 z-[1] border-r border-border bg-background;
+    @apply sticky left-0 z-[1] bg-background;
   }
 
   .admin-users-table thead th:first-child {
