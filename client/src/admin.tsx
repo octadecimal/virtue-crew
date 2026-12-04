@@ -2,7 +2,7 @@ import { useDialogViewport } from './dialog-viewport';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useHookstate } from '@hookstate/core';
-import { SquareCheck } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { NavLink, useOutletContext } from 'react-router-dom';
 import type { ReminderKind } from './member-reminder';
 import { ActivityLog } from './activity-log';
@@ -341,7 +341,7 @@ function CreateUser() {
 function UserStatusCell({ enabled, className }: { enabled: boolean; className?: string }) {
   const status = enabled ? 'Yes' : 'No';
   return <td className={className} title={status}>
-    {enabled && <SquareCheck className="size-4 text-success" aria-hidden="true" />}
+    {enabled && <Check className="mx-auto size-4 text-success" aria-hidden="true" />}
     <span className="sr-only">{status}</span>
   </td>;
 }

@@ -6341,13 +6341,23 @@ app('admin Users pins both headers and usernames while single-line rows scroll w
   }
   await expectNotificationWidths();
   const cells = (name: string) => table.getByRole('row').filter({ has: page.getByRole('rowheader', { name, exact: true }) }).getByRole('cell');
-  await expect(cells(longUsername).nth(3)).toHaveAccessibleName('Yes');
-  await expect(cells(longUsername).nth(3).locator('svg')).toBeVisible();
+  const deactivatedCell = cells(longUsername).nth(3);
+  await expect(deactivatedCell).toHaveAccessibleName('Yes');
+  await expect(deactivatedCell.locator('svg')).toBeVisible();
   await expect(cells(username).nth(3)).toHaveAccessibleName('No');
   await expect(cells(username).nth(3).locator('svg')).toHaveCount(0);
   const schedule = (name: string) => cells(name).nth(5);
   await expect(schedule(username)).toHaveAccessibleName('Yes');
   await expect(schedule(username).locator('svg')).toBeVisible();
+  async function expectCenteredChecks() {
+    for (const cell of [deactivatedCell, schedule(username)]) {
+      const bounds = await boundingBox(cell);
+      const icon = await boundingBox(cell.locator('svg'));
+      expect(Math.abs(icon.x + icon.width / 2 - (bounds.x + bounds.width / 2))).toBeLessThanOrEqual(1);
+      expect(Math.abs(icon.y + icon.height / 2 - (bounds.y + bounds.height / 2))).toBeLessThanOrEqual(1);
+    }
+  }
+  await expectCenteredChecks();
   expect((await schedule(username).getByText('Yes', { exact: true }).boundingBox())?.width ?? 0).toBeLessThanOrEqual(1);
   await expect(schedule(longUsername)).toHaveAccessibleName('No');
   await expect(schedule(longUsername).locator('svg')).toHaveCount(0);
@@ -6389,6 +6399,7 @@ app('admin Users pins both headers and usernames while single-line rows scroll w
   for (const [width, height] of [[2000, 1157], [1024, 600], [1024, 500]]) {
     await page.setViewportSize({ width, height });
     await expectNotificationWidths();
+    await expectCenteredChecks();
     const desktopScroll = await scroller.evaluate(element => {
       element.scrollLeft = element.scrollWidth;
       element.scrollTop = element.scrollHeight;
@@ -6436,7 +6447,7 @@ app('an admin can check notification status and queue a test from a member card'
   await expect(targetCells.nth(6)).toHaveAccessibleName('Yes');
   const checked = targetCells.nth(6).locator('svg');
   await expect(checked).toBeVisible();
-  await expect(checked).toHaveClass(/lucide-square-check/);
+  await expect(checked).toHaveClass(/(?:^|\s)lucide-check(?:\s|$)/);
   await expect(checked).toHaveCSS('color', 'rgb(143, 215, 163)');
   await expect(checked).toHaveAttribute('aria-hidden', 'true');
   await expect(targetCells.nth(6)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
