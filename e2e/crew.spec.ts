@@ -2500,11 +2500,15 @@ app('chat polls preserve the draft, update privately on each device, and show fi
   await draft.fill('A separate draft');
   await actions.press('Enter');
   const pollAction = page.getByRole('button', { name: 'Create Poll', exact: true });
+  const shareMeetup = page.getByRole('button', { name: 'Share a Meetup', exact: true });
   const upload = page.getByRole('button', { name: 'Upload Image' });
   await expect(pollAction).toBeFocused();
-  expect((await boundingBox(pollAction)).y).toBeLessThan((await boundingBox(upload)).y);
+  expect((await boundingBox(pollAction)).y).toBeLessThan((await boundingBox(shareMeetup)).y);
+  expect((await boundingBox(shareMeetup)).y).toBeLessThan((await boundingBox(upload)).y);
   expect((await boundingBox(upload)).y).toBeLessThan((await boundingBox(actions)).y);
   await pollAction.press('Tab');
+  await expect(shareMeetup).toBeFocused();
+  await shareMeetup.press('Tab');
   await expect(upload).toBeFocused();
   await upload.press('Escape');
   await expect(upload).toBeHidden();

@@ -2222,11 +2222,11 @@ function ChatComposer({ draft, setDraft, photo, setPhoto, send, sending, attachP
           <Button autoFocus variant="quiet" aria-haspopup="dialog" onClick={() => { closeActions(); setChoice('poll'); }}>
             <ChartNoAxesColumn aria-hidden="true" />Create Poll
           </Button>
-          <Button variant="quiet" onClick={() => { closeActions(); attachPhoto(); }}>
-            <ImagePlus aria-hidden="true" />Upload Image
-          </Button>
           <Button variant="quiet" aria-haspopup="dialog" onClick={() => { closeActions(); setChoice('meetup'); }}>
             <CalendarDays aria-hidden="true" />Share a Meetup
+          </Button>
+          <Button variant="quiet" onClick={() => { closeActions(); attachPhoto(); }}>
+            <ImagePlus aria-hidden="true" />Upload Image
           </Button>
         </div>}
       </div>
