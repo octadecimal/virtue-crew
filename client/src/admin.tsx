@@ -358,8 +358,8 @@ function Users() {
         <div className="admin-users-scroll" role="region" aria-label="Users table" tabIndex={0}>
           <table className="admin-users-table">
             <thead><tr>
-              <th scope="col">Username</th>
               <th scope="col">Display name</th>
+              <th scope="col">Username</th>
               <th scope="col">Last active</th>
               <th scope="col">Role</th>
               <th scope="col">Deactivated</th>
@@ -371,9 +371,9 @@ function Users() {
             </tr></thead>
             <tbody>{data.map(user => <tr key={user.id}>
               <th scope="row">
-                <span className="block max-w-32 truncate sm:max-w-40" title={user.username}>{user.username}</span>
+                <span className="block max-w-32 truncate sm:max-w-40" title={user.displayName}>{user.displayName}</span>
               </th>
-              <td>{user.displayName}</td>
+              <td><span className="block max-w-32 truncate sm:max-w-40" title={user.username}>{user.username}</span></td>
               <td>{user.lastActiveAt ? localTimestamp(user.lastActiveAt) : 'No activity recorded'}</td>
               <td>{user.isAdmin ? 'Admin' : 'Member'}</td>
               <UserStatusCell enabled={!user.active} />

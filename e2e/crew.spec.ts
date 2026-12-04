@@ -6412,7 +6412,7 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
   }
 });
 
-app('admin Users pins both headers and usernames while single-line rows scroll within the page', async ({ app, page }) => {
+app('admin Users pins display names while single-line rows scroll within the page', async ({ app, page }) => {
   const { origin } = app;
   const longUsername = 'W'.repeat(32);
   const displayName = 'A display name that stays on one line even in a narrow Users table';
@@ -6437,7 +6437,7 @@ app('admin Users pins both headers and usernames while single-line rows scroll w
     const deactivated = members.find(member => member.username === longUsername);
     assert.ok(deactivated);
     await route.fulfill({ json: [...members, ...Array.from({ length: 30 }, (_, index) => ({
-      ...deactivated, id: 10_000 + index, username: `scroll-test-${index}`,
+      ...deactivated, id: 10_000 + index, username: `scroll-test-${index}`, displayName: `scroll-test-${index}`,
     }))] });
   });
 
@@ -6445,7 +6445,7 @@ app('admin Users pins both headers and usernames while single-line rows scroll w
   const table = page.getByRole('table');
   const headers = table.getByRole('columnheader');
   await expect(headers).toHaveText([
-    'Username', 'Display name', 'Last active', 'Role', 'Deactivated', 'Push devices', 'Schedule set',
+    'Display name', 'Username', 'Last active', 'Role', 'Deactivated', 'Push devices', 'Schedule set',
     'DMs', 'Crew chat', 'Announce.', 'Mentions', 'Reactions', 'Invites', 'Time votes', 'Updates', 'RSVPs', 'Reminders', 'Check-ins',
   ]);
   expect(await headers.evaluateAll(elements => elements.slice(7).map(element => element.getAttribute('title')))).toEqual([
@@ -6471,7 +6471,7 @@ app('admin Users pins both headers and usernames while single-line rows scroll w
   }
   await expectNotificationWidths();
   const cells = (name: string) => table.getByRole('row').filter({ has: page.getByRole('rowheader', { name, exact: true }) }).getByRole('cell');
-  const deactivatedCell = cells(longUsername).nth(3);
+  const deactivatedCell = cells(displayName).nth(3);
   await expect(deactivatedCell).toHaveAccessibleName('Yes');
   await expect(deactivatedCell.locator('svg')).toBeVisible();
   await expect(cells(username).nth(3)).toHaveAccessibleName('No');
@@ -6489,26 +6489,26 @@ app('admin Users pins both headers and usernames while single-line rows scroll w
   }
   await expectCenteredChecks();
   expect((await schedule(username).getByText('Yes', { exact: true }).boundingBox())?.width ?? 0).toBeLessThanOrEqual(1);
-  await expect(schedule(longUsername)).toHaveAccessibleName('No');
-  await expect(schedule(longUsername).locator('svg')).toHaveCount(0);
+  await expect(schedule(displayName)).toHaveAccessibleName('No');
+  await expect(schedule(displayName).locator('svg')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
   const scroller = page.getByRole('region', { name: 'Users table' });
-  const usernameHeader = headers.first();
-  const rowHeader = table.getByRole('rowheader', { name: longUsername });
-  for (const cell of [usernameHeader, rowHeader, headers.nth(1), cells(longUsername).first()]) {
+  const displayNameHeader = headers.first();
+  const rowHeader = table.getByRole('rowheader', { name: displayName });
+  for (const cell of [displayNameHeader, rowHeader, headers.nth(1), cells(displayName).first()]) {
     await expect(cell).toHaveCSS('border-right-width', '1px');
     await expect(cell).toHaveCSS('border-right-color', 'rgb(59, 59, 59)');
   }
   await expect(headers.last()).toHaveCSS('border-right-width', '0px');
-  await expect(rowHeader).toHaveText(longUsername);
-  await expect(rowHeader.getByText(longUsername)).toHaveAttribute('title', longUsername);
-  for (const cell of [rowHeader, cells(longUsername).first(), headers.last()]) {
+  await expect(rowHeader).toHaveText(displayName);
+  await expect(rowHeader.getByText(displayName)).toHaveAttribute('title', displayName);
+  for (const cell of [rowHeader, cells(displayName).first(), headers.last()]) {
     await expect(cell).toHaveCSS('white-space', 'nowrap');
   }
   const pinned = await boundingBox(rowHeader);
   const last = await boundingBox(headers.last());
-  await expect(cells(longUsername).first()).toHaveText(displayName);
+  await expect(cells(displayName).first()).toHaveText(longUsername);
   expect(pinned.width).toBeLessThan(160);
   await scroller.press('ArrowRight');
   await expect.poll(() => scroller.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
@@ -6522,8 +6522,8 @@ app('admin Users pins both headers and usernames while single-line rows scroll w
   expect(scroll.top).toBeGreaterThan(0);
   expect((await boundingBox(headers.last())).x).toBeLessThan(last.x);
   expect((await boundingBox(headers.last())).y).toBeCloseTo(scrollerTop);
-  expect((await boundingBox(usernameHeader)).x).toBeCloseTo(pinned.x);
-  expect((await boundingBox(usernameHeader)).y).toBeCloseTo(scrollerTop);
+  expect((await boundingBox(displayNameHeader)).x).toBeCloseTo(pinned.x);
+  expect((await boundingBox(displayNameHeader)).y).toBeCloseTo(scrollerTop);
   expect((await boundingBox(table.getByRole('rowheader', { name: 'scroll-test-29' }))).x).toBeCloseTo(pinned.x);
 
   const mobileNav = page.getByRole('navigation', { name: 'Main navigation' });
@@ -6575,7 +6575,7 @@ app('admin Users pins both headers and usernames while single-line rows scroll w
     expect(desktopScroll.top).toBeGreaterThan(0);
     expect(desktopScroll.page).toBeGreaterThan(0);
     const topbar = await boundingBox(page.getByRole('banner'));
-    for (const header of [usernameHeader, headers.last()]) {
+    for (const header of [displayNameHeader, headers.last()]) {
       const bounds = await boundingBox(header);
       expect(bounds.y).toBeGreaterThanOrEqual(topbar.y + topbar.height);
       expect(bounds.y + bounds.height).toBeLessThanOrEqual(height);
