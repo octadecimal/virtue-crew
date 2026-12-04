@@ -87,7 +87,7 @@ export function CrewProfileDetails({ person, heading: Heading = 'h2', api, viewe
 function SobrietyCard({ date, heading: Heading }: { date: string; heading: 'h2' | 'h3' }) {
   const units = sobrietyDuration(date);
   const sinceDate = <>Sober since <time dateTime={date}>{sobrietyDateFormat.format(new Date(date))}</time></>;
-  if (!units.length) return <p>{sinceDate}</p>;
+  if (!units.length) return <p className="text-center">{sinceDate}</p>;
 
   return (
     <section className="panel">
@@ -100,7 +100,7 @@ function SobrietyCard({ date, heading: Heading }: { date: string; heading: 'h2' 
           </li>
         ))}
       </ul>
-      <p className="border-t border-border pt-3 text-sm text-muted">{sinceDate}</p>
+      <p className="border-t border-border pt-3 text-center text-sm text-muted">{sinceDate}</p>
     </section>
   );
 }
