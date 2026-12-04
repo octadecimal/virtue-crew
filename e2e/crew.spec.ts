@@ -5329,16 +5329,30 @@ app('sobriety privacy saves in Profile and setup, and Crew can open the celebrat
   const api = `${origin}/api`;
   await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(`${origin}/profile`);
-  const date = page.getByLabel('Sobriety date', { exact: true });
-  const show = page.getByRole('checkbox', { name: 'Show my sobriety date on my crew profile' });
-  const celebrate = page.getByRole('checkbox', { name: 'Celebrate my milestones in Crew Chat' });
+  const sobriety = page.getByRole('group', { name: 'Sobriety', exact: true });
+  const contacts = page.getByRole('group', { name: 'Contact details', exact: true });
+  const availability = page.getByRole('group', { name: 'Availability', exact: true });
+  const date = sobriety.getByLabel('Sobriety date', { exact: true });
+  const show = sobriety.getByRole('switch', { name: 'Show my sobriety date on my crew profile' });
+  const celebrate = sobriety.getByRole('switch', { name: 'Celebrate my milestones in Crew Chat' });
+  const callAvailability = { name: 'Show when I’m available to call', exact: true };
+  async function expectSharingGroups() {
+    const contactsTop = (await boundingBox(contacts)).y;
+    expect((await boundingBox(sobriety)).y).toBeLessThan(contactsTop);
+    expect(contactsTop).toBeLessThan((await boundingBox(availability)).y);
+    await expect(contacts.getByLabel('Phone number', { exact: true })).toBeVisible();
+    await expect(contacts.getByLabel('Email address', { exact: true })).toBeVisible();
+    await expect(contacts.getByRole('switch', callAvailability)).toHaveCount(0);
+    await expect(availability.getByRole('switch', callAvailability)).toBeVisible();
+  }
   await expect(date).toHaveCount(0);
   await openProfileTab(page, 'Privacy');
   await expect(date).toBeEmpty();
+  await expectSharingGroups();
   await expect(show).toBeChecked();
   await expect(celebrate).toBeChecked();
   await date.fill('2020-02-29');
-  await celebrate.uncheck();
+  await celebrate.click();
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
 
@@ -5351,12 +5365,13 @@ app('sobriety privacy saves in Profile and setup, and Crew can open the celebrat
     await page.goto(`${origin}/setup`);
     await expect(page.getByRole('heading', { name: 'Choose what you share' })).toBeVisible();
     await expect(date).toHaveValue('2020-02-29');
+    await expectSharingGroups();
     await expect(celebrate).not.toBeChecked();
     const today = new Intl.DateTimeFormat('sv-SE', { timeZone: pacificZone }).format();
     const recent = new Date(Date.parse(today) - 7 * 86_400_000).toISOString().slice(0, 10);
     await date.fill(recent);
-    await show.uncheck();
-    await celebrate.check();
+    await show.click();
+    await celebrate.click();
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Choose what you share' })).toHaveCount(0);
     const mine = await page.request.get(`${api}/me`);
