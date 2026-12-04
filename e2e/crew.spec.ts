@@ -4929,6 +4929,16 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   const headings = ['Chat', 'Meetups', 'Daily Check-in', 'Notification Timing'];
   const groupHeadings = settings.getByRole('heading', { level: 3 });
   await expect(groupHeadings).toHaveText(headings);
+  const timing = settings.getByRole('group', { name: 'Notification Timing' });
+  const timingDivider = timing.locator('h2 + div, h3 + div');
+  const firstSetting = settings.getByRole('group', { name: 'Chat', exact: true }).locator('.setting').first();
+  const [dividerWidth, dividerColor] = await firstSetting.evaluate(node => {
+    const style = getComputedStyle(node);
+    return [style.borderTopWidth, style.borderTopColor];
+  });
+  expect(parseFloat(dividerWidth)).toBeGreaterThan(0);
+  await expect(timingDivider).toHaveCSS('border-top-width', dividerWidth);
+  await expect(timingDivider).toHaveCSS('border-top-color', dividerColor);
   for (const property of ['font-size', 'font-weight', 'color', 'margin-bottom']) {
     const expected = await groupHeadings.first().evaluate((node, property) => getComputedStyle(node).getPropertyValue(property), property);
     for (const heading of (await groupHeadings.all()).slice(1)) await expect(heading).toHaveCSS(property, expected);
@@ -5007,10 +5017,11 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await settings.getByRole('switch', { name: 'Direct messages', exact: true }).click();
   await expect(checked).toHaveCount(10);
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
-  const timing = settings.getByRole('group', { name: 'Notification Timing' });
   await expect(settings.getByRole('button', { name: 'Save Timing' })).toHaveCount(0);
   await expect(settings.getByText(/^This Device ·/)).toHaveCount(0);
   await expect(timing.getByLabel(/Check-in Time/)).toHaveCount(0);
+  await expect(timingDivider).toHaveCSS('border-top-width', dividerWidth);
+  await expect(timingDivider).toHaveCSS('border-top-color', dividerColor);
   await expect(timing.locator('.setting')).toHaveCSS('border-top-width', '0px');
   const quiet = timing.getByRole('switch', { name: 'Quiet Hours' });
   const from = timing.getByLabel('From', { exact: true });

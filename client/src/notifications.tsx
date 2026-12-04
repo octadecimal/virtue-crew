@@ -423,8 +423,8 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
         <div role="group" aria-label="Notification Timing" className="mt-4"
           data-release-editing={timingDirty || timingAction.pending || undefined}>
           <GroupHeading className="mb-2 text-primary">Notification Timing</GroupHeading>
-          <div className="space-y-3 [&>.setting]:border-t-0">
-            {!categories.length && <p className="text-sm">Turn on a notification to set the timing for this device.</p>}
+          <div className="space-y-3 border-t border-border [&>.setting]:border-t-0">
+            {!categories.length && <p className="pt-4 text-sm">Turn on a notification to set the timing for this device.</p>}
             <Setting title="Quiet Hours" description="Skip alerts during these hours each day."
               checked={quiet !== null} disabled={timingDisabled}
               onCheckedChange={enabled => editTiming({ quietHours: enabled ? timing.quietHours ?? { from: '22:00', until: '08:00' } : null })} />
