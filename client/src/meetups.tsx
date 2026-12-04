@@ -274,7 +274,7 @@ function MeetupRow({ meetup, resource, memberId, highlight, historyStatus, inlin
         <strong className="block font-semibold">{meetup.title}</strong>
         <span className="hint mt-1 block">
           {meetup.confirmedStart ? 'Confirmed · ' : meetup.proposedStart && 'Proposed · '}
-          {start ? localTimestamp(start) : dateRange(meetup.startDate, meetup.endDate)}
+          {start ? localTimestamp(start, { showWeekday: true }) : dateRange(meetup.startDate, meetup.endDate, { showWeekday: true })}
           {' · '}{durationLabel(meetup.durationMinutes)}
           {' · '}{meetupTypeLabels[meetup.meetupType]}
         </span>
