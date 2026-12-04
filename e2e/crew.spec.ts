@@ -7171,8 +7171,11 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     const detailReply = member.getByRole('button', { name: 'Can’t make it' });
     await expect(detailReply).toHaveAttribute('aria-pressed', 'true');
     await detailReply.hover();
-    await expect(detailReply).toHaveCSS('border-top-width', '0px');
-    await expect(detailReply).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(detailReply).toHaveCSS('border-top-width', '1px');
+    await expect(detailReply).toHaveCSS('border-top-color', 'rgb(255, 171, 159)');
+    await expect(detailReply).toHaveCSS('background-color', 'rgba(255, 171, 159, 0.1)');
+    await expect(detailReply).toHaveText('Can’t make it');
+    await expect(detailReply.locator('svg')).toBeVisible();
     await expect(detailReply).toHaveCSS('box-shadow', 'none');
     await detailReply.focus();
     await detailReply.press('Space');
