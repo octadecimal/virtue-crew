@@ -7988,6 +7988,7 @@ app('meetup response lists follow the name privacy saved in Profile and setup', 
     await expect(showName).toHaveCount(0);
     await expect(attendance).toHaveCount(0);
   } finally {
+    await viewer.unrouteAll({ behavior: 'wait' });
     await viewer.close();
   }
 });
