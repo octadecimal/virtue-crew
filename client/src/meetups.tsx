@@ -1,3 +1,4 @@
+import { useDialogViewport } from './dialog-viewport';
 import { useHookstate, type State } from '@hookstate/core';
 import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, ChevronRight, Clock, Copy, Pencil, Plus, Share2, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MutableRefObject } from 'react';
@@ -524,7 +525,8 @@ function MeetupPage({ id }: { id?: string }) {
 function ShareMeetupDialog({ meetupId, onClose }: { meetupId: number; onClose: () => void }) {
   const { api, member, crew } = useOutletContext<AppContext>();
   const navigate = useNavigate();
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useRef<HTMLDialogElement | null>(null);
+  const viewportRef = useDialogViewport();
   const heading = useId();
   const action = useAction();
   const [destination, setDestination] = useState('crew');
@@ -553,7 +555,7 @@ function ShareMeetupDialog({ meetupId, onClose }: { meetupId: number; onClose: (
     });
   }
 
-  return <dialog className="dialog" ref={dialog} aria-labelledby={heading} onClose={onClose}
+  return <dialog className="dialog form-dialog" ref={element => { dialog.current = element; viewportRef(element); }} aria-labelledby={heading} onClose={onClose}
     onCancel={event => { if (action.pending) event.preventDefault(); }}>
     <h2 id={heading}>Share to Chat</h2>
     <form className="mt-4 grid gap-4" onSubmit={submit}>
@@ -627,7 +629,8 @@ function EditMeetup({ api, meetup, path, refresh, onClose }: {
     durationMinutes: String(original.durationMinutes),
   });
   const action = useAction();
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useRef<HTMLDialogElement | null>(null);
+  const viewportRef = useDialogViewport();
   const dateChanged = form.date.get() !== original.date;
   const durationChanged = Number(form.durationMinutes.get()) !== original.durationMinutes;
   const typeChanged = form.meetupType.get() !== original.meetupType;
@@ -660,7 +663,7 @@ function EditMeetup({ api, meetup, path, refresh, onClose }: {
     });
   }
 
-  return <dialog className="dialog" ref={dialog} aria-labelledby="edit-meetup-title" onClose={onClose}
+  return <dialog className="dialog form-dialog" ref={element => { dialog.current = element; viewportRef(element); }} aria-labelledby="edit-meetup-title" onClose={onClose}
     onCancel={(event) => { if (action.pending) event.preventDefault(); }}>
     <h2 id="edit-meetup-title">Edit meetup</h2>
     <form className="mt-4 grid gap-4" onSubmit={submit}>

@@ -1,3 +1,4 @@
+import { useDialogViewport } from './dialog-viewport';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as Switch from '@radix-ui/react-switch';
 import { Check, Eye, EyeOff, X } from 'lucide-react';
@@ -210,6 +211,7 @@ export function ConfirmAction({
   children, title, description, fields, onConfirm, action, disabled, triggerLabel, variant = 'quiet',
   confirmLabel = title, confirmVariant,
 }: ConfirmActionProps) {
+  const viewportRef = useDialogViewport();
   return (
     <AlertDialog.Root>
       <AlertDialog.Trigger asChild>
@@ -217,7 +219,7 @@ export function ConfirmAction({
       </AlertDialog.Trigger>
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="dialog-overlay" />
-        <AlertDialog.Content className="dialog">
+        <AlertDialog.Content ref={fields ? viewportRef : undefined} className={`dialog${fields ? ' form-dialog' : ''}`}>
           <AlertDialog.Title asChild><h2>{title}</h2></AlertDialog.Title>
           <AlertDialog.Description className="subtitle">{description}</AlertDialog.Description>
           {fields && <div className="mt-4">{fields}</div>}
