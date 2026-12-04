@@ -468,10 +468,7 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
             onToggle={(id, checked) => memberIds.set((ids) => checked ? [...ids, id] : ids.filter((item) => item !== id))} />
         );
       })}
-      <Setting title="Show when I’m available to call"
-        description="Use my saved availability to show a badge in Crew. No need to enter hours again."
-        checked={form.shareChat.get()} onCheckedChange={(checked) => form.shareChat.set(checked)} disabled={disabled} />
-      <div className="grid gap-2">
+      <div className="grid gap-2 border-t border-border py-4">
         <Field label="Sobriety date" name="sobrietyDate" type="date" optional disabled={disabled}
           max={zonedInput(Date.now(), member.homeTimeZone).date} value={form.sobrietyDate.get() ?? ''}
           onChange={event => form.sobrietyDate.set(event.target.value || null)} />
@@ -488,6 +485,9 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
         <p id={celebrationHelp} className="hint">Celebrations share your display name and milestone, even if you hide your date.
           Turning them off or clearing your date stops future celebrations. Past posts stay in chat.</p>
       </div>
+      <Setting title="Show when I’m available to call"
+        description="Use my saved availability to show a badge in Crew. No need to enter hours again."
+        checked={form.shareChat.get()} onCheckedChange={(checked) => form.shareChat.set(checked)} disabled={disabled} />
     </>
   );
 }
