@@ -385,16 +385,14 @@ export function Chat() {
           }}><Plus size={16} aria-hidden="true" /><span>New Message</span></Button>}
           <nav className="chat-conversations" aria-label="Conversations" ref={chooser}>
             {order.map(key => {
-              if (key === 'crew') return <ChatConversationLink key={key} to="/chat" name="Crew Chat" summary={overview?.crew} draft={verified && drafts.has('crew')} />;
+              if (key === 'crew') return <ChatConversationLink key={key} to="/chat" name="Crew Chat" summary={overview?.crew} />;
               if (key === 'announcements') {
-                return <ChatConversationLink key={key} to="/chat/announcements" name="Announcements" summary={overview?.announcements} draft={verified && isAdmin && drafts.has('announcements')} />;
+                return <ChatConversationLink key={key} to="/chat/announcements" name="Announcements" summary={overview?.announcements} />;
               }
               const thread = direct.get(key);
-              return thread && <ChatConversationLink key={key} to={`/chat/dm/${key}`} name={thread.displayName} summary={thread}
-                draft={verified && drafts.has(`dm/${key}`)} />;
+              return thread && <ChatConversationLink key={key} to={`/chat/dm/${key}`} name={thread.displayName} summary={thread} />;
             })}
-            {draftThreads.map(thread => <ChatConversationLink key={thread.id} to={`/chat/dm/${thread.id}`} name={thread.displayName}
-              draft={drafts.has(`dm/${thread.id}`)} />)}
+            {draftThreads.map(thread => <ChatConversationLink key={thread.id} to={`/chat/dm/${thread.id}`} name={thread.displayName} />)}
           </nav>
         </div>
         {verified && searchMembers && <ChatMemberSearch members={crewMembers} viewerId={memberId} error={crewError}
@@ -417,17 +415,15 @@ export function unreadLabel(count: number) {
   return `${count} unread message${count === 1 ? '' : 's'}`;
 }
 
-function ChatConversationLink({ to, name, summary, draft }: { to: string; name: string; summary?: Partial<ChatSummary>; draft?: boolean }) {
+function ChatConversationLink({ to, name, summary }: { to: string; name: string; summary?: Partial<ChatSummary> }) {
   const unread = summary?.unreadCount ?? 0;
   const label = useId();
   const stamp = summary?.lastMessageAt;
-  const description = [draft && `${label}-draft`, unread > 0 && label].filter(Boolean).join(' ');
   return (
-    <NavLink to={to} end aria-label={name} aria-describedby={description || undefined}>
+    <NavLink to={to} end aria-label={name} aria-describedby={unread > 0 ? label : undefined}>
       <div className="chat-conversation-text">
         <span className="chat-conversation-name">{name}</span>
-        {draft ? <span id={`${label}-draft`} className="block text-primary">Draft</span>
-          : summary?.lastMessage && <ChatMessagePreview body={summary.lastMessage} literal={summary.lastMessageIsCelebration} />}
+        {summary?.lastMessage && <ChatMessagePreview body={summary.lastMessage} literal={summary.lastMessageIsCelebration} />}
       </div>
       <div className="chat-conversation-meta">
         {stamp != null && <time dateTime={new Date(stamp).toISOString()} className="chat-conversation-preview">{conversationTime(stamp)}</time>}

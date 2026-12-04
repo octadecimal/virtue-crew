@@ -200,7 +200,7 @@ function MeetupList() {
       <div className="flex items-center justify-between gap-2">
         <Intro eyebrow="Find time together" title="Meetups"
           summary="See what’s coming up and find a time that works for the crew." />
-        {!empty && <Link to="/meetups/new" className="button quiet shrink-0"
+        {!empty && <Link to="/meetups/new" className="button primary shrink-0"
           aria-label="Organize a Meetup"><Plus size={16} aria-hidden="true" />Organize</Link>}
       </div>
       {proposedId !== undefined && <p className="panel best-suggestion mb-4" role="status">
@@ -546,7 +546,7 @@ function MeetupPage({ id }: { id?: string }) {
       {meetAgain && <section className="panel mt-5" aria-labelledby="meet-again-title">
         <h2 id="meet-again-title">Plan Another Meetup</h2>
         <p className="subtitle mt-1">Start with the same details and choose a new date.</p>
-        <Link to={`/meetups/new?duplicate=${meetup.id}&again=1`} className="button primary mt-3 w-fit">Meet Again</Link>
+        <Link to={`/meetups/new?duplicate=${meetup.id}&again=1`} className="button primary mt-3 w-full">Meet Again</Link>
       </section>}
       <footer className="footer">
         <strong>Only invited crew members can open this meetup.</strong>

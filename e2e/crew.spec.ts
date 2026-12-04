@@ -7646,7 +7646,7 @@ app('conversation drafts survive navigation and clear only after a successful se
   const direct = conversations.getByRole('link', { name: 'Draft Peer', exact: true });
   const draft = page.getByRole('textbox', { name: 'Message', exact: true });
   await draft.fill('Crew draft');
-  await expect(crew.getByText('Draft', { exact: true })).toBeVisible();
+  await expect(conversations.getByText('Draft', { exact: true })).toHaveCount(0);
   await direct.click();
   await expect(draft).toBeEmpty();
   await draft.fill('Private draft');
@@ -7680,7 +7680,7 @@ app('conversation drafts survive navigation and clear only after a successful se
     await started.promise;
     await direct.click();
     await expect(draft).toHaveText('Private draft');
-    await expect(crew).toHaveAccessibleDescription('Draft');
+    await expect(crew).not.toHaveAccessibleDescription(/\bDraft\b/);
     await crew.click();
     await expect(draft).toHaveText('Crew draft');
     await expect(page.getByRole('button', { name: /^Send(?:ing…)?$/ })).toBeDisabled();
