@@ -2,7 +2,7 @@ import { useDialogViewport } from './dialog-viewport';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useHookstate } from '@hookstate/core';
-import { ChevronDown } from 'lucide-react';
+import { Bell, CalendarClock, ChevronDown, KeyRound, ListRestart, Send, ShieldMinus, ShieldPlus, Trash2, UserCheck, UserX } from 'lucide-react';
 import { NavLink, useOutletContext } from 'react-router-dom';
 import type { ReminderKind } from './member-reminder';
 import { ActivityLog } from './activity-log';
@@ -505,12 +505,19 @@ function NewLink({ current, invite }: { current: GeneratedLink; invite: boolean 
   );
 }
 
-function TestNotification({ person, disabled, refresh }: { person: AdminMember; disabled: boolean; refresh: () => void }) {
+function MemberReminderActions({ person, disabled, refresh }: { person: AdminMember; disabled: boolean; refresh: () => void }) {
   const { api } = useOutletContext<AppContext>();
-  const action = useAction();
+  const reminders = useAction();
+  const notification = useAction();
+
+  function queue(kind: ReminderKind, label: string) {
+    void reminders.run(async () => requireJson(await api<{ queued: boolean }>(`/admin/members/${person.id}/reminders`, {
+      method: 'POST', body: { kind },
+    })), ({ queued }) => `${label} reminder ${queued ? 'queued' : 'already queued'}.`);
+  }
 
   function send() {
-    action.run(async () => {
+    notification.run(async () => {
       try {
         return requireJson(await api<{ queued: number }>(`/admin/members/${person.id}/test-notification`, { method: 'POST' }));
       } finally {
@@ -523,35 +530,19 @@ function TestNotification({ person, disabled, refresh }: { person: AdminMember; 
 
   return (
     <div className="mt-2">
-      <Button variant="quiet" disabled={disabled || !person.notificationsEnabled || action.pending} onClick={send}>
-        Send test notification
-      </Button>
-      <Feedback action={action} className="empty:mt-0 empty:min-h-0" />
-    </div>
-  );
-}
-
-function MemberReminderActions({ person, disabled }: { person: AdminMember; disabled: boolean }) {
-  const { api } = useOutletContext<AppContext>();
-  const action = useAction();
-
-  function queue(kind: ReminderKind, label: string) {
-    void action.run(async () => requireJson(await api<{ queued: boolean }>(`/admin/members/${person.id}/reminders`, {
-      method: 'POST', body: { kind },
-    })), ({ queued }) => `${label} reminder ${queued ? 'queued' : 'already queued'}.`);
-  }
-
-  return (
-    <div className="mt-2">
       <div className="member-actions">
-        <Button variant="quiet" disabled={disabled || action.pending} onClick={() => queue('notifications', 'Notifications')}>
-          Remind About Notifications
+        <Button variant="quiet" disabled={disabled || reminders.pending} onClick={() => queue('notifications', 'Notifications')}>
+          <Bell size={16} aria-hidden="true" /> Notification reminder
         </Button>
-        <Button variant="quiet" disabled={disabled || action.pending} onClick={() => queue('schedule', 'Schedule')}>
-          Remind About Schedule
+        <Button variant="quiet" disabled={disabled || reminders.pending} onClick={() => queue('schedule', 'Schedule')}>
+          <CalendarClock size={16} aria-hidden="true" /> Schedule reminder
+        </Button>
+        <Button variant="quiet" disabled={disabled || !person.notificationsEnabled || notification.pending} onClick={send}>
+          <Send size={16} aria-hidden="true" /> Test notification
         </Button>
       </div>
-      <Feedback action={action} className="empty:mt-0 empty:min-h-0" />
+      <Feedback action={reminders} className="empty:mt-0 empty:min-h-0" />
+      <Feedback action={notification} className="empty:mt-0 empty:min-h-0" />
     </div>
   );
 }
@@ -609,7 +600,7 @@ function MemberActions({ generate, generating, onDeleted }: { generate: (details
       {data && <>
         <p className="hint mb-2" role="status">{matchingIds.size} of {data.length} members</p>
         {matchingIds.size === 0 && <p className="note">No members match your search or filter.</p>}
-        <ul className="grid gap-2">
+        <ul className="grid grid-cols-1 gap-2">
           {data.map(person => {
             const self = person.id === member.id;
             const canChangeStatus = !person.operatorManaged && (!person.active || !self);
@@ -630,61 +621,68 @@ function MemberActions({ generate, generating, onDeleted }: { generate: (details
                     </span>
                     <ChevronDown size={16} aria-hidden="true" />
                   </summary>
-                  <div className="space-y-3 px-3 pb-3">
+                  <div className="space-y-3 px-3 pb-3" onFocus={({ target }) => {
+                    if (target instanceof HTMLButtonElement && target.parentElement?.classList.contains('member-actions')) {
+                      target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                    }
+                  }}>
                     {(person.active || person.operatorManaged) && <div className="border-t border-border pt-3">
                       <h3>Account &amp; access</h3>
                       {person.operatorManaged && <p className="hint mt-1">Account access is managed by the operator.</p>}
                       {person.active && <div className="member-actions mt-2">
-                        <Button variant="quiet" disabled={generating || action.pending} onClick={() => scheduleSetup(person)}>
-                          Show setup on next open
+                        <Button variant="quiet" title="Show setup the next time they open the app"
+                          disabled={generating || action.pending} onClick={() => scheduleSetup(person)}>
+                          <ListRestart size={16} aria-hidden="true" /> Show setup
                         </Button>
                         {!person.operatorManaged && <>
-                          <Button variant="quiet" disabled={generating || action.pending}
+                          <Button variant="quiet" title="Generate a password reset link" disabled={generating || action.pending}
                             onClick={() => generate({ memberId: person.id })}>
-                            Generate reset link
+                            <KeyRound size={16} aria-hidden="true" /> Reset password
                           </Button>
                           {!self && <ConfirmAction title={person.isAdmin ? 'Remove admin access' : 'Grant admin access'} action={action}
                             description={person.isAdmin
                               ? `${person.displayName} will keep their member account but can no longer manage access.`
                               : `${person.displayName} will be able to manage crew access and issue password reset links.`}
                             onConfirm={() => update(person.id, { isAdmin: !person.isAdmin }, 'Member access updated.')}>
-                            {person.isAdmin ? 'Remove admin access' : 'Grant admin access'}
+                            {person.isAdmin
+                              ? <><ShieldMinus size={16} aria-hidden="true" /> Remove admin</>
+                              : <><ShieldPlus size={16} aria-hidden="true" /> Make admin</>}
                           </ConfirmAction>}
                         </>}
                       </div>}
                     </div>}
                     <div className="border-t border-border pt-3">
                       <h3>Reminders &amp; notifications</h3>
-                      <MemberReminderActions person={person} disabled={refreshing || Boolean(error) || generating || action.pending} />
-                      <TestNotification person={person} refresh={refresh} disabled={refreshing || Boolean(error) || generating || action.pending} />
+                      <MemberReminderActions person={person} refresh={refresh}
+                        disabled={refreshing || Boolean(error) || generating || action.pending} />
                     </div>
                     {(canChangeStatus || canDeleteAccount) && <div className="border-t border-border pt-3">
                       <h3 className="mb-2">Account status</h3>
-                      {canChangeStatus && (person.active ? (
-                        <ConfirmModeration title="Deactivate member" action={action}
-                          description={`${person.displayName} will lose access to Virtue Crew and their active sessions will end.`}
-                          onConfirm={reason => update(person.id, { active: false, reason }, 'Member deactivated.')}>
-                          Deactivate member
-                        </ConfirmModeration>
-                      ) : (
-                        <ConfirmModeration title="Reactivate member" action={action}
-                          description={person.isAdmin
-                            ? `${person.displayName} will be able to sign in again with their existing admin access.`
-                            : `${person.displayName} will be able to sign in to Virtue Crew again.`}
-                          onConfirm={reason => update(person.id, { active: true, reason }, 'Member reactivated.')}>
-                          Reactivate member
-                        </ConfirmModeration>
-                      ))}
-                      {canDeleteAccount && (
-                        <div className="mt-2">
+                      <div className="member-actions">
+                        {canChangeStatus && (person.active ? (
+                          <ConfirmModeration title="Deactivate member" action={action}
+                            description={`${person.displayName} will lose access to Virtue Crew and their active sessions will end.`}
+                            onConfirm={reason => update(person.id, { active: false, reason }, 'Member deactivated.')}>
+                            <UserX size={16} aria-hidden="true" /> Deactivate
+                          </ConfirmModeration>
+                        ) : (
+                          <ConfirmModeration title="Reactivate member" action={action}
+                            description={person.isAdmin
+                              ? `${person.displayName} will be able to sign in again with their existing admin access.`
+                              : `${person.displayName} will be able to sign in to Virtue Crew again.`}
+                            onConfirm={reason => update(person.id, { active: true, reason }, 'Member reactivated.')}>
+                            <UserCheck size={16} aria-hidden="true" /> Reactivate
+                          </ConfirmModeration>
+                        ))}
+                        {canDeleteAccount && (
                           <ConfirmModeration title={`Permanently delete @${person.username}?`} action={action}
                             variant="danger-quiet" confirmVariant="danger" confirmLabel="Permanently delete account" disabled={generating}
                             description={`This removes ${person.displayName}’s account, profile, group messages, direct conversations, availability, RSVPs, and access links. Meetups ${person.displayName} organized will also be deleted, including everyone’s responses. This cannot be undone.`}
                             onConfirm={reason => remove(person.id, reason)}>
-                            Delete account…
+                            <Trash2 size={16} aria-hidden="true" /> Delete account…
                           </ConfirmModeration>
-                        </div>
-                      )}
+                        )}
+                      </div>
                     </div>}
                   </div>
                 </details>

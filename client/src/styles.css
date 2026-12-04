@@ -858,11 +858,11 @@
   }
 
   .member-actions {
-    @apply flex flex-wrap gap-2;
+    @apply flex gap-2 overflow-x-auto;
   }
 
   .member-actions > .button {
-    overflow-wrap: anywhere;
+    @apply flex-none whitespace-nowrap focus-visible:outline-offset-[-3px];
   }
 
   .primary {

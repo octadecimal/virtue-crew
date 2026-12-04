@@ -470,9 +470,9 @@ app('member reminders stay available after configuration and are acknowledged on
 
   await page.goto(`${app.origin}/admin/actions`);
   const card = page.getByRole('listitem').filter({ hasText: '@reminder-viewer' });
-  const schedule = card.getByRole('button', { name: 'Remind About Schedule' });
+  const schedule = card.getByRole('button', { name: 'Schedule reminder' });
   await card.locator('summary').click();
-  const notifications = card.getByRole('button', { name: 'Remind About Notifications' });
+  const notifications = card.getByRole('button', { name: 'Notification reminder' });
   const feedback = card.getByRole('status').filter({ hasText: /reminder/ });
   await expect(schedule).toBeVisible();
   await expect(notifications).toBeVisible();
@@ -492,7 +492,7 @@ app('member reminders stay available after configuration and are acknowledged on
   }, { times: 1 });
   await page.reload();
   await card.locator('summary').click();
-  await expect(card.getByRole('button', { name: 'Send test notification' })).toBeEnabled();
+  await expect(card.getByRole('button', { name: 'Test notification' })).toBeEnabled();
   await expect(schedule).toBeVisible();
   await expect(notifications).toBeVisible();
 
@@ -4219,7 +4219,7 @@ app('an admin can show setup on a completed member’s next app open or sign-in'
 
     await page.goto(`${origin}/admin/actions`);
     const row = page.getByRole('listitem').filter({ hasText: '@' + login });
-    const schedule = row.getByRole('button', { name: 'Show setup on next open' });
+    const schedule = row.getByRole('button', { name: 'Show setup' });
     await row.locator('summary').click();
     const feedback = page.getByRole('status').filter({ hasText: 'Setup will open for Setup Peer the next time they open the app.' });
     await expect(schedule).toBeVisible();
@@ -5748,7 +5748,7 @@ app('admins can find account activity by a former display name', async ({ app, p
     await tabs.getByRole('link', { name: 'Actions', exact: true }).click();
     const row = page.getByRole('listitem').filter({ hasText: `@${login}` });
     await row.locator('summary').click();
-    await row.getByRole('button', { name: 'Deactivate member' }).click();
+    await row.getByRole('button', { name: 'Deactivate', exact: true }).click();
     const dialog = page.getByRole('alertdialog');
     await expectKeyboardDialog(page, dialog, dialog.getByRole('combobox', { name: 'Reason' }));
     await dialog.getByRole('combobox', { name: 'Reason' }).selectOption('abuse');
@@ -6191,7 +6191,7 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
       await member.locator('summary').click();
       const link = admin.getByLabel('New password reset link');
       const previous = await link.count() ? await link.inputValue() : '';
-      await member.getByRole('button', { name: 'Generate reset link' }).click();
+      await member.getByRole('button', { name: 'Reset password' }).click();
       await expect(link).not.toHaveValue(previous);
       await user.goto(await link.inputValue());
       await user.getByLabel('Password').fill('direct-test-password');
@@ -6331,7 +6331,7 @@ app('an admin can check notification status and queue a test from a member card'
   const card = (name: string) => page.getByRole('listitem').filter({ hasText: `@${name}` });
   await card(username).locator('summary').click();
   await card('test-target').locator('summary').click();
-  const send = (name: string) => card(name).getByRole('button', { name: 'Send test notification' });
+  const send = (name: string) => card(name).getByRole('button', { name: 'Test notification' });
   await expect(send(username)).toBeDisabled();
   const targetButton = send('test-target');
   let requests = 0;
@@ -6372,14 +6372,14 @@ app('a reactivated crew member can sign in with their existing admin access', as
     const member = page.getByRole('listitem').filter({ hasText: `@${login}` });
     await member.locator('summary').click();
     const dialog = page.getByRole('alertdialog');
-    await member.getByRole('button', { name: 'Grant admin access' }).click();
+    await member.getByRole('button', { name: 'Make admin' }).click();
     await dialog.getByRole('button', { name: 'Grant admin access' }).click();
     await expect(member.getByText('Admin', { exact: true })).toBeVisible();
-    await member.getByRole('button', { name: 'Deactivate member' }).click();
+    await member.getByRole('button', { name: 'Deactivate', exact: true }).click();
     await dialog.getByRole('button', { name: 'Deactivate member' }).click();
     await expect(member.getByText('Deactivated', { exact: true })).toBeVisible();
 
-    const reactivate = member.getByRole('button', { name: 'Reactivate member' });
+    const reactivate = member.getByRole('button', { name: 'Reactivate', exact: true });
     await expect(reactivate).toBeVisible();
     await reactivate.click();
     await expect(dialog.getByText(/admin access/i)).toBeVisible();
@@ -6428,7 +6428,7 @@ app('admin Actions opens from legacy links and lets admins search and filter col
   const row = (username: string) => actions.getByRole('listitem').filter({ hasText: `@${username}` });
   const count = actions.getByRole('status').filter({ hasText: /\d+ of \d+ members/ });
   const active = row('harbor-active');
-  const reset = active.getByRole('button', { name: 'Generate reset link' });
+  const reset = active.getByRole('button', { name: 'Reset password' });
   await expect(count).toHaveText('4 of 4 members');
   await expect(active).toBeVisible();
   await expect(reset).toBeHidden();
@@ -6438,18 +6438,41 @@ app('admin Actions opens from legacy links and lets admins search and filter col
   await active.locator('summary').press('Enter');
   await expect(reset).toBeVisible();
   await expect(active.getByRole('heading')).toHaveText(['Account & access', 'Reminders & notifications', 'Account status']);
+  const groups = active.locator('.member-actions');
   for (const width of [320, 1280]) {
     await page.setViewportSize({ width, height: 800 });
-    const card = await boundingBox(active);
-    const controls = await active.getByRole('button').evaluateAll(buttons => buttons.map(button => ({
-      ...button.getBoundingClientRect().toJSON(),
-      fits: button.scrollWidth <= button.clientWidth,
+    const layout = await groups.evaluateAll(rows => rows.map(row => ({
+      overflow: row.scrollWidth - row.clientWidth,
+      controls: Array.from(row.querySelectorAll('button'), button => ({
+        ...button.getBoundingClientRect().toJSON(),
+        fits: button.scrollWidth <= button.clientWidth,
+        icon: Boolean(button.querySelector('svg[aria-hidden="true"]')),
+      })),
     })));
-    for (const control of controls) {
-      expect(control.left).toBeGreaterThanOrEqual(card.x);
-      expect(control.right).toBeLessThanOrEqual(card.x + card.width);
-      expect(control.height).toBeGreaterThanOrEqual(44);
-      expect(control.fits).toBe(true);
+    expect(layout.map(group => group.controls.length)).toEqual([3, 3, 2]);
+    for (const { controls } of layout) {
+      expect(new Set(controls.map(control => control.width)).size).toBeGreaterThan(1);
+      for (const control of controls) {
+        expect(control.top).toBeCloseTo(controls[0].top);
+        expect(control.height).toBeGreaterThanOrEqual(44);
+        expect(control.fits).toBe(true);
+        expect(control.icon).toBe(true);
+      }
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    if (width === 320) {
+      expect(layout[1].overflow).toBeGreaterThan(0);
+      await reset.focus();
+      await page.keyboard.press('Tab');
+      const makeAdmin = active.getByRole('button', { name: 'Make admin' });
+      await expect(makeAdmin).toBeFocused();
+      await expect.poll(() => makeAdmin.evaluate(button => {
+        const row = button.parentElement!.getBoundingClientRect();
+        const control = button.getBoundingClientRect();
+        return control.left >= row.left - 1 && control.right <= row.right + 1;
+      })).toBe(true);
+    } else {
+      expect(layout.every(group => group.overflow === 0)).toBe(true);
     }
   }
   await active.locator('summary').click();
@@ -6469,7 +6492,7 @@ app('admin Actions opens from legacy links and lets admins search and filter col
   const root = row('dylanh');
   await root.locator('summary').click();
   await expect(root.getByText('Account access is managed by the operator.')).toBeVisible();
-  await expect(root.getByRole('button', { name: 'Generate reset link' })).toHaveCount(0);
+  await expect(root.getByRole('button', { name: 'Reset password' })).toHaveCount(0);
   await expect(root.getByRole('button', { name: 'Delete account…' })).toHaveCount(0);
   await actions.getByRole('button', { name: 'All', exact: true }).click();
   await expect(count).toHaveText('4 of 4 members');
@@ -6521,7 +6544,7 @@ app('only root can permanently delete a member after confirmation', async ({ app
     await self.locator('summary').click();
     await expect(deleteAccount(self)).toHaveCount(0);
     await alex.locator('summary').click();
-    await alex.getByRole('button', { name: 'Generate reset link' }).click();
+    await alex.getByRole('button', { name: 'Reset password' }).click();
     await expect(page.getByRole('region', { name: 'New password reset' })).toBeVisible();
     await expect(page.getByText('Password reset link generated.', { exact: true })).toBeVisible();
     const historyHeading = page.getByRole('heading', { name: 'Password reset link #1' });
@@ -6537,7 +6560,7 @@ app('only root can permanently delete a member after confirmation', async ({ app
     await expect(alex).toBeVisible();
     await expect(deleteAccount(alex)).toBeFocused();
 
-    await alex.getByRole('button', { name: 'Deactivate member' }).click();
+    await alex.getByRole('button', { name: 'Deactivate', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Deactivate member' }).click();
     await expect(alex.getByText('Deactivated', { exact: true })).toBeVisible();
     await deleteAccount(alex).click();
