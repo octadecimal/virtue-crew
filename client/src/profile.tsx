@@ -434,6 +434,9 @@ type SharingFieldsProps = { form: ProfileForm; crew: AppContext['crew']; member:
 
 export function SharingFields({ form, crew, member, disabled, withContactFields }: SharingFieldsProps) {
   const [editingMembers, setEditingMembers] = useState<ContactFieldName | null>(null);
+  const sobrietyDate = form.sobrietyDate.get();
+  const showDate = form.showSobrietyDate.get();
+  const celebrate = form.celebrateSobrietyMilestones.get();
   const { refresh } = crew;
   const otherMembers = (crew.data ?? []).filter((person) => person.id !== member.id);
   const names = new Map<string, number>();
@@ -453,12 +456,20 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
       <fieldset className="grid min-w-0 gap-4 [&>.setting]:min-h-[44px] [&>.setting]:border-0 [&>.setting]:p-0">
         <legend className="mb-3 text-[13px] font-semibold text-primary">Sobriety</legend>
         <Field label="Sobriety date" name="sobrietyDate" type="date" optional disabled={disabled}
-          max={zonedInput(Date.now(), member.homeTimeZone).date} value={form.sobrietyDate.get() ?? ''}
+          max={zonedInput(Date.now(), member.homeTimeZone).date} value={sobrietyDate ?? ''}
           onChange={event => form.sobrietyDate.set(event.target.value || null)} />
         <Setting title="Show my sobriety date on my crew profile" disabled={disabled}
-          checked={form.showSobrietyDate.get()} onCheckedChange={(checked) => form.showSobrietyDate.set(checked)} />
+          description={`Sharing preview: ${sobrietyDate
+            ? `Your sobriety date is ${showDate ? 'visible' : 'hidden'} on your crew profile.`
+            : 'No sobriety date entered.'}`}
+          checked={showDate} onCheckedChange={(checked) => form.showSobrietyDate.set(checked)} />
         <Setting title="Celebrate my milestones in Crew Chat" disabled={disabled}
-          checked={form.celebrateSobrietyMilestones.get()} onCheckedChange={(checked) => form.celebrateSobrietyMilestones.set(checked)} />
+          description={`Sharing preview: ${celebrate && sobrietyDate
+            ? 'Celebrations mention you and share your milestone in Crew Chat, even if your date is hidden.'
+            : celebrate
+              ? 'Add a sobriety date to be mentioned in future milestone celebrations in Crew Chat.'
+              : 'Future milestone celebrations are off.'} Past posts stay in chat.`}
+          checked={celebrate} onCheckedChange={(checked) => form.celebrateSobrietyMilestones.set(checked)} />
       </fieldset>
       <fieldset className="grid min-w-0 gap-5">
         <legend className="mb-3 text-[13px] font-semibold text-primary">Contact details</legend>
@@ -468,7 +479,7 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
           return (
             <ContactSharing key={field} label={contactDetails[field].label}
               audienceLabel={withContactFields ? audienceLabels[field] : undefined}
-              value={withContactFields ? '' : form[field].get()} audience={audience.get()} memberIds={memberIds.get()}
+              value={form[field].get()} audience={audience.get()} memberIds={memberIds.get()}
               input={withContactFields && <ContactField field={field} form={form} disabled={disabled} />}
               crew={crew} peers={peers} disabled={disabled}
               editing={editingMembers === field} onEdit={(open) => setEditingMembers(open ? field : null)}
@@ -502,10 +513,17 @@ type ContactSharingProps = MemberPickerProps & {
 function ContactSharing({ label, audienceLabel, value, input, audience, memberIds, crew, peers, disabled, editing, onEdit, onChange, onToggle }: ContactSharingProps) {
   const id = useId();
   const editButton = useRef<HTMLButtonElement>(null);
-  const names = peers.filter((person) => memberIds.includes(person.id)).map((person) => person.pickerName);
-  const summary = !memberIds.length
-    ? 'Only you can see this until you select someone.'
-    : `Shared with ${names.length === memberIds.length ? memberNames.format(names) : `${memberIds.length} selected members`}`;
+  const names = crew.error ? [] : peers
+    .filter(person => !person.blocked && memberIds.includes(person.id)).map(person => person.pickerName);
+  const summary = !value.trim() ? `No ${label.toLowerCase()} entered.`
+    : audience === 'onlyMe' ? 'Only you can see this.'
+    : audience === 'everyone' ? 'Visible to everyone in Crew, including members who join later.'
+    : !memberIds.length ? 'Only you can see this until you select someone.'
+    : [
+      names.length ? `Visible to ${memberNames.format(names)}.` : '',
+      memberIds.length > names.length ? 'Some selected members are unavailable.' : '',
+    ].filter(Boolean).join(' ');
+  const blockedNote = value.trim() && audience === 'everyone' && peers.some(person => person.blocked) ? ' Blocks still apply.' : '';
 
   return (
     <div>
@@ -513,9 +531,9 @@ function ContactSharing({ label, audienceLabel, value, input, audience, memberId
       <div className={`flex flex-wrap items-center justify-between gap-x-5 gap-y-2${input ? ' mt-3' : ''}`}>
         <div className="min-w-0">
           <label htmlFor={id} className="block text-xs font-semibold">{audienceLabel ?? <>{label}<span className="sr-only"> audience</span></>}</label>
-          {value && <p className="hint mt-1 break-all">{value}</p>}
+          {!input && value && <p className="hint mt-1 break-all">{value}</p>}
         </div>
-        <select id={id} className="control !w-auto max-w-full" value={audience} disabled={disabled}
+        <select id={id} aria-describedby={`${id}-preview`} className="control !w-auto max-w-full" value={audience} disabled={disabled}
           onChange={(event) => {
             const selected = event.target.value;
             if (selected === 'onlyMe' || selected === 'selected' || selected === 'everyone') onChange(selected);
@@ -525,21 +543,17 @@ function ContactSharing({ label, audienceLabel, value, input, audience, memberId
           <option value="everyone">Everyone in Crew</option>
         </select>
       </div>
-      {audience === 'selected' && (
-        <>
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3">
-            <p className="hint min-w-0 break-words">{summary}</p>
-            <Button variant="quiet" ref={editButton} disabled={disabled}
-              aria-label={`Edit members for ${label.toLowerCase()}`} aria-expanded={editing}
-              onClick={() => onEdit(!editing)}>Edit members</Button>
-          </div>
-          {editing && <MemberPicker peers={peers} crew={crew} memberIds={memberIds}
-            disabled={disabled} onToggle={onToggle} onDone={() => {
-              onEdit(false);
-              editButton.current?.focus();
-            }} />}
-        </>
-      )}
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3">
+        <p id={`${id}-preview`} className="hint min-w-0 break-words">Sharing preview: {summary}{blockedNote}</p>
+        {audience === 'selected' && <Button variant="quiet" ref={editButton} disabled={disabled}
+          aria-label={`Edit members for ${label.toLowerCase()}`} aria-expanded={editing}
+          onClick={() => onEdit(!editing)}>Edit members</Button>}
+      </div>
+      {audience === 'selected' && editing && <MemberPicker peers={peers} crew={crew} memberIds={memberIds}
+        disabled={disabled} onToggle={onToggle} onDone={() => {
+          onEdit(false);
+          editButton.current?.focus();
+        }} />}
     </div>
   );
 }

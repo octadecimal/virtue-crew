@@ -4,7 +4,7 @@ import { useId, useRef, useState, type ChangeEvent, type ChangeEventHandler, typ
 import { useOutletContext } from 'react-router-dom';
 import { useAction, useResource, type ApiRequest } from './api';
 import type { AppContext } from './app-types';
-import { availabilityEndDate, availabilityInput, availabilityWindow, daysOfWeek, displayDays, selectedOccurrence, weeklySummary } from './availability.ts';
+import { availabilityEndDate, availabilityInput, availabilityWindow, daysOfWeek, displayDays, selectedOccurrence, weeklyOverview, weeklySummary } from './availability.ts';
 import { zonedInput, zonedInstants } from './time.ts';
 import { Button, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
@@ -135,13 +135,44 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
     });
   }
 
+  const overview = (
+    <section className="panel" aria-labelledby="weekly-summary-title">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <h2 id="weekly-summary-title">Weekly Schedule Summary</h2>
+        {!inSetup && <span className="hint">{inputTimeZone}</span>}
+      </div>
+      {!inSetup && <div className="week-overview" aria-hidden="true">
+        <div className="week-overview-axis"><span>12 am</span><span>Noon</span><span>12 am</span></div>
+        {weeklyOverview(weeklyDraft).map(({ day, slots }) => <div key={day}>
+          <span>{day.slice(0, 3)}</span>
+          <div className="week-overview-track">
+            {slots.map(({ from, until }, index) => <span key={index} className="week-overview-slot"
+              style={{ top: `${from / 14.4}%`, height: `${(until - from) / 14.4}%` }} />)}
+          </div>
+        </div>)}
+      </div>}
+      {summary.length ? <dl className="mt-2 divide-y divide-border">
+        {summary.map(({ day, times }) => <div key={day} className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-3 py-2 sm:grid-cols-[7rem_minmax(0,1fr)]">
+          <dt className="font-semibold">{day}</dt>
+          <dd className="grid gap-1 tabular-nums">
+            {times.map(({ range, overnight }, index) => <div key={`${range}:${index}`}>
+              {range}{overnight && <span className="whitespace-nowrap text-xs text-muted"> (next day)</span>}
+            </div>)}
+          </dd>
+        </div>)}
+      </dl> : <p className="hint mt-2">No weekly hours entered.</p>}
+    </section>
+  );
+
   return (
     <form id={formId} className="grid gap-5" onSubmit={submit} data-release-editing={editing || undefined}>
+      {!inSetup && overview}
       <section aria-labelledby="weekly-title">
         <div className="section-heading">
-          <h2 id="weekly-title">Weekly Hours</h2>
+          <h2 id="weekly-title">Usual Week</h2>
         </div>
         <p className="hint mb-3">
+          {!inSetup && 'Add times that repeat each week. '}
           Free on Tuesday from 9–11 am and 6–8 pm? Add two weekly windows and select Tuesday in each.
         </p>
         <div className="mb-3" role="group" aria-labelledby={templatesId}>
@@ -163,7 +194,11 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
       </section>
 
       <section className="border-t border-border pt-5" aria-labelledby="one-time-title">
-        <div className="section-heading"><h2 id="one-time-title">One-Time Windows</h2></div>
+        <div className="section-heading"><h2 id="one-time-title">Specific Dates</h2></div>
+        <p className="hint mb-3">
+          Add an opening for a particular date.
+          {!inSetup && ' To change a usual opening for one date, choose Change one date in that weekly window.'}
+        </p>
         <div className="grid gap-2">
           {windows.map((row, index) => <WindowRow key={row.id.get()} row={row} index={index} disabled={save.pending} timeZone={inputTimeZone}
             remove={() => windows.set((current) => current.filter((item) => item.id !== row.id.get()))} />)}
@@ -173,19 +208,7 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
         ])}><Plus size={15} aria-hidden="true" />Add a Date and Time</Button>
       </section>
 
-      <section className="panel" aria-labelledby="weekly-summary-title">
-        <h2 id="weekly-summary-title">Weekly Schedule Summary</h2>
-        {summary.length ? <dl className="mt-2 divide-y divide-border">
-          {summary.map(({ day, times }) => <div key={day} className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-3 py-2 sm:grid-cols-[7rem_minmax(0,1fr)]">
-            <dt className="font-semibold">{day}</dt>
-            <dd className="grid gap-1 tabular-nums">
-              {times.map(({ range, overnight }, index) => <div key={`${range}:${index}`}>
-                {range}{overnight && <span className="whitespace-nowrap text-xs text-muted"> (next day)</span>}
-              </div>)}
-            </dd>
-          </div>)}
-        </dl> : <p className="hint mt-2">No weekly hours entered.</p>}
-      </section>
+      {inSetup && overview}
 
       {!onSave && (
         <div>

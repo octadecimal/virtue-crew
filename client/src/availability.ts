@@ -58,9 +58,26 @@ const clock = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', hour: 'numeric
 const timeOfDay = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
 const formatTime = (time: string) => clock.format(new Date('2000-01-01T' + time + ':00Z'));
 
-export function weeklySummary(rules: readonly { days: readonly number[]; start: string; end: string }[]) {
-  const complete = rules.filter(({ start, end }) => timeOfDay.test(start) &&
-    timeOfDay.test(end) && start !== end)
+type WeeklyHours = { days: readonly number[]; start: string; end: string };
+const completeHours = ({ start, end }: WeeklyHours) => timeOfDay.test(start) && timeOfDay.test(end) && start !== end;
+
+export function weeklyOverview(rules: readonly WeeklyHours[]) {
+  const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+  const week = daysOfWeek.map((): { from: number; until: number }[] => []);
+  for (const { days, start, end } of rules.filter(completeHours)) {
+    const from = minutes(start);
+    const until = minutes(end);
+    for (const day of days) {
+      if (!displayDays.includes(day)) continue;
+      week[day].push({ from, until: until < from ? 1440 : until });
+      if (until < from && until > 0) week[(day + 1) % 7].push({ from: 0, until });
+    }
+  }
+  return displayDays.map(day => ({ day: daysOfWeek[day], slots: week[day] }));
+}
+
+export function weeklySummary(rules: readonly WeeklyHours[]) {
+  const complete = rules.filter(completeHours)
     .sort((first, second) => first.start.localeCompare(second.start));
   return displayDays.flatMap(day => {
     const times = complete.filter(rule => rule.days.includes(day)).map(({ start, end }) => ({
