@@ -6413,11 +6413,18 @@ app('duplicating a meetup opens a fresh editable draft and requires a date', asy
   await page.goto(`${app.origin}/meetups/${id}`);
   await expect(page.getByRole('link', { name: 'Duplicate meetup' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Meet Again' })).toHaveCount(0);
+  const reschedule = page.getByRole('button', { name: 'Reschedule meetup' });
+  await expect(reschedule).toBeVisible();
   const currentTime = new Date();
   await page.clock.setFixedTime(new Date(Date.parse(start) + 75 * 60_000));
   await page.reload();
   const meetAgain = page.getByRole('link', { name: 'Meet Again', exact: true });
   await expect(meetAgain).toBeVisible();
+  await expect(reschedule).toHaveCount(0);
+  await page.getByRole('button', { name: 'Edit meetup' }).click();
+  const edit = page.getByRole('dialog', { name: 'Edit meetup' });
+  await expect(edit.getByText(/under Reschedule meetup/)).toHaveCount(0);
+  await edit.getByRole('button', { name: 'Cancel' }).click();
   await meetAgain.click();
   await expect(page.getByRole('heading', { name: 'Meet Again', exact: true })).toBeVisible();
   await page.clock.setFixedTime(currentTime);

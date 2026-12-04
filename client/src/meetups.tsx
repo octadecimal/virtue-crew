@@ -456,8 +456,8 @@ function MeetupPage({ id }: { id?: string }) {
   const confirmedDate = confirmed && zonedInput(confirmed).date;
   const isOrganizer = member.id === meetup?.organizerId;
   const now = useMeetupNow();
-  const completed = meetup && meetupHistoryStatus(meetup, now) === 'completed';
-  const meetAgain = completed && isOrganizer && meetup.canManage;
+  const completed = !!meetup && meetupHistoryStatus(meetup, now) === 'completed';
+  const meetAgain = completed && isOrganizer && meetup?.canManage;
 
   function proposeTime(choice: ScheduleChoice, settings: ScheduleSettings) {
     if (!meetup) return;
@@ -488,7 +488,7 @@ function MeetupPage({ id }: { id?: string }) {
   return <>
     <div className="meetup-toolbar">
       <Link to="/" className="back-link">← Meetups</Link>
-      {meetup?.canManage && <MeetupActions api={api} meetup={meetup} resource={resource} isOrganizer={isOrganizer} hideDuplicate={Boolean(meetAgain)} />}
+      {meetup?.canManage && <MeetupActions api={api} meetup={meetup} resource={resource} isOrganizer={isOrganizer} completed={completed} />}
     </div>
     {error && <RequestError onRetry={refresh}>{error}</RequestError>}
     {!meetup && !error && <Loading />}
@@ -531,7 +531,7 @@ function MeetupPage({ id }: { id?: string }) {
       }} />}
       {confirmed ? <>
         <ConfirmedMeetup path={path} meetup={meetup} start={confirmed} api={api} />
-        {isOrganizer && <div className="mt-4">
+        {isOrganizer && !completed && <div className="mt-4">
           {!choosingReplacement.get() ? <Button variant="quiet" onClick={() => choosingReplacement.set(true)}>Reschedule meetup</Button>
             : <OrganizerTimeChooser key={meetup.proposalVersion} meetup={meetup} path={path} api={api}
                 action={update} onPropose={proposeTime} onCancel={() => choosingReplacement.set(false)} />}
@@ -612,8 +612,8 @@ function ShareMeetupDialog({ meetupId, onClose }: { meetupId: number; onClose: (
   </dialog>;
 }
 
-function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, error }, isOrganizer, hideDuplicate }: {
-  api: ApiRequest; meetup: MeetupDetails; resource: MeetupResource & { path: string }; isOrganizer: boolean; hideDuplicate: boolean;
+function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, error }, isOrganizer, completed }: {
+  api: ApiRequest; meetup: MeetupDetails; resource: MeetupResource & { path: string }; isOrganizer: boolean; completed: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const editButton = useRef<HTMLButtonElement>(null);
@@ -622,7 +622,7 @@ function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, err
   const disabled = refreshing || Boolean(error);
 
   return <div className="ml-auto flex min-w-0 items-center gap-1">
-    {!hideDuplicate && <Link to={`/meetups/new?duplicate=${meetup.id}`} className="button quiet icon"
+    {!(completed && isOrganizer) && <Link to={`/meetups/new?duplicate=${meetup.id}`} className="button quiet icon"
       aria-label="Duplicate meetup" title="Duplicate meetup">
       <Copy size={16} aria-hidden="true" />
     </Link>}
@@ -632,7 +632,7 @@ function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, err
       }}>
       <Pencil size={16} aria-hidden="true" />
     </Button>
-    {editing && <EditMeetup api={api} meetup={meetup} path={path} refresh={refresh} onClose={() => {
+    {editing && <EditMeetup api={api} meetup={meetup} path={path} refresh={refresh} completed={completed} onClose={() => {
       setEditing(false);
       editButton.current?.focus();
     }} />}
@@ -648,8 +648,8 @@ function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, err
   </div>;
 }
 
-function EditMeetup({ api, meetup, path, refresh, onClose }: {
-  api: ApiRequest; meetup: MeetupDetails; path: string; refresh: () => void; onClose: () => void;
+function EditMeetup({ api, meetup, path, refresh, completed, onClose }: {
+  api: ApiRequest; meetup: MeetupDetails; path: string; refresh: () => void; completed: boolean; onClose: () => void;
 }) {
   const { showSaveSuccess } = useOutletContext<AppContext>();
   const [original] = useState(() => ({
@@ -701,7 +701,7 @@ function EditMeetup({ api, meetup, path, refresh, onClose }: {
     <form className="mt-4 grid gap-4" onSubmit={submit}>
       <MeetupFields form={form} disabled={action.pending} scheduled={scheduled} />
       {!scheduled && <MeetupTimeZone zone={meetup.planningTimeZone} />}
-      {scheduled && <p className="hint">{meetup.confirmedStart
+      {scheduled && !completed && <p className="hint">{meetup.confirmedStart
         ? 'The organizer can change the date, time, or duration under Reschedule meetup.'
         : 'The organizer can change the date, time, or duration under Propose another time.'}</p>}
       {scheduled && typeChanged && <p className="note" role="status">
