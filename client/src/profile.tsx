@@ -434,7 +434,6 @@ type SharingFieldsProps = { form: ProfileForm; crew: AppContext['crew']; member:
 
 export function SharingFields({ form, crew, member, disabled, withContactFields }: SharingFieldsProps) {
   const [editingMembers, setEditingMembers] = useState<ContactFieldName | null>(null);
-  const celebrationHelp = useId();
   const { refresh } = crew;
   const otherMembers = (crew.data ?? []).filter((person) => person.id !== member.id);
   const names = new Map<string, number>();
@@ -451,6 +450,17 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
 
   return (
     <>
+      <div className="border-t border-border pt-4 [&>.field]:pb-4">
+        <Field label="Sobriety date" name="sobrietyDate" type="date" optional disabled={disabled}
+          max={zonedInput(Date.now(), member.homeTimeZone).date} value={form.sobrietyDate.get() ?? ''}
+          onChange={event => form.sobrietyDate.set(event.target.value || null)} />
+        <Setting title="Show my sobriety date on my crew profile" disabled={disabled}
+          checked={form.showSobrietyDate.get()} onCheckedChange={(checked) => form.showSobrietyDate.set(checked)} />
+        <Setting title="Celebrate my milestones in Crew Chat" disabled={disabled}
+          description={<>Celebrations mention you and share your milestone, even if you hide your date.
+            {' '}Turning them off or clearing your date stops future celebrations. Past posts stay in chat.</>}
+          checked={form.celebrateSobrietyMilestones.get()} onCheckedChange={(checked) => form.celebrateSobrietyMilestones.set(checked)} />
+      </div>
       {contactFields.map((field) => {
         const audience = form[`${field}Audience`];
         const memberIds = form[`${field}MemberIds`];
@@ -474,23 +484,6 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
           </ContactSharing>
         );
       })}
-      <div className="grid gap-2 border-t border-border py-4">
-        <Field label="Sobriety date" name="sobrietyDate" type="date" optional disabled={disabled}
-          max={zonedInput(Date.now(), member.homeTimeZone).date} value={form.sobrietyDate.get() ?? ''}
-          onChange={event => form.sobrietyDate.set(event.target.value || null)} />
-        <label className="area-option">
-          <input type="checkbox" disabled={disabled} checked={form.showSobrietyDate.get()}
-            onChange={event => form.showSobrietyDate.set(event.target.checked)} />
-          Show my sobriety date on my crew profile
-        </label>
-        <label className="area-option">
-          <input type="checkbox" disabled={disabled} checked={form.celebrateSobrietyMilestones.get()} aria-describedby={celebrationHelp}
-            onChange={event => form.celebrateSobrietyMilestones.set(event.target.checked)} />
-          Celebrate my milestones in Crew Chat
-        </label>
-        <p id={celebrationHelp} className="hint">Celebrations mention you and share your milestone, even if you hide your date.
-          Turning them off or clearing your date stops future celebrations. Past posts stay in chat.</p>
-      </div>
     </>
   );
 }
