@@ -8048,7 +8048,10 @@ app('nearby dates load with the organizer’s time chooser and can be proposed',
   expect(saved.confirmedStart.slice(0, 10)).toBe(nearby);
 });
 
-app('members can block, mute, and report a selected private message', async ({ page, app, appBrowser }) => {
+app('members can block, mute, and report a selected private message', async ({ app, appBrowser }) => {
+  // Dispose the shared context before the app fixture starts graceful shutdown.
+  await using context = await appBrowser.newContext();
+  const page = await context.newPage();
   const { origin } = app;
   await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await using peer = await appBrowser.newPage();
@@ -8060,7 +8063,7 @@ app('members can block, mute, and report a selected private message', async ({ p
   await expect(await peer.request.post(`${origin}/api/chat/dm/1/messages`, {
     data: { body: 'One selected message', clientId: 'boundaries-reported' },
   })).toBeOK();
-  await using otherTab = await page.context().newPage();
+  await using otherTab = await context.newPage();
   await otherTab.goto(`${origin}/chat/dm/${id}`);
   await expect(otherTab.getByRole('log').getByText('One selected message')).toBeVisible();
   await page.goto(`${origin}/crew/${id}`);
