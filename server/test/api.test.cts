@@ -2070,6 +2070,7 @@ test('sobriety profile defaults, validation and visibility are independent of ch
 });
 
 test('sobriety ticks celebrate civil anniversaries once and deliver reactable automated chat', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-03-15T20:00Z'));
   const { call, admin, path } = await fixture(t, { pausePush: true });
   const { cookie } = await register(call, await invite(call, admin), 'milestone-member');
   const crew = '/chat/crew/messages' as const;
@@ -2078,6 +2079,9 @@ test('sobriety ticks celebrate civil anniversaries once and deliver reactable au
   const celebrations = async (client = call) => (await client(crew, { cookie: admin })).data.filter(row => row.kind && row.kind !== 'member-joined');
   assert.equal((await save({ displayName: 'Jordan', setupStep: 0 })).status, 200);
   assert.equal((await save({ sobrietyDate: '2023-01-31', homeTimeZone: 'America/Los_Angeles', showSobrietyDate: false })).status, 200);
+  const crewOnly = await call('/auth/login', { method: 'POST', body: { username: 'milestone-member', password: peerPassword } });
+  await pushOutbox(path, [crewOnly.cookie], ['crew']);
+  const jobs = await pushOutbox(path, [cookie, admin], ['mention']);
   await t.test('delivers the milestone to an open chat', async sub => {
     const socket = chatSocket(sub, call, admin);
     const signal = AbortSignal.timeout(5000);
@@ -2089,17 +2093,36 @@ test('sobriety ticks celebrate civil anniversaries once and deliver reactable au
     await notice;
   });
   assert.deepEqual((await celebrations()).map(messageBody), [
-    '🎉 Jordan is celebrating 1 week of sobriety today. One day at a time, and a whole crew cheering you on! 💛',
+    '🎉 **1 week of sobriety!**\n\nCongratulations, @jordan! One day at a time, and a whole crew cheering you on. 💛',
   ]);
+  const [first] = await celebrations();
+  assert.ok('mentions' in first);
+  const { crew: preview } = (await call('/chat/conversations', { cookie: admin })).data;
+  assert.equal(preview.lastMessage, messageBody(first));
+  assert.equal(preview.lastMessageHasCelebrationMarkdown, true);
+  const mentionStart = messageBody(first).indexOf('@jordan');
+  const mention = { start: mentionStart, end: mentionStart + '@jordan'.length, memberId: 2 };
+  assert.deepEqual(first.mentions, [mention]);
+  assert.deepEqual((await jobs()).map(job => [job.member_id, job.category, job.payload.tag]),
+    [[2, 'mention', `mention-${first.id}`]]);
+  await tick('2023-02-08T02:00:00Z');
+  assert.equal((await jobs()).length, 1);
+  assert.equal((await call('/chat/crew/mute', { method: 'PUT', cookie, body: { ownerId: 2, muted: true } })).status, 204);
   for (const at of ['2023-02-14T20:00Z', '2023-02-21T20:00Z', '2023-02-28T20:00Z', '2023-03-30T20:00Z',
     '2023-03-31T20:00Z', '2023-04-30T20:00Z', '2023-12-31T20:00Z', '2024-01-31T20:00Z', '2025-01-31T20:00Z']) {
     await tick(at);
   }
-  assert.deepEqual((await celebrations()).map(row => messageBody(row).match(/celebrating (.*?) of sobriety/)?.[1]),
+  assert.deepEqual((await celebrations()).map(row => messageBody(row).match(/\*\*(.*?) of sobriety!\*\*/)?.[1]),
     ['1 week', '2 weeks', '3 weeks', '1 month', '2 months', '3 months', '11 months', '1 year', '2 years']);
-  const [first] = await celebrations();
+  assert.deepEqual(await jobs(), []);
   const rollbackDb = await openDatabase(path);
   try {
+    const [{ mentions_json }] = await rollbackDb.run(db => db.query<{ mentions_json: string }[]>(
+      'SELECT mentions_json FROM chat_messages WHERE id = ?', [first.id],
+    ));
+    assert.deepEqual(JSON.parse(mentions_json), {
+      hash: createHash('sha256').update(messageBody(first)).digest('hex'), spans: [mention],
+    });
     await assert.rejects(rollbackDb.run(db => db.query(
       'UPDATE chat_messages SET body = ?, edited_at = ? WHERE id = ?', ['Forged celebration', Date.now(), first.id],
     )), /Automated celebrations cannot be edited/);
@@ -2115,6 +2138,8 @@ test('sobriety ticks celebrate civil anniversaries once and deliver reactable au
   const reply = await call(crew, { method: 'POST', cookie: admin, body: { body: 'Congratulations!', clientId: 'congrats', replyToId: first.id } });
   assert.equal(reply.status, 201);
   assert.equal(reply.data.replyTo && !reply.data.replyTo.deleted && reply.data.replyTo.displayName, 'Crew celebration');
+  assert.equal(reply.data.replyTo && !reply.data.replyTo.deleted && reply.data.replyTo.excerpt,
+    messageBody(first).replaceAll('**', ''));
   for (const actor of [cookie, admin]) {
     assert.equal((await call(target, { method: 'PATCH', cookie: actor, body: { body: 'Edited text' } })).status, 403);
   }
@@ -2127,7 +2152,7 @@ test('sobriety ticks celebrate civil anniversaries once and deliver reactable au
   await tick('2025-03-01T20:00Z');
   assert.equal((await celebrations()).length, 9);
   await tick('2025-02-28T20:00Z');
-  assert.match(messageBody((await celebrations()).at(-1)!), /celebrating 1 year/);
+  assert.match(messageBody((await celebrations()).at(-1)!), /\*\*1 year of sobriety!\*\*/);
   assert.equal((await save({ sobrietyDate: '2025-02-21' })).status, 200);
   await t.test('dedupes across app instances, changed dates and deletion', async sub => {
     const reopened = await start(sub, path, undefined, undefined, true);
@@ -2159,9 +2184,53 @@ test('sobriety ticks celebrate civil anniversaries once and deliver reactable au
   assert.equal(signIn.status, 204);
   assert.equal((await call('/me', { method: 'PATCH', cookie: signIn.cookie, body: { sobrietyDate: '2024-03-01' } })).status, 200);
   await tick('2024-03-29T20:00Z');
-  assert.match(messageBody(required((await celebrations()).at(-1))), /celebrating 4 weeks/);
+  assert.match(messageBody(required((await celebrations()).at(-1))), /\*\*4 weeks of sobriety!\*\*/);
   assert.equal((await call('/me', { method: 'DELETE', cookie: signIn.cookie, body: { currentPassword: peerPassword } })).status, 204);
   assert.equal((await celebrations()).length, 0);
+});
+
+test('legacy automated celebrations keep literal previews when a display name resembles Markdown', async t => {
+  const { call, admin, path } = await fixture(t);
+  const legacyBody = '🎉 **https://example.invalid** @member-1 is celebrating 1 month of sobriety today.';
+  const db = await openDatabase(path);
+  try {
+    await db.run(sql => sql.query(`
+      INSERT INTO chat_messages(sender_id, client_id, body, created_at, sobriety_milestone_day)
+      VALUES (1, 'sobriety:2026-02-28', ?, ?, '2026-02-28')
+    `, [legacyBody, Date.now()]));
+  } finally {
+    await db.onApplicationShutdown();
+  }
+  const { data } = await call('/chat/conversations', { cookie: admin });
+  assert.equal(data.crew.lastMessage, legacyBody);
+  assert.equal(data.crew.lastMessageIsCelebration, true);
+  assert.equal(data.crew.lastMessageHasCelebrationMarkdown, undefined);
+  const [legacy] = (await call('/chat/crew/messages', { cookie: admin })).data;
+  assert.ok('mentions' in legacy);
+  assert.equal(legacy.kind, 'sobriety-celebration');
+  assert.deepEqual(legacy.mentions, []);
+});
+
+test('sobriety celebrations continue on monthly anniversaries after the first year', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-03-15T20:00Z'));
+  const { call, admin } = await fixture(t, { pausePush: true });
+  const { cookie } = await register(call, await invite(call, admin), 'monthly-milestone-member');
+  assert.equal((await call('/me', { method: 'PATCH', cookie, body: {
+    displayName: 'Jordan', setupStep: 0, sobrietyDate: '2023-01-31', homeTimeZone: 'America/Los_Angeles', showSobrietyDate: false,
+  } })).status, 200);
+
+  for (const at of ['2024-02-28T20:00Z', '2024-02-29T20:00Z', '2024-03-01T02:00Z',
+    '2024-03-31T06:59Z', '2024-03-31T07:00Z', '2025-02-27T20:00Z', '2025-03-01T02:00Z']) {
+    await call.chatNotices.celebrateSobriety(Date.parse(at));
+  }
+  const { data } = await call('/chat/crew/messages', { cookie: admin });
+  assert.deepEqual(data.filter(row => row.kind === 'sobriety-celebration').map(row => [
+    new Date(row.createdAt).toISOString(), messageBody(row).match(/\*\*(.*?) of sobriety!\*\*/)?.[1],
+  ]), [
+    ['2024-02-29T20:00:00.000Z', '13 months'],
+    ['2024-03-31T07:00:00.000Z', '14 months'],
+    ['2025-03-01T02:00:00.000Z', '25 months'],
+  ]);
 });
 
 test('profile photos are bounded, private, and saved with the profile', async t => {

@@ -218,14 +218,20 @@ export async function queueGlobalChatNotification(db: EntityManager, memberId: n
   const url = announcement ? '/chat/announcements' : '/chat';
   const body = announcement ? 'Open Announcements to catch up.' : 'Open Crew chat to catch up.';
   if (notifyMention) {
-    await queueNotification(db, memberId, 'mention', {
-      title: announcement ? 'New Announcements mention' : 'New Crew chat mention', body, url, tag: `mention-${messageId}`,
-    }, undefined, null, source);
+    await queueChatMention(db, memberId, actorId, messageId, announcement);
   }
   return queueNotification(db, memberId, announcement ? 'announcements' : 'crew', {
     title: announcement ? 'New announcement' : 'New Crew chat activity', body, url,
     tag: announcement ? `announcement-${messageId}` : 'crew-chat',
   }, undefined, notifyMention ? 'mention' : null, source);
+}
+
+export function queueChatMention(db: EntityManager, memberId: number, actorId: number, messageId: number, announcement: 0 | 1) {
+  return queueNotification(db, memberId, 'mention', {
+    title: announcement ? 'New Announcements mention' : 'New Crew chat mention',
+    body: announcement ? 'Open Announcements to catch up.' : 'Open Crew chat to catch up.',
+    url: announcement ? '/chat/announcements' : '/chat', tag: `mention-${messageId}`,
+  }, undefined, null, { actorId, peerId: null, announcement });
 }
 
 export async function invalidateNotifications(db: EntityManager, tag: string, cancel: readonly NotificationCategory[]) {
