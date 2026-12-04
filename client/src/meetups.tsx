@@ -1,3 +1,4 @@
+import { useDialogViewport } from './dialog-viewport';
 import { useHookstate, type State } from '@hookstate/core';
 import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, ChevronRight, Clock, Copy, Pencil, Plus, Share2, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MutableRefObject } from 'react';
@@ -102,9 +103,8 @@ export function Meetups() {
 
   return (
     <>
-      <Intro eyebrow="Find time together" title="Meetups"
-        summary="See what’s coming up and find a time that works for the crew." />
-      {(reminder || (!refreshing && !error && !hasFreeTime)) && <div className={`meetup-reminders${reminder ? ' mb-6' : ''}`}>
+      <MeetupList />
+      {(reminder || (!refreshing && !error && !hasFreeTime)) && <div className="meetup-reminders mt-5">
         {reminder === 'setup' && <ProfileReminder memberId={member.id} onDismiss={() => {
           setSetupDismissed(true);
           focusContent();
@@ -113,7 +113,6 @@ export function Meetups() {
         {reminder === 'bio' && <BioReminder onDismiss={() => { dismissBio(); focusContent(); }} />}
         {!refreshing && !error && !hasFreeTime && <FreeTimeReminder card={reminder === 'free-time'} afterCard={Boolean(reminder && reminder !== 'free-time')} dismiss={dismissFreeTime} />}
       </div>}
-      <MeetupList />
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
     </>
   );
@@ -162,17 +161,23 @@ export function meetupHistoryStatus(meetup: MeetupSummary, now: number): History
   return meetup.endDate < zonedInput(now, meetup.planningTimeZone).date ? 'expired' : null;
 }
 
+function useMeetupNow() {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return now;
+}
+
 function MeetupList() {
   const { member, chat: { unreadCount } } = useOutletContext<AppContext>();
   const { state } = useLocation();
   const proposedId = typeof state?.proposedId === 'number' ? state.proposedId : undefined;
   const resource = useMeetupResource<MeetupSummary[]>();
   const { data, error, refresh } = resource;
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const now = useMeetupNow();
+  const empty = data?.length === 0 && !error;
 
   const history = new Map<number, HistoryStatus>();
   const upcoming = (data ?? []).filter(meetup => {
@@ -193,27 +198,48 @@ function MeetupList() {
 
   return (
     <>
+      <div className="flex items-center justify-between gap-2">
+        <Intro eyebrow="Find time together" title="Meetups"
+          summary="See what’s coming up and find a time that works for the crew." />
+        {!empty && <Link to="/meetups/new" className="button primary shrink-0"
+          aria-label="Organize a Meetup"><Plus size={16} aria-hidden="true" />Organize</Link>}
+      </div>
       {proposedId !== undefined && <p className="panel best-suggestion mb-4" role="status">
         Meetup proposed. Give everyone a day or two to reply before confirming.
       </p>}
-      <Link to="/meetups/new" className="button primary mb-5 flex w-full"><Plus size={16} aria-hidden="true" />Organize a meetup</Link>
-      {(unanswered.length > 0 || (unreadCount ?? 0) > 0) && <section className="panel mb-5" aria-labelledby="meetup-attention">
-        <h2 id="meetup-attention" className="mb-1">Needs Attention</h2>
-        <div className="flex flex-wrap gap-x-4 gap-y-1">
-          {unanswered.length > 0 && <span><a href="#unanswered-proposals" className="text-link">{unanswered.length} pending invitation{unanswered.length === 1 ? '' : 's'}</a></span>}
-          {(unreadCount ?? 0) > 0 && <Link to="/chat" className="text-link">{unreadCount} unread message{unreadCount === 1 ? '' : 's'}</Link>}
-        </div>
-      </section>}
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
-      {data && !data.length && <p className="note">No meetups yet. Create one to find a time together.</p>}
-      {next && <MeetupGroup title="Next Confirmed Meetup" meetups={[next]} {...groupProps} />}
-      <MeetupGroup title="Unanswered Proposals" headingId="unanswered-proposals" meetups={unanswered} {...groupProps} />
+      {empty && <section className="panel best-suggestion mb-5" aria-labelledby="empty-meetups-title">
+        <h2 id="empty-meetups-title">Start With Hello</h2>
+        <p className="subtitle mt-1">No meetups yet. Say hello in Crew Chat or make the first plan.</p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Link to="/chat" className="button primary">Say Hello in Crew Chat</Link>
+          <Link to="/meetups/new" className="button quiet">Organize a Meetup</Link>
+        </div>
+      </section>}
+      {next?.confirmedStart && <NextConfirmedMeetup meetup={next} start={next.confirmedStart} />}
+      <MeetupGroup title="Unanswered Proposals" meetups={unanswered} {...groupProps} />
+      {Boolean(unreadCount) && !empty && <section className="panel mb-5 flex flex-wrap items-center justify-between gap-2" aria-labelledby="meetup-attention">
+        <h2 id="meetup-attention">Crew Chat</h2>
+        <Link to="/chat" className="text-link">{unreadCount} unread message{unreadCount === 1 ? '' : 's'}</Link>
+      </section>}
       <MeetupGroup title="Upcoming Meetups" meetups={remaining} {...groupProps} />
       <MeetupGroup title="Meetup History" meetups={(data ?? []).filter(meetup => history.has(meetup.id))}
         history={history} {...groupProps} />
     </>
   );
+}
+
+function NextConfirmedMeetup({ meetup, start }: { meetup: MeetupSummary; start: string }) {
+  const end = new Date(Date.parse(start) + meetup.durationMinutes * 60_000).toISOString();
+  return <section className="panel best-suggestion mb-6" aria-labelledby="next-confirmed-meetup">
+    <h2 id="next-confirmed-meetup" className="eyebrow">Next Confirmed Meetup</h2>
+    <h3 className="mt-2 break-words text-xl font-semibold">{meetup.title}</h3>
+    <p className="mt-2 font-semibold">{meetupDate(start)} · {meetupHours(start, end)}</p>
+    <p className="subtitle mt-1 break-words">{meetupTypeLabels[meetup.meetupType]}{meetup.meetingSpot && ` · ${meetup.meetingSpot}`}</p>
+    <Link to={`/meetups/${meetup.id}`} className="button primary mt-4 w-fit"
+      aria-label={`View Meetup: ${meetup.title}`}>View Meetup</Link>
+  </section>;
 }
 
 function ProfileReminder({ memberId, onDismiss }: { memberId: number; onDismiss: () => void }) {
@@ -241,16 +267,16 @@ function ProfileReminder({ memberId, onDismiss }: { memberId: number; onDismiss:
   );
 }
 
-function MeetupGroup({ title, headingId, meetups, resource, memberId, proposedId, history, replies, replyFocus }: {
-  title: string; headingId?: string; meetups: MeetupSummary[]; resource: MeetupResource; memberId: number;
+function MeetupGroup({ title, meetups, resource, memberId, proposedId, history, replies, replyFocus }: {
+  title: string; meetups: MeetupSummary[]; resource: MeetupResource; memberId: number;
   proposedId?: number; history?: Map<number, HistoryStatus>;
   replies: State<Record<number, ActionStatus | undefined>>; replyFocus: ReplyFocus;
 }) {
   const id = useId();
   if (!meetups.length) return null;
   return (
-    <section className="mb-6" aria-labelledby={headingId ?? id}>
-      <h2 className="mb-3" id={headingId ?? id}>{title}</h2>
+    <section className="mb-6" aria-labelledby={id}>
+      <h2 className="mb-3" id={id}>{title}</h2>
       <ul className="grid gap-2.5">
         {(proposedId === undefined ? meetups : [...meetups].sort((a, b) => Number(b.id === proposedId) - Number(a.id === proposedId)))
           .map((meetup) => <MeetupRow key={meetup.id} meetup={meetup} resource={resource}
@@ -305,8 +331,11 @@ export function NewMeetup() {
   const { api, member } = useOutletContext<AppContext>();
   const { data, error, refresh } = useResource<MeetupDetails>(valid ? `/meetups/${source}` : null, api);
   const draftKey = `${source ?? 'new'}:${member.homeTimeZone}`;
+  const meetAgain = !!data && params.get('again') === '1' && meetupHistoryStatus(data, Date.now()) === 'completed';
   if (!sources.length) return <MeetupDraft key={draftKey} />;
-  if (valid && data?.canManage && !error) return <MeetupDraft key={draftKey} source={data} />;
+  if (valid && data && !error && (meetAgain || data.canManage)) {
+    return <MeetupDraft key={draftKey} source={data} meetAgain={meetAgain} />;
+  }
   return <>
     <Link to="/" className="back-link">← Meetups</Link>
     {!valid ? <RequestError>Invalid meetup to duplicate.</RequestError>
@@ -316,7 +345,7 @@ export function NewMeetup() {
   </>;
 }
 
-function MeetupDraft({ source }: { source?: MeetupDetails }) {
+function MeetupDraft({ source, meetAgain }: { source?: MeetupDetails; meetAgain?: boolean }) {
   const { api, member } = useOutletContext<AppContext>();
   const [planningTimeZone] = useState(member.homeTimeZone);
   const [initial] = useState<MeetupForm>(() => ({
@@ -352,8 +381,9 @@ function MeetupDraft({ source }: { source?: MeetupDetails }) {
   return (
     <>
       <Link to="/" className="back-link">← Meetups</Link>
-      <Intro eyebrow="Make a plan" title={source ? 'Duplicate Meetup' : 'New meetup'}
-        summary={source ? 'Choose a new date and review the details before creating the meetup.'
+      <Intro eyebrow="Make a plan" title={meetAgain ? 'Meet Again' : source ? 'Duplicate Meetup' : 'New meetup'}
+        summary={meetAgain ? 'Review the copied details, then choose a new date and propose a time.'
+          : source ? 'Choose a new date and review the details before creating the meetup.'
           : 'Choose a date and a duration. Suggestions use the crew’s saved free time.'} />
       <form ref={formElement} className="grid gap-4" onSubmit={event => event.preventDefault()}
         data-release-editing={editing || undefined}>
@@ -434,6 +464,8 @@ function MeetupPage({ id }: { id?: string }) {
   const confirmed = meetup?.confirmedStart;
   const confirmedDate = confirmed && zonedInput(confirmed).date;
   const isOrganizer = member.id === meetup?.organizerId;
+  const now = useMeetupNow();
+  const completed = !!meetup && meetupHistoryStatus(meetup, now) === 'completed';
 
   function proposeTime(choice: ScheduleChoice, settings: ScheduleSettings) {
     if (!meetup) return;
@@ -464,12 +496,12 @@ function MeetupPage({ id }: { id?: string }) {
   return <>
     <div className="meetup-toolbar">
       <Link to="/" className="back-link">← Meetups</Link>
-      {meetup?.canManage && <MeetupActions api={api} meetup={meetup} resource={resource} isOrganizer={isOrganizer} />}
+      {meetup?.canManage && <MeetupActions api={api} meetup={meetup} resource={resource} isOrganizer={isOrganizer} completed={completed} />}
     </div>
     {error && <RequestError onRetry={refresh}>{error}</RequestError>}
     {!meetup && !error && <Loading />}
     {meetup && <>
-      <Intro eyebrow={confirmed ? 'Meetup confirmed' : 'Finding a time'} title={meetup.title}>
+      <Intro eyebrow={completed ? 'Completed' : confirmed ? 'Meetup confirmed' : 'Finding a time'} title={meetup.title}>
         {meetup.description && <p className="mt-2 whitespace-pre-wrap break-words">{meetup.description}</p>}
         <div className="facts">
           <span className="fact">{dateRange(confirmedDate || meetup.startDate, confirmedDate || meetup.endDate)}</span>
@@ -485,7 +517,7 @@ function MeetupPage({ id }: { id?: string }) {
       }} />}
       {confirmed ? <>
         <ConfirmedMeetup path={path} meetup={meetup} start={confirmed} api={api} />
-        {isOrganizer && <div className="mt-4">
+        {isOrganizer && !completed && <div className="mt-4">
           {!choosingReplacement.get() ? <Button variant="quiet" onClick={() => choosingReplacement.set(true)}>Reschedule meetup</Button>
             : <OrganizerTimeChooser key={meetup.proposalVersion} meetup={meetup} path={path} api={api}
                 action={update} onPropose={proposeTime} onCancel={() => choosingReplacement.set(false)} />}
@@ -497,6 +529,11 @@ function MeetupPage({ id }: { id?: string }) {
               path={path} meetup={meetup} action={update} choosingReplacement={choosingReplacement}
               api={api} onPropose={proposeTime} onConfirm={confirmTime} />
           : <InviteeMeetup meetup={meetup} resource={resource} />}
+      {completed && <section className="panel mt-5" aria-labelledby="meet-again-title">
+        <h2 id="meet-again-title">Plan Another Meetup</h2>
+        <p className="subtitle mt-1">Start with the same details and choose a new date.</p>
+        <Link to={`/meetups/new?duplicate=${meetup.id}&again=1`} className="button primary mt-3 w-full">Meet Again</Link>
+      </section>}
       <div className="mt-3">
         <div className="flex gap-1.5">
           {!confirmed && <Link to="/free-time" className="button meetup-action"><Clock size={14} aria-hidden="true" className="shrink-0" />My Free Time</Link>}
@@ -530,7 +567,8 @@ function MeetupPage({ id }: { id?: string }) {
 function ShareMeetupDialog({ meetupId, onClose }: { meetupId: number; onClose: () => void }) {
   const { api, member, crew } = useOutletContext<AppContext>();
   const navigate = useNavigate();
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useRef<HTMLDialogElement | null>(null);
+  const viewportRef = useDialogViewport();
   const heading = useId();
   const action = useAction();
   const [destination, setDestination] = useState('crew');
@@ -559,7 +597,7 @@ function ShareMeetupDialog({ meetupId, onClose }: { meetupId: number; onClose: (
     });
   }
 
-  return <dialog className="dialog" ref={dialog} aria-labelledby={heading} onClose={onClose}
+  return <dialog className="dialog form-dialog" ref={element => { dialog.current = element; viewportRef(element); }} aria-labelledby={heading} onClose={onClose}
     onCancel={event => { if (action.pending) event.preventDefault(); }}>
     <h2 id={heading}>Share to Chat</h2>
     <form className="mt-4 grid gap-4" onSubmit={submit}>
@@ -583,8 +621,8 @@ function ShareMeetupDialog({ meetupId, onClose }: { meetupId: number; onClose: (
   </dialog>;
 }
 
-function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, error }, isOrganizer }: {
-  api: ApiRequest; meetup: MeetupDetails; resource: MeetupResource & { path: string }; isOrganizer: boolean;
+function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, error }, isOrganizer, completed }: {
+  api: ApiRequest; meetup: MeetupDetails; resource: MeetupResource & { path: string }; isOrganizer: boolean; completed: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const editButton = useRef<HTMLButtonElement>(null);
@@ -593,17 +631,17 @@ function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, err
   const disabled = refreshing || Boolean(error);
 
   return <div className="ml-auto flex min-w-0 items-center gap-1">
-    <Link to={`/meetups/new?duplicate=${meetup.id}`} className="button quiet icon"
+    {!completed && <Link to={`/meetups/new?duplicate=${meetup.id}`} className="button quiet icon"
       aria-label="Duplicate meetup" title="Duplicate meetup">
       <Copy size={16} aria-hidden="true" />
-    </Link>
+    </Link>}
     <Button variant="quiet icon" aria-label="Edit meetup" aria-haspopup="dialog" ref={editButton}
       aria-disabled={disabled || deletion.pending} onClick={() => {
         if (!disabled && !deletion.pending) setEditing(true);
       }}>
       <Pencil size={16} aria-hidden="true" />
     </Button>
-    {editing && <EditMeetup api={api} meetup={meetup} path={path} refresh={refresh} onClose={() => {
+    {editing && <EditMeetup api={api} meetup={meetup} path={path} refresh={refresh} completed={completed} onClose={() => {
       setEditing(false);
       editButton.current?.focus();
     }} />}
@@ -619,8 +657,8 @@ function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, err
   </div>;
 }
 
-function EditMeetup({ api, meetup, path, refresh, onClose }: {
-  api: ApiRequest; meetup: MeetupDetails; path: string; refresh: () => void; onClose: () => void;
+function EditMeetup({ api, meetup, path, refresh, completed, onClose }: {
+  api: ApiRequest; meetup: MeetupDetails; path: string; refresh: () => void; completed: boolean; onClose: () => void;
 }) {
   const { showSaveSuccess } = useOutletContext<AppContext>();
   const [original] = useState(() => ({
@@ -633,7 +671,8 @@ function EditMeetup({ api, meetup, path, refresh, onClose }: {
     durationMinutes: String(original.durationMinutes),
   });
   const action = useAction();
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useRef<HTMLDialogElement | null>(null);
+  const viewportRef = useDialogViewport();
   const dateChanged = form.date.get() !== original.date;
   const durationChanged = Number(form.durationMinutes.get()) !== original.durationMinutes;
   const typeChanged = form.meetupType.get() !== original.meetupType;
@@ -666,13 +705,13 @@ function EditMeetup({ api, meetup, path, refresh, onClose }: {
     });
   }
 
-  return <dialog className="dialog" ref={dialog} aria-labelledby="edit-meetup-title" onClose={onClose}
+  return <dialog className="dialog form-dialog" ref={element => { dialog.current = element; viewportRef(element); }} aria-labelledby="edit-meetup-title" onClose={onClose}
     onCancel={(event) => { if (action.pending) event.preventDefault(); }}>
     <h2 id="edit-meetup-title">Edit meetup</h2>
     <form className="mt-4 grid gap-4" onSubmit={submit}>
       <MeetupFields form={form} disabled={action.pending} scheduled={scheduled} />
       {!scheduled && <MeetupTimeZone zone={meetup.planningTimeZone} />}
-      {scheduled && <p className="hint">{meetup.confirmedStart
+      {scheduled && !completed && <p className="hint">{meetup.confirmedStart
         ? 'The organizer can change the date, time, or duration under Reschedule meetup.'
         : 'The organizer can change the date, time, or duration under Propose another time.'}</p>}
       {scheduled && typeChanged && <p className="note" role="status">
@@ -752,9 +791,9 @@ function ScheduleFit({ fits }: { fits: boolean | null }) {
 }
 
 const rsvpOptions = [
-  ['yes', 'Can make it', 'rsvp-yes', 'm2.8 10 4.8 5.2 9.6-10.4'],
+  ['yes', 'Yes', 'rsvp-yes', 'm2.8 10 4.8 5.2 9.6-10.4'],
   ['maybe', 'Maybe', 'rsvp-maybe', 'M6 7c.2-2 1.8-3.4 4-3.4 2.3 0 4 1.4 4 3.4 0 2.8-4 3.1-4 5.8'],
-  ['no', 'Can’t make it', 'rsvp-no', 'm4.7 4.7 10.6 10.6m0-10.6L4.7 15.3'],
+  ['no', 'No', 'rsvp-no', 'm4.7 4.7 10.6 10.6m0-10.6L4.7 15.3'],
 ] as const;
 
 function RsvpIcon({ answer, path }: { answer: Rsvp; path: string }) {

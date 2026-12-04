@@ -220,6 +220,28 @@
     @apply size-11 min-h-11 border-transparent bg-transparent text-amber-100 enabled:hover:bg-transparent hover:text-white;
   }
 
+  .week-overview {
+    @apply mt-3 grid gap-1.5 text-center text-xs text-muted;
+    grid-template-columns: auto repeat(7, minmax(0, 1fr));
+  }
+
+  .week-overview-axis {
+    @apply flex flex-col justify-between pt-5 text-right;
+  }
+
+  .week-overview-track {
+    @apply relative mt-1 h-20 overflow-hidden rounded-md bg-primary/10;
+  }
+
+  .week-overview-track::before {
+    @apply absolute inset-x-0 top-1/2 border-t border-border content-[''];
+  }
+
+  .week-overview-slot {
+    @apply absolute inset-x-0 rounded-sm bg-primary;
+    min-height: 1px;
+  }
+
   .meetup-reminders > :is(.contextual-reminder, .setup-reminder) {
     @apply mt-0 items-center gap-2 py-2 pl-4 pr-1;
   }
@@ -310,8 +332,28 @@
     @apply absolute top-0 left-1/2 ml-2;
   }
 
-  .chat-choice-dialog {
+  .dialog.form-dialog {
     @apply overscroll-contain;
+    top: calc((var(--dialog-viewport-top, 0px) + var(--dialog-viewport-height, 100dvh) / 2) / var(--shell-zoom, 1));
+    bottom: auto;
+    margin: 0 auto;
+    max-height: calc((var(--dialog-viewport-height, 100dvh) - 2rem) / var(--shell-zoom, 1));
+    transform: translate(-50%, -50%);
+    overflow-y: auto;
+    scroll-padding-bottom: 6rem;
+    padding-bottom: 2.5rem;
+  }
+
+  dialog.dialog.form-dialog {
+    transform: translateY(-50%);
+  }
+
+  .form-dialog .dialog-actions {
+    @apply bg-card;
+    position: sticky;
+    bottom: -1.25rem;
+    padding: 0.75rem 0 1.25rem;
+    margin-bottom: -1.25rem;
   }
 
   .chat-choices {
