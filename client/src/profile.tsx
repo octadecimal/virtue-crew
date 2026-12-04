@@ -24,7 +24,7 @@ const tabOrder = Object.keys(profileTabs) as ProfileTab[];
 
 type ContactFieldName = typeof contactFields[number];
 type ProfileValues = Pick<Member, 'displayName' | 'phone' | 'email' | 'aboutMe' | 'areas' | 'phoneAudience' | 'emailAudience'
-  | 'phoneMemberIds' | 'emailMemberIds' | 'shareChat' | 'homeTimeZone'
+  | 'phoneMemberIds' | 'emailMemberIds' | 'shareChat' | 'showMeetupAttendance' | 'homeTimeZone'
   | 'sobrietyDate' | 'showSobrietyDate' | 'celebrateSobrietyMilestones'>;
 export type ProfileChanges = { [Key in keyof ProfileValues]?: Immutable<ProfileValues[Key]> } & {
   photo?: string | null;
@@ -36,15 +36,15 @@ type DraftPhoto = string | null | undefined;
 
 export function profileForm({
   displayName, phone, email, aboutMe, areas, phoneAudience, emailAudience, phoneMemberIds, emailMemberIds, shareChat, homeTimeZone,
-  sobrietyDate, showSobrietyDate, celebrateSobrietyMilestones,
+  sobrietyDate, showSobrietyDate, celebrateSobrietyMilestones, showMeetupAttendance,
 }: ProfileValues): ProfileValues {
   return { displayName, phone, email, aboutMe, areas, phoneAudience, emailAudience, phoneMemberIds, emailMemberIds, shareChat, homeTimeZone,
-    sobrietyDate, showSobrietyDate, celebrateSobrietyMilestones };
+    sobrietyDate, showSobrietyDate, celebrateSobrietyMilestones, showMeetupAttendance };
 }
 
 export function profileChanges(values: ProfileChanges, member: ProfileValues): ProfileChanges {
   const body: ProfileChanges = { ...values };
-  for (const key of ['homeTimeZone', 'shareChat', 'sobrietyDate', 'showSobrietyDate', 'celebrateSobrietyMilestones'] as const) {
+  for (const key of ['homeTimeZone', 'shareChat', 'showMeetupAttendance', 'sobrietyDate', 'showSobrietyDate', 'celebrateSobrietyMilestones'] as const) {
     if (body[key] === member[key]) delete body[key];
   }
   for (const field of contactFields) {
@@ -499,6 +499,12 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
           description="Let the crew know when you’re available to listen and offer support. Your badge follows your saved availability."
           checked={form.shareChat.get()} onCheckedChange={(checked) => form.shareChat.set(checked)} disabled={disabled} />
       </fieldset>
+      {typeof form.showMeetupAttendance.get() === 'boolean' && <fieldset className="min-w-0 [&>.setting]:min-h-[44px] [&>.setting]:border-0 [&>.setting]:p-0">
+        <legend className="mb-3 text-[13px] font-semibold text-primary">Meetups</legend>
+        <Setting title="Show my name in meetup response lists"
+          description="When turned off, you appear as “Crew member” in meetup response lists."
+          checked={Boolean(form.showMeetupAttendance.get())} onCheckedChange={(checked) => form.showMeetupAttendance.set(checked)} disabled={disabled} />
+      </fieldset>}
     </div>
   );
 }

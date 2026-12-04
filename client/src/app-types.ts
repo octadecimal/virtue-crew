@@ -19,6 +19,7 @@ export interface Member {
   phoneMemberIds: readonly number[];
   emailMemberIds: readonly number[];
   shareChat: boolean;
+  showMeetupAttendance?: boolean;
   sobrietyDate: string | null;
   showSobrietyDate: boolean;
   celebrateSobrietyMilestones: boolean;
