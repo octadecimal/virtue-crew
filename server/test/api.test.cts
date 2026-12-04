@@ -2070,6 +2070,7 @@ test('sobriety profile defaults, validation and visibility are independent of ch
 });
 
 test('sobriety ticks celebrate civil anniversaries once and deliver reactable automated chat', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-03-15T20:00Z'));
   const { call, admin, path } = await fixture(t, { pausePush: true });
   const { cookie } = await register(call, await invite(call, admin), 'milestone-member');
   const crew = '/chat/crew/messages' as const;
@@ -2162,6 +2163,28 @@ test('sobriety ticks celebrate civil anniversaries once and deliver reactable au
   assert.match(messageBody(required((await celebrations()).at(-1))), /celebrating 4 weeks/);
   assert.equal((await call('/me', { method: 'DELETE', cookie: signIn.cookie, body: { currentPassword: peerPassword } })).status, 204);
   assert.equal((await celebrations()).length, 0);
+});
+
+test('sobriety celebrations continue on monthly anniversaries after the first year', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-03-15T20:00Z'));
+  const { call, admin } = await fixture(t, { pausePush: true });
+  const { cookie } = await register(call, await invite(call, admin), 'monthly-milestone-member');
+  assert.equal((await call('/me', { method: 'PATCH', cookie, body: {
+    displayName: 'Jordan', setupStep: 0, sobrietyDate: '2023-01-31', homeTimeZone: 'America/Los_Angeles', showSobrietyDate: false,
+  } })).status, 200);
+
+  for (const at of ['2024-02-28T20:00Z', '2024-02-29T20:00Z', '2024-03-01T02:00Z',
+    '2024-03-31T06:59Z', '2024-03-31T07:00Z', '2025-02-27T20:00Z', '2025-03-01T02:00Z']) {
+    await call.chatNotices.celebrateSobriety(Date.parse(at));
+  }
+  const { data } = await call('/chat/crew/messages', { cookie: admin });
+  assert.deepEqual(data.filter(row => row.kind === 'sobriety-celebration').map(row => [
+    new Date(row.createdAt).toISOString(), messageBody(row).match(/celebrating (.*?) of sobriety/)?.[1],
+  ]), [
+    ['2024-02-29T20:00:00.000Z', '13 months'],
+    ['2024-03-31T07:00:00.000Z', '14 months'],
+    ['2025-03-01T02:00:00.000Z', '25 months'],
+  ]);
 });
 
 test('profile photos are bounded, private, and saved with the profile', async t => {

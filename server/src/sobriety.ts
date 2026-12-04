@@ -13,12 +13,12 @@ function milestone(start: number, today: number) {
   const origin = new Date(start);
   const current = new Date(today);
   const months = (current.getUTCFullYear() - origin.getUTCFullYear()) * 12 + current.getUTCMonth() - origin.getUTCMonth();
-  if (months > 0 && (months < 12 || months % 12 === 0)) {
+  if (months > 0) {
     const endOfMonth = new Date(today);
     endOfMonth.setUTCMonth(endOfMonth.getUTCMonth() + 1, 0);
     // Clamping against the original day lets later anniversaries return to the original date.
     if (current.getUTCDate() === Math.min(origin.getUTCDate(), endOfMonth.getUTCDate())) {
-      if (months < 12) return months === 1 ? '1 month' : `${months} months`;
+      if (months % 12 !== 0) return months === 1 ? '1 month' : `${months} months`;
       return months === 12 ? '1 year' : `${months / 12} years`;
     }
   }
