@@ -1,0 +1,9 @@
+[Unit]
+Description=Check the latest Virtue Crew backup on the first of each month
+
+[Timer]
+OnCalendar=*-*-01 05:00:00 America/Los_Angeles
+Persistent=true
+
+[Install]
+WantedBy=timers.target
