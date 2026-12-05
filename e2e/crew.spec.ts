@@ -3987,6 +3987,46 @@ async function expectNotificationDescriptions(page: Page, settings: Locator) {
   await page.setViewportSize(viewport);
 }
 
+app('Free Time weekdays fill one equal-width row without overlapping remove in the editor and setup', async ({ app, page }) => {
+  await expect(await page.request.post(app.origin + '/api/auth/login', { data: { username, password } })).toBeOK();
+  await expect(await page.request.put(app.origin + '/api/me/availability', {
+    data: { windows: [], weekly: [{ days: [1, 3, 5], start: '09:00', end: '11:00', exceptions: [] }] },
+  })).toBeOK();
+
+  for (const path of ['/free-time', '/setup']) {
+    if (path === '/setup') {
+      await expect(await page.request.patch(app.origin + '/api/me', { data: { setupStep: 4 } })).toBeOK();
+    }
+    await page.goto(app.origin + path);
+    const row = page.getByRole('group', { name: 'Weekly window 1', exact: true });
+    const days = row.getByRole('group', { name: 'Days of week', exact: true });
+    for (const width of [320, 360, 390, 480, 1200]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(days.getByRole('checkbox')).toHaveCount(7);
+      const tiles = await days.locator('label').all();
+      const boxes = await Promise.all(tiles.map(boundingBox));
+      const container = await boundingBox(days);
+      const remove = await boundingBox(row.getByRole('button', { name: 'Remove weekly window 1' }));
+      for (const box of boxes) {
+        expect(Math.abs(box.y - boxes[0].y), `${path} at ${width}: same row`).toBeLessThan(1);
+        expect(Math.abs(box.width - boxes[0].width), `${path} at ${width}: equal widths`).toBeLessThan(1);
+        expect(box.x).toBeGreaterThanOrEqual(container.x - 1);
+        expect(box.x + box.width).toBeLessThanOrEqual(container.x + container.width + 1);
+        expect(remove.y + remove.height, `${path} at ${width}: remove above days`).toBeLessThanOrEqual(box.y);
+      }
+      expect(Math.abs(boxes[0].x - container.x)).toBeLessThan(1);
+      expect(Math.abs(boxes[6].x + boxes[6].width - container.x - container.width)).toBeLessThan(1);
+      expect(await row.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    }
+    const monday = days.getByRole('checkbox', { name: 'Monday', exact: true });
+    await monday.focus();
+    await page.keyboard.press('Space');
+    await expect(monday).not.toBeChecked();
+    await expect(monday).toBeFocused();
+  }
+});
+
 app('Free Time adds editable presets without replacing same-day windows', async ({ app, page }) => {
   const { origin } = app;
   await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
