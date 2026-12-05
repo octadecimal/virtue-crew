@@ -674,6 +674,11 @@
     @apply relative;
   }
 
+  :is(.chat-composer, .chat-composer-actions) > .button,
+  .chat-editor {
+    @apply min-h-[45px];
+  }
+
   .chat-composer-menu {
     @apply absolute bottom-full left-0 z-[3] mb-1 grid min-w-max gap-1 rounded-lg border border-border bg-card p-1 shadow-lg;
   }
@@ -757,7 +762,7 @@
   }
 
   .chat-editor {
-    @apply min-h-[45px] max-h-[160px] overflow-y-auto whitespace-pre-wrap;
+    @apply max-h-[160px] overflow-y-auto whitespace-pre-wrap;
     overflow-wrap: anywhere;
   }
 
