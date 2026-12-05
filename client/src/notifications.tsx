@@ -454,9 +454,9 @@ export function NotificationSettings({ notifications, title, disabled, showSaveS
         {feedbackCategory === 'all' && <Feedback action={action} className="empty:mt-0 empty:min-h-0" />}
         {groups.map(([name, settings]) => {
           const Icon = groupIcons[name];
-          return <div key={name} role="group" aria-label={name} className={title ? 'panel mt-6' : 'mt-4'}>
-          <GroupHeading className={title ? 'mb-4 flex items-center gap-2 text-base font-semibold' : 'mb-2 text-primary'}>
-            {title && <Icon aria-hidden="true" className="size-4 text-primary" />}{name}
+          return <div key={name} role="group" aria-label={name} className="panel mt-6">
+          <GroupHeading className="mb-4 flex items-center gap-2 text-base font-semibold">
+            <Icon aria-hidden="true" className="size-4 shrink-0 text-primary" />{name}
           </GroupHeading>
           {settings.map(([category, label, description]) => <Fragment key={category}>
             <Setting title={label} description={description} pending={action.pending && category === changedCategory}
@@ -484,10 +484,10 @@ export function NotificationSettings({ notifications, title, disabled, showSaveS
           </div>}
         </div>;
         })}
-        <div role="group" aria-label="Notification Timing" className={title ? 'panel mt-6' : 'mt-8'}
+        <div role="group" aria-label="Notification Timing" className="panel mt-6"
           data-release-editing={timingDirty || timingAction.pending || undefined}>
-          <GroupHeading className={title ? 'mb-4 flex items-center gap-2 text-base font-semibold' : 'mb-2 text-primary'}>
-            {title && <Clock aria-hidden="true" className="size-4 text-primary" />}Notification Timing
+          <GroupHeading className="mb-4 flex items-center gap-2 text-base font-semibold">
+            <Clock aria-hidden="true" className="size-4 shrink-0 text-primary" />Notification Timing
           </GroupHeading>
           <div className="space-y-3 border-t border-border [&>.setting]:border-t-0">
             {!categories.length && <p className="pt-4 text-sm">Turn on a notification to set the timing for this device.</p>}

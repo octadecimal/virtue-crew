@@ -5021,6 +5021,9 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
     'Keep it in the crew.', 'Speak from experience.', 'Respect each other.',
     'Come as you are.', 'Protect the space.', 'Know our limits.',
   ]);
+  await expect.poll(() => crewCode.getByRole('heading', { level: 2 }).evaluateAll(headings =>
+    headings.every(heading => heading.closest('.panel')?.querySelector(':scope > h2 > svg[aria-hidden="true"]') &&
+      heading.closest('.panel')!.contains(heading)))).toBe(true);
   await expect(crewCode.getByText('This is our space. Let’s keep it a place where everyone feels comfortable, respected, and supported.', { exact: true })).toBeVisible();
   await expect(crewCode.getByText('Respect each other’s privacy. Don’t share screenshots, conversations, or personal information outside the crew. While confidentiality is a shared expectation, it cannot be guaranteed. Be mindful of what you choose to share.', { exact: true })).toBeVisible();
   const lastRule = crewCode.getByText('We’re peers, not professionals acting in a clinical capacity. The crew is not a substitute for treatment, medical advice, or emergency support.', { exact: true });
