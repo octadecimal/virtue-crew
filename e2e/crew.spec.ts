@@ -9513,6 +9513,29 @@ app('Free Time overview follows draft edits across the weekly boundary', async (
   await expect(bars).toHaveCount(0);
 });
 
+app('expenses are limited to signed-in members and fit narrow screens', async ({ app, page }) => {
+  const { origin } = app;
+  await page.goto(`${origin}/expenses`);
+  await expect(page).toHaveURL(`${origin}/login?next=%2Fexpenses`);
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await expect(await page.request.patch(`${origin}/api/me`, { data: { setupStep: 0 } })).toBeOK();
+  await page.goto(`${origin}/privacy`);
+  await expect(page.getByRole('navigation', { name: 'Virtue Crew information' }).getByRole('link', { name: 'Virtue Crew expenses' })).toHaveCount(0);
+  await page.goto(`${origin}/crew/about`);
+  await page.getByRole('link', { name: 'Virtue Crew expenses', exact: true }).click();
+  await expect(page).toHaveURL(`${origin}/expenses`);
+  await expect(page.getByRole('heading', { name: 'Virtue Crew expenses' })).toBeVisible();
+  const table = page.getByRole('table', { name: /Recurring expenses/ });
+  await expect(table.getByRole('columnheader')).toHaveText(['Item', 'Monthly equivalent', 'Annual estimate', 'Basis']);
+  await expect(table.getByRole('row', { name: /Total recurring/ })).toContainText('$26.09');
+  await expect(table.getByRole('row', { name: /Total recurring/ })).toContainText('$313.09');
+  await expect(page.getByText(/Cloudflare Workers/i)).toHaveCount(0);
+  await expect(page.getByText(/GitHub account-wide charges are not yet attributed specifically to Virtue Crew/i)).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 812 });
+  expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  expect(await page.locator('table').locator('..').evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+});
+
 app('conversation drafts survive navigation and clear only after a successful send or sign-out', async ({ app, page, appBrowser }) => {
   const { origin } = app;
   await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();

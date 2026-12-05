@@ -15,6 +15,7 @@ import { Chat, ChatConversation, unreadLabel, useChatConnection } from './chat';
 import { crewCode, crewOpenSource, crewWelcome, StepContent } from './crew-information';
 import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
 import { FreeTime } from './free-time';
+import { Expenses } from './expenses';
 import { MemberReminder } from './member-reminder';
 import { Meetup, Meetups, NewMeetup } from './meetups';
 import { ActivityIdeas, SuggestActivity } from './activity-ideas';
@@ -119,6 +120,7 @@ function App() {
         <Route path="/meetups/new" element={<NewMeetup />} />
         <Route path="/meetups/:id" element={<Meetup />} />
         <Route path="/free-time" element={<FreeTime />} />
+        <Route path="/expenses" element={<Expenses />} />
         <Route path="/crew" element={<Crew />} />
         <Route path="/crew/about" element={<Crew section="about" />} />
         <Route path="/crew/code" element={<Crew section="code" />} />
@@ -390,10 +392,13 @@ function Crew({ section }: { section?: keyof typeof crewInformation }) {
         <NavLink to="/crew/open-source">{crewOpenSource.title}</NavLink>
       </nav>
       {information ? (
-        <section className="[&_.subtitle]:max-w-none" aria-labelledby="crew-information-heading">
-          <h2 id="crew-information-heading" className="mb-3">{information.title}</h2>
-          <StepContent data={information} nested />
-        </section>
+        <>
+          <section className="[&_.subtitle]:max-w-none" aria-labelledby="crew-information-heading">
+            <h2 id="crew-information-heading" className="mb-3">{information.title}</h2>
+            <StepContent data={information} nested />
+          </section>
+          {section === 'about' && <p className="mt-4"><Link className="text-link" to="/expenses">Virtue Crew expenses</Link></p>}
+        </>
       ) : <CrewDirectory />}
     </>
   );
