@@ -3,7 +3,7 @@ package com.virtuecrew.app;
 import java.util.regex.Pattern;
 
 final class NativeNotificationPayload {
-    private static final Pattern ROUTE = Pattern.compile("/(?:chat(?:/announcements|/dm/[1-9][0-9]*)?|meetups(?:/[1-9][0-9]*)?|crew/my-reminders)");
+    private static final Pattern ROUTE = Pattern.compile("/(?:chat(?:/announcements|/dm/[1-9][0-9]*)?|meetups(?:/(?:anyone-free/)?[1-9][0-9]*)?|crew/my-reminders)");
     private static final Pattern UUID = Pattern.compile("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     private static final Pattern MEMBER_ID = Pattern.compile("[1-9][0-9]*");
 

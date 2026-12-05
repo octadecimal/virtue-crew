@@ -3,9 +3,9 @@ import { useHookstate, type State } from '@hookstate/core';
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, RefObject, SetStateAction, UIEvent, WheelEvent } from 'react';
 import { Link, NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
-import { CalendarDays, ChartNoAxesColumn, Check, Ellipsis, ImagePlus, Pencil, Plus, Reply, Send, Flag, SmilePlus, Trash2, X } from 'lucide-react';
+import { CalendarDays, ChartNoAxesColumn, Check, Ellipsis, ImagePlus, Pencil, Plus, Reply, Send, Flag, SmilePlus, Trash2, X, Zap } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
-import { newClientId, requestError, requireJson, sessionChangeKey, useAction, useResource, type ApiRequest, type RequestOptions } from './api';
+import { newClientId, requestError, requireJson, sessionChangeKey, useAction, useResource, type ActionStatus, type ApiRequest, type RequestOptions } from './api';
 import { isAndroid, nativeResume, urls } from './native';
 import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
 import { BioReminder } from './bio-reminder';
@@ -18,6 +18,8 @@ import { pushUnavailable } from './notifications';
 import { useReminderDismissal } from './reminders';
 import { InstallReminder, useInstallReminder } from './install-reminder';
 import { photoTypes } from './profile-photo';
+import type { ChatAttachment } from './share-to-chat';
+import { InvitationTime, quickInviteEndpoint, quickInvitePath, useActiveQuickInvites, type ActiveInvitation } from './spontaneous';
 import { dateRange, localTimestamp } from './time.ts';
 import { Avatar, Button, ConfirmAction, Feedback, Loading, openDialogs, RequestError, Spinner, useSaveToast } from './ui';
 
@@ -47,6 +49,7 @@ type Message = {
   senderId: number;
   photoUrl?: string;
   meetupId?: number;
+  quickInviteId?: number;
   displayName: string;
   body: string;
   createdAt: number;
@@ -93,6 +96,7 @@ type ChatServerEvents = {
   'chat:poll-changed': (detail: PollUpdate) => void;
   'chat:history-revision': (revision: string, serverTime?: number) => void;
   'chat:attendance-changed': () => void;
+  'chat:quick-invites-changed': () => void;
 };
 type ChatClientEvents = { 'chat:focused-dm': (peerId: number | null) => void };
 type ConversationSettings = BlockState & { muted: boolean };
@@ -122,7 +126,7 @@ type Mutate = (id: number, method: 'PATCH' | 'DELETE', body?: { body?: string; r
 type ReactToMessage = (id: number, emoji: Emoji, selected: boolean) => Promise<void>;
 type ChangePoll = (id: number, optionId?: number | null) => Promise<void>;
 type CreatePoll = (draft: { body: string; pollOptions: string[]; showResultsWhileOpen: boolean; clientId: string }) => Promise<void>;
-type ShareMeetup = (draft: { meetupId: number; body: string; clientId: string }) => Promise<void>;
+type ShareAttachment = (draft: ChatAttachment & { body: string; clientId: string }) => Promise<void>;
 
 class ChatMessageEvent extends CustomEvent<ChatUpdate> {
   constructor(detail: ChatUpdate) { super('message', { detail }); }
@@ -299,6 +303,9 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
     });
     socket.on('chat:history-revision', reviseHistory);
     socket.on('chat:attendance-changed', () => updates.dispatchEvent(new Event('attendance')));
+    socket.on('chat:quick-invites-changed', () => {
+      if (identityVerified) updates.dispatchEvent(new Event('quick-invites'));
+    });
     window.addEventListener('offline', suspend);
     window.addEventListener('online', online);
     if (isAndroid) window.addEventListener(nativeResume, online);
@@ -580,49 +587,80 @@ function ChatPollForm({ createPoll, onClose }: { createPoll: CreatePoll; onClose
   )}</ChatChoiceDialog>;
 }
 
-function ChatMeetupPicker({ api, shareMeetup, onClose }: { api: ApiRequest; shareMeetup: ShareMeetup; onClose: () => void }) {
+function ChatMeetupPicker({ api, share, onClose }: { api: ApiRequest; share: ShareAttachment; onClose: () => void }) {
+  const chat = useOutletContext<ChatContext>();
   const { data, error, refresh, refreshing } = useResource<MeetupSummary[]>('/meetups', api);
+  const invitations = useActiveQuickInvites(api, chat);
   const [query, setQuery] = useState('');
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selected, setSelected] = useState<string>();
   const [note, setNote] = useState('');
   const attempts = useRef(new Map<string, string>());
   const action = useAction();
   const now = Date.now();
-  const upcoming = data?.filter(meetup => !meetupHistoryStatus(meetup, now)) ?? [];
+  const upcoming = error ? [] : data?.filter(meetup => !meetupHistoryStatus(meetup, now)) ?? [];
   const needle = query.trim().toLocaleLowerCase();
-  const matches = upcoming.filter(({ title, meetingSpot }) => title.toLocaleLowerCase().includes(needle) ||
-    meetingSpot?.toLocaleLowerCase().includes(needle));
-  const meetupId = matches.find(meetup => meetup.id === selected)?.id;
+  const matches = (title: string, location: string | null) =>
+    title.toLocaleLowerCase().includes(needle) || location?.toLocaleLowerCase().includes(needle);
+  const inviteMatches = invitations.active.filter(invite => matches(invite.title, invite.location));
+  const meetupMatches = upcoming.filter(meetup => matches(meetup.title, meetup.meetingSpot));
+  const invite = inviteMatches.find(invite => `invite-${invite.id}` === selected);
+  const meetup = meetupMatches.find(meetup => `meetup-${meetup.id}` === selected);
+  const attachment = invite ? { quickInviteId: invite.id } : meetup ? { meetupId: meetup.id } : undefined;
+  const selectionRefreshing = invite ? invitations.refreshing : Boolean(meetup && refreshing);
+  const loading = (!data && !error) || (!invitations.data && !invitations.error) || invitations.invalidated;
 
-  return <ChatChoiceDialog title="Share a Meetup" onClose={onClose} busy={action.pending}>{close => (
+  return <ChatChoiceDialog title="Share a Meetup or Invite" onClose={onClose} busy={action.pending}>{close => (
     <form className="mt-4 grid gap-4" onSubmit={event => {
       event.preventDefault();
-      if (meetupId === undefined || refreshing || error) return;
+      if (!attachment || selectionRefreshing) return;
       void action.run(async () => {
         const body = note.trim();
-        const content = JSON.stringify([meetupId, body]);
+        const content = JSON.stringify([attachment, body]);
         const clientId = attempts.current.get(content) ?? newClientId();
         attempts.current.set(content, clientId);
-        await shareMeetup({ meetupId, body, clientId });
+        await share({ ...attachment, body, clientId });
         close();
       });
     }}>
-      <label className="field">Search Meetups
+      <label className="field">Search Meetups and Invites
         <input autoFocus className="control" type="search" value={query} readOnly={action.pending} onChange={event => setQuery(event.target.value)} />
       </label>
-      {error ? <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError> : !data ? <Loading />
-        : !matches.length ? <p className="empty-state" role="status">{upcoming.length ? 'No meetups found.' : 'No upcoming meetups.'}</p>
-        : <fieldset disabled={action.pending || refreshing} className="chat-choices my-0 p-1" aria-label="Upcoming meetups">
-          {matches.map(meetup => (
-            <label key={meetup.id} className="chat-meetup-choice">
-              <input type="radio" name="meetup" checked={selected === meetup.id} onChange={() => setSelected(meetup.id)} />
-              <span className="min-w-0 break-words">
-                <strong className="block text-foreground">{meetup.title}</strong>
-                <span className="block">{chatMeetupStatus(meetup)} · {chatMeetupTime(meetup)}</span>
-                {meetup.meetingSpot && <span className="block">{meetup.meetingSpot}</span>}
-              </span>
-            </label>
-          ))}
+      {error && <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>}
+      {invitations.error && <RequestError onRetry={invitations.refresh} pending={invitations.refreshing}>{invitations.error}</RequestError>}
+      {loading && <Loading />}
+      {!loading && !error && !invitations.error && !inviteMatches.length && !meetupMatches.length &&
+        <p className="empty-state" role="status">{upcoming.length || invitations.active.length
+          ? 'No meetups or quick invites found.' : 'No upcoming meetups or quick invites.'}</p>}
+      {(inviteMatches.length > 0 || meetupMatches.length > 0) &&
+        <fieldset disabled={action.pending} className="chat-choices my-0 p-1" aria-label="Available meetups and invites">
+          {inviteMatches.length > 0 && <div className="space-y-2" role="group" aria-label="Quick invites">
+            <h3>Quick invites</h3>
+            {inviteMatches.map(invite => (
+              <label key={invite.id} className="chat-meetup-choice">
+                <input type="radio" name="meetup" disabled={invitations.refreshing} checked={selected === `invite-${invite.id}`}
+                  onChange={() => setSelected(`invite-${invite.id}`)} />
+                <span className="min-w-0 break-words">
+                  <strong className="block text-foreground">{invite.title}</strong>
+                  <span className="block"><InvitationTime startsAt={invite.startsAt} /></span>
+                  {invite.location && <span className="block">{invite.location}</span>}
+                </span>
+              </label>
+            ))}
+          </div>}
+          {meetupMatches.length > 0 && <div className="space-y-2" role="group" aria-label="Planned meetups">
+            <h3>Planned meetups</h3>
+            {meetupMatches.map(meetup => (
+              <label key={meetup.id} className="chat-meetup-choice">
+                <input type="radio" name="meetup" disabled={refreshing} checked={selected === `meetup-${meetup.id}`}
+                  onChange={() => setSelected(`meetup-${meetup.id}`)} />
+                <span className="min-w-0 break-words">
+                  <strong className="block text-foreground">{meetup.title}</strong>
+                  <span className="block">{chatMeetupStatus(meetup)} · {chatMeetupTime(meetup)}</span>
+                  {meetup.meetingSpot && <span className="block">{meetup.meetingSpot}</span>}
+                </span>
+              </label>
+            ))}
+          </div>}
         </fieldset>}
       <label className="field">Message (optional)
         <textarea className="control" rows={2} maxLength={maxMessageLength} value={note} readOnly={action.pending}
@@ -631,7 +669,7 @@ function ChatMeetupPicker({ api, shareMeetup, onClose }: { api: ApiRequest; shar
       {action.error && <p className="text-error" role="alert">{action.error}</p>}
       <div className="dialog-actions mt-0">
         <Button variant="quiet" disabled={action.pending} onClick={close}>Cancel</Button>
-        <Button type="submit" pending={Boolean(data && refreshing) || action.pending} disabled={meetupId === undefined || refreshing || Boolean(error) || action.pending}>
+        <Button type="submit" pending={selectionRefreshing || action.pending} disabled={!attachment || selectionRefreshing || action.pending}>
           Share to Chat
         </Button>
       </div>
@@ -717,11 +755,11 @@ export function ChatConversation() {
 }
 
 function quoteOf(message: Message): ReplyQuote {
-  const { id, displayName, body, deletedAt, editedAt, photoUrl, meetupId } = message;
+  const { id, displayName, body, deletedAt, editedAt, photoUrl, meetupId, quickInviteId } = message;
   if (deletedAt !== null) return { id, deleted: true };
   const characters = Array.from(body);
   const excerpt = characters.length > 160 ? `${characters.slice(0, 160).join('').trimEnd()}…`
-    : body || (meetupId === undefined ? '' : 'Shared a meetup');
+    : body || (meetupId !== undefined ? 'Shared a meetup' : quickInviteId !== undefined ? 'Shared a quick invite' : '');
   return { id, deleted: false, displayName, excerpt: celebrationExcerpt(message, excerpt), editedAt, photoUrl };
 }
 
@@ -1008,6 +1046,10 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const refreshMeetups = meetups.refresh;
   useMeetupEvents(refreshMeetups, viewerId, undefined, showMeetups);
   const meetupCards = useMemo(() => new Map(meetups.data?.map(meetup => [meetup.id, meetup])), [meetups.data]);
+  const showQuickInvites = verified && Boolean(messages?.some(row => !row.kind && row.quickInviteId !== undefined));
+  const quickInvites = useActiveQuickInvites(api, { updates, historyRevision }, showQuickInvites);
+  const quickInviteCards = new Map(quickInvites.active.map(invite => [invite.id, invite]));
+  const quickInviteReplies = useHookstate<Record<number, ActionStatus | undefined>>({});
 
   useLayoutEffect(() => {
     if (firstUnreadId === null && previousUnread.current !== null) rearmDivider.current = true;
@@ -1377,7 +1419,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     if (!signal.aborted) applyMessage(message);
   };
 
-  const postComposerAction: CreatePoll & ShareMeetup = async body => {
+  const postComposerAction: CreatePoll & ShareAttachment = async body => {
     const signal = controller.current?.signal;
     if (!verified || blocked || !canPost || !signal) throw new Error('Conversation unavailable');
     await api(path, { method: 'POST', body, signal });
@@ -1462,6 +1504,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
           {unavailable && <RequestError>This conversation is unavailable.</RequestError>}
           {!unavailable && syncError && <RequestError onRetry={notify}>{syncError}</RequestError>}
           {meetups.error && <RequestError onRetry={meetups.refresh}>{meetups.error}</RequestError>}
+          {quickInvites.error && <RequestError onRetry={quickInvites.refresh} pending={quickInvites.refreshing}>{quickInvites.error}</RequestError>}
           {!unavailable && !messages && !syncError && <ChatLoading />}
           {messages && hasOlder && <Button variant="quiet" disabled={loadingOlder} pending={loadingOlder} onClick={loadOlder}>
             Load older messages
@@ -1494,9 +1537,14 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                   ) : (
                     <ChatMessage rowRef={index === 0 ? oldest : undefined}
                       message={message} photo={photos.get(message.senderId)} viewerId={viewerId} isAdmin={isAdmin}
-                      meetupCard={message.meetupId === undefined ? undefined : <ChatMeetupCard viewerId={viewerId} resource={meetups} now={meetupNow}
-                        meetup={meetups.error ? undefined : meetupCards.get(message.meetupId)} loading={showMeetups && !meetups.data && !meetups.error}
-                        replyPending={meetupReplyPending.nested(message.meetupId)} />}
+                      attachmentCard={message.quickInviteId !== undefined ? <ChatQuickInviteCard
+                        invite={quickInviteCards.get(message.quickInviteId)}
+                        loading={!quickInvites.error && (!quickInvites.data || quickInvites.invalidated)}
+                        refreshing={quickInvites.refreshing} refresh={quickInvites.refresh}
+                        reply={quickInviteReplies.nested(message.quickInviteId)} />
+                        : message.meetupId === undefined ? undefined : <ChatMeetupCard viewerId={viewerId} resource={meetups} now={meetupNow}
+                          meetup={meetups.error ? undefined : meetupCards.get(message.meetupId)} loading={showMeetups && !meetups.data && !meetups.error}
+                          replyPending={meetupReplyPending.nested(message.meetupId)} />}
                       global={!peerId} canPost={canPost}
                       onAuthor={openProfile}
                       mutate={mutate} reactToMessage={reactToMessage} changePoll={changePoll} onSheetOpen={dismissActionsHint}
@@ -1583,6 +1631,45 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
   );
 }
 
+function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
+  invite?: ActiveInvitation; loading: boolean; refreshing: boolean; refresh: () => void; reply: State<ActionStatus | undefined>;
+}) {
+  const { api, showSaveSuccess } = useOutletContext<ChatContext>();
+  const action = useAction(reply);
+  const details = useId();
+  if (!invite) return <div className="chat-meetup-card">{loading ? 'Loading quick invite…' : 'Quick invite unavailable'}</div>;
+  return <div className="chat-meetup-card">
+    <Link to={`${quickInvitePath}/${invite.id}`} className="group flex items-start gap-2" aria-label={invite.title} aria-describedby={details}>
+      <Zap size={18} className="shrink-0" aria-hidden="true" />
+      <div className="min-w-0">
+        <strong className="text-foreground group-hover:underline">{invite.title}</strong>
+        <div id={details}>
+          <div><InvitationTime startsAt={invite.startsAt} /></div>
+          <div className="text-xs">Quick invite</div>
+          {invite.location && <div>{invite.location}</div>}
+        </div>
+      </div>
+    </Link>
+    {!invite.isOrganizer && <div className="mt-2 border-t border-border pt-1">
+      <Button variant={invite.interested ? 'quiet' : 'primary'} disabled={refreshing || action.pending} pending={action.pending}
+        onClick={() => void action.run(async () => {
+          try {
+            await api(`${quickInviteEndpoint}/${invite.id}/interest`, { method: invite.interested ? 'DELETE' : 'PUT' });
+            refresh();
+            showSaveSuccess(invite.interested ? 'Interest withdrawn.' : 'Interest saved.');
+          } catch (error) {
+            const { status } = requestError(error);
+            if (status === 404 || status === 409) refresh();
+            throw error;
+          }
+        })}>
+        {invite.interested ? 'Withdraw' : 'I’m interested'}
+      </Button>
+      <Feedback action={action} />
+    </div>}
+  </div>;
+}
+
 function ChatQuoteText({ quote, composing = false, excerptId }: { quote: ReplyQuote; composing?: boolean; excerptId?: string }) {
   if (quote.deleted) return <span className="chat-message-tombstone">Message deleted</span>;
   return (
@@ -1639,12 +1726,12 @@ function ChatPollCard({ poll, blocked, owned, onChange }: {
   </div>;
 }
 
-function ChatMessage({ message, rowRef, photo, meetupCard, viewerId, isAdmin, global, canPost, onAuthor, mutate, reactToMessage, changePoll, onSheetOpen,
+function ChatMessage({ message, rowRef, photo, attachmentCard, viewerId, isAdmin, global, canPost, onAuthor, mutate, reactToMessage, changePoll, onSheetOpen,
   onReply, onJumpToReply, sending, blocked, report, edit, setEdit }: {
   message: Message;
   rowRef?: Ref<HTMLLIElement>;
   photo?: string | null;
-  meetupCard?: ReactNode;
+  attachmentCard?: ReactNode;
   viewerId: number;
   isAdmin: boolean;
   global: boolean;
@@ -1792,7 +1879,7 @@ function ChatMessage({ message, rowRef, photo, meetupCard, viewerId, isAdmin, gl
     event.preventDefault();
     const editing = active === 'edit';
     const body = edit?.text ?? '';
-    if (pending || (editing && ((!body.trim() && !message.photoUrl && message.meetupId === undefined) || body.length > maxMessageLength))) return;
+    if (pending || (editing && ((!body.trim() && !attachmentCard && !message.photoUrl) || body.length > maxMessageLength))) return;
     setPending(true);
     try {
       if (active === 'report') {
@@ -1887,7 +1974,7 @@ function ChatMessage({ message, rowRef, photo, meetupCard, viewerId, isAdmin, gl
           {error && <div className="text-error" role="alert">{error}</div>}
           <div className="chat-message-form-actions">
             <Button variant="quiet" disabled={pending} onClick={close}>Cancel</Button>
-            <Button type="submit" pending={pending} disabled={pending || (!edit.text.trim() && !message.photoUrl && message.meetupId === undefined)}>Save</Button>
+            <Button type="submit" pending={pending} disabled={pending || (!edit.text.trim() && !message.photoUrl && !attachmentCard)}>Save</Button>
           </div>
         </form>
       ) : deletedAt ? <p className="chat-message-tombstone">Message Deleted</p>
@@ -1899,7 +1986,7 @@ function ChatMessage({ message, rowRef, photo, meetupCard, viewerId, isAdmin, gl
         </button>
         {viewPhoto && <PhotoViewer src={message.photoUrl} onClose={() => { setViewPhoto(false); requestAnimationFrame(() => photoTrigger.current?.focus({ preventScroll: true })); }} />}
       </>}
-      {!deletedAt && meetupCard}
+      {!deletedAt && attachmentCard}
       {actionable && poll && <ChatPollCard poll={poll} blocked={blocked} owned={owned && canPost} onChange={optionId => changePoll(id, optionId)} />}
       <time dateTime={new Date(stamp).toISOString()}>
         {deletedAt && `Deleted by ${deletedByName} · `}
@@ -2150,7 +2237,7 @@ function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, atta
   replyDraft: ReplyQuote | null;
   cancelReply: () => void;
   api: ApiRequest;
-  postComposerAction: CreatePoll & ShareMeetup;
+  postComposerAction: CreatePoll & ShareAttachment;
 }) {
   const label = useId();
   const touchKeyboard = matchMedia('(hover: none), (pointer: coarse)').matches;
@@ -2372,7 +2459,7 @@ function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, atta
             <ChartNoAxesColumn aria-hidden="true" />Create Poll
           </Button>
           <Button variant="quiet" aria-haspopup="dialog" onClick={() => { closeActions(); setChoice('meetup'); }}>
-            <CalendarDays aria-hidden="true" />Share a Meetup
+            <CalendarDays aria-hidden="true" />Share a Meetup or Invite
           </Button>
           <Button variant="quiet" onClick={() => { closeActions(); attachPhoto(); }}>
             <ImagePlus aria-hidden="true" />Upload Image
@@ -2440,6 +2527,6 @@ function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, atta
       {error && <p className="col-span-full text-error" role="alert">{error}</p>}
     </form>
     {choice === 'poll' && <ChatPollForm createPoll={postComposerAction} onClose={closeChoice} />}
-    {choice === 'meetup' && <ChatMeetupPicker api={api} shareMeetup={postComposerAction} onClose={closeChoice} />}
+    {choice === 'meetup' && <ChatMeetupPicker api={api} share={postComposerAction} onClose={closeChoice} />}
   </>);
 }
