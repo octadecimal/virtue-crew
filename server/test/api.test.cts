@@ -660,7 +660,10 @@ test('Home shows recent public activity and keeps attendance and personal plans 
     body: { clientId: 'home-ordinary', body: 'Ordinary chat body' } })).status, 201);
   assert.equal((await call('/me', { method: 'PATCH', cookie: hidden, body: { sobrietyDate: '2026-01-01', showSobrietyDate: false } })).status, 200);
   await call.chatNotices.celebrateSobriety(Date.now());
-  assert.ok((await home(viewer)).feed.some(row => row.kind === 'milestone' && row.title.includes('Home Hidden')));
+  const celebration = (await call('/chat/crew/messages', { cookie: viewer })).data.find(row => row.kind === 'sobriety-celebration');
+  assert.ok(celebration);
+  assert.ok((await home(viewer)).feed.some(row => row.kind === 'milestone' && row.title.includes('Home Hidden')
+    && row.href === `/chat?message=${celebration.id}`));
   const publish = t.mock.method(call.chatNotices, 'publish');
   assert.equal((await call('/me', { method: 'PATCH', cookie: hidden, body: { celebrateSobrietyMilestones: false } })).status, 200);
   assert.ok(publish.mock.calls.some(({ arguments: [thread] }) => thread[0] === null && thread[2] === 0),
@@ -679,7 +682,8 @@ test('Home shows recent public activity and keeps attendance and personal plans 
   assert.ok(feed.some(row => row.kind === 'member' && row.href === '/crew/4'));
   assert.ok(feed.some(row => row.kind === 'idea' && row.href === `/meetups/ideas/${idea.id}`));
   assert.ok(feed.some(row => row.kind === 'idea-converted' && row.href === `/meetups/${conversion.data.id}`));
-  assert.ok(feed.some(row => row.kind === 'announcement' && row.detail === 'News for the whole crew'));
+  assert.ok(feed.some(row => row.kind === 'announcement' && row.detail === 'News for the whole crew'
+    && row.href === `/chat/announcements?message=${announcement.data.id}`));
   assert.ok(feed.every(row => !['invitation', 'milestone'].includes(row.kind) && row.href !== '/crew/3'));
   assert.ok(!/Private chat body|Ordinary chat body|Private Home reminder/.test(JSON.stringify(feed)));
   assert.ok(feed.every((row, index) => index === 0 || feed[index - 1].createdAt >= row.createdAt));
@@ -740,7 +744,7 @@ test('Home turns full announcements into plain-text excerpts and keeps the lates
   const original = await excerpts();
   assert.equal(original.find(row => row.key === readable)?.detail, plain);
   assert.equal(original.find(row => row.key === long)?.detail, `${'🌱'.repeat(160)}…`);
-  assert.equal(original.find(row => row.key === readable)?.href, '/chat/announcements');
+  assert.equal(original.find(row => row.key === readable)?.href, `/chat/announcements?message=${readable.slice('chat-'.length)}`);
 
   t.mock.timers.setTime(now + 30 * day + 1);
   cookie = required((await call('/auth/login', { method: 'POST', body: adminCredentials })).cookie);
@@ -6650,6 +6654,22 @@ test('chat photos are private and allow photo-only messages', async t => {
   }
   assert.equal((await call(`/chat/dm/2/messages/${sent.data.id}`, { method: 'DELETE', cookie: admin })).status, 200);
   assert.equal((await call(path, { cookie: admin })).status, 404);
+});
+
+test('private message links resolve only for signed-in participants of a live DM', async t => {
+  const { call, admin } = await fixture(t);
+  const { cookie: peer } = await register(call, await invite(call, admin), 'link-peer');
+  const { cookie: outsider } = await register(call, await invite(call, admin), 'link-outsider');
+  const dm = '/chat/dm/2/messages';
+  const sent = await call(dm, { method: 'POST', cookie: admin, body: { clientId: 'private-link', body: 'Private message' } });
+  assert.equal(sent.status, 201);
+  const link = `/chat/dm/message-links/${sent.data.id}`;
+  assert.equal((await call(link, { cookie: null })).status, 401);
+  assert.equal((await call(link, { cookie: outsider })).status, 404);
+  assert.deepEqual((await call(link, { cookie: peer })).data, { peerId: 1 });
+  assert.deepEqual((await call(link, { cookie: admin })).data, { peerId: 2 });
+  assert.equal((await call(`${dm}/${sent.data.id}`, { method: 'DELETE', cookie: admin })).status, 200);
+  assert.equal((await call(link, { cookie: peer })).status, 404);
 });
 
 test('quoted replies follow their original and stay inside its conversation', async t => {

@@ -48,7 +48,7 @@ async function homeFeed(db: EntityManager, bounds: number[]) {
         WHEN c.announcement = 1 THEN author.display_name || ' posted an announcement' ELSE author.display_name || ' reached a sobriety milestone' END AS title,
       CASE WHEN c.announcement = 1 AND trim(c.body) <> '' THEN c.body END AS detail,
       CASE WHEN c.kind = 'member-joined' THEN '/crew/' || author.id
-        WHEN c.announcement = 1 THEN '/chat/announcements' ELSE '/chat' END AS href
+        WHEN c.announcement = 1 THEN '/chat/announcements?message=' || c.id ELSE '/chat?message=' || c.id END AS href
     FROM chat_messages c JOIN visible author ON author.id = c.sender_id CROSS JOIN bounds b
     WHERE c.created_at BETWEEN b.since AND b.now AND c.member_low IS NULL AND c.member_high IS NULL AND c.deleted_at IS NULL
       AND (c.kind = 'member-joined' OR (c.kind = 'message' AND (c.announcement = 1 OR c.sobriety_milestone_day IS NOT NULL)))
