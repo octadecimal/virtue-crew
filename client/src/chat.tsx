@@ -10,6 +10,7 @@ import { isAndroid, nativeResume, urls } from './native';
 import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
 import { BioReminder } from './bio-reminder';
 import { ChatMessageBody, ChatMessagePreview } from './chat-message-body';
+import { listenForChatSoundGestures } from './chat-sounds';
 import { CrewProfileDialog } from './crew-profile';
 import { canReplyToMeetup, meetupHistoryStatus, RsvpControls, RsvpTotals, useMeetupEvents, useMeetupNow, type MeetupResource, type MeetupSummary } from './meetups';
 import { ModerationReason, reportEvidence } from './moderation';
@@ -87,6 +88,7 @@ type ChatServerEvents = {
   'chat:changed': (change?: 'block' | 'mute' | 'announcements', channel?: 'announcements') => void;
   'chat:read': () => void;
   'chat:role': () => void;
+  'chat:incoming': () => void;
   'chat:updated': (detail: ChatUpdate) => void;
   'chat:poll-changed': (detail: PollUpdate) => void;
   'chat:history-revision': (revision: string) => void;
@@ -176,6 +178,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
 
   useEffect(() => {
     if (!enabled) return;
+    const sound = listenForChatSoundGestures();
     const socket: Socket<ChatServerEvents, ChatClientEvents> = io(urls.apiOrigin, {
       path: '/api/chat/socket.io', autoConnect: false, auth: { memberId }, withCredentials: isAndroid,
     });
@@ -282,6 +285,9 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
       void verify();
     });
     socket.on('chat:updated', updateMessage);
+    socket.on('chat:incoming', () => {
+      if (identityVerified && document.visibilityState === 'visible' && document.hasFocus()) sound.play();
+    });
     socket.on('chat:poll-changed', detail => {
       if (identityVerified) updates.dispatchEvent(new ChatPollEvent(detail));
     });
@@ -300,6 +306,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
     socket.connect();
     verify();
     return () => {
+      sound.close();
       recheck.current = null;
       updateFocus.current = null;
       check?.abort();

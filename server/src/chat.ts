@@ -43,6 +43,7 @@ type ChatNotice = ['chat:changed', ('block' | 'mute' | 'announcements')?, 'annou
   | ['chat:role']
   | ['chat:poll-changed', ChatScope & { messageId: number }]
   | ['chat:updated', ChatScope & { message: MessageSnapshot }];
+type NewChatPost = { senderId: number; thread: Participants };
 type Mention = import('./chat-markdown.mjs', { with: { 'resolution-mode': 'import' } }).ChatMention;
 type ReplyQuote = { id: number; deleted: true } | {
   id: number; deleted: false; displayName: string; excerpt: string; editedAt: number | null; photoUrl?: string;
@@ -98,6 +99,9 @@ const pollRoutes = chatRoutes('messages/:messageId/poll');
 const reactionRoutes = chatRoutes('messages/:messageId/reactions/:emoji');
 const readRoutes = chatRoutes('read');
 const muteRoutes = chatRoutes('mute');
+const conversationMute = (announcement: 0 | 1) => announcement
+  ? 'SELECT 1 FROM announcement_mutes WHERE member_id = pair.owner_id'
+  : 'SELECT 1 FROM chat_mutes WHERE member_id = pair.owner_id AND peer_id = pair.peer_id';
 const messageRoutes = chatRoutes('messages');
 const messageActionRoutes = chatRoutes('messages/:messageId');
 const liveMessage = (table: string) => `${table}.kind = 'message' AND ${table}.deleted_at IS NULL`;
@@ -332,11 +336,20 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
     this.io?.engine.close();
   }
 
-  private async check(socket: Socket, notice?: ChatNotice) {
+  private async check(socket: Socket, notice?: ChatNotice, incoming?: NewChatPost) {
     try {
-      await this.accounts.asMember(socket.request, async (_db, member) => {
+      await this.accounts.asMember(socket.request, async (db, member) => {
         if (member.id !== socket.data.memberId) socket.disconnect(true);
         else if (notice && socket.connected) {
+          if (incoming && incoming.senderId !== member.id) {
+            const { senderId, thread } = incoming;
+            const peer = thread[0] === null ? member.id : senderId;
+            const [{ muted }] = await db.query<{ muted: number }[]>(`
+              WITH pair(owner_id, peer_id) AS (VALUES (?, ?))
+              SELECT EXISTS (${conversationMute(thread[2])}) AS muted FROM pair
+            `, [member.id, peer]);
+            if (!muted && socket.connected) socket.emit('chat:incoming');
+          }
           const [event, ...args] = notice;
           socket.emit(event, ...args);
         }
@@ -346,16 +359,17 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
-  private async notify(thread: Participants, notice: ChatNotice) {
+  private async notify(thread: Participants, notice: ChatNotice, incoming?: NewChatPost) {
     const sockets = this.io?.sockets.sockets.values() ?? [];
     await Promise.all(Array.from(sockets, socket =>
       thread[0] === null || thread[0] === socket.data.memberId || thread[1] === socket.data.memberId
-        ? this.check(socket, notice) : undefined,
+        ? this.check(socket, notice, incoming) : undefined,
     ));
   }
 
-  publish(thread: Participants) {
-    return this.notify(thread, thread[2] ? ['chat:changed', 'announcements'] : ['chat:changed']);
+  publish(thread: Participants, senderId?: number) {
+    return this.notify(thread, thread[2] ? ['chat:changed', 'announcements'] : ['chat:changed'],
+      senderId === undefined ? undefined : { senderId, thread });
   }
 
   publishBoundaries([low, high]: [number, number], change: 'block' | 'mute', announcement = false) {
@@ -475,12 +489,9 @@ export class ChatController {
     return this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
       const peer = memberId === undefined ? member.id : await activePeer(db, member.id, memberId);
-      const muteRow = announcementRoute(request)
-        ? 'SELECT 1 FROM announcement_mutes WHERE member_id = pair.owner_id'
-        : 'SELECT 1 FROM chat_mutes WHERE member_id = pair.owner_id AND peer_id = pair.peer_id';
       const [state] = await db.query<{ muted: number; blocked: number; blockedByYou: number }[]>(`
         WITH pair(owner_id, peer_id) AS (VALUES (?, ?))
-        SELECT EXISTS (${muteRow}) AS muted,
+        SELECT EXISTS (${conversationMute(announcementRoute(request))}) AS muted,
           ${blockedPair('pair.owner_id', 'pair.peer_id')} AS blocked,
           EXISTS (SELECT 1 FROM member_blocks WHERE owner_id = pair.owner_id AND peer_id = pair.peer_id) AS blockedByYou
         FROM pair
@@ -713,7 +724,7 @@ export class ChatController {
       }
       return { message, thread, inserted: true };
     }, { transaction: true });
-    if (inserted) await this.notices.publish(thread);
+    if (inserted) await this.notices.publish(thread, message.senderId);
     return message;
   }
 

@@ -28,6 +28,7 @@ declare global {
     blockPush?: boolean;
     allowPush?: boolean;
     permissionRequested?: number;
+    testChatAudio: { starts: number; resumeAttempts: number };
   }
 }
 
@@ -5321,9 +5322,9 @@ app('notification switches request permission only when enabled and save device 
   const direct = settings.getByRole('switch', { name: 'Direct messages', exact: true });
   const reminders = settings.getByRole('switch', { name: 'Starting-soon reminders (1 hour)', exact: true });
   const mentions = settings.getByRole('switch', { name: 'Chat mentions', exact: true });
-  await expect(settings.getByRole('switch')).toHaveCount(12, { timeout: 3000 });
+  await expect(settings.getByRole('switch')).toHaveCount(13, { timeout: 3000 });
   await expectNotificationDescriptions(page, settings);
-  await expect(settings.getByRole('switch', { checked: true })).toHaveCount(0);
+  await expect(settings.getByRole('switch', { checked: true })).toHaveAccessibleName('Chat sounds');
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
   await direct.click();
   await expect(settings.getByRole('status')).toContainText(/blocked/i);
@@ -5456,7 +5457,8 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   const dailyCheckIn = settings.getByRole('group', { name: 'Daily Check-in', exact: true });
   const firstCheckIn = dailyCheckIn.getByLabel('First Check-in Time');
   const secondCheckIn = dailyCheckIn.getByLabel('Second Check-in Time');
-  const checked = settings.getByRole('switch', { checked: true });
+  const sounds = settings.getByRole('switch', { name: 'Chat sounds', exact: true });
+  const checked = settings.getByRole('switch', { checked: true, name: /^(?!Chat sounds$)/ });
   const disable = settings.getByRole('button', { name: 'Disable all notifications', exact: true });
   const enable = settings.getByRole('button', { name: 'Enable all notifications', exact: true });
   const headings = ['Chat', 'Meetups', 'Daily Check-in', 'Notification Timing'];
@@ -5481,7 +5483,7 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
     for (const heading of (await groupHeadings.all()).slice(1)) await expect(heading).toHaveCSS(property, expected);
   }
   for (const [group, names] of [
-    ['Chat', ['Direct messages', 'Chat mentions', 'Crew chat', 'Announcements', 'Chat reactions']],
+    ['Chat', ['Direct messages', 'Chat mentions', 'Crew chat', 'Announcements', 'Chat reactions', 'Chat sounds']],
     ['Meetups', ['Meetup invitations', 'Meetup times to vote on', 'Confirmed meetup updates',
       'Starting-soon reminders (1 hour)', 'RSVPs for meetups I organize']],
     ['Daily Check-in', ['Daily check-in reminders']],
@@ -5549,6 +5551,7 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await expect(checked).toHaveCount(11);
   await disable.click();
   await expect(checked).toHaveCount(0);
+  await expect(sounds).toBeChecked();
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
   expect(preferenceRequests).toEqual([
     { category: 'all', enabled: true }, { category: 'all', enabled: true }, { category: 'all', enabled: false },
@@ -8861,6 +8864,126 @@ app('nearby dates load with the organizer’s time chooser and can be proposed',
   const saved = await (await page.request.get(`${app.origin}/api${path}`)).json();
   expect(saved).toMatchObject({ startDate: date, endDate: date, meetingSpot: null });
   expect(saved.confirmedStart.slice(0, 10)).toBe(nearby);
+});
+
+app('Chat sounds default on and save on this device with push denied', async ({ page, app }) => {
+  const { origin } = app;
+  await page.addInitScript(() => Object.defineProperty(Notification, 'permission', { value: 'denied' }));
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${origin}/profile#notifications`);
+  const sounds = page.getByRole('group', { name: 'Chat', exact: true }).getByRole('switch', { name: 'Chat sounds' });
+  await expect(sounds).toBeChecked();
+  await expect(sounds).toBeEnabled();
+  await sounds.click();
+  await expect(page.locator('.save-toast').getByRole('status')).toHaveText('Chat sounds turned off.');
+  await page.reload();
+  await expect(sounds).toBeVisible();
+  await expect(sounds).not.toBeChecked();
+  await sounds.click();
+  await page.reload();
+  await expect(sounds).toBeChecked();
+});
+
+app('foreground chat sounds play only for live incoming unmuted messages after audio unlock', async ({ page, app, appBrowser }) => {
+  const { origin } = app;
+  const pageErrors: Error[] = [];
+  page.on('pageerror', error => pageErrors.push(error));
+  await page.addInitScript(() => {
+    const audio = window.testChatAudio = { starts: 0, resumeAttempts: 0 };
+    Object.defineProperty(window, 'AudioContext', { value: class {
+      state = 'suspended';
+      currentTime = 0;
+      destination = {};
+      async resume() {
+        if (++audio.resumeAttempts === 1) throw new DOMException('Autoplay blocked', 'NotAllowedError');
+        this.state = 'running';
+      }
+      createGain() {
+        return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} };
+      }
+      createOscillator() {
+        return { frequency: {}, connect() {}, start() { audio.starts++; }, stop() {} };
+      }
+      async close() { this.state = 'closed'; }
+    } });
+  });
+  const readAudio = () => page.evaluate(() => window.testChatAudio);
+  const start = Date.now();
+  let now = start;
+  const advance = async (ms: number) => page.clock.setFixedTime(now += ms);
+  await page.clock.install({ time: start });
+  await advance(0);
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const peer = await appBrowser.newContext();
+  try {
+    await createViewer(page, peer, origin, 'sound-peer');
+    const path = `${origin}/api/chat/crew/messages`;
+    const send = async (body: string, sender = peer) => {
+      const posted = await sender.request.post(path, { data: { body, clientId: body.replaceAll(' ', '-') } });
+      await expect(posted).toBeOK();
+      return (await posted.json()).id;
+    };
+    const log = page.getByRole('log');
+    const seen = (body: string) => expect(log.getByText(body, { exact: true })).toBeVisible();
+    const received = async (body: string, tones: number) => {
+      const id = await send(body);
+      await seen(body);
+      expect((await readAudio()).starts).toBe(tones);
+      return id;
+    };
+    const historyId = await send('Older history');
+    await page.goto(`${origin}/chat`);
+    await seen('Older history');
+    await expect(page.getByText('Reconnecting to chat…')).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => document.hasFocus() && document.visibilityState === 'visible')).toBe(true);
+    const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+    await received('Before any gesture', 0);
+    await composer.click();
+    await received('While autoplay blocked', 0);
+    await composer.click();
+    expect(await readAudio()).toEqual({ starts: 0, resumeAttempts: 2 });
+
+    await received('First audible message', 1);
+    await advance(4999);
+    await received('Burst message', 1);
+    await advance(1);
+    await page.clock.fastForward(5000);
+    await advance(0);
+    expect((await readAudio()).starts).toBe(1);
+    await received('After cooldown', 2);
+    await advance(5000);
+
+    await send('My own message', page.context());
+    await seen('My own message');
+    await expect(await peer.request.patch(`${path}/${historyId}`, {
+      data: { body: 'Edited history' },
+    })).toBeOK();
+    await seen('Edited history');
+    expect((await readAudio()).starts).toBe(2);
+
+    const mute = `${origin}/api/chat/crew/mute`;
+    await expect(await page.request.put(mute, { data: { ownerId: 1, muted: true } })).toBeOK();
+    await received('Muted message', 2);
+    await expect(await page.request.put(mute, { data: { ownerId: 1, muted: false } })).toBeOK();
+    await page.evaluate(() => Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false }));
+    await received('Unfocused message', 2);
+    await page.evaluate(() => Reflect.deleteProperty(document, 'hasFocus'));
+    await page.evaluate(() => Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' }));
+    await received('Hidden message', 2);
+    await page.evaluate(() => Reflect.deleteProperty(document, 'visibilityState'));
+    await received('Unmuted foreground message', 3);
+
+    await page.goto(`${origin}/profile#notifications`);
+    await page.getByRole('switch', { name: 'Chat sounds' }).click();
+    await page.getByRole('link', { name: 'Chat', exact: true }).click();
+    await seen('Unmuted foreground message');
+    expect(await readAudio()).toEqual({ starts: 0, resumeAttempts: 2 });
+    await advance(5000);
+    await received('Message with sounds off', 0);
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await peer.close();
+  }
 });
 
 app('members can block, mute, and report a selected private message', async ({ page, app, appBrowser }) => {
