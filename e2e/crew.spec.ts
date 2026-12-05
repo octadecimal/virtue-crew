@@ -7902,6 +7902,76 @@ app('duplicating a meetup opens a fresh editable draft and requires a date', asy
   await expect(page.getByRole('tablist', { name: 'Meetup time' })).toHaveCount(0);
 });
 
+app('activity ideas lead from private interest to a separate meetup RSVP on mobile', async ({ app, page, appBrowser }) => {
+  const { origin } = app;
+  const api = origin + '/api';
+  const title = 'Saturday board games';
+  await page.setViewportSize({ width: 320, height: 720 });
+  await expect(await page.request.post(api + '/auth/login', { data: { username, password } })).toBeOK();
+  await using volunteer = await appBrowser.newPage({ viewport: { width: 320, height: 720 } });
+  await createViewer(page, volunteer, origin, 'idea-volunteer', 'Game Host');
+  await page.goto(origin);
+  await page.getByRole('navigation', { name: 'Meetup sections' }).getByRole('link', { name: 'Activity Ideas' }).press('Enter');
+  await page.getByRole('link', { name: 'Suggest an Activity' }).press('Enter');
+  await page.getByLabel('Activity', { exact: true }).fill(title);
+  await page.getByLabel('Description', { exact: true }).fill('Bring a favorite game.');
+  await page.getByRole('button', { name: 'Post Idea' }).press('Enter');
+
+  const card = page.getByRole('article', { name: title });
+  const interest = card.getByRole('button', { name: 'I’m Interested' });
+  await expect(interest).toHaveAttribute('aria-pressed', 'false');
+  await expect(card.getByText('0 interested', { exact: true })).toBeVisible();
+  await interest.press('Space');
+  await expect(interest).toHaveAttribute('aria-pressed', 'true');
+  await expect(card.getByText('1 interested', { exact: true })).toBeVisible();
+  const close = card.getByRole('button', { name: 'Close Idea' });
+  await close.press('Enter');
+  const confirmation = page.getByRole('alertdialog', { name: 'Close Idea' });
+  await expect(confirmation).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(confirmation).toHaveCount(0);
+  await expect(close).toBeFocused();
+  expect((await boundingBox(card)).x + (await boundingBox(card)).width).toBeLessThanOrEqual(320);
+
+  await volunteer.goto(origin + '/meetups/ideas');
+  const volunteerCard = volunteer.getByRole('article', { name: title });
+  await expect(volunteerCard.getByRole('button', { name: 'I’m Interested' })).toHaveAttribute('aria-pressed', 'false');
+  await volunteerCard.getByRole('button', { name: 'I Can Organize' }).press('Enter');
+  await expect(volunteerCard.getByText('Game Host offered to organize.')).toBeVisible();
+  const convert = volunteerCard.getByRole('link', { name: 'Create Meetup from Idea' });
+  await convert.click();
+  await expect(volunteer.getByLabel('Title', { exact: true })).toHaveValue(title);
+  await expect(volunteer.getByLabel('Description', { exact: true })).toHaveValue('Bring a favorite game.');
+  await expect(volunteer.getByLabel('What to expect / how to find us')).toHaveValue('');
+  await expect(volunteer.getByText(/Members reply to your proposed time separately/)).toBeVisible();
+  await volunteer.getByRole('link', { name: /Activity Ideas/ }).click();
+  await expect(convert).toBeVisible();
+  await convert.click();
+
+  const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+  const start = date + 'T20:00:00.000Z';
+  await expect(await volunteer.request.put(api + '/me/availability', {
+    data: { windows: [{ start, end: date + 'T21:00:00.000Z' }], weekly: [] },
+  })).toBeOK();
+  const welcomeNote = 'Look for the game table by the door.';
+  await volunteer.getByLabel('What to expect / how to find us').fill(welcomeNote);
+  await volunteer.getByLabel('Date', { exact: true }).fill(date);
+  await volunteer.getByRole('region', { name: 'Selected dates' }).getByRole('button', { name: 'Propose this time' }).click();
+  await expect(volunteer).toHaveURL(/\/meetups\/\d+$/);
+  await expect(volunteer.getByRole('heading', { name: title })).toBeVisible();
+
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(card).toHaveCount(0);
+  await page.getByRole('link', { name: 'Closed Ideas' }).click();
+  await expect(card.getByText('Meetup Created', { exact: true })).toBeVisible();
+  await card.getByRole('link', { name: 'View Meetup' }).click();
+  await expect(page.getByText(welcomeNote, { exact: true })).toBeVisible();
+  const yes = page.getByRole('group', { name: 'Can you make it?' }).getByRole('button', { name: 'Yes', exact: true });
+  await expect(yes).toHaveAttribute('aria-pressed', 'false');
+  await yes.press('Enter');
+  await expect(yes).toHaveAttribute('aria-pressed', 'true');
+});
+
 app('a crew member can meet again without managing the original meetup', async ({ app, page, appBrowser }) => {
   const { origin } = app;
   const endpoint = `${origin}/api/meetups`;

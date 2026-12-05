@@ -8,13 +8,14 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { EntityManager } from 'typeorm';
 import { recordActivity, removalReason } from './admin-activity';
+import { ideaForConversion, linkIdeaMeetup } from './activity-ideas';
 import { activeAvailability, availableMembers, bestDailySuggestion, fullDurationMembers, meetupSuggestions, proposalScheduleFits, suggestionDetails } from './availability';
 import { Accounts, type Member } from './auth';
 import { ChatNotices, hasAttendanceNotice } from './chat';
 import { createDailyRoom, dailyJoinUrl, deleteDailyRooms } from './daily';
 import { Database } from './database';
-import { flag, id, object, trimmed } from './input';
-import { meetupDescriptionMaxLength, meetupWelcomeNoteMaxLength, virtualMeetupWindow, type MeetupType } from './meetup-limits';
+import { flag, id, object, optionalDescription, trimmed } from './input';
+import { meetupWelcomeNoteMaxLength, virtualMeetupWindow, type MeetupType } from './meetup-limits';
 import { changeWelcome, invalidateWelcome, notifyWelcomeDetails, pruneWelcome, readWelcome } from './meetup-welcome';
 import { invalidateNotifications, queueNotification } from './notifications';
 import { dateBounds, day, formatMeetupTime, legacyTimeZone, minute, parseTimeZone, timestamp, utcDate, zonedDate, zonedTime, type Suggestion, type Window } from './schedule';
@@ -178,10 +179,6 @@ function optionalMeetingSpot(value: unknown) {
 function meetupType(value: unknown): MeetupType {
   if (value !== 'inPerson' && value !== 'virtual') throw new BadRequestException('Choose In Person or Virtual.');
   return value;
-}
-
-function optionalDescription(value: unknown) {
-  return value == null ? null : trimmed(value, 'Description', meetupDescriptionMaxLength, 0) || null;
 }
 
 function optionalWelcomeNote(value: unknown) {
@@ -472,6 +469,8 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
   async createMeetup(@Req() request: Request, @Body() raw: unknown) {
     const meetup = await this.accounts.asMember(request, async (db, organizer) => {
       const body = object(raw);
+      const idea = body.sourceIdeaId === undefined ? null : await ideaForConversion(db, organizer, body.sourceIdeaId);
+      if (idea?.meetup_id != null) return { id: idea.meetup_id, created: false };
       const title = trimmed(body.title, 'Title', 120);
       const description = optionalDescription(body.description);
       const welcomeNote = optionalWelcomeNote(body.welcomeNote);
@@ -496,6 +495,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       `, [title, description, welcomeNote, schedule.start_date, schedule.end_date, schedule.duration_minutes, organizer.id, meetingSpot,
         type, schedule.planning_time_zone, window?.start ?? null, window ? 1 : 0,
         window && type === 'virtual' ? randomUUID() : null]);
+      if (idea) await linkIdeaMeetup(db, idea, meetup.id);
       const time = window ? formatMeetupTime(window.start, schedule.planning_time_zone) : null;
       if (time) await notifyMeetup(db, meetup, {
         category: 'proposal', audience: 'invited', title: 'Meetup time proposed',
@@ -505,10 +505,10 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
         category: 'invitation', audience: 'invited', ...(time && { excludedCategory: 'proposal' }),
         title: 'New meetup invitation', body: `You’re invited to ${title}${time ? ` at ${time}` : ''}.`,
       });
-      return { id: meetup.id };
+      return { id: meetup.id, created: true };
     }, { transaction: true });
-    this.publishChange(meetup.id);
-    return meetup;
+    if (meetup.created) this.publishChange(meetup.id);
+    return { id: meetup.id };
   }
 
   @Post('time-options')
