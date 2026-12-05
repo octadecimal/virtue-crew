@@ -2479,6 +2479,7 @@ app('Crew sections link to the directory and all three information pages', async
   })).toHaveCount(5);
   await expect(openSourceInfo.getByRole('heading', { level: 3 })).toHaveText([
     'Free by principle', 'Built in a spirit of service', 'A community built on trust', 'Open for everyone to improve', 'Privacy is part of the commitment',
+    'Shared expectations',
   ]);
   await expect(openSourceInfo.getByText('MIT License', { exact: false })).toBeVisible();
   await expect(openSourceInfo.getByText('Recent activity log entries remain until their 90-day retention period ends, and earlier backups may still contain copies.', { exact: false })).toBeVisible();
@@ -3666,9 +3667,16 @@ app('privacy and account deletion are public even when session lookup fails', as
     sessionRequests++;
     return route.fulfill({ status: 503, json: { message: 'Session service unavailable.' } });
   });
+  await page.goto(`${app.origin}/terms`);
+  await expect(page).toHaveURL(`${app.origin}/terms`);
+  const main = page.getByRole('main');
+  await expect(main.getByRole('heading', { name: 'Terms of Service', level: 1 })).toBeVisible();
+  await expect(main.getByText('Last updated December 4, 2026')).toBeVisible();
+  await expect(main.getByRole('heading', { name: 'Peer support, not professional care' })).toBeVisible();
+  await expect(main.getByRole('link', { name: 'Privacy Policy', exact: true })).toHaveAttribute('href', '/privacy');
+  await expect(main.getByRole('navigation', { name: 'Virtue Crew information' }).getByRole('link', { name: 'Terms of Service' })).toHaveAttribute('href', '/terms');
   await page.goto(`${app.origin}/privacy`);
   await expect(page).toHaveURL(`${app.origin}/privacy`);
-  const main = page.getByRole('main');
   await expect(main.getByRole('heading', { name: 'Privacy policy', level: 1 })).toBeVisible();
   await expect(main.getByText(/free and open source under the MIT License/i)).toBeVisible();
   await expect(main.getByRole('link', { name: 'review the source code on GitHub' })).toHaveAttribute('href', 'https://github.com/octadecimal/virtue-crew');
@@ -3685,6 +3693,7 @@ app('privacy and account deletion are public even when session lookup fails', as
   await expect(main.getByRole('link', { name: 'Sign in to delete your account' })).toHaveAttribute('href', '/login?next=%2Fprofile%23account');
   await expect(main.getByRole('link', { name: 'Email a deletion request' })).toHaveAttribute('href',
     'mailto:virtuecrewapp@gmail.com?subject=Virtue%20Crew%20account%20deletion');
+  await expect(main.getByRole('navigation', { name: 'Virtue Crew information' }).getByRole('link', { name: 'Terms of Service' })).toHaveAttribute('href', '/terms');
   await expect(main.getByText(/do not send your password/i)).toBeVisible();
   await page.reload();
   await expect(main.getByRole('heading', { name: 'Delete your Virtue Crew account', level: 1 })).toBeVisible();
@@ -3702,6 +3711,11 @@ app('privacy and account deletion are public even when session lookup fails', as
   await main.getByRole('link', { name: 'Read the privacy policy' }).click();
   await expect(page).toHaveURL(`${app.origin}/privacy`);
   await expect(main.getByRole('heading', { name: 'Privacy policy', level: 1 })).toBeVisible();
+  await page.goto(`${app.origin}/crew/open-source`);
+  await expect(main.getByRole('heading', { name: 'Shared expectations' })).toBeVisible();
+  await main.getByRole('link', { name: 'Read our Terms of Service' }).click();
+  await expect(page).toHaveURL(`${app.origin}/terms`);
+  await expect(main.getByRole('heading', { name: 'Terms of Service', level: 1 })).toBeVisible();
 });
 
 app('Android cold and warm app links retain their destination through sign-in', async ({ app, page }) => {
