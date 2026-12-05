@@ -261,12 +261,12 @@ function InvitationDetail({ id }: { id: string }) {
         setEditing(undefined);
         editButton.current?.focus({ preventScroll: true });
       }} />}
-    {errorStatus === 404 ? <Intro eyebrow="Quick invite" title="Invitation unavailable" />
+    {errorStatus === 404 ? <Intro title="Invitation unavailable" />
       : error ? <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>
       : !data ? <Loading />
-      : !active ? <Intro eyebrow="Quick invite" title={data.status === 'canceled' ? 'Invitation canceled' : 'Invitation closed'} />
+      : !active ? <Intro title={data.status === 'canceled' ? 'Invitation canceled' : 'Invitation closed'} />
       : <>
-        <Intro eyebrow="Quick invite" title={active.title}>
+        <Intro title={active.title}>
           <div className="facts">
             <span className="fact break-words">{active.organizer.displayName} is organizing</span>
             <span className="fact" aria-live="polite">{active.interestCount} interested</span>

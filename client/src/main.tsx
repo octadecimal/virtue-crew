@@ -390,7 +390,7 @@ function Crew({ section }: { section?: keyof typeof crewInformation | 'reminders
 
   return (
     <>
-      <Intro eyebrow="Your people, within reach" title="Crew" summary="A familiar name when you feel like calling someone." />
+      <Intro title="Crew" summary="A familiar name when you feel like calling someone." />
       <nav className="subnav" aria-label="Crew sections" ref={tabs}
         onFocus={({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
         <NavLink to="/crew" end>The Crew</NavLink>
@@ -476,7 +476,7 @@ function CrewMember() {
           <header className="crew-profile-hero">
             <div className="crew-profile-identity">
               <Avatar displayName={data.displayName} photoUrl={data.photoUrl} className="crew-profile-avatar" />
-              <Intro eyebrow="Crew profile" title={data.displayName} />
+              <Intro title={data.displayName} />
             </div>
             <CrewProfileActions person={data} viewerId={member.id} api={api} showSaveSuccess={showSaveSuccess} />
           </header>

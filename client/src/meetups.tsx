@@ -250,7 +250,7 @@ function MeetupList() {
   return (
     <>
       <div className="mb-5 flex flex-col items-start gap-3 max-sm:[&>.intro]:pb-0 sm:mb-0 sm:flex-row sm:items-center sm:justify-between">
-        <Intro eyebrow="Find time together" title="Meetups"
+        <Intro title="Meetups"
           summary="Plan something ahead, or see who’s free today." />
         <section className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:shrink-0 sm:flex-wrap" aria-label="Meetup actions">
           <Link to="/meetups/new" className="button primary whitespace-nowrap" aria-label="Organize a Meetup">
@@ -615,7 +615,7 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
   return (
     <>
       <Link to={idea ? activityIdeasPath : '/meetups'} className="back-link">← {idea ? 'Activity Ideas' : 'Meetups'}</Link>
-      <Intro eyebrow="Make a plan" title={meetAgain ? 'Meet Again' : source ? 'Duplicate Meetup' : 'New meetup'}
+      <Intro title={meetAgain ? 'Meet Again' : source ? 'Duplicate Meetup' : 'New meetup'}
         summary={meetAgain ? 'Review the copied details, then choose a new date and propose a time.'
           : source ? 'Choose a new date and review the details before creating the meetup.'
           : 'Choose a date and a duration. Suggestions use the crew’s saved free time.'} />
@@ -828,9 +828,10 @@ function MeetupPage({ id }: { id?: string }) {
     {error && <RequestError onRetry={refresh}>{error}</RequestError>}
     {!meetup && !error && <Loading />}
     {meetup && <>
-      <Intro eyebrow={completed ? 'Completed' : confirmed ? 'Meetup confirmed' : 'Finding a time'} title={meetup.title}>
+      <Intro title={meetup.title}>
         {meetup.description && <p className="mt-2 whitespace-pre-wrap break-words">{meetup.description}</p>}
         <div className="facts">
+          <span className="fact">{completed ? 'Completed' : confirmed ? 'Meetup confirmed' : 'Finding a time'}</span>
           <span className="fact">{meetupTypeLabels[meetup.meetupType]}</span>
           <span className="fact">{durationLabel(meetup.durationMinutes)} together</span>
           <span className="fact">{meetup.organizerName} is organizing</span>

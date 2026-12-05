@@ -52,7 +52,7 @@ export function ActivityIdeas() {
   const { data, error, refresh, refreshing } = useIdeaResource<ActivityIdea[]>(apiPath);
   const visible = data?.filter(idea => (idea.state !== 'open') === closed);
   return <>
-    <Intro eyebrow="Find time together" title="Meetups" summary="Make a plan, or start with an idea." />
+    <Intro title="Meetups" summary="Make a plan, or start with an idea." />
     <MeetupSections ideas />
     <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
       <h2>Activity Ideas</h2>

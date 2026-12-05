@@ -54,7 +54,7 @@ export function Admin({ section }: { section: AdminSectionName }) {
   }
   return (
     <>
-      <Intro eyebrow="Crew management" title="Admin" summary="Manage access to your private crew." />
+      <Intro title="Admin" summary="Manage access to your private crew." />
       <nav className="subnav" aria-label="Admin sections" ref={tabs}
         onFocus={({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
         <NavLink to="/admin/invites">Invites</NavLink>
