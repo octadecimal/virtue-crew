@@ -1,5 +1,5 @@
 import { useHookstate, type Immutable, type State } from '@hookstate/core';
-import { CalendarOff, Lock, Plus, Trash2, X } from 'lucide-react';
+import { CalendarDays, CalendarOff, CalendarPlus, CalendarSync, Lock, Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ChangeEvent, type ChangeEventHandler, type ComponentPropsWithoutRef, type FormEvent } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { useAction, useResource, type ApiRequest } from './api';
@@ -137,7 +137,9 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
   const overview = (
     <section className="panel detail-panel" aria-labelledby="weekly-summary-title">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <h2 id="weekly-summary-title">Weekly Schedule Summary</h2>
+        <h2 id="weekly-summary-title" className="flex items-center gap-2">
+          <CalendarDays size={19} className="text-primary" aria-hidden="true" />Weekly Schedule Summary
+        </h2>
         {!inSetup && <span className="hint">{inputTimeZone}</span>}
       </div>
       {!inSetup && <div className="week-overview" aria-hidden="true">
@@ -169,7 +171,9 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
         {!inSetup && overview}
         <section className="panel detail-panel" aria-labelledby="weekly-title">
           <div className="section-heading">
-            <h2 id="weekly-title">Usual Week</h2>
+            <h2 id="weekly-title" className="flex items-center gap-2">
+              <CalendarSync size={19} className="text-primary" aria-hidden="true" />Usual Week
+            </h2>
           </div>
           <p className="hint mb-3">
             {!inSetup && 'Add times that repeat each week. '}
@@ -194,7 +198,11 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
         </section>
 
         <section className="panel detail-panel" aria-labelledby="one-time-title">
-          <div className="section-heading"><h2 id="one-time-title">Specific Dates</h2></div>
+          <div className="section-heading">
+            <h2 id="one-time-title" className="flex items-center gap-2">
+              <CalendarPlus size={19} className="text-primary" aria-hidden="true" />Specific Dates
+            </h2>
+          </div>
           <p className="hint mb-3">Add an opening for a particular date.</p>
           <div className="grid">
             {windows.map((row, index) => <WindowRow key={row.id.get()} row={row} index={index} disabled={save.pending} timeZone={inputTimeZone}
@@ -213,7 +221,7 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
       {!onSave && (
         <div>
           <div className="form-actions mt-0">
-            <Button type="submit" form={editorFormId} disabled={save.pending} pending={save.pending}>Save free time</Button>
+            <Button type="submit" form={editorFormId} className="w-full" disabled={save.pending} pending={save.pending}>Save free time</Button>
           </div>
           <Feedback action={save} />
         </div>
@@ -275,7 +283,7 @@ function OneTimeExceptions({ api, timeZone }: { api: ApiRequest; timeZone: strin
     timeZone, timeZoneName: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit',
   }).format(new Date(instant));
 
-  return <section className="panel detail-panel border-l-primary/40" aria-labelledby={titleId}>
+  return <section className="panel detail-panel" aria-labelledby={titleId}>
     <div className="section-heading"><h2 id={titleId} className="flex items-center gap-2">
       <CalendarOff size={19} className="text-primary" aria-hidden="true" />One-time Exceptions
     </h2></div>
