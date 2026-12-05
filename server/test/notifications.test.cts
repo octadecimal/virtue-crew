@@ -12,7 +12,7 @@ const { test }: typeof import('node:test') = require('node:test');
 const { GoogleAuth }: typeof import('google-auth-library') = require('google-auth-library');
 const { DataSource }: typeof import('typeorm') = require('typeorm');
 const { Accounts, AuthController }: typeof import('../src/auth.js') = require('../dist/auth.js');
-const { newToken, tokenHash }: typeof import('../src/credentials.js') = require('../dist/credentials.js');
+const { hashPassword, newToken, tokenHash }: typeof import('../src/credentials.js') = require('../dist/credentials.js');
 const { Database, openDatabase }: typeof import('../src/database.js') = require('../dist/database.js');
 const { createApp }: typeof import('../src/main.js') = require('../dist/main.js');
 const migrations: typeof import('../src/migration.js') = require('../dist/migration.js');
@@ -111,7 +111,7 @@ test('push settings are opt-in, account and device scoped, and removed on logout
   assert.deepEqual((await request('notifications/status', second, status)).data, { categories: [], occupied: true });
   assert.equal((await request('notifications/preferences', second, options, '2')).status, 409);
   const bulk = { ...options, category: 'all' };
-  const allCategories: NotificationCategory[] = ['direct', 'crew', 'announcements', 'mention', 'reaction', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin'];
+  const allCategories: NotificationCategory[] = ['direct', 'crew', 'announcements', 'mention', 'reaction', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin', 'connection-reminder'];
   for (const timeZone of ['+05:45', 'Unknown/Zone', null]) {
     assert.equal((await request('notifications/preferences', first, { ...bulk, timeZone })).status, 400);
   }
@@ -169,6 +169,176 @@ test('the same Web Push key survives a server restart', async t => {
     }
   };
   assert.equal(await keyAfterStart(), await keyAfterStart());
+});
+
+test('Anyone free delivery rechecks the invitation and boundaries after claim and caps provider TTL', async t => {
+  const now = Date.parse('2027-01-01T18:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const db = await openDatabase(':memory:');
+  t.after(() => db.onApplicationShutdown());
+  const [recipientToken] = await seed(db);
+  const device = subscription('spontaneous-test');
+  const expiresAt = now + 45_000;
+  const source = { actorId: 2, spontaneousId: 1, expiresAt };
+  const payload = { title: 'Anyone free?', body: 'Open Meetups.', url: '/meetups/anyone-free/1', tag: 'spontaneous-1' };
+  const enqueue = () => db.run(tx => queueNotification(tx, 1, 'invitation', payload, undefined, null, source));
+  const jobs = () => db.run(tx => tx.query('SELECT expires_at FROM push_jobs'));
+  const query = (sql: string) => db.run(tx => tx.query(sql));
+  await db.run(async tx => {
+    await tx.query(`INSERT INTO spontaneous_invitations(organizer_id, client_id, title, starts_at, created_at)
+      VALUES (2, 'invite', 'Private coffee', ?, ?)`, [expiresAt, now]);
+    await tx.query(`INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories, time_zone)
+      VALUES (?, 1, ?, ?, ?, '["direct"]', 'UTC')`,
+    [device.endpoint, tokenHash(recipientToken), device.keys.p256dh, device.keys.auth]);
+  });
+  await enqueue();
+  assert.deepEqual(await jobs(), []);
+  await query(`UPDATE push_subscriptions SET categories = '["invitation"]'`);
+  await query('INSERT INTO member_blocks VALUES (2, 1)');
+  await enqueue();
+  assert.deepEqual(await jobs(), []);
+  await query('DELETE FROM member_blocks');
+  const worker = new Notifications(db);
+  const keys = await worker.keys();
+  let beforeDelivery: (() => Promise<unknown>) | undefined;
+  t.mock.method(worker, 'keys', async () => {
+    await beforeDelivery?.();
+    return keys;
+  });
+  const ttls: unknown[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: DeliveryRequest) => {
+    ttls.push(init.headers.TTL);
+    return new Response(null, { status: 201 });
+  });
+  const suppressed = [
+    ['INSERT INTO member_blocks VALUES (1, 2)', 'DELETE FROM member_blocks'],
+    ['UPDATE members SET active = 0 WHERE id = 2', 'UPDATE members SET active = 1 WHERE id = 2'],
+    ['UPDATE spontaneous_invitations SET canceled_at = 1', 'UPDATE spontaneous_invitations SET canceled_at = NULL'],
+    ["UPDATE push_subscriptions SET categories = '[\"direct\"]'", `UPDATE push_subscriptions SET categories = '["invitation"]'`],
+    ["UPDATE push_subscriptions SET quiet_from = '17:00', quiet_until = '19:00'",
+      'UPDATE push_subscriptions SET quiet_from = NULL, quiet_until = NULL'],
+    [`UPDATE push_subscriptions SET snooze_until = ${expiresAt}`, 'UPDATE push_subscriptions SET snooze_until = NULL'],
+  ];
+  for (const [change, restore] of suppressed) {
+    await enqueue();
+    assert.deepEqual(await jobs(), [{ expires_at: expiresAt }]);
+    beforeDelivery = () => query(change);
+    await worker.deliverPending();
+    assert.deepEqual(ttls, [], change);
+    assert.deepEqual(await jobs(), [], change);
+    await query(restore);
+  }
+  await enqueue();
+  beforeDelivery = async () => { t.mock.timers.setTime(expiresAt); };
+  await worker.deliverPending();
+  assert.deepEqual(ttls, []);
+  assert.deepEqual(await jobs(), []);
+  t.mock.timers.setTime(now);
+  beforeDelivery = undefined;
+  await enqueue();
+  await worker.deliverPending();
+  assert.deepEqual(ttls, [45]);
+
+  ttls.length = 0;
+  await query(`UPDATE push_subscriptions SET categories = '["confirmed"]'`);
+  await query('INSERT INTO spontaneous_interests VALUES (1, 1)');
+  const updatePayload = { ...payload, title: 'Quick invite updated', tag: 'spontaneous-update-1' };
+  const enqueueUpdate = () => db.run(tx => queueNotification(tx, 1, 'confirmed', updatePayload, undefined, null, source));
+  for (const [change, restore] of [
+    ['DELETE FROM spontaneous_interests', 'INSERT INTO spontaneous_interests VALUES (1, 1)'],
+    ['INSERT INTO member_blocks VALUES (1, 2)', 'DELETE FROM member_blocks'],
+    [`UPDATE spontaneous_invitations SET starts_at = ${now}`, `UPDATE spontaneous_invitations SET starts_at = ${expiresAt}`],
+    ['UPDATE spontaneous_invitations SET canceled_at = 1', 'UPDATE spontaneous_invitations SET canceled_at = NULL'],
+  ]) {
+    await enqueueUpdate();
+    assert.deepEqual(await jobs(), [{ expires_at: expiresAt }]);
+    beforeDelivery = () => query(change);
+    await worker.deliverPending();
+    assert.deepEqual(ttls, [], change);
+    assert.deepEqual(await jobs(), [], change);
+    await query(restore);
+  }
+  beforeDelivery = undefined;
+  await enqueueUpdate();
+  await worker.deliverPending();
+  assert.deepEqual(ttls, [45]);
+  await query('UPDATE spontaneous_invitations SET canceled_at = 1');
+  t.mock.timers.setTime(expiresAt);
+  await enqueueUpdate();
+  assert.deepEqual(await jobs(), []);
+  await db.run(tx => queueNotification(tx, 1, 'confirmed', payload, undefined, null, { actorId: 2, spontaneousId: 1 }));
+  await worker.deliverPending();
+  assert.deepEqual(ttls, [45, 3600]);
+});
+
+test('shortening a quick invite updates a claim’s Web Push TTL without replaying an in-flight send', { timeout: 12_000 }, async t => {
+  const now = Date.parse('2027-01-01T18:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const app = await createApp(':memory:');
+  t.after(() => app.close());
+  await app.listen(0, '127.0.0.1');
+  await app.get(Notifications).onModuleDestroy();
+  const db = app.get(Database);
+  const [owner, recipient] = await seed(db);
+  const origin = await app.getUrl();
+  const device = subscription('quick-invite-shorten');
+  await db.run(tx => tx.query(`INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories, time_zone)
+    VALUES (?, 2, ?, ?, ?, '["invitation"]', 'UTC')`,
+  [device.endpoint, tokenHash(recipient), device.keys.p256dh, device.keys.auth]));
+  const request = (path: string, method: string, body?: unknown) => fetch(`${origin}/api/spontaneous${path}`, {
+    method, headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: `virtue_session=${owner}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const worker = new Notifications(db);
+  const keys = await worker.keys();
+  let holdClaim: (() => Promise<void>) | undefined;
+  let holdProvider: (() => Promise<void>) | undefined;
+  t.mock.method(worker, 'keys', async () => {
+    await holdClaim?.();
+    return keys;
+  });
+  const fetchApi = globalThis.fetch;
+  const ttls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (url.startsWith(origin + '/api/')) return fetchApi(url, init);
+    assert.equal(url, device.endpoint);
+    ttls.push(new Headers(init?.headers).get('ttl')!);
+    await holdProvider?.();
+    return new Response(null, { status: 201 });
+  });
+  for (const phase of ['claim', 'provider'] as const) {
+    await t.test(`shorten during ${phase}`, async () => {
+      t.mock.timers.setTime(now);
+      ttls.length = 0;
+      const original = { title: 'Meet outside', location: null, startsAt: now + 30 * 60_000 };
+      const created = await request('', 'POST', { ...original, clientId: phase });
+      assert.equal(created.status, 201);
+      const { id } = await created.json();
+      let signalBlocked!: () => void;
+      let resume!: () => void;
+      const blocked = new Promise<void>(resolve => { signalBlocked = resolve; });
+      const gate = new Promise<void>(resolve => { resume = resolve; });
+      const hold = async () => { signalBlocked(); await gate; };
+      holdClaim = phase === 'claim' ? hold : undefined;
+      holdProvider = phase === 'provider' ? hold : undefined;
+      const delivery = worker.deliverPending();
+      try {
+        await blocked;
+        assert.equal((await request(`/${id}`, 'PATCH', {
+          ...original, startsAt: now + 10 * 60_000, original,
+        })).status, 200);
+      } finally {
+        resume();
+        await delivery;
+      }
+      t.mock.timers.setTime(now + 5 * 60_000);
+      await worker.deliverPending();
+      const remaining = await db.run(tx => tx.query('SELECT id FROM push_jobs'));
+      assert.equal((await request(`/${id}/cancel`, 'POST')).status, 200);
+      assert.deepEqual(ttls, [phase === 'claim' ? '600' : '1800']);
+      assert.deepEqual(remaining, []);
+    });
+  }
 });
 
 test('native registration is explicit, session-bound, and revoked with its jobs', async t => {
@@ -237,10 +407,20 @@ test('native registration is explicit, session-bound, and revoked with its jobs'
   assert.deepEqual((await native('status')).data.timing, timing);
   assert.deepEqual(await db.run(tx => tx.query('SELECT endpoint, p256dh, auth, fcm_token, time_zone FROM push_subscriptions')),
     [{ endpoint: null, p256dh: null, auth: null, fcm_token: rotatedToken, time_zone: 'America/Denver' }]);
-  await db.run(tx => queueNotification(tx, 1, 'direct', {
-    title: 'New direct message', body: 'Open Virtue Crew to see your message.', url: '/chat/dm/2', tag: 'queued-native',
-  }, Date.now() + 60_000, null, { actorId: 2, peerId: 2 }));
-  assert.deepEqual(await db.run(tx => tx.query('SELECT tag FROM push_jobs')), [{ tag: 'queued-native' }]);
+  const soundId = newToken();
+  const notifications = app.get<InstanceType<typeof Notifications>>(Notifications);
+  await db.run(async tx => {
+    await queueNotification(tx, 1, 'direct', {
+      title: 'New direct message', body: 'Open Virtue Crew to see your message.', url: '/chat/dm/2', tag: 'direct-42', soundId,
+    }, Date.now() + 60_000, null, { actorId: 2, peerId: 2 });
+    assert.deepEqual(await tx.query('SELECT tag FROM push_jobs'), [{ tag: 'direct-42' }]);
+    assert.deepEqual(await notifications.nativeChatDestinations(tx, 42, soundId), new Set([tokenHash(first)]));
+    assert.deepEqual(await notifications.nativeChatDestinations(tx, 42, newToken()), new Set());
+    notifications.isDirectFocused = (session, peer) => session === tokenHash(first) && peer === 2;
+    assert.deepEqual(await notifications.nativeChatDestinations(tx, 42, soundId), new Set());
+    assert.deepEqual(await tx.query('SELECT id FROM push_jobs'), []);
+    notifications.isDirectFocused = () => false;
+  });
   assert.deepEqual((await native('preferences', { category: 'all', enabled: false, bindingId })).data,
     { available: true, categories: [] });
   assert.deepEqual(await db.run(tx => tx.query('SELECT id FROM push_jobs')), []);
@@ -267,7 +447,8 @@ test('the native push migration preserves queued browser jobs, check-in state an
   const path = join(directory, 'legacy.sqlite');
   const legacy = await new DataSource({
     type: 'better-sqlite3', database: path, migrationsRun: true,
-    migrations: Object.values(migrations).filter(migration => migration !== migrations.NativePush1760000000026),
+    migrations: Object.values(migrations).filter(migration =>
+      migration !== migrations.NativePush1760000000026 && migration !== migrations.ConnectionReminders1760000000036),
   }).initialize();
   let hash: string;
   try {
@@ -314,7 +495,13 @@ test('the native push migration preserves queued browser jobs, check-in state an
   }
   const rollback = await new DataSource({ type: 'better-sqlite3', database: path, migrations: Object.values(migrations) }).initialize();
   try {
+    await rollback.query('UPDATE push_subscriptions SET categories = ?', [JSON.stringify(['direct', 'connection-reminder'])]);
+    await rollback.query("INSERT INTO connection_reminders(owner_id, peer_id, due_at, note) VALUES (1, 2, 1, 'Private')");
+    await rollback.query(`INSERT INTO push_jobs(subscription_id, member_id, category, tag, payload, deliver_at, expires_at, available_at, connection_reminder_id)
+      VALUES (42, 1, 'connection-reminder', 'private', '{}', 1, 2, 1, 1)`);
     await rollback.undoLastMigration();
+    assert.deepEqual(await rollback.query('SELECT categories FROM push_subscriptions'), [{ categories: '["direct"]' }]);
+    assert.deepEqual(await rollback.query("SELECT id FROM push_jobs WHERE category = 'connection-reminder'"), []);
     assert.deepEqual(await rollback.query('SELECT category, chat_announcement, actor_id, version FROM push_jobs WHERE id = 13'),
       [{ category: 'announcements', chat_announcement: 1, actor_id: 2, version: 9 }]);
     assert.deepEqual(await rollback.query('PRAGMA foreign_keys'), [{ foreign_keys: 1 }]);
@@ -382,8 +569,8 @@ test('FCM drains the shared queue with data-only messages, bounded retries and s
     await tx.query(`INSERT INTO push_subscriptions(transport, fcm_token, binding_id, member_id, session_hash, categories, expires_at)
       VALUES ('fcm', 'first-token', ?, 1, ?, '["direct","reminder"]', ?)`, [bindingId, hash, expiresAt]);
   });
-  const enqueue = (tag: string) => db.run(tx => queueNotification(tx, 1, 'direct', {
-    title: 'Member name', body: 'Private chat text', url: '/chat/dm/2', tag,
+  const enqueue = (tag: string, soundId?: string) => db.run(tx => queueNotification(tx, 1, 'direct', {
+    title: 'Member name', body: 'Private chat text', url: '/chat/dm/2', tag, soundId,
   }, undefined, null, { actorId: 2, peerId: 2 }));
   const registration = () => db.run(tx => tx.query('SELECT fcm_token FROM push_subscriptions'));
   const pending = () => db.run(tx => tx.query('SELECT available_at, attempts FROM push_jobs'));
@@ -423,7 +610,9 @@ test('FCM drains the shared queue with data-only messages, bounded retries and s
     return Response.json({ name: 'fixture-delivery' });
   });
 
-  await enqueue('retry-native');
+  await enqueue('retry-native', newToken());
+  // Focus changed after native sound ownership was assigned; delivery must still happen.
+  worker.isDirectFocused = () => true;
   await worker.deliverPending();
   assert.deepEqual(sent[0], { token: 'first-token', data: {
     bindingId, memberId: '1', expiresAt: String(expiresAt), url: '/chat/dm/2', tag: 'retry-native',
@@ -440,6 +629,7 @@ test('FCM drains the shared queue with data-only messages, bounded retries and s
   await worker.deliverPending();
   assert.equal(sent[2].android.ttl, '245s');
   assert.deepEqual(await pending(), []);
+  worker.isDirectFocused = () => false;
 
   await enqueue('generic-404');
   await worker.deliverPending();
@@ -1003,6 +1193,154 @@ test('deliveries group activity, suppress only the focused device, and retry wit
   assert.equal(deliveries.length, 4);
   assert.deepEqual(await db.run(tx => tx.query('SELECT id FROM push_subscriptions')), []);
   assert.deepEqual(await db.run(tx => tx.query('SELECT id FROM push_jobs')), []);
+});
+
+test('personal reminder delivery consumes the due slot once and keeps private details out of jobs', { timeout: 10_000 }, async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2030-01-14T20:00:00Z') });
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-personal-reminders-'));
+  const databasePath = join(directory, 'reminders.sqlite');
+  const app = await createApp(databasePath);
+  t.after(async () => {
+    await app.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const db = app.get<InstanceType<typeof Database>>(Database);
+  const worker = app.get<InstanceType<typeof Notifications>>(Notifications);
+  t.mock.method(worker, 'onApplicationBootstrap', () => {});
+  const [owner, peer] = await seed(db);
+  await app.listen(0, '127.0.0.1');
+  const origin = await app.getUrl();
+  const fetchLocal = globalThis.fetch;
+  const request = (route: string, method: string, body?: unknown, member = 1) => fetchLocal(`${origin}/api/${route}`, {
+    method,
+    headers: {
+      Origin: origin, Cookie: `virtue_session=${member === 1 ? owner : peer}`, 'Content-Type': 'application/json',
+      'X-Reminder-Member-Id': String(member), 'X-Notification-Member-Id': String(member),
+    },
+    body: JSON.stringify(body),
+  });
+  const device = subscription('personal-reminder');
+  const preference = (category: string, enabled: boolean) => request('notifications/preferences', 'POST', {
+    subscription: device, category, enabled, timeZone: 'UTC',
+  });
+  const timing = (change: Record<string, unknown>) => request('notifications/timing', 'POST', { endpoint: device.endpoint, ...change });
+  const path = 'me/connection-reminders';
+  const item = `${path}/1`;
+  const note = 'Only I can see this.';
+  const create = () => request(path, 'POST', { peerId: 2, dueAt: Date.now() + 60_000, note });
+  const reschedule = () => request(item, 'PATCH', { dueAt: Date.now() + 60_000 });
+  const jobs = () => db.run(tx => tx.query<{ id: number; deliver_at: number; payload: string; member_id: number }[]>(
+    "SELECT id, deliver_at, payload, member_id FROM push_jobs WHERE category = 'connection-reminder'",
+  ));
+
+  let sends = 0;
+  let providerStatus = 503;
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    assert.equal(url, device.endpoint);
+    sends++;
+    return new Response(null, { status: providerStatus });
+  });
+  assert.equal((await preference('direct', true)).status, 200);
+  assert.equal((await create()).status, 200);
+  t.mock.timers.tick(60_000);
+  // Enabling after due, before the poll, must consume the slot under the old preference.
+  assert.deepEqual((await (await preference('connection-reminder', true)).json()).categories, ['direct', 'connection-reminder']);
+  await worker.deliverPending();
+  assert.equal(sends, 0);
+
+  for (const [start, stop] of [
+    [{ pauseHours: 1 }, { snoozeUntil: null }],
+    [{ quietHours: { from: '19:00', until: '21:00' } }, { quietHours: null }],
+  ]) {
+    assert.equal((await reschedule()).status, 200);
+    assert.equal((await timing(start)).status, 200);
+    t.mock.timers.tick(60_000);
+    assert.equal((await timing(stop)).status, 200);
+    await worker.deliverPending();
+    assert.equal(sends, 0);
+  }
+  assert.equal((await request('chat/dm/2/mute', 'PUT', { ownerId: 1, muted: true })).status, 204);
+  assert.equal((await reschedule()).status, 200);
+  t.mock.timers.tick(60_000);
+  await worker.deliverPending();
+  assert.equal(sends, 1);
+  const [pending] = await jobs();
+  assert.equal(pending.member_id, 1);
+  assert.equal(pending.deliver_at, Date.now());
+  assert.deepEqual(JSON.parse(pending.payload), {
+    title: 'Virtue Crew', body: 'Open Virtue Crew to check for updates.', url: '/crew/my-reminders',
+    memberId: 1, tag: JSON.parse(pending.payload).tag,
+  });
+  assert.match(JSON.parse(pending.payload).tag, /^connection-[a-f0-9]{32}$/);
+  assert.equal((await request(item, 'PATCH', { note: 'New private note' })).status, 200);
+  assert.deepEqual(await jobs(), [pending]);
+  assert.equal((await reschedule()).status, 200);
+  assert.deepEqual(await jobs(), []);
+  t.mock.timers.tick(60_000);
+  providerStatus = 201;
+  await worker.deliverPending();
+  const reopened = await openDatabase(databasePath);
+  try {
+    await new Notifications(reopened).deliverPending();
+  } finally {
+    await reopened.onApplicationShutdown();
+  }
+  assert.equal(sends, 2);
+  const list = await request(path, 'GET');
+  assert.equal(list.status, 200);
+  assert.equal((await list.json())[0].note, 'New private note');
+
+  const keys = await worker.keys();
+  for (const cancellation of ['owner block', 'peer block', 'delete', 'dismiss', 'blocked at send', 'inactive peer', 'stale schedule', 'peer deleted']) {
+    const created = await create();
+    const { reminder: { id } } = await created.json();
+    const endpoint = `${path}/${id}`;
+    assert.equal((await request(endpoint, 'PATCH', { dueAt: Date.now() + 60_000 })).status, 200);
+    t.mock.timers.tick(60_000);
+    let entered!: () => void;
+    let release!: (value: typeof keys) => void;
+    const claimed = new Promise<void>(resolve => { entered = resolve; });
+    const gate = new Promise<typeof keys>(resolve => { release = resolve; });
+    const mock = t.mock.method(worker, 'keys', () => { entered(); return gate; });
+    const work = worker.deliverPending();
+    try {
+      await Promise.race([claimed, work.then(() => assert.fail('No reminder job was claimed'))]);
+      if (cancellation === 'owner block' || cancellation === 'peer block') {
+        const member = cancellation === 'owner block' ? 1 : 2;
+        assert.equal((await request(`me/blocks/${3 - member}`, 'PUT', { ownerId: member }, member)).status, 204);
+        assert.deepEqual(await jobs(), []);
+        assert.equal((await request(`me/blocks/${3 - member}`, 'DELETE', { ownerId: member }, member)).status, 204);
+      } else if (cancellation === 'delete' || cancellation === 'dismiss') {
+        assert.equal((await request(endpoint + (cancellation === 'dismiss' ? '/dismiss' : ''), 'DELETE')).status, 204);
+        assert.deepEqual(await jobs(), []);
+      } else if (cancellation === 'peer deleted') {
+        const hash = await hashPassword('test');
+        await db.run(tx => tx.query('UPDATE members SET password_hash = ? WHERE id = 2', [hash]));
+        assert.equal((await request('me', 'DELETE', { currentPassword: 'test' }, 2)).status, 204);
+        assert.deepEqual(await jobs(), []);
+        assert.deepEqual(await (await request(path, 'GET')).json(), []);
+      } else {
+        // Simulate a claimed row left behind so cancellation alone cannot satisfy the test.
+        const change = cancellation === 'blocked at send' ? 'INSERT INTO member_blocks VALUES (2, 1)'
+          : cancellation === 'inactive peer' ? 'UPDATE members SET active = 0 WHERE id = 2'
+            : 'UPDATE connection_reminders SET due_at = due_at + 60000';
+        await db.run(tx => tx.query(change));
+        assert.equal((await jobs()).length, 1);
+        if (cancellation === 'inactive peer') assert.equal((await (await request(path, 'GET')).json()).length, 1);
+      }
+    } finally {
+      release(keys);
+      await work;
+      mock.mock.restore();
+    }
+    assert.equal(sends, 2);
+    assert.deepEqual(await jobs(), []);
+    await db.run(async tx => {
+      await tx.query('DELETE FROM member_blocks');
+      await tx.query('UPDATE members SET active = 1 WHERE id = 2');
+      await tx.query('DELETE FROM connection_reminders');
+    });
+  }
 });
 
 test('a block, mute, or pause saved after claim cancels delivery, including announcements', { timeout: 5000 }, async t => {

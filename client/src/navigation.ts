@@ -1,4 +1,4 @@
-const protectedPath = /^\/(?:meetups(?:\/(?:new|[0-9]+))?|free-time|crew(?:\/(?:[1-9][0-9]*|about|code|feedback))?|chat(?:\/(?:announcements|dm\/[1-9][0-9]*))?|profile|privacy|terms|setup|admin(?:\/(?:invites|actions|members|users|activity|reports|changelog|developer))?)?\/?$/i;
+const protectedPath = /^\/(?:meetups(?:\/(?:new|ideas(?:\/(?:new|[1-9][0-9]*))?|[0-9]+|anyone-free\/(?:new|[1-9][0-9]*)))?|free-time|crew(?:\/(?:[1-9][0-9]*|about|code|feedback|my-reminders))?|chat(?:\/(?:announcements|dm\/[1-9][0-9]*))?|profile|privacy|terms|setup|admin(?:\/(?:invites|actions|members|users|activity|reports|changelog|developer))?)?\/?$/i;
 
 function protectedDestination(next: string | null | undefined) {
   if (!next || !next.startsWith('/') || next.startsWith('//') || /[\\\x00-\x1f]/.test(next)) return null;
@@ -27,15 +27,6 @@ export function signInDestination(params: URLSearchParams | null | undefined, me
   if (startSetup) return startSetup;
   const destination = protectedDestination(next);
   return destination ?? (member.hasEditedProfile ? '/' : '/profile');
-}
-
-export function setupDestination(params: URLSearchParams) {
-  const to = protectedDestination(params.get('next'));
-  if (!to || /^\/(?:setup|meetups)\/?(?:[?#]|$)/i.test(to) || /^\/meetups\/0+\/?(?:[?#]|$)/i.test(to)) return null;
-  return {
-    to,
-    isMeetup: /^\/meetups\/[0-9]+\/?(?:[?#]|$)/i.test(to),
-  };
 }
 
 export function revealNavigationLink(link: HTMLElement) {

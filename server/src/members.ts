@@ -7,14 +7,17 @@ import type { EntityManager } from 'typeorm';
 import { moderationReason, recordActivity, removalReason, searchActivity } from './admin-activity';
 import { activeAvailability, availableMembers, parseWeekly, parseWindows, partitionWeeklyRules, pruneAvailabilityExceptions } from './availability';
 import { Accounts, cookieName, cookieOptions, type ContactAudience, type LinkKind, type Member } from './auth';
-import { ChatNotices, hasAttendanceNotice } from './chat';
+import { ChatNotices } from './chat';
+import { connectionReminders, reminderDueAt, reminderNote, requireReminderMember } from './connection-reminders';
 import { newToken, tokenHash } from './credentials';
 import { deleteDailyRooms } from './daily';
 import { displayName, flag, id, object, trimmed } from './input';
-import { removeOrganizedMeetups } from './meetups';
+import { MeetupChanges, removeOrganizedMeetups } from './meetups';
+import { invalidateWelcome } from './meetup-welcome';
 import { assignMentionHandle } from './mention-handles';
 import { activePeer, blockedPair, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
 import { getMessageReport, getReportPhoto, listMessageReports, resolveMessageReport } from './message-reports';
+import { chatPhotoContentType } from './chat-photo';
 import { cancelBlockedNotifications, Notifications } from './notifications';
 import { aboutMeMaxLength } from './profile-limits';
 import { photoUrl, profilePhoto, storePhoto } from './profile-photo';
@@ -186,10 +189,15 @@ async function deleteAccount(db: EntityManager, targetId: number, actorId: numbe
   await db.query('DELETE FROM access_links WHERE ? IN (created_by, target_id, used_by)', [targetId]);
   await db.query('DELETE FROM member_availability WHERE member_id = ?', [targetId]);
   await db.query('DELETE FROM meetup_rsvps WHERE member_id = ?', [targetId]);
-  const meetups = await removeOrganizedMeetups(db, targetId, actorId);
+  const removedMeetups = await removeOrganizedMeetups(db, targetId, actorId);
+  const inviteRooms = await db.query<{ daily_room_name: string }[]>(`
+    SELECT daily_room_name FROM spontaneous_invitations
+    WHERE organizer_id = ? AND canceled_at IS NULL AND expires_at > ? AND daily_room_name IS NOT NULL
+  `, [targetId, Date.now()]);
+  const welcomeChanges = await invalidateWelcome(db, { memberId: targetId, deleting: true }, { actorId: targetId });
   await db.query('DELETE FROM members WHERE id = ?', [targetId]);
   await recordActivity(db, { type: 'deleted', accountId: targetId, actorId, reason });
-  return meetups;
+  return { removedMeetups, inviteRooms, welcomeChanges };
 }
 
 function displayPhone(phone: string) {
@@ -265,7 +273,8 @@ async function crewMembers(db: EntityManager, viewerId: number, target?: number 
 
 @Controller()
 export class MemberController {
-  constructor(private readonly accounts: Accounts, private readonly chatNotices: ChatNotices) {}
+  constructor(private readonly accounts: Accounts, private readonly chatNotices: ChatNotices,
+    private readonly meetupChanges: MeetupChanges) {}
 
   @Delete('me')
   @HttpCode(204)
@@ -277,14 +286,15 @@ export class MemberController {
     if (body.memberId !== undefined && body.memberId !== candidate.id) throw new ConflictException('Your signed-in account changed. Reload and try again.');
     if (isOperatorManaged(candidate)) throw new ForbiddenException('Operator-managed accounts cannot be deleted here.');
     await this.accounts.verifyDatabasePassword(request, body.currentPassword, candidate.password_hash);
-    const removedMeetups = await this.accounts.asMember(request, async (db, member) => {
+    const { removedMeetups, inviteRooms, welcomeChanges } = await this.accounts.asMember(request, async (db, member) => {
       if (member.id !== candidate.id || (body.memberId !== undefined && body.memberId !== member.id) || member.password_hash !== candidate.password_hash || isOperatorManaged(member)) {
         throw new ForbiddenException('Your account changed. Try again.');
       }
       return deleteAccount(db, member.id, member.id, 'account_request');
     }, { transaction: true, allowUnaccepted: true });
+    for (const meetupId of [...welcomeChanges, ...removedMeetups.map(meetup => meetup.id)]) this.meetupChanges.emit('change', meetupId);
     response.clearCookie(cookieName, cookieOptions(request));
-    await Promise.all([this.chatNotices.publishMemberDeletion(), deleteDailyRooms(removedMeetups)]);
+    await Promise.all([this.chatNotices.publishMemberDeletion(), deleteDailyRooms([...removedMeetups, ...inviteRooms])]);
   }
 
   @Get('me')
@@ -310,6 +320,84 @@ export class MemberController {
     });
   }
 
+  @Get('me/connection-reminders')
+  @Header('Cache-Control', 'no-store')
+  listConnectionReminders(@Req() request: Request, @Query('peerId') peer: unknown) {
+    return this.accounts.asMember(request, (db, member) => {
+      requireReminderMember(request, member.id);
+      return connectionReminders(db, member.id, peer === undefined ? undefined : id(peer));
+    });
+  }
+
+  @Post('me/connection-reminders')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  createConnectionReminder(@Req() request: Request, @Body() raw: unknown) {
+    return this.accounts.asMember(request, async (db, member) => {
+      requireReminderMember(request, member.id);
+      const body = object(raw);
+      const peerId = await activePeer(db, member.id, body.peerId);
+      await requireOpenPair(db, member.id, peerId, 'Reminders are unavailable for this crew member.');
+      const [existing] = await connectionReminders(db, member.id, peerId);
+      if (existing) return { reminder: existing, created: false };
+      await db.query('INSERT INTO connection_reminders(owner_id, peer_id, due_at, note) VALUES (?, ?, ?, ?)',
+        [member.id, peerId, reminderDueAt(body.dueAt), body.note === undefined ? '' : reminderNote(body.note)]);
+      const [reminder] = await connectionReminders(db, member.id, peerId);
+      return { reminder, created: true };
+    }, { transaction: true });
+  }
+
+  @Patch('me/connection-reminders/:id')
+  @Header('Cache-Control', 'no-store')
+  editConnectionReminder(@Req() request: Request, @Param('id') value: string, @Body() raw: unknown) {
+    return this.accounts.asMember(request, async (db, member) => {
+      requireReminderMember(request, member.id);
+      const reminderId = id(value);
+      const [current] = await db.query<{ peer_id: number; due_at: number }[]>(
+        'SELECT peer_id, due_at FROM connection_reminders WHERE id = ? AND owner_id = ?', [reminderId, member.id],
+      );
+      if (!current) throw new NotFoundException('Reminder not found.');
+      await requireOpenPair(db, member.id, current.peer_id, 'Reminders are unavailable for this crew member.');
+      const body = object(raw);
+      const note = body.note === undefined ? null : reminderNote(body.note);
+      if (body.dueAt !== undefined && body.dueAt !== current.due_at) {
+        const dueAt = reminderDueAt(body.dueAt);
+        await db.query('DELETE FROM push_jobs WHERE connection_reminder_id = ?', [reminderId]);
+        await db.query('UPDATE connection_reminders SET due_at = ?, note = COALESCE(?, note), processed = 0 WHERE id = ?',
+          [dueAt, note, reminderId]);
+      } else if (note !== null) {
+        await db.query('UPDATE connection_reminders SET note = ? WHERE id = ?', [note, reminderId]);
+      }
+      const [reminder] = await connectionReminders(db, member.id, current.peer_id);
+      return reminder;
+    }, { transaction: true });
+  }
+
+  @Delete('me/connection-reminders/:id')
+  @HttpCode(204)
+  deleteConnectionReminder(@Req() request: Request, @Param('id') value: string) {
+    return this.removeConnectionReminder(request, value, false);
+  }
+
+  @Delete('me/connection-reminders/:id/dismiss')
+  @HttpCode(204)
+  dismissConnectionReminder(@Req() request: Request, @Param('id') value: string) {
+    return this.removeConnectionReminder(request, value, true);
+  }
+
+  private removeConnectionReminder(request: Request, value: string, dueOnly: boolean) {
+    return this.accounts.asMember(request, async (db, member) => {
+      requireReminderMember(request, member.id);
+      const reminderId = id(value);
+      const [reminder] = await db.query<{ due_at: number }[]>(
+        'SELECT due_at FROM connection_reminders WHERE id = ? AND owner_id = ?', [reminderId, member.id],
+      );
+      if (!reminder) throw new NotFoundException('Reminder not found.');
+      if (dueOnly && reminder.due_at > Date.now()) throw new ConflictException('This reminder is not due yet.');
+      await db.query('DELETE FROM connection_reminders WHERE id = ? AND owner_id = ?', [reminderId, member.id]);
+    }, { transaction: true });
+  }
+
   @Post('me/setup/start')
   @HttpCode(200)
   startScheduledSetup(@Req() request: Request) {
@@ -325,7 +413,7 @@ export class MemberController {
 
   @Patch('me')
   async updateMe(@Req() request: Request, @Body() raw: unknown) {
-    const { updatedProfile, joined, attendanceChanged } = await this.accounts.asMember(request, async (db, member) => {
+    const { updatedProfile, joined, attendanceChanged, feedChanged } = await this.accounts.asMember(request, async (db, member) => {
       const body = object(raw);
       if (Object.keys(body).some(field => !profileFields.includes(field))) {
         throw new BadRequestException('Unknown profile field.');
@@ -411,11 +499,13 @@ export class MemberController {
         `, [member.id, Date.now()]);
         joined = Boolean(notice);
       }
-      const attendanceChanged = (showMeetupAttendance !== member.show_meetup_attendance ||
-        (showMeetupAttendance === 1 && display !== member.display_name)) && await hasAttendanceNotice(db, member.id);
-      return { updatedProfile: await profile(db, updated), joined, attendanceChanged };
+      const attendanceChanged = showMeetupAttendance !== member.show_meetup_attendance ||
+        (showMeetupAttendance === 1 && display !== member.display_name);
+      const feedChanged = display !== member.display_name || sobrietyDate !== member.sobriety_date ||
+        celebrateSobriety !== member.celebrate_sobriety_milestones;
+      return { updatedProfile: await profile(db, updated), joined, attendanceChanged, feedChanged };
     }, { transaction: true });
-    if (joined) await this.chatNotices.publish([null, null, 0]);
+    if (joined || feedChanged) await this.chatNotices.publish([null, null, 0]);
     if (attendanceChanged) await this.chatNotices.publishAttendanceChange();
     return updatedProfile;
   }
@@ -433,7 +523,7 @@ export class MemberController {
   }
 
   private async changeBlock(request: Request, peer: string, raw: unknown, blocked: boolean) {
-    const pair = await this.accounts.asMember(request, async (db, member) => {
+    const { pair, meetupIds } = await this.accounts.asMember(request, async (db, member) => {
       requireBoundaryOwner(object(raw), member.id, []);
       const peerId = await activePeer(db, member.id, peer);
       if (blocked) {
@@ -442,11 +532,19 @@ export class MemberController {
           WHERE (owner_id = ? AND member_id = ?) OR (owner_id = ? AND member_id = ?)`,
         [member.id, peerId, peerId, member.id]);
         await cancelBlockedNotifications(db, member.id, peerId);
+        await db.query(`DELETE FROM connection_reminders
+          WHERE (owner_id = ? AND peer_id = ?) OR (owner_id = ? AND peer_id = ?)`, [member.id, peerId, peerId, member.id]);
       } else {
         await db.query('DELETE FROM member_blocks WHERE owner_id = ? AND peer_id = ?', [member.id, peerId]);
       }
-      return [member.id, peerId] as [number, number];
+      const meetupIds = blocked
+        ? await invalidateWelcome(db, { memberId: member.id, peerId }, { actorId: member.id })
+        : (await db.query<{ meetup_id: number }[]>(`
+          SELECT DISTINCT meetup_id FROM meetup_welcome_volunteers WHERE member_id IN (?, ?)
+        `, [member.id, peerId])).map(row => row.meetup_id);
+      return { pair: [member.id, peerId] as [number, number], meetupIds };
     }, { transaction: true });
+    for (const meetupId of meetupIds) this.meetupChanges.emit('change', meetupId);
     await this.chatNotices.publishBoundaries(pair, 'block');
   }
 
@@ -626,7 +724,7 @@ function linkStatus(link: Pick<LinkRecord, 'used_at' | 'revoked_at' | 'expires_a
 @Controller('admin')
 export class AdminController {
   constructor(private readonly accounts: Accounts, private readonly chatNotices: ChatNotices,
-    private readonly notifications: Notifications) {}
+    private readonly notifications: Notifications, private readonly meetupChanges: MeetupChanges) {}
 
   @Post('database/remove-seeded')
   @HttpCode(200)
@@ -651,8 +749,10 @@ export class AdminController {
   @Header('Cross-Origin-Resource-Policy', 'same-origin')
   @Header('Cache-Control', 'private, no-store')
   reportPhoto(@Req() request: Request, @Param('id') reportId: string) {
-    return this.accounts.asMember(request, async db =>
-      new StreamableFile(await getReportPhoto(db, id(reportId)), { type: 'image/jpeg' }), { admin: true });
+    return this.accounts.asMember(request, async db => {
+      const photo = await getReportPhoto(db, id(reportId));
+      return new StreamableFile(photo, { type: chatPhotoContentType(photo) });
+    }, { admin: true });
   }
 
   @Patch('reports/:id')
@@ -746,7 +846,7 @@ export class AdminController {
 
   @Patch('members/:id')
   async updateMember(@Req() request: Request, @Param('id') memberId: string, @Body() raw: unknown) {
-    const { updated, roleChanged, attendanceChanged } = await this.accounts.asMember(request, async (db, actor) => {
+    const { updated, roleChanged, attendanceChanged, welcomeChanges, inviteRooms } = await this.accounts.asMember(request, async (db, actor) => {
       const body = object(raw);
       const [member] = await db.query<Member[]>('SELECT * FROM members WHERE id = ?', [id(memberId)]);
       if (!member) throw new NotFoundException('Member not found.');
@@ -771,12 +871,23 @@ export class AdminController {
         [active, isAdmin, Number(roleChanged || active !== member.active),
           JSON.stringify(seedFields.filter(field => !roleChanged || field !== 'is_admin')), member.id],
       );
+      const welcomeChanges = active ? [] : await invalidateWelcome(db, { memberId: member.id }, { actorId: member.id });
+      let inviteRooms: { daily_room_name: string | null }[] = [];
       if (!active) {
+        await db.query('UPDATE activity_ideas SET volunteer_id = NULL WHERE volunteer_id = ?', [member.id]);
         await db.query('UPDATE meetup_rsvps SET chat_notice_due_at = NULL WHERE member_id = ? AND chat_notice_due_at IS NOT NULL', [member.id]);
-        await db.query("DELETE FROM push_jobs WHERE actor_id = ? AND category IN ('direct', 'mention', 'reaction')", [member.id]);
+        await db.query(`DELETE FROM push_jobs WHERE actor_id = ? AND
+          (category IN ('direct', 'mention', 'reaction') OR spontaneous_id IS NOT NULL)`, [member.id]);
+        const now = Date.now();
+        inviteRooms = await db.query<typeof inviteRooms>(`
+          UPDATE spontaneous_invitations SET canceled_at = ?
+          WHERE organizer_id = ? AND canceled_at IS NULL AND expires_at > ?
+          RETURNING daily_room_name
+        `, [now, member.id, now]);
+        await db.query('DELETE FROM push_jobs WHERE spontaneous_id IN (SELECT id FROM spontaneous_invitations WHERE organizer_id = ?)',
+          [member.id]);
         await db.query('DELETE FROM member_contact_grants WHERE member_id = ?', [member.id]);
         await db.query('DELETE FROM sessions WHERE member_id = ?', [member.id]);
-        const now = Date.now();
         await db.query(`
           UPDATE access_links SET revoked_at = ?
           WHERE target_id = ? AND expires_at > ? AND used_at IS NULL AND revoked_at IS NULL
@@ -788,18 +899,19 @@ export class AdminController {
       if (active !== member.active) {
         await recordActivity(db, { type: active ? 'reactivated' : 'deactivated', accountId: member.id, actorId: actor.id, reason });
       }
-      return { updated: adminMember(updated), roleChanged,
-        attendanceChanged: active !== member.active && await hasAttendanceNotice(db, member.id) };
+      return { updated: adminMember(updated), roleChanged, welcomeChanges, inviteRooms,
+        attendanceChanged: active !== member.active };
     }, { admin: true, transaction: true });
+    for (const meetupId of welcomeChanges) this.meetupChanges.emit('change', meetupId);
     if (roleChanged) await this.chatNotices.publishRoleChange(updated.id);
-    if (attendanceChanged) await this.chatNotices.publishAttendanceChange();
+    await Promise.all([attendanceChanged && this.chatNotices.publishAttendanceChange(), deleteDailyRooms(inviteRooms)]);
     return updated;
   }
 
   @Delete('members/:id')
   @HttpCode(204)
   async deleteMember(@Req() request: Request, @Param('id') memberId: string, @Body() raw: unknown) {
-    const removedMeetups = await this.accounts.asMember(request, async (db, actor) => {
+    const { removedMeetups, inviteRooms, welcomeChanges } = await this.accounts.asMember(request, async (db, actor) => {
       const targetId = id(memberId);
       const [member] = await db.query<Member[]>('SELECT * FROM members WHERE id = ?', [targetId]);
       if (!member) throw new NotFoundException('Member not found.');
@@ -810,7 +922,8 @@ export class AdminController {
 
       return deleteAccount(db, targetId, actor.id, reason);
     }, { root: true, transaction: true });
-    await Promise.all([this.chatNotices.publishMemberDeletion(), deleteDailyRooms(removedMeetups)]);
+    for (const meetupId of [...welcomeChanges, ...removedMeetups.map(meetup => meetup.id)]) this.meetupChanges.emit('change', meetupId);
+    await Promise.all([this.chatNotices.publishMemberDeletion(), deleteDailyRooms([...removedMeetups, ...inviteRooms])]);
   }
 
   @Get('links')

@@ -7,6 +7,7 @@ import { createHash, ECDH, randomUUID } from 'node:crypto';
 import type { EntityManager } from 'typeorm';
 import { generateRequestDetails, generateVAPIDKeys, type VapidKeys } from 'web-push';
 import { Accounts, sessionHash } from './auth';
+import { personalReminderEligible, settleConnectionReminders } from './connection-reminders';
 import { Database } from './database';
 import { configuredFcm, pushRequestTimeout, type PushResult } from './fcm';
 import { flag, object } from './input';
@@ -14,7 +15,7 @@ import { blockedPair, isBlocked } from './member-boundaries';
 import { rootUsername } from './root-admin';
 import { clockMinute, day, legacyTimeZone, localClockMinute, minute, optionalTimeZone, wallMinute } from './schedule';
 
-const categories = ['direct', 'crew', 'announcements', 'mention', 'reaction', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin'] as const;
+const categories = ['direct', 'crew', 'announcements', 'mention', 'reaction', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin', 'connection-reminder'] as const;
 export type NotificationCategory = typeof categories[number];
 type JobCategory = NotificationCategory | 'test';
 export interface NotificationPayload {
@@ -22,6 +23,7 @@ export interface NotificationPayload {
   body: string;
   url: string;
   tag: string;
+  soundId?: string;
 }
 
 const hour = 60 * 60 * 1000;
@@ -134,8 +136,28 @@ const chatEligible = `(j.category NOT IN ${chatCategories} OR (
   ))
 ))`;
 
+export const quickInviteUpdateTag = 'spontaneous-update-';
+
+const spontaneousEligible = (now: string) => `(j.spontaneous_id IS NULL OR EXISTS (
+  SELECT 1 FROM spontaneous_invitations i
+  JOIN members organizer ON organizer.id = i.organizer_id AND organizer.active = 1
+  JOIN members actor ON actor.id = j.actor_id AND actor.active = 1
+  WHERE i.id = j.spontaneous_id AND NOT ${blockedPair('j.member_id', 'j.actor_id')}
+    AND (i.canceled_at IS NOT NULL OR i.expires_at > ${now})
+    AND CASE j.category
+      WHEN 'invitation' THEN i.canceled_at IS NULL AND i.organizer_id = j.actor_id
+      WHEN 'rsvp' THEN i.canceled_at IS NULL AND i.organizer_id = j.member_id
+      WHEN 'confirmed' THEN i.organizer_id = j.actor_id AND
+        ((i.canceled_at IS NULL AND j.tag = '${quickInviteUpdateTag}' || i.id) OR
+         (i.canceled_at IS NOT NULL AND j.tag = 'spontaneous-' || i.id)) AND EXISTS (
+        SELECT 1 FROM spontaneous_interests r WHERE r.invitation_id = i.id AND r.member_id = j.member_id
+      )
+      ELSE 0
+    END
+))`;
+
 export async function cancelBlockedNotifications(db: EntityManager, memberId: number, peerId: number) {
-  await db.query(`DELETE FROM push_jobs WHERE category IN ${targetedChat} AND (
+  await db.query(`DELETE FROM push_jobs WHERE (category IN ${targetedChat} OR spontaneous_id IS NOT NULL) AND (
     (member_id = ? AND actor_id = ?) OR (member_id = ? AND actor_id = ?)
   )`, [memberId, peerId, peerId, memberId]);
 }
@@ -151,10 +173,17 @@ interface ChatSource {
   announcement?: 0 | 1;
 }
 
+interface SpontaneousSource {
+  actorId: number;
+  spontaneousId: number;
+  expiresAt?: number;
+}
+
 interface JobContent {
   actor_id?: number | null;
   chat_peer_id?: number | null;
   chat_announcement?: 0 | 1;
+  spontaneous_id?: number | null;
   member_id: number;
   category: JobCategory;
   tag: string;
@@ -166,39 +195,46 @@ interface JobContent {
 async function queueDevices(db: EntityManager, job: JobContent, now: number, excludedCategory: NotificationCategory | null = null) {
   if (job.expires_at <= now) return;
   await db.query(`
-    WITH j AS (SELECT ? AS member_id, ? AS category, ? AS actor_id, ? AS chat_peer_id, ? AS chat_announcement)
+    WITH j AS (SELECT ? AS member_id, ? AS category, ? AS actor_id, ? AS chat_peer_id, ? AS chat_announcement,
+      ? AS spontaneous_id, ? AS tag, ? AS checked_at)
     INSERT INTO push_jobs(subscription_id, member_id, category, tag, payload, deliver_at, expires_at, available_at,
-      actor_id, chat_peer_id, chat_announcement)
-    SELECT p.id, j.member_id, j.category, ?, ?, ?, ?, ?, j.actor_id, j.chat_peer_id, j.chat_announcement
+      actor_id, chat_peer_id, chat_announcement, spontaneous_id)
+    SELECT p.id, j.member_id, j.category, j.tag, ?, ?, ?, ?, j.actor_id, j.chat_peer_id, j.chat_announcement, j.spontaneous_id
     ${deviceJoins} CROSS JOIN j WHERE p.member_id = j.member_id AND ${activeDevice} AND ${chatEligible}
+      AND ${spontaneousEligible('j.checked_at')}
       AND EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = j.category)
       AND NOT EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = ?)
     ON CONFLICT(subscription_id, category, tag) WHERE ${groupedDeviceJob} DO UPDATE SET
       payload = excluded.payload, actor_id = excluded.actor_id, chat_peer_id = excluded.chat_peer_id,
-      chat_announcement = excluded.chat_announcement,
+      chat_announcement = excluded.chat_announcement, spontaneous_id = excluded.spontaneous_id,
       deliver_at = CASE WHEN push_jobs.attempts = 0 AND push_jobs.expires_at > ? THEN push_jobs.deliver_at ELSE excluded.deliver_at END,
       available_at = CASE WHEN push_jobs.attempts = 0 AND push_jobs.expires_at > ? THEN push_jobs.available_at ELSE excluded.available_at END,
       expires_at = excluded.expires_at, attempts = 0, version = push_jobs.version + 1
-  `, [job.member_id, job.category, job.actor_id ?? null, job.chat_peer_id ?? null, job.chat_announcement ?? 0, job.tag, job.payload,
+  `, [job.member_id, job.category, job.actor_id ?? null, job.chat_peer_id ?? null, job.chat_announcement ?? 0,
+    job.spontaneous_id ?? null, job.tag, now, job.payload,
     job.deliver_at, job.expires_at, Math.max(now, job.deliver_at), now, now, excludedCategory, now, now]);
 }
 
 export async function queueNotification(
   db: EntityManager, memberId: number, category: NotificationCategory, payload: NotificationPayload, deliverAt?: number,
-  excludedCategory: NotificationCategory | null = null, source?: ChatSource,
+  excludedCategory: NotificationCategory | null = null, source?: ChatSource | SpontaneousSource,
+  jobLimit?: { tag: string; expiresAt: number },
 ) {
   const now = Date.now();
   const at = deliverAt ?? (now + (category === 'crew' || category === 'rsvp' ? groupWindow : 0));
+  const spontaneous = source && 'spontaneousId' in source ? source : undefined;
+  const chat = source && 'peerId' in source ? source : undefined;
   const job: JobContent = {
     member_id: memberId,
     actor_id: source?.actorId,
-    chat_peer_id: source?.peerId,
-    chat_announcement: source?.announcement,
+    chat_peer_id: chat?.peerId,
+    chat_announcement: chat?.announcement,
+    spontaneous_id: spontaneous?.spontaneousId,
     category,
-    tag: payload.tag,
+    tag: jobLimit?.tag ?? payload.tag,
     payload: JSON.stringify({ ...payload, memberId }),
     deliver_at: at,
-    expires_at: at + hour,
+    expires_at: Math.min(at + hour, spontaneous?.expiresAt ?? Infinity, jobLimit?.expiresAt ?? Infinity),
   };
   if (category !== 'reminder') return queueDevices(db, job, now, excludedCategory);
   if (job.expires_at <= now) return;
@@ -213,31 +249,61 @@ export async function queueNotification(
 }
 
 export async function queueGlobalChatNotification(db: EntityManager, memberId: number, actorId: number, messageId: number,
-  mentioned: boolean, announcement: 0 | 1) {
+  mentioned: boolean, announcement: 0 | 1, soundId?: string) {
   const notifyMention = mentioned && !await isBlocked(db, memberId, actorId);
   const source = { actorId, peerId: null, announcement };
   const url = announcement ? '/chat/announcements' : '/chat';
   const body = announcement ? 'Open Announcements to catch up.' : 'Open Crew chat to catch up.';
   if (notifyMention) {
-    await queueChatMention(db, memberId, actorId, messageId, announcement);
+    await queueChatMention(db, memberId, actorId, messageId, announcement, soundId);
   }
   return queueNotification(db, memberId, announcement ? 'announcements' : 'crew', {
     title: announcement ? 'New announcement' : 'New Crew chat activity', body, url,
-    tag: announcement ? `announcement-${messageId}` : 'crew-chat',
+    tag: announcement ? `announcement-${messageId}` : 'crew-chat', soundId,
   }, undefined, notifyMention ? 'mention' : null, source);
 }
 
-export function queueChatMention(db: EntityManager, memberId: number, actorId: number, messageId: number, announcement: 0 | 1) {
+export function queueChatMention(db: EntityManager, memberId: number, actorId: number, messageId: number, announcement: 0 | 1, soundId?: string) {
   return queueNotification(db, memberId, 'mention', {
     title: announcement ? 'New Announcements mention' : 'New Crew chat mention',
     body: announcement ? 'Open Announcements to catch up.' : 'Open Crew chat to catch up.',
-    url: announcement ? '/chat/announcements' : '/chat', tag: `mention-${messageId}`,
+    url: announcement ? '/chat/announcements' : '/chat', tag: `mention-${messageId}`, soundId,
   }, undefined, null, { actorId, peerId: null, announcement });
 }
 
 export async function invalidateNotifications(db: EntityManager, tag: string, cancel: readonly NotificationCategory[]) {
   await db.query('DELETE FROM push_jobs WHERE tag = ? AND category IN (SELECT value FROM json_each(?))',
     [tag, JSON.stringify(cancel)]);
+}
+
+export async function queueMeetupSeriesSummary(db: EntityManager, payload: NotificationPayload,
+  audiences: ReadonlyMap<NotificationCategory, Set<number>>) {
+  const now = Date.now();
+  const choices = JSON.stringify([...audiences].flatMap(([category, members]) =>
+    [...members].map(memberId => ({ category, memberId }))));
+  const devices = `WITH choices AS (
+    SELECT key AS priority, json_extract(value, '$.category') AS category, json_extract(value, '$.memberId') AS member_id
+    FROM json_each(?)
+  ), targets AS (
+    SELECT p.id, p.member_id, choices.category,
+      ROW_NUMBER() OVER (PARTITION BY p.id ORDER BY choices.priority) AS rank
+    ${deviceJoins} JOIN choices ON choices.member_id = p.member_id
+    WHERE ${activeDevice} AND EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = choices.category)
+  )`;
+  const body = JSON.stringify(payload);
+  await db.query('DELETE FROM push_jobs WHERE tag = ? AND expires_at <= ?', [payload.tag, now]);
+  await db.query(`${devices}
+    UPDATE push_jobs SET category = targets.category, payload = json_set(?, '$.memberId', push_jobs.member_id),
+      version = version + 1
+    FROM targets WHERE push_jobs.subscription_id = targets.id AND push_jobs.tag = ? AND targets.rank = 1
+  `, [choices, now, now, body, payload.tag]);
+  await db.query(`${devices}
+    INSERT INTO push_jobs(subscription_id, member_id, category, tag, payload, deliver_at, expires_at, available_at)
+    SELECT targets.id, targets.member_id, category, ?, json_set(?, '$.memberId', targets.member_id), ?, ?, ?
+    FROM targets WHERE rank = 1 AND NOT EXISTS (
+      SELECT 1 FROM push_jobs j WHERE j.subscription_id = targets.id AND j.tag = ?
+    )
+  `, [choices, now, now, payload.tag, body, now, now + hour, now, payload.tag]);
 }
 
 interface CheckinSchedule {
@@ -375,6 +441,22 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
     return Boolean(this.fcm);
   }
 
+  async nativeChatDestinations(db: EntityManager, messageId: number, soundId: string) {
+    if (!this.nativeAvailable) return new Set<string>();
+    // Snapshot the device jobs before the dispatcher can deliver or remove them.
+    const rows = await db.query<{ id: number; session_hash: string; category: string; chat_peer_id: number | null }[]>(`
+      SELECT j.id, p.session_hash, j.category, j.chat_peer_id FROM push_jobs j JOIN push_subscriptions p ON p.id = j.subscription_id
+      WHERE p.transport = 'fcm' AND j.tag IN ('crew-chat', ?, ?, ?) AND json_extract(j.payload, '$.soundId') = ?
+    `, [`direct-${messageId}`, `announcement-${messageId}`, `mention-${messageId}`, soundId]);
+    const sessions = new Set<string>();
+    for (const row of rows) {
+      if (row.category === 'direct' && row.chat_peer_id !== null && this.isDirectFocused(row.session_hash, row.chat_peer_id)) {
+        await db.query('DELETE FROM push_jobs WHERE id = ?', [row.id]);
+      } else sessions.add(row.session_hash);
+    }
+    return sessions;
+  }
+
   private deviceParams(now: number) {
     return [now, now, rootUsername, this.database.rootCredential?.id ?? null];
   }
@@ -382,7 +464,7 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
   async memberNotificationStatus(db: EntityManager) {
     const rows = await db.query<{ member_id: number; device_count: number; categories: string }[]>(`
       SELECT p.member_id, COUNT(DISTINCT p.id) AS device_count,
-        json_group_array(DISTINCT preference.value) AS categories
+        json_group_array(DISTINCT preference.value) FILTER (WHERE preference.value <> 'connection-reminder') AS categories
       ${deviceJoins}
       CROSS JOIN json_each(p.categories) preference
       WHERE ${eligibleDevice} AND ${optedInCategory}
@@ -465,6 +547,7 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
         [now, maxAttempts, now]);
       await this.queueCheckin(tx, now);
       await this.expandReminders(tx, now);
+      await settleConnectionReminders(tx, now);
       await this.discardSuppressed(tx, now);
     }));
     const results = await Promise.allSettled(Array.from({ length: 4 }, () => this.drain()));
@@ -543,6 +626,7 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
     // Consume a due slot under the old settings before a change can make it eligible again.
     await this.queueCheckin(db, now, device.id);
     await this.expandReminders(db, now, device.id);
+    await settleConnectionReminders(db, now);
     await this.discardSuppressed(db, now, device.id);
     if (first !== device.checkin_first || second !== device.checkin_second) {
       const localNow = wallMinute(now, device.time_zone);
@@ -609,25 +693,27 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
       // Start the provider request under the same serialization as the final eligibility check.
       const now = Date.now();
       const [current] = await db.query<{ expires_at: number; matching_binding: number }[]>(`
-        SELECT MIN(j.expires_at, s.expires_at, COALESCE(p.expires_at, s.expires_at)) AS expires_at,
+        SELECT CASE WHEN p.transport = 'fcm' THEN MIN(j.expires_at, s.expires_at, COALESCE(p.expires_at, s.expires_at))
+          ELSE j.expires_at END AS expires_at,
           (p.fcm_token IS ? AND p.binding_id IS ?) AS matching_binding
         ${deviceJoins} JOIN push_jobs j ON j.subscription_id = p.id AND j.member_id = p.member_id
         WHERE j.id = ? AND j.version = ? AND p.transport = ? AND j.expires_at > ? AND ${eligibleJob}
-          AND ${chatEligible} AND NOT ${timingSuppressed}
-      `, [...binding, ...match, job.transport, now, ...this.deviceParams(now), now]);
+          AND ${chatEligible} AND ${spontaneousEligible('?')} AND ${personalReminderEligible} AND NOT ${timingSuppressed}
+      `, [...binding, ...match, job.transport, now, ...this.deviceParams(now), now, now]);
       if (this.stopping) return;
-      if (!current || (job.category === 'direct' && job.chat_peer_id != null &&
+      const payload = JSON.parse(job.payload) as NotificationPayload;
+      // New native chat jobs chose their sound owner when queued; later focus must not silence both paths.
+      if (!current || (!(job.transport === 'fcm' && payload.soundId) && job.category === 'direct' && job.chat_peer_id != null &&
         this.isDirectFocused(job.session_hash, job.chat_peer_id))) {
         await db.query('DELETE FROM push_jobs WHERE id = ? AND version = ?', match);
         return;
       }
       if (!current.matching_binding) return;
-      const expiresAt = job.transport === 'fcm' ? current.expires_at : job.expires_at;
+      const { expires_at: expiresAt } = current;
       const ttl = Math.floor((expiresAt - now) / 1000);
       if (ttl <= 0) return;
       if (job.transport === 'web') return { expiresAt, response: this.sendWeb(job, keys!, ttl) };
       if (!accessToken || !this.fcm) return { expiresAt, response: Promise.resolve({ status: 0, retryAfter: null } as PushResult) };
-      const payload = JSON.parse(job.payload) as NotificationPayload;
       const response = this.fcm.send(accessToken, job.fcm_token, {
         bindingId: job.binding_id,
         memberId: String(job.member_id),
@@ -759,6 +845,7 @@ export class NotificationController {
       const [previous] = await db.query<Device[]>(
         "SELECT * FROM push_subscriptions WHERE transport = 'web' AND session_hash = ? AND member_id = ?", [hash, member.id],
       );
+      await settleConnectionReminders(db, Date.now());
       const selected = selectedCategories(previous, category, enabled);
       if (!selected.length) {
         await db.query("DELETE FROM push_subscriptions WHERE transport = 'web' AND session_hash = ? AND member_id = ?", [hash, member.id]);
@@ -816,6 +903,7 @@ export class NotificationController {
       const hash = sessionHash(request);
       const device = await nativeDevice(db, hash);
       if (device?.binding_id !== body.bindingId) throw new ConflictException('The Android notification registration changed.');
+      await settleConnectionReminders(db, Date.now());
       const selected = selectedCategories(device, category, enabled);
       if (!selected.length) {
         if (device) await db.query('DELETE FROM push_subscriptions WHERE id = ?', [device.id]);
@@ -846,6 +934,7 @@ export class NotificationController {
       const body = object(raw);
       const device = await nativeDevice(db, sessionHash(request));
       if (!device || device.binding_id !== body.bindingId) throw new ConflictException('The Android notification registration changed.');
+      if (body.timeZone !== undefined && body.timeZone !== device.time_zone) await settleConnectionReminders(db, Date.now());
       return this.nativeResponse(await updateNativeDevice(db, device, registrationToken(body.token), optionalTimeZone(body.timeZone)));
     }, { transaction: true });
   }

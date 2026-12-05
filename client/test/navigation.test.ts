@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setupDestination, signInDestination } from '../src/navigation.ts';
+import { signInDestination } from '../src/navigation.ts';
 
 const freshMember = { hasEditedProfile: false };
 const from = (path: string) => signInDestination(new URLSearchParams({ next: path }), freshMember);
@@ -8,10 +8,17 @@ const from = (path: string) => signInDestination(new URLSearchParams({ next: pat
 test('sign-in restores local protected destinations with search and fragment', () => {
   assert.equal(from('/meetups/42?view=day#suggestions'), '/meetups/42?view=day#suggestions');
   assert.equal(from('/meetups'), '/meetups');
+  assert.equal(from('/meetups/anyone-free/12'), '/meetups/anyone-free/12');
+  assert.equal(from('/meetups/anyone-free/new'), '/meetups/anyone-free/new');
+  assert.equal(from('/meetups/anyone-free/01'), '/profile');
+  assert.equal(from('/meetups/ideas?closed=1'), '/meetups/ideas?closed=1');
+  assert.equal(from('/meetups/ideas/new'), '/meetups/ideas/new');
+  assert.equal(from('/meetups/ideas/12'), '/meetups/ideas/12');
   assert.equal(from('/free-time'), '/free-time');
   assert.equal(from('/crew'), '/crew');
   assert.equal(from('/privacy'), '/privacy');
   assert.equal(from('/crew/42'), '/crew/42');
+  assert.equal(from('/crew/my-reminders'), '/crew/my-reminders');
   assert.equal(from('/crew/feedback'), '/crew/feedback');
   assert.equal(from('/Crew'), '/Crew');
   assert.equal(from('/chat'), '/chat');
@@ -32,19 +39,12 @@ test('sign-in falls back to the member’s landing page for external references 
   assert.equal(signInDestination(new URLSearchParams(), { hasEditedProfile: true }), '/');
 });
 
-test('setup offers a safe return destination as an explicit choice', () => {
+test('sign-in redirects members with pending setup to the wizard', () => {
   const member = { setupRequired: true, setupSkippedFreeTime: true };
   const next = '/meetups/42?view=day#suggestions';
   const pending = signInDestination(new URLSearchParams({ next }), member);
   const url = new URL(pending, 'https://virtue-crew.invalid');
   assert.equal(url.pathname, '/setup');
-  assert.deepEqual(setupDestination(url.searchParams), { to: next, isMeetup: true });
+  assert.equal(url.searchParams.get('next'), next);
   assert.equal(signInDestination(new URLSearchParams({ next: pending }), member), pending);
-  assert.deepEqual(setupDestination(new URLSearchParams({ next: '/crew?from=setup#crew' })),
-    { to: '/crew?from=setup#crew', isMeetup: false });
-  for (const unsafe of ['//outside.example/meetups/42', 'https://outside.example/meetups/42', '/\outside.example/meetups/42',
-    '/setup?next=/meetups/42', '/meetups/0', '/meetups/word', '/meetups']) {
-    assert.equal(setupDestination(new URLSearchParams({ next: unsafe })), null, unsafe);
-  }
-  assert.equal(setupDestination(new URLSearchParams()), null);
 });

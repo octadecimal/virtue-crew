@@ -1,0 +1,132 @@
+import { Controller, Get, Req } from '@nestjs/common';
+import type { Request } from 'express';
+import type { EntityManager } from 'typeorm';
+import { Accounts } from './auth';
+import { requireCurrentMember } from './chat';
+import { connectionReminders } from './connection-reminders';
+import { homeActivityWindow } from './home-meetup-changes';
+import type { HomeActivity, HomeDashboard, HomeMeetup } from './home-types';
+import { blockedPair } from './member-boundaries';
+import { legacyTimeZone, utcDate, zonedDate, zonedTime } from './schedule';
+
+const visibleMembers = `WITH bounds(viewer, now, since) AS (VALUES (?, ?, ?)),
+  visible AS (SELECT m.id, m.display_name, m.show_meetup_attendance, m.celebrate_sobriety_milestones, m.sobriety_date
+    FROM members m, bounds b WHERE m.active = 1 AND NOT ${blockedPair('m.id', 'b.viewer')})`;
+
+const meetupChanges = `
+  SELECT 'change-' || c.id AS key, CASE WHEN m.id IS NULL THEN 'meetup-canceled' ELSE 'meetup-updated' END AS kind,
+    c.changed_at AS createdAt, COALESCE(m.title, c.canceled_title) AS title, c.detail,
+    COALESCE('/meetups/' || m.id, '/meetups') AS href
+  FROM home_meetup_changes c JOIN visible organizer ON organizer.id = c.organizer_id
+  LEFT JOIN meetups m ON m.id = c.meetup_id CROSS JOIN bounds b
+  WHERE c.changed_at BETWEEN b.since AND b.now`;
+
+async function homeFeed(db: EntityManager, bounds: number[]) {
+  const feed = await db.query<HomeActivity[]>(`${visibleMembers},
+    recent_yes AS (
+      SELECT r.meetup_id, r.member_id, r.accepted_at AS stamp FROM meetup_rsvps r, bounds b
+      WHERE r.accepted_at BETWEEN b.since AND b.now
+      UNION ALL
+      SELECT n.meetup_id, n.member_id, n.created_at FROM chat_attendance_notices n, bounds b
+      WHERE n.created_at BETWEEN b.since AND b.now
+        AND NOT EXISTS (SELECT 1 FROM meetup_rsvps r WHERE r.meetup_id = n.meetup_id AND r.member_id = n.member_id AND r.accepted_at IS NOT NULL)
+    ),
+    attendance AS (
+      SELECT m.id, m.title, y.stamp, attendee.display_name,
+        COUNT(*) OVER (PARTITION BY m.id) AS total,
+        ROW_NUMBER() OVER (PARTITION BY m.id ORDER BY y.stamp DESC, attendee.id) AS position
+      FROM recent_yes y JOIN meetups m ON m.id = y.meetup_id JOIN visible organizer ON organizer.id = m.organizer_id
+      JOIN visible attendee ON attendee.id = y.member_id AND attendee.show_meetup_attendance = 1
+      JOIN meetup_rsvps r ON r.meetup_id = m.id AND r.member_id = attendee.id AND r.proposal_version = m.proposal_version
+      WHERE r.answer = 'yes' AND m.organizer_id <> attendee.id AND COALESCE(m.confirmed_start, m.proposed_start) IS NOT NULL
+        AND NOT ${blockedPair('attendee.id', 'organizer.id')}
+    )
+    SELECT 'chat-' || c.id AS key,
+      CASE WHEN c.kind = 'member-joined' THEN 'member' WHEN c.announcement = 1 THEN 'announcement' ELSE 'milestone' END AS kind,
+      c.created_at AS createdAt,
+      CASE WHEN c.kind = 'member-joined' THEN author.display_name || ' joined the crew'
+        WHEN c.announcement = 1 THEN author.display_name || ' posted an announcement' ELSE author.display_name || ' reached a sobriety milestone' END AS title,
+      CASE WHEN c.announcement = 1 AND trim(c.body) <> '' THEN c.body END AS detail,
+      CASE WHEN c.kind = 'member-joined' THEN '/crew/' || author.id
+        WHEN c.announcement = 1 THEN '/chat/announcements' ELSE '/chat' END AS href
+    FROM chat_messages c JOIN visible author ON author.id = c.sender_id CROSS JOIN bounds b
+    WHERE c.created_at BETWEEN b.since AND b.now AND c.member_low IS NULL AND c.member_high IS NULL AND c.deleted_at IS NULL
+      AND (c.kind = 'member-joined' OR (c.kind = 'message' AND (c.announcement = 1 OR c.sobriety_milestone_day IS NOT NULL)))
+      AND (c.sobriety_milestone_day IS NULL OR (author.celebrate_sobriety_milestones = 1 AND author.sobriety_date IS NOT NULL))
+    UNION ALL
+    SELECT 'meetup-' || m.id, CASE WHEN i.id IS NULL THEN 'meetup' ELSE 'idea-converted' END,
+      COALESCE(i.closed_at, m.created_at), m.title, i.title, '/meetups/' || m.id
+    FROM meetups m JOIN visible organizer ON organizer.id = m.organizer_id
+    LEFT JOIN activity_ideas i ON i.meetup_id = m.id AND i.closed_reason = 'converted' AND i.author_id IN (SELECT id FROM visible)
+    CROSS JOIN bounds b WHERE COALESCE(i.closed_at, m.created_at) BETWEEN b.since AND b.now
+    UNION ALL
+    SELECT 'invite-' || i.id, 'invitation', i.created_at, i.title, organizer.display_name, '/meetups/anyone-free/' || i.id
+    FROM spontaneous_invitations i JOIN visible organizer ON organizer.id = i.organizer_id CROSS JOIN bounds b
+    WHERE i.created_at BETWEEN b.since AND b.now AND i.canceled_at IS NULL AND i.expires_at > b.now
+    UNION ALL
+    SELECT 'attendance-' || id, 'attendance', stamp, title,
+      display_name || CASE WHEN total = 1 THEN '' ELSE ' and ' || (total - 1) || CASE WHEN total = 2 THEN ' other' ELSE ' others' END END,
+      '/meetups/' || id FROM attendance WHERE position = 1
+    UNION ALL
+    ${meetupChanges}
+    UNION ALL
+    SELECT 'idea-' || i.id, 'idea', i.created_at, i.title, author.display_name, '/meetups/ideas/' || i.id
+    FROM activity_ideas i JOIN visible author ON author.id = i.author_id CROSS JOIN bounds b
+    WHERE i.created_at BETWEEN b.since AND b.now
+    ORDER BY createdAt DESC, key DESC LIMIT 30`, bounds);
+
+  if (feed.some(row => row.kind === 'announcement' && row.detail)) {
+    const { markdownPlainText } = await import('./chat-markdown.mjs');
+    for (const row of feed) {
+      if (row.kind !== 'announcement' || !row.detail) continue;
+      const detail = markdownPlainText(row.detail);
+      const characters = Array.from(detail);
+      row.detail = characters.length > 160 ? `${characters.slice(0, 160).join('')}…` : detail || null;
+    }
+  }
+  return feed;
+}
+
+function homeMeetups(db: EntityManager, bounds: number[], today: string, scope: 'attending' | 'invited' | 'all') {
+  const filter = scope === 'attending' ? "AND (m.organizer_id = b.viewer OR r.answer = 'yes')" :
+    scope === 'invited' ? "AND (m.organizer_id <> b.viewer AND r.answer IS NOT 'no')" : '';
+  return db.query<HomeMeetup[]>(`${visibleMembers}
+    SELECT m.id, m.title, COALESCE(m.confirmed_start, m.proposed_start) AS start,
+      m.confirmed_start IS NOT NULL AS confirmed, m.start_date AS startDate, m.end_date AS endDate,
+      m.meeting_spot AS meetingSpot, m.meetup_type AS meetupType
+    FROM meetups m JOIN visible organizer ON organizer.id = m.organizer_id CROSS JOIN bounds b
+    ${scope === 'all' ? '' : `LEFT JOIN meetup_rsvps r ON r.meetup_id = m.id AND r.member_id = b.viewer
+      AND r.proposal_version = m.proposal_version AND COALESCE(m.confirmed_start, m.proposed_start) IS NOT NULL`}
+    WHERE (start > b.now OR (start IS NULL AND m.end_date >= ?))
+    ${filter}
+    ${scope === 'all' ? '' : `ORDER BY start IS NULL, start, m.start_date, m.id LIMIT ${scope === 'attending' ? 4 : 1}`}`,
+  [...bounds, today]);
+}
+
+@Controller('home')
+export class HomeController {
+  constructor(private readonly accounts: Accounts) {}
+
+  @Get()
+  dashboard(@Req() request: Request): Promise<HomeDashboard> {
+    return this.accounts.asMember(request, async (db, member) => {
+      requireCurrentMember(request, member.id);
+      const now = Date.now();
+      const bounds = [member.id, now, now - homeActivityWindow];
+      const timeZone = member.home_time_zone ?? legacyTimeZone;
+      const today = new Date(zonedDate(now, timeZone)).toISOString().slice(0, 10);
+      const feed = await homeFeed(db, bounds);
+      const upcoming = await homeMeetups(db, bounds, today, 'attending');
+      const invitation = upcoming.length ? null : (await homeMeetups(db, bounds, today, 'invited'))[0] ?? null;
+      const comingUp = (await homeMeetups(db, bounds, today, 'all'))
+        .map(meetup => ({ meetup, start: meetup.start ?? zonedTime(utcDate(meetup.startDate), timeZone) }))
+        .sort((a, b) => a.start - b.start || a.meetup.id - b.meetup.id)
+        .map(({ meetup }) => meetup);
+      const attention = await db.query<HomeActivity[]>(`${visibleMembers} ${meetupChanges}
+        AND EXISTS (SELECT 1 FROM home_meetup_change_recipients r WHERE r.change_id = c.id AND r.member_id = b.viewer)
+        ORDER BY createdAt DESC, c.id DESC LIMIT 3`, bounds);
+      const reminders = await connectionReminders(db, member.id, undefined, now);
+      return { feed, upcoming, invitation, comingUp, attention, reminders };
+    });
+  }
+}

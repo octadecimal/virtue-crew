@@ -6,6 +6,7 @@ import type { Request, Response } from 'express';
 import type { IncomingMessage } from 'node:http';
 import type { EntityManager } from 'typeorm';
 import { recordActivity } from './admin-activity';
+import { settleConnectionReminders } from './connection-reminders';
 import { hashPassword, newToken, tokenHash, tokenPattern, verifyPassword } from './credentials';
 import { deleteDailyRooms } from './daily';
 import { Database } from './database';
@@ -284,11 +285,14 @@ export class Accounts {
       return scenario.prepare(demoPassword);
     });
     const rooms = await this.databaseTransaction(request, authorization, async (db, member) => {
-      const rooms = await db.query<{ daily_room_name: string }[]>(
-        'SELECT daily_room_name FROM meetups WHERE daily_room_name IS NOT NULL',
-      );
+      const rooms = await db.query<{ daily_room_name: string }[]>(`
+        SELECT daily_room_name FROM meetups WHERE daily_room_name IS NOT NULL
+        UNION ALL
+        SELECT daily_room_name FROM spontaneous_invitations WHERE daily_room_name IS NOT NULL AND expires_at > ?
+      `, [Date.now()]);
       for (const table of ['push_jobs', 'member_blocks', 'chat_mutes', 'announcement_mutes', 'message_reports',
-        'member_availability', 'member_availability_exceptions', 'meetups', 'chat_messages', 'chat_read_cursors', 'announcement_read_cursors',
+        'member_availability', 'member_availability_exceptions', 'activity_ideas', 'home_meetup_changes', 'meetups', 'meetup_series', 'spontaneous_invitations',
+        'chat_messages', 'chat_read_cursors', 'announcement_read_cursors',
         'access_links', 'sessions', 'admin_activity', 'member_reminders']) {
         await db.query(`DELETE FROM ${table}`);
       }
@@ -384,10 +388,13 @@ export class AuthController {
       await db.query(`UPDATE members SET last_active_at = ? WHERE id = ?
         AND COALESCE(last_active_at, last_login_at, 0) <= ?`, [now, member.id, now - minute]);
       if (timeZone) {
+        const [changed] = await db.query('SELECT id FROM push_subscriptions WHERE session_hash = ? AND time_zone <> ?',
+          [sessionHash(request), timeZone]);
+        if (changed) await settleConnectionReminders(db, now);
         await db.query('UPDATE push_subscriptions SET time_zone = ? WHERE session_hash = ? AND time_zone <> ?',
           [timeZone, sessionHash(request), timeZone]);
       }
-    });
+    }, { transaction: true });
   }
 
   @Get('links/:token')

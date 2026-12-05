@@ -1,7 +1,7 @@
 import { useHookstate } from '@hookstate/core';
 import { currentTermsVersion } from '../../server/src/terms-version';
 import { App as AndroidApp } from '@capacitor/app';
-import { CalendarDays, Clock, MessageCircle, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
+import { CalendarDays, ChevronRight, Clock, MessageCircle, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext, useParams } from 'react-router-dom';
@@ -13,11 +13,16 @@ import { LinkLanding, SignIn } from './auth';
 import { BetaNotice } from './beta-notice';
 import { HeaderChangelog, ReleaseUpdate } from './changelog';
 import { Chat, ChatConversation, unreadLabel, useChatConnection } from './chat';
+import { MyReminders, myRemindersPath } from './connection-reminders';
 import { crewCode, crewOpenSource, crewWelcome, StepContent } from './crew-information';
-import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
+import { CrewContact, CrewProfileActions, CrewProfileDetails, useCrewProfile } from './crew-profile';
 import { FreeTime } from './free-time';
+import { Home } from './home';
+import { Expenses } from './expenses';
 import { MemberReminder } from './member-reminder';
 import { Meetup, Meetups, NewMeetup } from './meetups';
+import { NewSpontaneous, Spontaneous } from './spontaneous';
+import { ActivityIdeaDetail, ActivityIdeas, SuggestActivity } from './activity-ideas';
 import { isAndroid, nativeResume, openExternalAnchor } from './native';
 import {
   clearNativeNotifications, consumeNativeNotificationTap, listenForNotificationTap, nativeNotificationSession,
@@ -37,7 +42,7 @@ import { Avatar, Brand, Button, Feedback, Intro, Loading, RequestError, SaveToas
 import './styles.css';
 
 const navigation = [
-  { section: 'meetups', path: '/', label: 'Meetups', Icon: CalendarDays },
+  { section: 'meetups', path: '/meetups', label: 'Meetups', Icon: CalendarDays },
   { section: 'chat', path: '/chat', label: 'Chat', Icon: MessageCircle },
   { section: 'crew', path: '/crew', label: 'Crew', Icon: UsersRound },
   { section: 'free-time', path: '/free-time', label: 'My Free Time', Icon: Clock },
@@ -113,12 +118,19 @@ function App() {
       <Route path="/join/:token" element={<LinkLanding kind="invite" setMember={setMember} />} />
       <Route path="/reset/:token" element={<LinkLanding kind="reset" setMember={setMember} />} />
       <Route element={<Protected member={member} setMember={setMember} api={api} />}>
-        <Route index element={<Meetups />} />
+        <Route index element={<Home key={member?.id} />} />
         <Route path="/meetups" element={<Meetups />} />
+        <Route path="/meetups/ideas" element={<ActivityIdeas />} />
+        <Route path="/meetups/ideas/new" element={<SuggestActivity />} />
+        <Route path="/meetups/ideas/:id" element={<ActivityIdeaDetail />} />
         <Route path="/meetups/new" element={<NewMeetup />} />
+        <Route path="/meetups/anyone-free/new" element={<NewSpontaneous />} />
+        <Route path="/meetups/anyone-free/:id" element={<Spontaneous />} />
         <Route path="/meetups/:id" element={<Meetup />} />
         <Route path="/free-time" element={<FreeTime />} />
+        <Route path="/expenses" element={<Expenses />} />
         <Route path="/crew" element={<Crew />} />
+        <Route path={myRemindersPath} element={<Crew section="reminders" />} />
         <Route path="/crew/about" element={<Crew section="about" />} />
         <Route path="/crew/code" element={<Crew section="code" />} />
         <Route path="/crew/open-source" element={<Crew section="open-source" />} />
@@ -141,7 +153,7 @@ function App() {
         <Route path="/admin/members" element={<Navigate to={{ pathname: '/admin/actions', search, hash }} replace />} />
         <Route path="*" element={<>
           <Intro title="Page unavailable" summary="Check the address or return to your meetups." />
-          <Link to="/" className="text-link">Back to Meetups</Link>
+          <Link to="/meetups" className="text-link">Back to Meetups</Link>
         </>} />
       </Route>
     </Routes>
@@ -258,7 +270,7 @@ function TermsPrompt({ member, setMember }: Pick<AppContext, 'member' | 'setMemb
 function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMember' | 'api'>) {
   const { pathname, hash, key } = useLocation();
   const setup = Boolean(useMatch('/setup'));
-  const section = pathname.split('/')[1].toLowerCase() || 'meetups';
+  const section = pathname.split('/')[1].toLowerCase() || 'home';
   const crew = useResource<CrewPerson[]>('/crew', api);
   const chat = useChatConnection({ member, setMember, api, crew }, !setup);
   const [betaDismissed, setBetaDismissed] = useState(true); // Keep the notice available for a future beta launch.
@@ -418,7 +430,7 @@ function Navigation({ className, isAdmin, mobile, section, unreadCount }: { clas
         <Link key={path} to={path} aria-current={section === itemSection ? 'page' : undefined}
           aria-description={itemSection === 'chat' && unreadCount > 0 ? unreadLabel(unreadCount) : undefined}>
           {mobile && <Icon size={23} strokeWidth={1.8} aria-hidden="true" />}
-          <span>{label}</span>
+          <span>{mobile && itemSection === 'free-time' ? 'Free Time' : label}</span>
           {itemSection === 'chat' && unreadCount > 0 && <span className="chat-unread-badge nav-unread-badge" aria-hidden="true">
             {unreadCount > 99 ? '99+' : unreadCount}
           </span>}
@@ -436,8 +448,8 @@ const crewInformation = {
   'open-source': crewOpenSource,
 };
 
-function Crew({ section }: { section?: keyof typeof crewInformation }) {
-  const information = section && crewInformation[section];
+function Crew({ section }: { section?: keyof typeof crewInformation | 'reminders' }) {
+  const information = section && section !== 'reminders' && crewInformation[section];
   const tabs = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const activeTab = tabs.current?.querySelector<HTMLAnchorElement>('[aria-current="page"]');
@@ -446,10 +458,11 @@ function Crew({ section }: { section?: keyof typeof crewInformation }) {
 
   return (
     <>
-      <Intro eyebrow="Your people, within reach" title="Crew" summary="A familiar name when you feel like calling someone." />
+      <Intro title="Crew" summary="A familiar name when you feel like calling someone." />
       <nav className="subnav" aria-label="Crew sections" ref={tabs}
         onFocus={({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
         <NavLink to="/crew" end>The Crew</NavLink>
+        <NavLink to={myRemindersPath}>My Reminders</NavLink>
         <NavLink to="/crew/about">{crewInformation.about.title}</NavLink>
         <NavLink to="/crew/code">{crewCode.title}</NavLink>
         <NavLink to="/crew/open-source">{crewOpenSource.title}</NavLink>
@@ -457,9 +470,9 @@ function Crew({ section }: { section?: keyof typeof crewInformation }) {
       {information ? (
         <section className="[&_.subtitle]:max-w-none" aria-labelledby="crew-information-heading">
           <h2 id="crew-information-heading" className="mb-3">{information.title}</h2>
-          <StepContent data={information} nested />
+          <StepContent data={information} nested cards={section === 'code' || section === 'open-source'} />
         </section>
-      ) : <CrewDirectory />}
+      ) : section === 'reminders' ? <MyReminders /> : <CrewDirectory />}
     </>
   );
 }
@@ -482,10 +495,7 @@ function CrewDirectory() {
         : (
         <>
           <div className="crew-summary">
-            <div>
-              <strong>{data.filter((person) => person.availableToChat).length} available to call</strong>
-              <p className="hint mt-1">Based on shared availability</p>
-            </div>
+            <strong><span className="dot" aria-hidden="true" />{data.filter((person) => person.availableToChat).length} available to call</strong>
             <span className="hint whitespace-nowrap">{memberCount(data.length)}</span>
           </div>
           <ul className="crew-directory">
@@ -493,11 +503,12 @@ function CrewDirectory() {
               <li className="panel crew-member" key={person.id}>
                 <div className="member-heading">
                   <Avatar displayName={person.displayName} photoUrl={person.photoUrl} lazy />
-                  <h2 className="break-words text-sm">
-                    <Link className="text-link" to={`/crew/${person.id}`} title={person.displayName}>{person.displayName}</Link>
+                  <h2>
+                    <Link className="crew-member-link" to={`/crew/${person.id}`}>{person.displayName}</Link>
                     {person.id === member.id && <span className="hint ml-1.5 font-normal">You</span>}
                   </h2>
                 </div>
+                <ChevronRight className="crew-member-chevron" size={18} aria-hidden="true" />
                 <CrewContact person={person} directory />
               </li>
             ))}
@@ -531,9 +542,9 @@ function CrewMember() {
           <header className="crew-profile-hero">
             <div className="crew-profile-identity">
               <Avatar displayName={data.displayName} photoUrl={data.photoUrl} className="crew-profile-avatar" />
-              <Intro eyebrow="Crew profile" title={data.displayName} />
+              <Intro title={data.displayName} />
             </div>
-            <PrivateMessage person={data} viewerId={member.id} />
+            <CrewProfileActions person={data} viewerId={member.id} api={api} showSaveSuccess={showSaveSuccess} />
           </header>
           <CrewProfileDetails person={data} api={api} viewerId={member.id} setMember={setMember}
             refresh={refresh} refreshing={refreshing} showSaveSuccess={showSaveSuccess} />

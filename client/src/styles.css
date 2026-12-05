@@ -186,7 +186,7 @@
   }
 
   .meetup-toolbar .button.icon {
-    @apply min-h-[44px] w-11 shrink-0;
+    @apply min-h-[44px] w-[44px] shrink-0;
   }
 
   .eyebrow {
@@ -868,9 +868,74 @@
     @apply shrink-0;
   }
 
+  .reminder-form {
+    @apply grid min-w-0 gap-4 rounded-xl border border-border bg-card p-3 sm:p-4;
+  }
+
+  .reminder-card > .reminder-form {
+    @apply rounded-none border-x-0 border-b-0 bg-transparent px-0 pb-0 pt-3;
+  }
+
+  .reminder-form .control {
+    @apply min-w-0;
+  }
+
+  .reminder-guidance {
+    @apply space-y-1.5 rounded-lg bg-background/60 p-3 text-sm text-muted;
+  }
+
+  .reminder-form footer > .feedback {
+    @apply mb-2 mt-0;
+  }
+
+  .reminder-form footer > .feedback:empty,
+  .reminder-card > .feedback:empty {
+    @apply m-0 min-h-0;
+  }
+
+  .reminder-form-actions {
+    @apply grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-[12px];
+  }
+
+  .reminder-card-actions {
+    @apply grid auto-cols-fr grid-flow-col gap-[8px] sm:gap-[12px];
+  }
+
+  :is(.reminder-form-actions, .reminder-card-actions) > .button {
+    @apply min-w-0 gap-1.5 px-2;
+  }
+
   .meetup-action {
     @apply min-w-0 flex-1 gap-1 px-2 font-medium text-muted hover:text-foreground;
     font-size: 11px;
+  }
+
+  .meetup-tools {
+    @apply mt-4 grid grid-cols-2 items-start gap-2 border-t border-border pt-1;
+  }
+
+  .meetup-tools summary {
+    @apply flex min-h-[44px] cursor-pointer list-none items-center gap-1.5 rounded-lg px-1 text-xs font-medium text-muted hover:bg-secondary hover:text-foreground;
+  }
+
+  .meetup-tools summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .meetup-tools .calendar-actions {
+    @apply grid-cols-1 gap-1;
+  }
+
+  .meetup-tools .button {
+    @apply min-h-[44px] w-full justify-start gap-1.5 rounded-lg border-0 bg-transparent px-1 text-left text-xs font-medium text-muted;
+  }
+
+  .meetup-tools .button:not(:disabled):hover {
+    @apply bg-secondary text-foreground;
+  }
+
+  .meetup-tools .button svg {
+    @apply size-3.5 shrink-0;
   }
 
   .button:disabled {
@@ -1060,11 +1125,57 @@
   }
 
   .crew-summary {
-    @apply mb-4 flex items-center justify-between gap-3 rounded-xl bg-secondary px-4 py-3.5;
+    @apply mb-4 flex items-center justify-between gap-3 rounded-xl bg-secondary px-4 py-3 text-sm;
   }
 
   .crew-directory {
-    @apply grid grid-cols-2 gap-2.5;
+    @apply grid grid-cols-2 gap-[12px];
+  }
+
+  .panel.crew-member {
+    @apply relative isolate flex flex-col gap-[12px] p-[16px];
+  }
+
+  .crew-member:has(.crew-member-link:hover) {
+    @apply border-primary/50;
+  }
+
+  .crew-member .member-heading {
+    @apply gap-[12px] pr-6;
+  }
+
+  .crew-member .avatar {
+    @apply size-[44px];
+  }
+
+  .crew-member h2 {
+    @apply min-w-0 text-[16px] font-semibold;
+    overflow-wrap: anywhere;
+  }
+
+  .crew-member-link::after {
+    @apply absolute inset-0 z-10 rounded-xl content-[''];
+  }
+
+  .crew-member-link:focus-visible {
+    @apply outline-none;
+  }
+
+  .crew-member-link:focus-visible::after {
+    @apply outline outline-2 outline-offset-2 outline-ring;
+  }
+
+  .crew-member-chevron {
+    @apply absolute right-[16px] top-[16px] text-muted;
+  }
+
+  .crew-member-availability {
+    @apply self-start rounded-full bg-success/10 px-2.5 py-1 text-[12px] font-semibold text-success;
+  }
+
+  .crew-contact-link {
+    @apply relative z-20 flex min-h-[44px] items-center gap-2.5 rounded-md bg-secondary px-3 py-2 text-[14px] hover:text-primary;
+    overflow-wrap: anywhere;
   }
 
   .member-heading {
@@ -1091,8 +1202,24 @@
     @apply mb-6 mt-4;
   }
 
-  .crew-profile-hero > .button {
-    @apply sm:w-auto;
+  .crew-profile-actions {
+    @apply mt-4 grid gap-[12px] sm:grid-cols-2;
+  }
+
+  .crew-profile-actions > .button {
+    @apply min-w-0 px-2;
+  }
+
+  .crew-profile-actions > :is(.feedback, .reminder-form) {
+    @apply col-span-full;
+  }
+
+  .crew-profile-actions > .feedback {
+    @apply mt-0;
+  }
+
+  .crew-profile-actions > .feedback:empty {
+    @apply sr-only;
   }
 
   .crew-profile-identity {
@@ -1130,30 +1257,12 @@
     overflow-wrap: anywhere;
   }
 
+  .button.crew-profile-block {
+    @apply min-h-9 min-w-11 px-2 py-1 font-medium text-error enabled:hover:bg-error/10;
+  }
+
   .text-link {
     @apply underline decoration-input underline-offset-4 hover:text-primary;
-  }
-
-  .phone-link, .email-link {
-    @apply mt-1 min-h-11 break-all;
-    font-size: 13px;
-  }
-
-  .phone-link {
-    @apply inline-flex items-center;
-  }
-
-  .email-link {
-    @apply col-span-full block w-fit max-w-full py-3;
-  }
-
-  .crew-contact-icon {
-    @apply hidden;
-  }
-
-  .chat-status {
-    @apply flex min-h-5 items-center;
-    font-size: 10px;
   }
 
   .dot {
@@ -1340,6 +1449,10 @@
     background-color: var(--rsvp-color);
   }
 
+  .attendee-meetup .rsvp-detail-options ~ .feedback:empty {
+    @apply sr-only;
+  }
+
   .rsvp-option[aria-disabled="true"], .rsvp-detail-option[aria-disabled="true"] {
     @apply cursor-wait opacity-60;
   }
@@ -1421,6 +1534,14 @@
 
   .admin-users-table thead th {
     @apply sticky top-0 z-[2] border-b border-border bg-background text-xs;
+  }
+
+  .admin-users-table thead button {
+    @apply inline-flex items-center gap-1 hover:underline;
+  }
+
+  .admin-users-table thead button svg {
+    @apply size-3 shrink-0;
   }
 
   .admin-users-table th:first-child {
@@ -1870,58 +1991,6 @@
     bottom: calc(61px + 4.5rem + env(safe-area-inset-bottom, 0px));
   }
 
-  .phone-link, .email-link {
-    @apply m-0 text-xs;
-  }
-
-  .crew-directory {
-    gap: 8px;
-  }
-
-  .crew-member {
-    @apply grid min-w-0 auto-rows-[30px] grid-cols-[minmax(0,1fr)_auto] grid-rows-[38px] gap-x-2 rounded-[14px];
-    padding: 12px 16px;
-  }
-
-  .crew-member .member-heading {
-    @apply col-start-1 row-start-1 gap-[10px];
-  }
-
-  .crew-member .avatar {
-    @apply size-[32px];
-  }
-
-  .crew-member h2 {
-    @apply flex min-w-0 items-baseline;
-    font-size: 16px;
-  }
-
-  .crew-member h2 a, .crew-member .email-link > span {
-    @apply truncate;
-  }
-
-  .crew-member .email-link > span {
-    line-height: 20px;
-  }
-
-  .crew-member > .chat-status {
-    @apply col-start-2 row-start-1 whitespace-nowrap;
-    font-size: 12px;
-  }
-
-  .crew-member > :is(.phone-link, .email-link) {
-    @apply col-span-full flex min-h-0 w-full items-center gap-[10px] py-0 pl-[9px];
-    font-size: 13px;
-  }
-
-  .crew-member > a.text-link {
-    font-size: 15px;
-  }
-
-  .crew-member .crew-contact-icon {
-    @apply block shrink-0;
-  }
-
   .invite-create, .copy-row {
     @apply flex-col items-stretch gap-3;
   }
@@ -1950,6 +2019,14 @@
 }
 
 @media (max-width: 420px) {
+  .reminder-card-actions:has(> .primary) > .button {
+    @apply px-1;
+  }
+
+  .reminder-card-actions:has(> .primary) > .quiet > span {
+    @apply sr-only;
+  }
+
   .date-change {
     @apply grid-cols-[minmax(0,1fr)_auto];
   }
@@ -1964,6 +2041,10 @@
 }
 
 @media (max-width: 360px) {
+  .reminder-card-actions > .primary > span {
+    @apply sr-only;
+  }
+
   .weekly-hours {
     @apply grid-cols-1;
   }
