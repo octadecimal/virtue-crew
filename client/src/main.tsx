@@ -419,7 +419,8 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
         setBetaDismissed(true);
         focusContent();
       }} />}
-      {!member.setupRequired && !member.setupOnNextOpen && <MemberReminder api={api} memberId={member.id} focusContent={focusContent} />}
+      {!member.setupRequired && !member.setupOnNextOpen && <MemberReminder api={api} memberId={member.id}
+        hasSobrietyDate={Boolean(member.sobrietyDate)} focusContent={focusContent} />}
       <TimeZonePrompt member={member} api={api} setMember={setMember} crew={crew} showSaveSuccess={showSaveSuccess}
         paused={member.setupRequired || member.setupOnNextOpen || Boolean(member.setupStep) || member.setupNamePending} />
       <NotificationPrompt api={api} memberId={member.id} paused={member.setupRequired || member.setupOnNextOpen ||

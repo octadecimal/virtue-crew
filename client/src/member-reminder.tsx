@@ -6,10 +6,16 @@ import { useNavigate } from 'react-router-dom';
 import { useAction, useResource, type ApiRequest } from './api';
 import { automaticDialogBlockers, Button, Spinner } from './ui';
 
-export type ReminderKind = 'schedule' | 'notifications';
+export type ReminderKind = 'schedule' | 'notifications' | 'sobriety';
 type Reminder = { id: number; kind: ReminderKind; memberId: number };
 
 const messages = {
+  sobriety: {
+    title: 'Add your sober date',
+    description: 'Add your sober date and choose how to share it so your crew can celebrate your milestones.',
+    label: 'Add Sober Date',
+    destination: '/profile#privacy',
+  },
   schedule: {
     title: 'Review your schedule',
     description: 'Keep your availability up to date so your crew can find meetup times that work for you.',
@@ -24,7 +30,9 @@ const messages = {
   },
 };
 
-export function MemberReminder({ api, memberId, focusContent }: { api: ApiRequest; memberId: number; focusContent: () => void }) {
+export function MemberReminder({ api, memberId, hasSobrietyDate, focusContent }: {
+  api: ApiRequest; memberId: number; hasSobrietyDate: boolean; focusContent: () => void;
+}) {
   const { data, refresh, refreshing } = useResource<{ reminder: Reminder | null }>('/me/reminders', api);
   const [active, setActive] = useState<Reminder | null>(null);
   const shownId = useRef<number>();
@@ -32,7 +40,13 @@ export function MemberReminder({ api, memberId, focusContent }: { api: ApiReques
   const action = useAction();
   const [following, setFollowing] = useState(false);
   const navigate = useNavigate();
-  const candidate = !refreshing && data?.reminder?.memberId === memberId ? data.reminder : null;
+  const candidate = !refreshing && data?.reminder?.memberId === memberId
+    && !(hasSobrietyDate && data.reminder.kind === 'sobriety') ? data.reminder : null;
+
+  useEffect(() => {
+    if (hasSobrietyDate && data?.reminder?.kind === 'sobriety') shownId.current = data.reminder.id;
+    if (hasSobrietyDate && active?.kind === 'sobriety') setActive(null);
+  }, [active, data, hasSobrietyDate]);
 
   useEffect(() => {
     if (active) return;
@@ -71,7 +85,7 @@ export function MemberReminder({ api, memberId, focusContent }: { api: ApiReques
     };
   }, [active, candidate]);
 
-  if (!active) return null;
+  if (!active || (hasSobrietyDate && active.kind === 'sobriety')) return null;
   const { title, description, label, destination } = messages[active.kind];
 
   function acknowledge(reminder: Reminder, next?: string) {

@@ -563,6 +563,10 @@ function MemberReminderActions({ person, disabled, refresh }: { person: AdminMem
   return (
     <div className="mt-2">
       <div className="member-actions">
+        {!person.hasSobrietyDate && <Button variant="quiet" disabled={disabled || reminders.pending} pending={reminders.pending && pendingReminder === 'sobriety'}
+          onClick={() => queue('sobriety', 'Sober date')}>
+          <CalendarClock size={16} aria-hidden="true" /> Sober date reminder
+        </Button>}
         <Button variant="quiet" disabled={disabled || reminders.pending} pending={reminders.pending && pendingReminder === 'notifications'}
           onClick={() => queue('notifications', 'Notifications')}>
           <Bell size={16} aria-hidden="true" /> Notification reminder
