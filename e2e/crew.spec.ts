@@ -534,8 +534,39 @@ app('private connection reminders open from profiles and survive opening a due D
   await expect(page.getByRole('heading', { name: username })).toBeVisible();
   await expect(page.getByRole('button', { name: action })).toHaveCount(0);
   await page.goto(`${origin}/crew/${peerId}`);
-  await page.getByRole('button', { name: action }).click();
+  const desktop = page.viewportSize()!;
+  const widths = [desktop.width, 390, 320];
+  const resize = (width: number) => page.setViewportSize({ width, height: desktop.height });
+  async function checkProfileActions(profile: Locator, available: Locator, narrow: boolean) {
+    const message = await boundingBox(profile.getByRole('link', { name: 'Send Private Message' }));
+    const remind = await boundingBox(profile.getByRole('button', { name: action }));
+    const space = await boundingBox(available);
+    expect(message.x).toBeCloseTo(space.x, 0);
+    expect(remind.x + remind.width).toBeCloseTo(space.x + space.width, 0);
+    expect(message.width).toBeCloseTo(remind.width, 0);
+    const gap = narrow ? remind.y - message.y - message.height : remind.x - message.x - message.width;
+    expect(gap).toBeGreaterThanOrEqual(12);
+    if (!narrow) expect(message.y).toBe(remind.y);
+    const form = profile.getByRole('form');
+    const formBox = await boundingBox(form);
+    expect(formBox.x).toBeCloseTo(space.x, 0);
+    expect(formBox.width).toBeCloseTo(space.width, 0);
+    const saveBox = await boundingBox(form.getByRole('button', { name: 'Save reminder' }));
+    const cancelBox = await boundingBox(form.getByRole('button', { name: 'Cancel' }));
+    const field = await boundingBox(form.getByLabel('Private note (optional)'));
+    expect(saveBox.y).toBe(cancelBox.y);
+    expect(saveBox.x).toBeCloseTo(field.x, 0);
+    expect(cancelBox.x + cancelBox.width).toBeCloseTo(field.x + field.width, 0);
+    expect(cancelBox.x - saveBox.x - saveBox.width).toBeGreaterThanOrEqual(12);
+  }
+  const profile = page.locator('.crew-profile-hero');
+  await profile.getByRole('button', { name: action }).click();
   await expect(page.getByRole('heading', { name: 'New reminder for Reminder Contact' })).toBeVisible();
+  for (const width of widths) {
+    await resize(width);
+    await checkProfileActions(profile, profile, width !== desktop.width);
+  }
+  await resize(desktop.width);
   const date = page.getByLabel('Due date and time');
   await expect(date).toHaveValue(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
   await expect(page.getByText('America/Los_Angeles', { exact: false })).toBeVisible();
@@ -582,6 +613,11 @@ app('private connection reminders open from profiles and survive opening a due D
   const popup = page.getByRole('dialog', { name: 'Reminder Contact', exact: true });
   await popup.getByRole('button', { name: action }).click();
   await expect(popup.getByRole('heading', { name: 'Edit reminder for Reminder Contact' })).toBeVisible();
+  for (const width of widths) {
+    await resize(width);
+    await checkProfileActions(popup, popup.getByRole('link', { name: 'View Full Profile' }), width !== desktop.width);
+  }
+  await resize(desktop.width);
   await popup.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('navigation').getByRole('link', { name: 'Crew', exact: true }).click();
   await page.getByRole('navigation', { name: 'Crew sections' }).getByRole('link', { name: 'My Reminders' }).click();
@@ -604,20 +640,21 @@ app('private connection reminders open from profiles and survive opening a due D
   const message = card.getByRole('link', { name: 'Message', exact: true });
   const actions = [message, ...['Dismiss', 'Edit', 'Delete'].map(name => card.getByRole('button', { name, exact: true }))];
   await expect(message).toBeVisible();
-  const desktop = page.viewportSize()!;
-  for (const width of [desktop.width, 390, 320]) {
-    await page.setViewportSize({ width, height: desktop.height });
-    const [first, ...others] = await Promise.all(actions.map(boundingBox));
-    const bounds = await boundingBox(card);
-    for (const button of others) {
-      expect(button.y).toBe(first.y);
+  for (const width of widths) {
+    await resize(width);
+    const boxes = await Promise.all(actions.map(boundingBox));
+    const bounds = await boundingBox(card.locator('time'));
+    expect(boxes[0].x).toBeCloseTo(bounds.x, 0);
+    expect(boxes[3].x + boxes[3].width).toBeCloseTo(bounds.x + bounds.width, 0);
+    for (const [index, button] of boxes.entries()) {
+      expect(button.y).toBe(boxes[0].y);
       expect(button.height).toBeGreaterThanOrEqual(44);
-      expect(button.x + button.width).toBeLessThan(bounds.x + bounds.width);
+      expect(button.width).toBeCloseTo(boxes[0].width, 0);
+      if (index > 0) expect(button.x - boxes[index - 1].x - boxes[index - 1].width).toBeGreaterThanOrEqual(8);
     }
-    expect(first.width).toBeGreaterThan(others[1].width);
     for (const action of actions) await expect(action.locator('svg')).toBeVisible();
   }
-  await page.setViewportSize(desktop);
+  await resize(desktop.width);
   await message.click();
   await expect(page).toHaveURL(`${origin}/chat/dm/${peerId}`);
   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEmpty();

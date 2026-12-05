@@ -31,7 +31,7 @@ function ProfileReminder({ person, ...access }: ReminderAccess & { person: Remin
   const [existing, setExisting] = useState<Reminder>();
   const read = useAction();
   return <>
-    <Button variant="quiet" className="mt-4 w-full" aria-busy={read.pending} disabled={open || read.pending}
+    <Button variant="quiet" aria-busy={read.pending} disabled={open || read.pending}
       onClick={() => read.run(async () => {
         const reminders = requireJson(await access.api<Reminder[]>(`${endpoint}?peerId=${person.id}`, {
           headers: headers(access.viewerId),
@@ -73,7 +73,7 @@ function ReminderForm({ api, viewerId, showSaveSuccess, peerId, displayName, rem
         : dueAt <= Date.now() ? 'Choose a future date and time.' : '';
 
   return (
-    <form className="reminder-form mt-4" aria-labelledby={heading} onSubmit={event => {
+    <form className="reminder-form" aria-labelledby={heading} onSubmit={event => {
       event.preventDefault();
       if (disabled || dateError) return;
       void save.run(async () => {
@@ -92,7 +92,7 @@ function ReminderForm({ api, viewerId, showSaveSuccess, peerId, displayName, rem
         showSaveSuccess('Reminder saved.');
       });
     }}>
-      <header className="space-y-1">
+      <header className="space-y-1 break-words">
         <h3 id={heading} className="font-semibold">{reminder ? 'Edit reminder' : 'New reminder'} for {displayName}</h3>
         <p className="text-sm text-muted">Only you can see this reminder and its note. {displayName} won’t see it or be notified.</p>
       </header>
@@ -128,7 +128,7 @@ function ReminderForm({ api, viewerId, showSaveSuccess, peerId, displayName, rem
       </div>
       <footer>
         <Feedback action={save} />
-        <div className="reminder-actions justify-center">
+        <div className="reminder-form-actions">
           <Button type="submit" disabled={disabled || save.pending || Boolean(dateError)} aria-busy={save.pending}>
             <ActionIcon icon={Save} pending={save.pending} /> Save reminder
           </Button>
@@ -206,14 +206,14 @@ function ReminderCard({ reminder, due, refreshing, refresh, ...access }: Reminde
   }
 
   return <article className="panel reminder-card space-y-3">
-    <h4 className="font-semibold">Check in with {reminder.displayName}</h4>
+    <h4 className="break-words font-semibold">Check in with {reminder.displayName}</h4>
     <time className="block text-sm text-muted" dateTime={new Date(reminder.dueAt).toISOString()}>{localTimestamp(reminder.dueAt)}</time>
     {reminder.note && <p className="whitespace-pre-wrap break-words">{reminder.note}</p>}
     {editing ? <ReminderForm {...access} peerId={reminder.peerId} displayName={reminder.displayName} reminder={reminder}
-      disabled={refreshing} onClose={close} /> : <div className="reminder-actions reminder-card-actions">
+      disabled={refreshing} onClose={close} /> : <div className="reminder-card-actions">
       {due && <>
-        {disabled ? <Button disabled><ActionIcon icon={MessageCircle} /> Message</Button>
-          : <Link className="button primary" to={`/chat/dm/${reminder.peerId}`}><ActionIcon icon={MessageCircle} /> Message</Link>}
+        {disabled ? <Button disabled><ActionIcon icon={MessageCircle} /> <span>Message</span></Button>
+          : <Link className="button primary" to={`/chat/dm/${reminder.peerId}`}><ActionIcon icon={MessageCircle} /> <span>Message</span></Link>}
         <Button variant="quiet" disabled={disabled} aria-busy={action.pending && removal === 'dismiss'} onClick={() => remove('dismiss')}>
           <ActionIcon icon={Check} pending={action.pending && removal === 'dismiss'} /> <span>Dismiss</span>
         </Button>

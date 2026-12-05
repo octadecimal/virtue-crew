@@ -12,9 +12,9 @@ import { LinkLanding, SignIn } from './auth';
 import { BetaNotice } from './beta-notice';
 import { HeaderChangelog, ReleaseUpdate } from './changelog';
 import { Chat, ChatConversation, unreadLabel, useChatConnection } from './chat';
-import { MyReminders, myRemindersPath, RemindToConnect } from './connection-reminders';
+import { MyReminders, myRemindersPath } from './connection-reminders';
 import { crewCode, crewOpenSource, crewWelcome, StepContent } from './crew-information';
-import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
+import { CrewContact, CrewProfileActions, CrewProfileDetails, useCrewProfile } from './crew-profile';
 import { FreeTime } from './free-time';
 import { MemberReminder } from './member-reminder';
 import { Meetup, Meetups, NewMeetup } from './meetups';
@@ -471,8 +471,7 @@ function CrewMember() {
               <Avatar displayName={data.displayName} photoUrl={data.photoUrl} className="crew-profile-avatar" />
               <Intro eyebrow="Crew profile" title={data.displayName} />
             </div>
-            <PrivateMessage person={data} viewerId={member.id} />
-            <RemindToConnect person={data} viewerId={member.id} api={api} showSaveSuccess={showSaveSuccess} />
+            <CrewProfileActions person={data} viewerId={member.id} api={api} showSaveSuccess={showSaveSuccess} />
           </header>
           <CrewProfileDetails person={data} api={api} viewerId={member.id} setMember={setMember}
             refresh={refresh} refreshing={refreshing} showSaveSuccess={showSaveSuccess} />
