@@ -16,6 +16,7 @@ import { MyReminders, myRemindersPath } from './connection-reminders';
 import { crewCode, crewOpenSource, crewWelcome, StepContent } from './crew-information';
 import { CrewContact, CrewProfileActions, CrewProfileDetails, useCrewProfile } from './crew-profile';
 import { FreeTime } from './free-time';
+import { Expenses } from './expenses';
 import { MemberReminder } from './member-reminder';
 import { Meetup, Meetups, NewMeetup } from './meetups';
 import { ActivityIdeas, SuggestActivity } from './activity-ideas';
@@ -120,6 +121,7 @@ function App() {
         <Route path="/meetups/new" element={<NewMeetup />} />
         <Route path="/meetups/:id" element={<Meetup />} />
         <Route path="/free-time" element={<FreeTime />} />
+        <Route path="/expenses" element={<Expenses />} />
         <Route path="/crew" element={<Crew />} />
         <Route path={myRemindersPath} element={<Crew section="reminders" />} />
         <Route path="/crew/about" element={<Crew section="about" />} />
