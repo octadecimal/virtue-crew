@@ -263,7 +263,7 @@ export function Profile() {
                 WARNING: Deleting your account is permanent and cannot be undone.
               </p>
             </div>
-            <DeleteAccount action={deletion} trigger={<Button variant="danger-quiet" disabled={photoBusy || notifications.action.pending}
+            <DeleteAccount memberId={member.id} action={deletion} trigger={<Button variant="danger-quiet" disabled={photoBusy || notifications.action.pending}
               aria-describedby="profile-delete-description profile-delete-warning">Delete my account</Button>} />
           </div>
         </footer>}

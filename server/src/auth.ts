@@ -399,10 +399,12 @@ export class AuthController {
   @HttpCode(204)
   acceptTerms(@Req() request: Request, @Body() raw: unknown) {
     const body = object(raw);
-    if (body.version !== currentTermsVersion || Object.keys(body).some(key => key !== 'version')) {
+    if (body.version !== currentTermsVersion || typeof body.memberId !== 'number' || !Number.isSafeInteger(body.memberId) || body.memberId < 1 ||
+      Object.keys(body).some(key => key !== 'version' && key !== 'memberId')) {
       throw new BadRequestException('Accept the current terms of service.');
     }
     return this.accounts.asMember(request, async (db, member) => {
+      if (member.id !== body.memberId) throw new ConflictException('Your signed-in account changed. Reload and try again.');
       if (member.accepted_terms_version !== currentTermsVersion) {
         await db.query('UPDATE members SET accepted_terms_version = ?, terms_accepted_at = ? WHERE id = ?',
           [currentTermsVersion, Date.now(), member.id]);

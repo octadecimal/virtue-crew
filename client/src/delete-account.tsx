@@ -5,7 +5,7 @@ import { useDialogViewport } from './dialog-viewport';
 import { clearDeviceNotifications } from './notifications';
 import { Button, Feedback, Field } from './ui';
 
-export function DeleteAccount({ action, trigger }: { action: ReturnType<typeof useAction>; trigger: ReactElement }) {
+export function DeleteAccount({ action, trigger, memberId }: { action: ReturnType<typeof useAction>; trigger: ReactElement; memberId: number }) {
   const viewportRef = useDialogViewport();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
@@ -23,7 +23,7 @@ export function DeleteAccount({ action, trigger }: { action: ReturnType<typeof u
         <form onSubmit={(event) => {
           event.preventDefault();
           void action.run(async () => {
-            await request('/me', { method: 'DELETE', body: { currentPassword } });
+            await request('/me', { method: 'DELETE', body: { currentPassword, memberId } });
             await clearDeviceNotifications().catch(() => {});
             window.location.replace('/login');
           });

@@ -271,12 +271,14 @@ export class MemberController {
   @HttpCode(204)
   async deleteSelf(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() raw: unknown) {
     const body = object(raw);
-    if (Object.keys(body).some(field => field !== 'currentPassword')) throw new BadRequestException('Unknown deletion field.');
+    if (Object.keys(body).some(field => field !== 'currentPassword' && field !== 'memberId')) throw new BadRequestException('Unknown deletion field.');
+    if (body.memberId !== undefined && (typeof body.memberId !== 'number' || !Number.isSafeInteger(body.memberId) || body.memberId < 1)) throw new BadRequestException('Invalid ID.');
     const candidate = await this.accounts.asMember(request, async (_db, member) => member, { allowUnaccepted: true });
+    if (body.memberId !== undefined && body.memberId !== candidate.id) throw new ConflictException('Your signed-in account changed. Reload and try again.');
     if (isOperatorManaged(candidate)) throw new ForbiddenException('Operator-managed accounts cannot be deleted here.');
     await this.accounts.verifyDatabasePassword(request, body.currentPassword, candidate.password_hash);
     const removedMeetups = await this.accounts.asMember(request, async (db, member) => {
-      if (member.id !== candidate.id || member.password_hash !== candidate.password_hash || isOperatorManaged(member)) {
+      if (member.id !== candidate.id || (body.memberId !== undefined && body.memberId !== member.id) || member.password_hash !== candidate.password_hash || isOperatorManaged(member)) {
         throw new ForbiddenException('Your account changed. Try again.');
       }
       return deleteAccount(db, member.id, member.id, 'account_request');
@@ -562,7 +564,7 @@ export class MemberController {
 
   @Get('changelog')
   changelog(@Req() request: Request) {
-    return this.accounts.asMember(request, readChangelog);
+    return this.accounts.asMember(request, readChangelog, { allowUnaccepted: true });
   }
 
   @Get('crew')

@@ -117,20 +117,40 @@ const peerPassword = 'peer-test-password';
 const termsVersion = '2026-12-04';
 const attendanceHeaders = { 'X-Chat-Attendance': '1' };
 
+test('terms and deletion reject a different signed-in account', async t => {
+  const { call, admin, path } = await fixture(t);
+  const expectedId = (await call('/me', { cookie: admin })).data.id;
+  assert.equal((await call('/admin/members', { method: 'POST', cookie: admin, body: { username: 'identity-other', password: adminCredentials.password, displayName: 'Other' } })).status, 201);
+  const other = (await call('/auth/login', { method: 'POST', body: { username: 'identity-other', password: adminCredentials.password } })).cookie;
+  const otherId = (await call('/me', { cookie: other })).data.id;
+  const db = await openDatabase(path);
+  try { await db.run(sql => sql.query('UPDATE members SET accepted_terms_version = NULL, terms_accepted_at = NULL WHERE id = ?', [otherId])); }
+  finally { await db.onApplicationShutdown(); }
+  assert.equal((await call('/changelog')).status, 401);
+  assert.equal((await call('/changelog', { cookie: other })).status, 200);
+  for (const memberId of [undefined, null, '1', 0]) {
+    assert.equal((await call('/auth/terms', { method: 'POST', cookie: other, body: { version: termsVersion, memberId } })).status, 400);
+  }
+  assert.equal((await call('/auth/terms', { method: 'POST', cookie: other, body: { version: termsVersion, memberId: expectedId } })).status, 409);
+  assert.equal((await call('/me', { method: 'DELETE', cookie: other, body: { currentPassword: adminCredentials.password, memberId: expectedId } })).status, 409);
+  assert.equal((await call('/me', { cookie: other })).data.acceptedTermsVersion, null);
+});
+
 test('terms require explicit current acceptance and preserve the first acceptance time', async t => {
   const { call, admin, path } = await fixture(t, { acceptTerms: false });
   assert.equal((await call('/meetups', { cookie: admin })).status, 403);
+  const memberId = (await call('/me', { cookie: admin })).data.id;
   for (const version of [undefined, 'old']) {
-    assert.equal((await call('/auth/terms', { method: 'POST', cookie: admin, body: { version } })).status, 400);
+    assert.equal((await call('/auth/terms', { method: 'POST', cookie: admin, body: { version, memberId } })).status, 400);
   }
-  assert.equal((await call('/auth/terms', { method: 'POST', cookie: admin, body: { version: termsVersion } })).status, 204);
+  assert.equal((await call('/auth/terms', { method: 'POST', cookie: admin, body: { version: termsVersion, memberId } })).status, 204);
   assert.equal((await call('/meetups', { cookie: admin })).status, 200);
   const db = await openDatabase(path);
   try {
     const before = await db.run(sql => sql.query('SELECT accepted_terms_version, terms_accepted_at FROM members WHERE username = ?', [adminCredentials.username]));
     assert.equal(before[0].accepted_terms_version, termsVersion);
     assert.equal(typeof before[0].terms_accepted_at, 'number');
-    assert.equal((await call('/auth/terms', { method: 'POST', cookie: admin, body: { version: termsVersion } })).status, 204);
+    assert.equal((await call('/auth/terms', { method: 'POST', cookie: admin, body: { version: termsVersion, memberId } })).status, 204);
     assert.deepEqual(await db.run(sql => sql.query('SELECT accepted_terms_version, terms_accepted_at FROM members WHERE username = ?', [adminCredentials.username])), before);
   } finally { await db.onApplicationShutdown(); }
   const token = await invite(call, admin);
@@ -344,9 +364,13 @@ async function start(t: TestContext, database: string, directory?: string, verif
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    if (acceptTerms && path === '/auth/login' && response.status === 204) {
+    if (acceptTerms && path === '/auth/login' && verb === 'POST' && response.status === 204) {
       const session = response.headers.get('set-cookie')?.split(';')[0];
-      await fetch(origin + '/api/auth/terms', { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', Cookie: session! }, body: JSON.stringify({ version: termsVersion }) });
+      const profile = await fetch(origin + '/api/me', { headers: { ...headers, Cookie: session! } });
+      assert.equal(profile.status, 200, await profile.clone().text());
+      const member = await profile.json() as { id: number };
+      const acceptance = await fetch(origin + '/api/auth/terms', { method: 'POST', headers: { Origin: origin, ...headers, 'Content-Type': 'application/json', Cookie: session! }, body: JSON.stringify({ version: termsVersion, memberId: member.id }) });
+      assert.equal(acceptance.status, 204, await acceptance.text());
     }
     const type = response.headers.get('content-type')?.split(';', 1)[0];
     const data: unknown = response.status === 204 ? undefined : type === 'text/event-stream' ? response.body
