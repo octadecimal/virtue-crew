@@ -174,7 +174,7 @@
   }
 
   .meetup-toolbar .button.icon {
-    @apply min-h-[44px] w-11 shrink-0;
+    @apply min-h-[44px] w-[44px] shrink-0;
   }
 
   .eyebrow {

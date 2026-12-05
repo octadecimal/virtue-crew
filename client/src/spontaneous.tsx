@@ -1,11 +1,12 @@
-import { ChevronRight, Share2, Zap } from 'lucide-react';
+import { ChevronRight, Copy, Pencil, Share2, Trash2, Zap } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { newClientId, requestError, requireJson, useAction, useResource, type ApiRequest } from './api';
 import type { AppContext } from './app-types';
-import { nativeResume } from './native';
+import { useDialogViewport } from './dialog-viewport';
+import { nativeResume, urls } from './native';
 import { ShareToChatDialog } from './share-to-chat';
-import { deviceTimeZone, localTimestamp, zonedInstants } from './time';
+import { deviceTimeZone, localTimestamp, zonedInput, zonedInstants } from './time';
 import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError, Spinner } from './ui';
 
 export const quickInvitePath = '/meetups/anyone-free';
@@ -27,6 +28,7 @@ export type ActiveInvitation = {
   roster?: Person[];
 };
 type Invitation = ActiveInvitation | { id: number; status: 'canceled' | 'expired' };
+type InvitationFields = Pick<ActiveInvitation, 'title' | 'startsAt' | 'location'>;
 
 type InvitationUpdates = Pick<AppContext['chat'], 'updates' | 'historyRevision'>;
 
@@ -106,6 +108,26 @@ export function AnyoneFree() {
   </section>;
 }
 
+function invitationStart(value: string, zone: string) {
+  const [date, time] = value.split('T');
+  const now = Date.now();
+  const startsAt = zonedInstants(date, time, zone).map(instant => Date.parse(instant))
+    .find(instant => instant > now && instant <= now + 86_400_000);
+  if (startsAt === undefined) throw new Error('Choose a start time in the next 24 hours.');
+  return startsAt;
+}
+
+function QuickInviteFields({ zone, disabled, initial }: {
+  zone: string; disabled: boolean; initial?: { title: string; start: string; location: string | null };
+}) {
+  return <>
+    <Field name="title" label="Invitation" placeholder="Coffee in an hour?" required maxLength={120} disabled={disabled}
+      autoFocus={Boolean(initial)} defaultValue={initial?.title} />
+    <Field name="start" label="Start time" type="datetime-local" required hint={zone} disabled={disabled} defaultValue={initial?.start} />
+    <Field name="location" label="Location" optional maxLength={120} disabled={disabled} defaultValue={initial?.location ?? ''} />
+  </>;
+}
+
 export function NewSpontaneous() {
   const { api, showSaveSuccess } = useOutletContext<AppContext>();
   const action = useAction();
@@ -118,11 +140,7 @@ export function NewSpontaneous() {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     void action.run(async () => {
-      const [date, time] = String(form.get('start')).split('T');
-      const now = Date.now();
-      const startsAt = zonedInstants(date, time, zone).map(instant => Date.parse(instant))
-        .find(instant => instant > now && instant <= now + 86_400_000);
-      if (startsAt === undefined) throw new Error('Choose a start time in the next 24 hours.');
+      const startsAt = invitationStart(String(form.get('start')), zone);
       const result = requireJson(await api<Invitation>(quickInviteEndpoint, {
         method: 'POST',
         body: { clientId, title: form.get('title'), location: form.get('location'), startsAt },
@@ -137,9 +155,7 @@ export function NewSpontaneous() {
     <Intro title="Quick invite" summary="Invite the crew to get together in the next 24 hours." />
     <form className="panel detail-panel grid gap-4" onSubmit={submit} onChange={() => setEditing(true)}
       data-release-editing={editing || action.pending || undefined}>
-      <Field name="title" label="Invitation" placeholder="Coffee in an hour?" required maxLength={120} disabled={action.pending} />
-      <Field name="start" label="Start time" type="datetime-local" required hint={zone} disabled={action.pending} />
-      <Field name="location" label="Location" optional maxLength={120} disabled={action.pending} />
+      <QuickInviteFields zone={zone} disabled={action.pending} />
       <p className="hint">Visible to crew members. Choose a public place, or arrange the spot in a message.
         This invitation closes automatically at its start time.</p>
       <div className="flex flex-wrap items-center gap-3">
@@ -152,9 +168,9 @@ export function NewSpontaneous() {
   </>;
 }
 
-function MessageLink({ person, label, disabled }: { person: Person; label: string; disabled: boolean }) {
-  return disabled ? <span className="button quiet" aria-disabled="true">{label}</span>
-    : <Link className="button quiet" to={`/chat/dm/${person.id}`}>{label}</Link>;
+function MessageLink({ person, label, ariaLabel, disabled }: { person: Person; label: string; ariaLabel?: string; disabled: boolean }) {
+  return disabled ? <span className="button quiet shrink-0" aria-disabled="true">{label}</span>
+    : <Link className="button quiet shrink-0" to={`/chat/dm/${person.id}`} aria-label={ariaLabel}>{label}</Link>;
 }
 
 export function Spontaneous() {
@@ -168,9 +184,12 @@ function InvitationDetail({ id }: { id: string }) {
   const { data, error, errorStatus, refreshing, refresh } = useResource<Invitation>(detailPath, api);
   const interest = useAction();
   const cancel = useAction();
+  const copyLink = useAction();
   const [sharing, setSharing] = useState(false);
+  const [editing, setEditing] = useState<InvitationFields>();
   const shareButton = useRef<HTMLButtonElement>(null);
-  const active = data?.status === 'active' && data.startsAt > Date.now() ? data : null;
+  const editButton = useRef<HTMLButtonElement>(null);
+  const active = !error && data?.status === 'active' && data.startsAt > Date.now() ? data : null;
   useInvitationRefresh(refresh, active?.startsAt, chat);
   const busy = refreshing || interest.pending || cancel.pending;
 
@@ -189,67 +208,156 @@ function InvitationDetail({ id }: { id: string }) {
   }
 
   return <>
-    {back}
+    <div className="meetup-toolbar">
+      {back}
+      {active?.canManage && <div className="ml-auto flex items-center gap-1">
+        <Button ref={editButton} variant="quiet icon" aria-label="Edit quick invite" title="Edit quick invite" aria-haspopup="dialog"
+          aria-disabled={busy} onClick={() => {
+            if (!busy) setEditing({ title: active.title, startsAt: active.startsAt, location: active.location });
+          }}>
+          <Pencil size={16} aria-hidden="true" />
+        </Button>
+        <ConfirmAction title="Cancel invitation" triggerLabel="Cancel invitation" variant="quiet icon text-error"
+          description="Close this invitation and notify interested crew members."
+          action={cancel} disabled={busy} confirmVariant="danger"
+          onConfirm={() => change(cancel, 'cancel', 'POST', 'Invitation canceled.')}>
+          <Trash2 size={16} aria-hidden="true" />
+        </ConfirmAction>
+      </div>}
+    </div>
+    {editing && <EditQuickInvite path={detailPath} original={editing} refresh={refresh}
+      unavailable={errorStatus === 404 || Boolean(data && !error && !active)} onClose={() => {
+        setEditing(undefined);
+        editButton.current?.focus({ preventScroll: true });
+      }} />}
     {errorStatus === 404 ? <Intro eyebrow="Quick invite" title="Invitation unavailable" />
       : error ? <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>
       : !data ? <Loading />
       : !active ? <Intro eyebrow="Quick invite" title={data.status === 'canceled' ? 'Invitation canceled' : 'Invitation closed'} />
       : <>
-        <Intro eyebrow="Quick invite" title={active.title} />
-        <section className="panel detail-panel grid gap-3" aria-label="Invitation details">
-          <div className="relative pr-6">
-            <p className="font-semibold"><InvitationTime startsAt={active.startsAt} /></p>
-            {refreshing && <Spinner className="absolute right-0 top-0" />}
+        <Intro eyebrow="Quick invite" title={active.title}>
+          <div className="facts">
+            <span className="fact break-words">{active.organizer.displayName} is organizing</span>
+            <span className="fact" aria-live="polite">{active.interestCount} interested</span>
           </div>
-          {active.location && <p className="break-words">{active.location}</p>}
-          <p className="text-muted break-words">Asked by {active.organizer.displayName}</p>
-          <p aria-live="polite">{active.interestCount} interested</p>
-          <p className="hint">Closes automatically at the start time. Existing direct messages stay available.</p>
-          {!active.isOrganizer && <>
-            <p className="hint">Interest is not a confirmed plan. Message the organizer to arrange the details.</p>
-            <p className="hint">Only the organizer can see the response list. Your attendance-name setting applies;
-              sending a direct message identifies you to the organizer.</p>
-            <div className="flex flex-wrap gap-2">
-              {active.interested && <MessageLink person={active.organizer} label="Message organizer" disabled={busy} />}
-              <Button variant={active.interested ? 'quiet' : 'primary'} disabled={busy} pending={interest.pending}
-                onClick={() => change(interest, 'interest', active.interested ? 'DELETE' : 'PUT',
-                  active.interested ? 'Interest withdrawn.' : 'Interest saved.')}>
-                {active.interested ? 'Withdraw' : 'I’m interested'}
-              </Button>
-            </div>
-            <Feedback action={interest} />
-          </>}
+        </Intro>
+        <Feedback action={cancel} className="mb-3 empty:hidden" />
+        <section className="panel detail-panel best-suggestion relative" aria-label="Invitation details">
+          <p className="eyebrow pr-6">Start time</p>
+          <p className="text-xl font-semibold"><InvitationTime startsAt={active.startsAt} /></p>
+          {refreshing && <Spinner className="absolute right-4 top-4" />}
+          {active.location && <p className="mt-3 break-words">{active.location}</p>}
+          <p className="hint mt-2">Closes automatically at the start time.</p>
         </section>
+        {!active.isOrganizer && <section className="mt-4" aria-label="Your response">
+          <div className="flex flex-wrap gap-2">
+            <Button variant={active.interested ? 'quiet' : 'primary'} disabled={busy} pending={interest.pending}
+              onClick={() => change(interest, 'interest', active.interested ? 'DELETE' : 'PUT',
+                active.interested ? 'Interest withdrawn.' : 'Interest saved.')}>
+              {active.interested ? 'Withdraw' : 'I’m interested'}
+            </Button>
+            {active.interested && <MessageLink person={active.organizer} label="Message organizer" disabled={busy} />}
+          </div>
+          <Feedback action={interest} />
+        </section>}
         <div className="mt-3">
-          <Button ref={shareButton} variant="quiet" aria-haspopup="dialog" disabled={busy} onClick={() => {
-            crew.refresh();
-            setSharing(true);
-          }}>
-            <Share2 size={14} aria-hidden="true" />Share to Chat
-          </Button>
+          <div className="flex gap-1.5">
+            <Button ref={shareButton} variant="meetup-action" aria-haspopup="dialog" disabled={busy} onClick={() => {
+              crew.refresh();
+              setSharing(true);
+            }}>
+              <Share2 size={14} aria-hidden="true" className="shrink-0" />Share to Chat
+            </Button>
+            <Button variant="meetup-action" disabled={busy || copyLink.pending} pending={copyLink.pending} onClick={() => copyLink.run(async () => {
+              try {
+                await navigator.clipboard.writeText(urls.share(`${quickInvitePath}/${active.id}`));
+              } catch {
+                throw new Error('Could not copy the link. Copy the URL from your browser’s address bar.');
+              }
+              showSaveSuccess('Quick invite link copied.');
+            })}>
+              <Copy size={14} aria-hidden="true" className="shrink-0" />Copy link
+            </Button>
+          </div>
+          <Feedback action={copyLink} className="mt-4 w-full empty:hidden" />
         </div>
         {sharing && <ShareToChatDialog attachment={{ quickInviteId: active.id }} onClose={() => {
           setSharing(false);
           shareButton.current?.focus({ preventScroll: true });
         }} />}
-        {active.roster && <section className="panel detail-panel mt-4" aria-labelledby="interested-crew">
+        {active.roster && <section className="mt-6" aria-labelledby="interested-crew">
           <h2 id="interested-crew">Interested crew</h2>
-          {active.roster.length > 0 ? <ul className="mt-2 grid gap-2">
-            {active.roster.map(person => <li key={person.id} className="flex items-center justify-between gap-2">
+          {active.roster.length > 0 ? <ul className="mt-2 divide-y divide-border">
+            {active.roster.map(person => <li key={person.id} className="flex items-center justify-between gap-2 py-1">
               <span className="min-w-0 break-words">{person.displayName}</span>
-              <MessageLink person={person} label={`Message ${person.displayName}`} disabled={busy} />
+              <MessageLink person={person} label="Message" ariaLabel={`Message ${person.displayName}`} disabled={busy} />
             </li>)}
           </ul> : <p className="hint mt-2">No names to show.</p>}
           {active.interestCount > active.roster.length && <p className="hint mt-2">Some members keep their interest private.</p>}
         </section>}
-        {active.canManage && <div className="mt-4">
-          <ConfirmAction title="Cancel invitation" description="Close this invitation and notify interested crew members."
-            action={cancel} disabled={busy} confirmVariant="danger"
-            onConfirm={() => change(cancel, 'cancel', 'POST', 'Invitation canceled.')}>
-            Cancel invitation
-          </ConfirmAction>
-          <Feedback action={cancel} />
-        </div>}
+        {!active.isOrganizer && <footer className="footer">
+          <p>Expressing interest does not confirm a plan. Message the organizer to arrange the details.</p>
+          <p className="mt-1">Only the organizer can see the response list. Your attendance-name setting applies.
+            Sending a direct message identifies you to the organizer.</p>
+        </footer>}
       </>}
   </>;
+}
+
+function EditQuickInvite({ path, original, refresh, unavailable, onClose }: {
+  path: string; original: InvitationFields; refresh: () => void; unavailable: boolean; onClose: () => void;
+}) {
+  const { api, showSaveSuccess } = useOutletContext<AppContext>();
+  const action = useAction();
+  const dialog = useRef<HTMLDialogElement | null>(null);
+  const viewportRef = useDialogViewport();
+  const [conflict, setConflict] = useState(false);
+  const [zone] = useState(deviceTimeZone);
+  const { date, time } = zonedInput(original.startsAt, zone);
+  const initial = { title: original.title, location: original.location, start: `${date}T${time}` };
+  const disabled = unavailable || conflict || action.pending;
+
+  useLayoutEffect(() => {
+    if (!dialog.current?.open) dialog.current?.showModal();
+  }, []);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (disabled) return;
+    const form = new FormData(event.currentTarget);
+    void action.run(async () => {
+      const start = String(form.get('start'));
+      const startsAt = start === initial.start ? original.startsAt : invitationStart(start, zone);
+      try {
+        await api(path, {
+          method: 'PATCH', body: { title: form.get('title'), location: form.get('location'), startsAt, original },
+        });
+      } catch (problem) {
+        const { status } = requestError(problem);
+        if (status === 404 || status === 409) {
+          setConflict(true);
+          refresh();
+        }
+        throw problem;
+      }
+      dialog.current?.close();
+      showSaveSuccess('Quick invite saved.');
+      refresh();
+    });
+  }
+
+  return <dialog className="dialog form-dialog" ref={element => { dialog.current = element; viewportRef(element); }}
+    aria-labelledby="edit-quick-invite-title" onClose={onClose} data-release-editing
+    onCancel={event => { if (action.pending) event.preventDefault(); }}>
+    <h2 id="edit-quick-invite-title">Edit quick invite</h2>
+    <form className="mt-4 grid gap-4" onSubmit={submit}>
+      {unavailable && !action.error && <p className="text-error" role="status">This invitation is no longer available to edit.</p>}
+      <QuickInviteFields zone={zone} disabled={action.pending} initial={initial} />
+      <Feedback action={action} className="empty:hidden" />
+      <div className="dialog-actions">
+        <Button variant="quiet" disabled={action.pending} onClick={() => dialog.current?.close()}>Cancel</Button>
+        <Button type="submit" disabled={disabled} pending={action.pending}>Save changes</Button>
+      </div>
+    </form>
+  </dialog>;
 }

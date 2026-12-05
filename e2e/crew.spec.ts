@@ -9691,7 +9691,7 @@ app('Meetups places content-width actions beside the title on desktop and below 
   await expect(summary).toHaveText('Plan something ahead, or see who’s free today.');
 });
 
-app('Quick invite invites the crew, supports private interest and manual DMs, and closes on cancellation', async ({ app, page, appBrowser }) => {
+app('Quick invite invites the crew, supports private interest and manual DMs, and closes on cancellation', async ({ app, page, context, appBrowser }) => {
   const api = `${app.origin}/api`;
   await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
   const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
@@ -9719,8 +9719,39 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
   await page.getByLabel('Start time').fill(start);
   await page.getByLabel('Location').fill('Corner Cafe');
   await page.getByRole('button', { name: 'Post invitation' }).click();
-  await expect(page.getByRole('heading', { name: 'Coffee in an hour?' })).toBeVisible();
+  const title = page.getByRole('heading', { name: 'Coffee in an hour?' });
+  await expect(title).toBeVisible();
   const invitation = page.url();
+  const back = page.getByRole('link', { name: '← Meetups' });
+  const edit = page.getByRole('button', { name: 'Edit quick invite' });
+  const cancel = page.getByRole('button', { name: 'Cancel invitation' });
+  const share = page.getByRole('button', { name: 'Share to Chat' });
+  const copy = page.getByRole('button', { name: 'Copy link' });
+  const details = page.getByRole('region', { name: 'Invitation details' });
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const backBounds = await boundingBox(back);
+    const editBounds = await boundingBox(edit);
+    const cancelBounds = await boundingBox(cancel);
+    expect(editBounds.x).toBeGreaterThan(backBounds.x + backBounds.width);
+    expect(cancelBounds.x).toBeGreaterThan(editBounds.x + editBounds.width);
+    expect(cancelBounds.y).toBeCloseTo(editBounds.y);
+    expect(cancelBounds.y + cancelBounds.height / 2).toBeCloseTo(backBounds.y + backBounds.height / 2);
+    expect(cancelBounds.y + cancelBounds.height).toBeLessThan((await boundingBox(title)).y);
+    expect(cancelBounds.width).toBeGreaterThanOrEqual(44);
+    expect(cancelBounds.height).toBeGreaterThanOrEqual(44);
+    expect(editBounds.width).toBeCloseTo(cancelBounds.width);
+    expect(editBounds.height).toBeCloseTo(cancelBounds.height);
+    expect((await boundingBox(share)).y).toBeCloseTo((await boundingBox(copy)).y);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await expect(details.getByText('Start time', { exact: true })).toBeVisible();
+  await expect(details.getByText('Corner Cafe')).toBeVisible();
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: app.origin });
+  await copy.click();
+  const toast = page.locator('.save-toast');
+  await expect(toast).toContainText('Quick invite link copied.');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(invitation);
 
   await viewer.goto(`${app.origin}/meetups`);
   const quickInvites = viewer.getByRole('region', { name: 'Quick invites', exact: true });
@@ -9729,6 +9760,7 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
   await expect(quickInvites.locator(plannedTitle)).toHaveCount(0);
   await expect(plannedMeetups.locator(plannedTitle)).toBeVisible();
   await quickInvites.getByRole('link', { name: /Coffee in an hour/ }).click();
+  await expect(viewer.getByRole('button', { name: 'Cancel invitation' })).toHaveCount(0);
   await expect(viewer.getByRole('link', { name: 'Message organizer' })).toHaveCount(0);
   await viewer.getByRole('button', { name: 'I’m interested' }).click();
   await expect(viewer.getByText('1 interested', { exact: true })).toBeVisible();
@@ -9747,7 +9779,7 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
   await page.reload();
   await expect(page.getByText('1 interested', { exact: true })).toBeVisible();
   await expect(page.getByText('Private Responder', { exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Cancel invitation' }).click();
+  await cancel.click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel invitation' }).click();
   await expect(page.getByRole('heading', { name: 'Invitation canceled' })).toBeVisible();
   await viewer.goto(invitation);
@@ -9775,6 +9807,71 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
   await viewer.clock.runFor(1);
   await expect(viewer.getByRole('heading', { name: 'Invitation closed' })).toBeVisible();
   await expect(interest).toHaveCount(0);
+});
+
+app('editing a quick invite updates a shared card and retains interest', async ({ app, page, appBrowser }) => {
+  const { origin } = app;
+  const api = `${origin}/api`;
+  await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+  const viewer = await appBrowser.newPage();
+  await createViewer(page, viewer, origin, 'edit-quick-guest', 'Edit Quick Guest');
+  const original = { title: 'Coffee in the park', startsAt: Date.now() + 3_600_000, location: 'The park' };
+  const created = await page.request.post(`${api}/spontaneous`, { data: { clientId: 'edit-quick', ...original } });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  await expect(await viewer.request.put(`${api}/spontaneous/${id}/interest`)).toBeOK();
+  await expect(await page.request.post(`${api}/chat/crew/messages`, { data: { clientId: 'share-edit-quick', quickInviteId: id } })).toBeOK();
+  await viewer.goto(`${origin}/chat`);
+  const card = viewer.locator('.chat-meetup-card');
+  await expect(card.getByRole('link', { name: original.title, exact: true })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Withdraw' })).toBeVisible();
+
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto(`${origin}/meetups/anyone-free/${id}`);
+  const edit = page.getByRole('button', { name: 'Edit quick invite' });
+  await edit.click();
+  const dialog = page.getByRole('dialog', { name: 'Edit quick invite' });
+  const title = dialog.getByLabel('Invitation', { exact: true });
+  const start = dialog.getByLabel('Start time', { exact: true });
+  const location = dialog.getByLabel('Location');
+  await expect(title).toHaveValue(original.title);
+  await expect(location).toHaveValue(original.location);
+  await expectKeyboardDialog(page, dialog, location);
+  const movedTo = await page.evaluate(() => {
+    const local = new Date(Date.now() + 7_200_000);
+    return new Date(local.getTime() - local.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  });
+  await title.fill('Coffee at the library');
+  await start.fill(movedTo);
+  await location.fill('Main Library');
+  const saved = page.waitForResponse(response => response.url() === `${api}/spontaneous/${id}` && response.request().method() === 'PATCH');
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  const response = await saved;
+  expect(response.ok()).toBe(true);
+  const updated = await response.json();
+  expect(updated.startsAt).not.toBe(original.startsAt);
+  await expect(dialog).toBeHidden();
+  await expect(edit).toBeFocused();
+  await expect(page.locator('.save-toast')).toContainText('Quick invite saved.');
+  await expect(page.getByRole('heading', { name: 'Coffee at the library' })).toBeVisible();
+  await expect(page.getByText('1 interested', { exact: true })).toBeVisible();
+  await expect(card.getByRole('link', { name: 'Coffee at the library' })).toBeVisible();
+  await expect(card.getByText('Main Library')).toBeVisible();
+  await expect(card.locator('time')).toHaveAttribute('datetime', new Date(updated.startsAt).toISOString());
+  await expect(card.getByRole('button', { name: 'Withdraw' })).toBeVisible();
+
+  await edit.click();
+  await title.fill('Unsaved change');
+  await expect(await page.request.patch(`${api}/spontaneous/${id}`, { data: {
+    title: updated.title, startsAt: updated.startsAt, location: 'South Library',
+    original: { title: updated.title, startsAt: updated.startsAt, location: updated.location },
+  } })).toBeOK();
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(dialog.getByText('This invitation changed. Close and reopen the editor to use the latest details.')).toBeVisible();
+  await expect(title).toHaveValue('Unsaved change');
+  await expect(dialog.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByText('South Library', { exact: true })).toBeVisible();
 });
 
 app('quick invites share from chat and invite details and respect live access and expiry', async ({ app, page, appBrowser }) => {

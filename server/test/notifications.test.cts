@@ -234,6 +234,107 @@ test('Anyone free delivery rechecks the invitation and boundaries after claim an
   await enqueue();
   await worker.deliverPending();
   assert.deepEqual(ttls, [45]);
+
+  ttls.length = 0;
+  await query(`UPDATE push_subscriptions SET categories = '["confirmed"]'`);
+  await query('INSERT INTO spontaneous_interests VALUES (1, 1)');
+  const updatePayload = { ...payload, title: 'Quick invite updated', tag: 'spontaneous-update-1' };
+  const enqueueUpdate = () => db.run(tx => queueNotification(tx, 1, 'confirmed', updatePayload, undefined, null, source));
+  for (const [change, restore] of [
+    ['DELETE FROM spontaneous_interests', 'INSERT INTO spontaneous_interests VALUES (1, 1)'],
+    ['INSERT INTO member_blocks VALUES (1, 2)', 'DELETE FROM member_blocks'],
+    [`UPDATE spontaneous_invitations SET starts_at = ${now}`, `UPDATE spontaneous_invitations SET starts_at = ${expiresAt}`],
+    ['UPDATE spontaneous_invitations SET canceled_at = 1', 'UPDATE spontaneous_invitations SET canceled_at = NULL'],
+  ]) {
+    await enqueueUpdate();
+    assert.deepEqual(await jobs(), [{ expires_at: expiresAt }]);
+    beforeDelivery = () => query(change);
+    await worker.deliverPending();
+    assert.deepEqual(ttls, [], change);
+    assert.deepEqual(await jobs(), [], change);
+    await query(restore);
+  }
+  beforeDelivery = undefined;
+  await enqueueUpdate();
+  await worker.deliverPending();
+  assert.deepEqual(ttls, [45]);
+  await query('UPDATE spontaneous_invitations SET canceled_at = 1');
+  t.mock.timers.setTime(expiresAt);
+  await enqueueUpdate();
+  assert.deepEqual(await jobs(), []);
+  await db.run(tx => queueNotification(tx, 1, 'confirmed', payload, undefined, null, { actorId: 2, spontaneousId: 1 }));
+  await worker.deliverPending();
+  assert.deepEqual(ttls, [45, 3600]);
+});
+
+test('shortening a quick invite updates a claim’s Web Push TTL without replaying an in-flight send', { timeout: 12_000 }, async t => {
+  const now = Date.parse('2027-01-01T18:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const app = await createApp(':memory:');
+  t.after(() => app.close());
+  await app.listen(0, '127.0.0.1');
+  await app.get(Notifications).onModuleDestroy();
+  const db = app.get(Database);
+  const [owner, recipient] = await seed(db);
+  const origin = await app.getUrl();
+  const device = subscription('quick-invite-shorten');
+  await db.run(tx => tx.query(`INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories, time_zone)
+    VALUES (?, 2, ?, ?, ?, '["invitation"]', 'UTC')`,
+  [device.endpoint, tokenHash(recipient), device.keys.p256dh, device.keys.auth]));
+  const request = (path: string, method: string, body?: unknown) => fetch(`${origin}/api/spontaneous${path}`, {
+    method, headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: `virtue_session=${owner}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const worker = new Notifications(db);
+  const keys = await worker.keys();
+  let holdClaim: (() => Promise<void>) | undefined;
+  let holdProvider: (() => Promise<void>) | undefined;
+  t.mock.method(worker, 'keys', async () => {
+    await holdClaim?.();
+    return keys;
+  });
+  const fetchApi = globalThis.fetch;
+  const ttls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (url.startsWith(origin + '/api/')) return fetchApi(url, init);
+    assert.equal(url, device.endpoint);
+    ttls.push(new Headers(init?.headers).get('ttl')!);
+    await holdProvider?.();
+    return new Response(null, { status: 201 });
+  });
+  for (const phase of ['claim', 'provider'] as const) {
+    await t.test(`shorten during ${phase}`, async () => {
+      t.mock.timers.setTime(now);
+      ttls.length = 0;
+      const original = { title: 'Meet outside', location: null, startsAt: now + 30 * 60_000 };
+      const created = await request('', 'POST', { ...original, clientId: phase });
+      assert.equal(created.status, 201);
+      const { id } = await created.json();
+      let signalBlocked!: () => void;
+      let resume!: () => void;
+      const blocked = new Promise<void>(resolve => { signalBlocked = resolve; });
+      const gate = new Promise<void>(resolve => { resume = resolve; });
+      const hold = async () => { signalBlocked(); await gate; };
+      holdClaim = phase === 'claim' ? hold : undefined;
+      holdProvider = phase === 'provider' ? hold : undefined;
+      const delivery = worker.deliverPending();
+      try {
+        await blocked;
+        assert.equal((await request(`/${id}`, 'PATCH', {
+          ...original, startsAt: now + 10 * 60_000, original,
+        })).status, 200);
+      } finally {
+        resume();
+        await delivery;
+      }
+      t.mock.timers.setTime(now + 5 * 60_000);
+      await worker.deliverPending();
+      const remaining = await db.run(tx => tx.query('SELECT id FROM push_jobs'));
+      assert.equal((await request(`/${id}/cancel`, 'POST')).status, 200);
+      assert.deepEqual(ttls, [phase === 'claim' ? '600' : '1800']);
+      assert.deepEqual(remaining, []);
+    });
+  }
 });
 
 test('native registration is explicit, session-bound, and revoked with its jobs', async t => {

@@ -643,6 +643,72 @@ test('Anyone free requires membership and creates an active invitation', async t
   }
 });
 
+test('quick invite edits preserve interest, enforce current details, and cap alerts at the new start', async t => {
+  const now = 1_800_000_000_000;
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const host = (await register(call, await invite(call, admin), 'edit-invite-host')).cookie;
+  const interested = (await register(call, await invite(call, admin), 'edit-invite-peer')).cookie;
+  const blocked = (await register(call, await invite(call, admin), 'edit-invite-blocked')).cookie;
+  const outbox = await pushOutbox(path, [host, interested, blocked], ['invitation', 'confirmed', 'rsvp']);
+  const original = { title: 'Original coffee', startsAt: now + 30 * minute, location: 'Original cafe' };
+  const result = await call('/spontaneous', { method: 'POST', cookie: host, body: { clientId: 'edit-invite', ...original } });
+  assert.equal(result.status, 201);
+  const endpoint = `/spontaneous/${result.data.id}` as const;
+  assert.equal((await call(`${endpoint}/interest`, { method: 'PUT', cookie: blocked })).status, 200);
+  assert.equal((await call(`${endpoint}/interest`, { method: 'PUT', cookie: interested })).status, 200);
+  assert.equal((await call('/me/blocks/2', { method: 'PUT', cookie: blocked, body: { ownerId: 4 } })).status, 204);
+  const patch = (body: unknown, cookie = host) => call(endpoint, { method: 'PATCH', cookie, body });
+  const moved = { title: 'Earlier coffee', startsAt: now + 3 * minute, location: 'Different cafe' };
+  const request = { ...moved, original };
+  assert.equal((await patch(request, interested)).status, 403);
+  for (const invalid of [{ startsAt: now }, { startsAt: now + day + 1 }, { location: 3 }, { title: '' }, { original: null }]) {
+    assert.equal((await patch({ ...request, ...invalid })).status, 400);
+  }
+  const noOp = await patch({ ...original, original });
+  assert.equal(noOp.status, 200);
+  assert.ok(!(await outbox()).some(job => job.category === 'confirmed'));
+  const changed = await patch(request);
+  assert.equal(changed.status, 200);
+  assert.equal(changed.data.status, 'active');
+  assert.deepEqual([changed.data.title, changed.data.startsAt, changed.data.location, changed.data.interestCount],
+    [moved.title, moved.startsAt, moved.location, 1]);
+  assert.equal((await patch(request)).status, 200);
+  assert.equal((await patch({ ...request, title: 'Stale write' })).status, 409);
+  const jobs = await outbox();
+  assert.ok(jobs.some(job => job.category === 'rsvp'));
+  assert.ok(jobs.some(job => job.category === 'invitation'));
+  assert.ok(jobs.every(job => job.expires_at <= moved.startsAt));
+  assert.deepEqual(jobs.filter(job => job.category === 'confirmed').map(job => [job.member_id, job.payload.title, job.payload.tag]),
+    [[3, 'Quick invite updated', `spontaneous-update-${changed.data.id}`]]);
+  assert.doesNotMatch(JSON.stringify(jobs), /Earlier coffee|Different cafe|Original cafe/);
+  const adminEdit = { ...moved, title: 'Admin update' };
+  assert.equal((await patch({ ...adminEdit, original: moved }, admin)).status, 200);
+  assert.equal((await outbox()).filter(job => job.category === 'confirmed').length, 1);
+  assert.equal((await call(`${endpoint}/cancel`, { method: 'POST', cookie: host })).status, 200);
+  assert.deepEqual((await outbox()).map(job => [job.member_id, job.payload.title, job.payload.tag]),
+    [[3, 'Quick invite canceled', `spontaneous-${changed.data.id}`]]);
+  assert.equal((await patch({ ...adminEdit, original: adminEdit }, admin)).status, 409);
+
+  const next = await call('/spontaneous', { method: 'POST', cookie: host, body: { clientId: 'expiring', ...moved } });
+  assert.equal(next.status, 201);
+  t.mock.timers.setTime(moved.startsAt);
+  assert.equal((await call(`/spontaneous/${next.data.id}`, {
+    method: 'PATCH', cookie: host, body: { ...original, original: moved },
+  })).status, 409);
+  const prior = { ...moved, startsAt: Date.now() + minute };
+  const latest = await call('/spontaneous', { method: 'POST', cookie: host, body: { clientId: 'extend', ...prior } });
+  assert.equal(latest.status, 201);
+  const latestPath = `/spontaneous/${latest.data.id}` as const;
+  assert.equal((await call(latestPath, {
+    method: 'PATCH', cookie: host, body: { ...prior, startsAt: prior.startsAt + minute, original: prior },
+  })).status, 200);
+  t.mock.timers.setTime(prior.startsAt);
+  const stale = await call(latestPath, { method: 'PATCH', cookie: host, body: { ...prior, title: 'Stale title', original: prior } });
+  assert.equal(stale.status, 409);
+  assert.match(errorMessage(stale.data), /Close and reopen the editor/);
+});
+
 async function pushOutbox(path: string, cookies: (string | undefined)[], categories: string[]) {
   const query = async <T,>(operation: (sql: EntityManager) => Promise<T>) => {
     const db = await openDatabase(path);

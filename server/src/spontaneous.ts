@@ -1,6 +1,6 @@
 import {
   BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode,
-  NotFoundException, Param, Post, Put, Req,
+  NotFoundException, Param, Patch, Post, Put, Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import type { EntityManager } from 'typeorm';
@@ -8,7 +8,7 @@ import { Accounts, type Member } from './auth';
 import { ChatNotices, requireCurrentMember } from './chat';
 import { id, object, trimmed } from './input';
 import { blockedPair } from './member-boundaries';
-import { queueNotification, type NotificationCategory } from './notifications';
+import { queueNotification, quickInviteUpdateTag, type NotificationCategory } from './notifications';
 import { day } from './schedule';
 
 interface Invitation {
@@ -49,6 +49,24 @@ function status(row: Invitation, now: number): 'active' | 'canceled' | 'expired'
   return row.canceled_at !== null ? 'canceled' : row.starts_at <= now ? 'expired' : 'active';
 }
 
+function invitationFields(input: Record<string, unknown>) {
+  const title = trimmed(input.title, 'Invitation', 120);
+  const location = input.location == null ? null : trimmed(input.location, 'Location', 120, 0) || null;
+  const { startsAt } = input;
+  if (typeof startsAt !== 'number' || !Number.isSafeInteger(startsAt)) {
+    throw new BadRequestException('Choose a start time in the next 24 hours.');
+  }
+  return { title, location, startsAt };
+}
+
+function requireInvitationWindow(startsAt: number, now: number) {
+  if (startsAt <= now || startsAt > now + day) throw new BadRequestException('Choose a start time in the next 24 hours.');
+}
+
+function matchesInvitation(input: Record<string, unknown>, row: Invitation) {
+  return input.title === row.title && input.location === row.location && input.startsAt === row.starts_at;
+}
+
 function activeDetails(row: Invitation, member: Member) {
   const isOrganizer = row.organizer_id === member.id;
   return {
@@ -84,12 +102,15 @@ const alerts = {
   invitation: ['New quick invite', 'Open Meetups to see a new invitation.'],
   rsvp: ['Quick invite interest updated', 'Open your invitation to see the latest interest.'],
   confirmed: ['Quick invite canceled', 'An invitation you were interested in was canceled.'],
-} satisfies Partial<Record<NotificationCategory, [string, string]>>;
+  update: ['Quick invite updated', 'Open Meetups to see the updated invitation.'],
+} as const;
 
-function notify(db: EntityManager, memberId: number, category: keyof typeof alerts, invitationId: number, actorId: number, expiresAt?: number) {
-  const [title, body] = alerts[category];
+function notify(db: EntityManager, memberId: number, kind: keyof typeof alerts, invitationId: number, actorId: number, expiresAt?: number) {
+  const [title, body] = alerts[kind];
+  const category: NotificationCategory = kind === 'update' ? 'confirmed' : kind;
   return queueNotification(db, memberId, category, {
-    title, body, url: `/meetups/anyone-free/${invitationId}`, tag: `spontaneous-${invitationId}`,
+    title, body, url: `/meetups/anyone-free/${invitationId}`,
+    tag: `${kind === 'update' ? quickInviteUpdateTag : 'spontaneous-'}${invitationId}`,
   }, undefined, null, { actorId, spontaneousId: invitationId, expiresAt });
 }
 
@@ -113,7 +134,7 @@ export class SpontaneousController {
       if (Object.keys(input).some(key => !['clientId', 'title', 'startsAt', 'location'].includes(key))) {
         throw new BadRequestException('Unknown invitation field.');
       }
-      const { clientId, startsAt } = input;
+      const { clientId } = input;
       if (typeof clientId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(clientId)) {
         throw new BadRequestException('Invalid invitation request ID.');
       }
@@ -122,11 +143,8 @@ export class SpontaneousController {
         'SELECT id FROM spontaneous_invitations WHERE organizer_id = ? AND client_id = ?', [member.id, clientId],
       );
       if (existing) return { data: await details(db, await invitation(db, member, existing.id), member, now), changed: false };
-      const title = trimmed(input.title, 'Invitation', 120);
-      const location = input.location == null ? null : trimmed(input.location, 'Location', 120, 0) || null;
-      if (typeof startsAt !== 'number' || !Number.isSafeInteger(startsAt) || startsAt <= now || startsAt > now + day) {
-        throw new BadRequestException('Choose a start time in the next 24 hours.');
-      }
+      const { title, location, startsAt } = invitationFields(input);
+      requireInvitationWindow(startsAt, now);
       const [created] = await db.query<{ id: number }[]>(`
         INSERT INTO spontaneous_invitations(organizer_id, client_id, title, location, starts_at, created_at)
         SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
@@ -150,6 +168,49 @@ export class SpontaneousController {
   get(@Req() request: Request, @Param('id') value: string) {
     return this.accounts.asMember(request, async (db, member) =>
       details(db, await invitation(db, member, id(value)), member, Date.now()));
+  }
+
+  @Patch(':id')
+  async edit(@Req() request: Request, @Param('id') value: string, @Body() raw: unknown) {
+    const { data, changed } = await this.accounts.asMember(request, async (db, member) => {
+      const row = await invitation(db, member, id(value));
+      if (row.organizer_id !== member.id && !member.is_admin) {
+        throw new ForbiddenException('Only the organizer or an administrator can edit this invitation.');
+      }
+      const now = Date.now();
+      if (status(row, now) !== 'active') throw new ConflictException('This invitation is closed.');
+      const input = object(raw);
+      const fields = ['title', 'startsAt', 'location'];
+      if (Object.keys(input).some(key => key !== 'original' && !fields.includes(key))) {
+        throw new BadRequestException('Unknown invitation field.');
+      }
+      if (fields.some(field => !(field in input))) throw new BadRequestException('Include the updated invitation details.');
+      const original = object(input.original);
+      if (Object.keys(original).length !== fields.length || fields.some(field => !(field in original))) {
+        throw new BadRequestException('Include the original invitation details.');
+      }
+      const next = invitationFields(input);
+      if (matchesInvitation(next, row)) return { data: await details(db, row, member, now), changed: false };
+      if (!matchesInvitation(original, row)) throw new ConflictException('This invitation changed. Close and reopen the editor to use the latest details.');
+
+      const { title, startsAt, location } = next;
+      requireInvitationWindow(startsAt, now);
+      await db.query('UPDATE spontaneous_invitations SET title = ?, starts_at = ?, location = ? WHERE id = ?',
+        [title, startsAt, location, row.id]);
+      await db.query("DELETE FROM push_jobs WHERE spontaneous_id = ? AND category = 'confirmed' AND tag = ?",
+        [row.id, `${quickInviteUpdateTag}${row.id}`]);
+      if (startsAt < row.starts_at) {
+        await db.query('UPDATE push_jobs SET expires_at = ? WHERE spontaneous_id = ? AND expires_at > ?',
+          [startsAt, row.id, startsAt]);
+      }
+      const recipients = await db.query<{ member_id: number }[]>(
+        'SELECT member_id FROM spontaneous_interests WHERE invitation_id = ? AND member_id <> ?', [row.id, member.id],
+      );
+      for (const recipient of recipients) await notify(db, recipient.member_id, 'update', row.id, row.organizer_id, startsAt);
+      return { data: await details(db, { ...row, title, location, starts_at: startsAt }, member, now), changed: true };
+    }, { transaction: true });
+    if (changed) await this.chatNotices.publishQuickInvitesChange();
+    return data;
   }
 
   @Put(':id/interest')
