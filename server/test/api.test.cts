@@ -632,6 +632,103 @@ test('Home shows recent public activity and keeps attendance and personal plans 
   assert.ok((await home(viewer)).feed.every(row => row.href !== '/crew/4'));
 });
 
+test('Home turns full announcements into plain-text excerpts and keeps the latest 30 rows within 30 days', async t => {
+  const now = Date.parse('2027-01-01T18:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const { call, admin } = await fixture(t);
+  let cookie = admin;
+  const announce = async (clientId: string, body: string) => {
+    const result = await call('/chat/announcements/messages', { method: 'POST', cookie, body: { clientId, body } });
+    assert.equal(result.status, 201);
+    assert.equal(result.data.body, body);
+    return `chat-${result.data.id}`;
+  };
+  const excerpts = async () => {
+    const result = await call('/home', { cookie });
+    assert.equal(result.status, 200);
+    return result.data.feed;
+  };
+
+  const plain = 'Crew update! Snacks & coffee. See the schedule, bring a mug, and enjoy *stars*. First item. Second item. Map';
+  const body = '## Crew **update**!\n\nSnacks &amp; coffee. See [the schedule][plan], bring a `mug`, and enjoy \\*stars\\*.\n\n' +
+    '- First item.\n- Second item.\n\n![Map](https://example.com/map.png) <span></span>\n\n[plan]: https://example.com/schedule';
+  const readable = await announce('home-readable', body);
+  const long = await announce('home-long', `## **${'🌱'.repeat(160)}!**`);
+  const original = await excerpts();
+  assert.equal(original.find(row => row.key === readable)?.detail, plain);
+  assert.equal(original.find(row => row.key === long)?.detail, `${'🌱'.repeat(160)}…`);
+  assert.equal(original.find(row => row.key === readable)?.href, '/chat/announcements');
+
+  t.mock.timers.setTime(now + 30 * day + 1);
+  cookie = required((await call('/auth/login', { method: 'POST', body: adminCredentials })).cookie);
+  const recent = await announce('home-recent', '**Still recent**');
+  assert.deepEqual((await excerpts()).map(row => row.key), [recent]);
+  const latest = [recent];
+  for (let i = 0; i < 31; i++) {
+    t.mock.timers.tick(1);
+    latest.unshift(await announce(`home-fill-${i}`, `Announcement ${i}`));
+  }
+  assert.deepEqual((await excerpts()).map(row => row.key), latest.slice(0, 30));
+});
+
+test('Home lists all visible upcoming meetups alongside the personal hero', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-01-01T18:00:00Z') });
+  const { call, admin, path } = await fixture(t);
+  const viewer = required((await register(call, await invite(call, admin), 'upcoming-viewer')).cookie);
+  const blocker = required((await register(call, await invite(call, admin), 'upcoming-blocker')).cookie);
+  const blocked = required((await register(call, await invite(call, admin), 'upcoming-blocked')).cookie);
+  const inactive = required((await register(call, await invite(call, admin), 'upcoming-inactive')).cookie);
+  const meetup = async (cookie: string, title: string, date: string, start?: string) => {
+    const result = await call('/meetups', { method: 'POST', cookie, body: {
+      title, startDate: date, endDate: date, durationMinutes: 60, start, acknowledgeAvailability: start ? true : undefined,
+    } });
+    assert.equal(result.status, 201, JSON.stringify(result.data));
+    return result.data.id;
+  };
+  const today = '2027-01-01';
+  const tomorrow = '2027-01-02';
+  const later = '2027-01-03';
+  await meetup(admin, 'Past plan', today, `${today}T19:00:00Z`);
+  const declined = await meetup(admin, 'Declined plan', today, `${today}T21:00:00Z`);
+  const pending = await meetup(admin, 'Pending response', today, `${today}T22:00:00Z`);
+  const attending = await meetup(admin, 'Attending', today, `${today}T23:00:00Z`);
+  const undated = await meetup(admin, 'Time TBD', tomorrow);
+  const own = await meetup(viewer, 'My meetup', later, `${later}T20:00:00Z`);
+  const noAnswer = await meetup(admin, 'No answer', later, `${later}T21:00:00Z`);
+  const canceled = await meetup(admin, 'Canceled', later);
+  await meetup(blocker, 'Organized by blocker', later);
+  await meetup(blocked, 'Organized by blocked member', later);
+  await meetup(inactive, 'Organized by inactive member', later);
+
+  assert.equal((await call(`/meetups/${canceled}`, { method: 'DELETE', cookie: admin })).status, 204);
+  assert.equal((await call('/me/blocks/2', { method: 'PUT', cookie: blocker, body: { ownerId: 3 } })).status, 204);
+  assert.equal((await call('/me/blocks/4', { method: 'PUT', cookie: viewer, body: { ownerId: 2 } })).status, 204);
+  const db = await openDatabase(path);
+  try {
+    // Keep an existing meetup row while testing the organizer visibility backstop.
+    await db.run(sql => sql.query('UPDATE members SET active = 0 WHERE id = 5'));
+  } finally {
+    await db.onApplicationShutdown();
+  }
+  assert.equal((await call(`/meetups/${attending}/confirm`, { method: 'POST', cookie: admin, body: {
+    proposalVersion: 1, meetingSpot: 'Library',
+  } })).status, 204);
+  for (const [id, answer] of [[declined, 'no'], [pending, 'maybe'], [attending, 'yes']] as const) {
+    assert.equal((await call(`/meetups/${id}/rsvp`, { method: 'POST', cookie: viewer, body: { proposalVersion: 1, answer } })).status, 204);
+  }
+  t.mock.timers.setTime(Date.parse(`${today}T20:00:00Z`));
+  const { status, data } = await call('/home', { cookie: viewer });
+  assert.equal(status, 200);
+  assert.deepEqual(data.upcoming.map(row => row.id), [attending, own]);
+  assert.equal(data.invitation, null);
+  assert.deepEqual(data.comingUp.map(row => row.id), [declined, pending, attending, undated, own, noAnswer]);
+  assert.deepEqual(data.comingUp.map(row => row.confirmed), [0, 0, 1, 0, 0, 0]);
+  assert.deepEqual(data.comingUp.find(row => row.id === undated), {
+    id: undated, title: 'Time TBD', start: null, confirmed: 0, startDate: tomorrow, endDate: tomorrow,
+    meetingSpot: null, meetupType: 'inPerson',
+  });
+});
+
 test('Anyone free requires membership and creates an active invitation', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
   const { call, admin, path } = await fixture(t, { pausePush: true });

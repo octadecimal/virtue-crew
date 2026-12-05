@@ -7,7 +7,7 @@ import { connectionReminders } from './connection-reminders';
 import { homeActivityWindow } from './home-meetup-changes';
 import type { HomeActivity, HomeDashboard, HomeMeetup } from './home-types';
 import { blockedPair } from './member-boundaries';
-import { legacyTimeZone, zonedDate } from './schedule';
+import { legacyTimeZone, utcDate, zonedDate, zonedTime } from './schedule';
 
 const visibleMembers = `WITH bounds(viewer, now, since) AS (VALUES (?, ?, ?)),
   visible AS (SELECT m.id, m.display_name, m.show_meetup_attendance, m.celebrate_sobriety_milestones, m.sobriety_date
@@ -21,8 +21,8 @@ const meetupChanges = `
   LEFT JOIN meetups m ON m.id = c.meetup_id CROSS JOIN bounds b
   WHERE c.changed_at BETWEEN b.since AND b.now`;
 
-function homeFeed(db: EntityManager, bounds: number[]) {
-  return db.query<HomeActivity[]>(`${visibleMembers},
+async function homeFeed(db: EntityManager, bounds: number[]) {
+  const feed = await db.query<HomeActivity[]>(`${visibleMembers},
     recent_yes AS (
       SELECT r.meetup_id, r.member_id, r.accepted_at AS stamp FROM meetup_rsvps r, bounds b
       WHERE r.accepted_at BETWEEN b.since AND b.now
@@ -46,8 +46,7 @@ function homeFeed(db: EntityManager, bounds: number[]) {
       c.created_at AS createdAt,
       CASE WHEN c.kind = 'member-joined' THEN author.display_name || ' joined the crew'
         WHEN c.announcement = 1 THEN author.display_name || ' posted an announcement' ELSE author.display_name || ' reached a sobriety milestone' END AS title,
-      CASE WHEN c.announcement = 1 AND trim(c.body) <> ''
-        THEN substr(trim(c.body), 1, 160) || CASE WHEN length(trim(c.body)) > 160 THEN '…' ELSE '' END END AS detail,
+      CASE WHEN c.announcement = 1 AND trim(c.body) <> '' THEN c.body END AS detail,
       CASE WHEN c.kind = 'member-joined' THEN '/crew/' || author.id
         WHEN c.announcement = 1 THEN '/chat/announcements' ELSE '/chat' END AS href
     FROM chat_messages c JOIN visible author ON author.id = c.sender_id CROSS JOIN bounds b
@@ -75,19 +74,33 @@ function homeFeed(db: EntityManager, bounds: number[]) {
     FROM activity_ideas i JOIN visible author ON author.id = i.author_id CROSS JOIN bounds b
     WHERE i.created_at BETWEEN b.since AND b.now
     ORDER BY createdAt DESC, key DESC LIMIT 30`, bounds);
+
+  if (feed.some(row => row.kind === 'announcement' && row.detail)) {
+    const { markdownPlainText } = await import('./chat-markdown.mjs');
+    for (const row of feed) {
+      if (row.kind !== 'announcement' || !row.detail) continue;
+      const detail = markdownPlainText(row.detail);
+      const characters = Array.from(detail);
+      row.detail = characters.length > 160 ? `${characters.slice(0, 160).join('')}…` : detail || null;
+    }
+  }
+  return feed;
 }
 
-function homeMeetups(db: EntityManager, bounds: number[], today: string, attending: boolean) {
+function homeMeetups(db: EntityManager, bounds: number[], today: string, scope: 'attending' | 'invited' | 'all') {
+  const filter = scope === 'attending' ? "AND (m.organizer_id = b.viewer OR r.answer = 'yes')" :
+    scope === 'invited' ? "AND (m.organizer_id <> b.viewer AND r.answer IS NOT 'no')" : '';
   return db.query<HomeMeetup[]>(`${visibleMembers}
     SELECT m.id, m.title, COALESCE(m.confirmed_start, m.proposed_start) AS start,
       m.confirmed_start IS NOT NULL AS confirmed, m.start_date AS startDate, m.end_date AS endDate,
       m.meeting_spot AS meetingSpot, m.meetup_type AS meetupType
     FROM meetups m JOIN visible organizer ON organizer.id = m.organizer_id CROSS JOIN bounds b
-    LEFT JOIN meetup_rsvps r ON r.meetup_id = m.id AND r.member_id = b.viewer AND r.proposal_version = m.proposal_version
-      AND COALESCE(m.confirmed_start, m.proposed_start) IS NOT NULL
+    ${scope === 'all' ? '' : `LEFT JOIN meetup_rsvps r ON r.meetup_id = m.id AND r.member_id = b.viewer
+      AND r.proposal_version = m.proposal_version AND COALESCE(m.confirmed_start, m.proposed_start) IS NOT NULL`}
     WHERE (start > b.now OR (start IS NULL AND m.end_date >= ?))
-      AND ${attending ? "(m.organizer_id = b.viewer OR r.answer = 'yes')" : "(m.organizer_id <> b.viewer AND r.answer IS NOT 'no')"}
-    ORDER BY start IS NULL, start, m.start_date, m.id LIMIT ${attending ? 4 : 1}`, [...bounds, today]);
+    ${filter}
+    ${scope === 'all' ? '' : `ORDER BY start IS NULL, start, m.start_date, m.id LIMIT ${scope === 'attending' ? 4 : 1}`}`,
+  [...bounds, today]);
 }
 
 @Controller('home')
@@ -100,15 +113,20 @@ export class HomeController {
       requireCurrentMember(request, member.id);
       const now = Date.now();
       const bounds = [member.id, now, now - homeActivityWindow];
-      const today = new Date(zonedDate(now, member.home_time_zone ?? legacyTimeZone)).toISOString().slice(0, 10);
+      const timeZone = member.home_time_zone ?? legacyTimeZone;
+      const today = new Date(zonedDate(now, timeZone)).toISOString().slice(0, 10);
       const feed = await homeFeed(db, bounds);
-      const upcoming = await homeMeetups(db, bounds, today, true);
-      const invitation = upcoming.length ? null : (await homeMeetups(db, bounds, today, false))[0] ?? null;
+      const upcoming = await homeMeetups(db, bounds, today, 'attending');
+      const invitation = upcoming.length ? null : (await homeMeetups(db, bounds, today, 'invited'))[0] ?? null;
+      const comingUp = (await homeMeetups(db, bounds, today, 'all'))
+        .map(meetup => ({ meetup, start: meetup.start ?? zonedTime(utcDate(meetup.startDate), timeZone) }))
+        .sort((a, b) => a.start - b.start || a.meetup.id - b.meetup.id)
+        .map(({ meetup }) => meetup);
       const attention = await db.query<HomeActivity[]>(`${visibleMembers} ${meetupChanges}
         AND EXISTS (SELECT 1 FROM home_meetup_change_recipients r WHERE r.change_id = c.id AND r.member_id = b.viewer)
         ORDER BY createdAt DESC, c.id DESC LIMIT 3`, bounds);
       const reminders = await connectionReminders(db, member.id, undefined, now);
-      return { feed, upcoming, invitation, attention, reminders };
+      return { feed, upcoming, invitation, comingUp, attention, reminders };
     });
   }
 }
