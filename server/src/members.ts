@@ -8,6 +8,7 @@ import { moderationReason, recordActivity, removalReason, searchActivity } from 
 import { activeAvailability, availableMembers, parseWeekly, parseWindows, partitionWeeklyRules, pruneAvailabilityExceptions } from './availability';
 import { Accounts, cookieName, cookieOptions, type ContactAudience, type LinkKind, type Member } from './auth';
 import { ChatNotices, hasAttendanceNotice } from './chat';
+import { connectionReminders, reminderDueAt, reminderNote, requireReminderMember } from './connection-reminders';
 import { newToken, tokenHash } from './credentials';
 import { deleteDailyRooms } from './daily';
 import { displayName, flag, id, object, trimmed } from './input';
@@ -312,6 +313,84 @@ export class MemberController {
     });
   }
 
+  @Get('me/connection-reminders')
+  @Header('Cache-Control', 'no-store')
+  listConnectionReminders(@Req() request: Request, @Query('peerId') peer: unknown) {
+    return this.accounts.asMember(request, (db, member) => {
+      requireReminderMember(request, member.id);
+      return connectionReminders(db, member.id, peer === undefined ? undefined : id(peer));
+    });
+  }
+
+  @Post('me/connection-reminders')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  createConnectionReminder(@Req() request: Request, @Body() raw: unknown) {
+    return this.accounts.asMember(request, async (db, member) => {
+      requireReminderMember(request, member.id);
+      const body = object(raw);
+      const peerId = await activePeer(db, member.id, body.peerId);
+      await requireOpenPair(db, member.id, peerId, 'Reminders are unavailable for this crew member.');
+      const [existing] = await connectionReminders(db, member.id, peerId);
+      if (existing) return { reminder: existing, created: false };
+      await db.query('INSERT INTO connection_reminders(owner_id, peer_id, due_at, note) VALUES (?, ?, ?, ?)',
+        [member.id, peerId, reminderDueAt(body.dueAt), body.note === undefined ? '' : reminderNote(body.note)]);
+      const [reminder] = await connectionReminders(db, member.id, peerId);
+      return { reminder, created: true };
+    }, { transaction: true });
+  }
+
+  @Patch('me/connection-reminders/:id')
+  @Header('Cache-Control', 'no-store')
+  editConnectionReminder(@Req() request: Request, @Param('id') value: string, @Body() raw: unknown) {
+    return this.accounts.asMember(request, async (db, member) => {
+      requireReminderMember(request, member.id);
+      const reminderId = id(value);
+      const [current] = await db.query<{ peer_id: number; due_at: number }[]>(
+        'SELECT peer_id, due_at FROM connection_reminders WHERE id = ? AND owner_id = ?', [reminderId, member.id],
+      );
+      if (!current) throw new NotFoundException('Reminder not found.');
+      await requireOpenPair(db, member.id, current.peer_id, 'Reminders are unavailable for this crew member.');
+      const body = object(raw);
+      const note = body.note === undefined ? null : reminderNote(body.note);
+      if (body.dueAt !== undefined && body.dueAt !== current.due_at) {
+        const dueAt = reminderDueAt(body.dueAt);
+        await db.query('DELETE FROM push_jobs WHERE connection_reminder_id = ?', [reminderId]);
+        await db.query('UPDATE connection_reminders SET due_at = ?, note = COALESCE(?, note), processed = 0 WHERE id = ?',
+          [dueAt, note, reminderId]);
+      } else if (note !== null) {
+        await db.query('UPDATE connection_reminders SET note = ? WHERE id = ?', [note, reminderId]);
+      }
+      const [reminder] = await connectionReminders(db, member.id, current.peer_id);
+      return reminder;
+    }, { transaction: true });
+  }
+
+  @Delete('me/connection-reminders/:id')
+  @HttpCode(204)
+  deleteConnectionReminder(@Req() request: Request, @Param('id') value: string) {
+    return this.removeConnectionReminder(request, value, false);
+  }
+
+  @Delete('me/connection-reminders/:id/dismiss')
+  @HttpCode(204)
+  dismissConnectionReminder(@Req() request: Request, @Param('id') value: string) {
+    return this.removeConnectionReminder(request, value, true);
+  }
+
+  private removeConnectionReminder(request: Request, value: string, dueOnly: boolean) {
+    return this.accounts.asMember(request, async (db, member) => {
+      requireReminderMember(request, member.id);
+      const reminderId = id(value);
+      const [reminder] = await db.query<{ due_at: number }[]>(
+        'SELECT due_at FROM connection_reminders WHERE id = ? AND owner_id = ?', [reminderId, member.id],
+      );
+      if (!reminder) throw new NotFoundException('Reminder not found.');
+      if (dueOnly && reminder.due_at > Date.now()) throw new ConflictException('This reminder is not due yet.');
+      await db.query('DELETE FROM connection_reminders WHERE id = ? AND owner_id = ?', [reminderId, member.id]);
+    }, { transaction: true });
+  }
+
   @Post('me/setup/start')
   @HttpCode(200)
   startScheduledSetup(@Req() request: Request) {
@@ -444,6 +523,8 @@ export class MemberController {
           WHERE (owner_id = ? AND member_id = ?) OR (owner_id = ? AND member_id = ?)`,
         [member.id, peerId, peerId, member.id]);
         await cancelBlockedNotifications(db, member.id, peerId);
+        await db.query(`DELETE FROM connection_reminders
+          WHERE (owner_id = ? AND peer_id = ?) OR (owner_id = ? AND peer_id = ?)`, [member.id, peerId, peerId, member.id]);
       } else {
         await db.query('DELETE FROM member_blocks WHERE owner_id = ? AND peer_id = ?', [member.id, peerId]);
       }
