@@ -1,11 +1,12 @@
-import { ChevronRight, Copy, Pencil, Share2, Trash2, Zap } from 'lucide-react';
+import { ChevronRight, Copy, MessageCircle, Pencil, Trash2, Zap } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { quickInviteCallDurationMinutes, type MeetupType } from '../../server/src/meetup-limits.ts';
+import { AddToCalendar } from './add-to-calendar';
 import { newClientId, requestError, requireJson, useAction, useResource, type ApiRequest } from './api';
 import type { AppContext } from './app-types';
 import { useDialogViewport } from './dialog-viewport';
-import { JoinVideoCall, MeetupTypeSelector, meetupTypeLabels } from './meetup-format';
+import { JoinVideoCall, MeetupTools, MeetupTypeSelector, meetupTypeLabels } from './meetup-format';
 import { nativeResume, urls } from './native';
 import { ShareToChatDialog } from './share-to-chat';
 import { deviceTimeZone, localTimestamp, zonedInput, zonedInstants } from './time';
@@ -218,6 +219,8 @@ function InvitationDetail({ id }: { id: string }) {
   useInvitationRefresh(refresh, active?.expiresAt, chat);
   const busy = refreshing || interest.pending || cancel.pending;
   const virtual = active?.meetupType === 'virtual';
+  const inviteUrl = active ? urls.share(`${quickInvitePath}/${active.id}`) : '';
+  const calendarDurationMinutes = virtual ? quickInviteCallDurationMinutes : 60;
 
   function change(action: typeof interest, route: string, method: string, confirmation: string) {
     void action.run(async () => {
@@ -280,42 +283,48 @@ function InvitationDetail({ id }: { id: string }) {
             ? <JoinVideoCall key={active.startsAt} api={api} path={detailPath} start={active.startsAt}
                 durationMinutes={quickInviteCallDurationMinutes} hint={quickInviteCallHint} disabled={busy} />
             : <p className="hint mt-2">Closes automatically at the start time.</p>}
+          {!active.isOrganizer && <section className="mt-4 border-t border-border pt-4" aria-label="Your response">
+            <div className="flex flex-wrap gap-2">
+              <Button variant={active.interested ? 'quiet' : 'primary'} disabled={busy} pending={interest.pending}
+                onClick={() => change(interest, 'interest', active.interested ? 'DELETE' : 'PUT',
+                  active.interested ? 'Interest withdrawn.' : 'Interest saved.')}>
+                {active.interested ? 'Withdraw' : 'I’m interested'}
+              </Button>
+              {active.interested && <MessageLink person={active.organizer} label="Message organizer" disabled={busy} />}
+            </div>
+            <Feedback action={interest} />
+          </section>}
+          <MeetupTools calendar={<>
+            <AddToCalendar title={active.title} start={active.startsAt} end={active.startsAt + calendarDurationMinutes * 60_000}
+              meetingSpot={virtual ? 'Virtual' : active.location} url={inviteUrl} />
+            {!virtual && <p className="hint mt-2">Your calendar reserves one hour. Confirm the duration with the organizer.</p>}
+          </>} shareActions={<>
+            <div className="grid gap-1">
+              <Button ref={shareButton} variant="meetup-action" aria-haspopup="dialog" disabled={busy} onClick={() => {
+                crew.refresh();
+                setSharing(true);
+              }}>
+                <MessageCircle size={14} aria-hidden="true" className="shrink-0" />Share to Chat
+              </Button>
+              <Button variant="meetup-action" disabled={busy || copyLink.pending} pending={copyLink.pending} onClick={() => copyLink.run(async () => {
+                try {
+                  await navigator.clipboard.writeText(inviteUrl);
+                } catch {
+                  throw new Error('Could not copy the link. Copy the URL from your browser’s address bar.');
+                }
+                showSaveSuccess('Quick invite link copied.');
+              })}>
+                <Copy size={14} aria-hidden="true" className="shrink-0" />Copy link
+              </Button>
+            </div>
+            <Feedback action={copyLink} className="mt-4 w-full empty:hidden" />
+          </>} />
         </section>
-        {!active.isOrganizer && <section className="mt-4" aria-label="Your response">
-          <div className="flex flex-wrap gap-2">
-            <Button variant={active.interested ? 'quiet' : 'primary'} disabled={busy} pending={interest.pending}
-              onClick={() => change(interest, 'interest', active.interested ? 'DELETE' : 'PUT',
-                active.interested ? 'Interest withdrawn.' : 'Interest saved.')}>
-              {active.interested ? 'Withdraw' : 'I’m interested'}
-            </Button>
-            {active.interested && <MessageLink person={active.organizer} label="Message organizer" disabled={busy} />}
-          </div>
-          <Feedback action={interest} />
-        </section>}
-        <div className="mt-3">
-          <div className="flex gap-1.5">
-            <Button ref={shareButton} variant="meetup-action" aria-haspopup="dialog" disabled={busy} onClick={() => {
-              crew.refresh();
-              setSharing(true);
-            }}>
-              <Share2 size={14} aria-hidden="true" className="shrink-0" />Share to Chat
-            </Button>
-            <Button variant="meetup-action" disabled={busy || copyLink.pending} pending={copyLink.pending} onClick={() => copyLink.run(async () => {
-              try {
-                await navigator.clipboard.writeText(urls.share(`${quickInvitePath}/${active.id}`));
-              } catch {
-                throw new Error('Could not copy the link. Copy the URL from your browser’s address bar.');
-              }
-              showSaveSuccess('Quick invite link copied.');
-            })}>
-              <Copy size={14} aria-hidden="true" className="shrink-0" />Copy link
-            </Button>
-          </div>
-          <Feedback action={copyLink} className="mt-4 w-full empty:hidden" />
-        </div>
         {sharing && <ShareToChatDialog attachment={{ quickInviteId: active.id }} onClose={() => {
           setSharing(false);
-          shareButton.current?.focus({ preventScroll: true });
+          const trigger = shareButton.current;
+          const disclosure = trigger?.closest('details');
+          (disclosure && !disclosure.open ? disclosure.querySelector('summary') : trigger)?.focus({ preventScroll: true });
         }} />}
         {active.roster && <section className="mt-6" aria-labelledby="interested-crew">
           <h2 id="interested-crew">Interested crew</h2>

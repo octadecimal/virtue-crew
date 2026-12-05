@@ -1,6 +1,6 @@
 import { useDialogViewport } from './dialog-viewport';
 import { useHookstate, type State } from '@hookstate/core';
-import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, Check, ChevronRight, HelpCircle, Clock, Copy, MessageCircle, Pencil, Plus, Share2, Trash2, X, Zap } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, Check, ChevronRight, HelpCircle, Clock, Copy, MessageCircle, Pencil, Plus, Trash2, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MutableRefObject, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -15,7 +15,7 @@ import { BioReminder } from './bio-reminder';
 import { InstallReminder, useInstallReminder } from './install-reminder';
 import type { Availability } from './free-time';
 import { MeetupFeedback } from './meetup-feedback';
-import { JoinVideoCall, MeetupTypeSelector, meetupTypeLabels } from './meetup-format';
+import { JoinVideoCall, MeetupTools, MeetupTypeSelector, meetupTypeLabels } from './meetup-format';
 import { ConfirmModeration, ModerationReason } from './moderation';
 import { MeetupWelcome, welcomeNoteLabel } from './meetup-welcome';
 import { isAndroid, nativeResume, urls } from './native';
@@ -1203,27 +1203,6 @@ function DetailRsvp({ meetup, resource }: { meetup: MeetupSummary; resource: Mee
     <h3 id="rsvp-question">Can you make it?</h3>
     <RsvpControls meetup={meetup} resource={resource} />
   </div>;
-}
-
-function MeetupTools({ calendar, shareActions }: { calendar?: ReactNode; shareActions: ReactNode }) {
-  return <footer className="meetup-tools">
-    {calendar && <details className="group min-w-0">
-      <summary>
-        <CalendarDays size={14} aria-hidden="true" className="shrink-0" />
-        Add to calendar
-        <ChevronRight size={14} aria-hidden="true" className="ml-auto shrink-0 group-open:rotate-90" />
-      </summary>
-      {calendar}
-    </details>}
-    <details className="group min-w-0">
-      <summary>
-        <Share2 size={14} aria-hidden="true" className="shrink-0" />
-        Share
-        <ChevronRight size={14} aria-hidden="true" className="ml-auto shrink-0 group-open:rotate-90" />
-      </summary>
-      {shareActions}
-    </details>
-  </footer>;
 }
 
 function ScheduleFit({ fits }: { fits: boolean | null }) {

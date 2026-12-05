@@ -1,4 +1,5 @@
-import { useEffect, useId, useState } from 'react';
+import { CalendarDays, ChevronRight, Share2 } from 'lucide-react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { virtualMeetupWindow, type MeetupType } from '../../server/src/meetup-limits.ts';
 import { requireJson, useAction, type ApiRequest } from './api';
@@ -7,6 +8,27 @@ import { openExternal } from './native';
 import { Button, Feedback } from './ui';
 
 export const meetupTypeLabels: Record<MeetupType, string> = { inPerson: 'In Person', virtual: 'Virtual' };
+
+export function MeetupTools({ calendar, shareActions }: { calendar?: ReactNode; shareActions: ReactNode }) {
+  return <footer className="meetup-tools">
+    {calendar && <details className="group min-w-0">
+      <summary>
+        <CalendarDays size={14} aria-hidden="true" className="shrink-0" />
+        Add to calendar
+        <ChevronRight size={14} aria-hidden="true" className="ml-auto shrink-0 group-open:rotate-90" />
+      </summary>
+      {calendar}
+    </details>}
+    <details className="group min-w-0">
+      <summary>
+        <Share2 size={14} aria-hidden="true" className="shrink-0" />
+        Share
+        <ChevronRight size={14} aria-hidden="true" className="ml-auto shrink-0 group-open:rotate-90" />
+      </summary>
+      {shareActions}
+    </details>
+  </footer>;
+}
 
 export function MeetupTypeSelector({ value, onChange, disabled }: {
   value: MeetupType; onChange: (type: MeetupType) => void; disabled?: boolean;
