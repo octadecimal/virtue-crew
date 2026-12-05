@@ -9148,22 +9148,23 @@ app('Anyone free invites the crew, supports private interest and manual DMs, and
   await viewer.goto(`${app.origin}/meetups`);
   await expect(viewer.getByRole('link', { name: /Coffee in an hour/ })).toHaveCount(0);
 
+  const now = Date.now();
+  const startsAt = now + 60_000;
   const next = await page.request.post(`${api}/spontaneous`, {
-    data: { clientId: 'deadline', title: 'Deadline invitation', startsAt: Date.now() + 60_000 },
+    data: { clientId: 'deadline', title: 'Deadline invitation', startsAt },
   });
   await expect(next).toBeOK();
   const { id } = await next.json();
-  const endpoint = `${api}/spontaneous/${id}`;
-  await viewer.route(endpoint, async route => {
-    const response = await route.fetch();
-    const invitation = await response.json();
-    await route.fulfill({ response, json: { ...invitation, startsAt: invitation.startsAt - 55_000 } });
-  });
+  await viewer.clock.install({ time: now });
+  await viewer.clock.pauseAt(startsAt - 5_000);
   await viewer.goto(`${app.origin}/meetups/anyone-free/${id}`);
-  await expect(viewer.getByRole('button', { name: 'I’m interested' })).toBeVisible();
-  const deadlineRefresh = viewer.waitForResponse(endpoint, { timeout: 8000 });
-  await deadlineRefresh;
+  const interest = viewer.getByRole('button', { name: 'I’m interested' });
+  await expect(interest).toBeEnabled();
+  await viewer.clock.runFor(4_999);
+  await expect(interest).toBeVisible();
+  await viewer.clock.runFor(1);
   await expect(viewer.getByRole('heading', { name: 'Invitation closed' })).toBeVisible();
+  await expect(interest).toHaveCount(0);
 });
 
 app('Anyone free refreshes open rosters after privacy and account changes', async ({ app, page, appBrowser }) => {
