@@ -221,7 +221,7 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
       {!onSave && (
         <div>
           <div className="form-actions mt-0">
-            <Button type="submit" form={editorFormId} disabled={save.pending} pending={save.pending}>Save free time</Button>
+            <Button type="submit" form={editorFormId} className="w-full" disabled={save.pending} pending={save.pending}>Save free time</Button>
           </div>
           <Feedback action={save} />
         </div>
