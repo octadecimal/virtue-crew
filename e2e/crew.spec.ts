@@ -1641,6 +1641,7 @@ app('meetup welcome shares arrival directions and arranges a private greeting on
   await attendee.goto(meetup);
   await expect(attendee.getByRole('heading', { name: noteHeading })).toBeVisible();
   await expect(attendee.getByText(directions)).toBeVisible();
+  await attendee.getByText('Add to calendar', { exact: true }).click();
   const calendar = await attendee.getByRole('link', { name: 'Download for Apple Calendar' }).getAttribute('href');
   expect(decodeURIComponent(calendar ?? '')).not.toContain(directions);
   await expect(attendee.getByText('Reply Yes to ask for a greeting or volunteer.')).toBeVisible();
@@ -1953,6 +1954,7 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   await using phone = await appBrowser.newPage({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 700 },
     storageState: await peer.storageState() });
   await phone.goto(meetupUrl);
+  await phone.getByText('Share', { exact: true }).tap();
   const shareBounds = await boundingBox(shareButton(phone));
   expect(shareBounds.x).toBeGreaterThanOrEqual(0);
   expect(shareBounds.x + shareBounds.width).toBeLessThanOrEqual(320);
@@ -2139,12 +2141,8 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   const detailYes = details.getByRole('button', { name: 'Yes', exact: true });
   await expect(detailYes).toHaveAttribute('aria-pressed', 'true');
   await expect(detailYes).toHaveText('Yes');
-  const detailStyle = await detailYes.evaluate(button => {
-    const { backgroundColor, color } = getComputedStyle(button);
-    return { backgroundColor, color };
-  });
-  await expect(option(0, 'Yes')).toHaveCSS('background-color', detailStyle.backgroundColor);
-  await expect(option(0, 'Yes')).toHaveCSS('color', detailStyle.color);
+  await expect(option(0, 'Yes')).toHaveCSS('background-color', 'rgb(143, 215, 163)');
+  await expect(option(0, 'Yes')).toHaveCSS('color', 'rgb(16, 16, 16)');
   await expect(option(0, 'Yes')).toHaveCSS('box-shadow', 'none');
 
   const conflict = 'The proposed time changed. Refresh and try again.';
@@ -8028,9 +8026,11 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
     await expect(await page.request.put(`${api}/me/availability`, {
       data: { weekly: [], windows: [{ start, end: `${date}T22:00:00.000Z` }] },
     })).toBeOK();
-    await expect(await page.request.post(`${api}/meetups`, {
+    const created = await page.request.post(`${api}/meetups`, {
       data: { title, startDate: date, endDate: date, durationMinutes: 60, start },
-    })).toBeOK();
+    });
+    await expect(created).toBeOK();
+    const { id } = await created.json();
     await viewer.goto(`${app.origin}/meetups`);
     const link = viewer.getByRole('link', { name: new RegExp(title) });
     const row = viewer.getByRole('listitem').filter({ has: link });
@@ -8050,33 +8050,49 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
     ]);
     const replyGroup = viewer.getByRole('group', { name: 'Can you make it?' });
     const card = viewer.getByRole('region').filter({ has: replyGroup });
+    await expect(card).toHaveCSS('border-top-color', 'rgb(59, 59, 59)');
     const cardBox = await boundingBox(card);
     const responsesBox = await boundingBox(viewer.getByRole('region', { name: 'Crew responses' }));
-    const main = viewer.getByRole('main');
-    const tools = [main.getByRole('link', { name: 'My Free Time', exact: true }),
-      main.getByRole('button', { name: 'Share to Chat', exact: true }),
-      main.getByRole('button', { name: 'Copy link', exact: true })];
-    for (const tool of tools) {
-      const box = await boundingBox(tool);
-      expect(box.y).toBeGreaterThanOrEqual(cardBox.y + cardBox.height);
-      expect(box.y + box.height).toBeLessThanOrEqual(responsesBox.y);
-      expect(box.height).toBeGreaterThanOrEqual(44);
-      await expect(tool).toHaveCSS('font-size', '11px');
-      await expect(tool).toHaveCSS('border-top-width', '0px');
-      await expect(tool).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      await expect(tool.locator('svg')).toHaveCSS('width', '14px');
-    }
+    const freeTime = viewer.getByRole('main').getByRole('link', { name: 'My Free Time', exact: true });
+    const freeTimeBox = await boundingBox(freeTime);
+    expect(freeTimeBox.y).toBeGreaterThanOrEqual(cardBox.y + cardBox.height);
+    expect(freeTimeBox.y + freeTimeBox.height).toBeLessThanOrEqual(responsesBox.y);
+    expect(freeTimeBox.height).toBeGreaterThanOrEqual(44);
+    const share = card.getByText('Share', { exact: true });
+    const shareBox = await boundingBox(share);
+    expect(shareBox.height).toBeGreaterThanOrEqual(44);
+    expect(shareBox.y).toBeGreaterThanOrEqual((await boundingBox(card.getByRole('status').filter({ hasText: 'Awaiting your reply' }))).y);
+    await expect(card.getByText('Add to calendar', { exact: true })).toHaveCount(0);
+    const shareToChat = card.getByRole('button', { name: 'Share to Chat' });
+    await expect(shareToChat).toBeHidden();
+    await share.press('Enter');
+    await expect(shareToChat.locator('svg[aria-hidden="true"]')).toBeVisible();
+    await shareToChat.click();
+    const dialog = viewer.getByRole('dialog', { name: 'Share to Chat' });
+    await expect(dialog.getByRole('combobox', { name: 'Conversation' })).toBeFocused();
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(shareToChat).toBeFocused();
+    const copy = card.getByRole('button', { name: 'Copy link' });
+    await expect(copy.locator('svg[aria-hidden="true"]')).toBeVisible();
+    await viewer.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: app.origin });
+    await copy.click();
+    const toast = viewer.locator('.save-toast');
+    await expect(toast).toContainText('Meetup link copied.');
+    expect(await viewer.evaluate(() => navigator.clipboard.readText())).toBe(`${app.origin}/meetups/${id}`);
+    await toast.getByRole('button', { name: 'Dismiss notification' }).click();
+    await viewer.evaluate(() => {
+      navigator.clipboard.writeText = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); };
+    });
+    await copy.click();
+    await expect(card.getByText(/Copy the URL from your browser’s address bar/)).toBeVisible();
+    await share.press('Space');
     const groupBox = await boundingBox(replyGroup);
     let previousRight = groupBox.x;
     let buttonWidth: number | undefined;
-    const replyColors = [
-      ['Yes', 'rgb(143, 215, 163)'],
-      ['Maybe', 'rgb(246, 202, 122)'],
-      ['No', 'rgb(255, 171, 159)'],
-    ];
+    const replies = ['Yes', 'Maybe', 'No'];
     const neutralBackground = 'rgb(28, 28, 28)';
     const neutralText = 'rgb(240, 240, 240)';
-    for (const [label] of replyColors) {
+    for (const label of replies) {
       const button = replyGroup.getByRole('button', { name: label, exact: true });
       await expect(button.getByText(label, { exact: true })).toBeVisible();
       await expect(button.locator('svg')).toBeVisible();
@@ -8095,13 +8111,14 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
     expect(previousRight).toBeCloseTo(groupBox.x + groupBox.width, 1);
     await viewer.getByRole('link', { name: '← Meetups', exact: true }).click();
 
-    for (const [label, color] of replyColors) {
+    for (const label of replies) {
       await link.click();
       const reply = viewer.getByRole('button', { name: label, exact: true });
       await expect(reply).toHaveAttribute('aria-pressed', 'false');
       await reply.click();
       await expect(reply).toHaveAttribute('aria-pressed', 'true');
-      await expect(reply).toHaveCSS('background-color', color);
+      await expect(reply).toHaveCSS('background-color', label === 'Yes' ? 'rgb(143, 215, 163)'
+        : label === 'Maybe' ? 'rgb(246, 202, 122)' : 'rgb(255, 171, 159)');
       await expect(reply).toHaveCSS('color', 'rgb(16, 16, 16)');
       const unselected = replyGroup.getByRole('button', { pressed: false });
       await expect(unselected).toHaveCount(2);
@@ -8125,7 +8142,21 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
     const source = new URL(viewer.url()).pathname.split('/').pop();
     const no = viewer.getByRole('button', { name: 'No', exact: true });
     await expect(no).toHaveAttribute('aria-pressed', 'true');
-    await no.press('Space');
+    const size = await controlSize(no);
+    const releaseReply = Promise.withResolvers<void>();
+    await viewer.route(`${api}/meetups/${id}/rsvp`, async route => {
+      await releaseReply.promise;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await no.press('Space');
+      await expect(no.locator('.pending-spinner')).toBeVisible();
+      await expect(no).toHaveCSS('color', 'rgba(0, 0, 0, 0)');
+      await expect(replyGroup.getByRole('button', { name: 'Yes' })).toBeDisabled();
+      expect(await controlSize(no)).toEqual(size);
+    } finally {
+      releaseReply.resolve();
+    }
     await expect(no).toHaveAttribute('aria-pressed', 'false');
     for (const button of await replyGroup.getByRole('button').all()) {
       await expect(button).toHaveCSS('background-color', neutralBackground);
@@ -8138,6 +8169,44 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
     await expect(viewer.getByRole('alert')).toContainText('Only the organizer or an administrator can duplicate this meetup');
     await viewer.goto(`${app.origin}/meetups/new?duplicate=${source}&again=1`);
     await expect(viewer.getByRole('alert')).toContainText('Only the organizer or an administrator can duplicate this meetup');
+
+    await expect(await page.request.post(`${api}/meetups/${id}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
+    await viewer.goto(`${app.origin}/meetups/${id}`);
+    const calendar = card.getByText('Add to calendar', { exact: true });
+    const dateHeading = await boundingBox(card.getByRole('heading', { level: 2 }));
+    expect(dateHeading.y).toBeLessThan((await boundingBox(replyGroup)).y);
+    expect((await boundingBox(replyGroup)).y).toBeLessThan((await boundingBox(calendar)).y);
+    const google = card.getByRole('link', { name: 'Add to Google Calendar' });
+    const apple = card.getByRole('link', { name: 'Download for Apple Calendar' });
+    await expect(google).toBeHidden();
+    await expect(apple).toBeHidden();
+    await calendar.click();
+    await expect(google).toHaveAttribute('href', /^https:\/\/calendar\.google\.com\/calendar\/render\?/);
+    await expect(google.locator('svg[aria-hidden="true"]')).toBeVisible();
+    await expect(apple.locator('svg[aria-hidden="true"]')).toBeVisible();
+    await share.click();
+    const actionIcons = await Promise.all([
+      calendar.locator('svg').first(), share.locator('svg').first(), google.locator('svg'),
+      apple.locator('svg'), shareToChat.locator('svg'), copy.locator('svg'),
+    ].map(icon => icon.innerHTML()));
+    expect(new Set(actionIcons).size).toBe(actionIcons.length);
+    const file = viewer.waitForEvent('download');
+    await apple.click();
+    const download = await file;
+    expect(download.suggestedFilename()).toBe('meetup.ics');
+    expect(await readFile(await download.path(), 'utf8')).toContain(`SUMMARY:${title}`);
+    const organizerUrl = `${app.origin}/meetups/${id}`;
+    await page.goto(organizerUrl);
+    await expect(page.getByRole('link', { name: 'Add to Google Calendar' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Share to Chat' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Reschedule meetup' })).toBeVisible();
+
+    app.completeMeetup(id);
+    await viewer.reload();
+    await expect(viewer.getByRole('heading', { name: title })).toBeVisible();
+    await expect(replyGroup).toHaveCount(0);
+    await expect(viewer.getByText('Add to calendar', { exact: true })).toHaveCount(1);
+    await expect(viewer.getByText('Share', { exact: true })).toHaveCount(1);
   } finally {
     await viewer.close();
   }
@@ -9093,6 +9162,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await confirmation.getByRole('button', { name: 'Confirm this time', exact: true }).click();
     await expect(member.getByText('Coffee shop patio', { exact: true })).toBeVisible();
     await expect(meetupDescription).toBeVisible();
+    await member.getByText('Add to calendar', { exact: true }).click();
     await expect(member.getByRole('link', { name: 'Add to Google Calendar', exact: true })).toBeVisible();
     await expect(memberList.getByRole('heading', { name: 'Next Confirmed Meetup', exact: true })).toBeVisible();
     await expect(memberList.getByRole('heading', { name: 'Upcoming Meetups', exact: true })).toHaveCount(0);
@@ -9276,6 +9346,7 @@ app('creators can reschedule confirmed meetups and admins can edit their details
     await expect(adminEdit.getByLabel('Date', { exact: true })).toHaveCount(0);
     await adminEdit.getByRole('button', { name: 'Cancel' }).click();
     await expect(adminEdit).toBeHidden();
+    await page.getByText('Add to calendar', { exact: true }).click();
     await expect(page.getByRole('link', { name: 'Add to Google Calendar' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Reschedule meetup' })).toHaveCount(0);
     await creator.getByRole('button', { name: 'Reschedule meetup' }).click();
