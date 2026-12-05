@@ -1,0 +1,216 @@
+import { Fragment, useCallback, useEffect, useId, useState } from 'react';
+import { Link, useOutletContext } from 'react-router-dom';
+import { requireJson, useAction, useResource, type ApiRequest } from './api';
+import type { AppContext, CrewMember } from './app-types';
+import { nativeResume } from './native';
+import { useNotifications } from './notifications';
+import { deviceTimeZone, localTimestamp, zonedInput, zonedInstants } from './time';
+import { Button, ConfirmAction, Feedback, Loading, RequestError, Spinner } from './ui';
+
+export const myRemindersPath = '/crew/my-reminders';
+const endpoint = '/me/connection-reminders';
+const headers = (viewerId: number) => ({ 'X-Reminder-Member-Id': String(viewerId) });
+const week = 7 * 24 * 60 * 60 * 1000;
+const inputValue = (dueAt: number, zone: string) => {
+  const { date, time } = zonedInput(dueAt, zone);
+  return `${date}T${time}`;
+};
+
+type ReminderPeer = Pick<CrewMember, 'id' | 'displayName' | 'blocked'>;
+type Reminder = { id: number; peerId: number; displayName: string; dueAt: number; note: string };
+type ReminderAccess = { api: ApiRequest; viewerId: number; showSaveSuccess: AppContext['showSaveSuccess'] };
+
+export function RemindToConnect({ person, ...access }: ReminderAccess & { person: ReminderPeer }) {
+  if (person.id === access.viewerId || person.blocked) return null;
+  return <ProfileReminder key={`${access.viewerId}:${person.id}`} person={person} {...access} />;
+}
+
+function ProfileReminder({ person, ...access }: ReminderAccess & { person: ReminderPeer }) {
+  const [open, setOpen] = useState(false);
+  const [existing, setExisting] = useState<Reminder>();
+  const read = useAction();
+  return <>
+    <Button variant="quiet" className="mt-4 w-full" aria-busy={read.pending} disabled={open || read.pending}
+      onClick={() => read.run(async () => {
+        const reminders = requireJson(await access.api<Reminder[]>(`${endpoint}?peerId=${person.id}`, {
+          headers: headers(access.viewerId),
+        }));
+        setExisting(reminders[0]);
+        setOpen(true);
+      })}>Remind me to connect <BusySlot pending={read.pending} /></Button>
+    <Feedback action={read} />
+    {open && <ReminderForm key={existing?.id ?? 'new'} {...access} peerId={person.id} displayName={person.displayName}
+      reminder={existing} onClose={() => setOpen(false)} onExisting={setExisting} />}
+  </>;
+}
+
+function ReminderForm({ api, viewerId, showSaveSuccess, peerId, displayName, reminder, onClose, onExisting, disabled }: ReminderAccess & {
+  peerId: number; displayName: string; reminder?: Reminder; onClose: () => void;
+  onExisting?: (reminder: Reminder) => void; disabled?: boolean;
+}) {
+  const heading = useId();
+  const save = useAction();
+  const [zone] = useState(deviceTimeZone);
+  const [defaultDue] = useState(() => Math.floor((Date.now() + week) / 60_000) * 60_000);
+  const [initial] = useState(() => inputValue(reminder?.dueAt ?? defaultDue, zone));
+  const [local, setLocal] = useState(initial);
+  const originalChoice = new Date(Math.floor((reminder?.dueAt ?? defaultDue) / 60_000) * 60_000).toISOString();
+  const [choice, setChoice] = useState(originalChoice);
+  const [note, setNote] = useState(reminder?.note ?? '');
+  const notifications = useNotifications(api, viewerId, showSaveSuccess);
+  const status = notifications.unavailable || notifications.permissionWarning ? 'Device alerts are unavailable.'
+    : notifications.loading || notifications.loadError ? 'Device alert status is unavailable right now.'
+      : notifications.categories.includes('connection-reminder') ? 'Device alerts are enabled. Pause and Quiet Hours still apply.'
+        : 'Personal connection alerts are off on this device.';
+  const unchanged = reminder && local === initial && choice === originalChoice;
+  const [date, time] = local.split('T');
+  const options = local ? zonedInstants(date, time, zone) : [];
+  const dueAt = unchanged ? reminder.dueAt : Date.parse(choice || (options.length === 1 ? options[0] : ''));
+  const dateError = unchanged ? '' : !local ? 'Choose a date and time.'
+    : !options.length ? 'This local time does not exist. Choose another time.'
+      : options.length > 1 && !choice ? 'This local time occurs twice. Choose which occurrence you want.'
+        : dueAt <= Date.now() ? 'Choose a future date and time.' : '';
+
+  return (
+    <form className="panel mt-4 space-y-3" aria-labelledby={heading} onSubmit={event => {
+      event.preventDefault();
+      if (disabled || dateError) return;
+      void save.run(async () => {
+        const options = { headers: headers(viewerId), body: { note, ...(unchanged ? {} : { dueAt }) } };
+        if (reminder) await api(`${endpoint}/${reminder.id}`, { method: 'PATCH', ...options });
+        else {
+          const result = requireJson(await api<{ reminder: Reminder; created: boolean }>(endpoint, {
+            ...options, method: 'POST', body: { ...options.body, peerId },
+          }));
+          if (!result.created) {
+            onExisting?.(result.reminder);
+            return;
+          }
+        }
+        onClose();
+        showSaveSuccess('Reminder saved.');
+      });
+    }}>
+      <h3 id={heading} className="font-semibold">{reminder ? 'Edit reminder' : 'New reminder'} for {displayName}</h3>
+      <p className="text-sm text-muted">Only you can see this reminder and its note. {displayName} won’t see it or be notified.</p>
+      <label className="block">
+        <span>Due date and time <span className="text-muted">({zone})</span></span>
+        <input className="control mt-1" type="datetime-local" required value={local} disabled={save.pending}
+          onChange={event => { setLocal(event.target.value); setChoice(''); }} />
+      </label>
+      {options.length > 1 && <label className="block">
+        <span>Time occurrence</span>
+        <select className="control mt-1" value={choice} onChange={event => setChoice(event.target.value)} disabled={save.pending}>
+          <option value="">Choose an occurrence</option>
+          {options.map((instant, index) => <option key={instant} value={instant}>
+            {index === 0 ? 'First' : 'Second'} · {localTimestamp(instant, { timeZone: zone })}
+          </option>)}
+        </select>
+      </label>}
+      {dateError ? <p className="text-error text-sm" role="status">{dateError}</p>
+        : <p className="text-sm text-muted">{localTimestamp(dueAt, { showWeekday: true, timeZone: zone })}</p>}
+      <label className="block">
+        <span>Private note (optional)</span>
+        <textarea className="control mt-1" rows={3} maxLength={240} value={note} disabled={save.pending}
+          onChange={event => setNote(event.target.value)} />
+      </label>
+      <p className="text-sm text-muted">{status} <Link className="text-link" to="/profile#notifications">Notification settings</Link></p>
+      <p className="text-sm text-muted">Paused notifications and Quiet Hours skip alerts. Your reminder stays in My Reminders until you remove it.</p>
+      <Feedback action={save} />
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={disabled || save.pending || Boolean(dateError)} aria-busy={save.pending}>
+          Save reminder <BusySlot pending={save.pending} />
+        </Button>
+        <Button variant="quiet" disabled={save.pending} onClick={onClose}>Cancel</Button>
+      </div>
+    </form>
+  );
+}
+
+function BusySlot({ pending }: { pending: boolean }) {
+  return <span className="inline-flex w-4 shrink-0">{pending && <Spinner />}</span>;
+}
+
+export function MyReminders() {
+  const { api, member, chat, showSaveSuccess } = useOutletContext<AppContext>();
+  const viewerId = member.id;
+  const read = useCallback((path: string, options: { signal?: AbortSignal | null }) =>
+    api<Reminder[]>(path, { ...options, headers: headers(viewerId) }), [api, viewerId]);
+  const { data, error, refresh, refreshing } = useResource<Reminder[]>(endpoint, read);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const update = () => { setNow(Date.now()); refresh(); };
+    window.addEventListener('focus', update);
+    window.addEventListener(nativeResume, update);
+    chat.updates.addEventListener('boundaries', update);
+    return () => {
+      window.removeEventListener('focus', update);
+      window.removeEventListener(nativeResume, update);
+      chat.updates.removeEventListener('boundaries', update);
+    };
+  }, [refresh, chat.updates]);
+  const next = data?.find(reminder => reminder.dueAt > now)?.dueAt;
+  useEffect(() => {
+    if (next === undefined) return;
+    const timeout = setTimeout(() => setNow(Date.now()), Math.max(0, Math.min(next - Date.now(), 2 ** 31 - 1)));
+    return () => clearTimeout(timeout);
+  }, [next, now]);
+  const access = { api, viewerId, showSaveSuccess };
+  return <section className="space-y-4" aria-labelledby="my-reminders-heading">
+    <h2 id="my-reminders-heading" className="flex items-center gap-2">My Reminders
+      <BusySlot pending={refreshing && Boolean(data)} />
+    </h2>
+    <p className="text-sm text-muted">Private to you. Dismissing a reminder permanently removes it and its note.</p>
+    {error ? <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError> : !data ? <Loading /> : !data.length
+      ? <p className="panel">You have no reminders. <Link className="text-link" to="/crew">Find someone in the Crew directory</Link> to get started.</p>
+      : data.map((reminder, index) => {
+        const due = reminder.dueAt <= now;
+        const startsGroup = index === 0 || (!due && data[index - 1].dueAt <= now);
+        return <Fragment key={reminder.id}>
+          {startsGroup && <h3 className="font-semibold">{due ? 'Due' : 'Upcoming'}</h3>}
+          <ReminderCard {...access} reminder={reminder} due={due} refreshing={refreshing} refresh={refresh} />
+        </Fragment>;
+      })}
+  </section>;
+}
+
+function ReminderCard({ reminder, due, refreshing, refresh, ...access }: ReminderAccess & {
+  reminder: Reminder; due: boolean; refreshing: boolean; refresh: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [removal, setRemoval] = useState<'dismiss' | 'delete'>();
+  const action = useAction();
+  const disabled = refreshing || action.pending;
+  const close = () => { setEditing(false); refresh(); };
+  function remove(kind: 'dismiss' | 'delete') {
+    setRemoval(kind);
+    void action.run(async () => {
+      await access.api(`${endpoint}/${reminder.id}${kind === 'dismiss' ? '/dismiss' : ''}`, {
+        method: 'DELETE', headers: headers(access.viewerId),
+      });
+      refresh();
+      access.showSaveSuccess(kind === 'dismiss' ? 'Reminder dismissed.' : 'Reminder deleted.');
+    });
+  }
+
+  return <article className="panel space-y-3">
+    <h4 className="font-semibold">Check in with {reminder.displayName}</h4>
+    <time className="block text-sm text-muted" dateTime={new Date(reminder.dueAt).toISOString()}>{localTimestamp(reminder.dueAt)}</time>
+    {reminder.note && <p className="whitespace-pre-wrap break-words">{reminder.note}</p>}
+    {editing ? <ReminderForm {...access} peerId={reminder.peerId} displayName={reminder.displayName} reminder={reminder}
+      disabled={refreshing} onClose={close} /> : <div className="flex flex-wrap gap-2">
+      {due && <>
+        {disabled ? <Button disabled>Message</Button> : <Link className="button primary" to={`/chat/dm/${reminder.peerId}`}>Message</Link>}
+        <Button variant="quiet" disabled={disabled} aria-busy={action.pending && removal === 'dismiss'} onClick={() => remove('dismiss')}>
+          Dismiss <BusySlot pending={action.pending && removal === 'dismiss'} />
+        </Button>
+      </>}
+      <Button variant="quiet" disabled={disabled} onClick={() => setEditing(true)}>Edit</Button>
+      <ConfirmAction title="Delete reminder?" description="This permanently deletes the reminder and its private note."
+        action={action} disabled={disabled} pending={false} confirmLabel="Delete" confirmVariant="danger" onConfirm={() => remove('delete')}>
+        Delete <BusySlot pending={action.pending && removal === 'delete'} />
+      </ConfirmAction>
+    </div>}
+    <Feedback action={action} />
+  </article>;
+}

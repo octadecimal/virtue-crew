@@ -6,6 +6,7 @@ import type { Request, Response } from 'express';
 import type { IncomingMessage } from 'node:http';
 import type { EntityManager } from 'typeorm';
 import { recordActivity } from './admin-activity';
+import { settleConnectionReminders } from './connection-reminders';
 import { hashPassword, newToken, tokenHash, tokenPattern, verifyPassword } from './credentials';
 import { deleteDailyRooms } from './daily';
 import { Database } from './database';
@@ -376,10 +377,13 @@ export class AuthController {
       await db.query(`UPDATE members SET last_active_at = ? WHERE id = ?
         AND COALESCE(last_active_at, last_login_at, 0) <= ?`, [now, member.id, now - minute]);
       if (timeZone) {
+        const [changed] = await db.query('SELECT id FROM push_subscriptions WHERE session_hash = ? AND time_zone <> ?',
+          [sessionHash(request), timeZone]);
+        if (changed) await settleConnectionReminders(db, now);
         await db.query('UPDATE push_subscriptions SET time_zone = ? WHERE session_hash = ? AND time_zone <> ?',
           [timeZone, sessionHash(request), timeZone]);
       }
-    });
+    }, { transaction: true });
   }
 
   @Get('links/:token')

@@ -4,6 +4,7 @@ import { Link, type LinkProps } from 'react-router-dom';
 import { requireJson, useAction, useResource } from './api';
 import type { ApiRequest } from './api';
 import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
+import { RemindToConnect } from './connection-reminders';
 import { sobrietyDuration } from './time';
 import { Avatar, Button, ConfirmAction, Feedback, Loading, RequestError, SaveToast, Setting, type useSaveToast } from './ui';
 
@@ -114,7 +115,7 @@ export function BlockMember({ peerId, state, viewerId, api, refresh, showSaveSuc
     <ConfirmAction title={unblocking ? 'Unblock Member?' : 'Block Member?'} action={action} confirmLabel={label}
       description={unblocking
         ? 'Any contact details shared with Everyone become visible again when neither person has a block in place. Selected sharing removed by the block must be set up again.'
-        : 'Neither of you will be able to send or edit private messages, add private reactions, or see each other’s contact details and call availability. Selected contact sharing is removed in both directions. You can still see your message history and each other’s posts in Crew Chat and Announcements.'}
+        : 'Neither of you will be able to send or edit private messages, add private reactions, or see each other’s contact details and call availability. Blocking removes selected contact sharing and any personal connection reminders between you, including their notes. You can still see your message history and each other’s posts in Crew Chat and Announcements.'}
       onConfirm={() => action.run(async () => {
         await api(`/me/blocks/${peerId}`, { method: unblocking ? 'DELETE' : 'PUT', body: { ownerId: viewerId } });
         refresh();
@@ -202,6 +203,7 @@ export function CrewProfileDialog({ author, api, viewerId, peerId, setMember, up
             if (String(profile.id) === peerId) event.preventDefault();
             dialog.current?.close();
           }} />
+          <RemindToConnect person={profile} viewerId={viewerId} api={api} showSaveSuccess={showSaveSuccess} />
           <CrewProfileDetails person={profile} heading="h3" api={api} viewerId={viewerId} setMember={setMember}
             refresh={refresh} refreshing={refreshing} showSaveSuccess={showSaveSuccess} />
         </>
