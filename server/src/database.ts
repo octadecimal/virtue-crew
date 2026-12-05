@@ -24,6 +24,7 @@ import {
   MemberAvailabilityExceptions1760000000032, ChatAttendanceNotices1760000000033,
   ActivityIdeas1760000000034, MeetupFeedback1760000000034, MeetupPhotos1760000000034,
   MeetupPhotoReports1760000000035, MeetupWelcome1760000000035,
+  ConnectionReminders1760000000036,
 } from './migration';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
 import { inQuietHours } from './schedule';
@@ -92,6 +93,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       MemberAvailabilityExceptions1760000000032, ChatAttendanceNotices1760000000033,
       ActivityIdeas1760000000034, MeetupFeedback1760000000034, MeetupPhotos1760000000034,
       MeetupPhotoReports1760000000035, MeetupWelcome1760000000035,
+      ConnectionReminders1760000000036,
     ],
     migrationsRun: true,
   });

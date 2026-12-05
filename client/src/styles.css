@@ -856,6 +856,43 @@
     @apply shrink-0;
   }
 
+  .reminder-form {
+    @apply grid min-w-0 gap-4 rounded-xl border border-border bg-card p-3 sm:p-4;
+  }
+
+  .reminder-card > .reminder-form {
+    @apply rounded-none border-x-0 border-b-0 bg-transparent px-0 pb-0 pt-3;
+  }
+
+  .reminder-form .control {
+    @apply min-w-0;
+  }
+
+  .reminder-guidance {
+    @apply space-y-1.5 rounded-lg bg-background/60 p-3 text-sm text-muted;
+  }
+
+  .reminder-form footer > .feedback {
+    @apply mb-2 mt-0;
+  }
+
+  .reminder-form footer > .feedback:empty,
+  .reminder-card > .feedback:empty {
+    @apply m-0 min-h-0;
+  }
+
+  .reminder-form-actions {
+    @apply grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-[12px];
+  }
+
+  .reminder-card-actions {
+    @apply grid auto-cols-fr grid-flow-col gap-[8px] sm:gap-[12px];
+  }
+
+  :is(.reminder-form-actions, .reminder-card-actions) > .button {
+    @apply min-w-0 gap-1.5 px-2;
+  }
+
   .meetup-action {
     @apply min-w-0 flex-1 gap-1 px-2 font-medium text-muted hover:text-foreground;
     font-size: 11px;
@@ -1079,8 +1116,24 @@
     @apply mb-6 mt-4;
   }
 
-  .crew-profile-hero > .button {
-    @apply sm:w-auto;
+  .crew-profile-actions {
+    @apply mt-4 grid gap-[12px] sm:grid-cols-2;
+  }
+
+  .crew-profile-actions > .button {
+    @apply min-w-0 px-2;
+  }
+
+  .crew-profile-actions > :is(.feedback, .reminder-form) {
+    @apply col-span-full;
+  }
+
+  .crew-profile-actions > .feedback {
+    @apply mt-0;
+  }
+
+  .crew-profile-actions > .feedback:empty {
+    @apply sr-only;
   }
 
   .crew-profile-identity {
@@ -1946,6 +1999,14 @@
 }
 
 @media (max-width: 420px) {
+  .reminder-card-actions:has(> .primary) > .button {
+    @apply px-1;
+  }
+
+  .reminder-card-actions:has(> .primary) > .quiet > span {
+    @apply sr-only;
+  }
+
   .date-change {
     @apply grid-cols-[minmax(0,1fr)_auto];
   }
@@ -1960,6 +2021,10 @@
 }
 
 @media (max-width: 360px) {
+  .reminder-card-actions > .primary > span {
+    @apply sr-only;
+  }
+
   .weekly-hours {
     @apply grid-cols-1;
   }

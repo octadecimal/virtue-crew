@@ -521,6 +521,148 @@ async function createViewer(admin: Page | BrowserContext, viewer: Page | Browser
   await expect(await viewer.request.patch(`${origin}/api/me`, { data: { setupStep: 0 } })).toBeOK();
 }
 
+app('private connection reminders open from profiles and survive opening a due DM', async ({ page, app, appBrowser }) => {
+  const { origin } = app;
+  const api = `${origin}/api`;
+  await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+  await using peer = await appBrowser.newPage();
+  await createViewer(page, peer, origin, 'reminder-contact', 'Reminder Contact');
+  const { id: peerId } = await (await peer.request.get(`${api}/me`)).json() as { id: number };
+  const { id: ownerId } = await (await page.request.get(`${api}/me`)).json() as { id: number };
+  const action = 'Remind me to connect';
+  await page.goto(`${origin}/crew/${ownerId}`);
+  await expect(page.getByRole('heading', { name: username })).toBeVisible();
+  await expect(page.getByRole('button', { name: action })).toHaveCount(0);
+  await page.goto(`${origin}/crew/${peerId}`);
+  const desktop = page.viewportSize()!;
+  const widths = [desktop.width, 390, 320];
+  const resize = (width: number) => page.setViewportSize({ width, height: desktop.height });
+  async function checkProfileActions(profile: Locator, available: Locator, narrow: boolean) {
+    const message = await boundingBox(profile.getByRole('link', { name: 'Send Private Message' }));
+    const remind = await boundingBox(profile.getByRole('button', { name: action }));
+    const space = await boundingBox(available);
+    expect(message.x).toBeCloseTo(space.x, 0);
+    expect(remind.x + remind.width).toBeCloseTo(space.x + space.width, 0);
+    expect(message.width).toBeCloseTo(remind.width, 0);
+    const gap = narrow ? remind.y - message.y - message.height : remind.x - message.x - message.width;
+    expect(gap).toBeGreaterThanOrEqual(12);
+    if (!narrow) expect(message.y).toBe(remind.y);
+    const form = profile.getByRole('form');
+    const formBox = await boundingBox(form);
+    expect(formBox.x).toBeCloseTo(space.x, 0);
+    expect(formBox.width).toBeCloseTo(space.width, 0);
+    const saveBox = await boundingBox(form.getByRole('button', { name: 'Save reminder' }));
+    const cancelBox = await boundingBox(form.getByRole('button', { name: 'Cancel' }));
+    const field = await boundingBox(form.getByLabel('Private note (optional)'));
+    expect(saveBox.y).toBe(cancelBox.y);
+    expect(saveBox.x).toBeCloseTo(field.x, 0);
+    expect(cancelBox.x + cancelBox.width).toBeCloseTo(field.x + field.width, 0);
+    expect(cancelBox.x - saveBox.x - saveBox.width).toBeGreaterThanOrEqual(12);
+  }
+  const profile = page.locator('.crew-profile-hero');
+  await profile.getByRole('button', { name: action }).click();
+  await expect(page.getByRole('heading', { name: 'New reminder for Reminder Contact' })).toBeVisible();
+  for (const width of widths) {
+    await resize(width);
+    await checkProfileActions(profile, profile, width !== desktop.width);
+  }
+  await resize(desktop.width);
+  const date = page.getByLabel('Due date and time');
+  await expect(date).toHaveValue(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+  await expect(page.getByText('America/Los_Angeles', { exact: false })).toBeVisible();
+  const save = page.getByRole('button', { name: 'Save reminder' });
+  await date.fill('2030-03-10T02:30');
+  await expect(page.getByText('This local time does not exist.', { exact: false })).toBeVisible();
+  await expect(save).toBeDisabled();
+  await date.fill('2030-11-03T01:30');
+  await expect(page.getByText('This local time occurs twice.', { exact: false })).toBeVisible();
+  await expect(save).toBeDisabled();
+  const expectedInstant = '2030-11-03T09:30:00.000Z';
+  await page.getByLabel('Time occurrence').selectOption(expectedInstant);
+  await page.getByLabel('Private note (optional)').fill('<b>Private check-in</b>');
+  const saveSize = await controlSize(save);
+  const saveReply = Promise.withResolvers<void>();
+  await page.route('**/api/me/connection-reminders', async route => {
+    if (route.request().method() === 'POST') await saveReply.promise;
+    await route.continue();
+  });
+  try {
+    await save.click();
+    await expect(save).toHaveAttribute('aria-busy', 'true');
+    await expect(save).toHaveText('Save reminder');
+    expect(await controlSize(save)).toEqual(saveSize);
+  } finally {
+    saveReply.resolve();
+  }
+  await expect(page.locator('.save-toast')).toContainText('Reminder saved.');
+  await page.unroute('**/api/me/connection-reminders');
+  await page.getByRole('button', { name: action }).click();
+  await expect(page.getByRole('heading', { name: 'Edit reminder for Reminder Contact' })).toBeVisible();
+  await expect(page.getByLabel('Private note (optional)')).toHaveValue('<b>Private check-in</b>');
+  await page.getByLabel('Time occurrence').selectOption('2030-11-03T08:30:00.000Z');
+  await save.click();
+  await page.getByRole('button', { name: action }).click();
+  await expect(page.getByLabel('Time occurrence')).toHaveValue('2030-11-03T08:30:00.000Z');
+  await page.getByLabel('Time occurrence').selectOption(expectedInstant);
+  await save.click();
+  await expect(await peer.request.post(`${api}/chat/dm/${ownerId}/messages`, {
+    data: { body: 'Hello from the crew', clientId: 'connection-reminder-dm' },
+  })).toBeOK();
+  await page.getByRole('link', { name: 'Send Private Message' }).click();
+  await page.getByRole('log').getByRole('button', { name: 'Reminder Contact', exact: true }).click();
+  const popup = page.getByRole('dialog', { name: 'Reminder Contact', exact: true });
+  await popup.getByRole('button', { name: action }).click();
+  await expect(popup.getByRole('heading', { name: 'Edit reminder for Reminder Contact' })).toBeVisible();
+  for (const width of widths) {
+    await resize(width);
+    await checkProfileActions(popup, popup.getByRole('link', { name: 'View Full Profile' }), width !== desktop.width);
+  }
+  await resize(desktop.width);
+  await popup.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('navigation').getByRole('link', { name: 'Crew', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Crew sections' }).getByRole('link', { name: 'My Reminders' }).click();
+  const card = page.getByRole('article').filter({ hasText: 'Check in with Reminder Contact' });
+  await expect(card.locator('time')).toHaveAttribute('datetime', expectedInstant);
+  await expect(card.getByText('<b>Private check-in</b>', { exact: true })).toBeVisible();
+  await using travel = await appBrowser.newPage({ timezoneId: 'America/New_York' });
+  await expect(await travel.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+  await travel.goto(`${origin}/crew/my-reminders`);
+  await expect(travel.getByRole('article').locator('time')).toHaveAttribute('datetime', expectedInstant);
+  await expect(travel.getByRole('article').locator('time')).toContainText('4:30 AM EST');
+  await peer.goto(`${origin}/crew/my-reminders`);
+  await expect(peer.getByText('You have no reminders.', { exact: false })).toBeVisible();
+
+  const endpoint = `${api}/me/connection-reminders`;
+  const headers = { 'X-Reminder-Member-Id': String(ownerId) };
+  const [{ id }] = await (await page.request.get(endpoint, { headers })).json() as { id: number }[];
+  await expect(await page.request.patch(`${endpoint}/${id}`, { headers, data: { dueAt: Date.now() + 1500 } })).toBeOK();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const message = card.getByRole('link', { name: 'Message', exact: true });
+  const actions = [message, ...['Dismiss', 'Edit', 'Delete'].map(name => card.getByRole('button', { name, exact: true }))];
+  await expect(message).toBeVisible();
+  for (const width of widths) {
+    await resize(width);
+    const boxes = await Promise.all(actions.map(boundingBox));
+    const bounds = await boundingBox(card.locator('time'));
+    expect(boxes[0].x).toBeCloseTo(bounds.x, 0);
+    expect(boxes[3].x + boxes[3].width).toBeCloseTo(bounds.x + bounds.width, 0);
+    for (const [index, button] of boxes.entries()) {
+      expect(button.y).toBe(boxes[0].y);
+      expect(button.height).toBeGreaterThanOrEqual(44);
+      expect(button.width).toBeCloseTo(boxes[0].width, 0);
+      if (index > 0) expect(button.x - boxes[index - 1].x - boxes[index - 1].width).toBeGreaterThanOrEqual(8);
+    }
+    for (const action of actions) await expect(action.locator('svg')).toBeVisible();
+  }
+  await resize(desktop.width);
+  await message.click();
+  await expect(page).toHaveURL(`${origin}/chat/dm/${peerId}`);
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEmpty();
+  await page.goBack();
+  await card.getByRole('button', { name: 'Dismiss', exact: true }).click();
+  await expect(page.getByText('You have no reminders.', { exact: false })).toBeVisible();
+});
+
 app('completed meetup feedback is named, editable, removable and private', async ({ app, page, appBrowser }) => {
   const { origin } = app;
   const api = `${origin}/api`;
@@ -2753,7 +2895,7 @@ app('Crew sections link to the directory and all three information pages', async
   const code = sections.getByRole('link', { name: 'The Crew Code' });
   const openSource = sections.getByRole('link', { name: 'Our Commitment' });
   const member = page.getByRole('main').getByRole('link', { name: username, exact: true });
-  await expect(sections.getByRole('link')).toHaveText(['The Crew', 'About Virtue Crew', 'The Crew Code', 'Our Commitment']);
+  await expect(sections.getByRole('link')).toHaveText(['The Crew', 'My Reminders', 'About Virtue Crew', 'The Crew Code', 'Our Commitment']);
   await expect(directory).toHaveAttribute('aria-current', 'page');
   await expect(member).toBeVisible();
 
@@ -4476,6 +4618,7 @@ async function expectNotificationDescriptions(page: Page, settings: Locator) {
     ['RSVPs for meetups I organize', /adds, changes, or removes an RSVP/i],
     ['Starting-soon reminders (1 hour)', /one hour before confirmed meetups you organize.*yes.*maybe/i],
     ['Daily check-in reminders', /two reminders to check in with your crew each day/i],
+    ['Personal connection reminders', /when a private reminder you set is due/i],
   ] as const) {
     await expect(settings.getByRole('switch', { name: label, exact: true })).toHaveAccessibleDescription(description);
     await expect(settings.getByText(description)).toBeVisible();
@@ -4939,7 +5082,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await resume.click();
   await expect(heading).toHaveText('Notifications');
   await expect(heading).toHaveAccessibleDescription('Step 9 of 9');
-  await expect(page.getByRole('switch')).toHaveCount(12);
+  await expect(page.getByRole('switch')).toHaveCount(13);
   await expectNotificationDescriptions(page, page.getByRole('region', { name: 'Notifications', exact: true }));
   await expect(page.getByRole('switch', { checked: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Finish setup', exact: true }).click();
@@ -5544,7 +5687,7 @@ app('notification switches request permission only when enabled and save device 
   const direct = settings.getByRole('switch', { name: 'Direct messages', exact: true });
   const reminders = settings.getByRole('switch', { name: 'Starting-soon reminders (1 hour)', exact: true });
   const mentions = settings.getByRole('switch', { name: 'Chat mentions', exact: true });
-  await expect(settings.getByRole('switch')).toHaveCount(12, { timeout: 3000 });
+  await expect(settings.getByRole('switch')).toHaveCount(13, { timeout: 3000 });
   await expectNotificationDescriptions(page, settings);
   await expect(settings.getByRole('switch', { checked: true })).toHaveCount(0);
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
@@ -5682,7 +5825,7 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   const checked = settings.getByRole('switch', { checked: true });
   const disable = settings.getByRole('button', { name: 'Disable all notifications', exact: true });
   const enable = settings.getByRole('button', { name: 'Enable all notifications', exact: true });
-  const headings = ['Chat', 'Meetups', 'Daily Check-in', 'Notification Timing'];
+  const headings = ['Chat', 'Meetups', 'Daily Check-in', 'Personal', 'Notification Timing'];
   const groupHeadings = settings.getByRole('heading', { level: 3 });
   await expect(groupHeadings).toHaveText(headings);
   const timing = settings.getByRole('group', { name: 'Notification Timing' });
@@ -5708,6 +5851,7 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
     ['Meetups', ['Meetup invitations', 'Meetup times to vote on', 'Confirmed meetup updates',
       'Starting-soon reminders (1 hour)', 'RSVPs for meetups I organize']],
     ['Daily Check-in', ['Daily check-in reminders']],
+    ['Personal', ['Personal connection reminders']],
   ] as const) {
     const switches = settings.getByRole('group', { name: group, exact: true }).getByRole('switch');
     await expect(switches).toHaveCount(names.length);
@@ -5756,7 +5900,7 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await expect(settings.getByRole('status')).toHaveText('Could not save notifications.');
   await expect(checked).toHaveCount(0);
   await enable.click();
-  await expect(checked).toHaveCount(11);
+  await expect(checked).toHaveCount(12);
   await expect(firstCheckIn).toBeEnabled();
   await expect(secondCheckIn).toBeEnabled();
   expect(await page.evaluate(() => window.permissionRequested)).toBe(2);
@@ -5769,7 +5913,7 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await expect(toast.getByRole('status')).toHaveText('Notification pause ended.');
   await expect(timing.getByText('Notification pause ended.', { exact: true })).toHaveCount(0);
   await page.reload();
-  await expect(checked).toHaveCount(11);
+  await expect(checked).toHaveCount(12);
   await disable.click();
   await expect(checked).toHaveCount(0);
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
@@ -5781,9 +5925,9 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await page.goto(`${app.origin}/setup`);
   await expect(settings.getByRole('group', { name: 'Chat', exact: true }).getByRole('switch')).toHaveCount(5);
   await enable.click();
-  await expect(checked).toHaveCount(11);
+  await expect(checked).toHaveCount(12);
   await settings.getByRole('switch', { name: 'Direct messages', exact: true }).click();
-  await expect(checked).toHaveCount(10);
+  await expect(checked).toHaveCount(11);
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
   await expect(settings.getByRole('button', { name: 'Save Timing' })).toHaveCount(0);
   await expect(settings.getByText(/^This Device ·/)).toHaveCount(0);
