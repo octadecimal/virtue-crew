@@ -3938,7 +3938,7 @@ app('privacy and account deletion are public even when session lookup fails', as
   await expect(page).toHaveURL(`${app.origin}/terms`);
   const main = page.getByRole('main');
   await expect(main.getByRole('heading', { name: 'Terms of Service', level: 1 })).toBeVisible();
-  await expect(main.getByText('Last updated December 4, 2026')).toBeVisible();
+  await expect(main.getByText('Draft updated December 4, 2026')).toBeVisible();
   await expect(main.getByRole('heading', { name: 'Peer support, not professional care' })).toBeVisible();
   await expect(main.getByRole('link', { name: 'Privacy Policy', exact: true })).toHaveAttribute('href', '/privacy');
   await expect(main.getByRole('navigation', { name: 'Virtue Crew information' }).getByRole('link', { name: 'Terms of Service' })).toHaveAttribute('href', '/terms');

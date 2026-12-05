@@ -8,10 +8,11 @@ export function TermsOfService() {
       <Intro title="Terms of Service"
         summary="These terms describe the responsibilities we share when using Virtue Crew, a volunteer-run peer recovery community." />
       <div className="space-y-6">
-        <p className="text-muted">Last updated December 4, 2026</p>
+        <p className="text-muted">Draft updated December 4, 2026</p>
+        <p>Preview for member feedback. These proposed terms are not yet in effect, and no acceptance is required at this stage.</p>
         <section className="space-y-2">
           <h2 className="text-primary">Using Virtue Crew</h2>
-          <p>Virtue Crew is a free, independent, invite-only online community for people in recovery. It is not affiliated with or endorsed by Virtue Recovery Center. By using the service, you agree to these Terms of Service. If you do not agree, stop using Virtue Crew.</p>
+          <p>Virtue Crew is a free, independent, invite-only online community for people in recovery. It is not affiliated with or endorsed by Virtue Recovery Center. Before these terms take effect, we’ll ask you to review and accept them.</p>
         </section>
         <section className="space-y-2">
           <h2 className="text-primary">Your account</h2>
@@ -48,7 +49,7 @@ export function TermsOfService() {
         </section>
         <section className="space-y-2">
           <h2 className="text-primary">Changes and questions</h2>
-          <p>We may update these terms as the service changes. We will publish the updated terms here with a revised date. Continuing to use Virtue Crew after an update means you accept the revised terms. If you have a question, contact the crew administrators at <a className="text-link" href={`mailto:${privacyEmail}`}>{privacyEmail}</a>.</p>
+          <p>We may update these terms as the service changes. We will publish the updated terms here with a revised date. When updated terms require your agreement, we’ll ask you to accept them before continuing. If you have a question, contact the crew administrators at <a className="text-link" href={`mailto:${privacyEmail}`}>{privacyEmail}</a>.</p>
         </section>
       </div>
     </article>
