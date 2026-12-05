@@ -1549,8 +1549,8 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
           {meetup.meetingSpot && <div>{meetup.meetingSpot}</div>}
         </div>
       </Link>
-      {canReply && <div className="mt-2 border-t border-border">
-        <RsvpControls meetup={meetup} resource={resource} compact pending={replyPending}
+      {canReply && <div className="mt-2 border-t border-border pt-1">
+        <RsvpControls meetup={meetup} resource={resource} compact pending={replyPending} tally={meetup.rsvpTally}
           onSaved={answer => showSaveSuccess(answer === null ? 'Reply cleared.' : chatRsvpMessages[answer])} />
       </div>}
       {tally && <div className="mt-2 border-t border-border">

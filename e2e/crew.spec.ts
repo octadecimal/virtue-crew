@@ -1699,7 +1699,7 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   const buttonBounds = [];
   for (const label of choices) {
     const button = option(1, label);
-    await expect(button).toHaveText('');
+    await expect(button).toHaveText('0');
     const bounds = await boundingBox(button);
     expect(bounds.y).toBeGreaterThanOrEqual(cardLinkBounds.y + cardLinkBounds.height);
     buttonBounds.push(bounds);
@@ -1712,6 +1712,19 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   expect(maybe.y).toBeCloseTo(yes.y, 0);
   expect(no.y).toBeCloseTo(yes.y, 0);
   expect(yes.height).toBe(28);
+  const replyPadding = await replies.last().locator('..').evaluate(node => ({
+    padding: parseFloat(getComputedStyle(node).paddingTop),
+    rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+  }));
+  expect(replyPadding.padding).toBe(replyPadding.rem / 4);
+  const expectMemberTotals = async (yes: number, maybe: number, no: number) => {
+    for (const share of [0, 1]) {
+      for (const [index, count] of [yes, maybe, no].entries()) {
+        await expect(option(share, choices[index])).toHaveText(String(count));
+        await expect(option(share, choices[index])).toHaveAccessibleDescription(`${count} RSVPs`);
+      }
+    }
+  };
   const expectReply = async (selected: string | null) => {
     for (const label of choices) {
       for (const share of [0, 1]) {
@@ -1721,9 +1734,20 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
     await expect(member).toHaveURL(`${origin}/chat`);
   };
   await expectReply(null);
+  await expectMemberTotals(0, 0, 0);
+  await using otherMember = await appBrowser.newContext();
+  await createViewer(context, otherMember, origin, 'chat-rsvp-other');
+  for (const answer of ['no', null]) {
+    await expect(await otherMember.request.post(`${api}/meetups/${id}/rsvp`, {
+      data: { answer, proposalVersion: 1 },
+    })).toBeOK();
+    await expectMemberTotals(0, 0, answer === 'no' ? 1 : 0);
+    await expectReply(null);
+  }
   await option(0, 'Yes').click();
   await expectReply('Yes');
   await expectTotals(1, 0, 0);
+  await expectMemberTotals(1, 0, 0);
   const toast = member.locator('.save-toast');
   await expect(toast.getByRole('status')).toHaveText('You’re going.');
   await toast.getByRole('button', { name: 'Dismiss notification' }).click();
@@ -1732,6 +1756,7 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   await details.goto(`${origin}/meetups/${id}`);
   const detailYes = details.getByRole('button', { name: 'Yes', exact: true });
   await expect(detailYes).toHaveAttribute('aria-pressed', 'true');
+  await expect(detailYes).toHaveText('Yes');
   const detailStyle = await detailYes.evaluate(button => {
     const { backgroundColor, color } = getComputedStyle(button);
     return { backgroundColor, color };
@@ -1750,6 +1775,7 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
     const pendingNo = option(1, 'No');
     await pendingNo.click();
     await expect(pendingNo.locator('.pending-spinner')).toBeVisible();
+    await expect(pendingNo).toHaveText('0');
     const pendingBounds = await boundingBox(pendingNo);
     expect(pendingBounds.width).toBeCloseTo(no.width, 0);
     expect(pendingBounds.height).toBe(no.height);
@@ -1768,14 +1794,17 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   await option(1, 'Maybe').click();
   await expectReply('Maybe');
   await expectTotals(0, 1, 0);
+  await expectMemberTotals(0, 1, 0);
   await expect(toast.getByRole('status')).toHaveText('You might go.');
   await option(0, 'No').click();
   await expectReply('No');
   await expectTotals(0, 0, 1);
+  await expectMemberTotals(0, 0, 1);
   await expect(toast.getByRole('status')).toHaveText('You’re not going.');
   await option(1, 'No').click();
   await expectReply(null);
   await expectTotals(0, 0, 0);
+  await expectMemberTotals(0, 0, 0);
   await expect(toast.getByRole('status')).toHaveText('Reply cleared.');
   await expect(history.getByText('Reply cleared.', { exact: true })).toHaveCount(0);
 
@@ -1786,6 +1815,13 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   await option(0, 'Maybe').click();
   await expectReply('Maybe');
   await expectTotals(0, 1, 0);
+  await expectMemberTotals(0, 1, 0);
+  await details.getByRole('button', { name: 'No', exact: true }).click();
+  await expectMemberTotals(0, 0, 1);
+  await expectReply('No');
+  await details.getByRole('button', { name: 'Maybe', exact: true }).click();
+  await expectMemberTotals(0, 1, 0);
+  await expectReply('Maybe');
   await cards.last().click();
   await expect(member).toHaveURL(`${origin}/meetups/${id}`);
   const confirmedReply = member.getByRole('group', { name: 'Can you make it?' });
