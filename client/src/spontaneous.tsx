@@ -131,6 +131,11 @@ function QuickInviteFields({ zone, disabled, initial }: {
 }) {
   const [type, setType] = useState<MeetupType>(initial?.meetupType ?? 'inPerson');
   const [location, setLocation] = useState(initial?.location ?? '');
+  const [start] = useState(() => {
+    if (initial) return initial.start;
+    const { date, time } = zonedInput(Date.now(), zone);
+    return `${date}T${time}`;
+  });
   return <>
     <Field name="title" label="Invitation" placeholder="Coffee in an hour?" required maxLength={120} disabled={disabled}
       autoFocus={Boolean(initial)} defaultValue={initial?.title} />
@@ -138,7 +143,7 @@ function QuickInviteFields({ zone, disabled, initial }: {
       setType(next);
       if (next === 'virtual') setLocation('');
     }} />
-    <Field name="start" label="Start time" type="datetime-local" required hint={zone} disabled={disabled} defaultValue={initial?.start} />
+    <Field name="start" label="Start time" type="datetime-local" required hint={zone} disabled={disabled} defaultValue={start} />
     {type === 'virtual' ? <p className="hint">Crew members can join a private video call. {quickInviteCallHint}</p>
       : <>
         <Field name="location" label="Location" optional maxLength={120} disabled={disabled} value={location}

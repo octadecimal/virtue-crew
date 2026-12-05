@@ -10163,7 +10163,11 @@ app('quick invites offer the shared virtual call controls', async ({ app, page }
   await page.setViewportSize({ width: 320, height: 844 });
   await page.goto(`${app.origin}/meetups`);
   await signIn(page, username);
+  await page.clock.setFixedTime(new Date('2026-12-06T07:30:00Z'));
   await page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Quick invite' }).click();
+  const start = page.getByLabel('Start time');
+  await expect(start).toHaveValue('2026-12-05T23:30');
+  await start.fill('2026-12-05T23:35');
   const options = page.getByRole('group', { name: 'Meetup Type' });
   const inPerson = options.getByRole('radio', { name: 'In Person' });
   const virtual = options.getByRole('radio', { name: 'Virtual' });
@@ -10179,11 +10183,7 @@ app('quick invites offer the shared virtual call controls', async ({ app, page }
   await inPerson.press('ArrowRight');
   await expect(page.getByText(/15 minutes before/)).toBeVisible();
   await page.getByLabel('Invitation').fill('Quick video call');
-  const start = await page.evaluate(() => {
-    const local = new Date(Date.now() + 5 * 60_000);
-    return new Date(local.getTime() - local.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-  });
-  await page.getByLabel('Start time').fill(start);
+  await expect(start).toHaveValue('2026-12-05T23:35');
   const endpoint = `${app.origin}/api/spontaneous`;
   let posted: { startsAt: number } | undefined;
   await page.route(endpoint, async route => {
@@ -10201,6 +10201,7 @@ app('quick invites offer the shared virtual call controls', async ({ app, page }
   expect(posted).toMatchObject({ meetupType: 'virtual', location: null });
   await page.getByRole('button', { name: 'Edit quick invite' }).click();
   const dialog = page.getByRole('dialog', { name: 'Edit quick invite' });
+  await expect(dialog.getByLabel('Start time')).toHaveValue('2026-12-05T23:35');
   await expect(dialog.getByRole('radio', { name: 'Virtual' })).toBeChecked();
   await expect(dialog.getByLabel('Location')).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
