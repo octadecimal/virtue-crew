@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get,
+  BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Header,
   HttpCode, Injectable, NotFoundException, Param, Patch, Post, Query, Req, Res, ServiceUnavailableException,
   type OnApplicationBootstrap, type OnModuleDestroy,
 } from '@nestjs/common';
@@ -17,7 +17,9 @@ import { Database } from './database';
 import { flag, id, object, optionalDescription, trimmed } from './input';
 import { isBlocked, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
 import { meetupFeedbackMaxLength, meetupWelcomeNoteMaxLength, virtualMeetupWindow, type MeetupType } from './meetup-limits';
+import { listMeetupPhotos, meetupPhotoImage, removeMeetupPhoto, saveMeetupPhoto } from './meetup-photos';
 import { isUngeneratedSlot, materializeSeries, seriesDate, seriesSlot, seriesWallTime, upcomingSlots, type MeetupSeries } from './meetup-series';
+import { submitMeetupPhotoReport } from './message-reports';
 import { changeWelcome, invalidateWelcome, notifyWelcomeDetails, pruneWelcome, readWelcome, welcomeDetailRecipients } from './meetup-welcome';
 import { invalidateNotifications, queueMeetupSeriesSummary, queueNotification, type NotificationCategory } from './notifications';
 import { dateBounds, day, formatMeetupTime, legacyTimeZone, minute, parseTimeZone, timestamp, utcDate, zonedDate, zonedTime, type Suggestion, type Window } from './schedule';
@@ -33,6 +35,7 @@ interface Meetup {
   duration_minutes: number;
   organizer_id: number;
   organizer_name: string;
+  photos_open: number;
   confirmed_start: number | null;
   meeting_spot: string | null;
   meetup_type: MeetupType;
@@ -510,6 +513,7 @@ function customizedOccurrence(meetup: Meetup, series: MeetupSeries) {
 }
 
 async function detailsTemplate(db: EntityManager, body: Record<string, unknown>, series: MeetupSeries) {
+  if (body.photosOpen !== undefined) throw new BadRequestException('Change photo sharing on each meetup separately.');
   if (['meetupType', 'startDate', 'endDate', 'durationMinutes', 'planningTimeZone'].some(field => body[field] !== undefined)) {
     throw new BadRequestException('Use Reschedule for times. Meetup type can be changed for one date at a time.');
   }
@@ -967,9 +971,13 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       const meetup = await findMeetup(db, meetupId);
       requireMeetupManager(meetup, member);
       const body = object(raw);
-      const series = await scopedSeries(db, meetup, body);
+      // The photo setting is per occurrence and can be changed independently of the series editor.
+      const photoSettingOnly = body.photosOpen !== undefined && Object.keys(body).length === 1;
+      const series = photoSettingOnly ? null : await scopedSeries(db, meetup, body);
       if (series && body.scope === 'future') return editFutureDetails(db, meetup, series, body, member);
       if (body.seriesEndDate !== undefined) throw new BadRequestException('Use the future scope to change the series end date.');
+      const photosOpen = body.photosOpen === undefined ? meetup.photos_open : Number(flag(body.photosOpen, 'Photo sharing'));
+      const photosChanged = photosOpen !== meetup.photos_open;
       if ((body.startDate !== undefined) !== (body.endDate !== undefined)) {
         throw new BadRequestException('Enter both meetup dates.');
       }
@@ -988,7 +996,11 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       const titleChanged = title !== meetup.title;
       const noteChanged = welcomeNote !== meetup.welcome_note;
       const detailsChanged = typeChanged || spotChanged || titleChanged || description !== meetup.description;
-      if (!datesChanged && !durationChanged && !detailsChanged && !noteChanged) return;
+      if (!datesChanged && !durationChanged && !detailsChanged && !noteChanged) {
+        if (!photosChanged) return;
+        await db.query('UPDATE meetups SET photos_open = ? WHERE id = ?', [photosOpen, meetup.id]);
+        return { ids: [meetup.id], rooms: [], attendanceChanged: false };
+      }
 
       const start = currentTime(meetup);
       const window = start === null ? null : { start, end: start + duration * minute };
@@ -1020,11 +1032,11 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       }
       await db.query(`
         UPDATE meetups SET title = ?, description = ?, welcome_note = ?, meeting_spot = ?, start_date = ?, end_date = ?, duration_minutes = ?,
-          meetup_type = ?, seed_edited = is_seeded
+          meetup_type = ?, photos_open = ?, seed_edited = is_seeded
           ${rePropose ? '' : ', daily_room_name = ?, daily_room_url = ?'}
           ${!rePropose && scheduleChanged ? ', proposal_version = proposal_version + 1' : ''}
         WHERE id = ?
-      `, [title, description, welcomeNote, meetingSpot, startDate, endDate, duration, type, ...(rePropose ? [] : [roomName, roomUrl]), meetup.id]);
+      `, [title, description, welcomeNote, meetingSpot, startDate, endDate, duration, type, photosOpen, ...(rePropose ? [] : [roomName, roomUrl]), meetup.id]);
       const current = { ...meetup, title, proposal_version: meetup.proposal_version + Number(scheduleChanged) };
       if (!rePropose && scheduleChanged) {
         await db.query('UPDATE meetup_rsvps SET proposal_version = ? WHERE meetup_id = ? AND proposal_version = ?',
@@ -1151,6 +1163,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
     return {
       ...meetupSummary(meetup),
       canManage,
+      photosOpen: Boolean(meetup.photos_open),
       description: meetup.description,
       welcomeNote: meetup.welcome_note,
       ...(series && { series: { revision: series.revision, endDate: series.end_date, stopped: series.stop_before_ordinal !== null } }),
@@ -1164,6 +1177,39 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       attendees,
       ...(organizer && { rsvpTally: tally }),
     };
+  }
+
+  @Get(':id/photos')
+  photos(@Req() request: Request, @Param('id') meetupId: string) {
+    return this.accounts.asMember(request, async (db, member) => listMeetupPhotos(db, await findMeetup(db, meetupId), member));
+  }
+
+  @Post(':id/photos')
+  async uploadPhoto(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
+    const { photo, inserted } = await this.accounts.asMember(request, async (db, member) =>
+      saveMeetupPhoto(db, await findMeetup(db, meetupId), member, raw), { transaction: true });
+    if (inserted) this.publishChange(id(meetupId));
+    return photo;
+  }
+
+  @Get(':id/photos/:photoId/image')
+  @Header('Cross-Origin-Resource-Policy', 'same-origin')
+  photoImage(@Req() request: Request, @Param('id') meetupId: string, @Param('photoId') photoId: string) {
+    return this.accounts.asMember(request, db => meetupPhotoImage(db, id(meetupId), id(photoId)));
+  }
+
+  @Delete(':id/photos/:photoId')
+  @HttpCode(204)
+  async deletePhoto(@Req() request: Request, @Param('id') meetupId: string, @Param('photoId') photoId: string, @Body() raw: unknown) {
+    const removed = await this.accounts.asMember(request, (db, member) => removeMeetupPhoto(db, id(meetupId), id(photoId), member, raw),
+      { transaction: true });
+    if (removed) this.publishChange(id(meetupId));
+  }
+
+  @Post(':id/photos/:photoId/report')
+  reportPhoto(@Req() request: Request, @Param('id') meetupId: string, @Param('photoId') photoId: string, @Body() raw: unknown) {
+    return this.accounts.asMember(request, (db, member) => submitMeetupPhotoReport(db, member, id(meetupId), id(photoId), raw ?? {}),
+      { transaction: true });
   }
 
   @Get(':id/welcome')

@@ -15,6 +15,7 @@ import { BioReminder } from './bio-reminder';
 import { InstallReminder, useInstallReminder } from './install-reminder';
 import type { Availability } from './free-time';
 import { MeetupFeedback } from './meetup-feedback';
+import { MeetupPhotos, type MeetupPhotoCollection } from './meetup-photos';
 import { ConfirmModeration, ModerationReason } from './moderation';
 import { MeetupWelcome, welcomeNoteLabel } from './meetup-welcome';
 import { isAndroid, nativeResume, openExternal, urls } from './native';
@@ -39,7 +40,7 @@ type TimePreview = { total: number; count: number; organizerFits: boolean; impac
 type MeetupSuggestion = { start: string; end: string; count: number; impact?: ScheduleImpact | null };
 type TimeSuggestions = { total: number; responded: number; suggestions: MeetupSuggestion[] };
 type MeetupDetails = MeetupSummary & {
-  description: string | null; welcomeNote: string | null; canManage: boolean;
+  description: string | null; welcomeNote: string | null; canManage: boolean; photosOpen: boolean;
   attendees?: Record<Rsvp, { id?: number; displayName: string }[]>;
   rsvpTally?: RsvpCounts & { awaitingReply: number };
   series?: { revision: number; endDate: string | null; stopped: boolean };
@@ -60,7 +61,7 @@ type MeetupForm = {
   title: string; description: string; welcomeNote: string; meetingSpot: string; meetupType: MeetupType; date: string; durationMinutes: string;
 };
 
-function useMeetupResource<T extends MeetupSummary | MeetupSummary[]>(id?: string, seriesId?: string, refreshWelcome?: () => void) {
+function useMeetupResource<T extends MeetupSummary | MeetupSummary[]>(id?: string, seriesId?: string, refreshWelcome?: () => void, refreshPhotos?: () => void) {
   const { api, member } = useOutletContext<AppContext>();
   const path = id !== undefined ? `/meetups/${encodeURIComponent(id)}`
     : seriesId ? `/meetups?series=${encodeURIComponent(seriesId)}` : '/meetups';
@@ -69,7 +70,8 @@ function useMeetupResource<T extends MeetupSummary | MeetupSummary[]>(id?: strin
   const refresh = useCallback(() => {
     resource.refresh();
     refreshWelcome?.();
-  }, [resource.refresh, refreshWelcome]);
+    refreshPhotos?.();
+  }, [resource.refresh, refreshWelcome, refreshPhotos]);
   useMeetupEvents(refresh, member.id, watchingSeries ? undefined : id);
   return { path, ...resource, refresh };
 }
@@ -416,7 +418,7 @@ function SeriesDates({ data, zone, future = false }: { data: SeriesPreview; zone
         {date.impact && <span className="hint">{date.impact.retainedYes} Yes replies kept · {date.impact.replyAgainYes} Yes replies need reconfirmation</span>}
       </li>)}
     </ul>
-    {canceled > 0 && <p className="hint">{canceled} {canceled === 1 ? 'date will' : 'dates will'} be permanently removed with all replies.</p>}
+    {canceled > 0 && <p className="hint">{canceled} {canceled === 1 ? 'date will' : 'dates will'} be permanently removed with all replies and shared photos. Reported photos remain in report evidence for 90 days after submission.</p>}
   </>;
 }
 
@@ -739,9 +741,11 @@ function MeetupPage({ id }: { id?: string }) {
   const { api, member, crew, chat, setMember, showSaveSuccess } = useOutletContext<AppContext>();
   const [profile, setProfile] = useState<{ person: { id: number; displayName: string }; trigger: HTMLButtonElement } | null>(null);
   const profileToast = useSaveToast();
+  const photoFocusFallback = useRef<HTMLAnchorElement>(null);
+  const photos = useResource<MeetupPhotoCollection>(id ? `/meetups/${encodeURIComponent(id)}/photos` : null, api);
   const welcomePath = id ? `/meetups/${encodeURIComponent(id)}/welcome` : null;
   const welcome = useResource<WelcomeState>(welcomePath, api);
-  const resource = useMeetupResource<MeetupDetails>(id, undefined, welcome.refresh);
+  const resource = useMeetupResource<MeetupDetails>(id, undefined, welcome.refresh, photos.refresh);
   const { path, data, error, errorStatus, refresh } = resource;
   const meetup = errorStatus === 404 ? null : data;
   const [sharing, setSharing] = useState(false);
@@ -802,7 +806,7 @@ function MeetupPage({ id }: { id?: string }) {
 
   return <>
     <div className="meetup-toolbar">
-      <Link to="/" className="back-link">← Meetups</Link>
+      <Link to="/" className="back-link" ref={photoFocusFallback}>← Meetups</Link>
       {meetup?.canManage && <MeetupActions api={api} meetup={meetup} resource={resource} isOrganizer={isOrganizer} completed={completed} />}
     </div>
     {error && <RequestError onRetry={refresh}>{error}</RequestError>}
@@ -867,6 +871,7 @@ function MeetupPage({ id }: { id?: string }) {
         path={welcomePath} resource={welcome} started={started} proposalVersion={meetup.proposalVersion}
         meetupRefreshing={resource.refreshing || Boolean(resource.error)} hasNote={Boolean(meetup.welcomeNote)}
         onProfile={openProfile} />}
+      <MeetupPhotos path={path} meetup={meetup} resource={photos} focusFallback={photoFocusFallback} />
       {completed && <MeetupFeedback key={meetup.proposalVersion} path={path} organizer={meetup.organizerName} proposalVersion={meetup.proposalVersion}
         expected={isOrganizer || meetup.rsvp === 'yes' || meetup.rsvp === 'maybe'} />}
       {attendees && <section className="mt-6" aria-labelledby="meetup-responses-title">
@@ -1000,7 +1005,8 @@ function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, err
       {canceling && <CancelSeriesMeetup api={api} meetup={meetup} path={path} refresh={refresh} isOrganizer={isOrganizer}
         onClose={() => { setCanceling(false); cancelButton.current?.focus(); }} />}
     </> : <ConfirmModeration title="Delete meetup" variant="quiet icon text-error" triggerLabel="Delete meetup" recordReason={!isOrganizer}
-      description={`Permanently delete “${meetup.title}” and its RSVPs?`} action={deletion} disabled={disabled}
+      description={`Permanently delete “${meetup.title}”, its RSVPs, and all its shared photos? Reported photos remain in report evidence for 90 days after submission.`}
+      action={deletion} disabled={disabled}
       onConfirm={reason => deletion.run(async () => {
         await api(path, { method: 'DELETE', body: reason ? { reason } : undefined });
         navigate('/', { replace: true });

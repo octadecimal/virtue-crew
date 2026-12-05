@@ -2042,3 +2042,12 @@
 .chat-photo-viewer::backdrop { background: rgba(0, 0, 0, .85); }
 .chat-photo-viewer img { max-width: 90vw; max-height: 90dvh; width: auto; height: auto; object-fit: contain; }
 .chat-photo-close { position: fixed; top: .5rem; right: .5rem; color: white; padding: .5rem; }
+.has-photo-details[open] { flex-direction: column; gap: .75rem; padding: 3rem 1rem 1rem; }
+.has-photo-details img { max-height: 68dvh; min-height: 0; }
+.photo-viewer-details { @apply overflow-auto rounded-xl bg-card p-3; max-width: min(100%, 40rem); }
+.meetup-photo-audience { @apply my-3 border-s-[3px] border-primary ps-3; }
+.meetup-photo-tile { @apply min-w-0 overflow-hidden rounded-xl border border-border bg-background; }
+.meetup-photo-thumbnail { @apply block w-full bg-card; }
+.meetup-photo-thumbnail:focus-visible { outline-offset: -3px; }
+.meetup-photo-thumbnail img { display: block; width: 100%; aspect-ratio: 2 / 1; object-fit: contain; }
+.meetup-photo-preview { @apply block w-full rounded-xl bg-background object-contain; height: clamp(6rem, 28dvh, 13rem); }

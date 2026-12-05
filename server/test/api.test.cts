@@ -25,6 +25,133 @@ const { day, legacyTimeZone, minute, zonedTime }: typeof import('../src/schedule
 
 const migrationTypes: typeof import('../src/migration.js') = require('../dist/migration.js');
 
+test('shared meetup photos enforce crew access, consent, correct image encoding and removal', async t => {
+  const { call, admin, path } = await fixture(t);
+  const { cookie: host } = await register(call, await invite(call, admin), 'photo-host');
+  const { cookie: peer } = await register(call, await invite(call, admin), 'photo-peer');
+  assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { displayName: 'Photo Peer', showMeetupAttendance: false } })).status, 200);
+  const meetup = await call('/meetups', { method: 'POST', cookie: host, body: {
+    title: 'Photo walk', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60,
+  } });
+  assert.equal(meetup.status, 201);
+  const route = `/meetups/${meetup.data.id}` as const;
+  const photos = `${route}/photos`;
+  const photo = (await sharp({ create: { width: 4, height: 2, channels: 3, background: 'red' } })
+    .withMetadata({ orientation: 6 }).withExifMerge({ IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '1/1 2/1 3/1' } })
+    .jpeg().toBuffer()).toString('base64');
+  const original = await sharp(Buffer.from(photo, 'base64')).metadata();
+  assert.equal(original.orientation, 6);
+  assert.ok(original.exif?.includes(Buffer.from([0x25, 0x88, 0x04, 0x00])), 'Fixture has an EXIF GPS IFD pointer');
+  const upload = (body: object, cookie = peer) => call(photos, { method: 'POST', cookie, body });
+  const input = { photo, clientId: 'one', consent: true };
+  assert.equal((await call(photos)).status, 401);
+  assert.deepEqual((await call(photos, { cookie: peer })).data, { photosOpen: false, ownCount: 0, items: [] });
+  assert.equal((await upload(input)).status, 409);
+  const setting = (cookie: Session, photosOpen: unknown) => call(route, { method: 'PATCH', cookie, body: { photosOpen } });
+  assert.equal((await setting(peer, true)).status, 403);
+  assert.equal((await setting(host, 'true')).status, 400);
+  assert.equal((await setting(host, true)).status, 204);
+  assert.equal((await upload({ ...input, consent: 'true' })).status, 400);
+  assert.equal((await upload({ photo, clientId: 'missing' })).status, 400);
+  assert.equal((await upload({ ...input, photo: 'aW52YWxpZA==' })).status, 400);
+  const noisy = Buffer.concat(Array.from({ length: 23438 }, (_, index) => createHash('sha256').update(String(index)).digest()));
+  const smallJpeg = await sharp(noisy.subarray(0, 500 * 500 * 3), {
+    raw: { width: 500, height: 500, channels: 3 },
+  }).jpeg({ quality: 18 }).toBuffer();
+  assert.ok(smallJpeg.toString('base64').length < 65536);
+  assert.match(errorMessage((await upload({ ...input, photo: smallJpeg.toString('base64') })).data), /too large after processing/);
+  const submitted = await upload(input);
+  assert.equal(submitted.status, 201);
+  const { id: photoId } = submitted.data as { id: number };
+  const url = `${photos}/${photoId}/image`;
+  assert.equal((await call(url)).status, 401);
+  assert.equal((await call(`/meetups/${meetup.data.id + 1}/photos/${photoId}/image`, { cookie: peer })).status, 404);
+  const image = await call(url, { cookie: host });
+  assert.equal(image.status, 200);
+  assert.equal(image.headers.get('cache-control'), 'no-store');
+  assert.equal(image.headers.get('content-type'), 'image/jpeg');
+  const { width, height, orientation, exif } = await sharp(imageBytes(image.data)).metadata();
+  assert.deepEqual({ width, height, orientation, exif }, { width: 2, height: 4, orientation: undefined, exif: undefined });
+  assert.deepEqual((await upload(input)).data, submitted.data);
+  assert.equal((await upload({ ...input, photo: photo.replace(/^./, 'A') })).status, 409);
+  const collection = await call(photos, { cookie: peer });
+  assert.deepEqual(collection.data, {
+    photosOpen: true, ownCount: 1, items: [{
+      id: photoId, uploaderId: 3, displayName: 'Photo Peer', createdAt: (submitted.data as { createdAt: number }).createdAt,
+      photoUrl: '/api' + url, canRemove: true,
+    }],
+  });
+  assert.equal((await setting(admin, false)).status, 204);
+  assert.equal((await upload({ ...input, clientId: 'closed' })).status, 409);
+  assert.deepEqual((await upload(input)).data, submitted.data);
+  const remove = (cookie: Session, body?: object) => call(`${photos}/${photoId}`, { method: 'DELETE', cookie, body });
+  assert.equal((await remove(host)).status, 403);
+  const blocked = await call('/me/blocks/2', { method: 'PUT', cookie: peer, body: { ownerId: 3 } });
+  assert.equal(blocked.status, 204);
+  assert.equal((await call(url, { cookie: host })).status, 200);
+  assert.equal((await remove(peer)).status, 204);
+  assert.equal((await call(url, { cookie: peer })).status, 404);
+  assert.equal((await upload(input)).status, 409);
+  const db = await openDatabase(path);
+  try {
+    assert.deepEqual(await db.run(sql => sql.query('SELECT bytes, removed_at IS NOT NULL AS removed FROM meetup_photos WHERE id = ?', [photoId])),
+      [{ bytes: null, removed: 1 }]);
+    assert.equal((await setting(admin, true)).status, 204);
+    const retained = await upload({ ...input, clientId: 'retained' });
+    assert.equal(retained.status, 201);
+    const retainedImage = `${photos}/${(retained.data as { id: number }).id}/image`;
+    assert.equal((await call('/admin/members/3', { method: 'PATCH', cookie: admin, body: { active: false } })).status, 200);
+    for (const endpoint of [photos, retainedImage]) assert.equal((await call(endpoint, { cookie: peer })).status, 401);
+    assert.equal((await call(retainedImage, { cookie: host })).status, 200);
+  } finally {
+    await db.onApplicationShutdown();
+  }
+});
+
+test('shared meetup photos serialize retries and quota races, and cascade with accounts and meetups', async t => {
+  const { call, admin, path } = await fixture(t);
+  const { cookie: peer } = await register(call, await invite(call, admin), 'quota-peer');
+  const created = await call('/meetups', { method: 'POST', cookie: admin, body: {
+    title: 'Photo limits', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60,
+  } });
+  const route = `/meetups/${created.data.id}` as const;
+  const photos = `${route}/photos`;
+  assert.equal((await call(route, { method: 'PATCH', cookie: admin, body: { photosOpen: true } })).status, 204);
+  const bytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'blue' } }).png().toBuffer();
+  const upload = (clientId: string, cookie = peer) => call(photos, { method: 'POST', cookie, body: {
+    clientId, photo: bytes.toString('base64'), consent: true,
+  } });
+  const retry = await Promise.all([upload('same'), upload('same')]);
+  assert.deepEqual(retry.map(result => result.status), [201, 201]);
+  assert.deepEqual(retry[0].data, retry[1].data);
+  const race = await Promise.all(Array.from({ length: 10 }, (_, index) => upload(`photo-${index}`)));
+  assert.equal(race.filter(result => result.status === 201).length, 9);
+  assert.equal(race.filter(result => result.status === 409).length, 1);
+  const photoId = (retry[0].data as { id: number }).id;
+  assert.equal((await call(`${photos}/${photoId}`, { method: 'DELETE', cookie: admin, body: { reason: 'abuse' } })).status, 204);
+  assert.equal((await upload('freed')).status, 201);
+
+  const db = await openDatabase(path);
+  try {
+    await db.run(async sql => {
+      await sql.query(`INSERT INTO members(username, display_name, password_hash)
+        SELECT 'fixture-' || value, 'Fixture', '' FROM json_each('[1,2,3,4,5,6,7,8,9]')`);
+      await sql.query(`INSERT INTO meetup_photos(meetup_id, uploader_id, bytes, created_at, client_id, request_hash)
+        SELECT ?, members.id, ?, 1, 'fixture-' || photos.value, 'fixture'
+        FROM members CROSS JOIN json_each('[1,2,3,4,5,6,7,8,9,10]') photos
+        WHERE members.username LIKE 'fixture-%' AND (members.username <> 'fixture-9' OR photos.value <> 10)`, [created.data.id, bytes]);
+    });
+    const full = await Promise.all([upload('last', admin), upload('overflow', admin)]);
+    assert.deepEqual(full.map(result => result.status).sort(), [201, 409]);
+    assert.equal((await call('/me', { method: 'DELETE', cookie: peer, body: { currentPassword: peerPassword } })).status, 204);
+    assert.deepEqual(await db.run(sql => sql.query('SELECT COUNT(*) AS count FROM meetup_photos WHERE uploader_id = 2')), [{ count: 0 }]);
+    assert.equal((await call(route, { method: 'DELETE', cookie: admin })).status, 204);
+    assert.deepEqual(await db.run(sql => sql.query('SELECT COUNT(*) AS count FROM meetup_photos')), [{ count: 0 }]);
+  } finally {
+    await db.onApplicationShutdown();
+  }
+});
+
 type TestContext = import('node:test').TestContext;
 type EntityManager = import('typeorm').EntityManager;
 type AuthController = import('../src/auth.js').AuthController;
@@ -109,6 +236,11 @@ function errorCode(data: unknown) {
 function imageBytes(data: unknown) {
   assert.ok(Buffer.isBuffer(data));
   return data;
+}
+
+async function undoMigrationsFrom(source: InstanceType<typeof DataSource>, timestamp: number) {
+  const [{ count }] = await source.query<{ count: number }[]>('SELECT COUNT(*) AS count FROM migrations WHERE timestamp >= ?', [timestamp]);
+  for (let index = 0; index < count; index++) await source.undoLastMigration();
 }
 
 function messageBody(message: ResponseOf<ChatController['history']>[number]) {
@@ -338,17 +470,9 @@ test('chat attendance migration preserves existing system events and never sched
   }
   const upgraded = await new DataSource({ type: 'better-sqlite3', database: path, migrations }).initialize();
   try {
-    await upgraded.undoLastMigration(); // Weekly meetup series welcome note.
-    await upgraded.undoLastMigration(); // Connection reminders
-    await upgraded.undoLastMigration(); // Meetup welcome
+    await undoMigrationsFrom(upgraded, 1760000000033);
     assert.deepEqual(await upgraded.query("SELECT name FROM pragma_table_info('meetups') WHERE name = 'welcome_note'"), []);
-    await upgraded.undoLastMigration(); // Weekly meetup series.
-    await upgraded.undoLastMigration(); // Private meetup feedback
     assert.deepEqual(await upgraded.query("SELECT name FROM sqlite_schema WHERE name = 'meetup_feedback'"), []);
-    await upgraded.undoLastMigration(); // Activity ideas
-    const [attendanceMigration] = await upgraded.query('SELECT name FROM migrations ORDER BY id DESC LIMIT 1');
-    assert.equal(attendanceMigration.name, 'ChatAttendanceNotices1760000000033');
-    await upgraded.undoLastMigration(); // Chat attendance notices
     assert.deepEqual(await upgraded.query(chat), before);
     assert.deepEqual(await upgraded.query('SELECT answer FROM meetup_rsvps'), [{ answer: 'yes' }]);
     assert.deepEqual(await upgraded.query('SELECT member_id, start, end FROM member_availability_exceptions'),
@@ -662,7 +786,6 @@ test('weekly API replays creation, preserves exceptions and replies, and stops t
       seriesRevision: detail.series.revision, proposalVersion: detail.proposalVersion, ...body,
     } });
   };
-  assert.equal((await scoped(third, { description: 'Keep this exception' })).status, 204);
   assert.equal((await scoped(second, { scope: 'future', title: 'Denied' }, 'PATCH', peer)).status, 403);
   const stale = await details(second);
   assert.equal((await call(`${meetupPath(second)}/rsvp`, { method: 'POST', cookie: peer,
@@ -670,7 +793,29 @@ test('weekly API replays creation, preserves exceptions and replies, and stops t
   assert.equal((await call(meetupPath(second), { method: 'PATCH', cookie: admin, body: {
     scope: 'future', title: 'Stale', seriesRevision: stale.series.revision, proposalVersion: stale.proposalVersion,
   } })).status, 409);
+  const setPhotos = (row: typeof first, cookie: Session) =>
+    call(meetupPath(row), { method: 'PATCH', cookie, body: { photosOpen: true } });
+  const photos = (row: typeof first) => call(`${meetupPath(row)}/photos`, { cookie: peer });
+  assert.equal((await setPhotos(second, peer)).status, 403);
+  assert.equal((await scoped(second, { scope: 'future', photosOpen: true })).status, 400);
+  assert.deepEqual((await photos(second)).data, { photosOpen: false, ownCount: 0, items: [] });
+  assert.equal((await setPhotos(second, admin)).status, 204);
+  assert.equal((await scoped(third, { scope: 'one', photosOpen: true, description: 'Keep this exception' })).status, 204);
+  const photo = (await sharp({ create: { width: 2, height: 2, channels: 3, background: 'blue' } }).png().toBuffer()).toString('base64');
+  const upload = async (row: typeof first, cookie: Session) => {
+    const response = await call(`${meetupPath(row)}/photos`, { method: 'POST', cookie, body: { photo, clientId: 'weekly-photo', consent: true } });
+    assert.equal(response.status, 201);
+    return `${meetupPath(row)}/photos/${(response.data as { id: number }).id}` as const;
+  };
+  const secondPhoto = await upload(second, peer);
+  const thirdPhoto = await upload(third, admin);
+  const evidence = await call(`${thirdPhoto}/report`, { method: 'POST', cookie: peer, body: {} });
+  assert.equal(evidence.status, 201);
   assert.equal((await scoped(second, { scope: 'future', title: 'Weekly tea' })).status, 204);
+  assert.deepEqual((await photos(first)).data, { photosOpen: false, ownCount: 0, items: [] });
+  assert.equal((await call(`${secondPhoto}/image`, { cookie: peer })).status, 200);
+  assert.equal((await call(`${thirdPhoto}/image`, { cookie: peer })).status, 200);
+  assert.equal((await call(`${meetupPath(first)}/photos/${secondPhoto.split('/').at(-1)}/image`, { cookie: peer })).status, 404);
   assert.equal((await call(meetupPath(third), { cookie: admin })).data.description, 'Keep this exception');
   assert.equal((await call(meetupPath(second), { cookie: peer })).data.rsvp, 'yes');
   assert.equal((await call(meetupPath(third), { cookie: peer })).data.rsvp, null);
@@ -679,6 +824,9 @@ test('weekly API replays creation, preserves exceptions and replies, and stops t
   assert.equal((await jobs()).filter(row => row.payload.tag.startsWith('meetup-series-')).length, 1);
   assert.equal((await scoped(second, {}, 'DELETE')).status, 204);
   assert.equal((await scoped(third, { scope: 'future' }, 'DELETE')).status, 204);
+  assert.equal((await call(`${secondPhoto}/image`, { cookie: peer })).status, 404);
+  assert.equal((await call(`${thirdPhoto}/image`, { cookie: peer })).status, 404);
+  assert.equal((await call(`/admin/reports/${(evidence.data as { id: number }).id}/photo`, { cookie: admin })).status, 200);
   assert.deepEqual((await list()).map(row => row.id), [first.id]);
   assert.deepEqual((await create(draft)).data, created.data);
   await call.close();
@@ -742,6 +890,7 @@ test('weekly reschedule protects ungenerated slots, preserves date-specific repl
   assert.equal((await confirm(first)).status, 204);
   assert.equal((await confirm(second)).status, 204);
   assert.equal((await detail(third)).confirmedStart, null);
+  assert.equal((await call(path(second), { method: 'PATCH', cookie: admin, body: { photosOpen: true } })).status, 204);
   const window = { start: '2027-03-15T16:00:00Z', end: '2027-03-15T20:00:00Z' };
   assert.equal((await call('/me/availability', { method: 'PUT', cookie: peer, body: { weekly: [], windows: [window] } })).status, 204);
   const change = { scope: 'future', startDate: '2027-03-15', endDate: '2027-03-15', start: '2027-03-15T18:00:00Z',
@@ -755,6 +904,8 @@ test('weekly reschedule protects ungenerated slots, preserves date-specific repl
   assert.equal((await propose(second, change)).status, 204);
   assert.equal((await detail(first)).confirmedStart, '2027-03-07T17:00:00.000Z');
   assert.equal((await detail(second)).confirmedStart, null);
+  assert.equal((await detail(second)).photosOpen, true);
+  assert.equal((await detail(third)).photosOpen, false);
   assert.equal((await detail(second, peer)).rsvp, 'yes');
   assert.equal((await detail(third, peer)).rsvp, null);
   assert.equal((await detail(third)).proposedStart, '2027-03-22T18:00:00.000Z');
@@ -777,6 +928,10 @@ test('weekly reschedule protects ungenerated slots, preserves date-specific repl
     assert.deepEqual(newRows.map(row => [row.proposedStart, row.title, row.durationMinutes]), [
       ['2027-05-03T18:00:00.000Z', 'Later run', 90], ['2027-05-10T18:00:00.000Z', 'Later run', 90],
     ]);
+    for (const row of newRows) {
+      assert.deepEqual((await restarted(`${path(row)}/photos`, { cookie: login.cookie })).data,
+        { photosOpen: false, ownCount: 0, items: [] });
+    }
     assert.equal((await summary()).length, 0, 'refill sends no mass notifications');
   } finally {
     await restarted.close();
@@ -1047,9 +1202,12 @@ test('meetup welcome preserves attendance privacy and resolves competing request
   assert.equal(Object.hasOwn((await call('/meetups', { cookie: observer })).data[0], 'welcomeNote'), false);
   const edit = (body: object) => call(meetup, { method: 'PATCH', cookie: admin, body });
   assert.equal((await edit({ welcomeNote: 'x'.repeat(1001) })).status, 400);
-  assert.equal((await edit({ welcomeNote: 123 })).status, 400);
-  assert.equal((await edit({ welcomeNote: '   ' })).status, 204);
-  assert.equal((await call(meetup, { cookie: observer })).data.welcomeNote, null);
+  assert.equal((await edit({ welcomeNote: 123, photosOpen: true })).status, 400);
+  assert.equal((await call(meetup, { cookie: observer })).data.photosOpen, false);
+  assert.equal((await edit({ welcomeNote: '   ', photosOpen: true })).status, 204);
+  const editedMeetup = (await call(meetup, { cookie: observer })).data;
+  assert.equal(editedMeetup.welcomeNote, null);
+  assert.equal(editedMeetup.photosOpen, true);
 
   const post = (suffix: string, cookie: Session, body: object, proposalVersion = 1) =>
     call(meetup + suffix, { method: 'POST', cookie, body: { ...body, proposalVersion } });
@@ -2243,7 +2401,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
       const expectedMeetups = meetups.map(meetup => ({
         ...meetup, planning_time_zone: legacyTimeZone, meetup_type: 'inPerson', daily_room_name: null, daily_room_url: null,
         series_id: null, series_ordinal: null, series_adjusted: 0,
-        welcome_note: null,
+        photos_open: 0, welcome_note: null,
       }));
       assert.deepEqual(await snapshot(db),
         [expectedMembers, sessions, links, availability, photos, expectedMeetups,
@@ -2268,8 +2426,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
   try {
     const sequences = () => rollback.query("SELECT * FROM sqlite_sequence WHERE name IN ('members', 'access_links') ORDER BY name");
     const beforeRollback = await sequences();
-    const [{ count }] = await rollback.query('SELECT COUNT(*) AS count FROM migrations WHERE timestamp >= ?', [1760000000013]);
-    for (let index = 0; index < count; index++) await rollback.undoLastMigration();
+    await undoMigrationsFrom(rollback, 1760000000013);
     assert.deepEqual(await rollback.query('SELECT * FROM chat_messages'), before.at(-1));
     assert.deepEqual(await sequences(), beforeRollback);
     await rollback.runMigrations();
@@ -2330,6 +2487,8 @@ test('upgrading chat and released databases applies only their missing migration
   const attendanceRelease = [...availabilityRelease, 'ChatAttendanceNotices1760000000033'];
   const activityIdeas = 'ActivityIdeas1760000000034';
   const meetupFeedback = 'MeetupFeedback1760000000034';
+  const photoMigration = 'MeetupPhotos1760000000034';
+  const photoReports = 'MeetupPhotoReports1760000000035';
   const meetupSeries = 'MeetupSeries1760000000034';
   const meetupWelcome = 'MeetupWelcome1760000000035';
   const connectionReminders = 'ConnectionReminders1760000000036';
@@ -2337,9 +2496,14 @@ test('upgrading chat and released databases applies only their missing migration
   const activityIdeasRelease = [...attendanceRelease, activityIdeas];
   const feedbackRelease = [...activityIdeasRelease, meetupFeedback];
   const welcomeRelease = [...feedbackRelease, meetupWelcome];
-  const connectionRelease = [...welcomeRelease, connectionReminders];
+  const photoPreview = [...attendanceRelease, photoMigration];
+  const photoReportsPreview = [...photoPreview, photoReports];
+  const integratedPreview = [...photoReportsPreview, activityIdeas, meetupFeedback];
+  const welcomePhotoPreview = [...integratedPreview, meetupWelcome];
+  const featureRelease = [...feedbackRelease, photoMigration, photoReports, meetupWelcome, connectionReminders];
   const seriesRelease = [...feedbackRelease, meetupSeries, meetupWelcome, seriesWelcomeNote];
-  const current = [...feedbackRelease, meetupSeries, meetupWelcome, connectionReminders, seriesWelcomeNote];
+  const incomingRelease = [...feedbackRelease, meetupSeries, meetupWelcome, connectionReminders, seriesWelcomeNote];
+  const current = [...feedbackRelease, photoMigration, meetupSeries, photoReports, meetupWelcome, connectionReminders, seriesWelcomeNote];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -2351,19 +2515,22 @@ test('upgrading chat and released databases applies only their missing migration
     privacyRelease, availabilityRelease, attendanceRelease,
     activityIdeasRelease, [...attendanceRelease, meetupFeedback], [...attendanceRelease, meetupSeries],
     feedbackRelease, [...feedbackRelease, meetupSeries], welcomeRelease, [...feedbackRelease, connectionReminders],
-    [...feedbackRelease, meetupSeries, meetupWelcome], connectionRelease, seriesRelease, current,
+    [...feedbackRelease, meetupSeries, meetupWelcome], [...welcomeRelease, connectionReminders], seriesRelease, incomingRelease,
+    photoPreview, photoReportsPreview, integratedPreview, welcomePhotoPreview, featureRelease, current,
     [...activityRelease, legacyReminders]]) {
     const missing = current.filter(name => !applied.includes(name));
     const hasLegacyReminders = applied.includes(legacyReminders);
     const hasMeetupSeries = applied.includes(meetupSeries);
-    const hasMeetupWelcome = applied.includes(meetupWelcome);
+    const hasWelcome = applied.includes(meetupWelcome);
     const hasConnectionReminders = applied.includes(connectionReminders);
+    const hasPreviewOrder = applied === integratedPreview || applied === welcomePhotoPreview;
+    const initial = hasPreviewOrder ? photoReportsPreview : applied;
     class PreviewMemberReminders extends migrationTypes.MemberReminders1760000000022 { name = legacyReminders; }
     const database = join(directory, applied.length + '-' + applied.at(-1) + '.sqlite');
     const branch = await new DataSource({
       type: 'better-sqlite3', database, migrationsRun: true,
       migrations: [
-        ...migrations.filter(migration => !missing.includes(migration.name)),
+        ...migrations.filter(migration => !current.includes(migration.name) || initial.includes(migration.name)),
         ...(hasLegacyReminders ? [PreviewMemberReminders] : []),
       ],
     }).initialize();
@@ -2393,16 +2560,29 @@ test('upgrading chat and released databases applies only their missing migration
         `);
       }
       if (applied.includes(scheduleTimeZones)) await branch.query("UPDATE meetups SET planning_time_zone = 'Asia/Tokyo'");
-      if (hasMeetupWelcome) {
-        await branch.query("UPDATE meetups SET welcome_note = 'Saved meetup note' WHERE id = 1");
-        await branch.query('INSERT INTO meetup_welcome_volunteers VALUES (1, 1, 1)');
-      } else if (applied === feedbackRelease) {
-        assert.deepEqual(await branch.query("SELECT name FROM pragma_table_info('meetups') WHERE name = 'welcome_note'"), []);
-      }
       if (applied.includes(seriesWelcomeNote)) {
         await branch.query("UPDATE meetup_series SET welcome_note = 'Saved series note' WHERE id = 1");
       }
       if (hasLegacyReminders) await branch.query("INSERT INTO member_reminders(id, member_id, kind) VALUES (42, 1, 'schedule')");
+      if (applied.includes(photoMigration)) {
+        await branch.query('UPDATE meetups SET photos_open = 1 WHERE id = 1');
+        await branch.query(`INSERT INTO meetup_photos(id, meetup_id, uploader_id, bytes, created_at, client_id, request_hash)
+          VALUES (1, 1, 1, X'0102', 1, 'preview-photo', 'live-hash')`);
+        await branch.query(`INSERT INTO meetup_photos(id, meetup_id, uploader_id, created_at, removed_at, client_id, request_hash)
+          VALUES (2, 1, 1, 1, 2, 'removed-photo', 'removed-hash')`);
+      }
+      if (applied.includes(photoReports)) {
+        await branch.query(`INSERT INTO message_reports(id, reporter_id, sender_id, source_type, source_id, meetup_id,
+          meetup_title, reporter_name, sender_name, is_direct, body, jpeg, reason, sent_at, submitted_at)
+          VALUES (1, 1, 1, 'meetup_photo', 2, 1, 'Existing meetup', 'Reporter', 'Member', 0, '', X'0304', 'Saved report', 1, ?)`,
+        [Date.now()]);
+      }
+      // The photo preview recorded both photo migrations before the idea and feedback release.
+      if (hasPreviewOrder) {
+        branch.migrations.push(new migrationTypes.ActivityIdeas1760000000034(), new migrationTypes.MeetupFeedback1760000000034());
+        if (hasWelcome) branch.migrations.push(new migrationTypes.MeetupWelcome1760000000035());
+        await branch.runMigrations();
+      }
       if (applied.includes(activityIdeas)) {
         await branch.query(`INSERT INTO activity_ideas(id, author_id, title, created_at, expires_at, closed_at, closed_reason, meetup_id)
           VALUES (1, 1, 'Saved idea', 1, 3, 2, 'converted', 1)`);
@@ -2411,10 +2591,18 @@ test('upgrading chat and released databases applies only their missing migration
       if (applied.includes(meetupFeedback)) {
         await branch.query(`INSERT INTO meetup_feedback VALUES (1, 1, 'Saved feedback', '', 1, 2)`);
       }
+      if (hasWelcome || hasConnectionReminders) {
+        await branch.query("INSERT INTO members(id, username, password_hash, display_name) VALUES (2, 'guest', '', 'Guest')");
+      }
       if (hasConnectionReminders) {
-        await branch.query("INSERT INTO members(id, username, password_hash, display_name) VALUES (2, 'peer', '', 'Peer')");
-        await branch.query(`INSERT INTO connection_reminders(id, owner_id, peer_id, due_at, note, processed)
-          VALUES (9, 1, 2, 1234, 'Saved reminder note', 1)`);
+        await branch.query("INSERT INTO connection_reminders VALUES (1, 1, 2, 123, 'Saved reminder', 0), (2, 2, 1, 1234, 'Processed reminder', 1)");
+      }
+      if (hasWelcome) {
+        await branch.query("UPDATE meetups SET welcome_note = 'Saved directions' WHERE id = 1");
+        await branch.query('INSERT INTO meetup_welcome_volunteers VALUES (1, 1, 1)');
+        await branch.query("INSERT INTO meetup_welcome_requests VALUES (1, 1, 2, 1, 1, 'accepted')");
+      } else if (applied === feedbackRelease || applied === integratedPreview) {
+        assert.deepEqual(await branch.query("SELECT name FROM pragma_table_info('meetups') WHERE name = 'welcome_note'"), []);
       }
     } finally {
       await branch.destroy();
@@ -2442,7 +2630,7 @@ test('upgrading chat and released databases applies only their missing migration
           daily_room_name: applied.includes(virtualMeetups) ? 'saved-room' : null,
           daily_room_url: applied.includes(virtualMeetups) ? 'https://crew-test.daily.co/saved-room' : null,
           planning_time_zone: applied.includes(scheduleTimeZones) ? 'Asia/Tokyo' : 'America/Los_Angeles',
-          welcome_note: hasMeetupWelcome ? 'Saved meetup note' : null,
+          welcome_note: hasWelcome ? 'Saved directions' : null,
         }]);
         assert.deepEqual(await db.query('SELECT id, member_id, kind FROM member_reminders'),
           hasLegacyReminders ? [{ id: 42, member_id: 1, kind: 'schedule' }] : []);
@@ -2456,6 +2644,16 @@ test('upgrading chat and released databases applies only their missing migration
         assert.deepEqual(await db.query('SELECT last_active_at FROM members WHERE id = 1'),
           [{ last_active_at: applied.includes(lastActive) ? 123 : null }]);
         assert.deepEqual(await db.query('SELECT id FROM admin_activity'), []);
+        assert.deepEqual(await db.query('SELECT photos_open FROM meetups'), [{ photos_open: Number(applied.includes(photoMigration)) }]);
+        assert.deepEqual(await db.query('SELECT id, meetup_id, uploader_id, bytes, removed_at, request_hash FROM meetup_photos ORDER BY id'),
+          applied.includes(photoMigration) ? [
+            { id: 1, meetup_id: 1, uploader_id: 1, bytes: Buffer.from([1, 2]), removed_at: null, request_hash: 'live-hash' },
+            { id: 2, meetup_id: 1, uploader_id: 1, bytes: null, removed_at: 2, request_hash: 'removed-hash' },
+          ] : []);
+        assert.deepEqual(await db.query('SELECT source_type, source_id, meetup_id, jpeg, reason FROM message_reports'),
+          applied.includes(photoReports) ? [
+            { source_type: 'meetup_photo', source_id: 2, meetup_id: 1, jpeg: Buffer.from([3, 4]), reason: 'Saved report' },
+          ] : []);
         assert.deepEqual(await db.query('SELECT id, author_id, title, closed_reason, meetup_id FROM activity_ideas'),
           applied.includes(activityIdeas) ? [{ id: 1, author_id: 1, title: 'Saved idea', closed_reason: 'converted', meetup_id: 1 }] : []);
         assert.deepEqual(await db.query('SELECT * FROM activity_idea_interests'),
@@ -2463,16 +2661,21 @@ test('upgrading chat and released databases applies only their missing migration
         assert.deepEqual(await db.query('SELECT * FROM meetup_feedback'), applied.includes(meetupFeedback) ? [
           { meetup_id: 1, author_id: 1, worked_well: 'Saved feedback', could_improve: '', created_at: 1, updated_at: 2 },
         ] : []);
+        assert.deepEqual(await db.query('SELECT * FROM meetup_welcome_volunteers'), hasWelcome ? [
+          { meetup_id: 1, member_id: 1, proposal_version: 1 },
+        ] : []);
+        assert.deepEqual(await db.query('SELECT * FROM meetup_welcome_requests'), hasWelcome ? [
+          { id: 1, meetup_id: 1, requester_id: 2, buddy_id: 1, proposal_version: 1, status: 'accepted' },
+        ] : []);
+        assert.deepEqual(await db.query('SELECT * FROM connection_reminders ORDER BY id'), hasConnectionReminders ? [
+          { id: 1, owner_id: 1, peer_id: 2, due_at: 123, note: 'Saved reminder', processed: 0 },
+          { id: 2, owner_id: 2, peer_id: 1, due_at: 1234, note: 'Processed reminder', processed: 1 },
+        ] : []);
         assert.deepEqual(await db.query('SELECT id, title, welcome_note FROM meetup_series'), hasMeetupSeries ? [{
           id: 1, title: 'Saved weekly meetup', welcome_note: applied.includes(seriesWelcomeNote) ? 'Saved series note' : null,
         }] : []);
-        assert.deepEqual(await db.query('SELECT * FROM meetup_welcome_volunteers'),
-          hasMeetupWelcome ? [{ meetup_id: 1, member_id: 1, proposal_version: 1 }] : []);
         assert.deepEqual(await db.query('SELECT series_id, series_ordinal FROM meetups'),
           [hasMeetupSeries ? { series_id: 1, series_ordinal: 0 } : { series_id: null, series_ordinal: null }]);
-        assert.deepEqual(await db.query('SELECT * FROM connection_reminders'), hasConnectionReminders ? [{
-          id: 9, owner_id: 1, peer_id: 2, due_at: 1234, note: 'Saved reminder note', processed: 1,
-        }] : []);
         assert.deepEqual(await db.query('PRAGMA foreign_key_check'), []);
       });
     } finally {
@@ -5582,13 +5785,7 @@ test('a pre-attendance server sees only normal messages and can insert after a p
     const migrated = await new DataSource({ type: 'better-sqlite3', database: path,
       migrations: Object.values(migrationTypes) }).initialize();
     try {
-      await migrated.undoLastMigration(); // Weekly meetup series welcome note.
-      await migrated.undoLastMigration(); // Connection reminders
-      await migrated.undoLastMigration(); // Meetup welcome
-      await migrated.undoLastMigration(); // Weekly meetup series.
-      await migrated.undoLastMigration(); // Private meetup feedback
-      await migrated.undoLastMigration(); // Activity ideas
-      await migrated.undoLastMigration(); // Chat attendance notices
+      await undoMigrationsFrom(migrated, 1760000000033);
       assert.deepEqual(await migrated.query('SELECT id, body FROM chat_messages'), [{ id: message.id, body: 'Hello' }]);
       assert.deepEqual(await migrated.query('SELECT answer FROM meetup_rsvps'), [{ answer: 'yes' }]);
       assert.deepEqual(await migrated.query("SELECT name FROM sqlite_master WHERE name = 'chat_attendance_notices'"), []);
@@ -5855,6 +6052,26 @@ test('configured Android origin receives credentialed HTTP, SSE, photo and chat 
   assert.equal(image.headers.get('cross-origin-resource-policy'), 'same-origin');
   checkCors(image);
   assert.equal((await call(photoPath, { headers })).status, 401);
+  const meetup = await call('/meetups', { method: 'POST', headers, cookie, body: {
+    title: 'Native photo meetup', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60,
+  } });
+  assert.equal(meetup.status, 201);
+  const meetupPath = `/meetups/${meetup.data.id}` as const;
+  assert.equal((await call(meetupPath, { method: 'PATCH', headers, cookie, body: { photosOpen: true } })).status, 204);
+  const meetupPhoto = await call(`${meetupPath}/photos`, {
+    method: 'POST', headers, cookie, body: { photo, consent: true, clientId: 'native-meetup-photo' },
+  });
+  assert.equal(meetupPhoto.status, 201);
+  const meetupImagePath = `${meetupPath}/photos/${(meetupPhoto.data as { id: number }).id}/image`;
+  const nativeImage = await call(meetupImagePath, { headers, cookie });
+  assert.equal(nativeImage.status, 200);
+  assert.equal(nativeImage.headers.get('cache-control'), 'no-store');
+  assert.equal(nativeImage.headers.get('cross-origin-resource-policy'), 'same-origin');
+  checkCors(nativeImage);
+  assert.equal((await call(meetupImagePath, { headers })).status, 401);
+  assert.equal((await call(`${meetupPath}/photos`, {
+    method: 'POST', headers: { ...headers, Origin: 'https://external.example' }, cookie, body: { photo, consent: true, clientId: 'foreign' },
+  })).status, 403);
   for (const transport of ['websocket', 'polling']) {
     const socket = chatSocket(t, call, cookie, headers, transport);
     const connected = socketOnce(socket, 'connect', { signal: AbortSignal.timeout(3000) });
@@ -7404,6 +7621,174 @@ test('conversation mutes cancel queued push and retain unread messages independe
   assert.equal((await mute('/chat/dm/1/mute', false)).status, 204);
   assert.equal((await send(dm, admin, 'direct-unmuted')).status, 201);
   assert.deepEqual((await jobs()).map(job => job.category), ['direct']);
+});
+
+test('meetup photo reports preserve legacy message evidence and its sequence during migration', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-meetup-photo-report-migration-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'reports.sqlite');
+  const legacy = await new DataSource({
+    type: 'better-sqlite3', database: path, migrationsRun: true,
+    migrations: Object.values(migrationTypes).filter(migration => Number(migration.name.slice(-13)) < 1760000000034),
+  }).initialize();
+  const submittedAt = Date.now() - day;
+  const image = Buffer.from([42, 20]);
+  try {
+    await legacy.query(`INSERT INTO members(username, display_name, password_hash)
+      VALUES ('reporter', 'Reporter', ''), ('sender', 'Sender', '')`);
+    await legacy.query(`INSERT INTO message_reports(id, reporter_id, sender_id, source_message_id, reporter_name,
+      sender_name, is_direct, announcement, body, jpeg, reason, sent_at, submitted_at, resolved_at)
+      VALUES (3, 1, 2, 9, 'Reporter then', 'Sender then', 0, 1, 'Old announcement', ?, 'Old reason', ?, ?, ?),
+        (19, 2, 1, 22, 'Sender', 'Reporter', 1, 0, 'Expired', NULL, '', 0, 0, NULL)`,
+    [image, submittedAt - 30, submittedAt, submittedAt + 30]);
+    await legacy.query('DELETE FROM message_reports WHERE id = 19');
+  } finally {
+    await legacy.destroy();
+  }
+  const upgraded = await openDatabase(path);
+  try {
+    await upgraded.run(async db => {
+      assert.deepEqual(await db.query('SELECT * FROM message_reports'), [{
+        id: 3, reporter_id: 1, sender_id: 2, source_type: 'message', source_id: 9, meetup_id: null, meetup_title: null,
+        reporter_name: 'Reporter then', sender_name: 'Sender then', is_direct: 0, announcement: 1, body: 'Old announcement',
+        jpeg: image, reason: 'Old reason', sent_at: submittedAt - 30, submitted_at: submittedAt, resolved_at: submittedAt + 30,
+      }]);
+      assert.deepEqual(await db.query("SELECT seq FROM sqlite_sequence WHERE name = 'message_reports'"), [{ seq: 19 }]);
+    });
+  } finally {
+    await upgraded.onApplicationShutdown();
+  }
+});
+
+test('meetup photo reports share the chat budget, preserve evidence, and allow independent moderated removal', async t => {
+  const now = Date.now();
+  const clock = t.mock.method(Date, 'now', () => now);
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const { cookie: host } = await register(call, await invite(call, admin), 'report-photo-host');
+  const { cookie: reporter } = await register(call, await invite(call, admin), 'report-photo-peer');
+  const { cookie: uploader } = await register(call, await invite(call, admin), 'report-photo-uploader');
+  await call('/me', { method: 'PATCH', cookie: uploader, body: { displayName: 'Photo Uploader' } });
+  await call('/me', { method: 'PATCH', cookie: reporter, body: { displayName: 'Photo Reporter' } });
+  const created = await call('/meetups', { method: 'POST', cookie: host, body: {
+    title: 'Reported meetup', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60,
+  } });
+  const route = `/meetups/${created.data.id}` as const;
+  const photos = `${route}/photos`;
+  assert.equal((await call(route, { method: 'PATCH', cookie: host, body: { photosOpen: true } })).status, 204);
+  const bytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'blue' } }).png().toBuffer();
+  const upload = (clientId: string) => call(photos, { method: 'POST', cookie: uploader, body: {
+    clientId, photo: bytes.toString('base64'), consent: true,
+  } });
+  const uploaded = await upload('reported');
+  assert.equal(uploaded.status, 201);
+  const { id: photoId } = uploaded.data as { id: number };
+  const second = (await upload('second')).data as { id: number };
+  const photoPath = `${photos}/${photoId}`;
+  const photoReport = (cookie: Session, reason: unknown) => call(`${photoPath}/report`, { method: 'POST', cookie, body: { reason } });
+  const liveBytes = imageBytes((await call(`${photoPath}/image`, { cookie: reporter })).data);
+  assert.equal((await call(route, { method: 'PATCH', cookie: host, body: { photosOpen: false } })).status, 204);
+  assert.equal((await photoReport(null, '')).status, 401);
+  assert.equal((await photoReport(uploader, '')).status, 400);
+  assert.equal((await photoReport(reporter, 'x'.repeat(1001))).status, 400);
+  const report = await photoReport(reporter, 'I did not consent');
+  assert.equal(report.status, 201);
+  assert.deepEqual((await photoReport(reporter, 'Replace evidence')).data, report.data);
+  const reportPath = `/admin/reports/${(report.data as { id: number }).id}` as const;
+  const db = await openDatabase(path);
+  try {
+    await db.run(async sql => {
+      await sql.query(`INSERT INTO chat_messages(id, sender_id, client_id, body, created_at)
+        VALUES (?, 1, 'collides-with-photo', 'Same numeric ID', ?)`, [photoId + 100, now]);
+      // Give the photo and a real chat message the same numeric ID without relying on join notice counts.
+      await sql.query('UPDATE meetup_photos SET id = ? WHERE id = ?', [photoId + 100, second.id]);
+    });
+    // Report one chat message and eight more, filling the same budget as the first photo report.
+    const chat = '/chat/crew/messages';
+    const chatReport = async (id: number) => call(`${chat}/${id}/report`, { method: 'POST', cookie: reporter, body: {} });
+    const chatEvidence = await chatReport(photoId + 100);
+    assert.equal(chatEvidence.status, 201);
+    const alternateReporter = await call(`${photos}/${photoId + 100}/report`, { method: 'POST', cookie: reporter, body: {} });
+    assert.equal(alternateReporter.status, 201);
+    assert.notDeepEqual(alternateReporter.data, chatEvidence.data);
+    for (let i = 0; i < 8; i++) {
+      const message = await call(chat, { method: 'POST', cookie: admin, body: { clientId: `photo-budget-${i}`, body: 'Crew message' } });
+      assert.equal((await chatReport(message.data.id)).status, i < 7 ? 201 : 429);
+    }
+    assert.equal((await call(reportPath, { cookie: host })).status, 403);
+    assert.equal((await call(`${reportPath}/photo`, { cookie: host })).status, 403);
+    assert.equal((await call(`${reportPath}/photo`, { cookie: admin })).headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(imageBytes((await call(`${reportPath}/photo`, { cookie: admin })).data), liveBytes);
+    assert.equal((await call(reportPath, { method: 'PATCH', cookie: admin })).status, 204);
+    assert.equal((await call(`${photoPath}/image`, { cookie: reporter })).status, 200);
+    assert.equal((await call(photoPath, { method: 'DELETE', cookie: admin, body: { reason: 'account_request' } })).status, 204);
+    assert.equal((await call(`${photoPath}/image`, { cookie: reporter })).status, 404);
+    assert.deepEqual((await photoReport(reporter, '')).data, report.data);
+    assert.match(JSON.stringify((await call('/admin/activity/search', { method: 'POST', cookie: admin, body: {} })).data),
+      /meetup_photo_removed.*Photo Uploader.*account_request/);
+    assert.equal((await call('/me', { method: 'DELETE', cookie: host, body: { currentPassword: peerPassword } })).status, 204);
+    assert.equal((await call(photos, { cookie: uploader })).status, 404);
+    assert.deepEqual(await db.run(sql => sql.query('SELECT COUNT(*) AS count FROM meetup_photos')), [{ count: 0 }]);
+    assert.equal((await call('/me', { method: 'DELETE', cookie: uploader, body: { currentPassword: peerPassword } })).status, 204);
+    assert.equal((await call('/me', { method: 'DELETE', cookie: reporter, body: { currentPassword: peerPassword } })).status, 204);
+    assert.deepEqual(await db.run(sql => sql.query('SELECT sender_id, reporter_id FROM message_reports WHERE id = ?', [(report.data as { id: number }).id])),
+      [{ sender_id: null, reporter_id: null }]);
+    clock.mock.mockImplementation(() => now + 90 * day - 1);
+    const login = await call('/auth/login', { method: 'POST', body: adminCredentials });
+    const detail = (await call(reportPath, { cookie: login.cookie })).data;
+    assert.deepEqual(detail, {
+      id: (report.data as { id: number }).id, sourceType: 'meetup_photo', sourceId: photoId, meetupId: created.data.id,
+      meetupTitle: 'Reported meetup', sourceRemoved: 1, reporterName: 'Photo Reporter', senderName: 'Photo Uploader',
+      isDirect: 0, announcement: 0, sentAt: now, submittedAt: now, resolvedAt: now, body: '', reason: 'I did not consent', hasPhoto: 1,
+    });
+    assert.deepEqual(imageBytes((await call(`${reportPath}/photo`, { cookie: login.cookie })).data), liveBytes);
+    clock.mock.mockImplementation(() => now + 90 * day);
+    assert.equal((await call(`${reportPath}/photo`, { cookie: login.cookie })).status, 404);
+    const reopened = await openDatabase(path);
+    try { assert.deepEqual(await reopened.run(sql => sql.query('SELECT id FROM message_reports')), []); }
+    finally { await reopened.onApplicationShutdown(); }
+  } finally {
+    await db.onApplicationShutdown();
+  }
+});
+
+test('demo cleanup retains meetups and seeded members with meetup photos, and full reset clears them', async t => {
+  const password = 'root-test-password';
+  const { call, admin, path } = await rootFixture(t, password);
+  const root = required((await call('/auth/login', { method: 'POST', body: { username: 'dylanh', password } })).cookie);
+  const { cookie: peer } = await register(call, await invite(call, admin), 'demo-photo-peer');
+  const { id: peerId } = (await call('/me', { cookie: peer })).data;
+  const created = await call('/meetups', { method: 'POST', cookie: admin, body: {
+    title: 'Seeded photo collection', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60,
+  } });
+  const route = `/meetups/${created.data.id}` as const;
+  const db = await openDatabase(path);
+  try {
+    await db.run(async sql => {
+      await sql.query('UPDATE meetups SET is_seeded = 1, photos_open = 1 WHERE id = ?', [created.data.id]);
+      await sql.query('UPDATE members SET is_seeded = 1 WHERE id = ?', [peerId]);
+      await sql.query('DELETE FROM access_links WHERE used_by = ?', [peerId]);
+    });
+    const bytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } }).jpeg().toBuffer();
+    const uploaded = await call(`${route}/photos`, { method: 'POST', cookie: peer, body: {
+      clientId: 'keep', photo: bytes.toString('base64'), consent: true,
+    } });
+    assert.equal(uploaded.status, 201);
+    const photoId = (uploaded.data as { id: number }).id;
+    const cleanup = await call('/admin/database/remove-seeded', { method: 'POST', cookie: root, body: { currentPassword: password } });
+    assert.equal(cleanup.status, 200);
+    assert.deepEqual(cleanup.data.retained.meetups, [{ id: created.data.id, title: 'Seeded photo collection', reason: 'meetup photos' }]);
+    assert.deepEqual(cleanup.data.retained.members, [{
+      username: 'demo-photo-peer', reasons: ['meetup photos'], needsPasswordReset: false,
+    }]);
+    assert.equal((await call(`${route}/photos/${photoId}/image`, { cookie: peer })).status, 200);
+    assert.equal((await call(`${route}/photos/${photoId}/report`, { method: 'POST', cookie: admin, body: {} })).status, 201);
+    assert.equal((await call('/admin/database/reset', { method: 'POST', cookie: root, body: { currentPassword: password } })).status, 204);
+    for (const table of ['meetup_photos', 'message_reports']) {
+      assert.deepEqual(await db.run(sql => sql.query(`SELECT id FROM ${table}`)), []);
+    }
+  } finally {
+    await db.onApplicationShutdown();
+  }
 });
 
 test('message reports capture one authorized immutable snapshot and enforce reporter limits', async t => {

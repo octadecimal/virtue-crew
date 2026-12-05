@@ -37,6 +37,7 @@ export function TermsOfService() {
         <section className="space-y-2">
           <h2 className="text-primary">Meetups and third-party services</h2>
           <p>Members choose and organize meetups, including virtual meetups using third-party video services. Use your own judgment when deciding whether to attend, what to share, and whether to rely on information from another member. We do not guarantee members’ conduct or the safety of a meetup, and do not endorse members’ advice. Virtual meetups may depend on third-party services and their terms and privacy practices.</p>
+          <p>Share photos related to the meetup only when you have permission to share them and everyone identifiable agrees to sharing with all active crew members, including future members and people who didn’t attend.</p>
         </section>
         <section className="space-y-2">
           <h2 className="text-primary">Keeping the service safe</h2>
