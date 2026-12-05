@@ -11,7 +11,7 @@ import type { AppContext, BlockState, CrewMember, Member, SetMember } from './ap
 import { BioReminder } from './bio-reminder';
 import { ChatMessageBody, ChatMessagePreview } from './chat-message-body';
 import { CrewProfileDialog } from './crew-profile';
-import { canReplyToProposal, meetupHistoryStatus, RsvpControls, RsvpTotals, useMeetupEvents, type MeetupResource, type MeetupSummary } from './meetups';
+import { canReplyToMeetup, meetupHistoryStatus, RsvpControls, RsvpTotals, useMeetupEvents, useMeetupNow, type MeetupResource, type MeetupSummary } from './meetups';
 import { ModerationReason, reportEvidence } from './moderation';
 import { pushUnavailable } from './notifications';
 import { useReminderDismissal } from './reminders';
@@ -59,13 +59,20 @@ type Message = {
   replyTo?: ReplyQuote;
   kind?: 'sobriety-celebration' | 'system';
 };
-type JoinNotice = Pick<Message, 'id' | 'displayName' | 'createdAt'> & {
-  kind: 'member-joined';
+type SystemNotice = Pick<Message, 'id' | 'displayName' | 'createdAt'> & {
   editedAt?: never;
   deletedAt?: never;
   reactionRevision?: never;
 };
-type ChatRow = Message | JoinNotice;
+type JoinNotice = SystemNotice & { kind: 'member-joined' };
+type AttendanceNotice = SystemNotice & {
+  kind: 'meetup-attendance'; memberId?: number; meetupId: number; meetupTitle: string;
+};
+type ChatRow = Message | JoinNotice | AttendanceNotice;
+const attendanceHeaders = { 'X-Chat-Attendance': '1' };
+function isChatMessage(row: ChatRow): row is Message {
+  return row.kind !== 'member-joined' && row.kind !== 'meetup-attendance';
+}
 type ChatSummary = {
   unreadCount: number; firstUnreadId: number | null; lastMessage: string | null; lastMessageAt: number | null;
   lastMessageIsCelebration?: true;
@@ -83,6 +90,7 @@ type ChatServerEvents = {
   'chat:updated': (detail: ChatUpdate) => void;
   'chat:poll-changed': (detail: PollUpdate) => void;
   'chat:history-revision': (revision: string) => void;
+  'chat:attendance-changed': () => void;
 };
 type ChatClientEvents = { 'chat:focused-dm': (peerId: number | null) => void };
 type ConversationSettings = BlockState & { muted: boolean };
@@ -107,7 +115,7 @@ type ChatContext = {
   draftSession: Pick<ReturnType<typeof useChatConnection>, 'drafts' | 'setDrafts' | 'sendLifetime' | 'sendAttempts' | 'pendingSends' | 'setPendingSends'>;
 };
 type Edit = { id: number; text: string };
-type Author = Pick<Message, 'id' | 'displayName'> & { trigger: HTMLButtonElement };
+type Author = Pick<Message, 'id' | 'displayName'> & { trigger: HTMLButtonElement; fromAttendance?: true };
 type Mutate = (id: number, method: 'PATCH' | 'DELETE', body?: { body?: string; reason?: string }) => Promise<void>;
 type ReactToMessage = (id: number, emoji: Emoji, selected: boolean) => Promise<void>;
 type ChangePoll = (id: number, optionId?: number | null) => Promise<void>;
@@ -149,7 +157,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
   const updateFocus = useRef<(() => void) | null>(null);
   const chatApi = useCallback(async <T,>(path: string, options?: RequestOptions) => {
     try {
-      return await api<T>(path, { ...options, headers: { 'X-Chat-Member-Id': String(memberId) } });
+      return await api<T>(path, { ...options, headers: { ...options?.headers, 'X-Chat-Member-Id': String(memberId) } });
     } catch (error) {
       if (!options?.signal?.aborted && requestError(error).code === 'CHAT_ACCOUNT_CHANGED') recheck.current?.();
       throw error;
@@ -278,6 +286,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
       if (identityVerified) updates.dispatchEvent(new ChatPollEvent(detail));
     });
     socket.on('chat:history-revision', reviseHistory);
+    socket.on('chat:attendance-changed', () => updates.dispatchEvent(new Event('attendance')));
     window.addEventListener('offline', suspend);
     window.addEventListener('online', online);
     if (isAndroid) window.addEventListener(nativeResume, online);
@@ -713,20 +722,21 @@ function newerQuote(previous: ReplyQuote, incoming: ReplyQuote) {
 }
 
 function updateQuote(row: ChatRow, original: ChatRow | undefined) {
-  if (row.kind === 'member-joined' || !row.replyTo || !original || original.kind === 'member-joined') return row;
+  if (!isChatMessage(row) || !row.replyTo || !original || !isChatMessage(original)) return row;
   const replyTo = newerQuote(row.replyTo, quoteOf(original));
   return replyTo === row.replyTo ? row : { ...row, replyTo };
 }
 
 function newerMessage(previous: ChatRow | undefined, incoming: ChatRow): ChatRow {
   if (!previous) return incoming;
+  if (!isChatMessage(previous) || !isChatMessage(incoming)) return incoming;
   if (previous.deletedAt && !incoming.deletedAt) return previous;
   if (incoming.deletedAt && !previous.deletedAt) return incoming;
   // Snapshots contain both states. A newer reaction revision also includes all prior edits.
   const reactionOrder = (previous.reactionRevision ?? 0) - (incoming.reactionRevision ?? 0);
   const editOrder = (previous.deletedAt ?? previous.editedAt ?? 0) - (incoming.deletedAt ?? incoming.editedAt ?? 0);
   const row = (reactionOrder || editOrder) > 0 ? previous : incoming;
-  if (previous.kind === 'member-joined' || incoming.kind === 'member-joined' || row.kind === 'member-joined' || row.deletedAt) return row;
+  if (row.deletedAt) return row;
   const poll = (previous.poll?.revision ?? -1) > (incoming.poll?.revision ?? -1) ? previous.poll : incoming.poll;
   const replyTo = previous.replyTo && incoming.replyTo ? newerQuote(previous.replyTo, incoming.replyTo) : row.replyTo;
   return row.poll === poll && row.replyTo === replyTo ? row : { ...row, poll, replyTo };
@@ -936,12 +946,19 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const sending = draftSession.pendingSends.has(conversation);
   const [unavailable, setUnavailable] = useState(false);
   const [author, setAuthor] = useState<Author | null>(null);
+  const [attendanceRevision, setAttendanceRevision] = useState(0);
+  const [loadedAttendanceRevision, setLoadedAttendanceRevision] = useState(0);
+  const attendanceGeneration = useRef(0);
+  const visibleMessages = useMemo(() => attendanceRevision === loadedAttendanceRevision ? messages
+    : messages?.filter(row => row.kind !== 'meetup-attendance') ?? null,
+    [attendanceRevision, loadedAttendanceRevision, messages]);
   // A profile save can briefly hide the thread while chat revalidates the session.
   const profileToast = useSaveToast();
   const controller = useRef<AbortController | null>(null);
   const composer = useRef<HTMLDivElement>(null);
   const newestId = useRef<number | null>(null);
-  const oldestId = useRef<number | null>(null);
+  // Zero includes earlier notices that may have been invisible when all history was loaded.
+  const historyStart = useRef<number | null>(null);
   const inFlightReads = useRef(new Set<Map<number, ChatRow>>());
   const loadedRevision = useRef(historyRevision);
   const lastRead = useRef(0);
@@ -949,6 +966,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const rearmDivider = useRef(false);
   const editingId = edit?.id;
   const readPath = path.replace(/\/messages$/, '/read');
+  const historyHeaders = !peerId && !announcement ? attendanceHeaders : undefined;
   const { data: conversationSettings, error: settingsError, errorStatus: settingsErrorStatus, refresh: refreshSettings } = settings;
   const blocked = Boolean(conversationSettings?.blocked);
   const canPost = !announcement || isAdmin;
@@ -958,15 +976,16 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const dividerId = liveDividerId ?? resumeId;
   const original = replyToId !== null && messages?.find(message => message.id === replyToId);
   const replyDraft: ReplyQuote | null = replyToId === null ? null
-    : original && original.kind !== 'member-joined' ? quoteOf(original) : { id: replyToId, deleted: true };
+    : original && isChatMessage(original) ? quoteOf(original) : { id: replyToId, deleted: true };
   const { history, messageList, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, jumpTo, pause } =
-    useChatScroll(messages, hasOlder, verified, resumeId, dividerId, () => {
+    useChatScroll(visibleMessages, hasOlder, verified, resumeId, dividerId, () => {
       setResumeId(null);
       setLiveDividerId(null);
     }, editingId);
   const notify = useCallback(() => updates.dispatchEvent(new Event(changeEvent)), [changeEvent, updates]);
   const showMeetups = verified && Boolean(messages?.some(row => !row.kind && row.meetupId !== undefined));
   const meetups = useResource<MeetupSummary[]>(showMeetups ? '/meetups' : null, api);
+  const meetupNow = useMeetupNow(meetups.data);
   const meetupReplyPending = useHookstate<Record<number, boolean | undefined>>({});
   const refreshMeetups = meetups.refresh;
   useMeetupEvents(refreshMeetups, viewerId, undefined, showMeetups);
@@ -1056,7 +1075,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const makeUnavailable = useCallback(() => {
     controller.current?.abort();
     newestId.current = null;
-    oldestId.current = null;
+    historyStart.current = null;
     sendAttempts.delete(conversation);
     setUnavailable(true);
     setMessages(null);
@@ -1072,17 +1091,17 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     const changes = new Map<number, ChatRow>();
     inFlightReads.current.add(changes);
     try {
-      const page = requireJson(await api<ChatRow[]>(`${path}${query}`, { signal }));
+      const page = requireJson(await api<ChatRow[]>(`${path}${query}`, { signal, headers: historyHeaders }));
       // A socket notice may arrive before a page containing that message.
       return page.map(message => {
         const change = changes.get(message.id);
         const row = change ? newerMessage(message, change) : message;
-        return row.kind !== 'member-joined' && row.replyTo ? updateQuote(row, changes.get(row.replyTo.id)) : row;
+        return isChatMessage(row) && row.replyTo ? updateQuote(row, changes.get(row.replyTo.id)) : row;
       });
     } finally {
       inFlightReads.current.delete(changes);
     }
-  }, [api, path]);
+  }, [api, historyHeaders, path]);
 
   const applyMessage = useCallback((message: Message, preservePosition = false) => {
     for (const changes of inFlightReads.current) {
@@ -1090,15 +1109,30 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     }
     rememberViewport(preservePosition);
     setMessages(previous => previous?.map(row => row.id === message.id ? newerMessage(row, message)
-      : row.kind !== 'member-joined' && row.replyTo?.id === message.id ? updateQuote(row, message) : row) ?? previous);
+      : isChatMessage(row) && row.replyTo?.id === message.id ? updateQuote(row, message) : row) ?? previous);
   }, [rememberViewport]);
+
+  useEffect(() => {
+    if (peerId || announcement) return;
+    function refreshAttendance() {
+      rememberViewport();
+      setAttendanceRevision(++attendanceGeneration.current);
+      setAuthor(previous => previous?.fromAttendance ? null : previous);
+    }
+    updates.addEventListener('attendance', refreshAttendance);
+    updates.addEventListener('reconnect', refreshAttendance);
+    return () => {
+      updates.removeEventListener('attendance', refreshAttendance);
+      updates.removeEventListener('reconnect', refreshAttendance);
+    };
+  }, [announcement, peerId, rememberViewport, updates]);
 
   useEffect(() => {
     if (!verified) return;
     if (loadedRevision.current !== historyRevision) {
       loadedRevision.current = historyRevision;
       newestId.current = null;
-      oldestId.current = null;
+      historyStart.current = null;
       setMessages(null);
       setResumeId(null);
       setLiveDividerId(null);
@@ -1107,6 +1141,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       rearmDivider.current = false;
       setEdit(null);
       setReplyToId(null);
+      setAuthor(previous => previous?.fromAttendance ? null : previous);
       setJumpTarget(null);
       setHasOlder(false);
       setSyncError('');
@@ -1119,7 +1154,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     setLoadingOlder(false);
     let pending = false;
     let requested = false;
-    let reconcileLoaded = oldestId.current !== null;
+    let reconcileLoaded = historyStart.current !== null;
 
     async function sync() {
       requested = true;
@@ -1128,31 +1163,38 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       // A notice during a fetch requires another read even if that page is short.
       while (requested && !signal.aborted) {
         requested = false;
-        const reconcile = reconcileLoaded && oldestId.current !== null;
+        const readingAttendance = attendanceGeneration.current;
+        const startAt = reconcileLoaded ? historyStart.current : null;
         reconcileLoaded = false;
         try {
           const cursor = newestId.current;
-          if (reconcile) {
-            let query = `?from=${oldestId.current}`;
+          if (startAt !== null) {
+            let from = startAt;
+            let query = from === 0 ? '?after=0' : `?from=${from}`;
             do {
               const page = await readPage(query, signal);
               if (signal.aborted) break;
               const last = page.at(-1);
-              if (last) {
-                newestId.current = Math.max(last.id, newestId.current ?? 0);
-                rememberViewport();
-                setMessages(previous => {
-                  const loaded = new Map(previous?.map(message => [message.id, message]));
-                  for (const message of page) loaded.set(message.id, newerMessage(loaded.get(message.id), message));
-                  return [...loaded.values()];
-                });
-              }
-              query = last && page.length === pageSize ? `?after=${last.id}` : '';
+              if (last) newestId.current = Math.max(last.id, newestId.current ?? 0);
+              const start = from;
+              const end = last && page.length === pageSize ? last.id : Infinity;
+              rememberViewport();
+              setMessages(previous => {
+                const loaded = new Map(previous?.filter(row => row.kind !== 'meetup-attendance' || row.id < start || row.id > end)
+                  .map(row => [row.id, row]));
+                for (const row of page) loaded.set(row.id, newerMessage(loaded.get(row.id), row));
+                return [...loaded.values()].sort((a, b) => a.id - b.id);
+              });
+              query = Number.isFinite(end) ? `?after=${end}` : '';
+              from = end + 1;
             } while (query);
-            if (!signal.aborted) setSyncError('');
+            if (!signal.aborted) {
+              setLoadedAttendanceRevision(readingAttendance);
+              setSyncError('');
+            }
             continue;
           }
-          const state = cursor === null ? requireJson(await api<ReadState>(readPath, { signal })) : null;
+          const state = cursor === null ? requireJson(await api<ReadState>(readPath, { signal, headers: historyHeaders })) : null;
           if (signal.aborted) break;
           const firstUnread = state?.firstUnreadId;
           const page = await readPage(cursor === null ? (firstUnread == null ? '' : `?from=${firstUnread}`) : `?after=${cursor}`, signal);
@@ -1160,20 +1202,21 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
           if (cursor === null) {
             setResumeId(firstUnread == null ? null : page[0]?.id ?? null);
             setMessages(page);
-            oldestId.current = page[0]?.id ?? null;
-            setHasOlder(firstUnread == null ? page.length === pageSize : Boolean(state?.hasOlder));
+            const boundary = (firstUnread == null ? page.length === pageSize : state?.hasOlder) ? page[0]?.id : undefined;
+            historyStart.current = boundary ?? 0;
+            setHasOlder(boundary !== undefined);
             setUnavailable(false);
             if (firstUnread != null && page.length === pageSize) requested = true;
           } else if (page.length) {
-            oldestId.current ??= page[0].id;
             setMessages(previous => previous ? [...previous, ...page] : page);
             if (page.length === pageSize) requested = true;
           }
           newestId.current = page.at(-1)?.id ?? cursor ?? 0;
+          setLoadedAttendanceRevision(readingAttendance);
           setSyncError('');
         } catch (error) {
           if (signal.aborted) break;
-          reconcileLoaded ||= reconcile;
+          reconcileLoaded ||= startAt !== null;
           const { status, message } = requestError(error);
           if (status === 404) makeUnavailable();
           else setSyncError(message);
@@ -1183,7 +1226,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     }
 
     function reconnect() {
-      reconcileLoaded = oldestId.current !== null;
+      reconcileLoaded = true;
       sync();
     }
 
@@ -1201,7 +1244,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       if (signal.aborted || !(event instanceof ChatPollEvent)) return;
       const { messageId } = event.detail;
       if (!matchesThread(event.detail) || (!inFlightReads.current.size &&
-        (oldestId.current === null || messageId < oldestId.current || messageId > (newestId.current ?? 0)))) return;
+        (historyStart.current === null || messageId < historyStart.current || messageId > (newestId.current ?? 0)))) return;
       try {
         const message = requireJson(await api<Message>(`${path}/${messageId}/poll`, { signal }));
         if (!signal.aborted) applyMessage(message);
@@ -1216,6 +1259,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
 
     updates.addEventListener(changeEvent, sync);
     updates.addEventListener('reconnect', reconnect);
+    if (!peerId && !announcement) updates.addEventListener('attendance', reconnect);
     updates.addEventListener('message', onMessage);
     updates.addEventListener('poll', onPoll);
     sync();
@@ -1223,24 +1267,30 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       lifetime.abort();
       updates.removeEventListener(changeEvent, sync);
       updates.removeEventListener('reconnect', reconnect);
+      updates.removeEventListener('attendance', reconnect);
       updates.removeEventListener('message', onMessage);
       updates.removeEventListener('poll', onPoll);
     };
-  }, [announcement, api, applyMessage, changeEvent, historyRevision, makeUnavailable, peerId, readPage, readPath, refreshMeetups,
+  }, [announcement, api, applyMessage, changeEvent, historyHeaders, historyRevision, makeUnavailable, peerId, readPage, readPath, refreshMeetups,
     rememberViewport, updates, verified, viewerId]);
 
   const loadOlder = useCallback(async () => {
     const signal = controller.current?.signal;
-    const cursor = oldestId.current;
-    if (!signal || cursor === null) return;
+    const cursor = historyStart.current;
+    if (!signal || !cursor) return;
     pause();
     setLoadingOlder(true);
     try {
-      const page = await readPage(`?before=${cursor}`, signal);
+      let page: ChatRow[];
+      let readingAttendance: number;
+      do {
+        readingAttendance = attendanceGeneration.current;
+        page = await readPage(`?before=${cursor}`, signal);
+      } while (!signal.aborted && readingAttendance !== attendanceGeneration.current);
       if (signal.aborted) return;
       setOlderError('');
       rememberOldest();
-      oldestId.current = page[0]?.id ?? oldestId.current;
+      historyStart.current = page.length === pageSize ? page[0].id : 0;
       setMessages(previous => previous ? [...page, ...previous] : page);
       setHasOlder(page.length === pageSize);
     } catch (error) {
@@ -1393,12 +1443,13 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
             Load older messages
           </Button>}
           {messages && olderError && <p className="mt-2 text-error" role="alert">{olderError}</p>}
-          {messages && messages.length > 0 && (
+          {visibleMessages && visibleMessages.length > 0 && (
             <ul ref={messageList} className="chat-messages">
-              {messages.map((message, index) => {
+              {visibleMessages.map((message, index) => {
                 const date = new Date(message.createdAt);
                 const day = date.toDateString();
-                const previous = messages[index - 1];
+                const previous = visibleMessages[index - 1];
+                const attendingMemberId = message.kind === 'meetup-attendance' ? message.memberId : undefined;
                 const label = previous && day === new Date(previous.createdAt).toDateString() ? ''
                   : day === todayLabel ? 'Today' : day === yesterdayLabel ? 'Yesterday'
                     : date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
@@ -1407,10 +1458,20 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                   {dividerId === message.id && <li className="chat-unread-divider" role="separator" aria-label="New Messages">New Messages</li>}
                   {message.kind === 'member-joined' ? (
                     <li ref={index === 0 ? oldest : null} className="chat-join-notice">{message.displayName} joined the crew.</li>
+                  ) : message.kind === 'meetup-attendance' ? (
+                    <li ref={index === 0 ? oldest : null} className="chat-join-notice">
+                      {attendingMemberId === undefined ? message.displayName : (
+                        <button type="button" className="rounded underline" onClick={event => {
+                          profileToast.setNotice(null);
+                          setAuthor({ id: attendingMemberId, displayName: message.displayName, trigger: event.currentTarget, fromAttendance: true });
+                        }}>{message.displayName}</button>
+                      )}
+                      {' is attending '}<Link className="rounded underline" to={`/meetups/${message.meetupId}`}>{message.meetupTitle}</Link>!
+                    </li>
                   ) : (
                     <ChatMessage rowRef={index === 0 ? oldest : undefined}
                       message={message} photo={photos.get(message.senderId)} viewerId={viewerId} isAdmin={isAdmin}
-                      meetupCard={message.meetupId === undefined ? undefined : <ChatMeetupCard viewerId={viewerId} resource={meetups}
+                      meetupCard={message.meetupId === undefined ? undefined : <ChatMeetupCard viewerId={viewerId} resource={meetups} now={meetupNow}
                         meetup={meetups.error ? undefined : meetupCards.get(message.meetupId)} loading={showMeetups && !meetups.data && !meetups.error}
                         replyPending={meetupReplyPending.nested(message.meetupId)} />}
                       global={!peerId} canPost={canPost}
@@ -1466,14 +1527,14 @@ function chatMeetupTime(meetup: MeetupSummary, { showZone = true } = {}) {
 
 const chatRsvpMessages = { yes: 'You’re going.', maybe: 'You might go.', no: 'You’re not going.' };
 
-function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending }: {
-  meetup?: MeetupSummary; loading: boolean; viewerId: number; resource: MeetupResource; replyPending: State<boolean | undefined>;
+function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now }: {
+  meetup?: MeetupSummary; loading: boolean; viewerId: number; resource: MeetupResource; replyPending: State<boolean | undefined>; now: number;
 }) {
   const { showSaveSuccess } = useOutletContext<ChatContext>();
   const details = useId();
   if (!meetup) return <div className="chat-meetup-card">{loading ? 'Loading meetup…' : 'Meetup unavailable'}</div>;
-  const upcoming = !meetupHistoryStatus(meetup, Date.now());
-  const canReply = upcoming && canReplyToProposal(meetup, viewerId);
+  const upcoming = !meetupHistoryStatus(meetup, now);
+  const canReply = canReplyToMeetup(meetup, viewerId, now);
   const tally = upcoming && meetup.organizerId === viewerId && meetup.rsvpTally;
   return (
     <div className="chat-meetup-card">

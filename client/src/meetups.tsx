@@ -144,8 +144,9 @@ function FreeTimeReminder({ card, afterCard, dismiss }: { card: boolean; afterCa
   );
 }
 
-export function canReplyToProposal(meetup: MeetupSummary, memberId: number) {
-  return meetup.organizerId !== memberId && !meetup.confirmedStart && Boolean(meetup.proposedStart);
+export function canReplyToMeetup(meetup: MeetupSummary, memberId: number, now: number) {
+  const start = meetup.confirmedStart ?? meetup.proposedStart;
+  return meetup.organizerId !== memberId && start !== null && Date.parse(start) > now;
 }
 
 const historyLabels = {
@@ -164,12 +165,27 @@ export function meetupHistoryStatus(meetup: MeetupSummary, now: number): History
   return meetup.endDate < zonedInput(now, meetup.planningTimeZone).date ? 'expired' : null;
 }
 
-function useMeetupNow() {
+export function useMeetupNow(meetups: MeetupSummary | MeetupSummary[] | null) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
+    if (!meetups) return;
+    const scheduled = Array.isArray(meetups) ? meetups : [meetups];
+    let timer: number;
+    function update() {
+      const time = Date.now();
+      let next = time + 30_000;
+      for (const meetup of scheduled) {
+        const start = meetup.confirmedStart ?? meetup.proposedStart;
+        if (!start) continue;
+        const timestamp = Date.parse(start);
+        if (timestamp > time && timestamp < next) next = timestamp;
+      }
+      setNow(time);
+      timer = window.setTimeout(update, next - time);
+    }
+    update();
+    return () => window.clearTimeout(timer);
+  }, [meetups]);
   return now;
 }
 
@@ -179,7 +195,7 @@ function MeetupList() {
   const proposedId = typeof state?.proposedId === 'number' ? state.proposedId : undefined;
   const resource = useMeetupResource<MeetupSummary[]>();
   const { data, error, refresh } = resource;
-  const now = useMeetupNow();
+  const now = useMeetupNow(data);
   const empty = data?.length === 0 && !error;
 
   const history = new Map<number, HistoryStatus>();
@@ -188,16 +204,16 @@ function MeetupList() {
     if (status) history.set(meetup.id, status);
     return !status;
   });
-  const next = upcoming.filter(meetup => meetup.confirmedStart && Date.parse(meetup.confirmedStart) >= now)
+  const next = upcoming.filter(meetup => meetup.confirmedStart && Date.parse(meetup.confirmedStart) > now)
     .sort((a, b) => Date.parse(a.confirmedStart!) - Date.parse(b.confirmedStart!))[0];
-  const unanswered = upcoming.filter(meetup => canReplyToProposal(meetup, member.id) && meetup.rsvp === null);
+  const unanswered = upcoming.filter(meetup => !meetup.confirmedStart && canReplyToMeetup(meetup, member.id, now) && meetup.rsvp === null);
   const pending = new Set(unanswered.map(meetup => meetup.id));
   const remaining = upcoming.filter(meetup => meetup.id !== next?.id && !pending.has(meetup.id));
   // A new proposal or reply can move its card between sections while a request is in flight.
   const replies = useHookstate<Record<number, ActionStatus | undefined>>({});
   const replyFocus: ReplyFocus = useRef(null);
   useLayoutEffect(() => { replyFocus.current = null; });
-  const groupProps = { resource, memberId: member.id, proposedId, replies, replyFocus };
+  const groupProps = { resource, memberId: member.id, proposedId, replies, replyFocus, now };
 
   return (
     <>
@@ -270,8 +286,8 @@ function ProfileReminder({ memberId, onDismiss }: { memberId: number; onDismiss:
   );
 }
 
-function MeetupGroup({ title, meetups, resource, memberId, proposedId, history, replies, replyFocus }: {
-  title: string; meetups: MeetupSummary[]; resource: MeetupResource; memberId: number;
+function MeetupGroup({ title, meetups, resource, memberId, proposedId, history, replies, replyFocus, now }: {
+  title: string; meetups: MeetupSummary[]; resource: MeetupResource; memberId: number; now: number;
   proposedId?: number; history?: Map<number, HistoryStatus>;
   replies: State<Record<number, ActionStatus | undefined>>; replyFocus: ReplyFocus;
 }) {
@@ -283,19 +299,19 @@ function MeetupGroup({ title, meetups, resource, memberId, proposedId, history, 
       <ul className="grid gap-2.5">
         {(proposedId === undefined ? meetups : [...meetups].sort((a, b) => Number(b.id === proposedId) - Number(a.id === proposedId)))
           .map((meetup) => <MeetupRow key={meetup.id} meetup={meetup} resource={resource}
-          memberId={memberId} highlight={meetup.id === proposedId} historyStatus={history?.get(meetup.id)}
+          memberId={memberId} now={now} highlight={meetup.id === proposedId} historyStatus={history?.get(meetup.id)}
           inlineReply={{ state: replies.nested(meetup.id), focus: replyFocus }} />)}
       </ul>
     </section>
   );
 }
 
-function MeetupRow({ meetup, resource, memberId, highlight, historyStatus, inlineReply }: {
-  meetup: MeetupSummary; resource: MeetupResource; memberId: number; highlight: boolean; historyStatus?: HistoryStatus;
+function MeetupRow({ meetup, resource, memberId, now, highlight, historyStatus, inlineReply }: {
+  meetup: MeetupSummary; resource: MeetupResource; memberId: number; now: number; highlight: boolean; historyStatus?: HistoryStatus;
   inlineReply: InlineReply;
 }) {
   const start = meetup.confirmedStart ?? meetup.proposedStart;
-  const canReply = !historyStatus && canReplyToProposal(meetup, memberId);
+  const canReply = canReplyToMeetup(meetup, memberId, now);
   const reply = rsvpOptions.find(([value]) => value === meetup.rsvp);
   return <li className={`panel meetup-row${highlight ? ' best-suggestion' : ''}`}>
     <Link to={`/meetups/${meetup.id}`} className="meetup-link">
@@ -321,7 +337,7 @@ function MeetupRow({ meetup, resource, memberId, highlight, historyStatus, inlin
     </Link>
     {canReply && <>
       <RsvpControls meetup={meetup} resource={resource} inlineReply={inlineReply} />
-      <ScheduleFit fits={meetup.proposalFitsSchedule} />
+      {!meetup.confirmedStart && <ScheduleFit fits={meetup.proposalFitsSchedule} />}
     </>}
   </li>;
 }
@@ -470,8 +486,9 @@ function MeetupPage({ id }: { id?: string }) {
   const confirmed = meetup?.confirmedStart;
   const attendees = meetup?.attendees;
   const isOrganizer = member.id === meetup?.organizerId;
-  const now = useMeetupNow();
+  const now = useMeetupNow(meetup);
   const completed = !!meetup && meetupHistoryStatus(meetup, now) === 'completed';
+  const replyResource = meetup && canReplyToMeetup(meetup, member.id, now) ? resource : undefined;
 
   function proposeTime(choice: ScheduleChoice, settings: ScheduleSettings) {
     if (!meetup) return;
@@ -523,7 +540,7 @@ function MeetupPage({ id }: { id?: string }) {
         shareButton.current?.focus({ preventScroll: true });
       }} />}
       {confirmed ? <>
-        <ConfirmedMeetup path={path} meetup={meetup} start={confirmed} api={api} />
+        <ConfirmedMeetup path={path} meetup={meetup} start={confirmed} api={api} replyResource={replyResource} />
         {isOrganizer && !completed && <div className="mt-4">
           {!choosingReplacement.get() ? <Button variant="quiet" onClick={() => choosingReplacement.set(true)}>Reschedule meetup</Button>
             : <OrganizerTimeChooser key={meetup.proposalVersion} meetup={meetup} path={path} api={api}
@@ -535,7 +552,7 @@ function MeetupPage({ id }: { id?: string }) {
           ? <OrganizerMeetup key={JSON.stringify([meetup.startDate, meetup.endDate, meetup.durationMinutes, meetup.meetingSpot, meetup.meetupType])}
               path={path} meetup={meetup} action={update} confirming={update.pending && confirming} choosingReplacement={choosingReplacement}
               api={api} onPropose={proposeTime} onConfirm={confirmTime} />
-          : <InviteeMeetup meetup={meetup} resource={resource} />}
+          : <InviteeMeetup meetup={meetup} replyResource={replyResource} />}
       <div className="mt-3">
         <div className="flex gap-1.5">
           {!confirmed && <Link to="/free-time" className="button meetup-action"><Clock size={14} aria-hidden="true" className="shrink-0" />My Free Time</Link>}
@@ -810,7 +827,7 @@ function OrganizerMeetup({ path, meetup, action, confirming, choosingReplacement
   </>;
 }
 
-function InviteeMeetup({ meetup, resource }: { meetup: MeetupDetails; resource: MeetupResource }) {
+function InviteeMeetup({ meetup, replyResource }: { meetup: MeetupDetails; replyResource?: MeetupResource }) {
   if (!meetup.proposedStart) return <section className="panel"><h2>Finding a time</h2>
     <p className="hint mt-2">{meetup.organizerName} hasn’t proposed a time yet.</p></section>;
 
@@ -818,9 +835,15 @@ function InviteeMeetup({ meetup, resource }: { meetup: MeetupDetails; resource: 
     <p className="eyebrow">Proposed time</p>
     <MeetupTime start={meetup.proposedStart} end={meetupEnd(meetup.proposedStart, meetup.durationMinutes)} id="proposed-time-title" />
     <ScheduleFit fits={meetup.proposalFitsSchedule} />
+    {replyResource && <DetailRsvp meetup={meetup} resource={replyResource} />}
+  </section>;
+}
+
+function DetailRsvp({ meetup, resource }: { meetup: MeetupSummary; resource: MeetupResource }) {
+  return <>
     <h3 className="mt-4" id="rsvp-question">Can you make it?</h3>
     <RsvpControls meetup={meetup} resource={resource} />
-  </section>;
+  </>;
 }
 
 function ScheduleFit({ fits }: { fits: boolean | null }) {
@@ -1188,7 +1211,9 @@ function Suggestion({ suggestion, total, first, onPropose, action, pendingStart,
   </article>;
 }
 
-function ConfirmedMeetup({ path, meetup, start, api }: { path: string; meetup: MeetupSummary; start: string; api: ApiRequest }) {
+function ConfirmedMeetup({ path, meetup, start, api, replyResource }: {
+  path: string; meetup: MeetupSummary; start: string; api: ApiRequest; replyResource?: MeetupResource;
+}) {
   const end = meetupEnd(start, meetup.durationMinutes);
   const url = urls.share(path);
   const virtual = meetup.meetupType === 'virtual';
@@ -1200,6 +1225,7 @@ function ConfirmedMeetup({ path, meetup, start, api }: { path: string; meetup: M
       {virtual && <JoinVirtualMeetup api={api} path={path} start={start} durationMinutes={meetup.durationMinutes} />}
       <div className="mt-4"><AddToCalendar title={meetup.title} start={start} end={end}
         meetingSpot={virtual ? 'Virtual' : meetup.meetingSpot} url={url} /></div>
+      {replyResource && <DetailRsvp meetup={meetup} resource={replyResource} />}
     </section>
   );
 }

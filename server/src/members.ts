@@ -7,7 +7,7 @@ import type { EntityManager } from 'typeorm';
 import { moderationReason, recordActivity, removalReason, searchActivity } from './admin-activity';
 import { activeAvailability, availableMembers, parseWeekly, parseWindows, partitionWeeklyRules, pruneAvailabilityExceptions } from './availability';
 import { Accounts, cookieName, cookieOptions, type ContactAudience, type LinkKind, type Member } from './auth';
-import { ChatNotices } from './chat';
+import { ChatNotices, hasAttendanceNotice } from './chat';
 import { newToken, tokenHash } from './credentials';
 import { deleteDailyRooms } from './daily';
 import { displayName, flag, id, object, trimmed } from './input';
@@ -322,7 +322,7 @@ export class MemberController {
 
   @Patch('me')
   async updateMe(@Req() request: Request, @Body() raw: unknown) {
-    const { updatedProfile, joined } = await this.accounts.asMember(request, async (db, member) => {
+    const { updatedProfile, joined, attendanceChanged } = await this.accounts.asMember(request, async (db, member) => {
       const body = object(raw);
       if (Object.keys(body).some(field => !profileFields.includes(field))) {
         throw new BadRequestException('Unknown profile field.');
@@ -408,9 +408,12 @@ export class MemberController {
         `, [member.id, Date.now()]);
         joined = Boolean(notice);
       }
-      return { updatedProfile: await profile(db, updated), joined };
+      const attendanceChanged = (showMeetupAttendance !== member.show_meetup_attendance ||
+        (showMeetupAttendance === 1 && display !== member.display_name)) && await hasAttendanceNotice(db, member.id);
+      return { updatedProfile: await profile(db, updated), joined, attendanceChanged };
     }, { transaction: true });
     if (joined) await this.chatNotices.publish([null, null, 0]);
+    if (attendanceChanged) await this.chatNotices.publishAttendanceChange();
     return updatedProfile;
   }
 
@@ -627,6 +630,7 @@ export class AdminController {
   async removeSeededData(@Req() request: Request, @Body() raw: unknown) {
     const result = await this.accounts.removeSeededData(request, raw);
     if (result.removed.members) await this.chatNotices.publishMemberDeletion();
+    else if (result.removed.meetups || result.retained.members.length) await this.chatNotices.publishAttendanceChange();
     return result;
   }
 
@@ -739,7 +743,7 @@ export class AdminController {
 
   @Patch('members/:id')
   async updateMember(@Req() request: Request, @Param('id') memberId: string, @Body() raw: unknown) {
-    const { updated, roleChanged } = await this.accounts.asMember(request, async (db, actor) => {
+    const { updated, roleChanged, attendanceChanged } = await this.accounts.asMember(request, async (db, actor) => {
       const body = object(raw);
       const [member] = await db.query<Member[]>('SELECT * FROM members WHERE id = ?', [id(memberId)]);
       if (!member) throw new NotFoundException('Member not found.');
@@ -765,6 +769,7 @@ export class AdminController {
           JSON.stringify(seedFields.filter(field => !roleChanged || field !== 'is_admin')), member.id],
       );
       if (!active) {
+        await db.query('UPDATE meetup_rsvps SET chat_notice_due_at = NULL WHERE member_id = ? AND chat_notice_due_at IS NOT NULL', [member.id]);
         await db.query("DELETE FROM push_jobs WHERE actor_id = ? AND category IN ('direct', 'mention', 'reaction')", [member.id]);
         await db.query('DELETE FROM member_contact_grants WHERE member_id = ?', [member.id]);
         await db.query('DELETE FROM sessions WHERE member_id = ?', [member.id]);
@@ -780,9 +785,11 @@ export class AdminController {
       if (active !== member.active) {
         await recordActivity(db, { type: active ? 'reactivated' : 'deactivated', accountId: member.id, actorId: actor.id, reason });
       }
-      return { updated: adminMember(updated), roleChanged };
+      return { updated: adminMember(updated), roleChanged,
+        attendanceChanged: active !== member.active && await hasAttendanceNotice(db, member.id) };
     }, { admin: true, transaction: true });
     if (roleChanged) await this.chatNotices.publishRoleChange(updated.id);
+    if (attendanceChanged) await this.chatNotices.publishAttendanceChange();
     return updated;
   }
 

@@ -39,6 +39,7 @@ function requireCurrentMember(request: Request, memberId: number) {
 type Participants = [low: number, high: number, announcement: 0] | [low: null, high: null, announcement: 0 | 1];
 type ChatScope = { memberIds: [number, number] | null; announcement?: true };
 type ChatNotice = ['chat:changed', ('block' | 'mute' | 'announcements')?, 'announcements'?] | ['chat:read'] | ['chat:history-revision', string]
+  | ['chat:attendance-changed']
   | ['chat:role']
   | ['chat:poll-changed', ChatScope & { messageId: number }]
   | ['chat:updated', ChatScope & { message: MessageSnapshot }];
@@ -100,6 +101,21 @@ const muteRoutes = chatRoutes('mute');
 const messageRoutes = chatRoutes('messages');
 const messageActionRoutes = chatRoutes('messages/:messageId');
 const liveMessage = (table: string) => `${table}.kind = 'message' AND ${table}.deleted_at IS NULL`;
+const visibleAttendance = `FROM chat_attendance_notices n JOIN members attendee ON attendee.id = n.member_id AND attendee.active = 1
+  JOIN meetups e ON e.id = n.meetup_id
+  JOIN meetup_rsvps r ON r.meetup_id = e.id AND r.member_id = n.member_id AND r.answer = 'yes' AND r.proposal_version = e.proposal_version`;
+
+function includesAttendance(request: Request, thread: Participants) {
+  return thread[0] === null && thread[2] === 0 && request.get('x-chat-attendance') === '1';
+}
+
+export async function hasAttendanceNotice(db: EntityManager, memberId: number, meetupId?: number) {
+  const [notice] = await db.query<{ id: number }[]>(`SELECT id FROM chat_attendance_notices
+    WHERE member_id = ? ${meetupId === undefined ? '' : 'AND meetup_id = ?'} LIMIT 1`,
+  meetupId === undefined ? [memberId] : [memberId, meetupId]);
+  return Boolean(notice);
+}
+
 const directActivity = `activity AS (
   SELECT member_high AS peer_id, MAX(id) AS latest FROM chat_messages WHERE member_low = ? GROUP BY member_high
   UNION ALL
@@ -228,6 +244,8 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
   private io?: Server;
   private heartbeat?: NodeJS.Timeout;
   private sobrietyTimer?: NodeJS.Timeout;
+  private attendanceTimer?: NodeJS.Timeout;
+  private attendanceCheck?: Promise<void>;
   private historyRevision = randomUUID();
 
   constructor(private readonly accounts: Accounts, private readonly database: Database) {}
@@ -236,11 +254,44 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
     const tick = () => this.celebrateSobriety().catch(() => console.error('Sobriety milestone check failed.'));
     this.sobrietyTimer = setInterval(() => void tick(), minute);
     this.sobrietyTimer.unref();
-    return tick();
+    const attendance = () => this.attendanceCheck ??= this.publishDueAttendance()
+      .catch(() => console.error('Chat attendance notice check failed.'))
+      .finally(() => { this.attendanceCheck = undefined; });
+    this.attendanceTimer = setInterval(() => void attendance(), 1000);
+    this.attendanceTimer.unref();
+    return Promise.all([tick(), attendance()]);
   }
 
   async celebrateSobriety(now?: number) {
     const posted = await this.database.run(db => recordSobrietyCelebrations(db, now ?? Date.now()));
+    if (posted) await this.publish([null, null, 0]);
+  }
+
+  private async publishDueAttendance() {
+    const posted = await this.database.run(async db => {
+      const now = Date.now();
+      const [due] = await db.query('SELECT 1 FROM meetup_rsvps WHERE chat_notice_due_at <= ? LIMIT 1', [now]);
+      if (!due) return false;
+      return db.transaction(async tx => {
+        // Reserve IDs in the same transaction as publication so old binaries keep allocating above the notices.
+        await tx.query(`INSERT INTO sqlite_sequence(name, seq) SELECT 'chat_messages', 0
+          WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'chat_messages')`);
+        const notices = await tx.query<{ id: number }[]>(`
+          INSERT INTO chat_attendance_notices(id, meetup_id, member_id, created_at)
+          SELECT s.seq + ROW_NUMBER() OVER (ORDER BY r.chat_notice_due_at, r.meetup_id, r.member_id),
+            r.meetup_id, r.member_id, ?
+          FROM meetup_rsvps r JOIN meetups e ON e.id = r.meetup_id AND e.proposal_version = r.proposal_version
+          JOIN members m ON m.id = r.member_id AND m.active = 1
+          JOIN sqlite_sequence s ON s.name = 'chat_messages'
+          WHERE r.chat_notice_due_at <= ? AND r.answer = 'yes'
+            AND NOT EXISTS (SELECT 1 FROM chat_attendance_notices n WHERE n.member_id = r.member_id AND n.meetup_id = r.meetup_id)
+          RETURNING id
+        `, [now, now]);
+        if (notices.length) await tx.query("UPDATE sqlite_sequence SET seq = seq + ? WHERE name = 'chat_messages'", [notices.length]);
+        await tx.query('UPDATE meetup_rsvps SET chat_notice_due_at = NULL WHERE chat_notice_due_at <= ?', [now]);
+        return notices.length > 0;
+      });
+    });
     if (posted) await this.publish([null, null, 0]);
   }
 
@@ -288,6 +339,7 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
   onModuleDestroy() {
     clearInterval(this.heartbeat);
     clearInterval(this.sobrietyTimer);
+    clearInterval(this.attendanceTimer);
     this.io?.disconnectSockets(true);
     this.io?.engine.close();
   }
@@ -357,6 +409,10 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
   publishMemberDeletion() {
     this.historyRevision = randomUUID();
     return this.notify([null, null, 0], ['chat:history-revision', this.historyRevision]);
+  }
+
+  publishAttendanceChange() {
+    return this.notify([null, null, 0], ['chat:attendance-changed']);
   }
 }
 
@@ -490,8 +546,10 @@ export class ChatController {
         : 'chat_read_cursors WHERE member_id = ? AND peer_id = ?';
       const key = thread[2] ? [member.id] : [member.id, peerId ?? member.id];
       const [firstUnread] = await db.query<{ id: number; hasOlder: number }[]>(`
-        SELECT c.id, EXISTS (SELECT 1 FROM chat_messages older WHERE older.member_low IS c.member_low
-          AND older.member_high IS c.member_high AND older.announcement = c.announcement AND older.id < c.id) AS hasOlder
+        SELECT c.id, (EXISTS (SELECT 1 FROM chat_messages older WHERE older.member_low IS c.member_low
+          AND older.member_high IS c.member_high AND older.announcement = c.announcement AND older.id < c.id)
+          ${includesAttendance(request, thread) ? `OR EXISTS (SELECT 1 ${visibleAttendance} WHERE n.id < c.id)` : ''}
+        ) AS hasOlder
         FROM chat_messages c WHERE c.member_low IS ? AND c.member_high IS ? AND c.announcement = ? AND ${liveMessage('c')}
           AND c.sender_id <> ? AND c.id > COALESCE((SELECT last_read_id FROM ${cursor}), ?)
         ORDER BY c.id LIMIT 1
@@ -540,17 +598,40 @@ export class ChatController {
       const forward = after !== undefined || from !== undefined;
       const comparison = from !== undefined ? '>=' : forward ? '>' : '<';
       const thread = await participants(db, request, member.id, memberId);
-      const messages = await db.query<(MessageRow & { kind: 'message' | 'member-joined' })[]>(`
-        SELECT c.kind, ${messageFields} ${messageFrom}
+      const includeAttendance = includesAttendance(request, thread);
+      const bounds = cursor === undefined ? [] : [after === '0' ? 0 : id(cursor)];
+      const timeline = await db.query<{
+        id: number; kind: 'message' | 'member-joined' | 'meetup-attendance'; createdAt: number;
+        displayName: string; meetupId: number; meetupTitle: string; memberId: number | null;
+      }[]>(`
+        SELECT c.id AS id, c.kind, c.created_at AS createdAt, m.display_name AS displayName,
+          NULL AS meetupId, NULL AS meetupTitle, NULL AS memberId
+        FROM chat_messages c JOIN members m ON m.id = c.sender_id
         WHERE c.member_low IS ? AND c.member_high IS ? AND c.announcement = ?
-        ${cursor === undefined ? '' : `AND c.id ${comparison} ?`}
-        ORDER BY c.id ${forward ? 'ASC' : 'DESC'} LIMIT 50
-      `, cursor === undefined ? thread : [...thread, after === '0' ? 0 : id(cursor)]);
-      if (!forward) messages.reverse();
-      const snapshots = await withMessageDetails(db, messages.map(({ kind, ...message }) => message), thread, member.id);
-      return snapshots.map((message, index) => messages[index].kind === 'member-joined'
-        ? { kind: 'member-joined' as const, id: message.id, displayName: message.displayName, createdAt: message.createdAt }
-        : message);
+          ${bounds.length ? `AND c.id ${comparison} ?` : ''}
+        ${includeAttendance ? `
+          UNION ALL
+          SELECT n.id, 'meetup-attendance', n.created_at,
+            CASE WHEN attendee.show_meetup_attendance = 1 THEN attendee.display_name ELSE 'Crew member' END,
+            n.meetup_id, e.title, CASE WHEN attendee.show_meetup_attendance = 1 THEN n.member_id END
+          ${visibleAttendance}
+          ${bounds.length ? `WHERE n.id ${comparison} ?` : ''}
+        ` : ''}
+        ORDER BY id ${forward ? 'ASC' : 'DESC'} LIMIT 50
+      `, [...thread, ...bounds, ...(includeAttendance ? bounds : [])]);
+      if (!forward) timeline.reverse();
+      const messageIds = timeline.filter(row => row.kind === 'message').map(row => row.id);
+      const messages = messageIds.length ? await db.query<MessageRow[]>(`
+        SELECT ${messageFields} ${messageFrom} WHERE c.id IN (${messageIds.map(() => '?').join(', ')})
+      `, messageIds) : [];
+      const snapshots = new Map((await withMessageDetails(db, messages, thread, member.id)).map(row => [row.id, row]));
+      return timeline.map(({ kind, id, displayName, createdAt, memberId, meetupId, meetupTitle }) => {
+        if (kind === 'member-joined') return { kind, id, displayName, createdAt };
+        if (kind === 'meetup-attendance') return {
+          kind, id, createdAt, meetupId, meetupTitle, displayName, ...(memberId === null ? {} : { memberId }),
+        };
+        return snapshots.get(id);
+      }).filter(row => row !== undefined);
     });
   }
 

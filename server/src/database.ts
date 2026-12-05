@@ -7,7 +7,7 @@ import { pruneAvailabilityExceptions } from './availability';
 import { pruneMessageReports } from './message-reports';
 import { backfillMentionHandles } from './mention-handles';
 import {
-  InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002, MemberAvailabilityExceptions1760000000032,
+  InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
   MemberLastLogin1760000000003, MemberProfileEdited1760000000004, MeetupSpot1760000000005,
   MemberEmail1760000000005, MemberPhoto1760000000006, MemberEmailSharing1760000000006,
   MemberAboutMe1760000000007,
@@ -21,6 +21,7 @@ import {
   MemberReminders1760000000022, ScheduleTimeZones1760000000023, ChatReplies1760000000024, ChatConversationDetails1760000000024,
   DeviceCheckinTimeZones1760000000025, MemberBoundaries1760000000026, NativePush1760000000026, DeviceNotificationTiming1760000000027,
   ChatPolls1760000000028, ChatAnnouncements1760000000028, ChatPollResultVisibility1760000000029, SobrietyMilestones1760000000030, MeetupAttendancePrivacy1760000000031,
+  MemberAvailabilityExceptions1760000000032, ChatAttendanceNotices1760000000033,
 } from './migration';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
 import { inQuietHours } from './schedule';
@@ -70,7 +71,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       db.function('in_quiet_hours', { deterministic: true }, inQuietHours);
     },
     migrations: [
-      InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002, MemberAvailabilityExceptions1760000000032,
+      InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
       MemberLastLogin1760000000003, MemberProfileEdited1760000000004, MeetupSpot1760000000005,
       // Email preview DBs already record these names. TypeORM keys migrations by name.
       MemberEmail1760000000005, MemberPhoto1760000000006, MemberEmailSharing1760000000006,
@@ -86,6 +87,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       MemberReminders1760000000022, ScheduleTimeZones1760000000023, ChatReplies1760000000024, ChatConversationDetails1760000000024,
       DeviceCheckinTimeZones1760000000025, MemberBoundaries1760000000026, NativePush1760000000026, DeviceNotificationTiming1760000000027,
       ChatPolls1760000000028, ChatAnnouncements1760000000028, ChatPollResultVisibility1760000000029, SobrietyMilestones1760000000030, MeetupAttendancePrivacy1760000000031,
+      MemberAvailabilityExceptions1760000000032, ChatAttendanceNotices1760000000033,
     ],
     migrationsRun: true,
   });
