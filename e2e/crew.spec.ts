@@ -1757,14 +1757,18 @@ app('chat renders Markdown after sending and preserves the source when editing',
   expect(message.body).toBe(body);
 
   const row = page.getByRole('log').locator(`[data-message-id="${message.id}"]`);
-  await expect(row.locator('strong').getByRole('link', { name: '@jordan-kim' })).toHaveAttribute('href', `/crew/${peerId}`);
+  const mention = row.locator('strong').getByRole('button', { name: '@jordan-kim', exact: true });
+  await mention.click();
+  const profile = page.getByRole('dialog', { name: 'Jordan Kim', exact: true });
+  await expect(profile.getByRole('link', { name: 'View Full Profile' })).toHaveAttribute('href', `/crew/${peerId}`);
+  await profile.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(mention).toBeFocused();
   await expect(row.locator('em')).toHaveText('emphasis');
   await expect(row.locator('p br')).toHaveCount(2);
   await expect(row.locator('ul li')).toHaveText(['First', 'Second']);
   await expect(row.locator('blockquote code')).toHaveText('@jordan-kim');
   await expect(row.locator('pre code')).toHaveText('const name = "@jordan-kim";');
-  await expect(row.getByRole('link', { name: '@jordan-kim', exact: true })).toHaveCount(2);
-  await expect(row.getByRole('link', { name: '@jordan-kim', exact: true }).last()).toHaveAttribute('href', 'https://example.test/');
+  await expect(row.getByRole('link', { name: '@jordan-kim', exact: true })).toHaveAttribute('href', 'https://example.test/');
   await expect(row).toContainText('Unsafe');
   await expect(row.getByRole('link', { name: 'Unsafe' })).toHaveCount(0);
   await expect(row.locator('img')).toHaveCount(0);
