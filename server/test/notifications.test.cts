@@ -167,6 +167,176 @@ test('the same Web Push key survives a server restart', async t => {
   assert.equal(await keyAfterStart(), await keyAfterStart());
 });
 
+test('Anyone free delivery rechecks the invitation and boundaries after claim and caps provider TTL', async t => {
+  const now = Date.parse('2027-01-01T18:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const db = await openDatabase(':memory:');
+  t.after(() => db.onApplicationShutdown());
+  const [recipientToken] = await seed(db);
+  const device = subscription('spontaneous-test');
+  const expiresAt = now + 45_000;
+  const source = { actorId: 2, spontaneousId: 1, expiresAt };
+  const payload = { title: 'Anyone free?', body: 'Open Meetups.', url: '/meetups/anyone-free/1', tag: 'spontaneous-1' };
+  const enqueue = () => db.run(tx => queueNotification(tx, 1, 'invitation', payload, undefined, null, source));
+  const jobs = () => db.run(tx => tx.query('SELECT expires_at FROM push_jobs'));
+  const query = (sql: string) => db.run(tx => tx.query(sql));
+  await db.run(async tx => {
+    await tx.query(`INSERT INTO spontaneous_invitations(organizer_id, client_id, title, starts_at, created_at)
+      VALUES (2, 'invite', 'Private coffee', ?, ?)`, [expiresAt, now]);
+    await tx.query(`INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories, time_zone)
+      VALUES (?, 1, ?, ?, ?, '["direct"]', 'UTC')`,
+    [device.endpoint, tokenHash(recipientToken), device.keys.p256dh, device.keys.auth]);
+  });
+  await enqueue();
+  assert.deepEqual(await jobs(), []);
+  await query(`UPDATE push_subscriptions SET categories = '["invitation"]'`);
+  await query('INSERT INTO member_blocks VALUES (2, 1)');
+  await enqueue();
+  assert.deepEqual(await jobs(), []);
+  await query('DELETE FROM member_blocks');
+  const worker = new Notifications(db);
+  const keys = await worker.keys();
+  let beforeDelivery: (() => Promise<unknown>) | undefined;
+  t.mock.method(worker, 'keys', async () => {
+    await beforeDelivery?.();
+    return keys;
+  });
+  const ttls: unknown[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: DeliveryRequest) => {
+    ttls.push(init.headers.TTL);
+    return new Response(null, { status: 201 });
+  });
+  const suppressed = [
+    ['INSERT INTO member_blocks VALUES (1, 2)', 'DELETE FROM member_blocks'],
+    ['UPDATE members SET active = 0 WHERE id = 2', 'UPDATE members SET active = 1 WHERE id = 2'],
+    ['UPDATE spontaneous_invitations SET canceled_at = 1', 'UPDATE spontaneous_invitations SET canceled_at = NULL'],
+    ["UPDATE push_subscriptions SET categories = '[\"direct\"]'", `UPDATE push_subscriptions SET categories = '["invitation"]'`],
+    ["UPDATE push_subscriptions SET quiet_from = '17:00', quiet_until = '19:00'",
+      'UPDATE push_subscriptions SET quiet_from = NULL, quiet_until = NULL'],
+    [`UPDATE push_subscriptions SET snooze_until = ${expiresAt}`, 'UPDATE push_subscriptions SET snooze_until = NULL'],
+  ];
+  for (const [change, restore] of suppressed) {
+    await enqueue();
+    assert.deepEqual(await jobs(), [{ expires_at: expiresAt }]);
+    beforeDelivery = () => query(change);
+    await worker.deliverPending();
+    assert.deepEqual(ttls, [], change);
+    assert.deepEqual(await jobs(), [], change);
+    await query(restore);
+  }
+  await enqueue();
+  beforeDelivery = async () => { t.mock.timers.setTime(expiresAt); };
+  await worker.deliverPending();
+  assert.deepEqual(ttls, []);
+  assert.deepEqual(await jobs(), []);
+  t.mock.timers.setTime(now);
+  beforeDelivery = undefined;
+  await enqueue();
+  await worker.deliverPending();
+  assert.deepEqual(ttls, [45]);
+
+  ttls.length = 0;
+  await query(`UPDATE push_subscriptions SET categories = '["confirmed"]'`);
+  await query('INSERT INTO spontaneous_interests VALUES (1, 1)');
+  const updatePayload = { ...payload, title: 'Quick invite updated', tag: 'spontaneous-update-1' };
+  const enqueueUpdate = () => db.run(tx => queueNotification(tx, 1, 'confirmed', updatePayload, undefined, null, source));
+  for (const [change, restore] of [
+    ['DELETE FROM spontaneous_interests', 'INSERT INTO spontaneous_interests VALUES (1, 1)'],
+    ['INSERT INTO member_blocks VALUES (1, 2)', 'DELETE FROM member_blocks'],
+    [`UPDATE spontaneous_invitations SET starts_at = ${now}`, `UPDATE spontaneous_invitations SET starts_at = ${expiresAt}`],
+    ['UPDATE spontaneous_invitations SET canceled_at = 1', 'UPDATE spontaneous_invitations SET canceled_at = NULL'],
+  ]) {
+    await enqueueUpdate();
+    assert.deepEqual(await jobs(), [{ expires_at: expiresAt }]);
+    beforeDelivery = () => query(change);
+    await worker.deliverPending();
+    assert.deepEqual(ttls, [], change);
+    assert.deepEqual(await jobs(), [], change);
+    await query(restore);
+  }
+  beforeDelivery = undefined;
+  await enqueueUpdate();
+  await worker.deliverPending();
+  assert.deepEqual(ttls, [45]);
+  await query('UPDATE spontaneous_invitations SET canceled_at = 1');
+  t.mock.timers.setTime(expiresAt);
+  await enqueueUpdate();
+  assert.deepEqual(await jobs(), []);
+  await db.run(tx => queueNotification(tx, 1, 'confirmed', payload, undefined, null, { actorId: 2, spontaneousId: 1 }));
+  await worker.deliverPending();
+  assert.deepEqual(ttls, [45, 3600]);
+});
+
+test('shortening a quick invite updates a claim’s Web Push TTL without replaying an in-flight send', { timeout: 12_000 }, async t => {
+  const now = Date.parse('2027-01-01T18:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const app = await createApp(':memory:');
+  t.after(() => app.close());
+  await app.listen(0, '127.0.0.1');
+  await app.get(Notifications).onModuleDestroy();
+  const db = app.get(Database);
+  const [owner, recipient] = await seed(db);
+  const origin = await app.getUrl();
+  const device = subscription('quick-invite-shorten');
+  await db.run(tx => tx.query(`INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories, time_zone)
+    VALUES (?, 2, ?, ?, ?, '["invitation"]', 'UTC')`,
+  [device.endpoint, tokenHash(recipient), device.keys.p256dh, device.keys.auth]));
+  const request = (path: string, method: string, body?: unknown) => fetch(`${origin}/api/spontaneous${path}`, {
+    method, headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: `virtue_session=${owner}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const worker = new Notifications(db);
+  const keys = await worker.keys();
+  let holdClaim: (() => Promise<void>) | undefined;
+  let holdProvider: (() => Promise<void>) | undefined;
+  t.mock.method(worker, 'keys', async () => {
+    await holdClaim?.();
+    return keys;
+  });
+  const fetchApi = globalThis.fetch;
+  const ttls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (url.startsWith(origin + '/api/')) return fetchApi(url, init);
+    assert.equal(url, device.endpoint);
+    ttls.push(new Headers(init?.headers).get('ttl')!);
+    await holdProvider?.();
+    return new Response(null, { status: 201 });
+  });
+  for (const phase of ['claim', 'provider'] as const) {
+    await t.test(`shorten during ${phase}`, async () => {
+      t.mock.timers.setTime(now);
+      ttls.length = 0;
+      const original = { title: 'Meet outside', location: null, startsAt: now + 30 * 60_000 };
+      const created = await request('', 'POST', { ...original, clientId: phase });
+      assert.equal(created.status, 201);
+      const { id } = await created.json();
+      let signalBlocked!: () => void;
+      let resume!: () => void;
+      const blocked = new Promise<void>(resolve => { signalBlocked = resolve; });
+      const gate = new Promise<void>(resolve => { resume = resolve; });
+      const hold = async () => { signalBlocked(); await gate; };
+      holdClaim = phase === 'claim' ? hold : undefined;
+      holdProvider = phase === 'provider' ? hold : undefined;
+      const delivery = worker.deliverPending();
+      try {
+        await blocked;
+        assert.equal((await request(`/${id}`, 'PATCH', {
+          ...original, startsAt: now + 10 * 60_000, original,
+        })).status, 200);
+      } finally {
+        resume();
+        await delivery;
+      }
+      t.mock.timers.setTime(now + 5 * 60_000);
+      await worker.deliverPending();
+      const remaining = await db.run(tx => tx.query('SELECT id FROM push_jobs'));
+      assert.equal((await request(`/${id}/cancel`, 'POST')).status, 200);
+      assert.deepEqual(ttls, [phase === 'claim' ? '600' : '1800']);
+      assert.deepEqual(remaining, []);
+    });
+  }
+});
+
 test('native registration is explicit, session-bound, and revoked with its jobs', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-native-push-'));
   const path = join(directory, 'push.sqlite');
