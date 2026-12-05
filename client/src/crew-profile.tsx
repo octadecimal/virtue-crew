@@ -1,4 +1,4 @@
-import { Mail, MessageCircle, Phone } from 'lucide-react';
+import { ArrowRight, Mail, MessageCircle, Phone, UserRound } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link, type LinkProps } from 'react-router-dom';
 import { requireJson, useAction, useResource } from './api';
@@ -193,6 +193,11 @@ export function CrewProfileDialog({ author, api, viewerId, peerId, setMember, up
       {!data && !error && <Loading />}
       {profile && (
         <>
+          <Link to={`/crew/${profile.id}`} className="button quiet mt-4 w-full hover:bg-secondary" onClick={() => dialog.current?.close()}>
+            <UserRound size={16} aria-hidden="true" />
+            View Full Profile
+            <ArrowRight size={16} aria-hidden="true" />
+          </Link>
           <PrivateMessage person={profile} viewerId={viewerId} onClick={event => {
             if (String(profile.id) === peerId) event.preventDefault();
             dialog.current?.close();
