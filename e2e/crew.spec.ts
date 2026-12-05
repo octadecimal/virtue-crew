@@ -7646,15 +7646,19 @@ app('admin Users pins display names while single-line rows scroll within the pag
   const lastRowHeader = table.getByRole('rowheader', { name: 'scroll-test-29' });
   async function expectMobileTableClear(pagePosition: number) {
     const mobileScroll = await scroller.evaluate((element, pagePosition) => {
-      window.scrollTo(0, document.documentElement.scrollHeight * pagePosition);
+      const { scrollHeight, clientHeight } = document.documentElement;
+      const requestedPageTop = scrollHeight * pagePosition;
+      window.scrollTo(0, requestedPageTop);
       element.scrollLeft = element.scrollWidth;
       element.scrollTop = element.scrollHeight;
-      return { left: element.scrollLeft, top: element.scrollTop, page: window.scrollY };
+      return {
+        left: element.scrollLeft, top: element.scrollTop, page: window.scrollY,
+        expectedPageTop: Math.min(requestedPageTop, scrollHeight - clientHeight),
+      };
     }, pagePosition);
     expect(mobileScroll.left).toBeGreaterThan(0);
     expect(mobileScroll.top).toBeGreaterThan(0);
-    if (pagePosition) expect(mobileScroll.page).toBeGreaterThan(0);
-    else expect(mobileScroll.page).toBe(0);
+    expect(mobileScroll.page).toBe(mobileScroll.expectedPageTop);
     const tableBounds = await boundingBox(scroller);
     expect(tableBounds.y + tableBounds.height).toBeLessThanOrEqual((await boundingBox(mobileNav)).y);
     expect(await lastRowHeader.evaluate(element => {
@@ -8184,7 +8188,7 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
 
     await link.click();
     await expect(viewer.getByRole('main').locator('.facts .fact')).toHaveText([
-      'In Person', '1 hour together', `${username} is organizing`,
+      'Finding a time', 'In Person', '1 hour together', `${username} is organizing`,
     ]);
     const replyGroup = viewer.getByRole('group', { name: 'Can you make it?' });
     const card = viewer.getByRole('region').filter({ has: replyGroup });
