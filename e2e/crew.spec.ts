@@ -5095,7 +5095,7 @@ app('the last setup step opens Help and resumes before finishing on Home', async
   await expect(invitation).toBeOK();
   const { token } = await invitation.json();
   await expect(await viewer.request.post(origin + '/api/auth/register', {
-    data: { token, username: 'setup-help-viewer', password },
+    data: { token, username: 'setup-help-viewer', password, termsVersion: '2026-12-04' },
   })).toBeOK();
   await expect(await viewer.request.patch(origin + '/api/me', {
     data: { setupStep: 8, displayName: 'Setup Help Viewer' },
