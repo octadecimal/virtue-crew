@@ -282,7 +282,8 @@ export class Accounts {
         'SELECT daily_room_name FROM meetups WHERE daily_room_name IS NOT NULL',
       );
       for (const table of ['push_jobs', 'member_blocks', 'chat_mutes', 'announcement_mutes', 'message_reports',
-        'member_availability', 'member_availability_exceptions', 'meetups', 'meetup_series', 'chat_messages', 'chat_read_cursors', 'announcement_read_cursors',
+        'member_availability', 'member_availability_exceptions', 'activity_ideas', 'meetups', 'meetup_series',
+        'chat_messages', 'chat_read_cursors', 'announcement_read_cursors',
         'access_links', 'sessions', 'admin_activity', 'member_reminders']) {
         await db.query(`DELETE FROM ${table}`);
       }
