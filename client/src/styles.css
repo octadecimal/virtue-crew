@@ -1411,6 +1411,14 @@
     @apply sticky top-0 z-[2] border-b border-border bg-background text-xs;
   }
 
+  .admin-users-table thead button {
+    @apply inline-flex items-center gap-1 hover:underline;
+  }
+
+  .admin-users-table thead button svg {
+    @apply size-3 shrink-0;
+  }
+
   .admin-users-table th:first-child {
     @apply sticky left-0 z-[1] bg-background;
   }
