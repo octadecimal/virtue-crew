@@ -1288,8 +1288,16 @@
     @apply grid grid-cols-3;
   }
 
-  .chat-meetup-card .rsvp-option {
+  .chat-meetup-card :is(.rsvp-option, .rsvp-count) {
     @apply h-[28px] min-h-[28px] w-full min-w-0;
+  }
+
+  .rsvp-count {
+    @apply flex items-center justify-center gap-1 text-xs font-semibold tabular-nums text-foreground;
+  }
+
+  .rsvp-count svg {
+    color: var(--rsvp-color);
   }
 
   .rsvp-detail-options {

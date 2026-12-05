@@ -18,12 +18,14 @@ import { canonicalTimeZone, dateRange, durationLabel, localTimestamp, meetupDate
 import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError, Spinner, useSaveToast } from './ui';
 
 type Rsvp = 'yes' | 'maybe' | 'no';
+type RsvpCounts = { canMakeIt: number; maybe: number; cantMakeIt: number };
 const meetupTypeLabels: Record<MeetupType, string> = { inPerson: 'In Person', virtual: 'Virtual' };
 export type MeetupSummary = {
   id: number; title: string; startDate: string; endDate: string; durationMinutes: number; planningTimeZone: string;
   organizerId: number; organizerName: string; confirmedStart: string | null; meetingSpot: string | null;
   meetupType: MeetupType;
   proposedStart: string | null; proposalVersion: number; rsvp: Rsvp | null; proposalFitsSchedule: boolean | null;
+  rsvpTally?: RsvpCounts;
 };
 type ScheduleImpact = { gained: number; lost: number; retainedYes: number; replyAgainYes: number; replyAgain: number };
 type TimePreview = { total: number; count: number; organizerFits: boolean; impact: ScheduleImpact | null };
@@ -31,7 +33,7 @@ type MeetupSuggestion = { start: string; end: string; count: number; impact?: Sc
 type TimeSuggestions = { total: number; responded: number; suggestions: MeetupSuggestion[] };
 type MeetupDetails = MeetupSummary & {
   description: string | null; canManage: boolean; attendees?: Record<Rsvp, { id?: number; displayName: string }[]>;
-  rsvpTally?: { canMakeIt: number; maybe: number; cantMakeIt: number; awaitingReply: number };
+  rsvpTally?: RsvpCounts & { awaitingReply: number };
 };
 type ScheduleSettings = { startDate: string; endDate: string; durationMinutes: number; planningTimeZone: string };
 type ScheduleChoice = { start: string; nearby?: boolean; acknowledgeAvailability?: boolean };
@@ -839,6 +841,18 @@ function RsvpIcon({ answer, path }: { answer: Rsvp; path: string }) {
     <path d={path} />
     {answer === 'maybe' && <circle cx="10" cy="16.1" r="1.05" fill="currentColor" stroke="none" />}
   </svg>;
+}
+
+export function RsvpTotals({ title, tally }: { title: string; tally: RsvpCounts }) {
+  const counts = { yes: tally.canMakeIt, maybe: tally.maybe, no: tally.cantMakeIt };
+  return <div role="group" aria-label={`RSVP totals for ${title}`}>
+    <ul className="rsvp-options" role="list">
+      {rsvpOptions.map(([answer, label, className, path]) => <li key={answer} className={`rsvp-count ${className}`} title={label}>
+        <RsvpIcon answer={answer} path={path} />
+        <span className="sr-only">{label}: </span>{counts[answer]}
+      </li>)}
+    </ul>
+  </div>;
 }
 
 export function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inlineReply, compact = Boolean(inlineReply), pending, onSaved }: {
