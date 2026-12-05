@@ -1654,8 +1654,31 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   }
 
   await page.goto(`${origin}/chat`);
-  await expect(page.getByRole('log').getByRole('link', { name: title, exact: true })).toHaveCount(2);
+  const organizerCards = page.getByRole('log').getByRole('link', { name: title, exact: true });
+  await expect(organizerCards).toHaveCount(2);
   await expect(page.getByRole('group', { name: `Reply to ${title}` })).toHaveCount(0);
+  const tallyName = `RSVP totals for ${title}`;
+  const totals = page.getByRole('group', { name: tallyName });
+  const expectTotals = async (yes: number, maybe: number, no: number) => {
+    await expect(totals).toHaveCount(2);
+    for (const group of [totals.first(), totals.last()]) {
+      await expect(group.getByRole('button')).toHaveCount(0);
+      for (const label of [`Yes: ${yes}`, `Maybe: ${maybe}`, `No: ${no}`]) {
+        await expect(group.getByRole('listitem').filter({ hasText: label })).toBeVisible();
+      }
+    }
+  };
+  await expectTotals(0, 0, 0);
+  const totalCells = totals.last().getByRole('listitem');
+  const [yesTotal, maybeTotal, noTotal] = await Promise.all([0, 1, 2].map(index => boundingBox(totalCells.nth(index))));
+  const organizerCardBounds = await boundingBox(organizerCards.last());
+  expect(yesTotal.x).toBeCloseTo(organizerCardBounds.x, 0);
+  expect(noTotal.x + noTotal.width).toBeCloseTo(organizerCardBounds.x + organizerCardBounds.width, 0);
+  expect(maybeTotal.width).toBeCloseTo(yesTotal.width, 0);
+  expect(noTotal.width).toBeCloseTo(yesTotal.width, 0);
+  expect(maybeTotal.y).toBeCloseTo(yesTotal.y, 0);
+  expect(noTotal.y).toBeCloseTo(yesTotal.y, 0);
+  await expect(totalCells.first()).toHaveCSS('height', '28px');
 
   const member = await peer.newPage();
   await member.goto(`${origin}/chat`);
@@ -1664,6 +1687,7 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   const replies = history.getByRole('group', { name: `Reply to ${title}` });
   await expect(cards).toHaveCount(2);
   await expect(replies).toHaveCount(2);
+  await expect(history.getByRole('group', { name: tallyName })).toHaveCount(0);
   await expect(cards.first()).toHaveAttribute('href', `/meetups/${id}`);
   await expect(cards.first().getByRole('button')).toHaveCount(0);
 
@@ -1697,6 +1721,7 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   await expectReply(null);
   await option(0, 'Yes').click();
   await expectReply('Yes');
+  await expectTotals(1, 0, 0);
   const toast = member.locator('.save-toast');
   await expect(toast.getByRole('status')).toHaveText('You’re going.');
   await toast.getByRole('button', { name: 'Dismiss notification' }).click();
@@ -1740,18 +1765,22 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
 
   await option(1, 'Maybe').click();
   await expectReply('Maybe');
+  await expectTotals(0, 1, 0);
   await expect(toast.getByRole('status')).toHaveText('You might go.');
   await option(0, 'No').click();
   await expectReply('No');
+  await expectTotals(0, 0, 1);
   await expect(toast.getByRole('status')).toHaveText('You’re not going.');
   await option(1, 'No').click();
   await expectReply(null);
+  await expectTotals(0, 0, 0);
   await expect(toast.getByRole('status')).toHaveText('Reply cleared.');
   await expect(history.getByText('Reply cleared.', { exact: true })).toHaveCount(0);
 
   await expect(await context.request.post(`${api}/meetups/${id}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
   await expect(cards.last()).toContainText('Confirmed');
   await expect(replies).toHaveCount(0);
+  await expect(totals).toHaveCount(0);
   await cards.last().click();
   await expect(member).toHaveURL(`${origin}/meetups/${id}`);
 });
