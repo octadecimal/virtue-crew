@@ -12,6 +12,7 @@ import { newClientId, requestError, requireJson, useAction, useResource, type Ac
 import type { AppContext, Member } from './app-types';
 import { CrewProfileDialog } from './crew-profile';
 import { BioReminder } from './bio-reminder';
+import { SobrietyReminder } from './sobriety-reminder';
 import { InstallReminder, useInstallReminder } from './install-reminder';
 import type { Availability } from './free-time';
 import { MeetupFeedback } from './meetup-feedback';
@@ -114,17 +115,19 @@ export function Meetups() {
   });
   const [freeTimeDismissed, dismissFreeTime] = useReminderDismissal('free-time', member, 1);
   const [bioDismissed, dismissBio] = useReminderDismissal('bio', member, 7);
+  const [sobrietyDismissed, dismissSobriety] = useReminderDismissal('sobriety', member, 7);
   const [installDismissed, dismissInstall] = useReminderDismissal('install', member, 1);
   const installEligible = useInstallReminder(api, member.id);
   const hasFreeTime = data && (data.weekly.length > 0 ||
     data.windows.some((window) => Date.parse(window.end) > Date.now()));
-  const eligible: ('setup' | 'free-time' | 'bio' | 'install')[] = [];
+  const eligible: ('setup' | 'free-time' | 'bio' | 'install' | 'sobriety')[] = [];
   if (data && !error) {
     if (!member.displayName.trim() && !setupDismissed) eligible.push('setup');
     if (!hasFreeTime && !freeTimeDismissed) eligible.push('free-time');
     if (!member.aboutMe.trim() && !bioDismissed) eligible.push('bio');
   }
   if (installEligible && !installDismissed) eligible.push('install');
+  if (!member.sobrietyDate && !sobrietyDismissed) eligible.push('sobriety');
   const reminder = useRandomReminder(installEligible === null || (!data && !error) ? [] : eligible);
 
   return (
@@ -137,6 +140,7 @@ export function Meetups() {
         }} />}
         {reminder === 'install' && <InstallReminder onDismiss={() => { dismissInstall(); focusContent(); }} />}
         {reminder === 'bio' && <BioReminder onDismiss={() => { dismissBio(); focusContent(); }} />}
+        {reminder === 'sobriety' && <SobrietyReminder onDismiss={() => { dismissSobriety(); focusContent(); }} />}
         {!error && hasFreeTime === false && <FreeTimeReminder card={reminder === 'free-time'} afterCard={Boolean(reminder && reminder !== 'free-time')} dismiss={dismissFreeTime} />}
       </div>}
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
