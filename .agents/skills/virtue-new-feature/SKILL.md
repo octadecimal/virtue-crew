@@ -15,6 +15,8 @@ Include `improvement` to draft an improvement announcement: `/virtue-new-feature
 
 Aim for 80–150 words of plain language. Use exact UI labels and mention technical details only when members need them to use the feature. Describe verified behavior. Claims about availability or rollout require evidence beyond merge status. Omit any section that would be empty or irrelevant.
 
+Never use em dashes in announcements. Use commas, periods, or parentheses instead. Check the final draft for em dashes before returning it.
+
 Turn navigation paths into inline Markdown links when the destination can be verified from the app's routes and public site URL, using the navigation labels as the link text (for example, `Profile → Privacy`). Use a verified absolute URL that opens the intended screen. Do not guess URLs or link a parent screen as though it opens a nested tab or dialog; keep plain navigation steps when no direct link is supported or verified.
 
 ```markdown
