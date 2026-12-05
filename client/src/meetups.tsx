@@ -1,6 +1,6 @@
 import { useDialogViewport } from './dialog-viewport';
 import { useHookstate, type State } from '@hookstate/core';
-import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, CalendarPlus, Check, ChevronRight, HelpCircle, Clock, Copy, Pencil, Plus, Share2, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, Check, ChevronRight, HelpCircle, Clock, Copy, MessageCircle, Pencil, Plus, Share2, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MutableRefObject, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -805,7 +805,7 @@ function MeetupPage({ id }: { id?: string }) {
       crew.refresh();
       setSharing(true);
     }}>
-      <Share2 size={14} aria-hidden="true" className="shrink-0" />Share to Chat
+      <MessageCircle size={14} aria-hidden="true" className="shrink-0" />Share to Chat
     </Button>
     <Button variant="meetup-action" disabled={copyLink.pending} pending={copyLink.pending} onClick={() => copyLink.run(async () => {
       try {
@@ -1270,7 +1270,7 @@ function MeetupTools({ calendar, shareActions }: { calendar?: ReactNode; shareAc
   return <footer className="meetup-tools">
     {calendar && <details className="group min-w-0">
       <summary>
-        <CalendarPlus size={14} aria-hidden="true" className="shrink-0" />
+        <CalendarDays size={14} aria-hidden="true" className="shrink-0" />
         Add to calendar
         <ChevronRight size={14} aria-hidden="true" className="ml-auto shrink-0 group-open:rotate-90" />
       </summary>

@@ -8096,8 +8096,9 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
       await expect(reply).toHaveAttribute('aria-pressed', 'false');
       await reply.click();
       await expect(reply).toHaveAttribute('aria-pressed', 'true');
-      await expect(reply).toHaveCSS('background-color', 'rgb(233, 164, 95)');
-      await expect(reply).toHaveCSS('color', 'rgb(33, 21, 9)');
+      await expect(reply).toHaveCSS('background-color', label === 'Yes' ? 'rgb(143, 215, 163)'
+        : label === 'Maybe' ? 'rgb(246, 202, 122)' : 'rgb(255, 171, 159)');
+      await expect(reply).toHaveCSS('color', 'rgb(16, 16, 16)');
       const unselected = replyGroup.getByRole('button', { pressed: false });
       await expect(unselected).toHaveCount(2);
       for (const button of await unselected.all()) {
@@ -8162,6 +8163,12 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
     await expect(google).toHaveAttribute('href', /^https:\/\/calendar\.google\.com\/calendar\/render\?/);
     await expect(google.locator('svg[aria-hidden="true"]')).toBeVisible();
     await expect(apple.locator('svg[aria-hidden="true"]')).toBeVisible();
+    await share.click();
+    const actionIcons = await Promise.all([
+      calendar.locator('svg').first(), share.locator('svg').first(), google.locator('svg'),
+      apple.locator('svg'), shareToChat.locator('svg'), copy.locator('svg'),
+    ].map(icon => icon.innerHTML()));
+    expect(new Set(actionIcons).size).toBe(actionIcons.length);
     const file = viewer.waitForEvent('download');
     await apple.click();
     const download = await file;

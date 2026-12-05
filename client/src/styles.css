@@ -1409,10 +1409,6 @@
     background-color: var(--rsvp-color);
   }
 
-  :where(.attendee-meetup) .rsvp-detail-option[aria-pressed="true"] {
-    @apply border-primary bg-primary text-primary-foreground ring-0;
-  }
-
   .attendee-meetup .rsvp-detail-options ~ .feedback:empty {
     @apply sr-only;
   }
