@@ -395,13 +395,10 @@ function Crew({ section }: { section?: keyof typeof crewInformation | 'reminders
         <NavLink to="/crew/open-source">{crewOpenSource.title}</NavLink>
       </nav>
       {information ? (
-        <>
-          <section className="[&_.subtitle]:max-w-none" aria-labelledby="crew-information-heading">
-            <h2 id="crew-information-heading" className="mb-3">{information.title}</h2>
-            <StepContent data={information} nested />
-          </section>
-          {section === 'about' && <p className="mt-4"><Link className="text-link" to="/expenses">Virtue Crew expenses</Link></p>}
-        </>
+        <section className="[&_.subtitle]:max-w-none" aria-labelledby="crew-information-heading">
+          <h2 id="crew-information-heading" className="mb-3">{information.title}</h2>
+          <StepContent data={information} nested />
+        </section>
       ) : section === 'reminders' ? <MyReminders /> : <CrewDirectory />}
     </>
   );

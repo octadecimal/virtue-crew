@@ -9763,7 +9763,11 @@ app('expenses are limited to signed-in members and fit narrow screens', async ({
   await page.goto(`${origin}/privacy`);
   await expect(page.getByRole('navigation', { name: 'Virtue Crew information' }).getByRole('link', { name: 'Virtue Crew expenses' })).toHaveCount(0);
   await page.goto(`${origin}/crew/about`);
-  await page.getByRole('link', { name: 'Virtue Crew expenses', exact: true }).click();
+  await expect(page.getByRole('link', { name: 'Virtue Crew expenses', exact: true })).toHaveCount(0);
+  await page.goto(`${origin}/crew/open-source`);
+  const commitment = page.getByRole('region', { name: 'Our Commitment', exact: true });
+  await commitment.getByRole('paragraph').filter({ hasText: 'We also share a breakdown of' })
+    .getByRole('link', { name: 'Virtue Crew expenses', exact: true }).click();
   await expect(page).toHaveURL(`${origin}/expenses`);
   await expect(page.getByRole('heading', { name: 'Virtue Crew expenses' })).toBeVisible();
   const table = page.getByRole('table', { name: /Recurring expenses/ });

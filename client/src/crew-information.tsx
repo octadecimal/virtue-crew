@@ -66,6 +66,7 @@ export const crewOpenSource: StepCopy = {
       [
         'Everyone deserves connection and encouragement in recovery, regardless of what they can afford. Virtue Crew is free because its purpose is to serve our community and help us show up for one another.',
         'We don’t charge for access, display advertising, or seek to profit from anyone’s recovery. Our commitment is to the people who make up this community.',
+        <>We also share a breakdown of <Link className="text-link" to="/expenses">Virtue Crew expenses</Link> so members can see what it costs to keep the service running.</>,
       ],
     ],
     ['Built in a spirit of service', 'Volunteers give their time, skills, and care to keep this space going. Their work is an act of service to the crew, making it easier for us to reach out, stay connected, and be there for each other through the ups and downs of recovery.'],
