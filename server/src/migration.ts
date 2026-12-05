@@ -1,4 +1,5 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
+
 import { backfillMentionHandles } from './mention-handles';
 import { rootUsername } from './root-admin';
 import { formatMeetupTime, legacyTimeZone, minute, wallMinute } from './schedule';
@@ -1070,5 +1071,75 @@ export class ChatAttendanceNotices1760000000033 implements MigrationInterface {
     await db.query('DROP TABLE chat_attendance_notices');
     await db.query('DROP INDEX meetup_rsvps_chat_due');
     await db.query('ALTER TABLE meetup_rsvps DROP COLUMN chat_notice_due_at');
+  }
+}
+
+export class MeetupPhotos1760000000034 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE meetups ADD COLUMN photos_open INTEGER NOT NULL DEFAULT 0 CHECK (photos_open IN (0, 1))');
+    await db.query(`CREATE TABLE meetup_photos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      meetup_id INTEGER NOT NULL REFERENCES meetups(id) ON DELETE CASCADE,
+      uploader_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      bytes BLOB,
+      created_at INTEGER NOT NULL,
+      removed_at INTEGER,
+      client_id TEXT NOT NULL,
+      request_hash TEXT NOT NULL,
+      CHECK ((removed_at IS NULL AND bytes IS NOT NULL AND length(bytes) BETWEEN 1 AND 65536)
+        OR (removed_at IS NOT NULL AND bytes IS NULL)),
+      UNIQUE (meetup_id, uploader_id, client_id)
+    )`);
+    await db.query('CREATE INDEX meetup_live_photos ON meetup_photos(meetup_id, id) WHERE removed_at IS NULL');
+    await db.query('CREATE INDEX meetup_photos_by_uploader ON meetup_photos(uploader_id)');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE meetup_photos');
+    await db.query('ALTER TABLE meetups DROP COLUMN photos_open');
+  }
+}
+
+export class MeetupPhotoReports1760000000035 implements MigrationInterface {
+  async up(db: QueryRunner) { await this.rebuild(db, true); }
+  async down(db: QueryRunner) { await this.rebuild(db, false); }
+
+  private async rebuild(db: QueryRunner, shared: boolean) {
+    const [sequence]: { seq: number }[] = await db.query("SELECT seq FROM sqlite_sequence WHERE name = 'message_reports'");
+    await db.query(`CREATE TABLE message_reports_rebuild (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      reporter_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+      sender_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+      ${shared ? `source_type TEXT NOT NULL CHECK (source_type IN ('message', 'meetup_photo')),
+      source_id INTEGER NOT NULL, meetup_id INTEGER, meetup_title TEXT,` : 'source_message_id INTEGER NOT NULL,'}
+      reporter_name TEXT NOT NULL,
+      sender_name TEXT NOT NULL,
+      is_direct INTEGER NOT NULL,
+      announcement INTEGER NOT NULL DEFAULT 0 CHECK (announcement = 0 OR (announcement = 1 AND is_direct = 0)),
+      body TEXT NOT NULL,
+      jpeg BLOB,
+      reason TEXT NOT NULL,
+      sent_at INTEGER NOT NULL,
+      submitted_at INTEGER NOT NULL,
+      resolved_at INTEGER,
+      UNIQUE (reporter_id, ${shared ? 'source_type, source_id' : 'source_message_id'})
+      ${shared ? `, CHECK ((source_type = 'message' AND meetup_id IS NULL AND meetup_title IS NULL)
+        OR (source_type = 'meetup_photo' AND meetup_id IS NOT NULL AND meetup_title IS NOT NULL AND jpeg IS NOT NULL))` : ''}
+    )`);
+    const sourceFields = shared ? 'source_type, source_id' : 'source_message_id';
+    const oldSourceFields = shared ? "'message', source_message_id" : 'source_id';
+    const fields = 'reporter_name, sender_name, is_direct, announcement, body, jpeg, reason, sent_at, submitted_at, resolved_at';
+    await db.query(`INSERT INTO message_reports_rebuild(id, reporter_id, sender_id, ${sourceFields}, ${fields})
+      SELECT id, reporter_id, sender_id, ${oldSourceFields}, ${fields} FROM message_reports
+      ${shared ? '' : "WHERE source_type = 'message'"}`);
+    await db.query('DROP TABLE message_reports');
+    await db.query('ALTER TABLE message_reports_rebuild RENAME TO message_reports');
+    if (sequence) {
+      await db.query("DELETE FROM sqlite_sequence WHERE name = 'message_reports'");
+      await db.query("INSERT INTO sqlite_sequence(name, seq) VALUES ('message_reports', ?)", [sequence.seq]);
+    }
+    await db.query('CREATE INDEX message_reports_by_time ON message_reports(submitted_at)');
+    await db.query('CREATE INDEX message_reports_by_reporter_time ON message_reports(reporter_id, submitted_at)');
+    await db.query('CREATE INDEX message_reports_by_sender ON message_reports(sender_id)');
   }
 }

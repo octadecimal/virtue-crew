@@ -8574,6 +8574,180 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
   }
 });
 
+app('shared meetup photos require consent and support crew viewing, retries, reporting and removal', async ({ app, page, appBrowser }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await using organizer = await appBrowser.newPage();
+  await using uploader = await appBrowser.newPage();
+  await createViewer(page, organizer, app.origin, 'photos-organizer', 'Photo Organizer');
+  await createViewer(page, uploader, app.origin, 'photos-uploader', 'Photo Uploader');
+  const created = await organizer.request.post(`${app.origin}/api/meetups`, {
+    data: { title: 'Trail photos', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60 },
+  });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  const detail = `${app.origin}/meetups/${id}`;
+  const endpoint = `${app.origin}/api/meetups/${id}/photos`;
+  await uploader.setViewportSize({ width: 390, height: 700 });
+  await uploader.goto(detail);
+  await expect(uploader.getByRole('heading', { name: 'Trail photos' })).toBeVisible();
+  await expect(uploader.getByRole('region', { name: 'Meetup photos' })).toHaveCount(0);
+  await organizer.goto(detail);
+  const enable = organizer.getByRole('button', { name: 'Enable photo sharing' });
+  await expect(enable).toBeEnabled();
+  await enable.click();
+  await expect(organizer.locator('.save-toast')).toContainText('Photo sharing enabled.');
+
+  const gallery = uploader.getByRole('region', { name: 'Meetup photos' });
+  await expect(gallery.getByText('Visible to all active crew members')).toBeVisible();
+  const add = gallery.getByRole('button', { name: 'Add photo' });
+  await add.click();
+  const upload = uploader.getByRole('dialog', { name: 'Add a meetup photo' });
+  const file = { name: 'trail.png', mimeType: 'image/png', buffer: Buffer.from(await uploader.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 32;
+    canvas.getContext('2d')!.fillRect(0, 0, 32, 32);
+    return canvas.toDataURL().split(',')[1];
+  }), 'base64') };
+  await upload.locator('input[type=file]').setInputFiles(file);
+  await expect(upload.getByAltText('Photo to share')).toBeVisible();
+  const consent = upload.getByRole('checkbox');
+  const share = upload.getByRole('button', { name: 'Share photo' });
+  await expect(consent).not.toBeChecked();
+  await expect(share).toBeDisabled();
+  await consent.check();
+  await upload.locator('input[type=file]').setInputFiles({ ...file, name: 'replacement.png' });
+  await expect(upload.getByText('replacement.png', { exact: false })).toBeVisible();
+  await expect(consent).not.toBeChecked();
+  await consent.check();
+  const attempts: string[] = [];
+  let acknowledge!: () => void;
+  const release = new Promise<void>(resolve => { acknowledge = resolve; });
+  let committed!: () => void;
+  const saved = new Promise<void>(resolve => { committed = resolve; });
+  const uploadRoute = async (route: Route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    attempts.push(route.request().postDataJSON().clientId);
+    if (attempts.length > 1) return route.continue();
+    try { await route.fetch(); } finally { committed(); }
+    await release;
+    await route.fulfill({ status: 503, json: { message: 'The upload response was interrupted.' } });
+  };
+  await uploader.route(endpoint, uploadRoute);
+  await share.click();
+  await saved;
+  try {
+    await expect(share).toBeDisabled();
+    await expect(share).toHaveText('Share photo');
+  } finally {
+    acknowledge();
+  }
+  await expect(upload.getByRole('alert')).toHaveText('The upload response was interrupted.');
+  await share.click();
+  await expect(uploader.locator('.save-toast')).toContainText('Photo shared.');
+  await expect(upload).toHaveCount(0);
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toBe(attempts[0]);
+  await uploader.unroute(endpoint, uploadRoute);
+  const trigger = gallery.getByRole('button', { name: /View photo/ }).first();
+  await trigger.click();
+  const viewer = uploader.getByRole('dialog', { name: 'Photo viewer' });
+  await expect(viewer.getByAltText('Meetup photo enlarged')).toBeVisible();
+  await uploader.keyboard.press('Escape');
+  await expect(viewer).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+
+  await add.click();
+  await upload.locator('input[type=file]').setInputFiles(file);
+  await expect(consent).not.toBeChecked();
+  await consent.check();
+  await share.click();
+  const secondPhoto = gallery.getByRole('button', { name: /View photo 2/ });
+  await expect(secondPhoto).toBeVisible();
+  await organizer.getByRole('button', { name: 'Close uploads' }).click();
+  await expect(gallery.getByText('Uploads are closed.')).toBeVisible();
+  await expect(add).toHaveCount(0);
+  await expect(trigger).toBeVisible();
+  await secondPhoto.click();
+  await viewer.getByRole('button', { name: 'Remove photo' }).click();
+  const ownRemoval = uploader.getByRole('alertdialog', { name: 'Remove your photo?' });
+  await ownRemoval.getByRole('button', { name: 'Keep photo' }).click();
+  await expect(viewer).toBeVisible();
+  await viewer.getByRole('button', { name: 'Remove photo' }).click();
+  await ownRemoval.getByRole('button', { name: 'Remove photo' }).click();
+  await expect(uploader.locator('.save-toast')).toContainText('Photo removed.');
+  await expect(viewer).toHaveCount(0);
+  await expect(secondPhoto).toHaveCount(0);
+
+  const organizerGallery = organizer.getByRole('region', { name: 'Meetup photos' });
+  await expect(organizerGallery.getByRole('button', { name: 'Remove photo' })).toHaveCount(0);
+  await organizerGallery.getByRole('button', { name: 'Report', exact: true }).click();
+  const report = organizer.getByRole('dialog', { name: 'Report photo' });
+  await report.getByRole('textbox', { name: 'Reason (optional)' }).fill('Please take this down.');
+  await report.getByRole('button', { name: 'Submit report' }).click();
+  await expect(organizer.locator('.save-toast')).toContainText('Report submitted.');
+
+  await page.goto(`${app.origin}/admin/reports`);
+  await page.getByRole('button', { name: /Meetup photo.*Photo Uploader/i }).click();
+  await expect(page.getByRole('heading', { name: 'Trail photos' })).toBeVisible();
+  await expect(page.getByText('Please take this down.')).toBeVisible();
+  await page.getByRole('button', { name: 'Remove photo…' }).click();
+  const removal = page.getByRole('alertdialog', { name: 'Remove photo?' });
+  await removal.getByLabel('Removal reason').selectOption('account_request');
+  await removal.getByRole('button', { name: 'Remove photo' }).click();
+  await expect(page.locator('.save-toast')).toContainText('Photo removed.');
+  await expect(page.getByText('Photo removed', { exact: true })).toBeVisible();
+  await expect(page.getByAltText('Reported meetup photo')).toBeVisible();
+  await expect(gallery).toHaveCount(0);
+  await page.getByRole('button', { name: 'Resolve report' }).click();
+  await expect(page.locator('.save-toast')).toContainText('Report resolved.');
+});
+
+app('removing the final closed-collection photo restores focus outside the hidden gallery', async ({ app, page, appBrowser }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await using uploader = await appBrowser.newPage();
+  await createViewer(page, uploader, app.origin, 'last-photo-owner', 'Last Photo Owner');
+  const created = await page.request.post(`${app.origin}/api/meetups`, {
+    data: { title: 'Final photo', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60 },
+  });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  const endpoint = `${app.origin}/api/meetups/${id}`;
+  await expect(await page.request.patch(endpoint, { data: { photosOpen: true } })).toBeOK();
+  const photo = await uploader.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 2;
+    return canvas.toDataURL().split(',')[1];
+  });
+  await expect(await uploader.request.post(`${endpoint}/photos`, { data: { photo, consent: true, clientId: 'last' } })).toBeOK();
+  await expect(await page.request.patch(endpoint, { data: { photosOpen: false } })).toBeOK();
+  await uploader.goto(`${app.origin}/meetups/${id}`);
+  await uploader.getByRole('button', { name: 'View photo 1 by Last Photo Owner' }).click();
+  await uploader.getByRole('dialog', { name: 'Photo viewer' }).getByRole('button', { name: 'Remove photo' }).click();
+  await uploader.getByRole('alertdialog', { name: 'Remove your photo?' }).getByRole('button', { name: 'Remove photo' }).click();
+  await expect(uploader.getByRole('region', { name: 'Meetup photos' })).toHaveCount(0);
+  await expect(uploader.getByRole('link', { name: '← Meetups', exact: true })).toBeFocused();
+});
+
+app('full meetup photo collections preserve the gallery and disable adding', async ({ app, page }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const created = await page.request.post(`${app.origin}/api/meetups`, {
+    data: { title: 'Full collection', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60 },
+  });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  await page.route(`**/api/meetups/${id}/photos`, route => route.fulfill({ json: {
+    photosOpen: true, ownCount: 10, items: Array.from({ length: 100 }, (_, index) => ({
+      id: index + 1, uploaderId: 1, displayName: 'Crew member', createdAt: Date.now(), photoUrl: `/api/meetups/${id}/photos/${index + 1}/image`, canRemove: true,
+    })),
+  } }));
+  await page.goto(`${app.origin}/meetups/${id}`);
+  const gallery = page.getByRole('region', { name: 'Meetup photos' });
+  await expect(gallery.getByText('100 / 100', { exact: true })).toBeVisible();
+  await expect(gallery.getByRole('button', { name: 'Add photo' })).toBeDisabled();
+  await expect(gallery.getByText(/100-photo limit/)).toBeVisible();
+  await expect(gallery.getByRole('button', { name: /View photo/ })).toHaveCount(100);
+});
+
 app('creators can reschedule confirmed meetups and admins can edit their details or delete them', async ({ app, page, appBrowser: browser }) => {
   const creator = await browser.newPage();
   const viewer = await browser.newPage();

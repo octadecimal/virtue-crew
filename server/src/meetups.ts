@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get,
+  BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Header,
   HttpCode, NotFoundException, Param, Patch, Post, Req, Res, ServiceUnavailableException, type OnModuleDestroy,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
@@ -12,6 +12,8 @@ import { ChatNotices, hasAttendanceNotice } from './chat';
 import { createDailyRoom, dailyJoinUrl, deleteDailyRooms } from './daily';
 import { flag, id, object, trimmed } from './input';
 import { meetupDescriptionMaxLength, virtualMeetupWindow, type MeetupType } from './meetup-limits';
+import { listMeetupPhotos, meetupPhotoImage, removeMeetupPhoto, saveMeetupPhoto } from './meetup-photos';
+import { submitMeetupPhotoReport } from './message-reports';
 import { invalidateNotifications, queueNotification } from './notifications';
 import { dateBounds, day, formatMeetupTime, legacyTimeZone, minute, parseTimeZone, timestamp, utcDate, zonedDate, zonedTime, type Suggestion, type Window } from './schedule';
 
@@ -25,6 +27,7 @@ interface Meetup {
   duration_minutes: number;
   organizer_id: number;
   organizer_name: string;
+  photos_open: number;
   confirmed_start: number | null;
   meeting_spot: string | null;
   meetup_type: MeetupType;
@@ -509,6 +512,9 @@ export class MeetupController implements OnModuleDestroy {
       const meetup = await findMeetup(db, meetupId);
       requireMeetupManager(meetup, member);
       const body = object(raw);
+      const photosOpen = body.photosOpen === undefined ? meetup.photos_open : Number(flag(body.photosOpen, 'Photo sharing'));
+      const photosChanged = photosOpen !== meetup.photos_open;
+      if (photosChanged) await db.query('UPDATE meetups SET photos_open = ? WHERE id = ?', [photosOpen, meetup.id]);
       if ((body.startDate !== undefined) !== (body.endDate !== undefined)) {
         throw new BadRequestException('Enter both meetup dates.');
       }
@@ -525,7 +531,8 @@ export class MeetupController implements OnModuleDestroy {
       const spotChanged = meetingSpot !== meetup.meeting_spot;
       const titleChanged = title !== meetup.title;
       const detailsChanged = typeChanged || spotChanged || titleChanged || description !== meetup.description;
-      if (!datesChanged && !durationChanged && !detailsChanged) return;
+      if (!datesChanged && !durationChanged && !detailsChanged) return photosChanged
+        ? { id: meetup.id, daily_room_name: null, attendanceChanged: false } : undefined;
 
       const start = currentTime(meetup);
       const window = start === null ? null : { start, end: start + duration * minute };
@@ -661,6 +668,7 @@ export class MeetupController implements OnModuleDestroy {
     return {
       ...meetupSummary(meetup),
       canManage,
+      photosOpen: Boolean(meetup.photos_open),
       description: meetup.description,
       suggestions: organizer && meetup.confirmed_start === null && available.has(memberId)
         ? await meetupSuggestions(schedules, bounds, memberId, meetup.duration_minutes * minute, Date.now(), available.size)
@@ -672,6 +680,39 @@ export class MeetupController implements OnModuleDestroy {
       attendees,
       ...(organizer && { rsvpTally: tally }),
     };
+  }
+
+  @Get(':id/photos')
+  photos(@Req() request: Request, @Param('id') meetupId: string) {
+    return this.accounts.asMember(request, async (db, member) => listMeetupPhotos(db, await findMeetup(db, meetupId), member));
+  }
+
+  @Post(':id/photos')
+  async uploadPhoto(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
+    const { photo, inserted } = await this.accounts.asMember(request, async (db, member) =>
+      saveMeetupPhoto(db, await findMeetup(db, meetupId), member, raw), { transaction: true });
+    if (inserted) this.publishChange(id(meetupId));
+    return photo;
+  }
+
+  @Get(':id/photos/:photoId/image')
+  @Header('Cross-Origin-Resource-Policy', 'same-origin')
+  photoImage(@Req() request: Request, @Param('id') meetupId: string, @Param('photoId') photoId: string) {
+    return this.accounts.asMember(request, db => meetupPhotoImage(db, id(meetupId), id(photoId)));
+  }
+
+  @Delete(':id/photos/:photoId')
+  @HttpCode(204)
+  async deletePhoto(@Req() request: Request, @Param('id') meetupId: string, @Param('photoId') photoId: string, @Body() raw: unknown) {
+    const removed = await this.accounts.asMember(request, (db, member) => removeMeetupPhoto(db, id(meetupId), id(photoId), member, raw),
+      { transaction: true });
+    if (removed) this.publishChange(id(meetupId));
+  }
+
+  @Post(':id/photos/:photoId/report')
+  reportPhoto(@Req() request: Request, @Param('id') meetupId: string, @Param('photoId') photoId: string, @Body() raw: unknown) {
+    return this.accounts.asMember(request, (db, member) => submitMeetupPhotoReport(db, member, id(meetupId), id(photoId), raw ?? {}),
+      { transaction: true });
   }
 
   @Get(':id/nearby')

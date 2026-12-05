@@ -11,6 +11,7 @@ import { CrewProfileDialog } from './crew-profile';
 import { BioReminder } from './bio-reminder';
 import { InstallReminder, useInstallReminder } from './install-reminder';
 import type { Availability } from './free-time';
+import { MeetupPhotos, type MeetupPhotoCollection } from './meetup-photos';
 import { ConfirmModeration } from './moderation';
 import { isAndroid, nativeResume, openExternal, urls } from './native';
 import { useRandomReminder, useReminderDismissal } from './reminders';
@@ -32,7 +33,7 @@ type TimePreview = { total: number; count: number; organizerFits: boolean; impac
 type MeetupSuggestion = { start: string; end: string; count: number; impact?: ScheduleImpact | null };
 type TimeSuggestions = { total: number; responded: number; suggestions: MeetupSuggestion[] };
 type MeetupDetails = MeetupSummary & {
-  description: string | null; canManage: boolean; attendees?: Record<Rsvp, { id?: number; displayName: string }[]>;
+  description: string | null; canManage: boolean; photosOpen: boolean; attendees?: Record<Rsvp, { id?: number; displayName: string }[]>;
   rsvpTally?: RsvpCounts & { awaitingReply: number };
 };
 type ScheduleSettings = { startDate: string; endDate: string; durationMinutes: number; planningTimeZone: string };
@@ -45,11 +46,15 @@ type MeetupForm = {
   title: string; description: string; meetingSpot: string; meetupType: MeetupType; date: string; durationMinutes: string;
 };
 
-function useMeetupResource<T>(id?: string) {
+function useMeetupResource<T>(id?: string, refreshPhotos?: () => void) {
   const { api, member } = useOutletContext<AppContext>();
   const path = id === undefined ? '/meetups' : `/meetups/${encodeURIComponent(id)}`;
   const resource = useResource<T>(path, api);
-  useMeetupEvents(resource.refresh, member.id, id);
+  const refresh = useCallback(() => {
+    resource.refresh();
+    refreshPhotos?.();
+  }, [resource.refresh, refreshPhotos]);
+  useMeetupEvents(refresh, member.id, id);
   return { path, ...resource };
 }
 
@@ -473,7 +478,9 @@ function MeetupPage({ id }: { id?: string }) {
   const { api, member, crew, chat, setMember, showSaveSuccess } = useOutletContext<AppContext>();
   const [profile, setProfile] = useState<{ person: { id: number; displayName: string }; trigger: HTMLButtonElement } | null>(null);
   const profileToast = useSaveToast();
-  const resource = useMeetupResource<MeetupDetails>(id);
+  const photoFocusFallback = useRef<HTMLAnchorElement>(null);
+  const photos = useResource<MeetupPhotoCollection>(id ? `/meetups/${encodeURIComponent(id)}/photos` : null, api);
+  const resource = useMeetupResource<MeetupDetails>(id, photos.refresh);
   const { path, data, error, errorStatus, refresh } = resource;
   const meetup = errorStatus === 404 ? null : data;
   const [sharing, setSharing] = useState(false);
@@ -520,7 +527,7 @@ function MeetupPage({ id }: { id?: string }) {
 
   return <>
     <div className="meetup-toolbar">
-      <Link to="/" className="back-link">← Meetups</Link>
+      <Link to="/" className="back-link" ref={photoFocusFallback}>← Meetups</Link>
       {meetup?.canManage && <MeetupActions api={api} meetup={meetup} resource={resource} isOrganizer={isOrganizer} completed={completed} />}
     </div>
     {error && <RequestError onRetry={refresh}>{error}</RequestError>}
@@ -575,6 +582,7 @@ function MeetupPage({ id }: { id?: string }) {
         </div>
         <Feedback action={copyLink} className="mt-4 w-full empty:hidden" />
       </div>
+      <MeetupPhotos path={path} meetup={meetup} resource={photos} focusFallback={photoFocusFallback} />
       {attendees && <section className="mt-6" aria-labelledby="meetup-responses-title">
         <h2 id="meetup-responses-title">Crew responses</h2>
         <p className="hint mt-1">For the current meetup time.</p>
@@ -702,7 +710,8 @@ function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, err
       editButton.current?.focus();
     }} />}
     <ConfirmModeration title="Delete meetup" variant="quiet icon text-error" triggerLabel="Delete meetup" recordReason={!isOrganizer}
-      description={`Permanently delete “${meetup.title}” and its RSVPs?`} action={deletion} disabled={disabled}
+      description={`Permanently delete “${meetup.title}”, its RSVPs, and all its shared photos? Reported photos remain in report evidence for 90 days after submission.`}
+      action={deletion} disabled={disabled}
       onConfirm={reason => deletion.run(async () => {
         await api(path, { method: 'DELETE', body: reason ? { reason } : undefined });
         navigate('/', { replace: true });

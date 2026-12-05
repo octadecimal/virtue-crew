@@ -18,6 +18,7 @@ const eventTitles = {
   message_removed: 'Crew Chat message removed',
   announcement_removed: 'Announcement removed',
   meetup_removed: 'Meetup removed',
+  meetup_photo_removed: 'Meetup photo removed',
 };
 
 interface ActivityPage {

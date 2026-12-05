@@ -9,7 +9,7 @@ type Reason = typeof reasons[number];
 
 interface Activity {
   type: 'registered' | 'name_changed' | 'photo_changed' | 'admin_granted' | 'admin_revoked' |
-    'deactivated' | 'reactivated' | 'deleted' | 'message_removed' | 'announcement_removed' | 'meetup_removed';
+    'deactivated' | 'reactivated' | 'deleted' | 'message_removed' | 'announcement_removed' | 'meetup_removed' | 'meetup_photo_removed';
   accountId: number;
   actorId?: number;
   previousName?: string;

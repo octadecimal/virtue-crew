@@ -27,7 +27,7 @@ export function PrivacyPolicy() {
           <div className="space-y-1">
             <h3>Account activity log</h3>
             <p>The main reason we keep this log is to help prevent abuse. If someone reports impersonation, crew administrators can check which account used a display name, even if the name has since changed.</p>
-            <p>Only crew administrators can review the last 90 days of account activity and search by current or former display name. The log records account creation, display name and profile photo changes, changes to admin access and account status, and when an admin removes another member’s Crew Chat message, announcement, or meetup.</p>
+            <p>Only crew administrators can review the last 90 days of account activity and search by current or former display name. The log records account creation, display name and profile photo changes, changes to admin access and account status, and when an admin removes another member’s Crew Chat message, announcement, meetup, or meetup photo.</p>
             <p>Entries contain the time, event type, and account ID. Account creation and name changes include the applicable display names. Admin actions include the admin’s account ID, and moderation actions can include a reason category. The log excludes message text, meetup details, photos, contact details, and sign-in or session data.</p>
           </div>
           <div className="space-y-1">
@@ -40,6 +40,13 @@ export function PrivacyPolicy() {
             <h3>Free time and meetups</h3>
             <p>Other members can’t view your saved schedule or preferred meetup areas. For each meetup, members can see how many people have free time in its date range. We use overlapping free time to suggest times to the organizer, who can see how many people are free at each one. In a small crew, those counts may reveal when someone is free. If you turn on call availability, other members see an Available to call badge during your saved free time.</p>
             <p>Crew members can see meetup details, including the organizer’s display name and any meeting spot. You can see your own RSVP. The organizer can see the totals for each response. Crew members can see who can attend, might attend, or can’t attend, with the organizer included under Attending. Your name appears in these response lists by default. Turn off “Show my name in meetup response lists” in Profile Privacy to appear as “Crew member” instead. The organizer’s name still appears in the meetup details.</p>
+          </div>
+          <div className="space-y-1">
+            <h3>Meetup photos</h3>
+            <p>Organizers and crew administrators can open or close uploads for a meetup. All active, signed-in crew members can view shared photos, including members who didn’t attend and people who join later. Closing uploads leaves the photos visible. Blocks and RSVP name privacy leave photos and the uploader’s display name visible.</p>
+            <p>Share a meetup photo only if you have permission and everyone identifiable in it has agreed to this audience. We resize and re-encode photos and strip embedded metadata, including GPS data. A photo can still reveal places or people visible in the image.</p>
+            <p>Uploaders and crew administrators can remove photos. Removing photos clears their live image data. The app keeps an upload identifier and fingerprint to prevent accidental duplicate uploads until the meetup or uploader account is deleted. Members can ask the uploader or an administrator for removal or report a photo. If you aren’t a member, you can <a className="text-link" href={`mailto:${privacyEmail}`}>email the crew administrators to request photo removal</a>.</p>
+            <p>A report gives crew administrators a copy of the photo, the meetup title, the uploader’s and reporter’s names, when the photo was uploaded and reported, and any reason entered. The copy is kept for 90 days after the report even if the photo, meetup, or an account is deleted.</p>
           </div>
           <div className="space-y-1">
             <h3>Video meetups</h3>
@@ -66,9 +73,9 @@ export function PrivacyPolicy() {
           </div>
           <div className="space-y-1">
             <h3>Deactivation and deletion</h3>
-            <p>Contact a crew administrator if you have a privacy concern or want to deactivate your account. You can permanently delete your own account from Profile using your current password. Operator-managed accounts must be handled by the operator. Deactivation signs you out, blocks sign-in, and hides your profile from the crew. Your data stays in the app, and your Crew Chat messages and announcements can still be seen.</p>
-            <p>You or the crew’s operator can permanently delete your account. This removes its profile, availability, RSVPs, sessions, push data, access links tied to the account, and your Crew Chat messages and announcements from the live database. It deletes entire direct conversations with you, including the other person’s messages, for both people. It also removes meetups the member organized and the RSVPs for those meetups.</p>
-            <p>Recent activity log entries, including display names they already recorded and the deletion itself, remain until each entry’s 90-day retention period ends. Submitted message reports and their evidence also stay available to crew administrators until 90 days after submission.</p>
+            <p>Contact a crew administrator if you have a privacy concern or want to deactivate your account. You can permanently delete your own account from Profile using your current password. Operator-managed accounts must be handled by the operator. Deactivation signs you out, blocks sign-in, and hides your profile from the crew. Your data stays in the app, and your Crew Chat messages, announcements, and meetup photos can still be seen.</p>
+            <p>You or the crew’s operator can permanently delete your account. This removes its profile, availability, RSVPs, sessions, push data, access links tied to the account, and your Crew Chat messages, announcements, and meetup photo uploads from the live database. It deletes entire direct conversations with you, including the other person’s messages, for both people. It also removes meetups you organized, including everyone’s RSVPs and photos for those meetups.</p>
+            <p>Recent activity log entries, including display names they already recorded and the deletion itself, remain until each entry’s 90-day retention period ends. Submitted reports and their evidence also stay available to crew administrators until 90 days after submission.</p>
             <p>See <Link to="/account-deletion" className="text-link">how to delete your account</Link> if you can’t sign in or want more details.</p>
           </div>
           <div className="space-y-1">

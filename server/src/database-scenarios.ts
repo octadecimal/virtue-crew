@@ -130,11 +130,13 @@ export function databaseScenarios() {
 
 export async function removeSeededData(db: EntityManager) {
   const meetups = await db.query<{ id: number }[]>(
-    'DELETE FROM meetups WHERE is_seeded = 1 AND seed_edited = 0 AND seed_confirmed = 0 AND proposed_start IS NULL RETURNING id',
+    `DELETE FROM meetups WHERE is_seeded = 1 AND seed_edited = 0 AND seed_confirmed = 0 AND proposed_start IS NULL
+      AND NOT EXISTS (SELECT 1 FROM meetup_photos WHERE meetup_id = meetups.id AND removed_at IS NULL) RETURNING id`,
   );
   const retainedMeetups = await db.query<{ id: number; title: string; reason: string }[]>(`
     SELECT id, title, CASE WHEN seed_edited = 1 THEN 'edited after loading'
-      WHEN seed_confirmed = 1 THEN 'confirmed after loading' ELSE 'time proposed after loading' END AS reason
+      WHEN seed_confirmed = 1 THEN 'confirmed after loading' WHEN proposed_start IS NOT NULL THEN 'time proposed after loading'
+      ELSE 'meetup photos' END AS reason
     FROM meetups WHERE is_seeded = 1 ORDER BY id
   `);
   const windows = await db.query('DELETE FROM member_availability WHERE is_seeded = 1 RETURNING member_id');
@@ -143,7 +145,7 @@ export async function removeSeededData(db: EntityManager) {
   // Any remaining record that refers to a seeded account must keep its owner.
   const members = await db.query<{
     id: number; username: string; profile: number; availability: number; meetups: number; replies: number; messages: number; links: number;
-    reports: number; boundaries: number;
+    reports: number; meetupPhotos: number; meetupPhotoReports: number; boundaries: number;
     seed_access_edited: number; seed_password: number; password_hash: string; seed_fields: string;
     weekly_availability: string; seed_weekly_rules: string;
   }[]>(`
@@ -155,7 +157,9 @@ export async function removeSeededData(db: EntityManager) {
       EXISTS (SELECT 1 FROM meetups WHERE organizer_id = m.id) AS meetups,
       EXISTS (SELECT 1 FROM meetup_rsvps WHERE member_id = m.id) AS replies,
       EXISTS (SELECT 1 FROM chat_messages WHERE sender_id = m.id OR member_low = m.id OR member_high = m.id) AS messages,
-      EXISTS (SELECT 1 FROM message_reports WHERE reporter_id = m.id OR sender_id = m.id) AS reports,
+      EXISTS (SELECT 1 FROM meetup_photos WHERE uploader_id = m.id AND removed_at IS NULL) AS meetupPhotos,
+      EXISTS (SELECT 1 FROM message_reports WHERE source_type = 'message' AND (reporter_id = m.id OR sender_id = m.id)) AS reports,
+      EXISTS (SELECT 1 FROM message_reports WHERE source_type = 'meetup_photo' AND (reporter_id = m.id OR sender_id = m.id)) AS meetupPhotoReports,
       (EXISTS (SELECT 1 FROM member_blocks WHERE owner_id = m.id OR peer_id = m.id)
         OR EXISTS (SELECT 1 FROM chat_mutes WHERE member_id = m.id OR peer_id = m.id)
         OR EXISTS (SELECT 1 FROM announcement_mutes WHERE member_id = m.id)) AS boundaries,
@@ -175,6 +179,8 @@ export async function removeSeededData(db: EntityManager) {
     if (member.links) reasons.push('access links');
     if (member.messages) reasons.push('messages');
     if (member.reports) reasons.push('message reports');
+    if (member.meetupPhotos) reasons.push('meetup photos');
+    if (member.meetupPhotoReports) reasons.push('meetup photo reports');
     if (member.boundaries) reasons.push('conversation settings');
     if (member.seed_access_edited) reasons.push('access changes');
     if (reasons.length) {
