@@ -116,7 +116,21 @@ function compileRule(rule: Rule) {
 }
 
 type CompiledRule = ReturnType<typeof compileRule>[number];
-type Schedules = Map<number, { dated: Window[]; weekly: CompiledRule[]; timeZone: string }>;
+type Schedules = Map<number, { dated: Window[]; weekly: CompiledRule[]; timeZone: string; exceptions: Window[] }>;
+
+export async function pruneAvailabilityExceptions(db: EntityManager) {
+  await db.query('DELETE FROM member_availability_exceptions WHERE end <= ?', [Date.now()]);
+}
+
+function subtractExceptions(windows: Window[], exceptions: Window[]) {
+  return exceptions.reduce((remaining, exception) => remaining.flatMap(window => {
+    if (exception.end <= window.start || exception.start >= window.end) return [window];
+    const pieces: Window[] = [];
+    if (window.start < exception.start) pieces.push({ start: window.start, end: exception.start });
+    if (window.end > exception.end) pieces.push({ start: exception.end, end: window.end });
+    return pieces;
+  }), windows);
+}
 
 function* weeklyWindows(weekly: CompiledRule[], bounds: Window, timeZone: string) {
   const first = zonedDate(bounds.start, timeZone) - day;
@@ -135,6 +149,7 @@ function* weeklyWindows(weekly: CompiledRule[], bounds: Window, timeZone: string
 }
 
 export async function activeAvailability(db: EntityManager, members: WeeklyRecord[], bounds: Window): Promise<Schedules> {
+  await pruneAvailabilityExceptions(db);
   const rows = await db.query<(Window & { member_id: number })[]>(`
     SELECT a.member_id, a.start, a.end
     FROM member_availability a JOIN members m ON m.id = a.member_id
@@ -142,10 +157,15 @@ export async function activeAvailability(db: EntityManager, members: WeeklyRecor
   `, [bounds.end, bounds.start]);
   const schedules: Schedules = new Map(members.map(({ id, weekly_availability, home_time_zone }) => [id, {
     dated: [], weekly: (JSON.parse(weekly_availability) as Rule[]).flatMap(compileRule), timeZone: home_time_zone ?? legacyTimeZone,
+    exceptions: [],
   }]));
   for (const { member_id, start, end } of rows) {
     schedules.get(member_id)?.dated.push({ start, end });
   }
+  const exceptions = await db.query<(Window & { member_id: number })[]>(`
+    SELECT member_id, start, end FROM member_availability_exceptions WHERE start < ? AND end > ?
+  `, [bounds.end, bounds.start]);
+  for (const { member_id, start, end } of exceptions) schedules.get(member_id)?.exceptions.push({ start, end });
   return schedules;
 }
 
@@ -153,6 +173,7 @@ export async function proposalScheduleFits(db: EntityManager, member: WeeklyReco
   const ordered = proposals.sort((a, b) => a.start - b.start);
   const fits = new Map<number, boolean>();
   if (!ordered.length) return fits;
+  await pruneAvailabilityExceptions(db);
 
   const first = ordered[0].start;
   const last = ordered.reduce((end, proposal) => Math.max(end, proposal.end), first);
@@ -160,6 +181,9 @@ export async function proposalScheduleFits(db: EntityManager, member: WeeklyReco
     SELECT start, end FROM member_availability WHERE member_id = ? AND start < ? AND end > ?
   `, [member.id, last, first]));
   const weekly = (JSON.parse(member.weekly_availability) as Rule[]).flatMap(compileRule);
+  const exceptions = await db.query<Window[]>(`
+    SELECT start, end FROM member_availability_exceptions WHERE member_id = ? AND start < ? AND end > ?
+  `, [member.id, last, first]);
   const now = Date.now();
   if (!weekly.length && !dated.some(window => window.end > now)) {
     const [upcoming] = await db.query<{ present: number }[]>(`
@@ -175,7 +199,7 @@ export async function proposalScheduleFits(db: EntityManager, member: WeeklyReco
     for (let index = firstDated; index < dated.length && dated[index].start < proposal.end; index++) {
       windows.push(dated[index]);
     }
-    fits.set(proposal.id, mergeWindows(windows).some(window =>
+    fits.set(proposal.id, subtractExceptions(mergeWindows(windows), exceptions).some(window =>
       window.start <= proposal.start && window.end >= proposal.end,
     ));
   }
@@ -183,27 +207,21 @@ export async function proposalScheduleFits(db: EntityManager, member: WeeklyReco
 }
 
 export function availableMembers(schedules: Schedules, bounds: Window) {
-  const available = new Set<number>();
-  if (bounds.start >= bounds.end) return available;
-  for (const [id, { dated, weekly, timeZone }] of schedules) {
-    if (dated.some(window => window.start < bounds.end && window.end > bounds.start) ||
-      (weekly.length && !weeklyWindows(weekly, bounds, timeZone).next().done)) {
-      available.add(id);
-    }
-  }
-  return available;
+  return new Set(windowsDuring(schedules, bounds).keys());
 }
 
 function windowsDuring(schedules: Schedules, bounds: Window) {
   const windows = new Map<number, Window[]>();
-  for (const [id, { dated, weekly, timeZone }] of schedules) {
+  if (bounds.start >= bounds.end) return windows;
+  for (const [id, { dated, weekly, timeZone, exceptions }] of schedules) {
     const entries = weekly.length ? [...weeklyWindows(weekly, bounds, timeZone)] : [];
     for (const window of dated) {
       const start = Math.max(window.start, bounds.start);
       const end = Math.min(window.end, bounds.end);
       if (start < end) entries.push({ start, end });
     }
-    if (entries.length) windows.set(id, entries);
+    const remaining = subtractExceptions(entries, exceptions);
+    if (remaining.length) windows.set(id, remaining);
   }
   return windows;
 }

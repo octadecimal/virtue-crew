@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { DataSource, type EntityManager } from 'typeorm';
 import { normalizeActivityName, pruneActivity } from './admin-activity';
+import { pruneAvailabilityExceptions } from './availability';
 import { pruneMessageReports } from './message-reports';
 import { backfillMentionHandles } from './mention-handles';
 import {
@@ -20,7 +21,7 @@ import {
   MemberReminders1760000000022, ScheduleTimeZones1760000000023, ChatReplies1760000000024, ChatConversationDetails1760000000024,
   DeviceCheckinTimeZones1760000000025, MemberBoundaries1760000000026, NativePush1760000000026, DeviceNotificationTiming1760000000027,
   ChatPolls1760000000028, ChatAnnouncements1760000000028, ChatPollResultVisibility1760000000029, SobrietyMilestones1760000000030, MeetupAttendancePrivacy1760000000031,
-  ChatAttendanceNotices1760000000032,
+  MemberAvailabilityExceptions1760000000032, ChatAttendanceNotices1760000000033,
 } from './migration';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
 import { inQuietHours } from './schedule';
@@ -28,6 +29,7 @@ import { inQuietHours } from './schedule';
 export class Database implements OnApplicationBootstrap, OnApplicationShutdown {
   private pending = Promise.resolve();
   private activityCleanup?: NodeJS.Timeout;
+  private availabilityCleanup?: NodeJS.Timeout;
 
   constructor(private readonly source: DataSource, readonly rootCredential?: RootCredential) {}
 
@@ -39,6 +41,10 @@ export class Database implements OnApplicationBootstrap, OnApplicationShutdown {
   }
 
   onApplicationBootstrap() {
+    this.availabilityCleanup = setInterval(() => {
+      void this.run(pruneAvailabilityExceptions).catch(() => console.error('Availability exception cleanup failed.'));
+    }, 60 * 1000);
+    this.availabilityCleanup.unref();
     this.activityCleanup = setInterval(() => {
       void this.run(pruneActivity).catch(() => console.error('Admin activity cleanup failed.'));
       void this.run(pruneMessageReports).catch(() => console.error('Message report cleanup failed.'));
@@ -48,6 +54,7 @@ export class Database implements OnApplicationBootstrap, OnApplicationShutdown {
 
   onApplicationShutdown() {
     clearInterval(this.activityCleanup);
+    clearInterval(this.availabilityCleanup);
     return this.run(() => this.source.destroy());
   }
 }
@@ -80,7 +87,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       MemberReminders1760000000022, ScheduleTimeZones1760000000023, ChatReplies1760000000024, ChatConversationDetails1760000000024,
       DeviceCheckinTimeZones1760000000025, MemberBoundaries1760000000026, NativePush1760000000026, DeviceNotificationTiming1760000000027,
       ChatPolls1760000000028, ChatAnnouncements1760000000028, ChatPollResultVisibility1760000000029, SobrietyMilestones1760000000030, MeetupAttendancePrivacy1760000000031,
-      ChatAttendanceNotices1760000000032,
+      MemberAvailabilityExceptions1760000000032, ChatAttendanceNotices1760000000033,
     ],
     migrationsRun: true,
   });
@@ -93,6 +100,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
     });
     await pruneActivity(source.manager);
     await pruneMessageReports(source.manager);
+    await pruneAvailabilityExceptions(source.manager);
     return new Database(source, rootCredential);
   } catch (error) {
     await source.destroy();

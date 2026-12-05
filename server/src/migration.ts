@@ -3,6 +3,24 @@ import { backfillMentionHandles } from './mention-handles';
 import { rootUsername } from './root-admin';
 import { formatMeetupTime, legacyTimeZone, minute, wallMinute } from './schedule';
 
+export class MemberAvailabilityExceptions1760000000032 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE member_availability_exceptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      start INTEGER NOT NULL,
+      end INTEGER NOT NULL,
+      CHECK (start < end)
+    )`);
+    await db.query('CREATE INDEX availability_exceptions_by_member ON member_availability_exceptions(member_id, start, end)');
+    await db.query('CREATE INDEX availability_exceptions_by_end ON member_availability_exceptions(end)');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE member_availability_exceptions');
+  }
+}
+
 export class InitialSchema1760000000000 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query(`CREATE TABLE members (
@@ -1026,7 +1044,7 @@ export class MeetupAttendancePrivacy1760000000031 implements MigrationInterface 
   }
 }
 
-export class ChatAttendanceNotices1760000000032 implements MigrationInterface {
+export class ChatAttendanceNotices1760000000033 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query('ALTER TABLE meetup_rsvps ADD COLUMN chat_notice_due_at INTEGER');
     await db.query('CREATE INDEX meetup_rsvps_chat_due ON meetup_rsvps(chat_notice_due_at) WHERE chat_notice_due_at IS NOT NULL');
