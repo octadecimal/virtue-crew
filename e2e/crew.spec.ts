@@ -1128,13 +1128,13 @@ withApp('a fresh session stays free of the beta notice after setup', async ({ ap
 
   await page.goto(`${origin}/SeTuP///?next=%2Fcrew#setup`);
   await page.getByRole('button', { name: 'Finish setup' }).click();
-  await expect(page).toHaveURL(`${origin}/chat`);
-  const chat = page.getByRole('log', { name: 'Message history' });
-  await expect(chat).toBeVisible();
+  await expect(page).toHaveURL(`${origin}/`);
+  const home = page.getByRole('heading', { name: 'Home', level: 1 });
+  await expect(home).toBeVisible();
   await expect(notice).toHaveCount(0);
 
   await page.reload();
-  await expect(chat).toBeVisible();
+  await expect(home).toBeVisible();
   await expect(notice).toHaveCount(0);
 });
 
@@ -4933,7 +4933,7 @@ app('Free Time adds editable presets without replacing same-day windows', async 
   expect(availability.windows).toEqual([]);
 });
 
-app('setup finishes once and opens chat from a meetup deep link', async ({ app, page, appBrowser }) => {
+app('setup finishes once and opens Home from a meetup deep link', async ({ app, page, appBrowser }) => {
   const { origin } = app;
   await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
   const date = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
@@ -4955,17 +4955,97 @@ app('setup finishes once and opens chat from a meetup deep link', async ({ app, 
   await viewer.goto(setup);
   await expect(viewer.getByRole('heading', { name: 'Notifications', level: 1 })).toHaveAccessibleDescription('Step 9 of 9');
   await viewer.getByRole('button', { name: 'Finish setup', exact: true }).click();
-  await expect(viewer).toHaveURL(origin + '/chat');
-  const chat = viewer.getByRole('log', { name: 'Message history' });
-  await expect(chat).toBeVisible();
+  await expect(viewer).toHaveURL(origin + '/');
+  const home = viewer.getByRole('heading', { name: 'Home', level: 1 });
+  await expect(home).toBeVisible();
   await viewer.reload();
-  await expect(chat).toBeVisible();
+  await expect(home).toBeVisible();
   expect(await (await viewer.request.get(origin + '/api/me')).json()).toMatchObject({ setupStep: 0, setupRequired: false });
   expect(completionWrites).toBe(1);
   const messages = await (await viewer.request.get(origin + '/api/chat/crew/messages')).json();
   expect(messages.filter((message: { senderId?: number }) => message.senderId !== undefined)).toEqual([]);
   await viewer.goBack();
   await expect(viewer).toHaveURL(origin + '/profile');
+});
+
+app('Help is protected and discoverable from Profile Account and About on mobile', async ({ app, page }) => {
+  const { origin } = app;
+  await page.setViewportSize({ width: 320, height: 660 });
+  await page.goto(origin + '/help#meetups');
+  await expect(page).toHaveURL(origin + '/login?next=%2Fhelp%23meetups');
+  await signIn(page, username);
+  await expect(page).toHaveURL(origin + '/help#meetups');
+  const help = page.getByRole('heading', { name: 'Help & FAQ', level: 1 });
+  await expect(help).toBeVisible();
+  await expect(page).toHaveTitle('Help & FAQ · Virtue Crew');
+  const topics = page.getByRole('navigation', { name: 'Help topics' });
+  await expect(topics.getByRole('link')).toHaveCount(6);
+  await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeFocused();
+  await topics.getByRole('link', { name: 'Making Plans' }).press('Enter');
+  await expect(page).toHaveURL(origin + '/help#making-plans');
+  const plans = page.getByRole('region', { name: 'Making Plans' });
+  await expect(plans.getByRole('heading', { name: 'Making Plans' })).toBeInViewport();
+  const question = plans.locator('summary').filter({ hasText: 'How do I add my free time?' });
+  const answer = plans.getByRole('link', { name: 'My Free Time', exact: true });
+  await expect(answer).toBeHidden();
+  await question.press('Enter');
+  await expect(answer).toBeVisible();
+  await question.press('Space');
+  await expect(answer).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await question.press('Enter');
+  await answer.click();
+  await expect(page).toHaveURL(origin + '/free-time');
+
+  await page.getByRole('link', { name: 'Profile', exact: true }).click();
+  await openProfileTab(page, 'Account');
+  await page.getByRole('link', { name: 'Help & FAQ' }).click();
+  await expect(help).toBeVisible();
+  await page.getByRole('link', { name: 'Crew', exact: true }).click();
+  await page.getByRole('link', { name: 'About Virtue Crew' }).click();
+  await page.getByRole('link', { name: 'Help & FAQ' }).click();
+  await expect(help).toBeVisible();
+
+  const destinations = await page.getByRole('main').locator('details a').evaluateAll(links =>
+    [...new Set(links.map(link => (link as HTMLAnchorElement).href))]);
+  for (const destination of destinations) {
+    await page.goto(destination);
+    await expect(page).toHaveURL(destination);
+    await expect(page).toHaveTitle(/ · Virtue Crew$/);
+    await expect(page.getByRole('heading', { name: 'Page unavailable' })).toHaveCount(0);
+  }
+});
+
+app('the last setup step opens Help and resumes before finishing on Home', async ({ app, page, appBrowser }) => {
+  const { origin } = app;
+  await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
+  await using viewer = await appBrowser.newPage();
+  const invitation = await page.request.post(origin + '/api/admin/links', {
+    data: { kind: 'invite', recipientName: 'Setup Help Viewer' },
+  });
+  await expect(invitation).toBeOK();
+  const { token } = await invitation.json();
+  await expect(await viewer.request.post(origin + '/api/auth/register', {
+    data: { token, username: 'setup-help-viewer', password },
+  })).toBeOK();
+  await expect(await viewer.request.patch(origin + '/api/me', {
+    data: { setupStep: 8, displayName: 'Setup Help Viewer' },
+  })).toBeOK();
+  await viewer.goto(origin + '/');
+  await expect(viewer).toHaveURL(origin + '/setup');
+  const setup = origin + '/setup?next=%2Fchat';
+  await viewer.goto(setup);
+  await expect(viewer.getByText(/Profile.*Account/)).toBeVisible();
+  await viewer.getByRole('link', { name: 'Help & FAQ' }).click();
+  await expect(viewer).toHaveURL(origin + '/help');
+  await expect(viewer.getByRole('heading', { name: 'Help & FAQ', level: 1 })).toBeVisible();
+  expect(await (await viewer.request.get(origin + '/api/me')).json()).toMatchObject({ setupStep: 8, setupRequired: true });
+  await viewer.goBack();
+  await expect(viewer).toHaveURL(setup);
+  await expect(viewer.getByRole('heading', { name: 'Notifications', level: 1 })).toHaveAccessibleDescription('Step 9 of 9');
+  await viewer.getByRole('button', { name: 'Finish setup' }).click();
+  await expect(viewer).toHaveURL(origin + '/');
+  await expect(viewer.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
 });
 
 app('the Setup Wizard saves progress and preserves optional settings when skipped', async ({ app, page, browserName }) => {
@@ -5259,7 +5339,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expectNotificationDescriptions(page, page.getByRole('region', { name: 'Notifications', exact: true }));
   await expect(page.getByRole('switch', { checked: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Finish setup', exact: true }).click();
-  await expect(page).toHaveURL(`${app.origin}/chat`);
+  await expect(page).toHaveURL(`${app.origin}/`);
 
   const saved = await (await page.request.get(`${app.origin}/api/me`)).json();
   expect(saved).toMatchObject({
@@ -5318,12 +5398,12 @@ app('an admin can show setup on a completed member’s next app open or sign-in'
     await resume.click();
     await expect(heading).toHaveAccessibleDescription('Step 3 of 9');
     await skipOptionalSetup(member, 3);
-    await expect(member).toHaveURL(`${origin}/chat`);
+    await expect(member).toHaveURL(`${origin}/`);
     const saved = await (await member.request.get(`${origin}/api/me`)).json();
     expect(saved).toMatchObject({ setupStep: 0, displayName: 'Setup Peer', aboutMe: 'Saved bio',
       email: 'peer@example.com', emailAudience: 'everyone', areas: ['Virtual'] });
     await member.reload();
-    await expect(member.getByRole('log', { name: 'Message history' })).toBeVisible();
+    await expect(member.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
 
     await expect(await member.request.post(`${origin}/api/auth/logout`)).toBeOK();
     await schedule.click();
@@ -5453,7 +5533,7 @@ app('the Setup Wizard preloads a profile photo and saves changes when the bio st
   await bio.fill('Updated bio');
   await next.click();
   await finish.click();
-  await expect(page).toHaveURL(app.origin + '/chat');
+  await expect(page).toHaveURL(app.origin + '/');
   const updated = await profile();
   expect(updated.photoUrl).toMatch(/^[/]api[/]crew[/]/);
   expect(updated.photoUrl).not.toBe(original.photoUrl);
@@ -5465,7 +5545,7 @@ app('the Setup Wizard preloads a profile photo and saves changes when the bio st
   await next.click();
   expect((await bioRequest).postDataJSON()).toEqual({ setupStep: 8 });
   await finish.click();
-  await expect(page).toHaveURL(app.origin + '/chat');
+  await expect(page).toHaveURL(app.origin + '/');
   expect((await profile()).photoUrl).toBe(updated.photoUrl);
 
   await openBio();
@@ -5473,7 +5553,7 @@ app('the Setup Wizard preloads a profile photo and saves changes when the bio st
   await expect(preview).toHaveCount(0);
   await next.click();
   await finish.click();
-  await expect(page).toHaveURL(app.origin + '/chat');
+  await expect(page).toHaveURL(app.origin + '/');
   expect(await profile()).toMatchObject({ photoUrl: null, aboutMe: 'Updated bio' });
 
   await openBio();
@@ -5481,7 +5561,7 @@ app('the Setup Wizard preloads a profile photo and saves changes when the bio st
   await bio.fill('');
   await next.click();
   await finish.click();
-  await expect(page).toHaveURL(app.origin + '/chat');
+  await expect(page).toHaveURL(app.origin + '/');
   expect(await profile()).toMatchObject({ photoUrl: null, aboutMe: '' });
 });
 
@@ -7513,7 +7593,7 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     await user.getByRole('button', { name: 'Skip for now', exact: true }).click();
     await next.click();
     await user.getByRole('button', { name: 'Finish setup', exact: true }).click();
-    await expect(user).toHaveURL(`${app.origin}/chat`);
+    await expect(user).toHaveURL(`${app.origin}/`);
 
     await user.getByRole('link', { name: 'Profile', exact: true }).click();
     await openProfileTab(user, 'Account');
@@ -7878,7 +7958,7 @@ app('a reactivated crew member can sign in with their existing admin access', as
     await openProfileTab(user, 'Account');
     await user.getByRole('link', { name: 'Resume setup', exact: true }).click();
     await skipOptionalSetup(user);
-    await expect(user).toHaveURL(`${app.origin}/chat`);
+    await expect(user).toHaveURL(`${app.origin}/`);
   } finally {
     await user.close();
   }
@@ -8972,7 +9052,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(setupHeading).toHaveAccessibleDescription('Step 4 of 9');
     await expect(admin.getByRole('log').getByRole('listitem')).toHaveText([`${displayName} joined the crew.`]);
     await skipOptionalSetup(member, 4);
-    await expect(member).toHaveURL(`${app.origin}/chat`);
+    await expect(member).toHaveURL(`${app.origin}/`);
     await member.getByRole('link', { name: 'Profile', exact: true }).click();
     await expect(member).toHaveURL(`${app.origin}/profile`);
     await expect(nameField).toHaveValue(displayName);

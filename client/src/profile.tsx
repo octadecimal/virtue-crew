@@ -1,7 +1,7 @@
 import { useDialogViewport } from './dialog-viewport';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useHookstate, type Immutable, type State } from '@hookstate/core';
-import { CalendarDays, Clock, Contact, Heart, ListChecks, Lock, LogOut, MapPin, Trash2, UserRound, X } from 'lucide-react';
+import { CalendarDays, CircleHelp, Clock, Contact, Heart, ListChecks, Lock, LogOut, MapPin, Trash2, UserRound, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
@@ -244,6 +244,13 @@ export function Profile() {
         {tab === 'notifications' && <NotificationSettings notifications={notifications} title disabled={logout.pending}
           showSaveSuccess={showSaveSuccess} />}
         {tab === 'account' && <footer className="mt-6 grid gap-6 text-sm text-muted">
+          <section className="panel" aria-labelledby="profile-help-heading">
+            <h2 id="profile-help-heading" className="flex items-center gap-2 text-base font-semibold">
+              <CircleHelp aria-hidden="true" className="size-4 text-primary" />
+              <Link to="/help" className="text-link">Help & FAQ</Link>
+            </h2>
+            <p className="mt-2">Find answers about meetups, free time, chat, and your settings.</p>
+          </section>
           <section className="panel">
             <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-foreground"><LogOut aria-hidden="true" className="size-4 text-primary" />Sign out</h2>
             <div className="grid gap-3">

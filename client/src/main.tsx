@@ -16,6 +16,7 @@ import { MyReminders, myRemindersPath } from './connection-reminders';
 import { crewCode, crewOpenSource, crewWelcome, StepContent } from './crew-information';
 import { CrewContact, CrewProfileActions, CrewProfileDetails, useCrewProfile } from './crew-profile';
 import { FreeTime } from './free-time';
+import { Help } from './help';
 import { Home } from './home';
 import { Expenses } from './expenses';
 import { MemberReminder } from './member-reminder';
@@ -139,6 +140,7 @@ function App() {
           <Route path="dm/:memberId" element={<ChatConversation />} />
         </Route>
         <Route path="/profile" element={<Profile />} />
+        <Route path="/help" element={<Help />} />
         <Route path="/setup" element={<SetupWizard />} />
         <Route path="/admin" element={<Navigate to="/admin/invites" replace />} />
         <Route path="/admin/invites" element={<Admin section="invites" />} />
@@ -297,11 +299,11 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
   }, [pathname]);
 
   useEffect(() => {
-    if (pathname === '/profile' && hash === '#notifications') {
-      const heading = document.getElementById('notifications');
-      heading?.focus({ preventScroll: true });
-      heading?.scrollIntoView({ block: 'center' });
-    }
+    const heading = pathname === '/profile' && hash === '#notifications' ? document.getElementById('notifications')
+      : pathname === '/help' && hash ? main.current?.ownerDocument.getElementById(hash.slice(1)) : undefined;
+    if (!heading || !main.current?.contains(heading)) return;
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: pathname === '/help' ? 'start' : 'center' });
   }, [pathname, hash, key]);
 
   useEffect(() => {
@@ -403,6 +405,7 @@ function Crew({ section }: { section?: keyof typeof crewInformation | 'reminders
         <section className="[&_.subtitle]:max-w-none" aria-labelledby="crew-information-heading">
           <h2 id="crew-information-heading" className="mb-3">{information.title}</h2>
           <StepContent data={information} nested cards={section === 'code' || section === 'open-source'} />
+          {section === 'about' && <Link to="/help" className="text-link mt-4 inline-block">Help & FAQ</Link>}
         </section>
       ) : section === 'reminders' ? <MyReminders /> : <CrewDirectory />}
     </>
