@@ -138,6 +138,18 @@
     @apply sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-2 focus:z-20 focus:bg-card focus:p-3;
   }
 
+  .legal-footer {
+    @apply mt-6 flex flex-wrap items-center justify-center gap-x-4 text-center text-xs text-muted;
+  }
+
+  .legal-footer nav {
+    @apply flex flex-wrap justify-center gap-x-4;
+  }
+
+  .legal-footer a {
+    @apply inline-flex min-h-[44px] items-center underline underline-offset-4 hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary;
+  }
+
   .auth-page {
     @apply mx-auto w-full px-4 pb-8 pt-7;
     max-width: 422px;
@@ -276,7 +288,7 @@
   }
 
   .chat-layout {
-    @apply grid h-full grid-cols-[minmax(0,1fr)_minmax(0,3fr)] gap-3;
+    @apply grid h-full grid-cols-[minmax(0,1.25fr)_minmax(0,3fr)] gap-3;
   }
 
   .chat-sidebar {
@@ -302,6 +314,10 @@
 
   .chat-conversation-text {
     @apply flex min-w-0 flex-col gap-0.5 py-2;
+  }
+
+  .chat-conversation-name {
+    @apply block truncate;
   }
 
   .chat-conversation-preview {
@@ -1919,10 +1935,6 @@
 
   .chat-conversations a {
     @apply max-w-[70%];
-  }
-
-  .chat-conversation-name {
-    @apply block truncate;
   }
 
   .chat-new-message span, .chat-conversation-preview,

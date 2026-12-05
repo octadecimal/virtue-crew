@@ -4,7 +4,7 @@ import { adminUserColumns, sortAdminUsers, type AdminMember } from '../src/admin
 
 function member(overrides: Partial<AdminMember>): AdminMember {
   return {
-    id: 0, username: '', displayName: '', isAdmin: false, active: true, lastActiveAt: null,
+    id: 0, username: '', displayName: '', isAdmin: false, active: true, acceptedTerms: false, lastActiveAt: null,
     operatorManaged: false, notificationsEnabled: false, notificationCategories: [], pushDeviceCount: 0,
     scheduleSet: false, hasSobrietyDate: false, hasPhone: false, hasEmail: false, ...overrides,
   };
@@ -60,4 +60,10 @@ test('sorts notification categories independently of each other and the overall 
   assert.deepEqual(sort('DMs', members, 'ascending'), [2, 1]);
   assert.deepEqual(sort('Check-ins', members, 'ascending'), [1, 2]);
   assert.deepEqual(sort('Check-ins', members, 'descending'), [2, 1]);
+});
+
+test('sorts current terms acceptance in both directions', () => {
+  const members = [member({ id: 1, acceptedTerms: true }), member({ id: 2, acceptedTerms: false })];
+  assert.deepEqual(sort('TOS', members, 'ascending'), [2, 1]);
+  assert.deepEqual(sort('TOS', members, 'descending'), [1, 2]);
 });

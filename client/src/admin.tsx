@@ -359,6 +359,7 @@ function Users() {
               <td>{user.lastActiveAt ? localTimestamp(user.lastActiveAt) : 'No activity recorded'}</td>
               <td>{adminUserRole(user)}</td>
               <UserStatusCell enabled={!user.active} />
+              <UserStatusCell enabled={user.acceptedTerms} />
               <td>{user.pushDeviceCount}</td>
               <UserStatusCell enabled={user.scheduleSet} />
               <UserStatusCell enabled={user.hasSobrietyDate} />
