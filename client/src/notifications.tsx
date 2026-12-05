@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import { CalendarCheck, CalendarDays, Clock, MessageCircle, Users } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { requestError, requireJson, useAction, type ApiRequest } from './api';
 import { chatSoundsEnabled, chatSoundsKey, previewChatSound } from './chat-sounds';
@@ -399,6 +400,7 @@ export function NotificationSettings({ notifications, title, disabled, showSaveS
   const controlsDisabled = busy || timingAction.pending;
   const timingDisabled = busy || Boolean(unavailable) || !categories.length;
   const GroupHeading = title ? 'h3' : 'h2';
+  const groupIcons = { Chat: MessageCircle, Meetups: CalendarDays, 'Daily Check-in': CalendarCheck, Personal: Users } as const;
   const resetDescription = useId();
   const checkinErrorId = useId();
   const quietErrorId = useId();
@@ -450,8 +452,12 @@ export function NotificationSettings({ notifications, title, disabled, showSaveS
             disabled={controlsDisabled || Boolean(unavailable)} onClick={() => setCategory('all', true)}>Enable all notifications</Button>
         </div>
         {feedbackCategory === 'all' && <Feedback action={action} className="empty:mt-0 empty:min-h-0" />}
-        {groups.map(([name, settings]) => <div key={name} role="group" aria-label={name} className="mt-4">
-          <GroupHeading className="mb-2 text-primary">{name}</GroupHeading>
+        {groups.map(([name, settings]) => {
+          const Icon = groupIcons[name];
+          return <div key={name} role="group" aria-label={name} className={title ? 'panel mt-6' : 'mt-4'}>
+          <GroupHeading className={title ? 'mb-4 flex items-center gap-2 text-base font-semibold' : 'mb-2 text-primary'}>
+            {title && <Icon aria-hidden="true" className="size-4 text-primary" />}{name}
+          </GroupHeading>
           {settings.map(([category, label, description]) => <Fragment key={category}>
             <Setting title={label} description={description} pending={action.pending && category === changedCategory}
               checked={categories.includes(category)} onCheckedChange={enabled => setCategory(category, enabled)}
@@ -476,10 +482,13 @@ export function NotificationSettings({ notifications, title, disabled, showSaveS
             </div>
             {timesError && <p id={checkinErrorId} className="text-sm text-error" role="alert">{timesError}</p>}
           </div>}
-        </div>)}
-        <div role="group" aria-label="Notification Timing" className="mt-8"
+        </div>;
+        })}
+        <div role="group" aria-label="Notification Timing" className={title ? 'panel mt-6' : 'mt-8'}
           data-release-editing={timingDirty || timingAction.pending || undefined}>
-          <GroupHeading className="mb-2 text-primary">Notification Timing</GroupHeading>
+          <GroupHeading className={title ? 'mb-4 flex items-center gap-2 text-base font-semibold' : 'mb-2 text-primary'}>
+            {title && <Clock aria-hidden="true" className="size-4 text-primary" />}Notification Timing
+          </GroupHeading>
           <div className="space-y-3 border-t border-border [&>.setting]:border-t-0">
             {!categories.length && <p className="pt-4 text-sm">Turn on a notification to set the timing for this device.</p>}
             <Setting title="Quiet Hours" description="Skip alerts during these hours each day." pending={pendingTiming?.quietHours !== undefined && !scheduleFailed}
