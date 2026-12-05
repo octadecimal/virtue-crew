@@ -1,9 +1,11 @@
 import {
   BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get,
-  HttpCode, NotFoundException, Param, Patch, Post, Req, Res, ServiceUnavailableException, type OnModuleDestroy,
+  HttpCode, Injectable, NotFoundException, Param, Patch, Post, Req, Res, ServiceUnavailableException,
+  type OnApplicationBootstrap, type OnModuleDestroy,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import type { EntityManager } from 'typeorm';
 import { recordActivity, removalReason } from './admin-activity';
 import { ideaForConversion, linkIdeaMeetup } from './activity-ideas';
@@ -11,9 +13,11 @@ import { activeAvailability, availableMembers, bestDailySuggestion, fullDuration
 import { Accounts, type Member } from './auth';
 import { ChatNotices, hasAttendanceNotice } from './chat';
 import { createDailyRoom, dailyJoinUrl, deleteDailyRooms } from './daily';
+import { Database } from './database';
 import { flag, id, object, optionalDescription, trimmed } from './input';
 import { isBlocked, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
-import { meetupFeedbackMaxLength, virtualMeetupWindow, type MeetupType } from './meetup-limits';
+import { meetupFeedbackMaxLength, meetupWelcomeNoteMaxLength, virtualMeetupWindow, type MeetupType } from './meetup-limits';
+import { changeWelcome, invalidateWelcome, notifyWelcomeDetails, pruneWelcome, readWelcome } from './meetup-welcome';
 import { invalidateNotifications, queueNotification } from './notifications';
 import { dateBounds, day, formatMeetupTime, legacyTimeZone, minute, parseTimeZone, timestamp, utcDate, zonedDate, zonedTime, type Suggestion, type Window } from './schedule';
 
@@ -21,6 +25,7 @@ interface Meetup {
   id: number;
   title: string;
   description: string | null;
+  welcome_note: string | null;
   start_date: string;
   end_date: string;
   planning_time_zone: string;
@@ -213,6 +218,10 @@ function meetupType(value: unknown): MeetupType {
   return value;
 }
 
+function optionalWelcomeNote(value: unknown) {
+  return value == null ? null : trimmed(value, 'Welcome note', meetupWelcomeNoteMaxLength, 0) || null;
+}
+
 function within(window: Window, bounds: Window) {
   return window.start >= bounds.start && window.end <= bounds.end;
 }
@@ -328,6 +337,7 @@ async function saveProposal(db: EntityManager, meetup: Meetup, schedule: MeetupS
   const { evaluate } = await scheduleCoverage(db, meetup.organizer_id, window, meetup);
   const { retained, preview } = evaluate(window);
   requireOrganizerAvailability(preview.organizerFits, acknowledged);
+  await pruneWelcome(db, Date.now(), meetup.id);
   const version = meetup.proposal_version + 1;
   const roomName = meetup.meetup_type === 'virtual' ? randomUUID() : null;
   const [updated] = await db.query<{ id: number }[]>(`
@@ -337,6 +347,7 @@ async function saveProposal(db: EntityManager, meetup: Meetup, schedule: MeetupS
   `, [schedule.start_date, schedule.end_date, schedule.duration_minutes, window.start, version, roomName,
     meetup.id, meetup.proposal_version]);
   if (!updated) throw new ConflictException('The proposed time changed. Refresh and try again.');
+  await invalidateWelcome(db, { meetupId: meetup.id }, { notify: false });
   await invalidateNotifications(db, meetupTag(meetup.id), ['confirmed', 'proposal', 'rsvp', 'reminder']);
   const time = formatMeetupTime(window.start, schedule.planning_time_zone);
   const previous = currentTime(meetup);
@@ -401,13 +412,29 @@ async function timeOptions(db: EntityManager, organizer: number, schedule: Meetu
   };
 }
 
+@Injectable()
+export class MeetupChanges extends EventEmitter<{ change: [number] }> {}
+
 @Controller('meetups')
-export class MeetupController implements OnModuleDestroy {
+export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy {
   // shortcut: notices reach this server process only, add shared delivery if the app runs multiple replicas.
   private readonly streams = new Map<Response, { request: Request; memberId: number }>();
+  private readonly publishExternalChange = (meetupId: number) => this.publishChange(meetupId);
+  private welcomeCleanup?: NodeJS.Timeout;
   private stopping = false;
 
-  constructor(private readonly accounts: Accounts, private readonly chatNotices: ChatNotices) {}
+  constructor(private readonly accounts: Accounts, private readonly chatNotices: ChatNotices,
+    private readonly database: Database, private readonly changes: MeetupChanges) {}
+
+  async onApplicationBootstrap() {
+    this.changes.on('change', this.publishExternalChange);
+    const prune = () => this.database.run(db => db.transaction(tx => pruneWelcome(tx)));
+    await prune();
+    this.welcomeCleanup = setInterval(() => {
+      void prune().catch(() => console.error('Meetup welcome cleanup failed.'));
+    }, minute);
+    this.welcomeCleanup.unref();
+  }
 
   @Get('events')
   async events(@Req() request: Request, @Res() response: Response) {
@@ -427,6 +454,8 @@ export class MeetupController implements OnModuleDestroy {
 
   onModuleDestroy() {
     this.stopping = true;
+    this.changes.off('change', this.publishExternalChange);
+    clearInterval(this.welcomeCleanup);
     for (const response of this.streams.keys()) response.end();
   }
 
@@ -481,6 +510,7 @@ export class MeetupController implements OnModuleDestroy {
       if (idea?.meetup_id != null) return { id: idea.meetup_id, created: false };
       const title = trimmed(body.title, 'Title', 120);
       const description = optionalDescription(body.description);
+      const welcomeNote = optionalWelcomeNote(body.welcomeNote);
       const schedule = meetupSchedule(body, organizer);
       const acknowledged = availabilityAcknowledged(body);
       const nearby = requestsNearby(body);
@@ -496,10 +526,10 @@ export class MeetupController implements OnModuleDestroy {
       const type = body.meetupType === undefined ? 'inPerson' : meetupType(body.meetupType);
       const meetingSpot = type === 'virtual' ? null : optionalMeetingSpot(body.meetingSpot);
       const [meetup] = await db.query<MeetupNotificationContext[]>(`
-        INSERT INTO meetups(title, description, start_date, end_date, duration_minutes, organizer_id, meeting_spot,
+        INSERT INTO meetups(title, description, welcome_note, start_date, end_date, duration_minutes, organizer_id, meeting_spot,
           meetup_type, planning_time_zone, proposed_start, proposal_version, daily_room_name)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, title, organizer_id, proposal_version
-      `, [title, description, schedule.start_date, schedule.end_date, schedule.duration_minutes, organizer.id, meetingSpot,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, title, organizer_id, proposal_version
+      `, [title, description, welcomeNote, schedule.start_date, schedule.end_date, schedule.duration_minutes, organizer.id, meetingSpot,
         type, schedule.planning_time_zone, window?.start ?? null, window ? 1 : 0,
         window && type === 'virtual' ? randomUUID() : null]);
       if (idea) await linkIdeaMeetup(db, idea, meetup.id);
@@ -553,6 +583,7 @@ export class MeetupController implements OnModuleDestroy {
       const { start_date: startDate, end_date: endDate, duration_minutes: duration } = schedule;
       const title = body.title === undefined ? meetup.title : trimmed(body.title, 'Title', 120);
       const description = body.description === undefined ? meetup.description : optionalDescription(body.description);
+      const welcomeNote = body.welcomeNote === undefined ? meetup.welcome_note : optionalWelcomeNote(body.welcomeNote);
       const type = body.meetupType === undefined ? meetup.meetup_type : meetupType(body.meetupType);
       const meetingSpot = type === 'virtual' ? null
         : body.meetingSpot === undefined ? meetup.meeting_spot : optionalMeetingSpot(body.meetingSpot);
@@ -561,8 +592,9 @@ export class MeetupController implements OnModuleDestroy {
       const typeChanged = type !== meetup.meetup_type;
       const spotChanged = meetingSpot !== meetup.meeting_spot;
       const titleChanged = title !== meetup.title;
+      const noteChanged = welcomeNote !== meetup.welcome_note;
       const detailsChanged = typeChanged || spotChanged || titleChanged || description !== meetup.description;
-      if (!datesChanged && !durationChanged && !detailsChanged) return;
+      if (!datesChanged && !durationChanged && !detailsChanged && !noteChanged) return;
 
       const start = currentTime(meetup);
       const window = start === null ? null : { start, end: start + duration * minute };
@@ -593,16 +625,22 @@ export class MeetupController implements OnModuleDestroy {
         }
       }
       await db.query(`
-        UPDATE meetups SET title = ?, description = ?, meeting_spot = ?, start_date = ?, end_date = ?, duration_minutes = ?,
+        UPDATE meetups SET title = ?, description = ?, welcome_note = ?, meeting_spot = ?, start_date = ?, end_date = ?, duration_minutes = ?,
           meetup_type = ?, seed_edited = is_seeded
           ${rePropose ? '' : ', daily_room_name = ?, daily_room_url = ?'}
           ${!rePropose && scheduleChanged ? ', proposal_version = proposal_version + 1' : ''}
         WHERE id = ?
-      `, [title, description, meetingSpot, startDate, endDate, duration, type, ...(rePropose ? [] : [roomName, roomUrl]), meetup.id]);
+      `, [title, description, welcomeNote, meetingSpot, startDate, endDate, duration, type, ...(rePropose ? [] : [roomName, roomUrl]), meetup.id]);
       const current = { ...meetup, title, proposal_version: meetup.proposal_version + Number(scheduleChanged) };
       if (!rePropose && scheduleChanged) {
         await db.query('UPDATE meetup_rsvps SET proposal_version = ? WHERE meetup_id = ? AND proposal_version = ?',
           [current.proposal_version, meetup.id, meetup.proposal_version]);
+      }
+      if (!rePropose && (scheduleChanged || typeChanged)) {
+        await invalidateWelcome(db, { meetupId: meetup.id }, { actorId: member.id, notify: !typeChanged });
+      } else if (!rePropose && (noteChanged || spotChanged)) {
+        await pruneWelcome(db, Date.now(), meetup.id);
+        await notifyWelcomeDetails(db, meetup, member.id);
       }
       if (!rePropose && start !== null && detailsChanged) {
         const confirmed = meetup.confirmed_start !== null;
@@ -700,6 +738,7 @@ export class MeetupController implements OnModuleDestroy {
       ...meetupSummary(meetup),
       canManage,
       description: meetup.description,
+      welcomeNote: meetup.welcome_note,
       suggestions: organizer && meetup.confirmed_start === null && available.has(memberId)
         ? await meetupSuggestions(schedules, bounds, memberId, meetup.duration_minutes * minute, Date.now(), available.size)
         : [],
@@ -710,6 +749,44 @@ export class MeetupController implements OnModuleDestroy {
       attendees,
       ...(organizer && { rsvpTally: tally }),
     };
+  }
+
+  @Get(':id/welcome')
+  welcome(@Req() request: Request, @Param('id') meetupId: string) {
+    return this.accounts.asMember(request, async (db, member) =>
+      readWelcome(db, await findMeetup(db, meetupId), member.id), { transaction: true });
+  }
+
+  @Post(':id/welcome/volunteer')
+  @HttpCode(204)
+  volunteerWelcome(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
+    return this.updateWelcome(request, meetupId, raw, 'volunteer');
+  }
+
+  @Post(':id/welcome/requests')
+  @HttpCode(204)
+  requestWelcome(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
+    return this.updateWelcome(request, meetupId, raw, 'request');
+  }
+
+  @Post(':id/welcome/requests/:requestId')
+  @HttpCode(204)
+  respondToWelcome(@Req() request: Request, @Param('id') meetupId: string, @Param('requestId') requestId: string, @Body() raw: unknown) {
+    return this.updateWelcome(request, meetupId, raw, 'respond', requestId);
+  }
+
+  private async updateWelcome(request: Request, meetupId: string, raw: unknown,
+    kind: 'volunteer' | 'request' | 'respond', requestId?: string) {
+    const changed = await this.accounts.asMember(request, async (db, member) => {
+      const meetup = await findMeetup(db, meetupId);
+      const body = object(raw);
+      if (proposalVersion(body.proposalVersion) !== meetup.proposal_version) {
+        throw new ConflictException('The meetup time changed. Refresh and try again.');
+      }
+      return await changeWelcome(db, meetup, member.id, body, kind, requestId === undefined ? undefined : id(requestId))
+        ? meetup.id : null;
+    }, { transaction: true });
+    if (changed !== null) this.publishChange(changed);
   }
 
   @Get(':id/feedback')
@@ -924,6 +1001,7 @@ export class MeetupController implements OnModuleDestroy {
         RETURNING member_id
       `, [meetup.id, version, member.id, body.answer, body.answer === 'yes' ? now + 10_000 : null]);
       if (!changed) return;
+      if (body.answer !== 'yes') await invalidateWelcome(db, { memberId: member.id, meetupId: meetup.id }, { actorId: member.id });
       const tag = meetupTag(meetup.id);
       const url = `/meetups/${meetup.id}`;
       if (meetup.confirmed_start !== null) {

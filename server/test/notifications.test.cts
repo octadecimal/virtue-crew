@@ -264,7 +264,7 @@ test('the native push migration preserves queued browser jobs, check-in state an
   const legacy = await new DataSource({
     type: 'better-sqlite3', database: path, migrationsRun: true,
     migrations: Object.values(migrations).filter(migration =>
-      migration !== migrations.NativePush1760000000026 && migration !== migrations.ConnectionReminders1760000000035),
+      migration !== migrations.NativePush1760000000026 && migration !== migrations.ConnectionReminders1760000000036),
   }).initialize();
   let hash: string;
   try {

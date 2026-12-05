@@ -22,7 +22,8 @@ import {
   DeviceCheckinTimeZones1760000000025, MemberBoundaries1760000000026, NativePush1760000000026, DeviceNotificationTiming1760000000027,
   ChatPolls1760000000028, ChatAnnouncements1760000000028, ChatPollResultVisibility1760000000029, SobrietyMilestones1760000000030, MeetupAttendancePrivacy1760000000031,
   MemberAvailabilityExceptions1760000000032, ChatAttendanceNotices1760000000033,
-  ActivityIdeas1760000000034, MeetupFeedback1760000000034, ConnectionReminders1760000000035,
+  ActivityIdeas1760000000034, MeetupFeedback1760000000034, MeetupWelcome1760000000035,
+  ConnectionReminders1760000000036,
 } from './migration';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
 import { inQuietHours } from './schedule';
@@ -89,7 +90,8 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       DeviceCheckinTimeZones1760000000025, MemberBoundaries1760000000026, NativePush1760000000026, DeviceNotificationTiming1760000000027,
       ChatPolls1760000000028, ChatAnnouncements1760000000028, ChatPollResultVisibility1760000000029, SobrietyMilestones1760000000030, MeetupAttendancePrivacy1760000000031,
       MemberAvailabilityExceptions1760000000032, ChatAttendanceNotices1760000000033,
-      ActivityIdeas1760000000034, MeetupFeedback1760000000034, ConnectionReminders1760000000035,
+      ActivityIdeas1760000000034, MeetupFeedback1760000000034, MeetupWelcome1760000000035,
+      ConnectionReminders1760000000036,
     ],
     migrationsRun: true,
   });
