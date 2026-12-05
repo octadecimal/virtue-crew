@@ -232,7 +232,7 @@ export function Profile() {
                   <p className="mt-2">If you share call availability, members see a badge only during your saved free time. Your exact free-time windows stay private.</p>
                   <Link className="text-link mt-2 inline-block" to="/privacy">Read the privacy policy</Link>
                 </div>
-                <SharingFields form={form} crew={crew} member={member} disabled={save.pending} withContactFields profileCards />
+                <SharingFields form={form} crew={crew} member={member} disabled={save.pending} withContactFields />
               </>
             )}
             <div className="form-actions profile-save">
@@ -445,9 +445,9 @@ export function MeetupAreas({ form, disabled }: { form: ProfileForm; disabled: b
   );
 }
 
-type SharingFieldsProps = { form: ProfileForm; crew: AppContext['crew']; member: Member; disabled: boolean; withContactFields?: boolean; profileCards?: boolean };
+type SharingFieldsProps = { form: ProfileForm; crew: AppContext['crew']; member: Member; disabled: boolean; withContactFields?: boolean };
 
-export function SharingFields({ form, crew, member, disabled, withContactFields, profileCards }: SharingFieldsProps) {
+export function SharingFields({ form, crew, member, disabled, withContactFields }: SharingFieldsProps) {
   const [editingMembers, setEditingMembers] = useState<ContactFieldName | null>(null);
   const sobrietyDate = form.sobrietyDate.get();
   const showDate = form.showSobrietyDate.get();
@@ -467,9 +467,9 @@ export function SharingFields({ form, crew, member, disabled, withContactFields,
   useEffect(() => { refresh(); }, [refresh]);
 
   return (
-    <div className={profileCards ? 'grid gap-6' : 'grid gap-7'}>
-      <fieldset className={`${profileCards ? 'panel grid ' : ''}grid min-w-0 gap-4 [&>.setting]:min-h-[44px] [&>.setting]:border-0 [&>.setting]:p-0`}>
-        <legend className={profileCards ? 'float-left mb-4 flex w-full items-center gap-2 text-base font-semibold [&>svg]:text-primary' : 'mb-3 text-[13px] font-semibold text-primary'}>{profileCards && <Heart aria-hidden="true" className="size-4" />}Sobriety</legend>
+    <div className="grid gap-6">
+      <fieldset className="panel grid min-w-0 gap-4 [&>.setting]:min-h-[44px] [&>.setting]:border-0 [&>.setting]:p-0">
+        <legend className="float-left mb-4 flex w-full items-center gap-2 text-base font-semibold [&>svg]:text-primary"><Heart aria-hidden="true" className="size-4" />Sobriety</legend>
         <Field label="Sobriety date" name="sobrietyDate" type="date" optional disabled={disabled}
           max={zonedInput(Date.now(), member.homeTimeZone).date} value={sobrietyDate ?? ''}
           onChange={event => form.sobrietyDate.set(event.target.value || null)} />
@@ -486,8 +486,8 @@ export function SharingFields({ form, crew, member, disabled, withContactFields,
               : 'Future milestone celebrations are off.'} Past posts stay in chat.`}
           checked={celebrate} onCheckedChange={(checked) => form.celebrateSobrietyMilestones.set(checked)} />
       </fieldset>
-      <fieldset className={`${profileCards ? 'panel grid ' : ''}grid min-w-0 gap-5`}>
-        <legend className={profileCards ? 'float-left mb-4 flex w-full items-center gap-2 text-base font-semibold [&>svg]:text-primary' : 'mb-3 text-[13px] font-semibold text-primary'}>{profileCards && <Contact aria-hidden="true" className="size-4" />}Contact details</legend>
+      <fieldset className="panel grid min-w-0 gap-5">
+        <legend className="float-left mb-4 flex w-full items-center gap-2 text-base font-semibold [&>svg]:text-primary"><Contact aria-hidden="true" className="size-4" />Contact details</legend>
         {contactFields.map((field) => {
           const audience = form[`${field}Audience`];
           const memberIds = form[`${field}MemberIds`];
@@ -506,14 +506,14 @@ export function SharingFields({ form, crew, member, disabled, withContactFields,
           );
         })}
       </fieldset>
-      <fieldset className={`${profileCards ? 'panel grid ' : ''}min-w-0 [&>.setting]:min-h-[44px] [&>.setting]:border-0 [&>.setting]:p-0`}>
-        <legend className={profileCards ? 'float-left mb-4 flex w-full items-center gap-2 text-base font-semibold [&>svg]:text-primary' : 'mb-3 text-[13px] font-semibold text-primary'}>{profileCards && <Clock aria-hidden="true" className="size-4" />}Availability</legend>
+      <fieldset className="panel grid min-w-0 [&>.setting]:min-h-[44px] [&>.setting]:border-0 [&>.setting]:p-0">
+        <legend className="float-left mb-4 flex w-full items-center gap-2 text-base font-semibold [&>svg]:text-primary"><Clock aria-hidden="true" className="size-4" />Availability</legend>
         <Setting title="Show when I’m available to call"
           description="Let the crew know when you’re available to listen and offer support. Your badge follows your saved availability."
           checked={form.shareChat.get()} onCheckedChange={(checked) => form.shareChat.set(checked)} disabled={disabled} />
       </fieldset>
-      {typeof form.showMeetupAttendance.get() === 'boolean' && <fieldset className={`${profileCards ? 'panel grid ' : ''}min-w-0 [&>.setting]:min-h-[44px] [&>.setting]:border-0 [&>.setting]:p-0`}>
-        <legend className={profileCards ? 'float-left mb-4 flex w-full items-center gap-2 text-base font-semibold [&>svg]:text-primary' : 'mb-3 text-[13px] font-semibold text-primary'}>{profileCards && <CalendarDays aria-hidden="true" className="size-4" />}Meetups</legend>
+      {typeof form.showMeetupAttendance.get() === 'boolean' && <fieldset className="panel grid min-w-0 [&>.setting]:min-h-[44px] [&>.setting]:border-0 [&>.setting]:p-0">
+        <legend className="float-left mb-4 flex w-full items-center gap-2 text-base font-semibold [&>svg]:text-primary"><CalendarDays aria-hidden="true" className="size-4" />Meetups</legend>
         <Setting title="Show my name in meetup response lists"
           description="When turned off, you appear as “Crew member” in meetup response lists."
           checked={Boolean(form.showMeetupAttendance.get())} onCheckedChange={(checked) => form.showMeetupAttendance.set(checked)} disabled={disabled} />

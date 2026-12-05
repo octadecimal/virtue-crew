@@ -1,11 +1,11 @@
-import { CalendarDays, Lock, MessageCircle, Phone, UsersRound, type LucideIcon } from 'lucide-react';
+import { CalendarDays, CircleHelp, Heart, HeartHandshake, Lock, MessageCircle, Phone, Shield, UsersRound, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
 export type StepCopy = {
   title: string; summary: string; connection?: string; invitation?: string; independence?: string;
-  featuresTitle?: string; features?: { title: string; Icon: LucideIcon; description: string }[];
-  rules?: [title: string, description: string | ReactNode[], link?: ReactNode][];
+  featuresTitle?: string; featuresTitleIcon?: LucideIcon; features?: { title: string; Icon: LucideIcon; description: string }[];
+  rules?: [title: string, description: string | ReactNode[], link?: ReactNode, Icon?: LucideIcon][];
 };
 
 export const crewWelcome: StepCopy = {
@@ -15,6 +15,7 @@ export const crewWelcome: StepCopy = {
   invitation: 'We encourage you to get involved, make new connections, and be part of the crew. There’s always room for you here.',
   independence: 'Virtue Crew is independent and is not affiliated with or endorsed by Virtue Recovery Center. No Virtue Recovery Center staff are members or have access to the site.',
   featuresTitle: 'What you can do with Virtue Crew',
+  featuresTitleIcon: UsersRound,
   features: [
     {
       title: 'Stay Connected',
@@ -48,12 +49,12 @@ export const crewCode: StepCopy = {
   title: 'The Crew Code',
   summary: 'This is our space. Let’s keep it a place where everyone feels comfortable, respected, and supported.',
   rules: [
-    ['Keep it in the crew.', 'Respect each other’s privacy. Don’t share screenshots, conversations, or personal information outside the crew. While confidentiality is a shared expectation, it cannot be guaranteed. Be mindful of what you choose to share.'],
-    ['Speak from experience.', 'Share what’s worked for you. Listen without judgment, and avoid telling others how they should recover.'],
-    ['Respect each other.', 'We’re all at different points in our recovery. There’s no competition, hierarchy, or single right way to recover.'],
-    ['Come as you are.', 'You don’t have to be having a good day to be here. It’s okay to struggle, ask for support, or simply listen.'],
-    ['Protect the space.', 'No harassment, discrimination, solicitation, or promotion of substance use.'],
-    ['Know our limits.', 'We’re peers, not professionals acting in a clinical capacity. The crew is not a substitute for treatment, medical advice, or emergency support.'],
+    ['Keep it in the crew.', 'Respect each other’s privacy. Don’t share screenshots, conversations, or personal information outside the crew. While confidentiality is a shared expectation, it cannot be guaranteed. Be mindful of what you choose to share.', undefined, Lock],
+    ['Speak from experience.', 'Share what’s worked for you. Listen without judgment, and avoid telling others how they should recover.', undefined, MessageCircle],
+    ['Respect each other.', 'We’re all at different points in our recovery. There’s no competition, hierarchy, or single right way to recover.', undefined, HeartHandshake],
+    ['Come as you are.', 'You don’t have to be having a good day to be here. It’s okay to struggle, ask for support, or simply listen.', undefined, Heart],
+    ['Protect the space.', 'No harassment, discrimination, solicitation, or promotion of substance use.', undefined, Shield],
+    ['Know our limits.', 'We’re peers, not professionals acting in a clinical capacity. The crew is not a substitute for treatment, medical advice, or emergency support.', undefined, CircleHelp],
   ],
 };
 
@@ -104,10 +105,11 @@ export const crewOpenSource: StepCopy = {
   ],
 };
 
-export function StepContent({ data, nested = false }: { data: StepCopy; nested?: boolean }) {
-  const { summary, connection, invitation, independence, featuresTitle, features, rules } = data;
+export function StepContent({ data, nested = false, cards = false }: { data: StepCopy; nested?: boolean; cards?: boolean }) {
+  const { summary, connection, invitation, independence, featuresTitle, featuresTitleIcon, features, rules } = data;
   const Heading = nested ? 'h3' : 'h2';
   const FeatureHeading = nested ? 'h4' : 'h3';
+  const FeatureIcon = featuresTitleIcon;
   const featuresId = nested ? 'crew-features' : 'setup-features';
   return (
     <>
@@ -124,20 +126,24 @@ export function StepContent({ data, nested = false }: { data: StepCopy; nested?:
       </div>
       {rules && (
         <div className="grid gap-4">
-          {rules.map(([title, description, link]) => (
-            <div key={title}>
-              <Heading>{title}</Heading>
+          {rules.map(([title, description, link, Icon]) => (
+            <section key={title} className={cards ? 'panel' : undefined}>
+              <Heading className={cards ? 'flex items-center gap-2 text-base font-semibold [&>svg]:text-primary' : undefined}>
+                {cards && Icon && <Icon aria-hidden="true" className="size-4 shrink-0" />}{title}
+              </Heading>
               {(Array.isArray(description) ? description : [description]).map((paragraph, index) => (
                 <p key={index} className={`${index === 0 ? 'mt-1' : 'mt-3'} text-muted`}>{paragraph}</p>
               ))}
               {link && <p className="mt-2">{link}</p>}
-            </div>
+            </section>
           ))}
         </div>
       )}
       {features && (
         <section className="panel" aria-labelledby={featuresId}>
-          <Heading id={featuresId}>{featuresTitle}</Heading>
+          <Heading id={featuresId} className={cards ? 'flex items-center gap-2 text-base font-semibold [&>svg]:text-primary' : undefined}>
+            {cards && FeatureIcon && <FeatureIcon aria-hidden="true" className="size-4 shrink-0" />}{featuresTitle}
+          </Heading>
           <div className="mt-3 divide-y divide-border">
             {features.map(({ title, Icon, description }) => (
               <div key={title} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
