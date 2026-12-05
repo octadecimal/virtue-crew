@@ -31,6 +31,7 @@ type AuthController = import('../src/auth.js').AuthController;
 type AdminController = import('../src/members.js').AdminController;
 type MemberController = import('../src/members.js').MemberController;
 type MeetupController = import('../src/meetups.js').MeetupController;
+type SpontaneousController = import('../src/spontaneous.js').SpontaneousController;
 type ChatController = import('../src/chat.js').ChatController;
 type NotificationPayload = import('../src/notifications.js').NotificationPayload;
 
@@ -63,6 +64,8 @@ type ResponseData<P, M> =
   P extends '/meetups' ? M extends 'POST' ? ResponseOf<MeetupController['createMeetup']> : ResponseOf<MeetupController['meetups']> :
   P extends MeetupPath ? ResponseOf<MeetupController['meetup']> :
   P extends `${MeetupPath}/nearby` ? ResponseOf<MeetupController['nearby']> :
+  P extends '/spontaneous' ? M extends 'POST' ? ResponseOf<SpontaneousController['create']> : ResponseOf<SpontaneousController['list']> :
+  P extends `/spontaneous/${number}${'' | '/interest' | '/cancel'}` ? ResponseOf<SpontaneousController['get']> :
   P extends '/chat/threads' ? ResponseOf<ChatController['threads']> :
   P extends '/chat/conversations' ? ResponseOf<ChatController['conversations']> :
   P extends '/chat/crew/mute' | '/chat/announcements/mute' ? ResponseOf<ChatController['conversationSettings']> :
@@ -180,6 +183,7 @@ test('chat attendance migration preserves existing system events and never sched
   }
   const upgraded = await new DataSource({ type: 'better-sqlite3', database: path, migrations }).initialize();
   try {
+    await upgraded.undoLastMigration();
     await upgraded.undoLastMigration();
     assert.deepEqual(await upgraded.query(chat), before);
     assert.deepEqual(await upgraded.query('SELECT answer FROM meetup_rsvps'), [{ answer: 'yes' }]);
@@ -348,6 +352,126 @@ async function invite(call: Call, admin: string | undefined) {
 async function register(call: Call, token: string, username: string, displayName?: string) {
   return call('/auth/register', { method: 'POST', body: { token, username, password: peerPassword, displayName } });
 }
+
+test('Anyone free requires membership and creates an active invitation', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const host = (await register(call, await invite(call, admin), 'free-host')).cookie;
+  const hidden = (await register(call, await invite(call, admin), 'free-hidden')).cookie;
+  const visible = (await register(call, await invite(call, admin), 'free-visible')).cookie;
+  for (const [cookie, displayName] of [[host, 'Coffee Host'], [hidden, 'Private Member'], [visible, 'Visible Member']]) {
+    assert.equal((await call('/me', { method: 'PATCH', cookie, body: { displayName } })).status, 200);
+  }
+  const outbox = await pushOutbox(path, [host, hidden, visible], ['invitation', 'rsvp', 'confirmed']);
+  const post = (body: unknown, cookie = host) => call('/spontaneous', { method: 'POST', cookie, body });
+  assert.equal((await call('/spontaneous')).status, 401);
+  const now = Date.now();
+  const body = { clientId: 'first', title: ' Coffee? ', startsAt: now + minute, location: ' Cafe ' };
+  for (const invalid of [
+    { title: ' ' }, { title: 'x'.repeat(121) }, { location: 42 }, { location: 'x'.repeat(121) },
+    { startsAt: now }, { startsAt: now + day + 1 }, { startsAt: 'soon' }, { clientId: 'invalid id' },
+  ]) assert.equal((await post({ ...body, ...invalid })).status, 400);
+  const race = await Promise.all([post(body), post({ ...body, clientId: 'other' })]);
+  assert.deepEqual(race.map(result => result.status).sort(), [201, 409]);
+  const created = race.find(result => result.status === 201)!;
+  const winningInput = { ...body, clientId: created === race[0] ? 'first' : 'other' };
+  const retry = await post(winningInput);
+  assert.equal(retry.data.id, created.data.id);
+  const endpoint = `/spontaneous/${created.data.id}` as const;
+  assert.equal((await outbox()).filter(job => job.category === 'invitation').length, 2);
+  assert.ok((await outbox()).every(job => !/Coffee Host|Coffee\?|Cafe/.test(JSON.stringify(job.payload))));
+  const list = async (cookie: Session) => (await call('/spontaneous', { cookie })).data;
+  assert.deepEqual((await list(admin)).map(row => [row.title, row.location]), [['Coffee?', 'Cafe']]);
+
+  const interest = (cookie: Session, method = 'PUT') => call(`${endpoint}/interest`, { method, cookie });
+  const cancel = (cookie: Session) => call(`${endpoint}/cancel`, { method: 'POST', cookie });
+  const block = (method: string) => call('/me/blocks/2', { method, cookie: visible, body: { ownerId: 4 } });
+  assert.equal((await interest(host)).status, 403);
+  assert.equal((await cancel(visible)).status, 403);
+  assert.equal((await block('PUT')).status, 204);
+  assert.deepEqual(await list(visible), []);
+  assert.equal((await call(endpoint, { cookie: visible })).status, 404);
+  assert.equal((await interest(visible)).status, 404);
+  assert.ok(!(await outbox()).some(job => job.member_id === 4));
+  assert.equal((await block('DELETE')).status, 204);
+
+  await call('/me', { method: 'PATCH', cookie: hidden, body: { showMeetupAttendance: false } });
+  const duplicates = await Promise.all([interest(hidden), interest(hidden)]);
+  assert.ok(duplicates.every(result => result.status === 200 && result.data.status === 'active' && result.data.interestCount === 1));
+  const [privateAlert] = (await outbox()).filter(job => job.category === 'rsvp');
+  assert.ok(privateAlert);
+  assert.doesNotMatch(JSON.stringify(privateAlert.payload), /Private Member|free-hidden/);
+  const publicView = await interest(visible);
+  assert.equal(publicView.status, 200);
+  assert.equal('roster' in publicView.data, false);
+  const roster = async () => {
+    const { data } = await call(endpoint, { cookie: host });
+    assert.equal(data.status, 'active');
+    return data;
+  };
+  assert.deepEqual(await roster(), {
+    id: created.data.id, status: 'active', title: 'Coffee?', location: 'Cafe', startsAt: body.startsAt,
+    organizer: { id: 2, displayName: 'Coffee Host' }, isOrganizer: true, canManage: true,
+    interested: false, interestCount: 2, roster: [{ id: 4, displayName: 'Visible Member' }],
+  });
+  assert.equal('roster' in (await call(endpoint, { cookie: admin })).data, false);
+  assert.equal((await outbox()).filter(job => job.category === 'rsvp').length, 1);
+  assert.equal((await block('PUT')).status, 204);
+  assert.equal((await roster()).interestCount, 1);
+  assert.deepEqual((await roster() as { roster?: unknown[] }).roster, []);
+  assert.ok(!(await outbox()).some(job => job.category === 'rsvp'));
+  assert.equal((await block('DELETE')).status, 204);
+  for (let i = 0; i < 2; i++) {
+    const removed = await interest(visible, 'DELETE');
+    assert.equal(removed.data.status, 'active');
+    if (removed.data.status === 'active') assert.equal(removed.data.interestCount, 1);
+  }
+  const [responded, firstCancel, secondCancel] = await Promise.all([interest(visible), cancel(admin), cancel(host)]);
+  assert.ok(responded.status === 200 || responded.status === 409);
+  assert.ok([firstCancel, secondCancel].every(result => result.status === 200 && result.data.status === 'canceled'));
+  assert.deepEqual((await outbox()).map(job => [job.category, job.member_id]),
+    (responded.status === 200 ? [3, 4] : [3]).map(memberId => ['confirmed', memberId]));
+  assert.deepEqual(await list(hidden), []);
+  assert.equal((await interest(hidden)).status, 409);
+  assert.deepEqual((await call(endpoint, { cookie: hidden })).data, { id: created.data.id, status: 'canceled' });
+
+  const atStart = await post({ ...body, clientId: 'expiry' });
+  const sorted = await post({ ...body, clientId: 'soonest', startsAt: now + 1 }, admin);
+  assert.deepEqual((await list(visible)).map(row => row.id), [sorted.data.id, atStart.data.id]);
+  const expiring = `/spontaneous/${atStart.data.id}` as const;
+  t.mock.timers.setTime(body.startsAt - 1);
+  assert.equal((await call(expiring, { cookie: hidden })).data.status, 'active');
+  t.mock.timers.setTime(body.startsAt);
+  assert.equal((await call(expiring, { cookie: hidden })).data.status, 'expired');
+  assert.equal((await call(`${expiring}/interest`, { method: 'PUT', cookie: hidden })).status, 409);
+  assert.deepEqual(await list(hidden), []);
+  assert.equal((await post(winningInput)).data.id, created.data.id);
+
+  const latest = await post({ ...body, clientId: 'lifecycle', startsAt: now + 2 * minute });
+  const live = `/spontaneous/${latest.data.id}` as const;
+  assert.equal((await call(`${live}/interest`, { method: 'PUT', cookie: hidden })).status, 200);
+  assert.equal((await call('/admin/members/3', { method: 'PATCH', cookie: admin, body: { active: false, reason: 'other' } })).status, 200);
+  assert.equal((await call(live, { cookie: hidden })).status, 401);
+  const afterDeactivation = (await call(live, { cookie: host })).data;
+  assert.equal(afterDeactivation.status, 'active');
+  if (afterDeactivation.status === 'active') assert.equal(afterDeactivation.interestCount, 0);
+  assert.equal((await call('/admin/members/2', { method: 'PATCH', cookie: admin, body: { active: false, reason: 'other' } })).status, 200);
+  assert.equal((await call(live, { cookie: visible })).status, 404);
+  assert.deepEqual((await outbox()).map(job => job.payload.tag), [`spontaneous-${sorted.data.id}`]);
+  assert.equal((await call('/admin/members/2', { method: 'PATCH', cookie: admin, body: { active: true, reason: 'other' } })).status, 200);
+  assert.equal((await call(live, { cookie: visible })).data.status, 'canceled');
+  const relogin = await call('/auth/login', { method: 'POST', body: { username: 'free-host', password: peerPassword } });
+  assert.equal((await call('/me', { method: 'DELETE', cookie: relogin.cookie, body: { currentPassword: peerPassword } })).status, 204);
+  const db = await openDatabase(path);
+  try {
+    await db.run(async tx => {
+      assert.deepEqual(await tx.query('SELECT id FROM spontaneous_invitations WHERE organizer_id = 2'), []);
+      assert.deepEqual(await tx.query('SELECT * FROM spontaneous_interests'), []);
+    });
+  } finally {
+    await db.onApplicationShutdown();
+  }
+});
 
 async function pushOutbox(path: string, cookies: (string | undefined)[], categories: string[]) {
   const query = async <T,>(operation: (sql: EntityManager) => Promise<T>) => {
@@ -1510,7 +1634,8 @@ test('upgrading chat and released databases applies only their missing migration
   const sobrietyRelease = [...combinedRelease, 'SobrietyMilestones1760000000030'];
   const privacyRelease = [...sobrietyRelease, 'MeetupAttendancePrivacy1760000000031'];
   const availabilityRelease = [...privacyRelease, 'MemberAvailabilityExceptions1760000000032'];
-  const current = [...availabilityRelease, 'ChatAttendanceNotices1760000000033'];
+  const attendanceRelease = [...availabilityRelease, 'ChatAttendanceNotices1760000000033'];
+  const current = [...attendanceRelease, 'SpontaneousInvitations1760000000034'];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -1519,7 +1644,7 @@ test('upgrading chat and released databases applies only their missing migration
     recent, scheduleRelease, chatRepliesRelease, preview, deviceCheckinRelease, masterRelease, featurePreview,
     boundariesRelease, timingRelease, announcementRelease, androidPreview, androidTiming, androidRelease,
     pollsRelease, pollVisibilityRelease, pollsAndAnnouncementsRelease, combinedRelease, sobrietyRelease,
-    privacyRelease, availabilityRelease, current,
+    privacyRelease, availabilityRelease, attendanceRelease, current,
     [...activityRelease, legacyReminders]]) {
     const missing = current.filter(name => !applied.includes(name));
     const hasLegacyReminders = applied.includes(legacyReminders);
@@ -4529,6 +4654,7 @@ test('a pre-attendance server sees only normal messages and can insert after a p
     const migrated = await new DataSource({ type: 'better-sqlite3', database: path,
       migrations: Object.values(migrationTypes) }).initialize();
     try {
+      await migrated.undoLastMigration();
       await migrated.undoLastMigration();
       assert.deepEqual(await migrated.query('SELECT id, body FROM chat_messages'), [{ id: message.id, body: 'Hello' }]);
       assert.deepEqual(await migrated.query('SELECT answer FROM meetup_rsvps'), [{ answer: 'yes' }]);

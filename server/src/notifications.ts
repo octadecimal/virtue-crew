@@ -134,8 +134,23 @@ const chatEligible = `(j.category NOT IN ${chatCategories} OR (
   ))
 ))`;
 
+const spontaneousEligible = `(j.spontaneous_id IS NULL OR EXISTS (
+  SELECT 1 FROM spontaneous_invitations i
+  JOIN members organizer ON organizer.id = i.organizer_id AND organizer.active = 1
+  JOIN members actor ON actor.id = j.actor_id AND actor.active = 1
+  WHERE i.id = j.spontaneous_id AND NOT ${blockedPair('j.member_id', 'j.actor_id')}
+    AND CASE j.category
+      WHEN 'invitation' THEN i.canceled_at IS NULL AND i.organizer_id = j.actor_id
+      WHEN 'rsvp' THEN i.canceled_at IS NULL AND i.organizer_id = j.member_id
+      WHEN 'confirmed' THEN i.canceled_at IS NOT NULL AND i.organizer_id = j.actor_id AND EXISTS (
+        SELECT 1 FROM spontaneous_interests r WHERE r.invitation_id = i.id AND r.member_id = j.member_id
+      )
+      ELSE 0
+    END
+))`;
+
 export async function cancelBlockedNotifications(db: EntityManager, memberId: number, peerId: number) {
-  await db.query(`DELETE FROM push_jobs WHERE category IN ${targetedChat} AND (
+  await db.query(`DELETE FROM push_jobs WHERE (category IN ${targetedChat} OR spontaneous_id IS NOT NULL) AND (
     (member_id = ? AND actor_id = ?) OR (member_id = ? AND actor_id = ?)
   )`, [memberId, peerId, peerId, memberId]);
 }
@@ -151,10 +166,17 @@ interface ChatSource {
   announcement?: 0 | 1;
 }
 
+interface SpontaneousSource {
+  actorId: number;
+  spontaneousId: number;
+  expiresAt?: number;
+}
+
 interface JobContent {
   actor_id?: number | null;
   chat_peer_id?: number | null;
   chat_announcement?: 0 | 1;
+  spontaneous_id?: number | null;
   member_id: number;
   category: JobCategory;
   tag: string;
@@ -166,39 +188,44 @@ interface JobContent {
 async function queueDevices(db: EntityManager, job: JobContent, now: number, excludedCategory: NotificationCategory | null = null) {
   if (job.expires_at <= now) return;
   await db.query(`
-    WITH j AS (SELECT ? AS member_id, ? AS category, ? AS actor_id, ? AS chat_peer_id, ? AS chat_announcement)
+    WITH j AS (SELECT ? AS member_id, ? AS category, ? AS actor_id, ? AS chat_peer_id, ? AS chat_announcement, ? AS spontaneous_id)
     INSERT INTO push_jobs(subscription_id, member_id, category, tag, payload, deliver_at, expires_at, available_at,
-      actor_id, chat_peer_id, chat_announcement)
-    SELECT p.id, j.member_id, j.category, ?, ?, ?, ?, ?, j.actor_id, j.chat_peer_id, j.chat_announcement
+      actor_id, chat_peer_id, chat_announcement, spontaneous_id)
+    SELECT p.id, j.member_id, j.category, ?, ?, ?, ?, ?, j.actor_id, j.chat_peer_id, j.chat_announcement, j.spontaneous_id
     ${deviceJoins} CROSS JOIN j WHERE p.member_id = j.member_id AND ${activeDevice} AND ${chatEligible}
+      AND ${spontaneousEligible}
       AND EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = j.category)
       AND NOT EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = ?)
     ON CONFLICT(subscription_id, category, tag) WHERE ${groupedDeviceJob} DO UPDATE SET
       payload = excluded.payload, actor_id = excluded.actor_id, chat_peer_id = excluded.chat_peer_id,
-      chat_announcement = excluded.chat_announcement,
+      chat_announcement = excluded.chat_announcement, spontaneous_id = excluded.spontaneous_id,
       deliver_at = CASE WHEN push_jobs.attempts = 0 AND push_jobs.expires_at > ? THEN push_jobs.deliver_at ELSE excluded.deliver_at END,
       available_at = CASE WHEN push_jobs.attempts = 0 AND push_jobs.expires_at > ? THEN push_jobs.available_at ELSE excluded.available_at END,
       expires_at = excluded.expires_at, attempts = 0, version = push_jobs.version + 1
-  `, [job.member_id, job.category, job.actor_id ?? null, job.chat_peer_id ?? null, job.chat_announcement ?? 0, job.tag, job.payload,
+  `, [job.member_id, job.category, job.actor_id ?? null, job.chat_peer_id ?? null, job.chat_announcement ?? 0,
+    job.spontaneous_id ?? null, job.tag, job.payload,
     job.deliver_at, job.expires_at, Math.max(now, job.deliver_at), now, now, excludedCategory, now, now]);
 }
 
 export async function queueNotification(
   db: EntityManager, memberId: number, category: NotificationCategory, payload: NotificationPayload, deliverAt?: number,
-  excludedCategory: NotificationCategory | null = null, source?: ChatSource,
+  excludedCategory: NotificationCategory | null = null, source?: ChatSource | SpontaneousSource,
 ) {
   const now = Date.now();
   const at = deliverAt ?? (now + (category === 'crew' || category === 'rsvp' ? groupWindow : 0));
+  const spontaneous = source && 'spontaneousId' in source ? source : undefined;
+  const chat = source && 'peerId' in source ? source : undefined;
   const job: JobContent = {
     member_id: memberId,
     actor_id: source?.actorId,
-    chat_peer_id: source?.peerId,
-    chat_announcement: source?.announcement,
+    chat_peer_id: chat?.peerId,
+    chat_announcement: chat?.announcement,
+    spontaneous_id: spontaneous?.spontaneousId,
     category,
     tag: payload.tag,
     payload: JSON.stringify({ ...payload, memberId }),
     deliver_at: at,
-    expires_at: at + hour,
+    expires_at: Math.min(at + hour, spontaneous?.expiresAt ?? Infinity),
   };
   if (category !== 'reminder') return queueDevices(db, job, now, excludedCategory);
   if (job.expires_at <= now) return;
@@ -613,7 +640,7 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
           (p.fcm_token IS ? AND p.binding_id IS ?) AS matching_binding
         ${deviceJoins} JOIN push_jobs j ON j.subscription_id = p.id AND j.member_id = p.member_id
         WHERE j.id = ? AND j.version = ? AND p.transport = ? AND j.expires_at > ? AND ${eligibleJob}
-          AND ${chatEligible} AND NOT ${timingSuppressed}
+          AND ${chatEligible} AND ${spontaneousEligible} AND NOT ${timingSuppressed}
       `, [...binding, ...match, job.transport, now, ...this.deviceParams(now), now]);
       if (this.stopping) return;
       if (!current || (job.category === 'direct' && job.chat_peer_id != null &&

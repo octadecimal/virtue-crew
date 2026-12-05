@@ -14,6 +14,7 @@ import type { Availability } from './free-time';
 import { ConfirmModeration } from './moderation';
 import { isAndroid, nativeResume, openExternal, urls } from './native';
 import { useRandomReminder, useReminderDismissal } from './reminders';
+import { AnyoneFree } from './spontaneous';
 import { canonicalTimeZone, dateRange, durationLabel, localTimestamp, meetupDate, meetupHours, zonedInput, zonedInstants } from './time.ts';
 import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError, Spinner, useSaveToast } from './ui';
 
@@ -226,6 +227,7 @@ function MeetupList() {
       {proposedId !== undefined && <p className="panel best-suggestion mb-4" role="status">
         Meetup proposed. Give everyone a day or two to reply before confirming.
       </p>}
+      <AnyoneFree />
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
       {empty && <section className="panel detail-panel mb-5" aria-labelledby="empty-meetups-title">

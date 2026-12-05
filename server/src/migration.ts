@@ -1072,3 +1072,4 @@ export class ChatAttendanceNotices1760000000033 implements MigrationInterface {
     await db.query('ALTER TABLE meetup_rsvps DROP COLUMN chat_notice_due_at');
   }
 }
+export { SpontaneousInvitations1760000000034 } from './migrations/spontaneous';

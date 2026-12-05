@@ -13,6 +13,7 @@ import { AdminController, MemberController } from './members';
 import { MeetupController } from './meetups';
 import { NotificationController, Notifications } from './notifications';
 import { loadRootCredential } from './root-admin';
+import { SpontaneousController } from './spontaneous';
 
 @Controller('health')
 class HealthController {
@@ -27,7 +28,7 @@ class HealthController {
 
 @Module({
   controllers: [HealthController, AuthController, AdminController, MemberController, MeetupController, ChatController,
-    NotificationController],
+    NotificationController, SpontaneousController],
   providers: [Accounts, ChatNotices, Notifications],
 })
 class AppModule {}

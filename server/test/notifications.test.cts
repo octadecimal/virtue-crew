@@ -167,6 +167,75 @@ test('the same Web Push key survives a server restart', async t => {
   assert.equal(await keyAfterStart(), await keyAfterStart());
 });
 
+test('Anyone free delivery rechecks the invitation and boundaries after claim and caps provider TTL', async t => {
+  const now = Date.parse('2027-01-01T18:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const db = await openDatabase(':memory:');
+  t.after(() => db.onApplicationShutdown());
+  const [recipientToken] = await seed(db);
+  const device = subscription('spontaneous-test');
+  const expiresAt = now + 45_000;
+  const source = { actorId: 2, spontaneousId: 1, expiresAt };
+  const payload = { title: 'Anyone free?', body: 'Open Meetups.', url: '/meetups/anyone-free/1', tag: 'spontaneous-1' };
+  const enqueue = () => db.run(tx => queueNotification(tx, 1, 'invitation', payload, undefined, null, source));
+  const jobs = () => db.run(tx => tx.query('SELECT expires_at FROM push_jobs'));
+  const query = (sql: string) => db.run(tx => tx.query(sql));
+  await db.run(async tx => {
+    await tx.query(`INSERT INTO spontaneous_invitations(organizer_id, client_id, title, starts_at, created_at)
+      VALUES (2, 'invite', 'Private coffee', ?, ?)`, [expiresAt, now]);
+    await tx.query(`INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories, time_zone)
+      VALUES (?, 1, ?, ?, ?, '["direct"]', 'UTC')`,
+    [device.endpoint, tokenHash(recipientToken), device.keys.p256dh, device.keys.auth]);
+  });
+  await enqueue();
+  assert.deepEqual(await jobs(), []);
+  await query(`UPDATE push_subscriptions SET categories = '["invitation"]'`);
+  await query('INSERT INTO member_blocks VALUES (2, 1)');
+  await enqueue();
+  assert.deepEqual(await jobs(), []);
+  await query('DELETE FROM member_blocks');
+  const worker = new Notifications(db);
+  const keys = await worker.keys();
+  let beforeDelivery: (() => Promise<unknown>) | undefined;
+  t.mock.method(worker, 'keys', async () => {
+    await beforeDelivery?.();
+    return keys;
+  });
+  const ttls: unknown[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: DeliveryRequest) => {
+    ttls.push(init.headers.TTL);
+    return new Response(null, { status: 201 });
+  });
+  const suppressed = [
+    ['INSERT INTO member_blocks VALUES (1, 2)', 'DELETE FROM member_blocks'],
+    ['UPDATE members SET active = 0 WHERE id = 2', 'UPDATE members SET active = 1 WHERE id = 2'],
+    ['UPDATE spontaneous_invitations SET canceled_at = 1', 'UPDATE spontaneous_invitations SET canceled_at = NULL'],
+    ["UPDATE push_subscriptions SET categories = '[\"direct\"]'", `UPDATE push_subscriptions SET categories = '["invitation"]'`],
+    ["UPDATE push_subscriptions SET quiet_from = '17:00', quiet_until = '19:00'",
+      'UPDATE push_subscriptions SET quiet_from = NULL, quiet_until = NULL'],
+    [`UPDATE push_subscriptions SET snooze_until = ${expiresAt}`, 'UPDATE push_subscriptions SET snooze_until = NULL'],
+  ];
+  for (const [change, restore] of suppressed) {
+    await enqueue();
+    assert.deepEqual(await jobs(), [{ expires_at: expiresAt }]);
+    beforeDelivery = () => query(change);
+    await worker.deliverPending();
+    assert.deepEqual(ttls, [], change);
+    assert.deepEqual(await jobs(), [], change);
+    await query(restore);
+  }
+  await enqueue();
+  beforeDelivery = async () => { t.mock.timers.setTime(expiresAt); };
+  await worker.deliverPending();
+  assert.deepEqual(ttls, []);
+  assert.deepEqual(await jobs(), []);
+  t.mock.timers.setTime(now);
+  beforeDelivery = undefined;
+  await enqueue();
+  await worker.deliverPending();
+  assert.deepEqual(ttls, [45]);
+});
+
 test('native registration is explicit, session-bound, and revoked with its jobs', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-native-push-'));
   const path = join(directory, 'push.sqlite');

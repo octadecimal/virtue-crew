@@ -7,7 +7,7 @@ import type { EntityManager } from 'typeorm';
 import { moderationReason, recordActivity, removalReason, searchActivity } from './admin-activity';
 import { activeAvailability, availableMembers, parseWeekly, parseWindows, partitionWeeklyRules, pruneAvailabilityExceptions } from './availability';
 import { Accounts, cookieName, cookieOptions, type ContactAudience, type LinkKind, type Member } from './auth';
-import { ChatNotices, hasAttendanceNotice } from './chat';
+import { ChatNotices } from './chat';
 import { newToken, tokenHash } from './credentials';
 import { deleteDailyRooms } from './daily';
 import { displayName, flag, id, object, trimmed } from './input';
@@ -409,8 +409,8 @@ export class MemberController {
         `, [member.id, Date.now()]);
         joined = Boolean(notice);
       }
-      const attendanceChanged = (showMeetupAttendance !== member.show_meetup_attendance ||
-        (showMeetupAttendance === 1 && display !== member.display_name)) && await hasAttendanceNotice(db, member.id);
+      const attendanceChanged = showMeetupAttendance !== member.show_meetup_attendance ||
+        (showMeetupAttendance === 1 && display !== member.display_name);
       return { updatedProfile: await profile(db, updated), joined, attendanceChanged };
     }, { transaction: true });
     if (joined) await this.chatNotices.publish([null, null, 0]);
@@ -773,7 +773,14 @@ export class AdminController {
       );
       if (!active) {
         await db.query('UPDATE meetup_rsvps SET chat_notice_due_at = NULL WHERE member_id = ? AND chat_notice_due_at IS NOT NULL', [member.id]);
-        await db.query("DELETE FROM push_jobs WHERE actor_id = ? AND category IN ('direct', 'mention', 'reaction')", [member.id]);
+        await db.query(`DELETE FROM push_jobs WHERE actor_id = ? AND
+          (category IN ('direct', 'mention', 'reaction') OR spontaneous_id IS NOT NULL)`, [member.id]);
+        await db.query(`
+          UPDATE spontaneous_invitations SET canceled_at = ?
+          WHERE organizer_id = ? AND canceled_at IS NULL AND starts_at > ?
+        `, [Date.now(), member.id, Date.now()]);
+        await db.query('DELETE FROM push_jobs WHERE spontaneous_id IN (SELECT id FROM spontaneous_invitations WHERE organizer_id = ?)',
+          [member.id]);
         await db.query('DELETE FROM member_contact_grants WHERE member_id = ?', [member.id]);
         await db.query('DELETE FROM sessions WHERE member_id = ?', [member.id]);
         const now = Date.now();
@@ -789,7 +796,7 @@ export class AdminController {
         await recordActivity(db, { type: active ? 'reactivated' : 'deactivated', accountId: member.id, actorId: actor.id, reason });
       }
       return { updated: adminMember(updated), roleChanged,
-        attendanceChanged: active !== member.active && await hasAttendanceNotice(db, member.id) };
+        attendanceChanged: active !== member.active };
     }, { admin: true, transaction: true });
     if (roleChanged) await this.chatNotices.publishRoleChange(updated.id);
     if (attendanceChanged) await this.chatNotices.publishAttendanceChange();

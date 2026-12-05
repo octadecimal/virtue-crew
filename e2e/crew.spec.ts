@@ -4247,10 +4247,10 @@ async function expectNotificationDescriptions(page: Page, settings: Locator) {
     ['Chat mentions', /mentions you or uses @all/i],
     ['Announcements', /admin posts an announcement/i],
     ['Chat reactions', /reacts to your message in Crew Chat, Announcements, or a direct conversation/i],
-    ['Meetup invitations', /new meetup.*posted for the crew/i],
+    ['Meetup invitations', /new meetup or Anyone free invitation.*posted for the crew/i],
     ['Meetup times to vote on', /vote on a new or changed meetup time/i],
-    ['Confirmed meetup updates', /confirmed or canceled.*time or meeting spot changes/i],
-    ['RSVPs for meetups I organize', /adds, changes, or removes an RSVP/i],
+    ['Confirmed meetup updates', /confirmed or canceled.*time or meeting spot changes.*Anyone free invitation.*canceled/i],
+    ['RSVPs for meetups I organize', /adds, changes, or removes an RSVP.*adds or withdraws interest.*Anyone free invitation/i],
     ['Starting-soon reminders (1 hour)', /one hour before confirmed meetups you organize.*yes.*maybe/i],
     ['Daily check-in reminders', /two reminders to check in with your crew each day/i],
   ] as const) {
@@ -9095,6 +9095,102 @@ app('chat form dialog follows the visible viewport while the keyboard is open', 
   await open();
   await expect(dialog).toBeVisible();
   await expect(note).toHaveValue('');
+});
+
+app('Anyone free invites the crew, supports private interest and manual DMs, and closes on cancellation', async ({ app, page, appBrowser }) => {
+  const api = `${app.origin}/api`;
+  await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+  const viewer = await appBrowser.newPage({ viewport: { width: 390, height: 844 } });
+  await createViewer(page, viewer, app.origin, 'anyone-free-viewer', 'Private Responder');
+  await expect(await viewer.request.patch(`${api}/me`, { data: { showMeetupAttendance: false } })).toBeOK();
+  await page.goto(`${app.origin}/meetups`);
+  const section = page.getByRole('region', { name: 'Anyone free?' });
+  await expect(section).toBeVisible();
+  await section.getByRole('link', { name: 'Ask the crew' }).click();
+  await page.getByLabel('Invitation').fill('Coffee in an hour?');
+  const start = await page.evaluate(() => {
+    const local = new Date(Date.now() + 3_600_000);
+    return new Date(local.getTime() - local.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  });
+  await page.getByLabel('Start time').fill(start);
+  await page.getByLabel('Location').fill('Corner Cafe');
+  await page.getByRole('button', { name: 'Post invitation' }).click();
+  await expect(page.getByRole('heading', { name: 'Coffee in an hour?' })).toBeVisible();
+  const invitation = page.url();
+
+  await viewer.goto(`${app.origin}/meetups`);
+  await viewer.getByRole('region', { name: 'Anyone free?' }).getByRole('link', { name: /Coffee in an hour/ }).click();
+  await expect(viewer.getByRole('link', { name: 'Message organizer' })).toHaveCount(0);
+  await viewer.getByRole('button', { name: 'I’m interested' }).click();
+  await expect(viewer.getByText('1 interested', { exact: true })).toBeVisible();
+  await expect(viewer.getByRole('heading', { name: 'Interested crew' })).toHaveCount(0);
+  await viewer.getByRole('button', { name: 'Withdraw' }).click();
+  await expect(viewer.getByText('0 interested', { exact: true })).toBeVisible();
+  await viewer.getByRole('button', { name: 'I’m interested' }).click();
+  await viewer.getByRole('link', { name: 'Message organizer' }).click();
+  await expect(viewer).toHaveURL(/\/chat\/dm\/1$/);
+  const thread = `${api}/chat/dm/1/messages`;
+  expect(await (await viewer.request.get(thread)).json()).toEqual([]);
+  await viewer.getByRole('textbox', { name: 'Message', exact: true }).fill('See you at the cafe.');
+  await viewer.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(viewer.getByText('See you at the cafe.', { exact: true })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText('1 interested', { exact: true })).toBeVisible();
+  await expect(page.getByText('Private Responder', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Cancel invitation' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel invitation' }).click();
+  await expect(page.getByRole('heading', { name: 'Invitation canceled' })).toBeVisible();
+  await viewer.goto(invitation);
+  await expect(viewer.getByRole('heading', { name: 'Invitation canceled' })).toBeVisible();
+  await expect(viewer.getByRole('button', { name: 'I’m interested' })).toHaveCount(0);
+  expect(await (await viewer.request.get(thread)).json()).toEqual([expect.objectContaining({ body: 'See you at the cafe.' })]);
+  await viewer.goto(`${app.origin}/meetups`);
+  await expect(viewer.getByRole('link', { name: /Coffee in an hour/ })).toHaveCount(0);
+
+  const next = await page.request.post(`${api}/spontaneous`, {
+    data: { clientId: 'deadline', title: 'Deadline invitation', startsAt: Date.now() + 60_000 },
+  });
+  await expect(next).toBeOK();
+  const { id } = await next.json();
+  const endpoint = `${api}/spontaneous/${id}`;
+  await viewer.route(endpoint, async route => {
+    const response = await route.fetch();
+    const invitation = await response.json();
+    await route.fulfill({ response, json: { ...invitation, startsAt: invitation.startsAt - 55_000 } });
+  });
+  await viewer.goto(`${app.origin}/meetups/anyone-free/${id}`);
+  await expect(viewer.getByRole('button', { name: 'I’m interested' })).toBeVisible();
+  const deadlineRefresh = viewer.waitForResponse(endpoint, { timeout: 8000 });
+  await deadlineRefresh;
+  await expect(viewer.getByRole('heading', { name: 'Invitation closed' })).toBeVisible();
+});
+
+app('Anyone free refreshes open rosters after privacy and account changes', async ({ app, page, appBrowser }) => {
+  const api = `${app.origin}/api`;
+  await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+  const viewer = await appBrowser.newPage();
+  try {
+    await createViewer(page, viewer, app.origin, 'live-interest', 'Live Responder');
+    const member = await (await viewer.request.get(`${api}/me`)).json();
+    const created = await page.request.post(`${api}/spontaneous`, {
+      data: { clientId: 'live-boundaries', title: 'Coffee soon', startsAt: Date.now() + 3_600_000 },
+    });
+    await expect(created).toBeOK();
+    const invitation = await created.json();
+    await expect(await viewer.request.put(`${api}/spontaneous/${invitation.id}/interest`)).toBeOK();
+    await page.goto(`${app.origin}/meetups/anyone-free/${invitation.id}`);
+    await expect(page.getByRole('link', { name: 'Message Live Responder', exact: true })).toBeVisible();
+    await expect(await viewer.request.patch(`${api}/me`, { data: { showMeetupAttendance: false } })).toBeOK();
+    await expect(page.getByRole('link', { name: 'Message Live Responder', exact: true })).toHaveCount(0);
+    await expect(await viewer.request.patch(`${api}/me`, { data: { showMeetupAttendance: true } })).toBeOK();
+    await expect(page.getByRole('link', { name: 'Message Live Responder', exact: true })).toBeVisible();
+    await expect(await page.request.patch(`${api}/admin/members/${member.id}`, { data: { active: false, reason: 'other' } })).toBeOK();
+    await expect(page.getByText('0 interested', { exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Message Live Responder', exact: true })).toHaveCount(0);
+  } finally {
+    await viewer.context().close();
+  }
 });
 
 app('meetup response lists follow the name privacy saved in Profile and setup', async ({ app, page, appBrowser }) => {

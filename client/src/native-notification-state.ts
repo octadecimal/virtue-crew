@@ -1,7 +1,7 @@
 export type NotificationBinding = { bindingId: string; memberId: string; expiresAt: number };
 export type NotificationTap = NotificationBinding & { url: string };
 
-const notificationRoute = /^\/(?:chat(?:\/(?:announcements|dm\/[1-9][0-9]*))?|meetups(?:\/[1-9][0-9]*)?)$/;
+const notificationRoute = /^\/(?:chat(?:\/(?:announcements|dm\/[1-9][0-9]*))?|meetups(?:\/(?:anyone-free\/)?[1-9][0-9]*)?)$/;
 
 export function matchesNotificationTap(tap: NotificationTap, binding: NotificationBinding | null, memberId: number, now: number) {
   return Boolean(binding && tap.memberId === String(memberId) && tap.memberId === binding.memberId &&

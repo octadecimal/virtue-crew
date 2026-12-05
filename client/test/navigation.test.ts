@@ -8,6 +8,9 @@ const from = (path: string) => signInDestination(new URLSearchParams({ next: pat
 test('sign-in restores local protected destinations with search and fragment', () => {
   assert.equal(from('/meetups/42?view=day#suggestions'), '/meetups/42?view=day#suggestions');
   assert.equal(from('/meetups'), '/meetups');
+  assert.equal(from('/meetups/anyone-free/12'), '/meetups/anyone-free/12');
+  assert.equal(from('/meetups/anyone-free/new'), '/meetups/anyone-free/new');
+  assert.equal(from('/meetups/anyone-free/01'), '/profile');
   assert.equal(from('/free-time'), '/free-time');
   assert.equal(from('/crew'), '/crew');
   assert.equal(from('/privacy'), '/privacy');
