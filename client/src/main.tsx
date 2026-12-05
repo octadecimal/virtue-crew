@@ -1,11 +1,12 @@
 import { useHookstate } from '@hookstate/core';
+import { currentTermsVersion } from '../../server/src/terms-version';
 import { App as AndroidApp } from '@capacitor/app';
 import { CalendarDays, Clock, MessageCircle, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { Admin } from './admin';
-import { request, requestError, useResource } from './api';
+import { request, requestError, useAction, useResource } from './api';
 import type { RequestOptions } from './api';
 import type { AppContext, CrewMember as CrewPerson, Member } from './app-types';
 import { LinkLanding, SignIn } from './auth';
@@ -24,14 +25,15 @@ import {
 } from './native-notifications';
 import { androidAppLink, androidBackAction } from './native-urls';
 import { revealNavigationLink, setupRedirect } from './navigation.ts';
-import { NotificationPrompt } from './notifications';
+import { clearDeviceNotifications, NotificationPrompt } from './notifications';
+import { DeleteAccount } from './delete-account';
 import { PrivacyPolicy } from './privacy-policy';
 import { TermsOfService } from './terms-of-service';
 import { Profile } from './profile';
 import { AccountDeletion, PublicInformation } from './public-information';
 import { SetupWizard } from './setup';
 import { TimeZonePrompt } from './time-zone-prompt';
-import { Avatar, Brand, Button, Intro, Loading, RequestError, SaveToast, useSaveToast } from './ui';
+import { Avatar, Brand, Button, Feedback, Intro, Loading, RequestError, SaveToast, useSaveToast } from './ui';
 import './styles.css';
 
 const navigation = [
@@ -179,12 +181,44 @@ function Protected({ member, ...props }: Pick<AppContext, 'api' | 'setMember'> &
   if (!member) {
     return <Navigate to={`/login?${new URLSearchParams({ next: pathname + search + hash })}`} replace />;
   }
+  if (member.acceptedTermsVersion !== currentTermsVersion) return <TermsPrompt member={member} setMember={props.setMember} />;
   if (member.setupOnNextOpen) {
     const setup = setupRedirect(pathname + search + hash);
     if (setup) return <Navigate to={setup} replace />;
   }
   if (pathname === '/' && member.setupRequired) return <Navigate to="/setup" replace />;
   return <Shell key={`${member.id}:${member.username}`} member={member} {...props} />;
+}
+
+function TermsPrompt({ member, setMember }: Pick<AppContext, 'member' | 'setMember'>) {
+  const action = useAction();
+  const logout = useAction();
+  const deletion = useAction();
+  const pending = action.pending || logout.pending || deletion.pending;
+  const { pathname, search, hash } = useLocation();
+  const state = { termsReturn: pathname + search + hash };
+  return <main className="auth-page">
+    <Brand />
+    <Intro title="Terms of service" summary="Please accept the terms of service to continue using Virtue Crew." />
+    <p className="text-sm text-muted">Read the <Link className="text-link" to="/terms" state={state}>Terms of service</Link> and <Link className="text-link" to="/privacy" state={state}>Privacy policy</Link>.</p>
+    <div className="mt-4 grid gap-3">
+      <Button pending={action.pending} disabled={pending} onClick={() => action.run(async () => {
+        await request('/auth/terms', { method: 'POST', body: { version: currentTermsVersion } });
+        setMember({ ...member, acceptedTermsVersion: currentTermsVersion }, { signedIn: true });
+      })}>Agree and continue</Button>
+      <Button variant="quiet" pending={logout.pending} disabled={pending} onClick={() => logout.run(async () => {
+        await request('/auth/logout', { method: 'POST' }).catch((error) => {
+          if (error.status !== 401) throw error;
+        });
+        await clearDeviceNotifications().catch(() => {});
+        setMember(null);
+      })}>Sign out</Button>
+      <DeleteAccount action={deletion} trigger={<Button variant="danger-quiet" disabled={pending}>Delete my account</Button>} />
+      <Link className="text-link" to="/account-deletion">Account deletion</Link>
+    </div>
+    <Feedback action={action} />
+    <Feedback action={logout} />
+  </main>;
 }
 
 function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMember' | 'api'>) {

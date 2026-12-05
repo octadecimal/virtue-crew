@@ -14,6 +14,7 @@ import { displayName, object, password, username } from './input';
 import { assignMentionHandle } from './mention-handles';
 import { isRootUsername, provisionRootAdmin, rootUsername } from './root-admin';
 import { minute, optionalTimeZone, parseTimeZone } from './schedule';
+import { currentTermsVersion } from './terms-version';
 
 export const cookieName = 'virtue_session';
 const sessionLifetime = 30 * 24 * 60 * 60 * 1000;
@@ -53,6 +54,8 @@ export interface Member {
   active: number;
   last_login_at: number | null;
   last_active_at: number | null;
+  accepted_terms_version: string | null;
+  terms_accepted_at: number | null;
   root_credential_id: string | null;
   seed_fields: string;
   seed_weekly_rules: string;
@@ -129,7 +132,7 @@ export class Accounts {
   asMember<T>(
     request: Pick<IncomingMessage, 'headers'>,
     operation: (db: EntityManager, member: Member) => Promise<T>,
-    options: { admin?: boolean; root?: boolean; transaction?: boolean } = {},
+    options: { admin?: boolean; root?: boolean; transaction?: boolean; allowUnaccepted?: boolean } = {},
   ) {
     const run = async (db: EntityManager) => {
       const [member] = await db.query<Member[]>(`
@@ -138,6 +141,9 @@ export class Accounts {
           AND (m.username <> ? OR m.root_credential_id = ?)
       `, [sessionHash(request), Date.now(), rootUsername, this.database.rootCredential?.id ?? null]);
       if (!member) throw new UnauthorizedException('Sign in to continue.');
+      if (!options.allowUnaccepted && member.accepted_terms_version !== currentTermsVersion) {
+        throw new ForbiddenException('Accept the current terms of service to continue.');
+      }
       if ((options.admin || options.root) && !member.is_admin) {
         throw new ForbiddenException('Administrator access is required.');
       }
@@ -322,6 +328,8 @@ export class Accounts {
       let memberId: number;
       if (registration) {
         memberId = await insertMember(tx, registration.username, passwordHash, 'Crew member', true, undefined, registration.homeTimeZone);
+        await tx.query('UPDATE members SET accepted_terms_version = ?, terms_accepted_at = ? WHERE id = ?',
+          [currentTermsVersion, Date.now(), memberId]);
       } else {
         memberId = link.target_id!;
         await tx.query('UPDATE members SET password_hash = ?, seed_password = 0 WHERE id = ?', [passwordHash, memberId]);
@@ -387,10 +395,26 @@ export class AuthController {
     return this.accounts.inspectLink(token);
   }
 
+  @Post('auth/terms')
+  @HttpCode(204)
+  acceptTerms(@Req() request: Request, @Body() raw: unknown) {
+    const body = object(raw);
+    if (body.version !== currentTermsVersion || Object.keys(body).some(key => key !== 'version')) {
+      throw new BadRequestException('Accept the current terms of service.');
+    }
+    return this.accounts.asMember(request, async (db, member) => {
+      if (member.accepted_terms_version !== currentTermsVersion) {
+        await db.query('UPDATE members SET accepted_terms_version = ?, terms_accepted_at = ? WHERE id = ?',
+          [currentTermsVersion, Date.now(), member.id]);
+      }
+    }, { allowUnaccepted: true, transaction: true });
+  }
+
   @Post('auth/register')
   @HttpCode(204)
   async register(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() raw: unknown) {
     const body = object(raw);
+    if (body.termsVersion !== currentTermsVersion) throw new BadRequestException('Accept the current terms of service.');
     const token = await this.accounts.claimLink(request, body.token, password(body.password), {
       username: username(body.username),
       homeTimeZone: body.homeTimeZone === undefined ? null : parseTimeZone(body.homeTimeZone),

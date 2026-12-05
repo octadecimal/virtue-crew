@@ -159,6 +159,7 @@ async function profile(db: EntityManager, member: Member) {
     setupOnNextOpen: Boolean(member.setup_on_next_open),
     setupNamePending: Boolean(member.setup_name_pending),
     setupSkippedFreeTime: Boolean(member.setup_skipped_free_time),
+    acceptedTermsVersion: member.accepted_terms_version,
   };
 }
 
@@ -271,7 +272,7 @@ export class MemberController {
   async deleteSelf(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() raw: unknown) {
     const body = object(raw);
     if (Object.keys(body).some(field => field !== 'currentPassword')) throw new BadRequestException('Unknown deletion field.');
-    const candidate = await this.accounts.asMember(request, async (_db, member) => member);
+    const candidate = await this.accounts.asMember(request, async (_db, member) => member, { allowUnaccepted: true });
     if (isOperatorManaged(candidate)) throw new ForbiddenException('Operator-managed accounts cannot be deleted here.');
     await this.accounts.verifyDatabasePassword(request, body.currentPassword, candidate.password_hash);
     const removedMeetups = await this.accounts.asMember(request, async (db, member) => {
@@ -279,14 +280,14 @@ export class MemberController {
         throw new ForbiddenException('Your account changed. Try again.');
       }
       return deleteAccount(db, member.id, member.id, 'account_request');
-    }, { transaction: true });
+    }, { transaction: true, allowUnaccepted: true });
     response.clearCookie(cookieName, cookieOptions(request));
     await Promise.all([this.chatNotices.publishMemberDeletion(), deleteDailyRooms(removedMeetups)]);
   }
 
   @Get('me')
   me(@Req() request: Request) {
-    return this.accounts.asMember(request, profile);
+    return this.accounts.asMember(request, profile, { allowUnaccepted: true });
   }
 
   @Get('me/reminders')

@@ -1,4 +1,3 @@
-import { useDialogViewport } from './dialog-viewport';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useHookstate, type Immutable, type State } from '@hookstate/core';
 import { Lock, X } from 'lucide-react';
@@ -9,6 +8,7 @@ import { request, requireJson, useAction } from './api';
 import type { AppContext, ContactAudience, CrewMember, Member } from './app-types';
 import { isAndroid } from './native';
 import { LegalFooter } from './legal-footer';
+import { DeleteAccount } from './delete-account';
 import { revealNavigationLink } from './navigation';
 import { clearDeviceNotifications, NotificationSettings, useNotifications } from './notifications';
 import { photoPrefix, photoTypes, preparePhoto } from './profile-photo.ts';
@@ -90,9 +90,6 @@ export function Profile() {
   const save = useAction();
   const logout = useAction();
   const deletion = useAction();
-  const viewportRef = useDialogViewport();
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const [currentPassword, setCurrentPassword] = useState('');
   const notifications = useNotifications(api, member.id, showSaveSuccess);
   const photoAction = useAction();
   const [draftPhoto, setDraftPhoto] = useState<DraftPhoto>();
@@ -259,46 +256,16 @@ export function Profile() {
               {member.setupStep ? 'Resume setup' : 'Rerun Setup Wizard'}
             </Link>
           </div>
-          <AlertDialog.Root open={deleteOpen} onOpenChange={(open) => {
-            if (deletion.pending) return;
-            setDeleteOpen(open);
-            if (!open) { setCurrentPassword(''); deletion.clear(); }
-          }}>
-            <div className="grid gap-3 py-6">
-              <div>
-                <p id="profile-delete-description">Your account and associated data will be deleted. You’ll review the details and confirm with your password.</p>
-                <p id="profile-delete-warning" className="mt-1 text-[11px] font-semibold text-error">
-                  WARNING: Deleting your account is permanent and cannot be undone.
-                </p>
-              </div>
-              <AlertDialog.Trigger asChild>
-                <Button variant="danger-quiet" disabled={photoBusy || notifications.action.pending}
-                  aria-describedby="profile-delete-description profile-delete-warning">Delete my account</Button>
-              </AlertDialog.Trigger>
+          <div className="grid gap-3 py-6">
+            <div>
+              <p id="profile-delete-description">Your account and associated data will be deleted. You’ll review the details and confirm with your password.</p>
+              <p id="profile-delete-warning" className="mt-1 text-[11px] font-semibold text-error">
+                WARNING: Deleting your account is permanent and cannot be undone.
+              </p>
             </div>
-            <AlertDialog.Portal>
-              <AlertDialog.Overlay className="dialog-overlay" />
-              <AlertDialog.Content ref={viewportRef} className="dialog form-dialog" onEscapeKeyDown={(event) => { if (deletion.pending) event.preventDefault(); }}>
-                <AlertDialog.Title asChild><h2>Delete my account?</h2></AlertDialog.Title>
-                <AlertDialog.Description className="subtitle">This cannot be undone. Your profile, availability, RSVPs, access links, sessions, notifications, Crew Chat messages, and announcements will be deleted. Meetups you organized and their RSVPs will be deleted. Your entire direct conversations, including the other person's messages, will be deleted for both people. Recent activity log entries remain for up to 90 days, and earlier backups may retain copies.</AlertDialog.Description>
-                <form onSubmit={(event) => {
-                  event.preventDefault();
-                  void deletion.run(async () => {
-                    await request('/me', { method: 'DELETE', body: { currentPassword } });
-                    await clearDeviceNotifications().catch(() => {});
-                    window.location.replace('/login');
-                  });
-                }}>
-                  <div className="mt-4"><Field label="Your current password" type="password" autoComplete="current-password" required maxLength={128} disabled={deletion.pending} value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></div>
-                  <Feedback action={deletion} />
-                  <div className="dialog-actions">
-                    <AlertDialog.Cancel asChild><Button variant="quiet" disabled={deletion.pending}>Cancel</Button></AlertDialog.Cancel>
-                    <Button type="submit" variant="danger" disabled={deletion.pending} pending={deletion.pending}>Delete my account</Button>
-                  </div>
-                </form>
-              </AlertDialog.Content>
-            </AlertDialog.Portal>
-          </AlertDialog.Root>
+            <DeleteAccount action={deletion} trigger={<Button variant="danger-quiet" disabled={photoBusy || notifications.action.pending}
+              aria-describedby="profile-delete-description profile-delete-warning">Delete my account</Button>} />
+          </div>
         </footer>}
         {tab === 'account' && <LegalFooter />}
       </section>

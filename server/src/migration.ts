@@ -1072,3 +1072,15 @@ export class ChatAttendanceNotices1760000000033 implements MigrationInterface {
     await db.query('ALTER TABLE meetup_rsvps DROP COLUMN chat_notice_due_at');
   }
 }
+
+export class MemberTerms1760000000034 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE members ADD COLUMN accepted_terms_version TEXT');
+    await db.query('ALTER TABLE members ADD COLUMN terms_accepted_at INTEGER');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE members DROP COLUMN terms_accepted_at');
+    await db.query('ALTER TABLE members DROP COLUMN accepted_terms_version');
+  }
+}

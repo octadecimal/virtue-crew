@@ -114,7 +114,45 @@ function messageBody(message: ResponseOf<ChatController['history']>[number]) {
 
 const adminCredentials = { username: 'crew-admin', password: 'admin-test-password' };
 const peerPassword = 'peer-test-password';
+const termsVersion = '2026-12-04';
 const attendanceHeaders = { 'X-Chat-Attendance': '1' };
+
+test('terms require explicit current acceptance and preserve the first acceptance time', async t => {
+  const { call, admin, path } = await fixture(t, { acceptTerms: false });
+  assert.equal((await call('/meetups', { cookie: admin })).status, 403);
+  for (const version of [undefined, 'old']) {
+    assert.equal((await call('/auth/terms', { method: 'POST', cookie: admin, body: { version } })).status, 400);
+  }
+  assert.equal((await call('/auth/terms', { method: 'POST', cookie: admin, body: { version: termsVersion } })).status, 204);
+  assert.equal((await call('/meetups', { cookie: admin })).status, 200);
+  const db = await openDatabase(path);
+  try {
+    const before = await db.run(sql => sql.query('SELECT accepted_terms_version, terms_accepted_at FROM members WHERE username = ?', [adminCredentials.username]));
+    assert.equal(before[0].accepted_terms_version, termsVersion);
+    assert.equal(typeof before[0].terms_accepted_at, 'number');
+    assert.equal((await call('/auth/terms', { method: 'POST', cookie: admin, body: { version: termsVersion } })).status, 204);
+    assert.deepEqual(await db.run(sql => sql.query('SELECT accepted_terms_version, terms_accepted_at FROM members WHERE username = ?', [adminCredentials.username])), before);
+  } finally { await db.onApplicationShutdown(); }
+  const token = await invite(call, admin);
+  const body = { token, username: 'terms-test', password: peerPassword };
+  assert.equal((await call('/auth/register', { method: 'POST', body })).status, 400);
+  assert.equal((await call('/auth/register', { method: 'POST', body: { ...body, termsVersion: 'old' } })).status, 400);
+  const registered = await call('/auth/register', { method: 'POST', body: { ...body, termsVersion } });
+  assert.equal(registered.status, 204);
+  assert.equal((await call('/me', { cookie: registered.cookie })).data.acceptedTermsVersion, termsVersion);
+  const memberDb = await openDatabase(path);
+  try { await memberDb.run(async sql => {
+    const [row] = await sql.query('SELECT accepted_terms_version, terms_accepted_at FROM members WHERE username = ?', ['terms-test']);
+    assert.equal(row.accepted_terms_version, termsVersion);
+    assert.equal(typeof row.terms_accepted_at, 'number');
+    await sql.query('UPDATE members SET accepted_terms_version = ? WHERE username = ?', ['old', 'terms-test']);
+  }); }
+  finally { await memberDb.onApplicationShutdown(); }
+  assert.equal((await call('/chat/crew/messages', { method: 'POST', cookie: registered.cookie, body: { body: 'Denied', clientId: 'terms-denied' } })).status, 403);
+  assert.equal((await call('/me', { cookie: registered.cookie })).data.acceptedTermsVersion, 'old');
+  assert.equal((await call('/me', { method: 'DELETE', cookie: registered.cookie, body: { currentPassword: 'incorrect' } })).status, 403);
+  assert.equal((await call('/me', { method: 'DELETE', cookie: registered.cookie, body: { currentPassword: peerPassword } })).status, 204);
+});
 
 test('meetup attendance migration enables names for existing members and defaults new members on', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'virtue-attendance-migration-'));
@@ -180,6 +218,7 @@ test('chat attendance migration preserves existing system events and never sched
   }
   const upgraded = await new DataSource({ type: 'better-sqlite3', database: path, migrations }).initialize();
   try {
+    await upgraded.undoLastMigration();
     await upgraded.undoLastMigration();
     assert.deepEqual(await upgraded.query(chat), before);
     assert.deepEqual(await upgraded.query('SELECT answer FROM meetup_rsvps'), [{ answer: 'yes' }]);
@@ -279,7 +318,7 @@ async function seedLegacyAdmin(db: import('typeorm').DataSource) {
     [username, await hashPassword(password), username]);
 }
 
-async function start(t: TestContext, database: string, directory?: string, verifierPath?: string, pausePush = false) {
+async function start(t: TestContext, database: string, directory?: string, verifierPath?: string, pausePush = false, acceptTerms = true) {
   const app = await createApp(database, verifierPath);
   let closing: Promise<void> | undefined;
   const close = () => closing ??= app.close();
@@ -305,6 +344,10 @@ async function start(t: TestContext, database: string, directory?: string, verif
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+    if (acceptTerms && path === '/auth/login' && response.status === 204) {
+      const session = response.headers.get('set-cookie')?.split(';')[0];
+      await fetch(origin + '/api/auth/terms', { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', Cookie: session! }, body: JSON.stringify({ version: termsVersion }) });
+    }
     const type = response.headers.get('content-type')?.split(';', 1)[0];
     const data: unknown = response.status === 204 ? undefined : type === 'text/event-stream' ? response.body
       : type === 'image/jpeg' ? Buffer.from(await response.arrayBuffer()) : await response.json();
@@ -322,7 +365,7 @@ async function start(t: TestContext, database: string, directory?: string, verif
   return call;
 }
 
-async function fixture(t: TestContext, { pausePush = false } = {}) {
+async function fixture(t: TestContext, { pausePush = false, acceptTerms = true } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-api-'));
   const path = join(directory, 'test.sqlite');
   const db = await openDatabase(path);
@@ -331,7 +374,7 @@ async function fixture(t: TestContext, { pausePush = false } = {}) {
   } finally {
     await db.onApplicationShutdown();
   }
-  const call = await start(t, path, directory, undefined, pausePush);
+  const call = await start(t, path, directory, undefined, pausePush, acceptTerms);
   const login = await call('/auth/login', { method: 'POST', body: adminCredentials });
   assert.equal(login.status, 204);
   assert.match(login.headers.get('set-cookie') ?? '', /HttpOnly; SameSite=Lax/i);
@@ -346,7 +389,7 @@ async function invite(call: Call, admin: string | undefined) {
 }
 
 async function register(call: Call, token: string, username: string, displayName?: string) {
-  return call('/auth/register', { method: 'POST', body: { token, username, password: peerPassword, displayName } });
+  return call('/auth/register', { method: 'POST', body: { token, username, password: peerPassword, displayName, termsVersion } });
 }
 
 async function pushOutbox(path: string, cookies: (string | undefined)[], categories: string[]) {
@@ -1418,6 +1461,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
         ...member, setup_required: 0, setup_step: 0, setup_skipped_free_time: 0, setup_name_pending: 0,
         setup_on_next_open: 0, setup_at_crew_code: 0, last_active_at: null, mention_handle: member.id === 1 ? 'root' : 'alex',
         notification_prompt_at: null, home_time_zone: legacyTimeZone, chat_read_baseline: 1,
+        accepted_terms_version: null, terms_accepted_at: null,
         sobriety_date: null, show_sobriety_date: 1, celebrate_sobriety_milestones: 1, show_meetup_attendance: 1,
       }));
       const expectedMessages = legacyMessages.map(message => ({
@@ -1510,7 +1554,7 @@ test('upgrading chat and released databases applies only their missing migration
   const sobrietyRelease = [...combinedRelease, 'SobrietyMilestones1760000000030'];
   const privacyRelease = [...sobrietyRelease, 'MeetupAttendancePrivacy1760000000031'];
   const availabilityRelease = [...privacyRelease, 'MemberAvailabilityExceptions1760000000032'];
-  const current = [...availabilityRelease, 'ChatAttendanceNotices1760000000033'];
+  const current = [...availabilityRelease, 'ChatAttendanceNotices1760000000033', 'MemberTerms1760000000034'];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -1891,6 +1935,7 @@ test('invite claims are atomic and directory responses respect profile sharing',
   const { data: me } = await call('/me', { cookie: peer });
   assert.deepEqual(me, {
     id: 2,
+    acceptedTermsVersion: termsVersion,
     displayName: 'Crew member',
     photoUrl: null,
     username: me.username,
@@ -3764,7 +3809,7 @@ test('weekly home zones match in UTC across DST, fixed offsets, and non-hour off
   const newMember = async (username: string, homeTimeZone: string) => {
     const token = await invite(call, admin);
     const response = await call('/auth/register', {
-      method: 'POST', body: { token, username, password: peerPassword, homeTimeZone },
+      method: 'POST', body: { token, username, password: peerPassword, homeTimeZone, termsVersion },
     });
     assert.equal(response.status, 204);
     return response.cookie;
@@ -4529,6 +4574,7 @@ test('a pre-attendance server sees only normal messages and can insert after a p
     const migrated = await new DataSource({ type: 'better-sqlite3', database: path,
       migrations: Object.values(migrationTypes) }).initialize();
     try {
+      await migrated.undoLastMigration();
       await migrated.undoLastMigration();
       assert.deepEqual(await migrated.query('SELECT id, body FROM chat_messages'), [{ id: message.id, body: 'Hello' }]);
       assert.deepEqual(await migrated.query('SELECT answer FROM meetup_rsvps'), [{ answer: 'yes' }]);

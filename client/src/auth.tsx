@@ -1,4 +1,5 @@
 import { useHookstate } from '@hookstate/core';
+import { currentTermsVersion } from '../../server/src/terms-version';
 import type { FormEvent } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { request, requireJson, useAction, useResource } from './api';
@@ -44,7 +45,7 @@ const copy = {
   invite: {
     title: 'Create your account',
     summary: 'Welcome to the crew! Choose a username and password to sign in.',
-    button: 'Create account',
+    button: 'Agree and create account',
     action: 'register',
     passwordHint: 'Use at least 8 characters. Forget it later? No sweat. Ask a crew admin for a reset link.',
   },
@@ -69,7 +70,7 @@ function Credentials({ kind, token, setMember, params }: { kind: LinkKind | 'log
     action.run(async () => {
       const body = {
         password: form.password.get(),
-        ...(kind === 'invite' ? { homeTimeZone: deviceTimeZone() } : { deviceTimeZone: deviceTimeZone() }),
+        ...(kind === 'invite' ? { homeTimeZone: deviceTimeZone(), termsVersion: currentTermsVersion } : { deviceTimeZone: deviceTimeZone() }),
         ...(kind !== 'reset' && { username: form.username.get().trim() }),
         ...(!login && { token }),
       };
@@ -94,6 +95,7 @@ function Credentials({ kind, token, setMember, params }: { kind: LinkKind | 'log
           autoComplete={login ? 'current-password' : 'new-password'} required minLength={login ? 1 : 8} maxLength={128}
           hint={passwordHint}
           value={form.password.get()} onChange={(event) => form.password.set(event.target.value)} />
+        {kind === 'invite' && <p className="text-sm text-muted">By selecting Agree and create account, you accept the <Link className="text-link" to="/terms">Terms of service</Link>. Read our <Link className="text-link" to="/privacy">Privacy policy</Link>.</p>}
         <Button type="submit" disabled={action.pending} pending={action.pending}>{button}</Button>
       </form>
       <Feedback action={action} />
