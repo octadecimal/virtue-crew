@@ -1,5 +1,10 @@
 import { BadRequestException } from '@nestjs/common';
-import { meetupDescriptionMaxLength } from './meetup-limits';
+import { meetupDescriptionMaxLength, type MeetupType } from './meetup-limits';
+
+export function meetupType(value: unknown): MeetupType {
+  if (value !== 'inPerson' && value !== 'virtual') throw new BadRequestException('Choose In Person or Virtual.');
+  return value;
+}
 
 export function object(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {

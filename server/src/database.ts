@@ -25,6 +25,7 @@ import {
   MemberAvailabilityExceptions1760000000032, ChatAttendanceNotices1760000000033,
   ActivityIdeas1760000000034, MeetupFeedback1760000000034, SpontaneousInvitations1760000000034, MeetupSeries1760000000034,
   MeetupWelcome1760000000035, ConnectionReminders1760000000036, MeetupSeriesWelcomeNote1760000000036, ChatQuickInvites1760000000036,
+  VirtualQuickInvites1760000000037,
 } from './migration';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
 import { inQuietHours } from './schedule';
@@ -101,6 +102,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       MemberAvailabilityExceptions1760000000032, ChatAttendanceNotices1760000000033,
       ActivityIdeas1760000000034, MeetupFeedback1760000000034, SpontaneousInvitations1760000000034, MeetupSeries1760000000034,
       MeetupWelcome1760000000035, ConnectionReminders1760000000036, MeetupSeriesWelcomeNote1760000000036, ChatQuickInvites1760000000036,
+      VirtualQuickInvites1760000000037,
     ],
     migrationsRun: true,
   });

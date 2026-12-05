@@ -14,7 +14,7 @@ import { Accounts, type Member } from './auth';
 import { ChatNotices, hasAttendanceNotice } from './chat';
 import { createDailyRoom, dailyJoinUrl, deleteDailyRooms } from './daily';
 import { Database } from './database';
-import { flag, id, object, optionalDescription, trimmed } from './input';
+import { flag, id, meetupType, object, optionalDescription, trimmed } from './input';
 import { isBlocked, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
 import { meetupFeedbackMaxLength, meetupWelcomeNoteMaxLength, virtualMeetupWindow, type MeetupType } from './meetup-limits';
 import { isUngeneratedSlot, materializeSeries, seriesDate, seriesSlot, seriesWallTime, upcomingSlots, type MeetupSeries } from './meetup-series';
@@ -269,11 +269,6 @@ function meetupDuration(value: unknown) {
 
 function optionalMeetingSpot(value: unknown) {
   return value == null ? null : trimmed(value, 'Meeting spot', 200, 0) || null;
-}
-
-function meetupType(value: unknown): MeetupType {
-  if (value !== 'inPerson' && value !== 'virtual') throw new BadRequestException('Choose In Person or Virtual.');
-  return value;
 }
 
 function optionalWelcomeNote(value: unknown) {

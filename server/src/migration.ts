@@ -1153,7 +1153,7 @@ export class MeetupFeedback1760000000034 implements MigrationInterface {
   }
 }
 
-export { SpontaneousInvitations1760000000034 } from './migrations/spontaneous';
+export { SpontaneousInvitations1760000000034, VirtualQuickInvites1760000000037 } from './migrations/spontaneous';
 
 export class MeetupSeries1760000000034 implements MigrationInterface {
   async up(db: QueryRunner) {

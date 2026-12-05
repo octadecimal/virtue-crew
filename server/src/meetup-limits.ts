@@ -1,6 +1,7 @@
 export const meetupDescriptionMaxLength = 2000;
 export const meetupWelcomeNoteMaxLength = 1000;
 export const meetupFeedbackMaxLength = 2000;
+export const quickInviteCallDurationMinutes = 60;
 
 export type MeetupType = 'inPerson' | 'virtual';
 

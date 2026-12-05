@@ -189,10 +189,14 @@ async function deleteAccount(db: EntityManager, targetId: number, actorId: numbe
   await db.query('DELETE FROM member_availability WHERE member_id = ?', [targetId]);
   await db.query('DELETE FROM meetup_rsvps WHERE member_id = ?', [targetId]);
   const removedMeetups = await removeOrganizedMeetups(db, targetId, actorId);
+  const inviteRooms = await db.query<{ daily_room_name: string }[]>(`
+    SELECT daily_room_name FROM spontaneous_invitations
+    WHERE organizer_id = ? AND canceled_at IS NULL AND expires_at > ? AND daily_room_name IS NOT NULL
+  `, [targetId, Date.now()]);
   const welcomeChanges = await invalidateWelcome(db, { memberId: targetId, deleting: true }, { actorId: targetId });
   await db.query('DELETE FROM members WHERE id = ?', [targetId]);
   await recordActivity(db, { type: 'deleted', accountId: targetId, actorId, reason });
-  return { removedMeetups, welcomeChanges };
+  return { removedMeetups, inviteRooms, welcomeChanges };
 }
 
 function displayPhone(phone: string) {
@@ -279,7 +283,7 @@ export class MemberController {
     const candidate = await this.accounts.asMember(request, async (_db, member) => member);
     if (isOperatorManaged(candidate)) throw new ForbiddenException('Operator-managed accounts cannot be deleted here.');
     await this.accounts.verifyDatabasePassword(request, body.currentPassword, candidate.password_hash);
-    const { removedMeetups, welcomeChanges } = await this.accounts.asMember(request, async (db, member) => {
+    const { removedMeetups, inviteRooms, welcomeChanges } = await this.accounts.asMember(request, async (db, member) => {
       if (member.id !== candidate.id || member.password_hash !== candidate.password_hash || isOperatorManaged(member)) {
         throw new ForbiddenException('Your account changed. Try again.');
       }
@@ -287,7 +291,7 @@ export class MemberController {
     }, { transaction: true });
     for (const meetupId of [...welcomeChanges, ...removedMeetups.map(meetup => meetup.id)]) this.meetupChanges.emit('change', meetupId);
     response.clearCookie(cookieName, cookieOptions(request));
-    await Promise.all([this.chatNotices.publishMemberDeletion(), deleteDailyRooms(removedMeetups)]);
+    await Promise.all([this.chatNotices.publishMemberDeletion(), deleteDailyRooms([...removedMeetups, ...inviteRooms])]);
   }
 
   @Get('me')
@@ -837,7 +841,7 @@ export class AdminController {
 
   @Patch('members/:id')
   async updateMember(@Req() request: Request, @Param('id') memberId: string, @Body() raw: unknown) {
-    const { updated, roleChanged, attendanceChanged, welcomeChanges } = await this.accounts.asMember(request, async (db, actor) => {
+    const { updated, roleChanged, attendanceChanged, welcomeChanges, inviteRooms } = await this.accounts.asMember(request, async (db, actor) => {
       const body = object(raw);
       const [member] = await db.query<Member[]>('SELECT * FROM members WHERE id = ?', [id(memberId)]);
       if (!member) throw new NotFoundException('Member not found.');
@@ -863,20 +867,22 @@ export class AdminController {
           JSON.stringify(seedFields.filter(field => !roleChanged || field !== 'is_admin')), member.id],
       );
       const welcomeChanges = active ? [] : await invalidateWelcome(db, { memberId: member.id }, { actorId: member.id });
+      let inviteRooms: { daily_room_name: string | null }[] = [];
       if (!active) {
         await db.query('UPDATE activity_ideas SET volunteer_id = NULL WHERE volunteer_id = ?', [member.id]);
         await db.query('UPDATE meetup_rsvps SET chat_notice_due_at = NULL WHERE member_id = ? AND chat_notice_due_at IS NOT NULL', [member.id]);
         await db.query(`DELETE FROM push_jobs WHERE actor_id = ? AND
           (category IN ('direct', 'mention', 'reaction') OR spontaneous_id IS NOT NULL)`, [member.id]);
-        await db.query(`
+        const now = Date.now();
+        inviteRooms = await db.query<typeof inviteRooms>(`
           UPDATE spontaneous_invitations SET canceled_at = ?
-          WHERE organizer_id = ? AND canceled_at IS NULL AND starts_at > ?
-        `, [Date.now(), member.id, Date.now()]);
+          WHERE organizer_id = ? AND canceled_at IS NULL AND expires_at > ?
+          RETURNING daily_room_name
+        `, [now, member.id, now]);
         await db.query('DELETE FROM push_jobs WHERE spontaneous_id IN (SELECT id FROM spontaneous_invitations WHERE organizer_id = ?)',
           [member.id]);
         await db.query('DELETE FROM member_contact_grants WHERE member_id = ?', [member.id]);
         await db.query('DELETE FROM sessions WHERE member_id = ?', [member.id]);
-        const now = Date.now();
         await db.query(`
           UPDATE access_links SET revoked_at = ?
           WHERE target_id = ? AND expires_at > ? AND used_at IS NULL AND revoked_at IS NULL
@@ -888,19 +894,19 @@ export class AdminController {
       if (active !== member.active) {
         await recordActivity(db, { type: active ? 'reactivated' : 'deactivated', accountId: member.id, actorId: actor.id, reason });
       }
-      return { updated: adminMember(updated), roleChanged, welcomeChanges,
+      return { updated: adminMember(updated), roleChanged, welcomeChanges, inviteRooms,
         attendanceChanged: active !== member.active };
     }, { admin: true, transaction: true });
     for (const meetupId of welcomeChanges) this.meetupChanges.emit('change', meetupId);
     if (roleChanged) await this.chatNotices.publishRoleChange(updated.id);
-    if (attendanceChanged) await this.chatNotices.publishAttendanceChange();
+    await Promise.all([attendanceChanged && this.chatNotices.publishAttendanceChange(), deleteDailyRooms(inviteRooms)]);
     return updated;
   }
 
   @Delete('members/:id')
   @HttpCode(204)
   async deleteMember(@Req() request: Request, @Param('id') memberId: string, @Body() raw: unknown) {
-    const { removedMeetups, welcomeChanges } = await this.accounts.asMember(request, async (db, actor) => {
+    const { removedMeetups, inviteRooms, welcomeChanges } = await this.accounts.asMember(request, async (db, actor) => {
       const targetId = id(memberId);
       const [member] = await db.query<Member[]>('SELECT * FROM members WHERE id = ?', [targetId]);
       if (!member) throw new NotFoundException('Member not found.');
@@ -912,7 +918,7 @@ export class AdminController {
       return deleteAccount(db, targetId, actor.id, reason);
     }, { root: true, transaction: true });
     for (const meetupId of [...welcomeChanges, ...removedMeetups.map(meetup => meetup.id)]) this.meetupChanges.emit('change', meetupId);
-    await Promise.all([this.chatNotices.publishMemberDeletion(), deleteDailyRooms(removedMeetups)]);
+    await Promise.all([this.chatNotices.publishMemberDeletion(), deleteDailyRooms([...removedMeetups, ...inviteRooms])]);
   }
 
   @Get('links')

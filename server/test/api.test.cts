@@ -341,6 +341,7 @@ test('chat attendance migration preserves existing system events and never sched
   }
   const upgraded = await new DataSource({ type: 'better-sqlite3', database: path, migrations }).initialize();
   try {
+    await upgraded.undoLastMigration(); // Virtual quick invites
     await upgraded.undoLastMigration(); // Chat quick invites
     assert.deepEqual(await upgraded.query("SELECT name FROM pragma_table_info('chat_messages') WHERE name = 'shared_spontaneous_id'"), []);
     await upgraded.undoLastMigration(); // Weekly meetup series welcome note
@@ -581,6 +582,7 @@ test('Anyone free requires membership and creates an active invitation', async t
   };
   assert.deepEqual(await roster(), {
     id: created.data.id, status: 'active', title: 'Coffee?', location: 'Cafe', startsAt: body.startsAt,
+    meetupType: 'inPerson', expiresAt: body.startsAt,
     organizer: { id: 2, displayName: 'Coffee Host' }, isOrganizer: true, canManage: true,
     interested: false, interestCount: 2, roster: [{ id: 4, displayName: 'Visible Member' }],
   });
@@ -641,6 +643,137 @@ test('Anyone free requires membership and creates an active invitation', async t
   } finally {
     await db.onApplicationShutdown();
   }
+});
+
+test('virtual quick invites stay shareable and issue private join links through the call window', async t => {
+  const now = 1_800_000_000_000;
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const host = (await register(call, await invite(call, admin), 'call-host')).cookie;
+  const peer = (await register(call, await invite(call, admin), 'call-peer')).cookie;
+  const outbox = await pushOutbox(path, [host, peer], ['invitation', 'confirmed', 'rsvp']);
+  const previousKey = process.env.DAILY_API_KEY;
+  process.env.DAILY_API_KEY = 'mocked-key';
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.DAILY_API_KEY;
+    else process.env.DAILY_API_KEY = previousKey;
+  });
+  const realFetch = globalThis.fetch;
+  const rooms = new Map<string, { name: string; privacy: string; url: string; config: Record<string, unknown> }>();
+  const tokens: Record<string, unknown>[] = [];
+  let failCreate = false;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url).startsWith(call.origin + '/api/')) return realFetch(url, init);
+    const target = new URL(String(url));
+    assert.equal(target.origin, 'https://api.daily.co');
+    if (target.pathname === '/v1/rooms' && init?.method === 'POST') {
+      if (failCreate) return new Response(null, { status: 503 });
+      const { name, privacy, properties } = JSON.parse(String(init.body));
+      const room = { name, privacy, url: `https://crew-test.daily.co/${name}`, config: properties };
+      rooms.set(name, room);
+      return Response.json(room);
+    }
+    if (target.pathname === '/v1/meeting-tokens' && init?.method === 'POST') {
+      tokens.push(JSON.parse(String(init.body)).properties);
+      return Response.json({ token: 'mocked.meeting.token' });
+    }
+    assert.equal(init?.method, 'DELETE');
+    rooms.delete(target.pathname.replace('/v1/rooms/', ''));
+    return new Response(null, { status: 204 });
+  });
+
+  const first = { title: 'Crew call', meetupType: 'virtual', startsAt: now + 20 * minute, location: null as string | null };
+  const create = (clientId: string, fields = first) => call('/spontaneous', {
+    method: 'POST', cookie: host, body: { ...fields, clientId },
+  });
+  assert.equal((await create('invalid', { ...first, meetupType: 'elsewhere' })).status, 400);
+  const created = await create('call', { ...first, location: 'Do not publish' });
+  assert.equal(created.status, 201);
+  assert.deepEqual(await create('call').then(result => result.data), created.data);
+  assert.equal(created.data.status, 'active');
+  assert.equal(created.data.meetupType, 'virtual');
+  assert.equal(created.data.location, null);
+  const room = required([...rooms.values()][0]);
+  assert.equal(rooms.size, 1);
+  assert.equal(room.privacy, 'private');
+  assert.deepEqual(room.config, {
+    nbf: (now + 5 * minute) / 1000, exp: (now + 140 * minute) / 1000,
+    enable_knocking: false, eject_at_room_exp: true,
+  });
+  const endpoint = `/spontaneous/${created.data.id}` as const;
+  const joinCall = (cookie?: string | null) => call(`${endpoint}/join`, { method: 'POST', cookie });
+  const edit = (original: object, updated: object) =>
+    call(endpoint, { method: 'PATCH', cookie: host, body: { original, ...updated } });
+  const list = () => call('/spontaneous', { cookie: peer });
+  assert.equal((await joinCall(null)).status, 401);
+  assert.equal((await joinCall(peer)).status, 409);
+  t.mock.timers.setTime(now + 5 * minute);
+  assert.equal((await call(`${endpoint}/join`, {
+    method: 'POST', cookie: peer, headers: { 'X-Chat-Member-Id': '1' },
+  })).status, 409);
+  assert.equal(tokens.length, 0);
+  for (const cookie of [host, peer, admin]) {
+    const result = await joinCall(cookie);
+    assert.equal(result.status, 200);
+    assert.equal(result.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(result.data, { url: room.url + '?t=mocked.meeting.token' });
+  }
+  assert.deepEqual(tokens.map(token => token.is_owner), [true, false, false]);
+  assert.deepEqual(tokens[1].permissions, { canAdmin: false });
+  assert.equal(tokens[1].exp, (now + 10 * minute) / 1000);
+  assert.doesNotMatch(JSON.stringify((await list()).data), /daily\.co|mocked\.meeting\.token|daily_room|Do not publish/);
+  t.mock.timers.setTime(first.startsAt);
+  assert.equal((await list()).data[0]?.id, created.data.id);
+  assert.equal((await create('overlap', { ...first, startsAt: now + 40 * minute })).status, 409);
+  assert.equal((await call(`${endpoint}/interest`, { method: 'PUT', cookie: peer })).status, 200);
+  assert.ok((await outbox()).some(job => job.category === 'rsvp' && job.expires_at > first.startsAt));
+  assert.equal((await call('/chat/crew/messages', { method: 'POST', cookie: peer,
+    body: { clientId: 'share-call', quickInviteId: created.data.id } })).status, 201);
+  assert.equal((await call('/me/blocks/2', { method: 'PUT', cookie: peer, body: { ownerId: 3 } })).status, 204);
+  assert.equal((await joinCall(peer)).status, 404);
+  assert.deepEqual((await list()).data, []);
+  assert.equal((await call('/me/blocks/2', { method: 'DELETE', cookie: peer, body: { ownerId: 3 } })).status, 204);
+  const renamed = { ...first, title: 'Renamed call' };
+  assert.equal((await edit(first, renamed)).status, 200);
+  assert.deepEqual([...rooms.keys()], [room.name]);
+  const moved = { ...renamed, startsAt: now + 30 * minute };
+  assert.equal((await edit({ ...renamed, meetupType: 'inPerson' }, moved)).status, 409);
+  failCreate = true;
+  assert.equal((await edit(renamed, moved)).status, 503);
+  assert.equal((await joinCall(peer)).status, 200);
+  failCreate = false;
+  assert.equal((await edit(renamed, moved)).status, 200);
+  assert.equal(rooms.has(room.name), false);
+  const replacement = required([...rooms.values()][0]);
+  const inPerson = { ...moved, meetupType: 'inPerson', location: 'Cafe' };
+  assert.equal((await edit(moved, inPerson)).status, 200);
+  assert.equal(rooms.has(replacement.name), false);
+  assert.equal((await joinCall(peer)).status, 409);
+  assert.equal((await edit(inPerson, moved)).status, 200);
+  t.mock.timers.setTime(moved.startsAt + 120 * minute - 1);
+  assert.equal((await joinCall(peer)).status, 200);
+  assert.equal(tokens.at(-1)?.exp, (moved.startsAt + 120 * minute) / 1000);
+  t.mock.timers.setTime(moved.startsAt + 120 * minute);
+  assert.equal((await joinCall(peer)).status, 409);
+  assert.deepEqual((await list()).data, []);
+  const next = { ...first, startsAt: Date.now() + minute };
+  const later = await create('later', next);
+  assert.equal(later.status, 201);
+  const latestRoom = required([...rooms.values()].at(-1));
+  t.mock.timers.setTime(next.startsAt + minute);
+  const latest = `/spontaneous/${later.data.id}` as const;
+  assert.equal((await call(`${latest}/cancel`, { method: 'POST', cookie: host })).status, 200);
+  assert.equal(rooms.has(latestRoom.name), false);
+  assert.equal((await call(`${latest}/join`, { method: 'POST', cookie: host })).status, 409);
+  const final = await create('deactivate', { ...first, startsAt: Date.now() + minute });
+  assert.equal(final.status, 201);
+  const activeRoom = required([...rooms.values()].at(-1));
+  t.mock.timers.tick(2 * minute);
+  assert.equal((await call('/admin/members/2', { method: 'PATCH', cookie: admin, body: { active: false } })).status, 200);
+  assert.equal(rooms.has(activeRoom.name), false);
+  assert.equal((await call(`/spontaneous/${final.data.id}/join`, { method: 'POST', cookie: peer })).status, 404);
+  assert.equal((await call('/admin/members/2', { method: 'PATCH', cookie: admin, body: { active: true } })).status, 200);
+  assert.equal((await call(`/spontaneous/${final.data.id}`, { cookie: peer })).data.status, 'canceled');
 });
 
 test('quick invite edits preserve interest, enforce current details, and cap alerts at the new start', async t => {
@@ -2536,7 +2669,8 @@ test('upgrading chat and released databases applies only their missing migration
   const connectionRelease = [...welcomeRelease, connectionReminders];
   const seriesRelease = [...feedbackRelease, meetupSeries, meetupWelcome, seriesWelcomeNote];
   const seriesAndConnectionRelease = [...feedbackRelease, meetupSeries, meetupWelcome, connectionReminders, seriesWelcomeNote];
-  const current = [...quickInviteRelease, meetupSeries, meetupWelcome, connectionReminders, seriesWelcomeNote, chatQuickInvites];
+  const preVirtualQuickInvites = [...quickInviteRelease, meetupSeries, meetupWelcome, connectionReminders, seriesWelcomeNote, chatQuickInvites];
+  const current = [...preVirtualQuickInvites, 'VirtualQuickInvites1760000000037'];
   const migrations = Object.values(migrationTypes);
   for (const [caseIndex, applied] of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -2550,7 +2684,7 @@ test('upgrading chat and released databases applies only their missing migration
     feedbackRelease, [...feedbackRelease, meetupSeries], welcomeRelease, [...feedbackRelease, connectionReminders],
     [...feedbackRelease, meetupSeries, meetupWelcome], connectionRelease, seriesRelease, seriesAndConnectionRelease,
     [...attendanceRelease, spontaneousInvitations], quickInviteRelease, quickInviteWelcomeRelease,
-    [...quickInviteWelcomeRelease, chatQuickInvites], current, [...activityRelease, legacyReminders]].entries()) {
+    [...quickInviteWelcomeRelease, chatQuickInvites], preVirtualQuickInvites, current, [...activityRelease, legacyReminders]].entries()) {
     const missing = current.filter(name => !applied.includes(name));
     const hasLegacyReminders = applied.includes(legacyReminders);
     const hasMeetupSeries = applied.includes(meetupSeries);
@@ -2667,8 +2801,8 @@ test('upgrading chat and released databases applies only their missing migration
         assert.deepEqual(await db.query('SELECT * FROM meetup_feedback'), applied.includes(meetupFeedback) ? [
           { meetup_id: 1, author_id: 1, worked_well: 'Saved feedback', could_improve: '', created_at: 1, updated_at: 2 },
         ] : []);
-        assert.deepEqual(await db.query('SELECT title FROM spontaneous_invitations'),
-          applied.includes(spontaneousInvitations) ? [{ title: 'Saved quick invite' }] : []);
+        assert.deepEqual(await db.query('SELECT title, meetup_type, expires_at FROM spontaneous_invitations'),
+          applied.includes(spontaneousInvitations) ? [{ title: 'Saved quick invite', meetup_type: 'inPerson', expires_at: 2 }] : []);
         assert.deepEqual(await db.query('SELECT id, title, welcome_note FROM meetup_series'), hasMeetupSeries ? [{
           id: 1, title: 'Saved weekly meetup', welcome_note: applied.includes(seriesWelcomeNote) ? 'Saved series note' : null,
         }] : []);
@@ -3965,12 +4099,17 @@ test('virtual meetup confirmation and join use one private room per proposal', a
   assert.equal((await call('/admin/members/3', { cookie: admin, method: 'PATCH', body: { active: true } })).status, 200);
   const self = await login('daily-peer');
   const selfOrganized = await createConfirmed(self);
+  const quickFields = { title: 'Quick video call', meetupType: 'virtual', startsAt: Date.now() + minute };
+  assert.equal((await write('/spontaneous', self, { ...quickFields, clientId: 'self-call' })).status, 201);
+  const selfInviteRoom = required([...rooms.values()].at(-1));
   assert.equal((await call('/me', { method: 'DELETE', cookie: self, body: { currentPassword: 'test' } })).status, 204);
   assert.equal((await call('/me', { cookie: self })).status, 401);
   assert.equal((await write(`${selfOrganized.nextPath}/join`, admin)).status, 404);
-  assert.equal(deleted.at(-1), selfOrganized.room.name);
   assert.equal(rooms.has(selfOrganized.room.name), false);
+  assert.equal(rooms.has(selfInviteRoom.name), false);
   const reset = await createConfirmed(admin);
+  assert.equal((await write('/spontaneous', admin, { ...quickFields, clientId: 'reset-call' })).status, 201);
+  const resetInviteRoom = required([...rooms.values()].at(-1));
   const previousDemoFlag = process.env.DEMO_SCENARIOS;
   process.env.DEMO_SCENARIOS = '1';
   t.after(() => {
@@ -3978,7 +4117,8 @@ test('virtual meetup confirmation and join use one private room per proposal', a
     else process.env.DEMO_SCENARIOS = previousDemoFlag;
   });
   assert.equal((await write('/admin/database/reset', root, { currentPassword: 'test', scenario: 'crew-demo' })).status, 204);
-  assert.equal(deleted.at(-1), reset.room.name);
+  assert.equal(rooms.has(reset.room.name), false);
+  assert.equal(rooms.has(resetInviteRoom.name), false);
   assert.equal((await write(`${reset.nextPath}/join`, await login('dylanh'))).status, 404);
   assert.equal(rooms.size, 1);
 });
@@ -5788,6 +5928,7 @@ test('a pre-attendance server sees only normal messages and can insert after a p
     const migrated = await new DataSource({ type: 'better-sqlite3', database: path,
       migrations: Object.values(migrationTypes) }).initialize();
     try {
+      await migrated.undoLastMigration(); // Virtual quick invites
       await migrated.undoLastMigration(); // Chat quick invites
       await migrated.undoLastMigration(); // Weekly meetup series welcome note
       await migrated.undoLastMigration(); // Connection reminders
