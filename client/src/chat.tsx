@@ -9,7 +9,7 @@ import { newClientId, requestError, requireJson, sessionChangeKey, useAction, us
 import { isAndroid, nativeResume, urls } from './native';
 import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
 import { BioReminder } from './bio-reminder';
-import { ChatMessageBody, ChatMessagePreview } from './chat-message-body';
+import { ChatMessageBody, ChatMessagePreview, type ChatProfileTrigger } from './chat-message-body';
 import { listenForChatSoundGestures } from './chat-sounds';
 import { CrewProfileDialog } from './crew-profile';
 import { canReplyToMeetup, meetupHistoryStatus, RsvpControls, RsvpTotals, useMeetupEvents, useMeetupNow, type MeetupResource, type MeetupSummary } from './meetups';
@@ -121,7 +121,7 @@ type ChatContext = {
   draftSession: Pick<ReturnType<typeof useChatConnection>, 'drafts' | 'setDrafts' | 'sendLifetime' | 'sendAttempts' | 'pendingSends' | 'setPendingSends'>;
 };
 type Edit = { id: number; text: string };
-type Author = Pick<Message, 'id' | 'displayName'> & { trigger: HTMLButtonElement; fromAttendance?: true };
+type Author = ChatProfileTrigger & { fromAttendance?: true };
 type Mutate = (id: number, method: 'PATCH' | 'DELETE', body?: { body?: string; reason?: string }) => Promise<void>;
 type ReactToMessage = (id: number, emoji: Emoji, selected: boolean) => Promise<void>;
 type ChangePoll = (id: number, optionId?: number | null) => Promise<void>;
@@ -1006,6 +1006,11 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     [attendanceRevision, loadedAttendanceRevision, messages]);
   // A profile save can briefly hide the thread while chat revalidates the session.
   const profileToast = useSaveToast();
+  const { setNotice: setProfileNotice } = profileToast;
+  const openProfile = useCallback((member: Author) => {
+    setProfileNotice(null);
+    setAuthor(member);
+  }, [setProfileNotice]);
   const controller = useRef<AbortController | null>(null);
   const composer = useRef<HTMLDivElement>(null);
   const newestId = useRef<number | null>(null);
@@ -1524,10 +1529,9 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                   ) : message.kind === 'meetup-attendance' ? (
                     <li ref={index === 0 ? oldest : null} className="chat-join-notice">
                       {attendingMemberId === undefined ? message.displayName : (
-                        <button type="button" className="rounded underline" onClick={event => {
-                          profileToast.setNotice(null);
-                          setAuthor({ id: attendingMemberId, displayName: message.displayName, trigger: event.currentTarget, fromAttendance: true });
-                        }}>{message.displayName}</button>
+                        <button type="button" className="rounded underline" onClick={event => openProfile({
+                          id: attendingMemberId, displayName: message.displayName, trigger: event.currentTarget, fromAttendance: true,
+                        })}>{message.displayName}</button>
                       )}
                       {' is attending '}<Link className="rounded underline" to={`/meetups/${message.meetupId}`}>{message.meetupTitle}</Link>!
                     </li>
@@ -1543,7 +1547,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                           meetup={meetups.error ? undefined : meetupCards.get(message.meetupId)} loading={showMeetups && !meetups.data && !meetups.error}
                           replyPending={meetupReplyPending.nested(message.meetupId)} />}
                       global={!peerId} canPost={canPost}
-                      onAuthor={author => { profileToast.setNotice(null); setAuthor(author); }}
+                      onAuthor={openProfile}
                       mutate={mutate} reactToMessage={reactToMessage} changePoll={changePoll} onSheetOpen={dismissActionsHint}
                       onReply={startReply} onJumpToReply={jumpToReply} sending={sending} blocked={blocked}
                       report={async reason => {
@@ -1976,7 +1980,7 @@ function ChatMessage({ message, rowRef, photo, attachmentCard, viewerId, isAdmin
         </form>
       ) : deletedAt ? <p className="chat-message-tombstone">Message Deleted</p>
         : celebration && !message.mentions?.length ? <p className="whitespace-pre-wrap">{body}</p>
-          : <ChatMessageBody body={body} mentions={global ? message.mentions : undefined} />}
+          : <ChatMessageBody body={body} mentions={global ? message.mentions : undefined} onMention={onAuthor} />}
       {!deletedAt && message.photoUrl && <>
         <button ref={photoTrigger} type="button" className="chat-photo-button" aria-label="View photo" onClick={() => setViewPhoto(true)}>
           <img crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(message.photoUrl)} alt="Chat attachment" />
