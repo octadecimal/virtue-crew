@@ -228,7 +228,7 @@ function TermsPrompt({ member, setMember }: Pick<AppContext, 'member' | 'setMemb
   const state = { termsReturn: pathname + search + hash };
   return <main className="auth-page">
     <Brand />
-    <Intro title="Terms of service" summary="Please accept the terms of service to continue using Virtue Crew." />
+    <Intro title="Terms of service" summary="To help meet app-store requirements, please accept our Terms of Service before continuing." />
     <p className="text-sm text-muted">Read the <Link className="text-link" to="/terms" state={state}>Terms of service</Link> and <Link className="text-link" to="/privacy" state={state}>Privacy policy</Link>.</p>
     <div className="mt-4 grid gap-3">
       <Button pending={action.pending} disabled={pending} onClick={() => action.run(async () => {
