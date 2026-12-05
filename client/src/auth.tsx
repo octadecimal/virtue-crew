@@ -2,6 +2,7 @@ import { useHookstate } from '@hookstate/core';
 import type { FormEvent } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { request, requireJson, useAction, useResource } from './api';
+import { LegalFooter } from './legal-footer';
 import type { Member, SetMember } from './app-types';
 import { signInDestination } from './navigation.ts';
 import { deviceTimeZone } from './time.ts';
@@ -102,6 +103,7 @@ function Credentials({ kind, token, setMember, params }: { kind: LinkKind | 'log
           <AppVersion className="login-version mt-2" />
         </>
         : <Link to="/login" className="text-link mt-4 inline-flex">Back to sign in</Link>}
+      {kind !== 'reset' && <LegalFooter />}
     </main>
   );
 }

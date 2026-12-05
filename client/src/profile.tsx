@@ -8,6 +8,7 @@ import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
 import { request, requireJson, useAction } from './api';
 import type { AppContext, ContactAudience, CrewMember, Member } from './app-types';
 import { isAndroid } from './native';
+import { LegalFooter } from './legal-footer';
 import { revealNavigationLink } from './navigation';
 import { clearDeviceNotifications, NotificationSettings, useNotifications } from './notifications';
 import { photoPrefix, photoTypes, preparePhoto } from './profile-photo.ts';
@@ -299,6 +300,7 @@ export function Profile() {
             </AlertDialog.Portal>
           </AlertDialog.Root>
         </footer>}
+        {tab === 'account' && <LegalFooter />}
       </section>
       <AlertDialog.Root open={destination !== null} onOpenChange={(open) => {
         if (!open && !save.pending) setDestination(null);

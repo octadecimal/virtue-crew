@@ -266,6 +266,49 @@ const checkShutdownOrder = app.extend({
   },
 });
 
+app('legal footer appears on sign-in, registration and account only', async ({ app, page, appBrowser }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  const footer = page.getByRole('contentinfo').filter({ hasText: 'Virtue Crew contributors' });
+  async function checkFooter() {
+    await expect(footer).toHaveCount(1);
+    await expect(footer).toContainText(`© ${new Date().getFullYear()} Virtue Crew contributors`);
+    for (const [name, path] of [['Terms of service', '/terms'], ['Privacy policy', '/privacy']]) {
+      const link = footer.getByRole('link', { name, exact: true });
+      await expect(link).toHaveAttribute('href', path);
+      await link.click();
+      await expect(page).toHaveURL(`${app.origin}${path}`);
+      await page.goBack();
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  }
+  await page.goto(`${app.origin}/login`);
+  await checkFooter();
+  await signIn(page, username);
+  await expect(page).not.toHaveURL(/\/login/);
+  await page.goto(`${app.origin}/admin/invites`);
+  await page.getByRole('textbox', { name: 'Recipient name' }).fill('Footer test');
+  await page.getByRole('button', { name: 'Generate invite' }).click();
+  await page.getByRole('checkbox', { name: 'Include invitation message' }).uncheck();
+  const invite = page.getByLabel('New invitation link');
+  await expect(invite).toHaveValue(/\/join\//);
+  const member = await appBrowser.newPage({ viewport: { width: 320, height: 740 } });
+  await member.goto(await invite.inputValue());
+  const registrationFooter = member.getByRole('contentinfo').filter({ hasText: 'Virtue Crew contributors' });
+  await expect(registrationFooter).toHaveCount(1);
+  await expect(registrationFooter.getByRole('link', { name: 'Terms of service' })).toHaveAttribute('href', '/terms');
+  await expect(registrationFooter.getByRole('link', { name: 'Privacy policy' })).toHaveAttribute('href', '/privacy');
+  for (const path of ['/meetups', '/chat', '/setup', '/profile']) {
+    await page.goto(`${app.origin}${path}`);
+    await expect(footer).toHaveCount(0);
+  }
+  await page.goto(`${app.origin}/profile#account`);
+  await checkFooter();
+  await page.getByRole('tab', { name: 'Privacy', exact: true }).click();
+  await expect(footer).toHaveCount(0);
+  await page.goto(`${app.origin}/reset/invalid`);
+  await expect(footer).toHaveCount(0);
+});
+
 checkShutdownOrder('graceful shutdown starts after browser contexts close', async ({ page, appBrowser, app }) => {
   await page.goto(app.origin);
   const context = await appBrowser.newContext();
