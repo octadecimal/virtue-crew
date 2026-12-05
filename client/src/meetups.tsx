@@ -5,6 +5,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import { meetupDescriptionMaxLength, virtualMeetupWindow, type MeetupType } from '../../server/src/meetup-limits.ts';
 import { AddToCalendar } from './add-to-calendar';
+import { activityIdeasPath, MeetupSections, useActivityIdea } from './activity-ideas';
 import { newClientId, requestError, requireJson, useAction, useResource, type ActionStatus, type ApiRequest } from './api';
 import type { AppContext, Member } from './app-types';
 import { CrewProfileDialog } from './crew-profile';
@@ -223,6 +224,7 @@ function MeetupList() {
         {!empty && <Link to="/meetups/new" className="button primary shrink-0"
           aria-label="Organize a Meetup"><Plus size={16} aria-hidden="true" />Organize</Link>}
       </div>
+      <MeetupSections />
       {proposedId !== undefined && <p className="panel best-suggestion mb-4" role="status">
         Meetup proposed. Give everyone a day or two to reply before confirming.
       </p>}
@@ -344,6 +346,11 @@ function MeetupRow({ meetup, resource, memberId, now, highlight, historyStatus, 
 
 export function NewMeetup() {
   const [params] = useSearchParams();
+  if (params.has('idea')) return <IdeaMeetup key={params.get('idea')} id={params.get('idea') ?? ''} />;
+  return <OrdinaryNewMeetup params={params} />;
+}
+
+function OrdinaryNewMeetup({ params }: { params: URLSearchParams }) {
   const sources = params.getAll('duplicate');
   const source = sources[0];
   const valid = sources.length === 1 && /^[1-9]\d*$/.test(source) && Number.isSafeInteger(Number(source));
@@ -364,13 +371,48 @@ export function NewMeetup() {
   </>;
 }
 
-function MeetupDraft({ source, meetAgain }: { source?: MeetupDetails; meetAgain?: boolean }) {
-  const { api, member } = useOutletContext<AppContext>();
+function IdeaMeetup({ id }: { id: string }) {
+  const valid = /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id));
+  const { data, error, refresh, refreshing } = useActivityIdea(valid ? id : null);
+  // Keep the member’s draft through a failed refresh or a change in the idea’s state.
+  const [draft, setDraft] = useState(data?.canConvert ? data : null);
+  if (data?.canConvert && !draft) setDraft(data);
+  if (draft) {
+    return <MeetupDraft idea={{
+      ...draft, interestCount: data?.interestCount ?? draft.interestCount,
+      disabled: refreshing || Boolean(error) || !data?.canConvert, refresh,
+    }}>
+      {error && <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>}
+      {data && !data.canConvert && <IdeaUnavailable meetupId={data.meetupId} />}
+    </MeetupDraft>;
+  }
+  return <>
+    <Link to={activityIdeasPath} className="back-link">← Activity Ideas</Link>
+    {!valid ? <RequestError>Invalid activity idea.</RequestError>
+      : error ? <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>
+      : data ? <IdeaUnavailable meetupId={data.meetupId} />
+      : <Loading />}
+  </>;
+}
+
+function IdeaUnavailable({ meetupId }: { meetupId: number | null }) {
+  return meetupId ? <p className="panel mt-4">A meetup was created from this idea.{' '}
+    <Link to={`/meetups/${meetupId}`} className="text-link">View Meetup</Link>
+  </p> : <RequestError>Only the current volunteer for an open idea can create a meetup from it.</RequestError>;
+}
+
+function MeetupDraft({ source, meetAgain, idea, children }: {
+  source?: MeetupDetails;
+  meetAgain?: boolean;
+  idea?: { id: number; title: string; description: string | null; interestCount: number; disabled: boolean; refresh: () => void };
+  children?: React.ReactNode;
+}) {
+  const { api, member, showSaveSuccess } = useOutletContext<AppContext>();
   const [planningTimeZone] = useState(member.homeTimeZone);
   const [initial] = useState<MeetupForm>(() => ({
-    title: source?.title ?? '', description: source?.description ?? '',
+    title: idea?.title ?? source?.title ?? '', description: idea?.description ?? source?.description ?? '',
     meetingSpot: source?.meetingSpot ?? '', meetupType: source?.meetupType ?? 'inPerson',
-    date: source ? '' : zonedInput(Date.now(), planningTimeZone).date,
+    date: source || idea ? '' : zonedInput(Date.now(), planningTimeZone).date,
     durationMinutes: String(source?.durationMinutes ?? 60),
   }));
   const form = useHookstate(() => ({ ...initial }));
@@ -384,30 +426,44 @@ function MeetupDraft({ source, meetAgain }: { source?: MeetupDetails; meetAgain?
   const editing = action.pending || JSON.stringify(form.get({ noproxy: true })) !== JSON.stringify(initial);
 
   function create(choice: ScheduleChoice) {
-    if (!formElement.current?.reportValidity()) return;
+    if (idea?.disabled || !formElement.current?.reportValidity()) return;
     action.run(async () => {
       const { title, description, meetingSpot, meetupType } = form.get({ noproxy: true });
-      const { id } = requireJson(await api<{ id: number }>('/meetups', {
+      const result = await api<{ id: number }>('/meetups', {
         method: 'POST',
         body: { title: title.trim(), description: description.trim() || null, meetupType,
           meetingSpot: meetupType === 'inPerson' ? meetingSpot.trim() || null : null,
-          ...settings, ...choice },
-      }));
-      navigate('/meetups', { replace: true, state: { proposedId: id } });
+          ...settings, ...choice, ...(idea && { sourceIdeaId: idea.id }) },
+      }).catch(error => {
+        idea?.refresh();
+        throw error;
+      });
+      const { id } = requireJson(result);
+      if (idea) {
+        showSaveSuccess('Meetup created from idea.');
+        navigate(`/meetups/${id}`, { replace: true });
+      } else {
+        navigate('/meetups', { replace: true, state: { proposedId: id } });
+      }
     });
   }
 
   return (
     <>
-      <Link to="/" className="back-link">← Meetups</Link>
+      <Link to={idea ? activityIdeasPath : '/'} className="back-link">← {idea ? 'Activity Ideas' : 'Meetups'}</Link>
       <Intro eyebrow="Make a plan" title={meetAgain ? 'Meet Again' : source ? 'Duplicate Meetup' : 'New meetup'}
         summary={meetAgain ? 'Review the copied details, then choose a new date and propose a time.'
           : source ? 'Choose a new date and review the details before creating the meetup.'
           : 'Choose a date and a duration. Suggestions use the crew’s saved free time.'} />
+      {idea && <p className="panel mb-4">From an activity idea · {idea.interestCount} interested.
+        Members reply to your proposed time separately.</p>}
+      {children}
       <form ref={formElement} className="grid gap-4" onSubmit={event => event.preventDefault()}
         data-release-editing={editing || undefined}>
-        <MeetupFields form={form} disabled={action.pending} />
-        <TimeChooser api={api} path="/meetups/time-options" settings={settings} action={action} onPropose={create} />
+        <fieldset className="grid min-w-0 gap-4" disabled={idea?.disabled}>
+          <MeetupFields form={form} disabled={action.pending} />
+          <TimeChooser api={api} path="/meetups/time-options" settings={settings} action={action} onPropose={create} />
+        </fieldset>
         <Feedback action={action} />
       </form>
     </>
