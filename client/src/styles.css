@@ -276,7 +276,7 @@
   }
 
   .chat-layout {
-    @apply grid h-full grid-cols-[minmax(0,1fr)_minmax(0,3fr)] gap-3;
+    @apply grid h-full grid-cols-[minmax(0,1.25fr)_minmax(0,3fr)] gap-3;
   }
 
   .chat-sidebar {
@@ -302,6 +302,10 @@
 
   .chat-conversation-text {
     @apply flex min-w-0 flex-col gap-0.5 py-2;
+  }
+
+  .chat-conversation-name {
+    @apply block truncate;
   }
 
   .chat-conversation-preview {
@@ -1919,10 +1923,6 @@
 
   .chat-conversations a {
     @apply max-w-[70%];
-  }
-
-  .chat-conversation-name {
-    @apply block truncate;
   }
 
   .chat-new-message span, .chat-conversation-preview,
