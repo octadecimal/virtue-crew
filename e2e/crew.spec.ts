@@ -7784,14 +7784,14 @@ app('admin Users pins display names while single-line rows scroll within the pag
   const table = page.getByRole('table');
   const headers = table.getByRole('columnheader');
   await expect(headers).toHaveText([
-    'Display name', 'Username', 'Last active', 'Role', 'Deactivated', 'Push devices', 'Schedule set',
+    'Display name', 'Username', 'Last active', 'Role', 'Deactivated', 'TOS', 'Push devices', 'Schedule set',
     'Sobriety date', 'Phone number', 'Email', 'DMs', 'Crew chat', 'Announce.', 'Mentions', 'Reactions', 'Invites', 'Time votes', 'Updates', 'RSVPs', 'Reminders', 'Check-ins',
   ]);
   const rowNames = table.getByRole('rowheader');
   await expect(rowNames.first()).toHaveText(username);
   await expect(table.locator('th[aria-sort]')).toHaveCount(0);
-  await expect(headers.getByRole('button')).toHaveCount(21);
-  expect(await headers.evaluateAll(elements => elements.slice(10).map(element => element.getAttribute('title')))).toEqual([
+  await expect(headers.getByRole('button')).toHaveCount(22);
+  expect(await headers.evaluateAll(elements => elements.slice(11).map(element => element.getAttribute('title')))).toEqual([
     'Direct messages', 'Crew chat', 'Announcements', 'Chat mentions', 'Chat reactions', 'Meetup invitations',
     'Meetup times to vote on', 'Confirmed meetup updates', 'RSVPs for meetups I organize', 'Starting-soon reminders',
     'Daily check-in reminders',
@@ -7800,12 +7800,12 @@ app('admin Users pins display names while single-line rows scroll within the pag
     const metrics = await table.evaluate((element: HTMLTableElement) => {
       const header = [...element.tHead!.rows[0].cells];
       const row = [...element.tBodies[0].rows[0].cells];
-      const notifications = [...header.slice(10), ...row.slice(10)];
+      const notifications = [...header.slice(11), ...row.slice(11)];
       return {
         widths: notifications.map(cell => cell.offsetWidth),
         renderedWidths: notifications.map(cell => cell.getBoundingClientRect().width),
-        headerFont: Number.parseFloat(getComputedStyle(header[10]).fontSize),
-        bodyFont: Number.parseFloat(getComputedStyle(row[10]).fontSize),
+        headerFont: Number.parseFloat(getComputedStyle(header[11]).fontSize),
+        bodyFont: Number.parseFloat(getComputedStyle(row[11]).fontSize),
       };
     });
     expect(metrics.widths).toEqual(Array(22).fill(98));
@@ -7819,10 +7819,22 @@ app('admin Users pins display names while single-line rows scroll within the pag
   await expect(deactivatedCell.locator('svg')).toBeVisible();
   await expect(cells(username).nth(3)).toHaveAccessibleName('No');
   await expect(cells(username).nth(3).locator('svg')).toHaveCount(0);
-  const schedule = (name: string) => cells(name).nth(5);
+  const terms = headers.filter({ hasText: 'TOS' });
+  await expect(terms).toHaveAttribute('title', 'Accepted current Terms of Service');
+  await expect(cells(username).nth(4)).toHaveAccessibleName('Yes');
+  await expect(cells(username).nth(4).locator('svg')).toBeVisible();
+  await expect(cells(displayName).nth(4)).toHaveAccessibleName('No');
+  await expect(cells(displayName).nth(4).locator('svg')).toHaveCount(0);
+  await terms.getByRole('button').click();
+  await expect(terms).toHaveAttribute('aria-sort', 'ascending');
+  await expect(rowNames.last()).toHaveText(username);
+  await terms.getByRole('button').click();
+  await expect(terms).toHaveAttribute('aria-sort', 'descending');
+  await expect(rowNames.first()).toHaveText(username);
+  const schedule = (name: string) => cells(name).nth(6);
   await expect(schedule(username)).toHaveAccessibleName('Yes');
   await expect(schedule(username).locator('svg')).toBeVisible();
-  for (const index of [6, 7, 8]) {
+  for (const index of [7, 8, 9]) {
     await expect(cells(displayName).nth(index)).toHaveAccessibleName('Yes');
     await expect(cells(displayName).nth(index).locator('svg')).toBeVisible();
   }
@@ -7844,7 +7856,7 @@ app('admin Users pins display names while single-line rows scroll within the pag
   const displayNameHeader = headers.first();
   const headerButtons = headers.getByRole('button');
   await headerButtons.last().focus();
-  for (const index of [19, 18, 17]) {
+  for (const index of [20, 19, 18]) {
     await page.keyboard.press('Shift+Tab');
     const button = headerButtons.nth(index);
     await expect(button).toBeFocused();
@@ -8003,20 +8015,20 @@ app('an admin can check notification status and queue a test from a member card'
 
   await page.goto(`${origin}/admin/users`);
   const targetCells = page.getByRole('row', { name: /test-target/ }).getByRole('cell');
-  await expect(targetCells.nth(4)).toHaveText('2');
-  await expect(targetCells.nth(9)).toHaveAccessibleName('Yes');
-  const checked = targetCells.nth(9).locator('svg');
+  await expect(targetCells.nth(5)).toHaveText('2');
+  await expect(targetCells.nth(10)).toHaveAccessibleName('Yes');
+  const checked = targetCells.nth(10).locator('svg');
   await expect(checked).toBeVisible();
   await expect(checked).toHaveClass(/(?:^|\s)lucide-check(?:\s|$)/);
   await expect(checked).toHaveCSS('color', 'rgb(143, 215, 163)');
   await expect(checked).toHaveAttribute('aria-hidden', 'true');
-  await expect(targetCells.nth(9)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await expect(targetCells.nth(10)).toHaveAccessibleName('No');
-  await expect(targetCells.nth(10).locator('svg')).toHaveCount(0);
+  await expect(targetCells.nth(10)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(targetCells.nth(11)).toHaveAccessibleName('No');
+  await expect(targetCells.nth(11).locator('svg')).toHaveCount(0);
   await expect(targetCells.last()).toHaveAccessibleName('Yes');
   await expect(page.getByText('Gray means yes. Blank means no.', { exact: true })).toHaveCount(0);
   await expect(page.getByText(/Each notification column reflects/)).toHaveCount(0);
-  await expect(page.getByRole('row', { name: /e2e-admin/ }).getByRole('cell', { name: 'Yes', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('row', { name: /e2e-admin/ }).getByRole('cell', { name: 'Yes', exact: true })).toHaveCount(1);
 
   await page.getByRole('link', { name: 'Actions', exact: true }).click();
   const card = (name: string) => page.getByRole('listitem').filter({ hasText: `@${name}` });

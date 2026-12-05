@@ -5,6 +5,7 @@ import {
 import type { Request, Response } from 'express';
 import type { EntityManager } from 'typeorm';
 import { moderationReason, recordActivity, removalReason, searchActivity } from './admin-activity';
+import { currentTermsVersion } from './terms-version';
 import { activeAvailability, availableMembers, parseWeekly, parseWindows, partitionWeeklyRules, pruneAvailabilityExceptions } from './availability';
 import { Accounts, cookieName, cookieOptions, type ContactAudience, type LinkKind, type Member } from './auth';
 import { ChatNotices } from './chat';
@@ -795,6 +796,7 @@ export class AdminController {
         const status = notifications.get(member.id);
         return {
           ...adminMember(member),
+          acceptedTerms: member.accepted_terms_version === currentTermsVersion,
           notificationsEnabled: Boolean(status),
           notificationCategories: status?.categories ?? [],
           pushDeviceCount: status?.deviceCount ?? 0,

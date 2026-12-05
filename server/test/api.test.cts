@@ -126,6 +126,22 @@ const peerPassword = 'peer-test-password';
 const termsVersion = '2026-12-04';
 const attendanceHeaders = { 'X-Chat-Attendance': '1' };
 
+test('admin users report only current terms acceptance', async t => {
+  const { call, admin, path } = await fixture(t);
+  const peer = (await register(call, await invite(call, admin), 'terms-viewer')).cookie;
+  assert.equal((await call('/admin/members', { cookie: peer })).status, 403);
+  for (const name of ['terms-none', 'terms-stale']) {
+    assert.equal((await call('/admin/members', { method: 'POST', cookie: admin, body: { username: name, password: peerPassword, displayName: name } })).status, 201);
+  }
+  const db = await openDatabase(path);
+  try { await db.run(sql => sql.query("UPDATE members SET accepted_terms_version = 'old' WHERE username = 'terms-stale'")); }
+  finally { await db.onApplicationShutdown(); }
+  const users = (await call('/admin/members', { cookie: admin })).data;
+  assert.equal(users.find(user => user.username === adminCredentials.username)?.acceptedTerms, true);
+  assert.equal(users.find(user => user.username === 'terms-none')?.acceptedTerms, false);
+  assert.equal(users.find(user => user.username === 'terms-stale')?.acceptedTerms, false);
+});
+
 test('terms and deletion reject a different signed-in account', async t => {
   const { call, admin, path } = await fixture(t);
   const expectedId = (await call('/me', { cookie: admin })).data.id;
