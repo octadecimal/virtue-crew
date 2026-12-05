@@ -99,18 +99,20 @@ async function expectKeyboardDialog(page: Page, dialog: Locator, field: Locator)
 }
 
 async function checkMeetupReminder(card: Locator, dismiss: Locator, content?: Locator) {
-  const box = await card.boundingBox();
-  const button = await dismiss.boundingBox();
-  assert.ok(box && button);
+  const [dismissElement, contentElement] = await Promise.all([dismiss.elementHandle(), content?.elementHandle()]);
+  // The reminder can move as the lists above it finish loading.
+  const { box, button, size, text } = await card.evaluate((region, { dismiss, content }) => {
+    const rect = (element: Element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return { x, y, width, height };
+    };
+    const { width, height } = getComputedStyle(dismiss);
+    return { box: rect(region), button: rect(dismiss), size: { width, height }, text: content && rect(content) };
+  }, { dismiss: dismissElement, content: contentElement });
   expect(Math.abs(box.y + box.height / 2 - button.y - button.height / 2)).toBeLessThan(1);
-  const size = await dismiss.evaluate(node => ({ width: getComputedStyle(node).width, height: getComputedStyle(node).height }));
   expect(box.x + box.width - button.x - button.width).toBeLessThan(7 * button.width / 44);
   expect(size).toEqual({ width: '44px', height: '44px' });
-  if (content) {
-    const text = await content.boundingBox();
-    assert.ok(text);
-    expect(Math.abs(text.y + text.height / 2 - button.y - button.height / 2)).toBeLessThan(1);
-  }
+  if (text) expect(Math.abs(text.y + text.height / 2 - button.y - button.height / 2)).toBeLessThan(1);
 }
 
 interface AppFixture {
