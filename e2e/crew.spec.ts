@@ -9333,12 +9333,22 @@ app('Meetups keeps both action links at content width on mobile and desktop', as
 app('Quick invite invites the crew, supports private interest and manual DMs, and closes on cancellation', async ({ app, page, appBrowser }) => {
   const api = `${app.origin}/api`;
   await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+  const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+  const plannedMeetup = await page.request.post(`${api}/meetups`, { data: {
+    title: 'Coffee and a Walk', startDate: date, endDate: date, durationMinutes: 60,
+    planningTimeZone: 'UTC', start: `${date}T20:00:00Z`, acknowledgeAvailability: true,
+  } });
+  await expect(plannedMeetup).toBeOK();
+  const { id: meetupId } = await plannedMeetup.json();
+  await expect(await page.request.post(`${api}/meetups/${meetupId}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
   const viewer = await appBrowser.newPage({ viewport: { width: 390, height: 844 } });
   await createViewer(page, viewer, app.origin, 'anyone-free-viewer', 'Private Responder');
   await expect(await viewer.request.patch(`${api}/me`, { data: { showMeetupAttendance: false } })).toBeOK();
   await page.goto(`${app.origin}/meetups`);
-  await expect(page.getByRole('region', { name: 'Quick invites' })).toBeVisible();
-  await page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Quick invite' }).click();
+  const quickInvite = page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Quick invite' });
+  await expect(quickInvite).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Quick invites', exact: true })).toHaveCount(0);
+  await quickInvite.click();
   await expect(page.getByRole('heading', { name: 'Quick invite', exact: true })).toBeVisible();
   await page.getByLabel('Invitation').fill('Coffee in an hour?');
   const start = await page.evaluate(() => {
@@ -9352,7 +9362,12 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
   const invitation = page.url();
 
   await viewer.goto(`${app.origin}/meetups`);
-  await viewer.getByRole('region', { name: 'Quick invites' }).getByRole('link', { name: /Coffee in an hour/ }).click();
+  const quickInvites = viewer.getByRole('region', { name: 'Quick invites', exact: true });
+  const plannedMeetups = viewer.getByRole('region', { name: 'Planned meetups', exact: true });
+  const plannedTitle = viewer.getByRole('heading', { name: 'Coffee and a Walk', exact: true });
+  await expect(quickInvites.locator(plannedTitle)).toHaveCount(0);
+  await expect(plannedMeetups.locator(plannedTitle)).toBeVisible();
+  await quickInvites.getByRole('link', { name: /Coffee in an hour/ }).click();
   await expect(viewer.getByRole('link', { name: 'Message organizer' })).toHaveCount(0);
   await viewer.getByRole('button', { name: 'I’m interested' }).click();
   await expect(viewer.getByText('1 interested', { exact: true })).toBeVisible();
@@ -9379,7 +9394,8 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
   await expect(viewer.getByRole('button', { name: 'I’m interested' })).toHaveCount(0);
   expect(await (await viewer.request.get(thread)).json()).toEqual([expect.objectContaining({ body: 'See you at the cafe.' })]);
   await viewer.goto(`${app.origin}/meetups`);
-  await expect(viewer.getByRole('link', { name: /Coffee in an hour/ })).toHaveCount(0);
+  await expect(plannedMeetups.locator(plannedTitle)).toBeVisible();
+  await expect(quickInvites).toHaveCount(0);
 
   const now = Date.now();
   const startsAt = now + 60_000;

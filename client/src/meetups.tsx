@@ -245,26 +245,29 @@ function MeetupList() {
         </div>
       </section>
       <MeetupSections />
-      {proposedId !== undefined && <p className="panel best-suggestion mb-4" role="status">
-        Meetup proposed. Give everyone a day or two to reply before confirming.
-      </p>}
       <AnyoneFree />
-      {error && <RequestError onRetry={refresh}>{error}</RequestError>}
-      {!data && !error && <Loading />}
-      {empty && <section className="panel detail-panel mb-5" aria-labelledby="empty-meetups-title">
-        <h2 id="empty-meetups-title">Start With Hello</h2>
-        <p className="subtitle mt-1">No meetups yet. Say hello in Crew Chat or make the first plan.</p>
-        <Link to="/chat" className="button primary mt-4">Say Hello in Crew Chat</Link>
-      </section>}
-      {next?.confirmedStart && <NextConfirmedMeetup meetup={next} start={next.confirmedStart} />}
-      <MeetupGroup title="Unanswered Proposals" meetups={unanswered} {...groupProps} />
-      {Boolean(unreadCount) && !empty && <section className="panel mb-5 flex flex-wrap items-center justify-between gap-2" aria-labelledby="meetup-attention">
-        <h2 id="meetup-attention">Crew Chat</h2>
-        <Link to="/chat" className="text-link">{unreadCount} unread message{unreadCount === 1 ? '' : 's'}</Link>
-      </section>}
-      <MeetupGroup title="Upcoming Meetups" meetups={remaining} {...groupProps} />
-      <MeetupGroup title="Meetup History" meetups={(data ?? []).filter(meetup => history.has(meetup.id))}
-        history={history} {...groupProps} />
+      <section aria-labelledby="planned-meetups-title">
+        <h2 className="mb-3" id="planned-meetups-title">Planned meetups</h2>
+        {proposedId !== undefined && <p className="panel best-suggestion mb-4" role="status">
+          Meetup proposed. Give everyone a day or two to reply before confirming.
+        </p>}
+        {error && <RequestError onRetry={refresh}>{error}</RequestError>}
+        {!data && !error && <Loading />}
+        {empty && <section className="panel detail-panel mb-5" aria-labelledby="empty-meetups-title">
+          <h3 className="text-base font-bold tracking-tight" id="empty-meetups-title">Start With Hello</h3>
+          <p className="subtitle mt-1">No meetups yet. Say hello in Crew Chat or make the first plan.</p>
+          <Link to="/chat" className="button primary mt-4">Say Hello in Crew Chat</Link>
+        </section>}
+        {next?.confirmedStart && <NextConfirmedMeetup meetup={next} start={next.confirmedStart} />}
+        <MeetupGroup title="Unanswered Proposals" meetups={unanswered} {...groupProps} />
+        {Boolean(unreadCount) && !empty && <section className="panel mb-5 flex flex-wrap items-center justify-between gap-2" aria-labelledby="meetup-attention">
+          <h3 className="text-base font-bold tracking-tight" id="meetup-attention">Crew Chat</h3>
+          <Link to="/chat" className="text-link">{unreadCount} unread message{unreadCount === 1 ? '' : 's'}</Link>
+        </section>}
+        <MeetupGroup title="Upcoming Meetups" meetups={remaining} {...groupProps} />
+        <MeetupGroup title="Meetup History" meetups={(data ?? []).filter(meetup => history.has(meetup.id))}
+          history={history} {...groupProps} />
+      </section>
     </>
   );
 }
@@ -272,8 +275,8 @@ function MeetupList() {
 function NextConfirmedMeetup({ meetup, start }: { meetup: MeetupSummary; start: string }) {
   const end = meetupEnd(start, meetup.durationMinutes);
   return <section className="panel best-suggestion mb-6" aria-labelledby="next-confirmed-meetup">
-    <h2 id="next-confirmed-meetup" className="eyebrow">Next Confirmed Meetup</h2>
-    <h3 className="mt-2 break-words text-xl font-semibold">{meetup.title}</h3>
+    <h3 id="next-confirmed-meetup" className="eyebrow">Next Confirmed Meetup</h3>
+    <h4 className="mt-2 break-words text-xl font-semibold">{meetup.title}</h4>
     <p className="mt-2 font-semibold">{meetupDate(start)} · {meetupHours(start, end)}</p>
     <p className="subtitle mt-1 break-words">{meetupTypeLabels[meetup.meetupType]}{meetup.meetingSpot && ` · ${meetup.meetingSpot}`}</p>
     <Link to={`/meetups/${meetup.id}`} className="button primary mt-4 w-fit"
@@ -315,7 +318,7 @@ function MeetupGroup({ title, meetups, resource, memberId, proposedId, history, 
   if (!meetups.length) return null;
   return (
     <section className="mb-6" aria-labelledby={id}>
-      <h2 className="mb-3" id={id}>{title}</h2>
+      <h3 className="mb-3 text-base font-bold tracking-tight" id={id}>{title}</h3>
       <ul className="grid gap-2.5">
         {(proposedId === undefined ? meetups : [...meetups].sort((a, b) => Number(b.id === proposedId) - Number(a.id === proposedId)))
           .map((meetup) => <MeetupRow key={meetup.id} meetup={meetup} resource={resource}

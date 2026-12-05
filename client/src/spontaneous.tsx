@@ -55,14 +55,17 @@ export function AnyoneFree() {
   const { data, refresh, refreshing, error } = useResource<ActiveInvitation[]>(endpoint, api);
   const active = (data ?? []).filter(row => row.startsAt > Date.now());
   useInvitationRefresh(refresh, active[0]?.startsAt);
-  return <section className="mb-6" aria-labelledby="quick-invites-title">
+  if (!data && !error) return <Loading />;
+  if (!error && !active.length) return null;
+
+  return <section className={error ? 'mb-6' : 'panel mb-6'} aria-labelledby="quick-invites-title">
     <h2 id="quick-invites-title" className="mb-2 flex items-center gap-2">
       <Zap size={18} className="text-primary" aria-hidden="true" />Quick invites
       {refreshing && <Spinner />}
     </h2>
     {error ? <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>
-      : data && (active.length ? <ul className="grid gap-2">
-        {active.map(row => <li className="panel meetup-row" key={row.id}>
+      : <ul className="divide-y divide-border">
+        {active.map(row => <li className="py-2 first:pt-0 last:pb-0" key={row.id}>
           <Link className="meetup-link" to={`${path}/${row.id}`}>
             <span className="min-w-0 break-words">
               <strong className="block">{row.title}</strong>
@@ -72,7 +75,7 @@ export function AnyoneFree() {
             <ChevronRight size={17} aria-hidden="true" className="ml-auto shrink-0 text-muted" />
           </Link>
         </li>)}
-      </ul> : <p className="text-sm text-muted">No open invitations.</p>)}
+      </ul>}
   </section>;
 }
 
