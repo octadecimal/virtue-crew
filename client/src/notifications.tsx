@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { requestError, requireJson, useAction, type ApiRequest } from './api';
+import { chatSoundsEnabled, chatSoundsKey, previewChatSound } from './chat-sounds';
 import { isAndroid, nativeResume } from './native';
 import { loadAndroidPreferences, loadNativeNotificationStatus, saveAndroidPreference, saveAndroidTiming } from './native-notifications';
 import { automaticDialogBlockers, Button, Feedback, Field, Setting, Spinner } from './ui';
@@ -349,7 +350,46 @@ export function useNotifications(api: ApiRequest, memberId: number, showSaveSucc
   };
 }
 
-export function NotificationSettings({ notifications, title, disabled }: { notifications: ReturnType<typeof useNotifications>; title?: boolean; disabled?: boolean }) {
+function ChatSoundsSetting({ disabled, showSaveSuccess }: { disabled?: boolean; showSaveSuccess: (message: string) => void }) {
+  const [checked, setChecked] = useState(chatSoundsEnabled);
+  const [previewError, setPreviewError] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === chatSoundsKey || event.key === null) setChecked(chatSoundsEnabled());
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
+
+  return <>
+    <Setting title="Chat sounds"
+      description={isAndroid
+        ? 'Hear new messages while the app is open. Android handles sound for enabled chat notifications. Allow notifications and sound in Android settings.'
+        : 'Play a sound while the site is open, including in a background tab. When the site is closed or suspended, allow chat notifications on this device and check your system sound settings.'}
+      checked={checked} disabled={disabled} onCheckedChange={enabled => {
+        try {
+          localStorage.setItem(chatSoundsKey, enabled ? 'on' : 'off');
+          setChecked(enabled);
+          setError('');
+          showSaveSuccess(enabled ? 'Chat sounds turned on.' : 'Chat sounds turned off.');
+        } catch {
+          setError('Could not save chat sounds on this device. Try again.');
+        }
+      }} />
+    <Button variant="quiet" disabled={disabled} onClick={() => {
+      setPreviewError('');
+      void previewChatSound().catch(() => setPreviewError('Could not play the sound. Check your browser audio settings and try again.'));
+    }}>Play sound</Button>
+    {previewError && <p className="text-sm text-error" role="alert">{previewError}</p>}
+    {error && <p className="text-sm text-error" role="alert">{error}</p>}
+  </>;
+}
+
+export function NotificationSettings({ notifications, title, disabled, showSaveSuccess }: {
+  notifications: ReturnType<typeof useNotifications>; title?: boolean; disabled?: boolean;
+  showSaveSuccess?: (message: string) => void;
+}) {
   const { categories, setCategory, changedPreference, feedbackCategory, action, unavailable, loadError, loading, retry, retrying,
     permissionWarning, canDisableUnavailable, timing, timingAction, pendingTiming, saveTiming, quiet, times, quietError, timesError,
     checkinEnabled, scheduleFailed, saveSchedule, timingDirty, editTiming } = notifications;
@@ -418,6 +458,7 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
               disabled={controlsDisabled || Boolean(unavailable)} />
             {title && category === feedbackCategory && <Feedback action={action} className="empty:mt-0 empty:min-h-0" />}
           </Fragment>)}
+          {name === 'Chat' && showSaveSuccess && <ChatSoundsSetting disabled={disabled} showSaveSuccess={showSaveSuccess} />}
           {name === 'Daily Check-in' && <div role="group" aria-label="Check-in Times" aria-busy={Boolean(pendingTiming?.checkinTimes && !scheduleFailed) || undefined} className="space-y-2">
             <p className="relative pr-6 text-[13px] font-semibold">Check-in Times
               {pendingTiming?.checkinTimes && !scheduleFailed && <Spinner className="absolute inset-y-0 right-0 my-auto" />}

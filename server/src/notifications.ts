@@ -23,6 +23,7 @@ export interface NotificationPayload {
   body: string;
   url: string;
   tag: string;
+  soundId?: string;
 }
 
 const hour = 60 * 60 * 1000;
@@ -248,25 +249,25 @@ export async function queueNotification(
 }
 
 export async function queueGlobalChatNotification(db: EntityManager, memberId: number, actorId: number, messageId: number,
-  mentioned: boolean, announcement: 0 | 1) {
+  mentioned: boolean, announcement: 0 | 1, soundId?: string) {
   const notifyMention = mentioned && !await isBlocked(db, memberId, actorId);
   const source = { actorId, peerId: null, announcement };
   const url = announcement ? '/chat/announcements' : '/chat';
   const body = announcement ? 'Open Announcements to catch up.' : 'Open Crew chat to catch up.';
   if (notifyMention) {
-    await queueChatMention(db, memberId, actorId, messageId, announcement);
+    await queueChatMention(db, memberId, actorId, messageId, announcement, soundId);
   }
   return queueNotification(db, memberId, announcement ? 'announcements' : 'crew', {
     title: announcement ? 'New announcement' : 'New Crew chat activity', body, url,
-    tag: announcement ? `announcement-${messageId}` : 'crew-chat',
+    tag: announcement ? `announcement-${messageId}` : 'crew-chat', soundId,
   }, undefined, notifyMention ? 'mention' : null, source);
 }
 
-export function queueChatMention(db: EntityManager, memberId: number, actorId: number, messageId: number, announcement: 0 | 1) {
+export function queueChatMention(db: EntityManager, memberId: number, actorId: number, messageId: number, announcement: 0 | 1, soundId?: string) {
   return queueNotification(db, memberId, 'mention', {
     title: announcement ? 'New Announcements mention' : 'New Crew chat mention',
     body: announcement ? 'Open Announcements to catch up.' : 'Open Crew chat to catch up.',
-    url: announcement ? '/chat/announcements' : '/chat', tag: `mention-${messageId}`,
+    url: announcement ? '/chat/announcements' : '/chat', tag: `mention-${messageId}`, soundId,
   }, undefined, null, { actorId, peerId: null, announcement });
 }
 
@@ -438,6 +439,22 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
 
   get nativeAvailable() {
     return Boolean(this.fcm);
+  }
+
+  async nativeChatDestinations(db: EntityManager, messageId: number, soundId: string) {
+    if (!this.nativeAvailable) return new Set<string>();
+    // Snapshot the device jobs before the dispatcher can deliver or remove them.
+    const rows = await db.query<{ id: number; session_hash: string; category: string; chat_peer_id: number | null }[]>(`
+      SELECT j.id, p.session_hash, j.category, j.chat_peer_id FROM push_jobs j JOIN push_subscriptions p ON p.id = j.subscription_id
+      WHERE p.transport = 'fcm' AND j.tag IN ('crew-chat', ?, ?, ?) AND json_extract(j.payload, '$.soundId') = ?
+    `, [`direct-${messageId}`, `announcement-${messageId}`, `mention-${messageId}`, soundId]);
+    const sessions = new Set<string>();
+    for (const row of rows) {
+      if (row.category === 'direct' && row.chat_peer_id !== null && this.isDirectFocused(row.session_hash, row.chat_peer_id)) {
+        await db.query('DELETE FROM push_jobs WHERE id = ?', [row.id]);
+      } else sessions.add(row.session_hash);
+    }
+    return sessions;
   }
 
   private deviceParams(now: number) {
@@ -684,7 +701,9 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
           AND ${chatEligible} AND ${spontaneousEligible('?')} AND ${personalReminderEligible} AND NOT ${timingSuppressed}
       `, [...binding, ...match, job.transport, now, ...this.deviceParams(now), now, now]);
       if (this.stopping) return;
-      if (!current || (job.category === 'direct' && job.chat_peer_id != null &&
+      const payload = JSON.parse(job.payload) as NotificationPayload;
+      // New native chat jobs chose their sound owner when queued; later focus must not silence both paths.
+      if (!current || (!(job.transport === 'fcm' && payload.soundId) && job.category === 'direct' && job.chat_peer_id != null &&
         this.isDirectFocused(job.session_hash, job.chat_peer_id))) {
         await db.query('DELETE FROM push_jobs WHERE id = ? AND version = ?', match);
         return;
@@ -695,7 +714,6 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
       if (ttl <= 0) return;
       if (job.transport === 'web') return { expiresAt, response: this.sendWeb(job, keys!, ttl) };
       if (!accessToken || !this.fcm) return { expiresAt, response: Promise.resolve({ status: 0, retryAfter: null } as PushResult) };
-      const payload = JSON.parse(job.payload) as NotificationPayload;
       const response = this.fcm.send(accessToken, job.fcm_token, {
         bindingId: job.binding_id,
         memberId: String(job.member_id),

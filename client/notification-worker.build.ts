@@ -1,11 +1,19 @@
-import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { transformWithEsbuild } from 'vite';
+import { build } from 'vite';
 
 export const notificationWorkerSource = fileURLToPath(new URL('./worker/notification-worker.ts', import.meta.url));
 
 export async function notificationWorkerCode() {
-  const source = await readFile(notificationWorkerSource, 'utf8');
-  const { code } = await transformWithEsbuild(source, notificationWorkerSource, { loader: 'ts', target: 'es2022' });
-  return code;
+  const result = await build({
+    configFile: false, logLevel: 'silent', publicDir: false,
+    build: {
+      target: 'es2022', write: false, minify: false,
+      lib: { entry: notificationWorkerSource, name: 'NotificationWorker', formats: ['iife'] },
+    },
+  });
+  const output = Array.isArray(result) ? result[0] : result;
+  if (!output || !('output' in output) || output.output[0]?.type !== 'chunk') {
+    throw new Error('Expected a single bundled notification worker.');
+  }
+  return output.output[0].code;
 }
