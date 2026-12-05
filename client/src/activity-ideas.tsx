@@ -136,7 +136,7 @@ function IdeaCard({ idea, refresh, disabled }: { idea: ActivityIdea; refresh: ()
     </p>
     {open && idea.volunteerName && <p className="mt-2">{idea.volunteerName} offered to organize.</p>}
     <div className="mt-3 flex flex-wrap items-center gap-2">
-      {open && <Button variant="quiet" aria-pressed={idea.interested} disabled={locked}
+      {open && <Button variant={idea.interested ? 'primary' : 'quiet'} aria-pressed={idea.interested} disabled={locked}
         pending={action.pending && pending === 'interest'}
         onClick={() => update('interest', idea.interested ? 'Interest removed.' : 'Interest saved.', { interested: !idea.interested })}>
         I’m Interested
