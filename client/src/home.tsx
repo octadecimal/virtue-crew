@@ -91,6 +91,16 @@ export function Home() {
   useMeetupEvents(refresh, member.id);
   useEffect(refresh, [chat.historyRevision, refresh]);
   useEffect(() => {
+    if (!data) return;
+    const now = Date.now();
+    const deadlines = [...data.comingUp, ...data.awaitingReply].map(meetup => meetup.start ?? 0)
+      .concat(data.ideasGainingInterest.map(idea => idea.expiresAt));
+    const nextDeadline = Math.min(...deadlines.filter(time => time > now));
+    if (!Number.isFinite(nextDeadline)) return;
+    const timer = window.setTimeout(refresh, Math.min(nextDeadline - now, 2_147_483_647));
+    return () => window.clearTimeout(timer);
+  }, [data, refresh]);
+  useEffect(() => {
     const events = ['activity-ideas', 'attendance', 'boundaries', 'announcements', 'quick-invites', 'change', 'message', 'reconnect'];
     for (const event of events) chat.updates.addEventListener(event, refresh);
     window.addEventListener('focus', refresh);
@@ -108,7 +118,6 @@ export function Home() {
   const unread = chat.unreadCount ?? 0;
   const reminders = data?.reminders ?? [];
   const feed = data?.feed ?? [];
-  const splitFeed = !desktop && ideas.length > 0 && feed.length > 3;
   const forYou = (awaitingReply.length > 0 || comingUp.length > 0 || reminders.length > 0 || unread > 0) &&
     <section className="panel" aria-labelledby="home-for-you">
       <h2 id="home-for-you" className="mb-2">For you</h2>
@@ -184,7 +193,11 @@ export function Home() {
       {!desktop && forYou}
       <section className="min-w-0" aria-labelledby="home-feed">
         <h2 id="home-feed" className="mb-3">Around the crew</h2>
-        {feed.length > 0 && <ul className="grid gap-3">{(splitFeed ? feed.slice(0, 3) : feed).map(item => <ActivityRow key={item.key} item={item} />)}</ul>}
+        {feed.length > 0 && <ul className="grid gap-3">{feed.flatMap((item, index) => [
+          <ActivityRow key={item.key} item={item} />,
+          ...(!desktop && ideasCard && index === Math.min(2, feed.length - 1)
+            ? [<li key="home-ideas" className="my-3">{ideasCard}</li>] : []),
+        ])}</ul>}
         {data?.feed.length === 0 && <div className="panel">
           <p>It’s quiet around the crew right now.</p>
           <p className="mt-2 flex flex-wrap gap-x-4">
@@ -192,8 +205,7 @@ export function Home() {
             <Link to="/crew" className="text-link">Meet the crew</Link>
           </p>
         </div>}
-        {!desktop && ideasCard && <div className="mt-6">{ideasCard}</div>}
-        {splitFeed && <ul className="mt-6 grid gap-3">{feed.slice(3).map(item => <ActivityRow key={item.key} item={item} />)}</ul>}
+        {!desktop && feed.length === 0 && ideasCard && <div className="mt-6">{ideasCard}</div>}
       </section>
       {desktop && (forYou || ideasCard) && <aside className="grid min-w-0 gap-4" aria-label="Your plans and reminders">
         {forYou}{ideasCard}

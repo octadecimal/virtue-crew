@@ -127,7 +127,7 @@ export class HomeController {
         .sort((a, b) => a.start - b.start || a.meetup.id - b.meetup.id)
         .map(({ meetup }) => meetup);
       const ideasGainingInterest = await db.query<HomeDashboard['ideasGainingInterest']>(`${visibleMembers}
-        SELECT i.id, i.title, COUNT(*) AS interestCount
+        SELECT i.id, i.title, COUNT(*) AS interestCount, i.expires_at AS expiresAt
         FROM activity_ideas i JOIN visible author ON author.id = i.author_id
         JOIN activity_idea_interests r ON r.idea_id = i.id JOIN visible interested ON interested.id = r.member_id
         CROSS JOIN bounds b

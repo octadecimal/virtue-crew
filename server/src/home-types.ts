@@ -27,7 +27,7 @@ export type HomeDashboard = {
   invitation: HomeMeetup | null;
   awaitingReply: HomeMeetup[];
   comingUp: HomeMeetup[];
-  ideasGainingInterest: { id: number; title: string; interestCount: number }[];
+  ideasGainingInterest: { id: number; title: string; interestCount: number; expiresAt: number }[];
   attention: HomeActivity[];
   reminders: { id: number; peerId: number; displayName: string; dueAt: number; note: string }[];
 };

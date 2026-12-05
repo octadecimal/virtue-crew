@@ -840,6 +840,33 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
   await expect(nav.getByRole('link', { name: 'Meetups', exact: true })).toHaveAttribute('aria-current', 'page');
 });
 
+app('Home refreshes time-limited cards without leaving the page', async ({ page, app }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  let replyExpired = false;
+  let ideaExpired = false;
+  await page.route('**/api/home', route => {
+    return route.fulfill({ json: {
+      feed: [], upcoming: [], invitation: null, comingUp: [], attention: [], reminders: [],
+      awaitingReply: !replyExpired ? [{ id: 100, title: 'Starting soon', start: now + 10_000,
+        confirmed: 1, startDate: '2026-12-05', endDate: '2026-12-05', meetingSpot: null, meetupType: 'inPerson' }] : [],
+      ideasGainingInterest: !ideaExpired ? [{ id: 100, title: 'Expiring soon', interestCount: 2, expiresAt: now + 20_000 }] : [],
+    } });
+  });
+  await page.goto(app.origin);
+  await expect(page.getByRole('link', { name: /Starting soon/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Expiring soon/ })).toBeVisible();
+  await page.clock.runFor(1000);
+  replyExpired = true;
+  await page.clock.fastForward(10_001);
+  await expect(page.getByRole('link', { name: /Starting soon/ })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /Expiring soon/ })).toBeVisible();
+  ideaExpired = true;
+  await page.clock.fastForward(10_000);
+  await expect(page.getByRole('region', { name: 'Ideas gaining interest' })).toHaveCount(0);
+});
+
 app('Home surfaces replies and ranked ideas around the full responsive feed', async ({ page, app, appBrowser }) => {
   const { origin } = app;
   const api = `${origin}/api`;
@@ -897,6 +924,14 @@ app('Home surfaces replies and ranked ideas around the full responsive feed', as
   expect((await boundingBox(forYou)).y).toBeLessThan((await boundingBox(feed)).y);
   await expect(ideas).toHaveCount(1);
   await expect(feedItems.getByRole('link')).toHaveText(desktopFeed);
+  const focusedFeedLink = feedItems.nth(3).getByRole('link');
+  await focusedFeedLink.focus();
+  await expect(await page.request.put(`${api}/activity-ideas/${ideaId}/interest`, { data: { interested: false } })).toBeOK();
+  await expect(ideas).toHaveCount(0);
+  await expect(focusedFeedLink).toBeFocused();
+  await expect(await page.request.put(`${api}/activity-ideas/${ideaId}/interest`, { data: { interested: true } })).toBeOK();
+  await expect(ideas).toHaveCount(1);
+  await expect(focusedFeedLink).toBeFocused();
   expect((await boundingBox(feedItems.nth(2))).y).toBeLessThan((await boundingBox(ideas)).y);
   expect((await boundingBox(feedItems.nth(3))).y).toBeGreaterThan((await boundingBox(ideas)).y);
   await expect.poll(() => viewer.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
