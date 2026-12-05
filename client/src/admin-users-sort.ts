@@ -29,7 +29,7 @@ export const notificationColumns = Object.entries({
   rsvp: ['RSVPs', 'RSVPs for meetups I organize'],
   reminder: ['Reminders', 'Starting-soon reminders'],
   checkin: ['Check-ins', 'Daily check-in reminders'],
-} satisfies Record<NotificationCategory, [label: string, title: string]>);
+} satisfies Record<Exclude<NotificationCategory, 'connection-reminder'>, [label: string, title: string]>);
 
 type SortValue = string | number | boolean | null;
 export type SortDirection = 'ascending' | 'descending';

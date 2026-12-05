@@ -1,5 +1,34 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 
+export class ConnectionReminders1760000000036 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE connection_reminders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      owner_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      peer_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      due_at INTEGER NOT NULL,
+      note TEXT NOT NULL DEFAULT '' CHECK (length(note) <= 240),
+      processed INTEGER NOT NULL DEFAULT 0,
+      CHECK (owner_id <> peer_id),
+      UNIQUE (owner_id, peer_id)
+    )`);
+    await db.query('CREATE INDEX connection_reminders_by_peer ON connection_reminders(peer_id)');
+    await db.query('CREATE INDEX connection_reminders_due ON connection_reminders(due_at) WHERE processed = 0');
+    await db.query('ALTER TABLE push_jobs ADD COLUMN connection_reminder_id INTEGER REFERENCES connection_reminders(id) ON DELETE CASCADE');
+    await db.query('CREATE INDEX push_jobs_by_connection_reminder ON push_jobs(connection_reminder_id) WHERE connection_reminder_id IS NOT NULL');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query("DELETE FROM push_jobs WHERE category = 'connection-reminder'");
+    await db.query(`UPDATE push_subscriptions SET categories = (
+      SELECT json_group_array(value) FROM json_each(categories) WHERE value <> 'connection-reminder'
+    ) WHERE EXISTS (SELECT 1 FROM json_each(categories) WHERE value = 'connection-reminder')`);
+    await db.query('DROP INDEX push_jobs_by_connection_reminder');
+    await db.query('ALTER TABLE push_jobs DROP COLUMN connection_reminder_id');
+    await db.query('DROP TABLE connection_reminders');
+  }
+}
+
 export class ActivityIdeas1760000000034 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query(`

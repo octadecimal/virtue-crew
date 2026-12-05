@@ -7,6 +7,7 @@ import { createHash, ECDH, randomUUID } from 'node:crypto';
 import type { EntityManager } from 'typeorm';
 import { generateRequestDetails, generateVAPIDKeys, type VapidKeys } from 'web-push';
 import { Accounts, sessionHash } from './auth';
+import { personalReminderEligible, settleConnectionReminders } from './connection-reminders';
 import { Database } from './database';
 import { configuredFcm, pushRequestTimeout, type PushResult } from './fcm';
 import { flag, object } from './input';
@@ -14,7 +15,7 @@ import { blockedPair, isBlocked } from './member-boundaries';
 import { rootUsername } from './root-admin';
 import { clockMinute, day, legacyTimeZone, localClockMinute, minute, optionalTimeZone, wallMinute } from './schedule';
 
-const categories = ['direct', 'crew', 'announcements', 'mention', 'reaction', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin'] as const;
+const categories = ['direct', 'crew', 'announcements', 'mention', 'reaction', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin', 'connection-reminder'] as const;
 export type NotificationCategory = typeof categories[number];
 type JobCategory = NotificationCategory | 'test';
 export interface NotificationPayload {
@@ -399,7 +400,7 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
   async memberNotificationStatus(db: EntityManager) {
     const rows = await db.query<{ member_id: number; device_count: number; categories: string }[]>(`
       SELECT p.member_id, COUNT(DISTINCT p.id) AS device_count,
-        json_group_array(DISTINCT preference.value) AS categories
+        json_group_array(DISTINCT preference.value) FILTER (WHERE preference.value <> 'connection-reminder') AS categories
       ${deviceJoins}
       CROSS JOIN json_each(p.categories) preference
       WHERE ${eligibleDevice} AND ${optedInCategory}
@@ -482,6 +483,7 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
         [now, maxAttempts, now]);
       await this.queueCheckin(tx, now);
       await this.expandReminders(tx, now);
+      await settleConnectionReminders(tx, now);
       await this.discardSuppressed(tx, now);
     }));
     const results = await Promise.allSettled(Array.from({ length: 4 }, () => this.drain()));
@@ -560,6 +562,7 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
     // Consume a due slot under the old settings before a change can make it eligible again.
     await this.queueCheckin(db, now, device.id);
     await this.expandReminders(db, now, device.id);
+    await settleConnectionReminders(db, now);
     await this.discardSuppressed(db, now, device.id);
     if (first !== device.checkin_first || second !== device.checkin_second) {
       const localNow = wallMinute(now, device.time_zone);
@@ -630,7 +633,7 @@ export class Notifications implements OnApplicationBootstrap, OnModuleDestroy {
           (p.fcm_token IS ? AND p.binding_id IS ?) AS matching_binding
         ${deviceJoins} JOIN push_jobs j ON j.subscription_id = p.id AND j.member_id = p.member_id
         WHERE j.id = ? AND j.version = ? AND p.transport = ? AND j.expires_at > ? AND ${eligibleJob}
-          AND ${chatEligible} AND NOT ${timingSuppressed}
+          AND ${chatEligible} AND ${personalReminderEligible} AND NOT ${timingSuppressed}
       `, [...binding, ...match, job.transport, now, ...this.deviceParams(now), now]);
       if (this.stopping) return;
       const payload = JSON.parse(job.payload) as NotificationPayload;
@@ -777,6 +780,7 @@ export class NotificationController {
       const [previous] = await db.query<Device[]>(
         "SELECT * FROM push_subscriptions WHERE transport = 'web' AND session_hash = ? AND member_id = ?", [hash, member.id],
       );
+      await settleConnectionReminders(db, Date.now());
       const selected = selectedCategories(previous, category, enabled);
       if (!selected.length) {
         await db.query("DELETE FROM push_subscriptions WHERE transport = 'web' AND session_hash = ? AND member_id = ?", [hash, member.id]);
@@ -834,6 +838,7 @@ export class NotificationController {
       const hash = sessionHash(request);
       const device = await nativeDevice(db, hash);
       if (device?.binding_id !== body.bindingId) throw new ConflictException('The Android notification registration changed.');
+      await settleConnectionReminders(db, Date.now());
       const selected = selectedCategories(device, category, enabled);
       if (!selected.length) {
         if (device) await db.query('DELETE FROM push_subscriptions WHERE id = ?', [device.id]);
@@ -864,6 +869,7 @@ export class NotificationController {
       const body = object(raw);
       const device = await nativeDevice(db, sessionHash(request));
       if (!device || device.binding_id !== body.bindingId) throw new ConflictException('The Android notification registration changed.');
+      if (body.timeZone !== undefined && body.timeZone !== device.time_zone) await settleConnectionReminders(db, Date.now());
       return this.nativeResponse(await updateNativeDevice(db, device, registrationToken(body.token), optionalTimeZone(body.timeZone)));
     }, { transaction: true });
   }

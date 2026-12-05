@@ -29,6 +29,9 @@ const groups = [
   ['Daily Check-in', [
     ['checkin', 'Daily check-in reminders', 'Two reminders to check in with your crew each day.'],
   ]],
+  ['Personal', [
+    ['connection-reminder', 'Personal connection reminders', 'When a private reminder you set is due.'],
+  ]],
 ] as const;
 
 export type NotificationCategory = typeof groups[number][1][number][0];
