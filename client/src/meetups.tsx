@@ -878,9 +878,9 @@ export function RsvpTotals({ title, tally }: { title: string; tally: RsvpCounts 
   </div>;
 }
 
-export function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inlineReply, compact = Boolean(inlineReply), pending, onSaved }: {
+export function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inlineReply, compact = Boolean(inlineReply), pending, onSaved, tally }: {
   meetup: MeetupSummary; resource: MeetupResource; inlineReply?: InlineReply; compact?: boolean;
-  pending?: State<boolean | undefined>; onSaved?: (answer: Rsvp | null) => void;
+  pending?: State<boolean | undefined>; onSaved?: (answer: Rsvp | null) => void; tally?: RsvpCounts;
 }) {
   const { api, showSaveSuccess } = useOutletContext<AppContext>();
   const action = useAction(inlineReply?.state);
@@ -890,6 +890,7 @@ export function RsvpControls({ meetup, resource: { refresh, refreshing, error },
   const busy = Boolean(pending?.get()) || action.pending || refreshing;
   const blocked = busy || Boolean(error);
   const reply = rsvpOptions.find(([value]) => value === meetup.rsvp)?.[1];
+  const counts = tally && { yes: tally.canMakeIt, maybe: tally.maybe, no: tally.cantMakeIt };
 
   useLayoutEffect(() => {
     const group = options.current;
@@ -932,8 +933,10 @@ export function RsvpControls({ meetup, resource: { refresh, refreshing, error },
       aria-busy={busy}>
       {rsvpOptions.map(([answer, label, className, path]) => <Button key={answer} value={answer} variant={compact ? 'rsvp-option' : 'rsvp-detail-option'}
         className={className} aria-label={compact ? label : undefined} title={compact ? label : undefined} aria-pressed={meetup.rsvp === answer}
+        aria-description={counts ? `${counts[answer]} RSVPs` : undefined}
         aria-disabled={blocked} pending={action.pending && pendingReply === answer} onClick={() => respond(answer)}>
         <RsvpIcon answer={answer} path={path} />
+        {counts && <span className="text-xs tabular-nums">{counts[answer]}</span>}
         {!compact && label}
       </Button>)}
     </div>

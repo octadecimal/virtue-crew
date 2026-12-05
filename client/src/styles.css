@@ -1289,7 +1289,7 @@
   }
 
   .chat-meetup-card :is(.rsvp-option, .rsvp-count) {
-    @apply h-[28px] min-h-[28px] w-full min-w-0;
+    @apply h-[28px] min-h-[28px] w-full min-w-0 gap-1;
   }
 
   .rsvp-count {

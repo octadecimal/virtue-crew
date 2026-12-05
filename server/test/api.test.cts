@@ -248,12 +248,18 @@ test('meetup attending lists expose only sanitized names for the organizer and a
     const organizerSummary = await summary(admin);
     assert.deepEqual('rsvpTally' in organizerSummary ? organizerSummary.rsvpTally : undefined, { canMakeIt: 2, maybe: 1, cantMakeIt: 1 });
     const viewer = (await register(call, await invite(call, admin), 'attendance-viewer')).cookie;
-    assert.equal(Object.hasOwn(await summary(viewer), 'rsvpTally'), false);
+    const memberSummary = await summary(viewer);
+    assert.deepEqual('rsvpTally' in memberSummary ? memberSummary.rsvpTally : undefined,
+      { canMakeIt: 2, maybe: 1, cantMakeIt: 1 });
+    assert.equal(Object.hasOwn(memberSummary, 'attendees'), false);
+    assert.equal(Object.hasOwn(memberSummary, 'awaitingReply'), false);
     await db.run(sql => sql.query('UPDATE meetups SET confirmed_start = proposed_start WHERE id = ?', [meetup.id]));
     const confirmedSummary = await summary(admin);
     assert.deepEqual('rsvpTally' in confirmedSummary ? confirmedSummary.rsvpTally : undefined,
       { canMakeIt: 2, maybe: 1, cantMakeIt: 1 });
-    assert.equal(Object.hasOwn(await summary(viewer), 'rsvpTally'), false);
+    const confirmedMemberSummary = await summary(viewer);
+    assert.deepEqual('rsvpTally' in confirmedMemberSummary ? confirmedMemberSummary.rsvpTally : undefined,
+      { canMakeIt: 2, maybe: 1, cantMakeIt: 1 });
     assert.deepEqual(await attending(), { yes: [{ displayName: 'Crew member' }, { displayName: 'Crew member' }, { id: 2, displayName: 'Zulu' }], maybe: [{ displayName: 'Crew member' }], no: [{ displayName: 'Crew member' }] });
     const visible = (await call(path, { cookie: viewer })).data;
     assert.deepEqual(visible.attendees, await attending());
@@ -261,6 +267,7 @@ test('meetup attending lists expose only sanitized names for the organizer and a
     await db.run(sql => sql.query('UPDATE meetups SET confirmed_start = NULL WHERE id = ?', [meetup.id]));
     t.mock.timers.setTime(Date.parse('2027-01-01T21:00:00Z'));
     assert.equal(Object.hasOwn(await summary(admin), 'rsvpTally'), false);
+    assert.equal(Object.hasOwn(await summary(viewer), 'rsvpTally'), false);
   } finally {
     await db.onApplicationShutdown();
   }
@@ -2953,9 +2960,10 @@ test('meetup change streams require an active session and only send meetup IDs',
     assert.deepEqual(await organizerReader.read(), createdEvent);
     const rsvp = () => call(`${path}/rsvp`, { method: 'POST', cookie: peer, body: { answer: 'yes', proposalVersion: 1 } });
     assert.equal((await rsvp()).status, 204);
+    assert.deepEqual(await reader.read(), createdEvent);
     assert.deepEqual(await organizerReader.read(), createdEvent);
     assert.equal((await rsvp()).status, 204);
-    const next = await create('Broadcast after the private RSVP event');
+    const next = await create('Broadcast after the RSVP event');
     assert.equal(next.status, 201);
     const nextEvent = { value: `data: ${next.data.id}\n\n`, done: false };
     assert.deepEqual(await reader.read(), nextEvent);
