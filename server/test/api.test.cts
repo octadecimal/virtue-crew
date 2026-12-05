@@ -1424,7 +1424,8 @@ test('upgrading chat and released databases applies only their missing migration
   const pollsAndAnnouncementsRelease = [...pollsRelease, chatAnnouncements, pollVisibility];
   const combinedRelease = [...androidTiming, chatPolls, chatAnnouncements, pollVisibility];
   const sobrietyRelease = [...combinedRelease, 'SobrietyMilestones1760000000030'];
-  const current = [...sobrietyRelease, 'MeetupAttendancePrivacy1760000000031'];
+  const attendanceRelease = [...sobrietyRelease, 'MeetupAttendancePrivacy1760000000031'];
+  const current = [...attendanceRelease, 'MemberAvailabilityExceptions1760000000032'];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -1432,7 +1433,7 @@ test('upgrading chat and released databases applies only their missing migration
     [...released, joinNotices, activity, mentions, photos, reactions], [...released, joinNotices, activity, lastActive], masterMigrations.slice(0, -1), masterMigrations,
     recent, scheduleRelease, chatRepliesRelease, preview, deviceCheckinRelease, masterRelease, featurePreview,
     boundariesRelease, timingRelease, announcementRelease, androidPreview, androidTiming, androidRelease,
-    pollsRelease, pollVisibilityRelease, pollsAndAnnouncementsRelease, combinedRelease, sobrietyRelease, current,
+    pollsRelease, pollVisibilityRelease, pollsAndAnnouncementsRelease, combinedRelease, sobrietyRelease, attendanceRelease, current,
     [...activityRelease, legacyReminders]]) {
     const missing = current.filter(name => !applied.includes(name));
     const hasLegacyReminders = applied.includes(legacyReminders);
@@ -5979,4 +5980,119 @@ test('demo cleanup and account deletion preserve report evidence until 90 days a
   try {
     assert.deepEqual(await reopened.run(tx => tx.query('SELECT id FROM message_reports')), []);
   } finally { await reopened.onApplicationShutdown(); }
+});
+
+test('one-time exceptions persist independently, stay private, and expire from storage', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-03-09T07:30:00.000Z') });
+  const { call, admin, path } = await fixture(t);
+  const peer = (await register(call, await invite(call, admin), 'exception-peer')).cookie;
+  const window = { start: '2026-03-09T07:00:00.000Z', end: '2026-03-12T09:00:00.000Z' };
+  const created = await call('/me/availability-exceptions', { method: 'POST', cookie: peer, body: window });
+  assert.equal(created.status, 201);
+  assert.deepEqual(await call('/me/availability-exceptions', { cookie: admin }).then(r => r.data), []);
+  const list = (await call('/me/availability-exceptions', { cookie: peer })).data as { id: number; start: string; end: string }[];
+  assert.equal(list.length, 1);
+  assert.deepEqual(list[0], { id: list[0].id, ...window });
+  assert.equal((await call(`/me/availability-exceptions/${list[0].id}`, { method: 'DELETE', cookie: admin })).status, 404);
+  assert.equal((await call('/me/availability', { method: 'PUT', cookie: peer, body: { windows: [], weekly: [] } })).status, 204);
+  assert.deepEqual((await call('/me/availability-exceptions', { cookie: peer })).data, list);
+  for (const body of [{ start: window.end, end: window.start }, { start: window.end, end: window.end },
+    { start: 'invalid', end: window.end }, { start: '2026-03-01T01:00Z', end: '2026-03-02T01:00Z' }]) {
+    assert.equal((await call('/me/availability-exceptions', { method: 'POST', cookie: peer, body })).status, 400);
+  }
+  assert.equal((await call(`/me/availability-exceptions/${list[0].id}`, { method: 'DELETE', cookie: peer })).status, 204);
+  assert.deepEqual((await call('/me/availability-exceptions', { cookie: peer })).data, []);
+  await call('/me/availability-exceptions', { method: 'POST', cookie: peer, body: window });
+  t.mock.timers.setTime(Date.parse(window.end));
+  assert.deepEqual((await call('/me/availability-exceptions', { cookie: peer })).data, []);
+  const database = await openDatabase(path);
+  try {
+    assert.deepEqual(await database.run(db => db.query('SELECT * FROM member_availability_exceptions')), []);
+  } finally {
+    await database.onApplicationShutdown();
+  }
+});
+
+test('one-time exceptions subtract weekly and specific hours for chat, suggestions, and proposal fits', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-03-09T08:00:00.000Z') });
+  const { call, admin, path } = await fixture(t);
+  const peer = (await register(call, await invite(call, admin), 'unblocked-peer')).cookie;
+  const hours = {
+    windows: [{ start: '2026-03-09T09:00:00.000Z', end: '2026-03-09T18:00:00.000Z' }],
+    weekly: [{ days: [1], start: '09:00', end: '17:00', exceptions: [] }], homeTimeZone: 'UTC',
+  };
+  for (const cookie of [admin, peer]) {
+    assert.equal((await call('/me/availability', { method: 'PUT', cookie, body: hours })).status, 204);
+    await call('/me', { method: 'PATCH', cookie, body: { shareChat: true } });
+  }
+  for (const [start, end] of [['10:00', '11:00'], ['10:30', '12:00']]) {
+    assert.equal((await call('/me/availability-exceptions', { method: 'POST', cookie: admin,
+      body: { start: `2026-03-09T${start}:00.000Z`, end: `2026-03-09T${end}:00.000Z` } })).status, 201);
+  }
+  const { activeAvailability, availableMembers, fullDurationMembers, meetupSuggestions }:
+    typeof import('../src/availability.js') = require('../dist/availability.js');
+  const database = await openDatabase(path);
+  try {
+    await database.run(async db => {
+      const members = await db.query<{ id: number; weekly_availability: string; home_time_zone: string }[]>(
+        'SELECT id, weekly_availability, home_time_zone FROM members ORDER BY id');
+      const bounds = { start: Date.parse('2026-03-09T09:00Z'), end: Date.parse('2026-03-09T18:00Z') };
+      const schedules = await activeAvailability(db, members, bounds);
+      const range = (start: string, end: string) => ({ start: Date.parse(`2026-03-09T${start}Z`), end: Date.parse(`2026-03-09T${end}Z`) });
+      assert.deepEqual([...availableMembers(schedules, range('10:00', '12:00'))], [2]);
+      for (const window of [range('09:00', '10:00'), range('12:00', '18:00')]) {
+        assert.deepEqual([...fullDurationMembers(schedules, window)], [1, 2]);
+      }
+      assert.deepEqual([...fullDurationMembers(schedules, range('09:00', '18:00'))], [2]);
+      assert.deepEqual([...availableMembers(schedules, range('10:00', '10:00'))], []);
+      const proposals = [range('09:00', '10:00'), range('10:00', '11:00'), range('12:00', '18:00')]
+        .map((window, id) => ({ ...window, id }));
+      assert.deepEqual([...await proposalScheduleFits(db, members[0], proposals)], [[0, true], [1, false], [2, true]]);
+      const suggestions = await meetupSuggestions(schedules, bounds, 1, 60 * minute, Date.now(), 2);
+      assert.deepEqual(suggestions.map(suggestion => suggestion.start), [
+        '2026-03-09T09:00:00.000Z', '2026-03-09T12:00:00.000Z', '2026-03-09T13:00:00.000Z',
+      ]);
+      // Reusing the original schedules must not lose or extend windows during subtraction.
+      assert.deepEqual([...fullDurationMembers(schedules, range('09:00', '10:00'))], [1, 2]);
+    });
+  } finally {
+    await database.onApplicationShutdown();
+  }
+  t.mock.timers.setTime(Date.parse('2026-03-09T10:30Z'));
+  const crew = (await call('/crew', { cookie: peer })).data;
+  assert.equal(required(crew.find(member => member.id === 1)).availableToChat, false);
+  assert.equal(required(crew.find(member => member.id === 2)).availableToChat, true);
+});
+
+test('one-time exceptions are pruned on startup and every minute without deleting future ranges', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-03-09T08:00:00.000Z') });
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-exception-cleanup-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'crew.sqlite');
+  const first = await openDatabase(path);
+  const now = Date.now();
+  try {
+    await first.run(async db => {
+      await db.query("INSERT INTO members(username, display_name, password_hash) VALUES ('cleanup', 'Cleanup', '')");
+      await db.query('INSERT INTO member_availability_exceptions(member_id, start, end) VALUES (1, ?, ?), (1, ?, ?)',
+        [now - 1000, now, now, now + 120_000]);
+    });
+  } finally {
+    await first.onApplicationShutdown();
+  }
+  const reopened = await openDatabase(path);
+  try {
+    assert.deepEqual(await reopened.run(db => db.query('SELECT start, end FROM member_availability_exceptions')),
+      [{ start: now, end: now + 120_000 }]);
+    reopened.onApplicationBootstrap();
+    await reopened.run(db => db.query('INSERT INTO member_availability_exceptions(member_id, start, end) VALUES (1, ?, ?)',
+      [now, now + 60_000]));
+    t.mock.timers.tick(60_000);
+    assert.deepEqual(await reopened.run(db => db.query('SELECT start, end FROM member_availability_exceptions')),
+      [{ start: now, end: now + 120_000 }]);
+    await reopened.run(db => db.query('DELETE FROM members WHERE id = 1'));
+    assert.deepEqual(await reopened.run(db => db.query('SELECT * FROM member_availability_exceptions')), []);
+  } finally {
+    await reopened.onApplicationShutdown();
+  }
 });

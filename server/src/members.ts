@@ -5,7 +5,7 @@ import {
 import type { Request, Response } from 'express';
 import type { EntityManager } from 'typeorm';
 import { moderationReason, recordActivity, removalReason, searchActivity } from './admin-activity';
-import { activeAvailability, availableMembers, parseWeekly, parseWindows, partitionWeeklyRules } from './availability';
+import { activeAvailability, availableMembers, parseWeekly, parseWindows, partitionWeeklyRules, pruneAvailabilityExceptions } from './availability';
 import { Accounts, cookieName, cookieOptions, type ContactAudience, type LinkKind, type Member } from './auth';
 import { ChatNotices } from './chat';
 import { newToken, tokenHash } from './credentials';
@@ -455,6 +455,39 @@ export class MemberController {
         homeTimeZone: member.home_time_zone ?? legacyTimeZone,
       };
     });
+  }
+
+  @Get('me/availability-exceptions')
+  availabilityExceptions(@Req() request: Request) {
+    return this.accounts.asMember(request, async (db, member) => {
+      await pruneAvailabilityExceptions(db);
+      const rows = await db.query<(Window & { id: number })[]>(`
+        SELECT id, start, end FROM member_availability_exceptions WHERE member_id = ? ORDER BY start, end, id
+      `, [member.id]);
+      return rows.map(({ id, ...window }) => ({ id, ...isoWindow(window) }));
+    });
+  }
+
+  @Post('me/availability-exceptions')
+  addAvailabilityException(@Req() request: Request, @Body() raw: unknown) {
+    return this.accounts.asMember(request, async (db, member) => {
+      const [window] = parseWindows([raw]);
+      if (window.end <= Date.now()) throw new BadRequestException('Choose an exception that has not ended.');
+      const [row] = await db.query<{ id: number }[]>(`
+        INSERT INTO member_availability_exceptions(member_id, start, end) VALUES (?, ?, ?) RETURNING id
+      `, [member.id, window.start, window.end]);
+      return { id: row.id, ...isoWindow(window) };
+    }, { transaction: true });
+  }
+
+  @Delete('me/availability-exceptions/:id')
+  @HttpCode(204)
+  deleteAvailabilityException(@Req() request: Request, @Param('id') exceptionId: string) {
+    return this.accounts.asMember(request, async (db, member) => {
+      const [deleted] = await db.query('DELETE FROM member_availability_exceptions WHERE id = ? AND member_id = ? RETURNING id',
+        [id(exceptionId), member.id]);
+      if (!deleted) throw new NotFoundException('Exception not found.');
+    }, { transaction: true });
   }
 
   @Put('me/contact-grants/:memberId/:field')

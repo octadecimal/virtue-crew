@@ -150,7 +150,8 @@ export async function removeSeededData(db: EntityManager) {
     SELECT m.id, m.username, m.seed_access_edited, m.seed_password, m.password_hash, m.seed_fields,
       m.weekly_availability, m.seed_weekly_rules,
       m.seed_profile_edited OR EXISTS (SELECT 1 FROM member_photos p WHERE p.member_id = m.id) AS profile,
-      m.seed_weekly_edited OR EXISTS (SELECT 1 FROM member_availability a WHERE a.member_id = m.id) AS availability,
+      m.seed_weekly_edited OR EXISTS (SELECT 1 FROM member_availability a WHERE a.member_id = m.id)
+        OR EXISTS (SELECT 1 FROM member_availability_exceptions e WHERE e.member_id = m.id) AS availability,
       EXISTS (SELECT 1 FROM meetups WHERE organizer_id = m.id) AS meetups,
       EXISTS (SELECT 1 FROM meetup_rsvps WHERE member_id = m.id) AS replies,
       EXISTS (SELECT 1 FROM chat_messages WHERE sender_id = m.id OR member_low = m.id OR member_high = m.id) AS messages,

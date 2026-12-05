@@ -3,10 +3,11 @@ import { mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { DataSource, type EntityManager } from 'typeorm';
 import { normalizeActivityName, pruneActivity } from './admin-activity';
+import { pruneAvailabilityExceptions } from './availability';
 import { pruneMessageReports } from './message-reports';
 import { backfillMentionHandles } from './mention-handles';
 import {
-  InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
+  InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002, MemberAvailabilityExceptions1760000000032,
   MemberLastLogin1760000000003, MemberProfileEdited1760000000004, MeetupSpot1760000000005,
   MemberEmail1760000000005, MemberPhoto1760000000006, MemberEmailSharing1760000000006,
   MemberAboutMe1760000000007,
@@ -27,6 +28,7 @@ import { inQuietHours } from './schedule';
 export class Database implements OnApplicationBootstrap, OnApplicationShutdown {
   private pending = Promise.resolve();
   private activityCleanup?: NodeJS.Timeout;
+  private availabilityCleanup?: NodeJS.Timeout;
 
   constructor(private readonly source: DataSource, readonly rootCredential?: RootCredential) {}
 
@@ -38,6 +40,10 @@ export class Database implements OnApplicationBootstrap, OnApplicationShutdown {
   }
 
   onApplicationBootstrap() {
+    this.availabilityCleanup = setInterval(() => {
+      void this.run(pruneAvailabilityExceptions).catch(() => console.error('Availability exception cleanup failed.'));
+    }, 60 * 1000);
+    this.availabilityCleanup.unref();
     this.activityCleanup = setInterval(() => {
       void this.run(pruneActivity).catch(() => console.error('Admin activity cleanup failed.'));
       void this.run(pruneMessageReports).catch(() => console.error('Message report cleanup failed.'));
@@ -47,6 +53,7 @@ export class Database implements OnApplicationBootstrap, OnApplicationShutdown {
 
   onApplicationShutdown() {
     clearInterval(this.activityCleanup);
+    clearInterval(this.availabilityCleanup);
     return this.run(() => this.source.destroy());
   }
 }
@@ -63,7 +70,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       db.function('in_quiet_hours', { deterministic: true }, inQuietHours);
     },
     migrations: [
-      InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
+      InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002, MemberAvailabilityExceptions1760000000032,
       MemberLastLogin1760000000003, MemberProfileEdited1760000000004, MeetupSpot1760000000005,
       // Email preview DBs already record these names. TypeORM keys migrations by name.
       MemberEmail1760000000005, MemberPhoto1760000000006, MemberEmailSharing1760000000006,
@@ -91,6 +98,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
     });
     await pruneActivity(source.manager);
     await pruneMessageReports(source.manager);
+    await pruneAvailabilityExceptions(source.manager);
     return new Database(source, rootCredential);
   } catch (error) {
     await source.destroy();
