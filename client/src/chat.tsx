@@ -16,7 +16,7 @@ import { ModerationReason, reportEvidence } from './moderation';
 import { pushUnavailable } from './notifications';
 import { useReminderDismissal } from './reminders';
 import { InstallReminder, useInstallReminder } from './install-reminder';
-import { photoPrefix, photoTypes } from './profile-photo';
+import { photoTypes } from './profile-photo';
 import { dateRange, localTimestamp } from './time.ts';
 import { Avatar, Button, ConfirmAction, Feedback, Loading, openDialogs, RequestError, Spinner, useSaveToast } from './ui';
 
@@ -1376,7 +1376,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     try {
       // A send can finish after leaving the thread. Only clear the draft that was sent.
       await api(path, { method: 'POST', signal: sendSignal, body: {
-        body, photo: photo?.url.slice(photoPrefix.length), replyToId: target, clientId: attempt.clientId,
+        body, photo: photo?.url.split(',')[1], replyToId: target, clientId: attempt.clientId,
       } });
       if (sendSignal.aborted) return;
       setSendError('');
@@ -2014,17 +2014,26 @@ async function prepareChatPhoto(file: File) {
   try {
     if (bitmap.width * bitmap.height > 48_000_000) throw new Error('Choose a photo with 48 megapixels or less.');
     const canvas = document.createElement('canvas');
-    const context = canvas.getContext('2d', { alpha: false });
+    const context = canvas.getContext('2d', { alpha: true });
     if (!context) throw new Error('This photo could not be resized.');
-    for (const max of [1200, 900, 675, 500]) {
+    let type = 'image/webp';
+    for (const max of [1200, 900, 675, 500, 250, 125, 100]) {
+      if (max < 500 && type !== 'image/png') break;
       const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
       canvas.width = Math.max(1, Math.round(bitmap.width * scale));
       canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height);
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       for (const quality of [0.82, 0.6, 0.4]) {
-        const result = canvas.toDataURL('image/jpeg', quality);
-        if (result.startsWith(photoPrefix) && result.length - photoPrefix.length <= 65536) return result;
+        let result = canvas.toDataURL(type, quality);
+        if (type === 'image/webp' && result.startsWith('data:image/png;')) {
+          // Safari falls back to PNG; opaque photos can still use JPEG compression.
+          const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+          type = pixels.some((value, index) => index % 4 === 3 && value < 255) ? 'image/png' : 'image/jpeg';
+          result = canvas.toDataURL(type, quality);
+        }
+        const prefix = `data:${type};base64,`;
+        if (result.startsWith(prefix) && result.length - prefix.length <= 65536) return result;
+        if (type === 'image/png') break;
       }
     }
     throw new Error('This photo could not be compressed. Choose another file.');

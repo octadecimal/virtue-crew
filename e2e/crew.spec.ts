@@ -3244,6 +3244,44 @@ app('chat keeps a pending photo selection through session verification', async (
   await expect(page.getByAltText('Photo to send')).toHaveCount(0);
 });
 
+for (const pngFallback of [false, true]) app(`chat uploads preserve transparency${pngFallback ? ' without WebP encoding' : ''}`, async ({ app, page, context }) => {
+  await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${app.origin}/chat`);
+  if (pngFallback) await page.evaluate(() => {
+    const encode = HTMLCanvasElement.prototype.toDataURL;
+    HTMLCanvasElement.prototype.toDataURL = function (type, quality) {
+      return encode.call(this, type === 'image/webp' ? 'image/png' : type, quality);
+    };
+  });
+  for (const transparent of [true, false]) {
+    const data = await page.evaluate(alpha => {
+      const canvas = document.createElement('canvas'); canvas.width = 60; canvas.height = 20;
+      const context = canvas.getContext('2d')!;
+      context.fillStyle = 'red'; context.fillRect(40, 0, 20, 20);
+      context.fillStyle = alpha ? 'rgba(255, 0, 0, 0.5)' : 'red'; context.fillRect(20, 0, 20, 20);
+      if (!alpha) context.fillRect(0, 0, 20, 20);
+      return canvas.toDataURL('image/png').split(',')[1];
+    }, transparent);
+    await page.locator('input[type=file]').setInputFiles({ name: 'alpha.png', mimeType: 'image/png', buffer: Buffer.from(data, 'base64') });
+    const draft = page.getByAltText('Photo to send');
+    await expect(draft).toBeVisible();
+    if (pngFallback) await expect(draft).toHaveAttribute('src', new RegExp(`^data:image/${transparent ? 'png' : 'jpeg'};base64,`));
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(draft).toHaveCount(0);
+    const stored = page.getByRole('button', { name: 'View photo' }).last().locator('img');
+    await expect(stored).toBeVisible();
+    const alphas = await stored.evaluate(async element => {
+      const image = element as HTMLImageElement;
+      await image.decode();
+      const canvas = document.createElement('canvas'); canvas.width = 60; canvas.height = 20;
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      return [10, 30, 50].map(x => context.getImageData(x, 10, 1, 1).data[3]);
+    });
+    expect(alphas).toEqual(transparent ? [0, 128, 255] : [255, 255, 255]);
+  }
+});
+
 app('chat photos can be removed and viewed without overflow', async ({ app, page, context }) => {
   await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.setViewportSize({ width: 390, height: 700 });
