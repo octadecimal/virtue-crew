@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { meetupDescriptionMaxLength } from './meetup-limits';
 
 export function object(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -17,6 +18,10 @@ export function trimmed(value: unknown, label: string, max: number, min = 1) {
 
 export function displayName(value: unknown) {
   return trimmed(value, 'Display name', 80);
+}
+
+export function optionalDescription(value: unknown) {
+  return value == null ? null : trimmed(value, 'Description', meetupDescriptionMaxLength, 0) || null;
 }
 
 export function username(value: unknown) {

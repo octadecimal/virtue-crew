@@ -772,6 +772,7 @@ export class AdminController {
           JSON.stringify(seedFields.filter(field => !roleChanged || field !== 'is_admin')), member.id],
       );
       if (!active) {
+        await db.query('UPDATE activity_ideas SET volunteer_id = NULL WHERE volunteer_id = ?', [member.id]);
         await db.query('UPDATE meetup_rsvps SET chat_notice_due_at = NULL WHERE member_id = ? AND chat_notice_due_at IS NOT NULL', [member.id]);
         await db.query(`DELETE FROM push_jobs WHERE actor_id = ? AND
           (category IN ('direct', 'mention', 'reaction') OR spontaneous_id IS NOT NULL)`, [member.id]);

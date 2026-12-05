@@ -18,6 +18,7 @@ import { FreeTime } from './free-time';
 import { MemberReminder } from './member-reminder';
 import { Meetup, Meetups, NewMeetup } from './meetups';
 import { NewSpontaneous, Spontaneous } from './spontaneous';
+import { ActivityIdeas, SuggestActivity } from './activity-ideas';
 import { isAndroid, nativeResume, openExternalAnchor } from './native';
 import {
   clearNativeNotifications, consumeNativeNotificationTap, listenForNotificationTap, nativeNotificationSession,
@@ -114,6 +115,8 @@ function App() {
       <Route element={<Protected member={member} setMember={setMember} api={api} />}>
         <Route index element={<Meetups />} />
         <Route path="/meetups" element={<Meetups />} />
+        <Route path="/meetups/ideas" element={<ActivityIdeas />} />
+        <Route path="/meetups/ideas/new" element={<SuggestActivity />} />
         <Route path="/meetups/new" element={<NewMeetup />} />
         <Route path="/meetups/anyone-free/new" element={<NewSpontaneous />} />
         <Route path="/meetups/anyone-free/:id" element={<Spontaneous />} />

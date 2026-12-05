@@ -1,4 +1,36 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
+
+export class ActivityIdeas1760000000034 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`
+      CREATE TABLE activity_ideas (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        author_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+        title TEXT NOT NULL,
+        description TEXT,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        volunteer_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+        closed_at INTEGER,
+        closed_reason TEXT CHECK (closed_reason IN ('closed', 'converted')),
+        meetup_id INTEGER UNIQUE REFERENCES meetups(id) ON DELETE SET NULL
+      )
+    `);
+    await db.query(`
+      CREATE TABLE activity_idea_interests (
+        idea_id INTEGER NOT NULL REFERENCES activity_ideas(id) ON DELETE CASCADE,
+        member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        PRIMARY KEY (idea_id, member_id)
+      )
+    `);
+    await db.query('CREATE INDEX activity_idea_interests_member ON activity_idea_interests(member_id)');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE activity_idea_interests');
+    await db.query('DROP TABLE activity_ideas');
+  }
+}
 import { backfillMentionHandles } from './mention-handles';
 import { rootUsername } from './root-admin';
 import { formatMeetupTime, legacyTimeZone, minute, wallMinute } from './schedule';
@@ -1070,6 +1102,25 @@ export class ChatAttendanceNotices1760000000033 implements MigrationInterface {
     await db.query('DROP TABLE chat_attendance_notices');
     await db.query('DROP INDEX meetup_rsvps_chat_due');
     await db.query('ALTER TABLE meetup_rsvps DROP COLUMN chat_notice_due_at');
+  }
+}
+
+export class MeetupFeedback1760000000034 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE meetup_feedback (
+      meetup_id INTEGER NOT NULL REFERENCES meetups(id) ON DELETE CASCADE,
+      author_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      worked_well TEXT NOT NULL,
+      could_improve TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (meetup_id, author_id)
+    )`);
+    await db.query('CREATE INDEX meetup_feedback_author ON meetup_feedback(author_id)');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE meetup_feedback');
   }
 }
 export { SpontaneousInvitations1760000000034 } from './migrations/spontaneous';

@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs';
 import type { IncomingHttpHeaders } from 'node:http';
 import { extname, join, resolve } from 'node:path';
 import { Accounts, AuthController } from './auth';
+import { ActivityIdeaController } from './activity-ideas';
 import { ChatController, ChatNotices } from './chat';
 import { Database, openDatabase } from './database';
 import { AdminController, MemberController } from './members';
@@ -28,7 +29,7 @@ class HealthController {
 
 @Module({
   controllers: [HealthController, AuthController, AdminController, MemberController, MeetupController, ChatController,
-    NotificationController, SpontaneousController],
+    NotificationController, SpontaneousController, ActivityIdeaController],
   providers: [Accounts, ChatNotices, Notifications],
 })
 class AppModule {}
