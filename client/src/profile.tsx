@@ -201,7 +201,7 @@ export function Profile() {
             {tab === 'about' ? (
               <div className="grid gap-6">
                 <section className="panel" aria-labelledby="profile-about-heading">
-                  <h2 id="profile-about-heading" className="mb-4 flex items-center gap-2 text-base font-semibold"><UserRound aria-hidden="true" className="size-4 text-primary" />Your profile</h2>
+                  <h2 id="profile-about-heading" className="mb-4 flex items-center gap-2 text-base font-semibold"><UserRound aria-hidden="true" className="size-4 text-primary" />Profile details</h2>
                   <div className="profile-fields">
                     <ProfilePhotoPicker displayName={form.displayName.get()} savedPhoto={member.photoUrl}
                       draftPhoto={draftPhoto} setDraftPhoto={setDraftPhoto} photoAction={photoAction} disabled={photoBusy} />

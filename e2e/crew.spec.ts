@@ -4869,9 +4869,24 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   ]);
   expect(rerunBox.y).toBeGreaterThan(signOutBox.y + signOutBox.height);
   expect(deleteBox.y).toBeGreaterThan(rerunBox.y + rerunBox.height);
-  for (const actionBox of [signOutBox, rerunBox, deleteBox]) {
-    expect(actionBox.x).toBeCloseTo(footerBox.x, 0);
-    expect(actionBox.width).toBeCloseTo(footerBox.width, 0);
+  for (const action of [signOut, rerun, deleteAccount]) {
+    const { card, content, button } = await action.evaluate(element => {
+      const panel = element.closest('section')!;
+      const rect = panel.getBoundingClientRect();
+      const style = getComputedStyle(panel);
+      const left = parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+      const right = parseFloat(style.borderRightWidth) + parseFloat(style.paddingRight);
+      const actionRect = element.getBoundingClientRect();
+      return {
+        card: { x: rect.x, width: rect.width },
+        content: { x: rect.x + left, width: rect.width - left - right },
+        button: { x: actionRect.x, width: actionRect.width },
+      };
+    });
+    expect(card.x).toBeCloseTo(footerBox.x, 0);
+    expect(card.width).toBeCloseTo(footerBox.width, 0);
+    expect(button.x).toBeCloseTo(content.x, 0);
+    expect(button.width).toBeCloseTo(content.width, 0);
   }
   expect(footerBox.x + footerBox.width).toBeLessThanOrEqual(320);
   await open();
