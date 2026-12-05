@@ -34,9 +34,13 @@ function subscription(token: string, path = 'wp') {
 async function seed(db: InstanceType<typeof Database>, ids = [1, 2]) {
   const tokens = ids.map(() => newToken());
   await db.run(async tx => {
+    const columns = await tx.query<{ name: string }[]>('PRAGMA table_info(members)');
     for (const [i, id] of ids.entries()) {
       await tx.query('INSERT INTO members(id, username, password_hash, display_name) VALUES (?, ?, ?, ?)',
         [id, `member-${id}`, '', `Member ${id}`]);
+      if (columns.some(column => column.name === 'accepted_terms_version')) {
+        await tx.query('UPDATE members SET accepted_terms_version = ?, terms_accepted_at = 1 WHERE id = ?', ['2026-12-04', id]);
+      }
       await tx.query('INSERT INTO sessions(token_hash, member_id, expires_at) VALUES (?, ?, ?)',
         [tokenHash(tokens[i]), id, Date.now() + 3_600_000]);
     }

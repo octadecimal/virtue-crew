@@ -7,6 +7,7 @@ import type { AppContext } from './app-types';
 import { unreadLabel } from './chat';
 import { myRemindersPath } from './connection-reminders';
 import { useMeetupEvents } from './meetups';
+import { LegalFooter } from './legal-footer';
 import { dateRange, localTimestamp } from './time';
 import { Intro, Loading, RequestError } from './ui';
 
@@ -132,5 +133,6 @@ export function Home() {
         </div>}
       </section>
     </div>
+    <LegalFooter />
   </>;
 }

@@ -33,6 +33,7 @@ export interface Member {
   setupOnNextOpen: boolean;
   setupNamePending: boolean;
   setupSkippedFreeTime: boolean;
+  acceptedTermsVersion: string | null;
 }
 
 export type BlockState = { blocked?: boolean; blockedByYou?: boolean };
