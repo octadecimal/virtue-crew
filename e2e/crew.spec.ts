@@ -2872,9 +2872,8 @@ app('Crew Chat restores a hidden attendance notice before the oldest visible mes
   const later = chat.getByText('Later Crew message', { exact: true });
   const notice = chat.locator('.chat-join-notice').filter({ hasText: 'is attending' });
   await setActive(false);
-  const loadedEmpty = page.waitForResponse(`${api}/chat/crew/messages`);
   await page.goto(`${origin}/chat`);
-  expect(await (await loadedEmpty).json()).toEqual([]);
+  await expect(chat.getByText('No messages yet.', { exact: true })).toBeVisible();
   await setActive(true);
   await expect(notice).toHaveText(`Dylan is attending ${title}!`);
 
