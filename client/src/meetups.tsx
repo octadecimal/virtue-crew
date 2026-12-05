@@ -546,7 +546,7 @@ function MeetupDraft({ source, meetAgain }: { source?: MeetupDetails; meetAgain?
       <form ref={formElement} className="grid gap-4" onSubmit={event => event.preventDefault()}
         data-release-editing={editing || undefined}>
         <MeetupFields form={form} disabled={action.pending || Boolean(choice)} />
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className={`grid gap-3${weekly ? ' sm:grid-cols-2' : ''}`}>
           <Field as="select" label="Repeat" value={weekly ? 'weekly' : 'none'} disabled={action.pending || Boolean(choice)}
             onChange={event => setWeekly(event.target.value === 'weekly')}>
             <option value="none">Does not repeat</option>
