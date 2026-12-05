@@ -29,15 +29,6 @@ export function signInDestination(params: URLSearchParams | null | undefined, me
   return destination ?? (member.hasEditedProfile ? '/' : '/profile');
 }
 
-export function setupDestination(params: URLSearchParams) {
-  const to = protectedDestination(params.get('next'));
-  if (!to || /^\/(?:setup|meetups)\/?(?:[?#]|$)/i.test(to) || /^\/meetups\/0+\/?(?:[?#]|$)/i.test(to)) return null;
-  return {
-    to,
-    isMeetup: /^\/meetups\/[0-9]+\/?(?:[?#]|$)/i.test(to),
-  };
-}
-
 export function revealNavigationLink(link: HTMLElement) {
   const nav = link.parentElement;
   if (!nav) return;
