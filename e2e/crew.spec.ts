@@ -8748,6 +8748,7 @@ app('activity ideas lead from private interest to a separate meetup RSVP on mobi
   await expect(page.getByText(welcomeNote, { exact: true })).toBeVisible();
   const yes = page.getByRole('group', { name: 'Can you make it?' }).getByRole('button', { name: 'Yes', exact: true });
   await expect(yes).toHaveAttribute('aria-pressed', 'false');
+  await expect(yes).toBeEnabled();
   await yes.press('Enter');
   await expect(yes).toHaveAttribute('aria-pressed', 'true');
 });
