@@ -134,9 +134,9 @@ test('private meetup feedback enforces access, eligibility and lifecycle at the 
   assert.equal(status, 201);
   const route = `/meetups/${meetup.id}` as const;
   const feedback = `${route}/feedback`;
-  const body = { ownerId: author.id, workedWell: '  Private notes <b>in plain text</b>  ', attended: true };
+  const body = { ownerId: author.id, workedWell: '  Private notes <b>in plain text</b>  ', attended: true, proposalVersion: 2 };
   const save = (cookie: Session = author.cookie, data: unknown = body) => call(feedback, { method: 'POST', cookie, body: data });
-  const edit = (cookie: Session, ownerId: number) => call(feedback, { method: 'PATCH', cookie, body: { ownerId, couldImprove: 'More seats' } });
+  const edit = (cookie: Session, ownerId: number) => call(feedback, { method: 'PATCH', cookie, body: { ownerId, couldImprove: 'More seats', proposalVersion: 2 } });
   const remove = (cookie: Session, ownerId: number) => call(feedback, { method: 'DELETE', cookie, body: { ownerId } });
   const read = (cookie: Session) => call(feedback, { cookie });
   const db = await openDatabase(path);
@@ -153,6 +153,8 @@ test('private meetup feedback enforces access, eligibility and lifecycle at the 
     assert.equal((await save()).status, 409, 'a proposed time never qualifies');
     await db.run(sql => sql.query('UPDATE meetups SET confirmed_start = proposed_start WHERE id = ?', [meetup.id]));
     assert.equal((await save()).status, 409, 'one millisecond before the end');
+    assert.deepEqual((await read(organizer.cookie)).data, { role: 'pending', retryAfterMs: 1 }, 'fast device clocks can retry at the server end boundary');
+    assert.equal((await read(peer.cookie)).status, 404, 'the pending response is private too');
     t.mock.timers.setTime(end);
     assert.equal((await save()).status, 403, 'a stale Yes does not qualify');
     const rsvp = (answer: string) => db.run(sql => sql.query(
@@ -161,6 +163,7 @@ test('private meetup feedback enforces access, eligibility and lifecycle at the 
     assert.equal((await save()).status, 403);
     assert.equal((await save(peer.cookie, { ...body, ownerId: peer.id })).status, 403, 'no RSVP does not qualify');
     await rsvp('maybe');
+    assert.equal((await save(author.cookie, { ...body, proposalVersion: 1 })).status, 409, 'a form for an older occurrence cannot submit to this one');
     assert.equal((await save(peer.cookie)).status, 409, 'the signed-in account must match');
     for (const invalid of [{ attended: undefined }, { attended: false }, { attended: 'true' },
       { workedWell: '  ' }, { workedWell: 12 }, { workedWell: 'x'.repeat(2001) },

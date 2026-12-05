@@ -578,7 +578,7 @@ function MeetupPage({ id }: { id?: string }) {
         </div>
         <Feedback action={copyLink} className="mt-4 w-full empty:hidden" />
       </div>
-      {completed && <MeetupFeedback path={path} organizer={meetup.organizerName}
+      {completed && <MeetupFeedback key={meetup.proposalVersion} path={path} organizer={meetup.organizerName} proposalVersion={meetup.proposalVersion}
         expected={isOrganizer || meetup.rsvp === 'yes' || meetup.rsvp === 'maybe'} />}
       {attendees && <section className="mt-6" aria-labelledby="meetup-responses-title">
         <h2 id="meetup-responses-title">Crew responses</h2>

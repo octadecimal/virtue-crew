@@ -543,6 +543,7 @@ app('completed meetup feedback is named, editable, removable and private', async
   await expect(await page.request.post(`${api}${path}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
   app.completeMeetup(id);
 
+  await attendee.route(`${api}${path}/feedback`, route => route.fulfill({ json: { role: 'pending', retryAfterMs: 150 } }), { times: 1 });
   await attendee.goto(origin + path);
   const form = attendee.getByRole('region', { name: 'Private feedback', exact: true });
   await expect(form.getByText('Shared with Jordan Host, the organizer')).toBeVisible();

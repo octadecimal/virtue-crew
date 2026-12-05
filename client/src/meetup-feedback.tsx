@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { meetupFeedbackMaxLength } from '../../server/src/meetup-limits.ts';
 import { requireJson, useAction, useResource, type RequestOptions } from './api';
@@ -10,7 +10,7 @@ type Entry = {
   authorId: number; authorName: string; workedWell: string; couldImprove: string; createdAt: string; updatedAt: string;
 };
 type AttendeeFeedback = { role: 'attendee'; entry: Entry | null; canWrite: boolean; blocked: boolean };
-type FeedbackView = AttendeeFeedback | { role: 'organizer'; entries: Entry[] };
+type FeedbackView = AttendeeFeedback | { role: 'organizer'; entries: Entry[] } | { role: 'pending'; retryAfterMs: number };
 
 const prompts = [['workedWell', 'What worked well?'], ['couldImprove', 'What could improve?']] as const;
 const emptyDraft = { workedWell: '', couldImprove: '' };
@@ -28,16 +28,22 @@ function Answers({ entry }: { entry: Entry }) {
   </>;
 }
 
-export function MeetupFeedback({ path, organizer, expected }: { path: string; organizer: string; expected: boolean }) {
+export function MeetupFeedback({ path, organizer, expected, proposalVersion }: { path: string; organizer: string; expected: boolean; proposalVersion: number }) {
   const { api, member } = useOutletContext<AppContext>();
   const read = useCallback((path: string, options: RequestOptions) => api<FeedbackView>(path, {
     ...options, headers: { 'X-Meetup-Feedback-Member-Id': String(member.id) },
   }), [api, member.id]);
   const { data, error, errorStatus, refresh, refreshing } = useResource(`${path}/feedback`, read);
+  useEffect(() => {
+    if (data?.role !== 'pending' || error) return;
+    const timer = window.setTimeout(refresh, Math.min(2_147_483_647, data.retryAfterMs + 100));
+    return () => window.clearTimeout(timer);
+  }, [data, error, refresh]);
   if (errorStatus === 404) return null;
   if (error) return expected && <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>;
   if (!data) return expected && <div className="mt-5"><Loading /></div>;
-  if (data.role === 'attendee') return <AttendeeSection path={`${path}/feedback`} organizer={organizer} initial={data} />;
+  if (data.role === 'pending') return <p className="hint mt-5">Private feedback opens when the meetup ends.</p>;
+  if (data.role === 'attendee') return <AttendeeSection path={`${path}/feedback`} organizer={organizer} initial={data} proposalVersion={proposalVersion} />;
   return <section className="panel mt-5" aria-labelledby="private-feedback-title">
     <h2 id="private-feedback-title">Private feedback ({data.entries.length})</h2>
     <p className="subtitle mt-1">Each entry is visible only to you and its author.</p>
@@ -50,7 +56,7 @@ export function MeetupFeedback({ path, organizer, expected }: { path: string; or
   </section>;
 }
 
-function AttendeeSection({ path, organizer, initial }: { path: string; organizer: string; initial: AttendeeFeedback }) {
+function AttendeeSection({ path, organizer, initial, proposalVersion }: { path: string; organizer: string; initial: AttendeeFeedback; proposalVersion: number }) {
   const { api, member, showSaveSuccess } = useOutletContext<AppContext>();
   const [entry, setEntry] = useState(initial.entry);
   const [editing, setEditing] = useState(false);
@@ -74,7 +80,7 @@ function AttendeeSection({ path, organizer, initial }: { path: string; organizer
     if (!canSubmit) return;
     action.run(async () => {
       const saved = requireJson(await api<Entry>(path, {
-        method: entry ? 'PATCH' : 'POST', body: { ownerId: member.id, ...draft, ...(!entry && { attended }) },
+        method: entry ? 'PATCH' : 'POST', body: { ownerId: member.id, proposalVersion, ...draft, ...(!entry && { attended }) },
       }));
       nextFocus.current = entry ? 'edit' : 'heading';
       setEntry(saved);

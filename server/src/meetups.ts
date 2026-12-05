@@ -720,7 +720,12 @@ export class MeetupController implements OnModuleDestroy {
         throw new ConflictException('Your signed-in account changed. Reload to continue.');
       }
       const meetup = await findMeetup(db, meetupId);
-      if (!feedbackAvailable(meetup)) throw new NotFoundException(feedbackNotFound);
+      if (!feedbackAvailable(meetup)) {
+        if (meetup.confirmed_start === null || (meetup.organizer_id !== member.id && !await hasFeedbackRsvp(db, meetup, member.id))) {
+          throw new NotFoundException(feedbackNotFound);
+        }
+        return { role: 'pending' as const, retryAfterMs: Math.max(0, meetup.confirmed_start + meetup.duration_minutes * minute - Date.now()) };
+      }
       if (meetup.organizer_id === member.id) {
         return { role: 'organizer' as const, entries: await feedbackEntries(db, meetup.id) };
       }
@@ -745,8 +750,11 @@ export class MeetupController implements OnModuleDestroy {
   private saveFeedback(request: Request, meetupId: string, raw: unknown, creating: boolean) {
     return this.accounts.asMember(request, async (db, member) => {
       const body = object(raw);
-      requireBoundaryOwner(body, member.id, creating ? ['workedWell', 'couldImprove', 'attended'] : ['workedWell', 'couldImprove']);
+      requireBoundaryOwner(body, member.id, creating ? ['workedWell', 'couldImprove', 'attended', 'proposalVersion'] : ['workedWell', 'couldImprove', 'proposalVersion']);
       const meetup = await findMeetup(db, meetupId);
+      if (proposalVersion(body.proposalVersion) !== meetup.proposal_version) {
+        throw new ConflictException('The meetup time changed. Reload before giving feedback.');
+      }
       if (!feedbackAvailable(meetup)) throw new ConflictException('Private feedback opens after the confirmed meetup ends.');
       if (member.id === meetup.organizer_id || !await hasFeedbackRsvp(db, meetup, member.id)) {
         throw new ForbiddenException('Only attendees with a current Yes or Maybe reply can give private feedback.');
