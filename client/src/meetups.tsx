@@ -3,7 +3,9 @@ import { useHookstate, type State } from '@hookstate/core';
 import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, Check, ChevronRight, HelpCircle, Clock, Copy, Pencil, Plus, Share2, Trash2, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MutableRefObject } from 'react';
 import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
-import { meetupDescriptionMaxLength, virtualMeetupWindow, type MeetupType } from '../../server/src/meetup-limits.ts';
+import {
+  meetupDescriptionMaxLength, meetupWelcomeNoteMaxLength, virtualMeetupWindow, type MeetupType, type WelcomePerson, type WelcomeState,
+} from '../../server/src/meetup-limits.ts';
 import { AddToCalendar } from './add-to-calendar';
 import { activityIdeasPath, MeetupSections, useActivityIdea } from './activity-ideas';
 import { newClientId, requestError, requireJson, useAction, useResource, type ActionStatus, type ApiRequest } from './api';
@@ -14,6 +16,7 @@ import { InstallReminder, useInstallReminder } from './install-reminder';
 import type { Availability } from './free-time';
 import { MeetupFeedback } from './meetup-feedback';
 import { ConfirmModeration } from './moderation';
+import { MeetupWelcome, welcomeNoteLabel } from './meetup-welcome';
 import { isAndroid, nativeResume, openExternal, urls } from './native';
 import { useRandomReminder, useReminderDismissal } from './reminders';
 import { AnyoneFree } from './spontaneous';
@@ -35,7 +38,8 @@ type TimePreview = { total: number; count: number; organizerFits: boolean; impac
 type MeetupSuggestion = { start: string; end: string; count: number; impact?: ScheduleImpact | null };
 type TimeSuggestions = { total: number; responded: number; suggestions: MeetupSuggestion[] };
 type MeetupDetails = MeetupSummary & {
-  description: string | null; canManage: boolean; attendees?: Record<Rsvp, { id?: number; displayName: string }[]>;
+  description: string | null; welcomeNote: string | null; canManage: boolean;
+  attendees?: Record<Rsvp, { id?: number; displayName: string }[]>;
   rsvpTally?: RsvpCounts & { awaitingReply: number };
 };
 type ScheduleSettings = { startDate: string; endDate: string; durationMinutes: number; planningTimeZone: string };
@@ -45,15 +49,19 @@ type MeetupAction = ReturnType<typeof useAction>;
 type ReplyFocus = MutableRefObject<{ meetupId: number; answer: string } | null>;
 type InlineReply = { state: State<ActionStatus | undefined>; focus: ReplyFocus };
 type MeetupForm = {
-  title: string; description: string; meetingSpot: string; meetupType: MeetupType; date: string; durationMinutes: string;
+  title: string; description: string; welcomeNote: string; meetingSpot: string; meetupType: MeetupType; date: string; durationMinutes: string;
 };
 
-function useMeetupResource<T>(id?: string) {
+function useMeetupResource<T>(id?: string, refreshWelcome?: () => void) {
   const { api, member } = useOutletContext<AppContext>();
   const path = id === undefined ? '/meetups' : `/meetups/${encodeURIComponent(id)}`;
   const resource = useResource<T>(path, api);
-  useMeetupEvents(resource.refresh, member.id, id);
-  return { path, ...resource };
+  const refresh = useCallback(() => {
+    resource.refresh();
+    refreshWelcome?.();
+  }, [resource.refresh, refreshWelcome]);
+  useMeetupEvents(refresh, member.id, id);
+  return { path, ...resource, refresh };
 }
 
 export function useMeetupEvents(refresh: () => void, memberId: number, id?: string, enabled = true) {
@@ -175,6 +183,7 @@ export function useMeetupNow(meetups: MeetupSummary | MeetupSummary[] | null) {
     const scheduled = Array.isArray(meetups) ? meetups : [meetups];
     let timer: number;
     function update() {
+      window.clearTimeout(timer);
       const time = Date.now();
       let next = time + 30_000;
       for (const meetup of scheduled) {
@@ -189,7 +198,11 @@ export function useMeetupNow(meetups: MeetupSummary | MeetupSummary[] | null) {
       timer = window.setTimeout(update, next - time);
     }
     update();
-    return () => window.clearTimeout(timer);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', update);
+    };
   }, [meetups]);
   return now;
 }
@@ -431,7 +444,7 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
   const { api, member, showSaveSuccess } = useOutletContext<AppContext>();
   const [planningTimeZone] = useState(member.homeTimeZone);
   const [initial] = useState<MeetupForm>(() => ({
-    title: idea?.title ?? source?.title ?? '', description: idea?.description ?? source?.description ?? '',
+    title: idea?.title ?? source?.title ?? '', description: idea?.description ?? source?.description ?? '', welcomeNote: '',
     meetingSpot: source?.meetingSpot ?? '', meetupType: source?.meetupType ?? 'inPerson',
     date: source || idea ? '' : zonedInput(Date.now(), planningTimeZone).date,
     durationMinutes: String(source?.durationMinutes ?? 60),
@@ -449,11 +462,12 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
   function create(choice: ScheduleChoice) {
     if (idea?.disabled || !formElement.current?.reportValidity()) return;
     action.run(async () => {
-      const { title, description, meetingSpot, meetupType } = form.get({ noproxy: true });
+      const { title, description, meetingSpot, meetupType, welcomeNote } = form.get({ noproxy: true });
       const result = await api<{ id: number }>('/meetups', {
         method: 'POST',
         body: { title: title.trim(), description: description.trim() || null, meetupType,
           meetingSpot: meetupType === 'inPerson' ? meetingSpot.trim() || null : null,
+          ...(welcomeNote.trim() && { welcomeNote: welcomeNote.trim() }),
           ...settings, ...choice, ...(idea && { sourceIdeaId: idea.id }) },
       }).catch(error => {
         idea?.refresh();
@@ -518,6 +532,10 @@ function MeetupFields({ form, disabled, scheduled }: {
       ? <Field label="Location" name="meetingSpot" optional maxLength={200} disabled={disabled} value={form.meetingSpot.get()}
           onChange={(event) => form.meetingSpot.set(event.target.value)} />
       : <p className="hint">A private video link is created when you confirm a time.</p>}
+    <Field as="textarea" label={welcomeNoteLabel} name="welcomeNote" optional rows={4} maxLength={meetupWelcomeNoteMaxLength}
+      hint="Visible to everyone who can open this meetup, including before they RSVP. Keep personal details out of this note."
+      className="resize-y" disabled={disabled} value={form.welcomeNote.get()}
+      onChange={event => form.welcomeNote.set(event.target.value)} />
     {!scheduled && <ScheduleFields date={form.date.get()} duration={form.durationMinutes.get()} disabled={disabled}
       onDate={date => form.date.set(date)} onDuration={duration => form.durationMinutes.set(duration)} />}
   </>;
@@ -550,7 +568,9 @@ function MeetupPage({ id }: { id?: string }) {
   const { api, member, crew, chat, setMember, showSaveSuccess } = useOutletContext<AppContext>();
   const [profile, setProfile] = useState<{ person: { id: number; displayName: string }; trigger: HTMLButtonElement } | null>(null);
   const profileToast = useSaveToast();
-  const resource = useMeetupResource<MeetupDetails>(id);
+  const welcomePath = id ? `/meetups/${encodeURIComponent(id)}/welcome` : null;
+  const welcome = useResource<WelcomeState>(welcomePath, api);
+  const resource = useMeetupResource<MeetupDetails>(id, welcome.refresh);
   const { path, data, error, errorStatus, refresh } = resource;
   const meetup = errorStatus === 404 ? null : data;
   const [sharing, setSharing] = useState(false);
@@ -565,7 +585,17 @@ function MeetupPage({ id }: { id?: string }) {
   const isOrganizer = member.id === meetup?.organizerId;
   const now = useMeetupNow(meetup);
   const completed = !!meetup && meetupHistoryStatus(meetup, now) === 'completed';
+  const started = Boolean(confirmed && Date.parse(confirmed) <= now);
   const replyResource = meetup && canReplyToMeetup(meetup, member.id, now) ? resource : undefined;
+
+  useEffect(() => {
+    if (confirmed && (started || completed)) welcome.refresh();
+  }, [confirmed, started, completed, welcome.refresh]);
+
+  function openProfile(person: WelcomePerson, trigger: HTMLButtonElement) {
+    profileToast.setNotice(null);
+    setProfile({ person, trigger });
+  }
 
   function proposeTime(choice: ScheduleChoice, settings: ScheduleSettings) {
     if (!meetup) return;
@@ -652,6 +682,14 @@ function MeetupPage({ id }: { id?: string }) {
         </div>
         <Feedback action={copyLink} className="mt-4 w-full empty:hidden" />
       </div>
+      {meetup.welcomeNote && <section className="panel mt-5" aria-labelledby="meetup-welcome-note">
+        <h2 id="meetup-welcome-note">{welcomeNoteLabel}</h2>
+        <p className="mt-2 whitespace-pre-wrap break-words">{meetup.welcomeNote}</p>
+      </section>}
+      {welcomePath && confirmed && !completed && meetup.meetupType === 'inPerson' && <MeetupWelcome
+        path={welcomePath} resource={welcome} started={started} proposalVersion={meetup.proposalVersion}
+        meetupRefreshing={resource.refreshing || Boolean(resource.error)} hasNote={Boolean(meetup.welcomeNote)}
+        onProfile={openProfile} />}
       {completed && <MeetupFeedback key={meetup.proposalVersion} path={path} organizer={meetup.organizerName} proposalVersion={meetup.proposalVersion}
         expected={isOrganizer || meetup.rsvp === 'yes' || meetup.rsvp === 'maybe'} />}
       {attendees && <section className="mt-6" aria-labelledby="meetup-responses-title">
@@ -671,10 +709,7 @@ function MeetupPage({ id }: { id?: string }) {
             {attendees[answer].length > 0
               ? <ul className="mt-3 space-y-[4px] text-sm">{attendees[answer].map(({ id, displayName }, index) => <li key={index} className="flex min-h-[28px] items-center break-words">
                   {id === undefined ? displayName : <button type="button" className="text-link min-h-[28px] min-w-0 break-words text-left"
-                    onClick={event => {
-                      profileToast.setNotice(null);
-                      setProfile({ person: { id, displayName }, trigger: event.currentTarget });
-                    }}>{displayName}</button>}
+                    onClick={event => openProfile({ id, displayName }, event.currentTarget)}>{displayName}</button>}
                 </li>)}</ul>
               : <p className="hint mt-3">No replies yet.</p>}
           </div>)}
@@ -797,12 +832,12 @@ function EditMeetup({ api, meetup, path, refresh, completed, onClose }: {
 }) {
   const { showSaveSuccess } = useOutletContext<AppContext>();
   const [original] = useState(() => ({
-    title: meetup.title, description: meetup.description, meetingSpot: meetup.meetingSpot,
+    title: meetup.title, description: meetup.description, meetingSpot: meetup.meetingSpot, welcomeNote: meetup.welcomeNote ?? null,
     meetupType: meetup.meetupType, date: meetup.startDate, durationMinutes: meetup.durationMinutes,
   }));
   const [originalVersion] = useState(meetup.proposalVersion);
   const form = useHookstate({
-    ...original, description: original.description ?? '', meetingSpot: original.meetingSpot ?? '',
+    ...original, description: original.description ?? '', meetingSpot: original.meetingSpot ?? '', welcomeNote: original.welcomeNote ?? '',
     durationMinutes: String(original.durationMinutes),
   });
   const action = useAction();
@@ -823,10 +858,12 @@ function EditMeetup({ api, meetup, path, refresh, completed, onClose }: {
       const values = form.get({ noproxy: true });
       const title = values.title.trim();
       const description = values.description.trim() || null;
+      const welcomeNote = values.welcomeNote.trim() || null;
       const meetingSpot = values.meetupType === 'inPerson' ? values.meetingSpot.trim() || null : null;
       const body = {
         ...(title !== original.title && { title }),
         ...(description !== original.description && { description }),
+        ...(welcomeNote !== original.welcomeNote && { welcomeNote }),
         ...(meetingSpot !== original.meetingSpot && { meetingSpot }),
         ...(typeChanged && { meetupType: values.meetupType }),
         ...(!scheduled && dateChanged && { startDate: values.date, endDate: values.date }),

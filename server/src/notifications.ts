@@ -210,6 +210,7 @@ async function queueDevices(db: EntityManager, job: JobContent, now: number, exc
 export async function queueNotification(
   db: EntityManager, memberId: number, category: NotificationCategory, payload: NotificationPayload, deliverAt?: number,
   excludedCategory: NotificationCategory | null = null, source?: ChatSource | SpontaneousSource,
+  jobLimit?: { tag: string; expiresAt: number },
 ) {
   const now = Date.now();
   const at = deliverAt ?? (now + (category === 'crew' || category === 'rsvp' ? groupWindow : 0));
@@ -222,10 +223,10 @@ export async function queueNotification(
     chat_announcement: chat?.announcement,
     spontaneous_id: spontaneous?.spontaneousId,
     category,
-    tag: payload.tag,
+    tag: jobLimit?.tag ?? payload.tag,
     payload: JSON.stringify({ ...payload, memberId }),
     deliver_at: at,
-    expires_at: Math.min(at + hour, spontaneous?.expiresAt ?? Infinity),
+    expires_at: Math.min(at + hour, spontaneous?.expiresAt ?? Infinity, jobLimit?.expiresAt ?? Infinity),
   };
   if (category !== 'reminder') return queueDevices(db, job, now, excludedCategory);
   if (job.expires_at <= now) return;

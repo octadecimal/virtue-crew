@@ -21,7 +21,7 @@ const groups = [
   ['Meetups', [
     ['invitation', 'Meetup invitations', 'When a new meetup or quick invite is posted for the crew.'],
     ['proposal', 'Meetup times to vote on', 'When you can vote on a new or changed meetup time.'],
-    ['confirmed', 'Confirmed meetup updates', 'When a meetup is confirmed or canceled, its time or meeting spot changes, or a quick invite you’re interested in is canceled.'],
+    ['confirmed', 'Confirmed meetup updates', 'When a meetup is confirmed or canceled, its time or meeting spot changes, you have a welcome update, or a quick invite you’re interested in is canceled.'],
     ['reminder', 'Starting-soon reminders (1 hour)', 'One hour before confirmed meetups you organize or mark as “Yes” or “Maybe”.'],
     ['rsvp', 'RSVPs for meetups I organize', 'When someone adds, changes, or removes an RSVP for a meetup you organize, or adds or withdraws interest in your quick invite.'],
   ]],
