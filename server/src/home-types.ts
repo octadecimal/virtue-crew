@@ -25,6 +25,7 @@ export type HomeDashboard = {
   feed: HomeActivity[];
   upcoming: HomeMeetup[];
   invitation: HomeMeetup | null;
+  comingUp: HomeMeetup[];
   attention: HomeActivity[];
   reminders: { id: number; peerId: number; displayName: string; dueAt: number; note: string }[];
 };
