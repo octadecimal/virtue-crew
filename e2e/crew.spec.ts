@@ -117,6 +117,7 @@ interface AppFixture {
   origin: string;
   restart(): Promise<string>;
   configureRoot(): Promise<string>;
+  completeMeetup(id: number): void;
 }
 
 function docker(args: string[], options?: Omit<ExecFileSyncOptionsWithStringEncoding, 'encoding'>) {
@@ -195,7 +196,18 @@ const withApp = test.extend<{
       const input = `${password}\n`;
       if (container) docker(['exec', '-i', container, 'node', ...args], { input });
       else execFileSync(process.execPath, args, { cwd: appDir, env, input, timeout: 10_000 });
-      await use({ origin, restart: async () => { await stop(); return start(); }, configureRoot: async () => {
+      await use({ origin, restart: async () => { await stop(); return start(); }, completeMeetup: id => {
+        // Move a confirmed meetup into the past in this test's disposable database.
+        const script = `const db = require('better-sqlite3')(process.env.DB_PATH, { fileMustExist: true });
+          const start = Date.now() - 86400000;
+          const date = new Date(start).toISOString().slice(0, 10);
+          const result = db.prepare('UPDATE meetups SET confirmed_start = ?, proposed_start = ?, start_date = ?, end_date = ? WHERE id = ? AND confirmed_start IS NOT NULL')
+            .run(start, start, date, date, Number(process.argv[1]));
+          if (result.changes !== 1) throw new Error('Expected one confirmed meetup');`;
+        const args = ['-e', script, String(id)];
+        if (container) docker(['exec', container, 'node', ...args]);
+        else execFileSync(process.execPath, args, { cwd: appDir, env, timeout: 10_000 });
+      }, configureRoot: async () => {
         if (container) {
           docker(['exec', '-i', container, 'sh', '-c', 'node server/dist/admin.js --root-verifier > /data/root.verifier'], { input });
           env.ROOT_ADMIN_VERIFIER_FILE = '/data/root.verifier';
@@ -508,6 +520,125 @@ async function createViewer(admin: Page | BrowserContext, viewer: Page | Browser
   })).toBeOK();
   await expect(await viewer.request.patch(`${origin}/api/me`, { data: { setupStep: 0 } })).toBeOK();
 }
+
+app('completed meetup feedback is named, editable, removable and private', async ({ app, page, appBrowser }) => {
+  const { origin } = app;
+  const api = `${origin}/api`;
+  await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+  await expect(await page.request.patch(`${api}/me`, { data: { displayName: 'Jordan Host', setupStep: 0 } })).toBeOK();
+  const attendee = await appBrowser.newPage();
+  const outsider = await appBrowser.newPage();
+  await createViewer(page, attendee, origin, 'feedback-attendee', 'Casey Attendee');
+  await createViewer(page, outsider, origin, 'feedback-outsider', 'Other Member');
+  await expect(await attendee.request.patch(`${api}/me`, { data: { showMeetupAttendance: false } })).toBeOK();
+
+  const created = await page.request.post(`${api}/meetups`, { data: {
+    title: 'Coffee at the library', startDate: '2099-01-03', endDate: '2099-01-03', durationMinutes: 60,
+    planningTimeZone: 'UTC', start: '2099-01-03T20:00:00Z', acknowledgeAvailability: true,
+  } });
+  await expect(created).toBeOK();
+  const { id }: { id: number } = await created.json();
+  const path = `/meetups/${id}`;
+  await expect(await attendee.request.post(`${api}${path}/rsvp`, { data: { answer: 'maybe', proposalVersion: 1 } })).toBeOK();
+  await expect(await page.request.post(`${api}${path}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
+  app.completeMeetup(id);
+
+  await attendee.route(`${api}${path}/feedback`, route => route.fulfill({ json: { role: 'pending', retryAfterMs: 150 } }), { times: 1 });
+  await attendee.goto(origin + path);
+  const form = attendee.getByRole('region', { name: 'Private feedback', exact: true });
+  await expect(form.getByText('Shared with Jordan Host, the organizer')).toBeVisible();
+  await expect(form.getByText(/Your name, Casey Attendee, will appear.*even if you hide your name/)).toBeVisible();
+  const answer = form.getByRole('textbox', { name: 'What worked well?' });
+  await expect(answer).toHaveAttribute('maxlength', '2000');
+  await answer.fill('  A quiet spot to talk.  ');
+  const attended = form.getByRole('checkbox', { name: 'I attended this meetup.' });
+  const send = form.getByRole('button', { name: 'Send private feedback' });
+  await expect(attended).not.toBeChecked();
+  await expect(send).toBeDisabled();
+  await attended.check();
+  const releaseFailure = Promise.withResolvers<void>();
+  await attendee.route(`${api}${path}/feedback`, async route => {
+    await releaseFailure.promise;
+    await route.fulfill({ status: 503, json: { message: 'Could not save. Try again.' } });
+  }, { times: 1 });
+  const size = await controlSize(send);
+  try {
+    await send.click();
+    await expect(send).toBeDisabled();
+    await expect(send).toHaveAttribute('aria-busy', 'true');
+    expect(await controlSize(send)).toEqual(size);
+  } finally {
+    releaseFailure.resolve();
+  }
+  await expect(form.getByRole('status')).toHaveText('Could not save. Try again.');
+  await expect(answer).toHaveValue('  A quiet spot to talk.  ');
+  await expect(attended).toBeChecked();
+  await send.click();
+
+  const saved = attendee.getByRole('region', { name: 'Your private feedback' });
+  await expect(saved.getByText('A quiet spot to talk.', { exact: true })).toBeVisible();
+  await expect(saved.getByRole('heading')).toBeFocused();
+  await expect(attendee.getByRole('status').filter({ hasText: 'Private feedback sent.' })).toBeVisible();
+  await page.goto(origin + path);
+  const inbox = page.getByRole('region', { name: 'Private feedback (1)' });
+  await expect(inbox.getByRole('heading', { name: 'Casey Attendee' })).toBeVisible();
+  await expect(inbox.getByText('A quiet spot to talk.', { exact: true })).toBeVisible();
+  await expect(inbox.getByRole('button')).toHaveCount(0);
+  await page.getByRole('link', { name: 'Meet Again', exact: true }).click();
+  await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Coffee at the library');
+  await page.getByLabel('Date', { exact: true }).fill('2099-01-04');
+  await page.getByRole('tab', { name: 'Choose a time' }).click();
+  await page.getByLabel('Start time', { exact: true }).fill('12:00');
+  await page.getByRole('checkbox', { name: 'I’m available for this meetup. Keep my saved free time as is.' }).check();
+  const nextMeetup = page.waitForResponse(response => response.url() === `${api}/meetups` && response.request().method() === 'POST');
+  await page.getByRole('button', { name: 'Propose this time' }).click();
+  const { id: nextId }: { id: number } = await (await nextMeetup).json();
+  await expect(await page.request.post(`${api}/meetups/${nextId}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
+  app.completeMeetup(nextId);
+  await page.goto(`${origin}/meetups/${nextId}`);
+  await expect(page.getByRole('region', { name: 'Private feedback (0)' }).getByText('No feedback yet.')).toBeVisible();
+  await page.goto(origin + path);
+  await expect(inbox.getByText('A quiet spot to talk.', { exact: true })).toBeVisible();
+  await outsider.goto(origin + path);
+  await expect(outsider.getByRole('heading', { name: 'Crew responses' })).toBeVisible();
+  await expect(outsider.getByText(/private feedback|A quiet spot to talk\.|Casey Attendee/i)).toHaveCount(0);
+  expect((await outsider.request.get(`${api}${path}/feedback`)).status()).toBe(404);
+
+  const edit = saved.getByRole('button', { name: 'Edit feedback' });
+  await edit.click();
+  const improvement = saved.getByRole('textbox', { name: 'What could improve?' });
+  await expect(saved.getByRole('textbox', { name: 'What worked well?' })).toBeFocused();
+  await improvement.fill('More seats.');
+  await saved.getByRole('button', { name: 'Cancel' }).click();
+  await expect(edit).toBeFocused();
+  await edit.click();
+  await expect(improvement).toBeEmpty();
+  await improvement.fill('More seats.');
+  await saved.getByRole('button', { name: 'Save changes' }).click();
+  await expect(saved.getByText('More seats.', { exact: true })).toBeVisible();
+  await expect(edit).toBeFocused();
+  await page.reload();
+  await expect(inbox.getByText('More seats.', { exact: true })).toBeVisible();
+  await expect(inbox.getByText(/^Updated /)).toBeVisible();
+
+  await edit.click();
+  await improvement.fill('Discard this draft.');
+  await saved.getByRole('button', { name: 'Cancel' }).click();
+  const remove = saved.getByRole('button', { name: 'Delete feedback' });
+  await remove.click();
+  const confirmation = attendee.getByRole('alertdialog', { name: 'Delete feedback' });
+  await expect(confirmation.getByText(/can’t undo what Jordan Host already read/)).toBeVisible();
+  await confirmation.getByRole('button', { name: 'Cancel' }).click();
+  await expect(remove).toBeFocused();
+  await remove.click();
+  await confirmation.getByRole('button', { name: 'Delete feedback' }).click();
+  await expect(form.getByRole('heading')).toBeFocused();
+  await expect(attended).not.toBeChecked();
+  await expect(answer).toHaveValue('');
+  await expect(form.getByRole('textbox', { name: 'What could improve?' })).toHaveValue('');
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Private feedback (0)' }).getByText('No feedback yet.')).toBeVisible();
+});
 
 app('member reminders stay available after configuration and are acknowledged once', async ({ page, app, appBrowser }) => {
   const admin = await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } });
