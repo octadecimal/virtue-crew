@@ -112,7 +112,7 @@ export function BlockMember({ peerId, state, viewerId, api, refresh, showSaveSuc
   const unblocking = state.blockedByYou;
   const label = unblocking ? 'Unblock' : 'Block';
   return <>
-    <ConfirmAction title={unblocking ? 'Unblock Member?' : 'Block Member?'} action={action} confirmLabel={label}
+    <ConfirmAction title={unblocking ? 'Unblock Member?' : 'Block Member?'} action={action} confirmLabel={label} variant="crew-profile-block"
       description={unblocking
         ? 'Any contact details shared with Everyone become visible again when neither person has a block in place. Selected sharing removed by the block must be set up again.'
         : 'Neither of you will be able to send or edit private messages, add private reactions, or see each other’s contact details and call availability. Blocking removes selected contact sharing and any personal connection reminders between you, including their notes. You can still see your message history and each other’s posts in Crew Chat and Announcements.'}

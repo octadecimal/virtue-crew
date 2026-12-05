@@ -1876,9 +1876,12 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   await page.goto(`${origin}/chat`);
   const history = page.getByRole('log');
   await expect(history.getByText('Today', { exact: true })).toBeVisible();
-  const mentions = history.getByRole('link', { name: '@jordan-kim', exact: true });
+  const mentions = history.getByRole('button', { name: '@jordan-kim', exact: true });
   await expect(mentions).toHaveCount(1);
-  await expect(mentions).toHaveAttribute('href', `/crew/${peerId}`);
+  await mentions.click();
+  const popup = page.getByRole('dialog', { name: 'Jordan Kim', exact: true });
+  await expect(popup.getByRole('link', { name: 'View Full Profile' })).toHaveAttribute('href', `/crew/${peerId}`);
+  await popup.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(history.getByRole('link', { name: 'https://example.test/(@jordan-kim)', exact: true })).toHaveAttribute('href', 'https://example.test/(@jordan-kim)');
   const external = history.getByRole('link', { name: 'https://example.test/a?q=2', exact: true });
   await expect(external).toHaveAttribute('href', 'https://example.test/a?q=2');
@@ -4089,7 +4092,7 @@ app('Crew Chat keeps the mention list inside a short mobile chat panel', async (
   }
 });
 
-app('Crew Chat completes mentions at the caret and links to the mentioned profile', async ({ app, page, context, appBrowser: browser }) => {
+app('Crew Chat completes mentions at the caret and opens the mentioned member’s profile popup', async ({ app, page, context, appBrowser: browser }) => {
   const { origin } = app;
   const peerContext = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 700 } });
   try {
@@ -4160,17 +4163,28 @@ app('Crew Chat completes mentions at the caret and links to the mentioned profil
     await expect(draft).toBeFocused();
     await draft.press('Enter');
     const history = page.getByRole('log');
-    const link = history.getByRole('link', { name: mention, exact: true });
-    await expect(link).toHaveAttribute('href', `/crew/${peer.id}`);
+    await expect(history.getByText(mention, { exact: true })).toBeVisible();
     await expect(history.getByText('@all', { exact: true })).toBeVisible();
+    await expect(history.getByRole('button', { name: '@all', exact: true })).toHaveCount(0);
     await draft.fill(`Typed directly: ${mention}. Login text: @${peerLogin}`);
     await draft.press('Enter');
     const typed = history.getByRole('listitem').filter({ hasText: 'Typed directly:' });
-    const typedLink = typed.getByRole('link', { name: mention, exact: true });
-    await expect(typedLink).toHaveAttribute('href', `/crew/${peer.id}`);
+    const typedMention = typed.getByText(mention, { exact: true });
     await expect(typed).toContainText(`@${peerLogin}`);
-    await expect(typed.getByRole('link')).toHaveCount(1);
-    await typedLink.click();
+    await expect(typed.getByRole('button', { name: `@${peerLogin}`, exact: true })).toHaveCount(0);
+    await typedMention.press('Enter');
+    const popup = page.getByRole('dialog', { name: 'Jördän & Co', exact: true });
+    const close = popup.getByRole('button', { name: 'Close', exact: true });
+    const fullProfile = popup.getByRole('link', { name: 'View Full Profile' });
+    await expect(popup).toBeVisible();
+    await expect(page).toHaveURL(`${origin}/chat`);
+    await expect(close).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(popup).toBeHidden();
+    await expect(typedMention).toBeFocused();
+    await typedMention.click();
+    await fullProfile.click();
+    await expect(page).toHaveURL(`${origin}/crew/${peer.id}`);
     await expect(page.getByRole('heading', { name: 'Jördän & Co' })).toBeVisible();
 
     await page.goto(`${origin}/chat/dm/${peer.id}`);
@@ -4178,6 +4192,10 @@ app('Crew Chat completes mentions at the caret and links to the mentioned profil
     await expect(suggestions).toHaveCount(0);
     const peerPage = await peerContext.newPage();
     await peerPage.goto(`${origin}/chat`);
+    await peerPage.getByRole('listitem').filter({ hasText: 'Typed directly:' }).getByRole('button', { name: mention, exact: true }).tap();
+    const peerPopup = peerPage.getByRole('dialog', { name: 'Jördän & Co', exact: true });
+    await expect(peerPopup.getByRole('link', { name: 'View Full Profile' })).toHaveAttribute('href', `/crew/${peer.id}`);
+    await peerPopup.getByRole('button', { name: 'Close', exact: true }).tap();
     const peerDraft = peerPage.getByRole('textbox', { name: 'Message', exact: true });
     await peerDraft.fill('@all');
     await expect(peerPage.getByRole('option', { name: /Everyone.*@all/ })).toHaveCount(0);
@@ -6543,16 +6561,15 @@ app('sobriety privacy saves in Profile and setup, and Crew can open the celebrat
     await expect(row.getByText('Crew celebration', { exact: true })).toBeVisible();
     await expect(row.locator('strong').getByText(milestone, { exact: true })).toBeVisible();
     await expect(row).not.toContainText(celebrationName);
-    const mention = row.getByRole('link', { name: '@member-1', exact: true });
-    await expect(mention).toHaveAttribute('href', `/crew/${profile.id}`);
-    await expect(row.getByRole('link')).toHaveCount(1);
+    const mention = row.getByRole('button', { name: '@member-1', exact: true });
     const preview = peer.getByRole('navigation', { name: 'Conversations' }).getByRole('link', { name: 'Crew Chat' })
       .locator('span.chat-conversation-preview');
     await expect(preview).toContainText(milestone);
     await expect(preview).not.toContainText('**');
     await mention.click();
-    await expect(peer.getByRole('heading', { name: celebrationName, exact: true })).toBeVisible();
-    await peer.goBack();
+    const popup = peer.getByRole('dialog', { name: celebrationName, exact: true });
+    await expect(popup.getByRole('link', { name: 'View Full Profile' })).toHaveAttribute('href', `/crew/${profile.id}`);
+    await popup.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(row).toBeVisible();
     await row.hover();
     await row.getByRole('button', { name: 'Add reaction' }).click();
