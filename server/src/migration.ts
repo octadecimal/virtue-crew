@@ -1105,6 +1105,25 @@ export class ChatAttendanceNotices1760000000033 implements MigrationInterface {
   }
 }
 
+export class MeetupFeedback1760000000034 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE meetup_feedback (
+      meetup_id INTEGER NOT NULL REFERENCES meetups(id) ON DELETE CASCADE,
+      author_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      worked_well TEXT NOT NULL,
+      could_improve TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (meetup_id, author_id)
+    )`);
+    await db.query('CREATE INDEX meetup_feedback_author ON meetup_feedback(author_id)');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE meetup_feedback');
+  }
+}
+
 export class MeetupWelcome1760000000035 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query('ALTER TABLE meetups ADD COLUMN welcome_note TEXT');
