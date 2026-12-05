@@ -145,7 +145,7 @@ export async function removeSeededData(db: EntityManager) {
   // Any remaining record that refers to a seeded account must keep its owner.
   const members = await db.query<{
     id: number; username: string; profile: number; availability: number; meetups: number; replies: number; messages: number; links: number;
-    reports: number; meetupPhotos: number; meetupPhotoReports: number; boundaries: number;
+    reports: number; meetupPhotos: number; meetupPhotoReports: number; boundaries: number; ideas: number;
     seed_access_edited: number; seed_password: number; password_hash: string; seed_fields: string;
     weekly_availability: string; seed_weekly_rules: string;
   }[]>(`
@@ -156,6 +156,8 @@ export async function removeSeededData(db: EntityManager) {
         OR EXISTS (SELECT 1 FROM member_availability_exceptions e WHERE e.member_id = m.id) AS availability,
       EXISTS (SELECT 1 FROM meetups WHERE organizer_id = m.id) AS meetups,
       EXISTS (SELECT 1 FROM meetup_rsvps WHERE member_id = m.id) AS replies,
+      (EXISTS (SELECT 1 FROM activity_ideas WHERE m.id IN (author_id, volunteer_id))
+        OR EXISTS (SELECT 1 FROM activity_idea_interests WHERE member_id = m.id)) AS ideas,
       EXISTS (SELECT 1 FROM chat_messages WHERE sender_id = m.id OR member_low = m.id OR member_high = m.id) AS messages,
       EXISTS (SELECT 1 FROM meetup_photos WHERE uploader_id = m.id AND removed_at IS NULL) AS meetupPhotos,
       EXISTS (SELECT 1 FROM message_reports WHERE source_type = 'message' AND (reporter_id = m.id OR sender_id = m.id)) AS reports,
@@ -176,6 +178,7 @@ export async function removeSeededData(db: EntityManager) {
     if (member.availability) reasons.push('availability');
     if (member.meetups) reasons.push('meetups');
     if (member.replies) reasons.push('meetup replies');
+    if (member.ideas) reasons.push('activity ideas');
     if (member.links) reasons.push('access links');
     if (member.messages) reasons.push('messages');
     if (member.reports) reasons.push('message reports');

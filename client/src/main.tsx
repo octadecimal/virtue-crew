@@ -17,6 +17,7 @@ import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from 
 import { FreeTime } from './free-time';
 import { MemberReminder } from './member-reminder';
 import { Meetup, Meetups, NewMeetup } from './meetups';
+import { ActivityIdeas, SuggestActivity } from './activity-ideas';
 import { isAndroid, nativeResume, openExternalAnchor } from './native';
 import {
   clearNativeNotifications, consumeNativeNotificationTap, listenForNotificationTap, nativeNotificationSession,
@@ -113,6 +114,8 @@ function App() {
       <Route element={<Protected member={member} setMember={setMember} api={api} />}>
         <Route index element={<Meetups />} />
         <Route path="/meetups" element={<Meetups />} />
+        <Route path="/meetups/ideas" element={<ActivityIdeas />} />
+        <Route path="/meetups/ideas/new" element={<SuggestActivity />} />
         <Route path="/meetups/new" element={<NewMeetup />} />
         <Route path="/meetups/:id" element={<Meetup />} />
         <Route path="/free-time" element={<FreeTime />} />

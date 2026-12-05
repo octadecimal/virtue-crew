@@ -6,12 +6,14 @@ import type { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import type { EntityManager } from 'typeorm';
 import { recordActivity, removalReason } from './admin-activity';
+import { ideaForConversion, linkIdeaMeetup } from './activity-ideas';
 import { activeAvailability, availableMembers, bestDailySuggestion, fullDurationMembers, meetupSuggestions, proposalScheduleFits, suggestionDetails } from './availability';
 import { Accounts, type Member } from './auth';
 import { ChatNotices, hasAttendanceNotice } from './chat';
 import { createDailyRoom, dailyJoinUrl, deleteDailyRooms } from './daily';
-import { flag, id, object, trimmed } from './input';
-import { meetupDescriptionMaxLength, virtualMeetupWindow, type MeetupType } from './meetup-limits';
+import { flag, id, object, optionalDescription, trimmed } from './input';
+import { isBlocked, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
+import { meetupFeedbackMaxLength, virtualMeetupWindow, type MeetupType } from './meetup-limits';
 import { listMeetupPhotos, meetupPhotoImage, removeMeetupPhoto, saveMeetupPhoto } from './meetup-photos';
 import { submitMeetupPhotoReport } from './message-reports';
 import { invalidateNotifications, queueNotification } from './notifications';
@@ -148,6 +150,42 @@ async function findMeetup(db: EntityManager, meetupId: string) {
   return meetup;
 }
 
+const feedbackNotFound = 'Private feedback is unavailable.';
+const feedbackBlocked = 'You can’t send or edit feedback while either of you has blocked the other.';
+
+function feedbackAvailable(meetup: Meetup) {
+  return meetup.confirmed_start !== null && meetup.confirmed_start + meetup.duration_minutes * minute <= Date.now();
+}
+
+async function hasFeedbackRsvp(db: EntityManager, meetup: Meetup, memberId: number) {
+  const [eligible] = await db.query(`SELECT 1 FROM meetup_rsvps
+    WHERE meetup_id = ? AND member_id = ? AND proposal_version = ? AND answer IN ('yes', 'maybe')`,
+  [meetup.id, memberId, meetup.proposal_version]);
+  return Boolean(eligible);
+}
+
+type FeedbackRow = {
+  authorId: number; authorName: string; workedWell: string; couldImprove: string; createdAt: number; updatedAt: number;
+};
+
+async function feedbackEntries(db: EntityManager, meetupId: number, authorId?: number) {
+  const rows = await db.query<FeedbackRow[]>(`
+    SELECT f.author_id AS authorId, m.display_name AS authorName, f.worked_well AS workedWell,
+      f.could_improve AS couldImprove, f.created_at AS createdAt, f.updated_at AS updatedAt
+    FROM meetup_feedback f JOIN members m ON m.id = f.author_id
+    WHERE f.meetup_id = ? ${authorId === undefined ? '' : 'AND f.author_id = ?'}
+    ORDER BY f.created_at DESC, f.author_id
+  `, authorId === undefined ? [meetupId] : [meetupId, authorId]);
+  return rows.map(({ createdAt, updatedAt, ...entry }) => ({
+    ...entry, createdAt: new Date(createdAt).toISOString(), updatedAt: new Date(updatedAt).toISOString(),
+  }));
+}
+
+async function requireReschedulable(db: EntityManager, meetupId: number) {
+  const [feedback] = await db.query('SELECT 1 FROM meetup_feedback WHERE meetup_id = ? LIMIT 1', [meetupId]);
+  if (feedback) throw new ConflictException('This meetup has private feedback. Use Meet Again to plan another meetup.');
+}
+
 function requirePending(meetup: Meetup) {
   if (meetup.confirmed_start !== null) throw new ConflictException('This meetup is already confirmed.');
 }
@@ -176,10 +214,6 @@ function optionalMeetingSpot(value: unknown) {
 function meetupType(value: unknown): MeetupType {
   if (value !== 'inPerson' && value !== 'virtual') throw new BadRequestException('Choose In Person or Virtual.');
   return value;
-}
-
-function optionalDescription(value: unknown) {
-  return value == null ? null : trimmed(value, 'Description', meetupDescriptionMaxLength, 0) || null;
 }
 
 function within(window: Window, bounds: Window) {
@@ -446,6 +480,8 @@ export class MeetupController implements OnModuleDestroy {
   async createMeetup(@Req() request: Request, @Body() raw: unknown) {
     const meetup = await this.accounts.asMember(request, async (db, organizer) => {
       const body = object(raw);
+      const idea = body.sourceIdeaId === undefined ? null : await ideaForConversion(db, organizer, body.sourceIdeaId);
+      if (idea?.meetup_id != null) return { id: idea.meetup_id, created: false };
       const title = trimmed(body.title, 'Title', 120);
       const description = optionalDescription(body.description);
       const schedule = meetupSchedule(body, organizer);
@@ -469,6 +505,7 @@ export class MeetupController implements OnModuleDestroy {
       `, [title, description, schedule.start_date, schedule.end_date, schedule.duration_minutes, organizer.id, meetingSpot,
         type, schedule.planning_time_zone, window?.start ?? null, window ? 1 : 0,
         window && type === 'virtual' ? randomUUID() : null]);
+      if (idea) await linkIdeaMeetup(db, idea, meetup.id);
       const time = window ? formatMeetupTime(window.start, schedule.planning_time_zone) : null;
       if (time) await notifyMeetup(db, meetup, {
         category: 'proposal', audience: 'invited', title: 'Meetup time proposed',
@@ -478,10 +515,10 @@ export class MeetupController implements OnModuleDestroy {
         category: 'invitation', audience: 'invited', ...(time && { excludedCategory: 'proposal' }),
         title: 'New meetup invitation', body: `You’re invited to ${title}${time ? ` at ${time}` : ''}.`,
       });
-      return { id: meetup.id };
+      return { id: meetup.id, created: true };
     }, { transaction: true });
-    this.publishChange(meetup.id);
-    return meetup;
+    if (meetup.created) this.publishChange(meetup.id);
+    return { id: meetup.id };
   }
 
   @Post('time-options')
@@ -539,6 +576,7 @@ export class MeetupController implements OnModuleDestroy {
       const scheduleChanged = datesChanged || durationChanged;
       if (window && scheduleChanged) {
         requireOrganizerVersion(meetup, member, body.proposalVersion);
+        await requireReschedulable(db, meetup.id);
         const fitsDates = within(window, dateBounds(startDate, endDate, meetup.planning_time_zone))
           || (!datesChanged && nearbyDateBounds(schedule).flat().some(bounds => within(window, bounds)));
         if (!fitsDates) throw new BadRequestException('Propose a new time inside these dates.');
@@ -715,6 +753,87 @@ export class MeetupController implements OnModuleDestroy {
       { transaction: true });
   }
 
+  @Get(':id/feedback')
+  feedback(@Req() request: Request, @Param('id') meetupId: string) {
+    return this.accounts.asMember(request, async (db, member) => {
+      const expected = request.get('x-meetup-feedback-member-id');
+      if (expected !== undefined && expected !== String(member.id)) {
+        throw new ConflictException('Your signed-in account changed. Reload to continue.');
+      }
+      const meetup = await findMeetup(db, meetupId);
+      if (!feedbackAvailable(meetup)) {
+        if (meetup.confirmed_start === null || (meetup.organizer_id !== member.id && !await hasFeedbackRsvp(db, meetup, member.id))) {
+          throw new NotFoundException(feedbackNotFound);
+        }
+        return { role: 'pending' as const, retryAfterMs: Math.max(0, meetup.confirmed_start + meetup.duration_minutes * minute - Date.now()) };
+      }
+      if (meetup.organizer_id === member.id) {
+        return { role: 'organizer' as const, entries: await feedbackEntries(db, meetup.id) };
+      }
+      const [entry] = await feedbackEntries(db, meetup.id, member.id);
+      const eligible = await hasFeedbackRsvp(db, meetup, member.id);
+      if (!entry && !eligible) throw new NotFoundException(feedbackNotFound);
+      const blocked = eligible && await isBlocked(db, member.id, meetup.organizer_id);
+      return { role: 'attendee' as const, entry: entry ?? null, canWrite: eligible && !blocked, blocked };
+    });
+  }
+
+  @Post(':id/feedback')
+  createFeedback(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
+    return this.saveFeedback(request, meetupId, raw, true);
+  }
+
+  @Patch(':id/feedback')
+  editFeedback(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
+    return this.saveFeedback(request, meetupId, raw, false);
+  }
+
+  private saveFeedback(request: Request, meetupId: string, raw: unknown, creating: boolean) {
+    return this.accounts.asMember(request, async (db, member) => {
+      const body = object(raw);
+      requireBoundaryOwner(body, member.id, creating ? ['workedWell', 'couldImprove', 'attended', 'proposalVersion'] : ['workedWell', 'couldImprove', 'proposalVersion']);
+      const meetup = await findMeetup(db, meetupId);
+      if (proposalVersion(body.proposalVersion) !== meetup.proposal_version) {
+        throw new ConflictException('The meetup time changed. Reload before giving feedback.');
+      }
+      if (!feedbackAvailable(meetup)) throw new ConflictException('Private feedback opens after the confirmed meetup ends.');
+      if (member.id === meetup.organizer_id || !await hasFeedbackRsvp(db, meetup, member.id)) {
+        throw new ForbiddenException('Only attendees with a current Yes or Maybe reply can give private feedback.');
+      }
+      await requireOpenPair(db, member.id, meetup.organizer_id, feedbackBlocked);
+      if (creating && body.attended !== true) throw new BadRequestException('Confirm that you attended this meetup.');
+      const workedWell = trimmed(body.workedWell === undefined ? '' : body.workedWell, 'What worked well?', meetupFeedbackMaxLength, 0);
+      const couldImprove = trimmed(body.couldImprove === undefined ? '' : body.couldImprove, 'What could improve?', meetupFeedbackMaxLength, 0);
+      if (!workedWell && !couldImprove) throw new BadRequestException('Answer at least one feedback question.');
+      const now = Date.now();
+      if (creating) {
+        await db.query(`INSERT INTO meetup_feedback(meetup_id, author_id, worked_well, could_improve, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(meetup_id, author_id) DO NOTHING`,
+        [meetup.id, member.id, workedWell, couldImprove, now, now]);
+      } else {
+        await db.query(`UPDATE meetup_feedback SET worked_well = ?, could_improve = ?, updated_at = ?
+          WHERE meetup_id = ? AND author_id = ?`, [workedWell, couldImprove, now, meetup.id, member.id]);
+      }
+      const [entry] = await feedbackEntries(db, meetup.id, member.id);
+      if (!entry) throw new NotFoundException(feedbackNotFound);
+      if (creating && (entry.workedWell !== workedWell || entry.couldImprove !== couldImprove)) {
+        throw new ConflictException('You already sent private feedback. Reload to edit it.');
+      }
+      return entry;
+    }, { transaction: true });
+  }
+
+  @Delete(':id/feedback')
+  @HttpCode(204)
+  deleteFeedback(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
+    return this.accounts.asMember(request, async (db, member) => {
+      requireBoundaryOwner(object(raw), member.id, []);
+      const [deleted] = await db.query(`DELETE FROM meetup_feedback WHERE meetup_id = ? AND author_id = ? RETURNING author_id`,
+        [id(meetupId), member.id]);
+      if (!deleted) throw new NotFoundException(feedbackNotFound);
+    }, { transaction: true });
+  }
+
   @Get(':id/nearby')
   nearby(@Req() request: Request, @Param('id') meetupId: string) {
     return this.accounts.asMember(request, async (db, member) => {
@@ -798,6 +917,7 @@ export class MeetupController implements OnModuleDestroy {
       const meetup = await findMeetup(db, meetupId);
       const body = object(raw);
       requireOrganizerVersion(meetup, member, body.proposalVersion);
+      await requireReschedulable(db, meetup.id);
       const acknowledged = availabilityAcknowledged(body);
       const schedule = meetupSchedule(body, member, meetup);
       const nearby = requestsNearby(body);
