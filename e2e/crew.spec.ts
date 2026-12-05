@@ -1449,10 +1449,16 @@ app('chat shows unread counts on both layouts and resumes a long direct conversa
   await using peer = await appBrowser.newContext();
   await createViewer(context, peer, origin, 'chat-summary-peer', 'Casey Rivera');
   const { id: peerId }: { id: number } = await (await peer.request.get(`${origin}/api/me`)).json();
-  const own = await context.request.post(`${origin}/api/chat/dm/${peerId}/messages`, {
-    data: { body: 'Earlier conversation', clientId: 'earlier' },
-  });
-  await expect(own).toBeOK();
+  for (let index = 1; index <= 52; index++) {
+    const read = await peer.request.post(`${origin}/api/chat/dm/${viewer.id}/messages`, {
+      data: { body: `Read message ${index}`, clientId: `read-${index}` },
+    });
+    await expect(read).toBeOK();
+    if (index === 52) {
+      const { id: messageId } = await read.json();
+      await expect(await context.request.put(`${origin}/api/chat/dm/${peerId}/read`, { data: { messageId } })).toBeOK();
+    }
+  }
   for (let index = 1; index <= 55; index++) {
     await expect(await peer.request.post(`${origin}/api/chat/dm/${viewer.id}/messages`, {
       data: { body: `Unread message ${index}`, clientId: `unread-${index}` },
@@ -1479,8 +1485,14 @@ app('chat shows unread counts on both layouts and resumes a long direct conversa
   await search.fill('Casey');
   await page.getByRole('dialog').getByRole('link', { name: 'Casey Rivera' }).click();
   const history = page.getByRole('log');
-  await expect(history.getByText('New Messages', { exact: true })).toBeInViewport();
-  await expect(history.getByText('Unread message 1', { exact: true })).toBeInViewport();
+  const divider = history.getByRole('separator', { name: 'New Messages' });
+  const afterDivider = divider.locator('+ li');
+  const earlierMessages = history.getByText(/^Read message \d+$/);
+  await expect(earlierMessages).toHaveCount(50);
+  await expect(earlierMessages.first()).toHaveText('Read message 3');
+  await expect(earlierMessages.last()).toHaveText('Read message 52');
+  await expect(divider).toBeInViewport();
+  await expect(afterDivider.getByText('Unread message 1', { exact: true })).toBeInViewport();
   await expect(history.getByText('Unread message 55', { exact: true })).not.toBeInViewport();
   await expect.poll(async () => {
     const { direct } = await (await context.request.get(`${origin}/api/chat/conversations`)).json();
@@ -1498,7 +1510,6 @@ app('chat shows unread counts on both layouts and resumes a long direct conversa
   await expect(threadLink(page)).toHaveAccessibleDescription('');
 
   const messageTop = (await boundingBox(lastReadMessage)).y;
-  const afterDivider = history.getByRole('separator', { name: 'New Messages' }).locator('+ li');
   await page.evaluate(() => {
     // Chromium's headless focus emulation keeps every Playwright page focused.
     Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false });
@@ -1528,6 +1539,10 @@ app('chat shows unread counts on both layouts and resumes a long direct conversa
   await jump.click();
   await expect(final).toBeInViewport();
   await expect(threadLink(page)).toHaveAccessibleDescription('');
+  await history.getByRole('button', { name: 'Load older messages' }).click();
+  await expect(earlierMessages).toHaveCount(52);
+  await expect(earlierMessages.first()).toHaveText('Read message 1');
+  await expect(history.getByRole('button', { name: 'Load older messages' })).toHaveCount(0);
 });
 
 app('mobile chat keeps only New Message pinned beside scrolling conversations', async ({ app, context, appBrowser }) => {
@@ -2256,9 +2271,7 @@ app('message actions preserve a draft and reconcile older messages after reconne
     }
     const memberPage = await member.newPage();
     await memberPage.goto(`${origin}/chat`);
-    await memberPage.getByRole('button', { name: 'Load older messages' }).click();
     await page.goto(`${origin}/chat`);
-    await page.getByRole('button', { name: 'Load older messages' }).click();
     await expect(page.getByText('Original message', { exact: true })).toBeVisible();
     await expect(page.getByText('Reconnecting to chat…')).toHaveCount(0);
     const row = memberPage.getByRole('listitem').filter({
@@ -2442,7 +2455,6 @@ app('desktop chat reactions stay live and show who reacted', async ({ app, page,
     const own = page.getByRole('log').getByRole('listitem').filter({ hasText: 'React to this' });
     await expect(peerPage.getByText('Reconnecting to chat…')).toHaveCount(0);
     await expect(page.getByText('Reconnecting to chat…')).toHaveCount(0);
-    await peerPage.getByRole('button', { name: 'Load older messages' }).click();
     const join = peerPage.getByRole('listitem').filter({ hasText: 'Sam joined the crew.' });
     await expect(join).toBeVisible();
     await expect(join.getByRole('button')).toHaveCount(0);

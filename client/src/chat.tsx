@@ -1087,17 +1087,20 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     notify();
   }, [conversation, sendAttempts, refreshCrew, notify]);
 
-  const readPage = useCallback(async (query: string, signal: AbortSignal) => {
+  const readPages = useCallback(async (signal: AbortSignal, query: string, olderQuery?: string) => {
     const changes = new Map<number, ChatRow>();
     inFlightReads.current.add(changes);
     try {
-      const page = requireJson(await api<ChatRow[]>(`${path}${query}`, { signal, headers: historyHeaders }));
+      const fetchPage = async (search: string) =>
+        requireJson(await api<ChatRow[]>(`${path}${search}`, { signal, headers: historyHeaders }));
+      const [page, olderPage] = await Promise.all([fetchPage(query), olderQuery ? fetchPage(olderQuery) : []]);
       // A socket notice may arrive before a page containing that message.
-      return page.map(message => {
+      const applyChanges = (message: ChatRow) => {
         const change = changes.get(message.id);
         const row = change ? newerMessage(message, change) : message;
         return isChatMessage(row) && row.replyTo ? updateQuote(row, changes.get(row.replyTo.id)) : row;
-      });
+      };
+      return [page.map(applyChanges), olderPage.map(applyChanges)] as const;
     } finally {
       inFlightReads.current.delete(changes);
     }
@@ -1172,7 +1175,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
             let from = startAt;
             let query = from === 0 ? '?after=0' : `?from=${from}`;
             do {
-              const page = await readPage(query, signal);
+              const [page] = await readPages(signal, query);
               if (signal.aborted) break;
               const last = page.at(-1);
               if (last) newestId.current = Math.max(last.id, newestId.current ?? 0);
@@ -1197,12 +1200,15 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
           const state = cursor === null ? requireJson(await api<ReadState>(readPath, { signal, headers: historyHeaders })) : null;
           if (signal.aborted) break;
           const firstUnread = state?.firstUnreadId;
-          const page = await readPage(cursor === null ? (firstUnread == null ? '' : `?from=${firstUnread}`) : `?after=${cursor}`, signal);
+          const query = cursor === null ? (firstUnread == null ? '' : `?from=${firstUnread}`) : `?after=${cursor}`;
+          const [page, olderPage] = await readPages(signal, query,
+            firstUnread != null && state?.hasOlder ? `?before=${firstUnread}` : undefined);
           if (signal.aborted) break;
           if (cursor === null) {
             setResumeId(firstUnread == null ? null : page[0]?.id ?? null);
-            setMessages(page);
-            const boundary = (firstUnread == null ? page.length === pageSize : state?.hasOlder) ? page[0]?.id : undefined;
+            setMessages(olderPage.length ? [...olderPage, ...page] : page);
+            const oldestPage = firstUnread == null ? page : olderPage;
+            const boundary = oldestPage.length === pageSize ? oldestPage[0].id : undefined;
             historyStart.current = boundary ?? 0;
             setHasOlder(boundary !== undefined);
             setUnavailable(false);
@@ -1211,7 +1217,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
             setMessages(previous => previous ? [...previous, ...page] : page);
             if (page.length === pageSize) requested = true;
           }
-          newestId.current = page.at(-1)?.id ?? cursor ?? 0;
+          newestId.current = page.at(-1)?.id ?? olderPage.at(-1)?.id ?? cursor ?? 0;
           setLoadedAttendanceRevision(readingAttendance);
           setSyncError('');
         } catch (error) {
@@ -1271,7 +1277,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       updates.removeEventListener('message', onMessage);
       updates.removeEventListener('poll', onPoll);
     };
-  }, [announcement, api, applyMessage, changeEvent, historyHeaders, historyRevision, makeUnavailable, peerId, readPage, readPath, refreshMeetups,
+  }, [announcement, api, applyMessage, changeEvent, historyHeaders, historyRevision, makeUnavailable, peerId, readPages, readPath, refreshMeetups,
     rememberViewport, updates, verified, viewerId]);
 
   const loadOlder = useCallback(async () => {
@@ -1285,7 +1291,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       let readingAttendance: number;
       do {
         readingAttendance = attendanceGeneration.current;
-        page = await readPage(`?before=${cursor}`, signal);
+        [page] = await readPages(signal, `?before=${cursor}`);
       } while (!signal.aborted && readingAttendance !== attendanceGeneration.current);
       if (signal.aborted) return;
       setOlderError('');
@@ -1302,7 +1308,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     } finally {
       if (!signal.aborted) setLoadingOlder(false);
     }
-  }, [pause, readPage, rememberOldest, makeUnavailable]);
+  }, [pause, readPages, rememberOldest, makeUnavailable]);
 
   useLayoutEffect(() => {
     if (jumpTarget === null || loadingOlder || !messages?.length || !verified) return;
