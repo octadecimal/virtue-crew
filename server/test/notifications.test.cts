@@ -233,10 +233,20 @@ test('native registration is explicit, session-bound, and revoked with its jobs'
   assert.deepEqual((await native('status')).data.timing, timing);
   assert.deepEqual(await db.run(tx => tx.query('SELECT endpoint, p256dh, auth, fcm_token, time_zone FROM push_subscriptions')),
     [{ endpoint: null, p256dh: null, auth: null, fcm_token: rotatedToken, time_zone: 'America/Denver' }]);
-  await db.run(tx => queueNotification(tx, 1, 'direct', {
-    title: 'New direct message', body: 'Open Virtue Crew to see your message.', url: '/chat/dm/2', tag: 'queued-native',
-  }, Date.now() + 60_000, null, { actorId: 2, peerId: 2 }));
-  assert.deepEqual(await db.run(tx => tx.query('SELECT tag FROM push_jobs')), [{ tag: 'queued-native' }]);
+  const soundId = newToken();
+  const notifications = app.get<InstanceType<typeof Notifications>>(Notifications);
+  await db.run(async tx => {
+    await queueNotification(tx, 1, 'direct', {
+      title: 'New direct message', body: 'Open Virtue Crew to see your message.', url: '/chat/dm/2', tag: 'direct-42', soundId,
+    }, Date.now() + 60_000, null, { actorId: 2, peerId: 2 });
+    assert.deepEqual(await tx.query('SELECT tag FROM push_jobs'), [{ tag: 'direct-42' }]);
+    assert.deepEqual(await notifications.nativeChatDestinations(tx, 42, soundId), new Set([tokenHash(first)]));
+    assert.deepEqual(await notifications.nativeChatDestinations(tx, 42, newToken()), new Set());
+    notifications.isDirectFocused = (session, peer) => session === tokenHash(first) && peer === 2;
+    assert.deepEqual(await notifications.nativeChatDestinations(tx, 42, soundId), new Set());
+    assert.deepEqual(await tx.query('SELECT id FROM push_jobs'), []);
+    notifications.isDirectFocused = () => false;
+  });
   assert.deepEqual((await native('preferences', { category: 'all', enabled: false, bindingId })).data,
     { available: true, categories: [] });
   assert.deepEqual(await db.run(tx => tx.query('SELECT id FROM push_jobs')), []);
@@ -385,8 +395,8 @@ test('FCM drains the shared queue with data-only messages, bounded retries and s
     await tx.query(`INSERT INTO push_subscriptions(transport, fcm_token, binding_id, member_id, session_hash, categories, expires_at)
       VALUES ('fcm', 'first-token', ?, 1, ?, '["direct","reminder"]', ?)`, [bindingId, hash, expiresAt]);
   });
-  const enqueue = (tag: string) => db.run(tx => queueNotification(tx, 1, 'direct', {
-    title: 'Member name', body: 'Private chat text', url: '/chat/dm/2', tag,
+  const enqueue = (tag: string, soundId?: string) => db.run(tx => queueNotification(tx, 1, 'direct', {
+    title: 'Member name', body: 'Private chat text', url: '/chat/dm/2', tag, soundId,
   }, undefined, null, { actorId: 2, peerId: 2 }));
   const registration = () => db.run(tx => tx.query('SELECT fcm_token FROM push_subscriptions'));
   const pending = () => db.run(tx => tx.query('SELECT available_at, attempts FROM push_jobs'));
@@ -426,7 +436,9 @@ test('FCM drains the shared queue with data-only messages, bounded retries and s
     return Response.json({ name: 'fixture-delivery' });
   });
 
-  await enqueue('retry-native');
+  await enqueue('retry-native', newToken());
+  // Focus changed after native sound ownership was assigned; delivery must still happen.
+  worker.isDirectFocused = () => true;
   await worker.deliverPending();
   assert.deepEqual(sent[0], { token: 'first-token', data: {
     bindingId, memberId: '1', expiresAt: String(expiresAt), url: '/chat/dm/2', tag: 'retry-native',
@@ -443,6 +455,7 @@ test('FCM drains the shared queue with data-only messages, bounded retries and s
   await worker.deliverPending();
   assert.equal(sent[2].android.ttl, '245s');
   assert.deepEqual(await pending(), []);
+  worker.isDirectFocused = () => false;
 
   await enqueue('generic-404');
   await worker.deliverPending();
