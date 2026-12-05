@@ -6392,7 +6392,13 @@ test('joining adds one live crew chat notice using the member’s public name', 
       return notices[0];
     })(),
   ]);
-  assert.equal((await update(joined.cookie, { displayName: 'Avery B' })).status, 200);
+  assert.equal(changes, 1);
+  const [, renamed] = await Promise.all([
+    socketOnce(socket, 'chat:changed', { signal: AbortSignal.timeout(3000) }),
+    update(joined.cookie, { displayName: 'Avery B' }),
+  ]);
+  assert.equal(renamed.status, 200);
+  assert.equal(changes, 2);
   assert.deepEqual((await Promise.all([
     update(joined.cookie, { setupStep: 0 }), update(joined.cookie, { setupStep: 0 }),
   ])).map(response => response.status), [200, 200]);
@@ -6401,7 +6407,7 @@ test('joining adds one live crew chat notice using the member’s public name', 
   const changed = socketOnce(socket, 'chat:changed', { signal: AbortSignal.timeout(3000) });
   assert.equal((await update(added, { setupStep: 0 })).status, 200);
   await changed;
-  assert.equal(changes, 2);
+  assert.equal(changes, 3);
   const [adminNotice] = await history(`${crew}?after=${inviteNotice.id}`);
   assert.deepEqual(await history(), [inviteNotice, {
     id: adminNotice?.id, kind: 'member-joined', displayName: 'Sam', createdAt: adminNotice?.createdAt,
