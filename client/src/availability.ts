@@ -81,7 +81,8 @@ export function weeklySummary(rules: readonly WeeklyHours[]) {
     .sort((first, second) => first.start.localeCompare(second.start));
   return displayDays.flatMap(day => {
     const times = complete.filter(rule => rule.days.includes(day)).map(({ start, end }) => ({
-      range: `${formatTime(start)} – ${formatTime(end)}`,
+      start: formatTime(start),
+      end: formatTime(end),
       overnight: end < start,
     }));
     return times.length ? [{ day: daysOfWeek[day], times }] : [];

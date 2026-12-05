@@ -2508,6 +2508,7 @@ app('Crew sections link to the directory and all three information pages', async
   })).toHaveCount(5);
   await expect(openSourceInfo.getByRole('heading', { level: 3 })).toHaveText([
     'Free by principle', 'Built in a spirit of service', 'A community built on trust', 'Open for everyone to improve', 'Privacy is part of the commitment',
+    'Shared expectations',
   ]);
   await expect(openSourceInfo.getByText('MIT License', { exact: false })).toBeVisible();
   await expect(openSourceInfo.getByText('Recent activity log entries remain until their 90-day retention period ends, and earlier backups may still contain copies.', { exact: false })).toBeVisible();
@@ -3695,9 +3696,16 @@ app('privacy and account deletion are public even when session lookup fails', as
     sessionRequests++;
     return route.fulfill({ status: 503, json: { message: 'Session service unavailable.' } });
   });
+  await page.goto(`${app.origin}/terms`);
+  await expect(page).toHaveURL(`${app.origin}/terms`);
+  const main = page.getByRole('main');
+  await expect(main.getByRole('heading', { name: 'Terms of Service', level: 1 })).toBeVisible();
+  await expect(main.getByText('Last updated December 4, 2026')).toBeVisible();
+  await expect(main.getByRole('heading', { name: 'Peer support, not professional care' })).toBeVisible();
+  await expect(main.getByRole('link', { name: 'Privacy Policy', exact: true })).toHaveAttribute('href', '/privacy');
+  await expect(main.getByRole('navigation', { name: 'Virtue Crew information' }).getByRole('link', { name: 'Terms of Service' })).toHaveAttribute('href', '/terms');
   await page.goto(`${app.origin}/privacy`);
   await expect(page).toHaveURL(`${app.origin}/privacy`);
-  const main = page.getByRole('main');
   await expect(main.getByRole('heading', { name: 'Privacy policy', level: 1 })).toBeVisible();
   await expect(main.getByText(/free and open source under the MIT License/i)).toBeVisible();
   await expect(main.getByRole('link', { name: 'review the source code on GitHub' })).toHaveAttribute('href', 'https://github.com/octadecimal/virtue-crew');
@@ -3714,6 +3722,7 @@ app('privacy and account deletion are public even when session lookup fails', as
   await expect(main.getByRole('link', { name: 'Sign in to delete your account' })).toHaveAttribute('href', '/login?next=%2Fprofile%23account');
   await expect(main.getByRole('link', { name: 'Email a deletion request' })).toHaveAttribute('href',
     'mailto:virtuecrewapp@gmail.com?subject=Virtue%20Crew%20account%20deletion');
+  await expect(main.getByRole('navigation', { name: 'Virtue Crew information' }).getByRole('link', { name: 'Terms of Service' })).toHaveAttribute('href', '/terms');
   await expect(main.getByText(/do not send your password/i)).toBeVisible();
   await page.reload();
   await expect(main.getByRole('heading', { name: 'Delete your Virtue Crew account', level: 1 })).toBeVisible();
@@ -3731,6 +3740,11 @@ app('privacy and account deletion are public even when session lookup fails', as
   await main.getByRole('link', { name: 'Read the privacy policy' }).click();
   await expect(page).toHaveURL(`${app.origin}/privacy`);
   await expect(main.getByRole('heading', { name: 'Privacy policy', level: 1 })).toBeVisible();
+  await page.goto(`${app.origin}/crew/open-source`);
+  await expect(main.getByRole('heading', { name: 'Shared expectations' })).toBeVisible();
+  await main.getByRole('link', { name: 'Read our Terms of Service' }).click();
+  await expect(page).toHaveURL(`${app.origin}/terms`);
+  await expect(main.getByRole('heading', { name: 'Terms of Service', level: 1 })).toBeVisible();
 });
 
 app('Android cold and warm app links retain their destination through sign-in', async ({ app, page }) => {
@@ -4133,9 +4147,12 @@ app('Free Time adds editable presets without replacing same-day windows', async 
   await preset.getByLabel('Until', { exact: true }).fill('01:00');
 
   await expect(first.getByLabel('From', { exact: true })).toHaveValue('09:00');
-  await expect(summary.getByText('9:00 AM – 11:00 AM', { exact: true })).toBeVisible();
-  await expect(summary.getByText('6:00 PM – 8:00 PM', { exact: true })).toBeVisible();
-  await expect(summary).toContainText(/Saturday.*11:00 PM.*1:00 AM.*\(next day\)/);
+  const tuesdayRows = summary.locator('tbody').filter({ hasText: 'Tuesday' }).getByRole('row');
+  await expect(tuesdayRows).toHaveCount(2);
+  await expect(tuesdayRows.nth(0).getByRole('cell')).toHaveText(['9:00 AM', '11:00 AM']);
+  await expect(tuesdayRows.nth(1).getByRole('cell')).toHaveText(['6:00 PM', '8:00 PM']);
+  const saturdayRow = summary.locator('tbody').filter({ hasText: 'Saturday' }).getByRole('row');
+  await expect(saturdayRow.getByRole('cell')).toHaveText(['11:00 PM', '1:00 AM (next day)']);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await summary.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   const addDate = page.getByRole('button', { name: 'Add a Date and Time', exact: true });
@@ -4146,8 +4163,10 @@ app('Free Time adds editable presets without replacing same-day windows', async 
   await save.click();
   await expect(page.getByText('Free time saved.', { exact: true })).toBeVisible();
   await page.reload();
-  await expect(summary).toContainText(/Tuesday.*9:00 AM.*11:00 AM.*6:00 PM.*8:00 PM/);
-  await expect(summary).toContainText(/Saturday.*11:00 PM.*1:00 AM.*\(next day\)/);
+  await expect(tuesdayRows).toHaveCount(2);
+  await expect(tuesdayRows.nth(0).getByRole('cell')).toHaveText(['9:00 AM', '11:00 AM']);
+  await expect(tuesdayRows.nth(1).getByRole('cell')).toHaveText(['6:00 PM', '8:00 PM']);
+  await expect(saturdayRow.getByRole('cell')).toHaveText(['11:00 PM', '1:00 AM (next day)']);
   const availability = await (await page.request.get(origin + '/api/me/availability')).json();
   expect(availability.weekly).toEqual([
     { days: [2], start: '09:00', end: '11:00', exceptions: [] },
@@ -6750,8 +6769,11 @@ app('admin Users pins display names while single-line rows scroll within the pag
     const members: TableMember[] = await response.json();
     const deactivated = members.find(member => member.username === longUsername);
     assert.ok(deactivated);
-    await route.fulfill({ json: [...members, ...Array.from({ length: 30 }, (_, index) => ({
-      ...deactivated, id: 10_000 + index, username: `scroll-test-${index}`, displayName: `scroll-test-${index}`,
+    await route.fulfill({ json: [...members.map(member => ({
+      ...member, hasSobrietyDate: member.id === deactivated.id, hasPhone: member.id === deactivated.id, hasEmail: member.id === deactivated.id,
+    })), ...Array.from({ length: 30 }, (_, index) => ({
+      ...deactivated, hasSobrietyDate: true, hasPhone: true, hasEmail: true,
+      id: 10_000 + index, username: `scroll-test-${index}`, displayName: `scroll-test-${index}`,
     }))] });
   });
 
@@ -6760,9 +6782,9 @@ app('admin Users pins display names while single-line rows scroll within the pag
   const headers = table.getByRole('columnheader');
   await expect(headers).toHaveText([
     'Display name', 'Username', 'Last active', 'Role', 'Deactivated', 'Push devices', 'Schedule set',
-    'DMs', 'Crew chat', 'Announce.', 'Mentions', 'Reactions', 'Invites', 'Time votes', 'Updates', 'RSVPs', 'Reminders', 'Check-ins',
+    'Sobriety date', 'Phone number', 'Email', 'DMs', 'Crew chat', 'Announce.', 'Mentions', 'Reactions', 'Invites', 'Time votes', 'Updates', 'RSVPs', 'Reminders', 'Check-ins',
   ]);
-  expect(await headers.evaluateAll(elements => elements.slice(7).map(element => element.getAttribute('title')))).toEqual([
+  expect(await headers.evaluateAll(elements => elements.slice(10).map(element => element.getAttribute('title')))).toEqual([
     'Direct messages', 'Crew chat', 'Announcements', 'Chat mentions', 'Chat reactions', 'Meetup invitations',
     'Meetup times to vote on', 'Confirmed meetup updates', 'RSVPs for meetups I organize', 'Starting-soon reminders',
     'Daily check-in reminders',
@@ -6771,12 +6793,12 @@ app('admin Users pins display names while single-line rows scroll within the pag
     const metrics = await table.evaluate((element: HTMLTableElement) => {
       const header = [...element.tHead!.rows[0].cells];
       const row = [...element.tBodies[0].rows[0].cells];
-      const notifications = [...header.slice(7), ...row.slice(7)];
+      const notifications = [...header.slice(10), ...row.slice(10)];
       return {
         widths: notifications.map(cell => cell.offsetWidth),
         renderedWidths: notifications.map(cell => cell.getBoundingClientRect().width),
-        headerFont: Number.parseFloat(getComputedStyle(header[7]).fontSize),
-        bodyFont: Number.parseFloat(getComputedStyle(row[7]).fontSize),
+        headerFont: Number.parseFloat(getComputedStyle(header[10]).fontSize),
+        bodyFont: Number.parseFloat(getComputedStyle(row[10]).fontSize),
       };
     });
     expect(metrics.widths).toEqual(Array(22).fill(98));
@@ -6793,6 +6815,10 @@ app('admin Users pins display names while single-line rows scroll within the pag
   const schedule = (name: string) => cells(name).nth(5);
   await expect(schedule(username)).toHaveAccessibleName('Yes');
   await expect(schedule(username).locator('svg')).toBeVisible();
+  for (const index of [6, 7, 8]) {
+    await expect(cells(displayName).nth(index)).toHaveAccessibleName('Yes');
+    await expect(cells(displayName).nth(index).locator('svg')).toBeVisible();
+  }
   async function expectCenteredChecks() {
     for (const cell of [deactivatedCell, schedule(username)]) {
       const bounds = await boundingBox(cell);
@@ -6923,15 +6949,15 @@ app('an admin can check notification status and queue a test from a member card'
   await page.goto(`${origin}/admin/users`);
   const targetCells = page.getByRole('row', { name: /test-target/ }).getByRole('cell');
   await expect(targetCells.nth(4)).toHaveText('2');
-  await expect(targetCells.nth(6)).toHaveAccessibleName('Yes');
-  const checked = targetCells.nth(6).locator('svg');
+  await expect(targetCells.nth(9)).toHaveAccessibleName('Yes');
+  const checked = targetCells.nth(9).locator('svg');
   await expect(checked).toBeVisible();
   await expect(checked).toHaveClass(/(?:^|\s)lucide-check(?:\s|$)/);
   await expect(checked).toHaveCSS('color', 'rgb(143, 215, 163)');
   await expect(checked).toHaveAttribute('aria-hidden', 'true');
-  await expect(targetCells.nth(6)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await expect(targetCells.nth(7)).toHaveAccessibleName('No');
-  await expect(targetCells.nth(7).locator('svg')).toHaveCount(0);
+  await expect(targetCells.nth(9)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(targetCells.nth(10)).toHaveAccessibleName('No');
+  await expect(targetCells.nth(10).locator('svg')).toHaveCount(0);
   await expect(targetCells.last()).toHaveAccessibleName('Yes');
   await expect(page.getByText('Gray means yes. Blank means no.', { exact: true })).toHaveCount(0);
   await expect(page.getByText(/Each notification column reflects/)).toHaveCount(0);
@@ -9018,7 +9044,8 @@ app('Free Time overview follows draft edits across the weekly boundary', async (
     (slot as HTMLElement).style.top, (slot as HTMLElement).style.height]))).toEqual([
     ['Mon', '0%', '12.5%'], ['Sun', '87.5%', '12.5%'],
   ]);
-  await expect(overview).toContainText('9:00 PM – 3:00 AM (next day)');
+  const overnightRow = overview.locator('tbody').filter({ hasText: 'Sunday' }).getByRole('row');
+  await expect(overnightRow.getByRole('cell')).toHaveText(['9:00 PM', '3:00 AM (next day)']);
   await row.getByLabel('Until', { exact: true }).fill('21:00');
   await expect(bars).toHaveCount(0);
 });
