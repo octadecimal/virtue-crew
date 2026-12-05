@@ -4192,10 +4192,6 @@ app('Crew Chat completes mentions at the caret and opens the mentioned member’
     await expect(suggestions).toHaveCount(0);
     const peerPage = await peerContext.newPage();
     await peerPage.goto(`${origin}/chat`);
-    await peerPage.getByRole('listitem').filter({ hasText: 'Typed directly:' }).getByRole('button', { name: mention, exact: true }).tap();
-    const peerPopup = peerPage.getByRole('dialog', { name: 'Jördän & Co', exact: true });
-    await expect(peerPopup.getByRole('link', { name: 'View Full Profile' })).toHaveAttribute('href', `/crew/${peer.id}`);
-    await peerPopup.getByRole('button', { name: 'Close', exact: true }).tap();
     const peerDraft = peerPage.getByRole('textbox', { name: 'Message', exact: true });
     await peerDraft.fill('@all');
     await expect(peerPage.getByRole('option', { name: /Everyone.*@all/ })).toHaveCount(0);
@@ -4203,6 +4199,15 @@ app('Crew Chat completes mentions at the caret and opens the mentioned member’
     await peerPage.getByRole('option').filter({ hasText: 'Jördän & Co' }).tap();
     await expect(peerDraft).toBeFocused();
     await peerPage.keyboard.insertText('here');
+    await expect(peerDraft).toHaveText(`${mention} here`);
+
+    const peerMention = peerPage.getByRole('listitem').filter({ hasText: 'Typed directly:' }).getByRole('button', { name: mention, exact: true });
+    await peerMention.tap();
+    const peerPopup = peerPage.getByRole('dialog', { name: 'Jördän & Co', exact: true });
+    await expect(peerPopup.getByRole('link', { name: 'View Full Profile' })).toHaveAttribute('href', `/crew/${peer.id}`);
+    await peerPopup.getByRole('button', { name: 'Close', exact: true }).tap();
+    await expect(peerPopup).toBeHidden();
+    await expect(peerMention).toBeFocused();
     await expect(peerDraft).toHaveText(`${mention} here`);
   } finally {
     await peerContext.close();
