@@ -537,8 +537,22 @@ app('private connection reminders open from profiles and survive opening a due D
   const expectedInstant = '2030-11-03T09:30:00.000Z';
   await page.getByLabel('Time occurrence').selectOption(expectedInstant);
   await page.getByLabel('Private note (optional)').fill('<b>Private check-in</b>');
-  await save.click();
+  const saveSize = await controlSize(save);
+  const saveReply = Promise.withResolvers<void>();
+  await page.route('**/api/me/connection-reminders', async route => {
+    if (route.request().method() === 'POST') await saveReply.promise;
+    await route.continue();
+  });
+  try {
+    await save.click();
+    await expect(save).toHaveAttribute('aria-busy', 'true');
+    await expect(save).toHaveText('Save reminder');
+    expect(await controlSize(save)).toEqual(saveSize);
+  } finally {
+    saveReply.resolve();
+  }
   await expect(page.locator('.save-toast')).toContainText('Reminder saved.');
+  await page.unroute('**/api/me/connection-reminders');
   await page.getByRole('button', { name: action }).click();
   await expect(page.getByRole('heading', { name: 'Edit reminder for Reminder Contact' })).toBeVisible();
   await expect(page.getByLabel('Private note (optional)')).toHaveValue('<b>Private check-in</b>');
@@ -575,7 +589,24 @@ app('private connection reminders open from profiles and survive opening a due D
   const [{ id }] = await (await page.request.get(endpoint, { headers })).json() as { id: number }[];
   await expect(await page.request.patch(`${endpoint}/${id}`, { headers, data: { dueAt: Date.now() + 1500 } })).toBeOK();
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await card.getByRole('link', { name: 'Message', exact: true }).click();
+  const message = card.getByRole('link', { name: 'Message', exact: true });
+  const actions = [message, ...['Dismiss', 'Edit', 'Delete'].map(name => card.getByRole('button', { name, exact: true }))];
+  await expect(message).toBeVisible();
+  const desktop = page.viewportSize()!;
+  for (const width of [desktop.width, 390, 320]) {
+    await page.setViewportSize({ width, height: desktop.height });
+    const [first, ...others] = await Promise.all(actions.map(boundingBox));
+    const bounds = await boundingBox(card);
+    for (const button of others) {
+      expect(button.y).toBe(first.y);
+      expect(button.height).toBeGreaterThanOrEqual(44);
+      expect(button.x + button.width).toBeLessThan(bounds.x + bounds.width);
+    }
+    expect(first.width).toBeGreaterThan(others[1].width);
+    for (const action of actions) await expect(action.locator('svg')).toBeVisible();
+  }
+  await page.setViewportSize(desktop);
+  await message.click();
   await expect(page).toHaveURL(`${origin}/chat/dm/${peerId}`);
   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEmpty();
   await page.goBack();

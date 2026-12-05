@@ -856,6 +856,35 @@
     @apply shrink-0;
   }
 
+  .reminder-form {
+    @apply grid min-w-0 gap-4 rounded-xl border border-border bg-card p-3 sm:p-4;
+  }
+
+  .reminder-form .control {
+    @apply min-w-0;
+  }
+
+  .reminder-guidance {
+    @apply space-y-1.5 rounded-lg bg-background/60 p-3 text-sm text-muted;
+  }
+
+  .reminder-form footer > .feedback {
+    @apply mb-2 mt-0;
+  }
+
+  .reminder-form footer > .feedback:empty,
+  .reminder-card > .feedback:empty {
+    @apply m-0 min-h-0;
+  }
+
+  .reminder-actions {
+    @apply flex gap-1.5;
+  }
+
+  .reminder-actions > .button {
+    @apply gap-1.5 whitespace-nowrap px-3;
+  }
+
   .meetup-action {
     @apply min-w-0 flex-1 gap-1 px-2 font-medium text-muted hover:text-foreground;
     font-size: 11px;
@@ -1946,6 +1975,14 @@
 }
 
 @media (max-width: 420px) {
+  .reminder-card-actions > .quiet {
+    @apply w-[44px] px-0;
+  }
+
+  .reminder-card-actions > .quiet > span {
+    @apply sr-only;
+  }
+
   .date-change {
     @apply grid-cols-[minmax(0,1fr)_auto];
   }

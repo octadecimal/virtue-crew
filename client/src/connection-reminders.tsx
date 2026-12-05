@@ -1,3 +1,4 @@
+import { Bell, Check, MessageCircle, Pencil, Save, Trash2, X, type LucideIcon } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useId, useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import { requireJson, useAction, useResource, type ApiRequest } from './api';
@@ -37,7 +38,7 @@ function ProfileReminder({ person, ...access }: ReminderAccess & { person: Remin
         }));
         setExisting(reminders[0]);
         setOpen(true);
-      })}>Remind me to connect <BusySlot pending={read.pending} /></Button>
+      })}><ActionIcon icon={Bell} pending={read.pending} /> Remind me to connect</Button>
     <Feedback action={read} />
     {open && <ReminderForm key={existing?.id ?? 'new'} {...access} peerId={person.id} displayName={person.displayName}
       reminder={existing} onClose={() => setOpen(false)} onExisting={setExisting} />}
@@ -72,7 +73,7 @@ function ReminderForm({ api, viewerId, showSaveSuccess, peerId, displayName, rem
         : dueAt <= Date.now() ? 'Choose a future date and time.' : '';
 
   return (
-    <form className="panel mt-4 space-y-3" aria-labelledby={heading} onSubmit={event => {
+    <form className="reminder-form mt-4" aria-labelledby={heading} onSubmit={event => {
       event.preventDefault();
       if (disabled || dateError) return;
       void save.run(async () => {
@@ -91,44 +92,55 @@ function ReminderForm({ api, viewerId, showSaveSuccess, peerId, displayName, rem
         showSaveSuccess('Reminder saved.');
       });
     }}>
-      <h3 id={heading} className="font-semibold">{reminder ? 'Edit reminder' : 'New reminder'} for {displayName}</h3>
-      <p className="text-sm text-muted">Only you can see this reminder and its note. {displayName} won’t see it or be notified.</p>
-      <label className="block">
-        <span>Due date and time <span className="text-muted">({zone})</span></span>
-        <input className="control mt-1" type="datetime-local" required value={local} disabled={save.pending}
-          onChange={event => { setLocal(event.target.value); setChoice(''); }} />
-      </label>
-      {options.length > 1 && <label className="block">
-        <span>Time occurrence</span>
-        <select className="control mt-1" value={choice} onChange={event => setChoice(event.target.value)} disabled={save.pending}>
-          <option value="">Choose an occurrence</option>
-          {options.map((instant, index) => <option key={instant} value={instant}>
-            {index === 0 ? 'First' : 'Second'} · {localTimestamp(instant, { timeZone: zone })}
-          </option>)}
-        </select>
-      </label>}
-      {dateError ? <p className="text-error text-sm" role="status">{dateError}</p>
-        : <p className="text-sm text-muted">{localTimestamp(dueAt, { showWeekday: true, timeZone: zone })}</p>}
+      <header className="space-y-1">
+        <h3 id={heading} className="font-semibold">{reminder ? 'Edit reminder' : 'New reminder'} for {displayName}</h3>
+        <p className="text-sm text-muted">Only you can see this reminder and its note. {displayName} won’t see it or be notified.</p>
+      </header>
+      <div className="space-y-2">
+        <label className="block">
+          <span>Due date and time</span>
+          <input className="control mt-1" type="datetime-local" required value={local} disabled={save.pending}
+            aria-describedby={`${heading}-time`} onChange={event => { setLocal(event.target.value); setChoice(''); }} />
+        </label>
+        {options.length > 1 && <label className="block">
+          <span>Time occurrence</span>
+          <select className="control mt-1" value={choice} onChange={event => setChoice(event.target.value)} disabled={save.pending}>
+            <option value="">Choose an occurrence</option>
+            {options.map((instant, index) => <option key={instant} value={instant}>
+              {index === 0 ? 'First' : 'Second'} · {localTimestamp(instant, { timeZone: zone })}
+            </option>)}
+          </select>
+        </label>}
+        <div id={`${heading}-time`} className="grid gap-1 text-sm text-muted">
+          {dateError ? <p className="text-error" role="status">{dateError}</p>
+            : <p>{localTimestamp(dueAt, { showWeekday: true, timeZone: zone })}</p>}
+          <p className="text-xs">{zone}</p>
+        </div>
+      </div>
       <label className="block">
         <span>Private note (optional)</span>
         <textarea className="control mt-1" rows={3} maxLength={240} value={note} disabled={save.pending}
           onChange={event => setNote(event.target.value)} />
       </label>
-      <p className="text-sm text-muted">{status} <Link className="text-link" to="/profile#notifications">Notification settings</Link></p>
-      <p className="text-sm text-muted">Paused notifications and Quiet Hours skip alerts. Your reminder stays in My Reminders until you remove it.</p>
-      <Feedback action={save} />
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={disabled || save.pending || Boolean(dateError)} aria-busy={save.pending}>
-          Save reminder <BusySlot pending={save.pending} />
-        </Button>
-        <Button variant="quiet" disabled={save.pending} onClick={onClose}>Cancel</Button>
+      <div className="reminder-guidance">
+        <p>{status} <Link className="text-link" to="/profile#notifications">Notification settings</Link></p>
+        <p>Paused notifications and Quiet Hours skip alerts. Your reminder stays in My Reminders until you remove it.</p>
       </div>
+      <footer>
+        <Feedback action={save} />
+        <div className="reminder-actions justify-center">
+          <Button type="submit" disabled={disabled || save.pending || Boolean(dateError)} aria-busy={save.pending}>
+            <ActionIcon icon={Save} pending={save.pending} /> Save reminder
+          </Button>
+          <Button variant="quiet" disabled={save.pending} onClick={onClose}><ActionIcon icon={X} /> Cancel</Button>
+        </div>
+      </footer>
     </form>
   );
 }
 
-function BusySlot({ pending }: { pending: boolean }) {
-  return <span className="inline-flex w-4 shrink-0">{pending && <Spinner />}</span>;
+function ActionIcon({ icon: Icon, pending }: { icon: LucideIcon; pending?: boolean }) {
+  return pending ? <Spinner /> : <Icon size={16} aria-hidden="true" />;
 }
 
 export function MyReminders() {
@@ -158,7 +170,7 @@ export function MyReminders() {
   const access = { api, viewerId, showSaveSuccess };
   return <section className="space-y-4" aria-labelledby="my-reminders-heading">
     <h2 id="my-reminders-heading" className="flex items-center gap-2">My Reminders
-      <BusySlot pending={refreshing && Boolean(data)} />
+      {refreshing && data && <Spinner />}
     </h2>
     <p className="text-sm text-muted">Private to you. Dismissing a reminder permanently removes it and its note.</p>
     {error ? <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError> : !data ? <Loading /> : !data.length
@@ -193,22 +205,23 @@ function ReminderCard({ reminder, due, refreshing, refresh, ...access }: Reminde
     });
   }
 
-  return <article className="panel space-y-3">
+  return <article className="panel reminder-card space-y-3">
     <h4 className="font-semibold">Check in with {reminder.displayName}</h4>
     <time className="block text-sm text-muted" dateTime={new Date(reminder.dueAt).toISOString()}>{localTimestamp(reminder.dueAt)}</time>
     {reminder.note && <p className="whitespace-pre-wrap break-words">{reminder.note}</p>}
     {editing ? <ReminderForm {...access} peerId={reminder.peerId} displayName={reminder.displayName} reminder={reminder}
-      disabled={refreshing} onClose={close} /> : <div className="flex flex-wrap gap-2">
+      disabled={refreshing} onClose={close} /> : <div className="reminder-actions reminder-card-actions">
       {due && <>
-        {disabled ? <Button disabled>Message</Button> : <Link className="button primary" to={`/chat/dm/${reminder.peerId}`}>Message</Link>}
+        {disabled ? <Button disabled><ActionIcon icon={MessageCircle} /> Message</Button>
+          : <Link className="button primary" to={`/chat/dm/${reminder.peerId}`}><ActionIcon icon={MessageCircle} /> Message</Link>}
         <Button variant="quiet" disabled={disabled} aria-busy={action.pending && removal === 'dismiss'} onClick={() => remove('dismiss')}>
-          Dismiss <BusySlot pending={action.pending && removal === 'dismiss'} />
+          <ActionIcon icon={Check} pending={action.pending && removal === 'dismiss'} /> <span>Dismiss</span>
         </Button>
       </>}
-      <Button variant="quiet" disabled={disabled} onClick={() => setEditing(true)}>Edit</Button>
+      <Button variant="quiet" disabled={disabled} onClick={() => setEditing(true)}><ActionIcon icon={Pencil} /> <span>Edit</span></Button>
       <ConfirmAction title="Delete reminder?" description="This permanently deletes the reminder and its private note."
         action={action} disabled={disabled} pending={false} confirmLabel="Delete" confirmVariant="danger" onConfirm={() => remove('delete')}>
-        Delete <BusySlot pending={action.pending && removal === 'delete'} />
+        <ActionIcon icon={Trash2} pending={action.pending && removal === 'delete'} /> <span>Delete</span>
       </ConfirmAction>
     </div>}
     <Feedback action={action} />
