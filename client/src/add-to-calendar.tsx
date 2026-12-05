@@ -1,4 +1,4 @@
-import { CalendarPlus } from 'lucide-react';
+import { CalendarPlus, Download } from 'lucide-react';
 import { googleCalendarUrl, meetupCalendar, type CalendarEvent } from './calendar.ts';
 
 export function AddToCalendar({ title, start, end, meetingSpot, url }: CalendarEvent) {
@@ -11,7 +11,7 @@ export function AddToCalendar({ title, start, end, meetingSpot, url }: CalendarE
       </a>
       <a className="button quiet" href={'data:text/calendar;charset=utf-8,' + encodeURIComponent(calendar)}
         download="meetup.ics">
-        <CalendarPlus size={16} aria-hidden="true" />Download for Apple Calendar
+        <Download size={16} aria-hidden="true" />Download for Apple Calendar
       </a>
     </div>
   );

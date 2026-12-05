@@ -898,6 +898,34 @@
     font-size: 11px;
   }
 
+  .meetup-tools {
+    @apply mt-4 grid grid-cols-2 items-start gap-2 border-t border-border pt-1;
+  }
+
+  .meetup-tools summary {
+    @apply flex min-h-[44px] cursor-pointer list-none items-center gap-1.5 rounded-lg px-1 text-xs font-medium text-muted hover:bg-secondary hover:text-foreground;
+  }
+
+  .meetup-tools summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .meetup-tools .calendar-actions {
+    @apply grid-cols-1 gap-1;
+  }
+
+  .meetup-tools .button {
+    @apply min-h-[44px] w-full justify-start gap-1.5 rounded-lg border-0 bg-transparent px-1 text-left text-xs font-medium text-muted;
+  }
+
+  .meetup-tools .button:not(:disabled):hover {
+    @apply bg-secondary text-foreground;
+  }
+
+  .meetup-tools .button svg {
+    @apply size-3.5 shrink-0;
+  }
+
   .button:disabled {
     @apply cursor-not-allowed opacity-60;
   }
@@ -1383,6 +1411,10 @@
   .rsvp-detail-option[aria-pressed="true"], .chat-meetup-card .rsvp-option[aria-pressed="true"] {
     @apply text-background;
     background-color: var(--rsvp-color);
+  }
+
+  .attendee-meetup .rsvp-detail-options ~ .feedback:empty {
+    @apply sr-only;
   }
 
   .rsvp-option[aria-disabled="true"], .rsvp-detail-option[aria-disabled="true"] {
