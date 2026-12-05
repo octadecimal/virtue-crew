@@ -8920,8 +8920,14 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await member.route('**/api/meetups', async route => {
       await refreshGate;
       await route.continue();
-    }, { times: 1 });
+    });
     const refreshRequested = member.waitForRequest(`${app.origin}/api/meetups`);
+    // Let the SSE refresh start before the POST response triggers a competing refresh.
+    await member.route(`${app.origin}/api${path}/rsvp`, async route => {
+      const response = await route.fetch();
+      await refreshRequested;
+      await route.fulfill({ response });
+    }, { times: 1 });
     try {
       await replies[0].click();
       await refreshRequested;
