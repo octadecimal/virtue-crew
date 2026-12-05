@@ -2924,7 +2924,9 @@ app('Crew sections link to the directory and all three information pages', async
   await expect(about).toHaveAttribute('aria-current', 'page');
   await expect(directory).not.toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { name: 'About Virtue Crew' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'What you can do with Virtue Crew' })).toBeVisible();
+  const features = page.getByRole('heading', { name: 'What you can do with Virtue Crew' });
+  await expect(features).toBeVisible();
+  await expect(features.locator('svg')).toHaveCount(0);
   await expect(member).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
@@ -2932,7 +2934,9 @@ app('Crew sections link to the directory and all three information pages', async
   await expect(page).toHaveURL(`${origin}/crew/code`);
   await page.reload();
   await expect(page.getByRole('heading', { name: 'The Crew Code' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Keep it in the crew.' })).toBeVisible();
+  const codeInfo = page.getByRole('region', { name: 'The Crew Code', exact: true });
+  await expect(codeInfo.getByRole('heading', { name: 'Keep it in the crew.' })).toBeVisible();
+  await expect.soft(codeInfo.locator('section.panel > h3 > svg[aria-hidden="true"]')).toHaveCount(6);
   await expect(code).toHaveAttribute('aria-current', 'page');
   await expect.poll(async () => {
     const navBounds = await boundingBox(sections);
@@ -2948,6 +2952,7 @@ app('Crew sections link to the directory and all three information pages', async
   await page.reload();
   await expect(openSource).toHaveAttribute('aria-current', 'page');
   const openSourceInfo = page.getByRole('region', { name: 'Our Commitment', exact: true });
+  await expect.soft(openSourceInfo.locator('section.panel > h3 > svg[aria-hidden="true"]')).toHaveCount(6);
   await expect(openSourceInfo.getByText('Virtue Crew is here to help us support one another in our recovery.', { exact: false })).toBeVisible();
   await expect(openSourceInfo.getByRole('paragraph').filter({
     hasText: /^(Supporting one another in recovery takes trust|We don’t sell members’ personal data|You also have the freedom to leave at any time|We’re committed to respecting your boundaries|Open source means our software is public)/,

@@ -1,4 +1,6 @@
-import { CalendarDays, CircleHelp, Heart, HeartHandshake, Lock, MessageCircle, Phone, Shield, UsersRound, type LucideIcon } from 'lucide-react';
+import {
+  CalendarDays, CircleDollarSign, CircleHelp, CodeXml, Heart, HeartHandshake, Lock, MessageCircle, Phone, ScrollText, Shield, UsersRound, type LucideIcon,
+} from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
@@ -69,19 +71,24 @@ export const crewOpenSource: StepCopy = {
         'We don’t charge for access, display advertising, or seek to profit from anyone’s recovery. Our commitment is to the people who make up this community.',
         <>We also share a breakdown of <Link className="text-link" to="/expenses">Virtue Crew expenses</Link> so members can see what it costs to keep the service running.</>,
       ],
+      undefined,
+      CircleDollarSign,
     ],
-    ['Built in a spirit of service', 'Volunteers give their time, skills, and care to keep this space going. Their work is an act of service to the crew, making it easier for us to reach out, stay connected, and be there for each other through the ups and downs of recovery.'],
+    ['Built in a spirit of service', 'Volunteers give their time, skills, and care to keep this space going. Their work is an act of service to the crew, making it easier for us to reach out, stay connected, and be there for each other through the ups and downs of recovery.', undefined, HeartHandshake],
     [
       'A community built on trust',
       [
         'Virtue Crew is an invitation-only community. We believe that having a private space where we can connect with one another is an important part of fostering trust and meaningful relationships in recovery.',
         'Each of us has our own experiences, boundaries, and comfort levels. Participation is always a personal choice, and we respect each member’s right to engage in a way that feels right for them.',
       ],
+      undefined,
+      UsersRound,
     ],
     [
       'Open for everyone to improve',
       'We share our code under the MIT License so others can understand it, improve it, and use it to support their own communities. Bug reports, ideas, documentation, and code contributions all help us build something that serves people in recovery.',
       <a className="text-link" href="https://github.com/octadecimal/virtue-crew">View the project on GitHub</a>,
+      CodeXml,
     ],
     [
       'Privacy is part of the commitment',
@@ -96,11 +103,13 @@ export const crewOpenSource: StepCopy = {
         'Open source means our software is public. Our community and members’ personal experiences are not.',
       ],
       <Link className="text-link" to="/privacy">Read our Privacy Policy</Link>,
+      Lock,
     ],
     [
       'Shared expectations',
       'Our Terms of Service explain the responsibilities we share, how we protect the community, and the limits of a volunteer-run peer-support service.',
       <Link className="text-link" to="/terms">Read our Terms of Service</Link>,
+      ScrollText,
     ],
   ],
 };

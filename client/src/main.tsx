@@ -400,7 +400,7 @@ function Crew({ section }: { section?: keyof typeof crewInformation | 'reminders
       {information ? (
         <section className="[&_.subtitle]:max-w-none" aria-labelledby="crew-information-heading">
           <h2 id="crew-information-heading" className="mb-3">{information.title}</h2>
-          <StepContent data={information} nested />
+          <StepContent data={information} nested cards={section === 'code' || section === 'open-source'} />
         </section>
       ) : section === 'reminders' ? <MyReminders /> : <CrewDirectory />}
     </>
