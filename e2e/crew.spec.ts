@@ -2759,6 +2759,237 @@ app('message actions preserve a draft and reconcile older messages after reconne
   }
 });
 
+app('chat message links page through history without marking the transient viewport read', async ({ app, context, appBrowser }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const reader = await appBrowser.newContext();
+  const newReader = await appBrowser.newContext();
+  await createViewer(context, reader, origin, 'message-link-reader');
+  await createViewer(context, newReader, origin, 'message-link-new-reader');
+  const path = `${origin}/api/chat/crew/messages`;
+  const post = async (body: string, clientId: string) => {
+    const response = await context.request.post(path, { data: { body, clientId } });
+    await expect(response).toBeOK();
+    return (await response.json() as { id: number }).id;
+  };
+  const original = await post('Old linked message', 'linked-original');
+  const adjacent = await post('Next linked message', 'linked-adjacent');
+  let readThrough = adjacent;
+  for (let i = 0; i < 53; i++) readThrough = await post(`History ${i}`, `linked-history-${i}`);
+  const unreadId = await post('First unread', 'linked-unread');
+  const newest = await post(`[Jump to the next message](${origin}/chat?message=${adjacent})`, 'linked-nav');
+  const readPath = `${origin}/api/chat/crew/read`;
+  await expect(await reader.request.put(readPath, { data: { messageId: readThrough } })).toBeOK();
+
+  const fresh = await newReader.newPage();
+  await fresh.goto(`${origin}/chat?message=${newest}`);
+  await expect(fresh.locator(`[data-message-id="${newest}"]`)).toBeFocused();
+  await fresh.close();
+
+  const viewer = await reader.newPage();
+  const { promise: releasePage, resolve: release } = Promise.withResolvers<void>();
+  const { promise: olderRequested, resolve: requested } = Promise.withResolvers<void>();
+  await viewer.route(`${path}?before=*`, async route => {
+    if (new URL(route.request().url()).searchParams.get('before') !== String(unreadId)) {
+      requested();
+      await releasePage;
+    }
+    await route.continue();
+  });
+  try {
+    await viewer.goto(`${origin}/chat?message=${original}`);
+    await expect(viewer.getByText('Finding linked message…')).toBeVisible();
+    await olderRequested;
+    // Let the ordinary 100 ms viewport read debounce run while the older page is held.
+    await viewer.waitForTimeout(250);
+    expect((await (await reader.request.get(readPath)).json()).firstUnreadId).toBe(unreadId);
+  } finally {
+    release();
+  }
+  const oldRow = viewer.locator(`[data-message-id="${original}"]`);
+  await expect(oldRow).toBeFocused();
+  await expect(oldRow).toBeInViewport();
+  await expect(oldRow).toHaveClass(/chat-message-highlighted/);
+  const editor = viewer.getByRole('textbox', { name: 'Message', exact: true });
+  await editor.fill('Draft stays here');
+  await viewer.getByRole('button', { name: 'Jump to bottom' }).click();
+  await viewer.getByRole('link', { name: 'Jump to the next message' }).click();
+  await expect(viewer).toHaveURL(`${origin}/chat?message=${adjacent}`);
+  await expect(viewer.locator(`[data-message-id="${adjacent}"]`)).toBeFocused();
+  await expect(editor).toHaveText('Draft stays here');
+  await editor.focus();
+  const sent = await post('Another arrival', 'linked-arrival');
+  await expect(viewer.locator(`[data-message-id="${sent}"]`)).toHaveCount(1);
+  await expect(editor).toBeFocused();
+
+  await viewer.goto(`${origin}/chat?message=${newest}`);
+  const newestRow = viewer.locator(`[data-message-id="${newest}"]`);
+  await expect(newestRow).toBeFocused();
+  const { promise: releaseAbandonedPage, resolve: releaseAbandoned } = Promise.withResolvers<void>();
+  const { promise: abandonedRequest, resolve: requestedAbandoned } = Promise.withResolvers<void>();
+  await viewer.route(`${path}?before=*`, async route => {
+    requestedAbandoned();
+    await releaseAbandonedPage;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await newestRow.getByRole('link', { name: 'Jump to the next message' }).click();
+    await expect(viewer.getByText('Finding linked message…')).toBeVisible();
+    await abandonedRequest;
+    await viewer.goBack();
+    await expect(newestRow).toBeFocused();
+    await expect(viewer.getByText('Finding linked message…')).toHaveCount(0);
+  } finally {
+    releaseAbandoned();
+  }
+
+  await expect(await context.request.delete(`${path}/${original}`)).toBeOK();
+  for (const route of [
+    '/chat?message=9007199254740992', '/chat?message=', '/chat?message=9007199254740991',
+    `/chat?message=${original}`, `/chat/announcements?message=${adjacent}`,
+  ]) {
+    await viewer.goto(origin + route);
+    await expect(viewer.getByText('Linked message is unavailable.')).toBeVisible();
+    await expect(viewer.getByText('Finding linked message…')).toHaveCount(0);
+  }
+  await viewer.goto(`${origin}/chat?message=0`);
+  await expect(editor).toBeEditable();
+});
+
+app('message links retry after a temporary history failure', async ({ app, page, context }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const path = `${origin}/api/chat/crew/messages`;
+  const response = await context.request.post(path, {
+    data: { body: 'Retry linked message', clientId: 'retry-linked-message' },
+  });
+  await expect(response).toBeOK();
+  const { id } = await response.json() as { id: number };
+  for (let i = 0; i < 51; i++) {
+    await expect(await context.request.post(path, {
+      data: { body: `History ${i}`, clientId: `retry-history-${i}` },
+    })).toBeOK();
+  }
+  // Leave the socket handshake pending so only the user-triggered retry can reload history.
+  await page.route('**/api/chat/socket.io/?*', () => {});
+  const syncFailure = 'Temporary history failure';
+  const olderFailure = 'Temporary older page failure';
+  const linkFailure = 'Linked message is unavailable.';
+  let failure: 'sync' | 'older' | null = null;
+  await page.route(`${origin}/api/chat/crew/read`, route => failure === 'sync' && route.request().method() === 'GET'
+    ? route.fulfill({ status: 503, json: { message: syncFailure } })
+    : route.continue());
+  await page.route(`${path}?before=*`, route => failure === 'older'
+    ? route.fulfill({ status: 503, json: { message: olderFailure } })
+    : route.continue());
+  for (const [endpoint, buttonError] of [['sync', syncFailure], ['sync', linkFailure], ['older', linkFailure]] as const) {
+    await test.step(`Retry a ${endpoint} failure from "${buttonError}"`, async () => {
+      failure = endpoint;
+      await page.goto(`${origin}/chat?message=${id}`);
+      await expect(page.getByText(endpoint === 'sync' ? syncFailure : olderFailure)).toBeVisible();
+      await expect(page.getByText(linkFailure)).toBeVisible();
+      failure = null;
+      const panel = page.getByRole('alert').filter({ hasText: buttonError }).locator('..');
+      await panel.getByRole('button', { name: 'Try again', exact: true }).click({ timeout: 5000 });
+      await expect(page.locator(`[data-message-id="${id}"]`)).toBeFocused();
+      await expect(page.getByText(linkFailure)).toHaveCount(0);
+    });
+  }
+});
+
+app('message links restore focus after the first socket history revision', async ({ app, context, appBrowser }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const reader = await appBrowser.newContext();
+  await createViewer(context, reader, origin, 'late-history-revision');
+  const path = `${origin}/api/chat/crew/messages`;
+  const post = async (body: string, clientId: string) => {
+    const response = await context.request.post(path, { data: { body, clientId } });
+    await expect(response).toBeOK();
+    return (await response.json() as { id: number }).id;
+  };
+  const id = await post('Old message linked before socket connection', 'late-revision-target');
+  let readThrough = id;
+  for (let i = 0; i < 51; i++) readThrough = await post(`History ${i}`, `late-revision-${i}`);
+  const unread = await post('Unread after linked message', 'late-revision-unread');
+  const readPath = `${origin}/api/chat/crew/read`;
+  await expect(await reader.request.put(readPath, { data: { messageId: readThrough } })).toBeOK();
+
+  const viewer = await reader.newPage();
+  const { promise: handshake, resolve: holdHandshake } = Promise.withResolvers<Route>();
+  await viewer.route('**/api/chat/socket.io/?*', holdHandshake, { times: 1 });
+  await viewer.goto(`${origin}/chat?message=${id}`);
+  const row = viewer.locator(`[data-message-id="${id}"]`);
+  await expect(row).toBeFocused();
+  await expect(row).toBeInViewport();
+
+  const { promise: olderPage, resolve: holdOlderPage } = Promise.withResolvers<Route>();
+  await viewer.route(url => url.pathname === '/api/chat/crew/messages' &&
+    url.searchParams.has('before') && url.searchParams.get('before') !== String(unread), holdOlderPage, { times: 1 });
+  await (await handshake).continue();
+  await expect(row).toHaveCount(0);
+  await expect(viewer.getByText('Finding linked message…')).toBeVisible();
+  await viewer.locator(`[data-message-id="${unread}"]`).scrollIntoViewIfNeeded({ timeout: 5000 });
+  // Let the viewport read debounce run while the second linked lookup is pending.
+  await viewer.waitForTimeout(250);
+  expect((await (await reader.request.get(readPath)).json()).firstUnreadId).toBe(unread);
+  await (await olderPage).continue();
+  await expect(row).toBeFocused();
+  await expect(row).toBeInViewport();
+  await expect(viewer.getByText('Finding linked message…')).toHaveCount(0);
+});
+
+app('copied private message links open for both participants', async ({ app, page, context, appBrowser }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const peer = await appBrowser.newContext();
+  const outsider = await appBrowser.newContext();
+  await createViewer(context, peer, origin, 'private-link-peer', 'Private Link Peer');
+  await createViewer(context, outsider, origin, 'private-link-outsider');
+  const { id: peerId } = await (await peer.request.get(`${origin}/api/me`)).json() as { id: number };
+  const thread = `${origin}/chat/dm/${peerId}`;
+  const sent = await context.request.post(`${origin}/api/chat/dm/${peerId}/messages`, {
+    data: { body: 'Private message with a link', clientId: 'private-link' },
+  });
+  await expect(sent).toBeOK();
+  const { id } = await sent.json() as { id: number };
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  await page.goto(thread);
+  const row = (tab: Page) => tab.locator(`[data-message-id="${id}"]`);
+  const actions = page.getByRole('dialog', { name: 'Message actions' });
+  const openActions = async () => {
+    await row(page).hover();
+    await row(page).getByRole('button', { name: 'Message actions' }).click();
+  };
+  await openActions();
+  await actions.getByRole('button', { name: 'Copy link' }).click({ timeout: 3000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Link copied.' })).toBeVisible();
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  expect(link).toBe(`${thread}?message=${id}`);
+  await page.goto(link);
+  await expect(row(page)).toBeFocused();
+  const peerPage = await peer.newPage();
+  await peer.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  await peerPage.goto(link);
+  await expect(row(peerPage)).toBeFocused();
+  await row(peerPage).getByRole('button', { name: 'Message actions' }).click();
+  await peerPage.getByRole('button', { name: 'Copy link' }).click();
+  await expect(peerPage.getByRole('status').filter({ hasText: 'Link copied.' })).toBeVisible();
+  expect(await peerPage.evaluate(() => navigator.clipboard.readText())).toBe(link);
+  const outsiderPage = await outsider.newPage();
+  await outsiderPage.goto(link);
+  await expect(outsiderPage.getByText('Linked message is unavailable.')).toBeVisible();
+  await expect(row(outsiderPage)).toHaveCount(0);
+
+  await page.bringToFront();
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); };
+  });
+  await openActions();
+  await actions.getByRole('button', { name: 'Copy link' }).click();
+  await expect(actions.getByRole('alert')).toHaveText('Could not copy the message link.');
+});
+
 app('quoted replies keep their draft and follow older messages through edits and deletion', async ({ app, page, context, appBrowser: browser }) => {
   const { origin } = app;
   const peer = await browser.newContext();
@@ -3086,7 +3317,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await holdMessage(holdSession, body, sheet);
     await expect(sheet.getByText(/A direct message/)).toHaveCount(0);
     await expect(sheet).not.toHaveAttribute('aria-describedby');
-    await expectActionRow(sheet, ['Reply', 'Edit', 'Delete']);
+    await expectActionRow(sheet, ['Reply', 'Edit', 'Copy link', 'Delete']);
     await expect(sheet.getByRole('button', { name: 'Report', exact: true })).toHaveCount(0);
     const closeSheet = sheet.getByRole('button', { name: 'Close', exact: true });
     const closeBox = await boundingBox(closeSheet);
@@ -3179,7 +3410,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
     await expect(page.getByRole('log').getByText('Edited in the DM', { exact: true })).toBeVisible();
     const moderationSheet = page.getByRole('dialog', { name: 'Message actions' });
     await holdMessage(await moderator.newCDPSession(page), moderatorHistory.getByText('Edited in the DM', { exact: true }), moderationSheet);
-    await expectActionRow(moderationSheet, ['Reply', 'Report', 'Delete']);
+    await expectActionRow(moderationSheet, ['Reply', 'Copy link', 'Report', 'Delete']);
     await expect(moderationSheet.getByText('Edited in the DM', { exact: true })).toHaveCount(0);
     await page.touchscreen.tap(10, 10);
     await expect(moderationSheet).toHaveCount(0);

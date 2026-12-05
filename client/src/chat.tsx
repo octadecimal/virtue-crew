@@ -2,11 +2,12 @@ import { useDialogViewport } from './dialog-viewport';
 import { useHookstate, type State } from '@hookstate/core';
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, RefObject, SetStateAction, UIEvent, WheelEvent } from 'react';
-import { Link, NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
-import { CalendarDays, ChartNoAxesColumn, Check, Ellipsis, ImagePlus, Pencil, Plus, Reply, Send, Flag, SmilePlus, Trash2, X, Zap } from 'lucide-react';
+import { Link, Navigate, NavLink, Outlet, useLocation, useMatch, useOutletContext, useParams } from 'react-router-dom';
+import { CalendarDays, ChartNoAxesColumn, Check, Ellipsis, ImagePlus, Link2, Pencil, Plus, Reply, Send, Flag, SmilePlus, Trash2, X, Zap } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
 import { newClientId, requestError, requireJson, sessionChangeKey, useAction, useResource, type ActionStatus, type ApiRequest, type RequestOptions } from './api';
 import { isAndroid, nativeResume, urls } from './native';
+import { chatMessageId } from './native-urls';
 import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
 import { BioReminder } from './bio-reminder';
 import { ChatMessageBody, ChatMessagePreview, type ChatProfileTrigger } from './chat-message-body';
@@ -26,6 +27,7 @@ import { Avatar, Button, ConfirmAction, Feedback, Loading, openDialogs, RequestE
 const pageSize = 50;
 const maxMessageLength = 2000;
 const actionsHintKey = 'virtue-crew:chat-actions-hint';
+const linkedMessageUnavailable = 'Linked message is unavailable.';
 const reactionOptions = [
   ['👍', 'Thumbs up'], ['❤️', 'Heart'], ['😂', 'Laugh'], ['🎉', 'Celebrate'], ['😮', 'Surprised'], ['🙏', 'Folded hands'],
 ] as const;
@@ -139,7 +141,8 @@ class ChatPollEvent extends CustomEvent<PollUpdate> {
 
 export function useChatConnection({ api, crew, member, setMember }: Pick<AppContext, 'api' | 'crew' | 'member' | 'setMember'>, enabled: boolean) {
   const { id: memberId, username } = member;
-  const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
+  const directMemberId = useMatch('/chat/dm/:memberId')?.params.memberId;
+  const peerId = directMemberId !== String(memberId) ? directMemberId : undefined;
   const { refresh: refreshCrew } = crew;
   const [updates] = useState(() => new EventTarget());
   const [drafts, setDrafts] = useState<ChatDrafts>(() => new Map());
@@ -354,6 +357,12 @@ export function Chat() {
   const { chatApi, connected, verified, historyRevision, updates, overview, error, refresh, drafts } = chat;
   const { id: memberId, isAdmin } = member;
   const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
+  const { search } = useLocation();
+  const messageId = chatMessageId(search);
+  // A copied DM link names the peer from the copier's perspective.
+  const resolveDirectLink = peerId === String(memberId) && messageId !== null;
+  const directLink = useResource<{ peerId: number }>(verified && resolveDirectLink && messageId !== undefined
+    ? `/chat/dm/message-links/${messageId}` : null, chatApi);
   const announcement = Boolean(useMatch('/chat/announcements'));
   const { data: crewMembers, error: crewError, refresh: refreshCrew } = crew;
   const photos = useMemo(() => new Map(crewMembers?.map(({ id, photoUrl }) => [id, photoUrl])), [crewMembers]);
@@ -369,7 +378,7 @@ export function Chat() {
   const chooser = useRef<HTMLElement>(null);
   const settingsPath = peerId ? `/chat/dm/${encodeURIComponent(peerId)}/mute` : announcement ? '/chat/announcements/mute' : '/chat/crew/mute';
   const settingsEvent = announcement ? 'announcement-settings' : 'boundaries';
-  const settings = useResource<ConversationSettings>(verified ? settingsPath : null, chatApi);
+  const settings = useResource<ConversationSettings>(verified && !resolveDirectLink ? settingsPath : null, chatApi);
   const { refresh: refreshSettings } = settings;
 
   useEffect(() => {
@@ -408,8 +417,8 @@ export function Chat() {
   }, [announcement, peerId, hasPeerLink]);
 
   useEffect(() => {
-    if (verified && peerId && !existingThread && !peer) refreshCrew();
-  }, [verified, peerId, existingThread, peer, refreshCrew]);
+    if (verified && peerId && !existingThread && !peer && !resolveDirectLink) refreshCrew();
+  }, [verified, peerId, existingThread, peer, refreshCrew, resolveDirectLink]);
 
   return (
     <div className="chat-layout">
@@ -441,9 +450,15 @@ export function Chat() {
         </span>}
         {!announcement && <ChatReminder api={chatApi} member={member} onDismiss={focusContent} showActionsHint={showActionsHint}
           dismissActionsHint={dismissActionsHint} />}
+        {verified && resolveDirectLink ? directLink.data ?
+          <Navigate replace to={`/chat/dm/${directLink.data.peerId}?message=${messageId}`} /> :
+          directLink.error || messageId === undefined ? <RequestError
+            onRetry={directLink.error && directLink.errorStatus !== 404 ? directLink.refresh : undefined}
+            pending={directLink.refreshing && Boolean(directLink.error)}>{linkedMessageUnavailable}</RequestError> :
+            <p className="flex items-center gap-2 text-sm text-muted" role="status"><Spinner />Finding linked message…</p> :
         <Outlet context={{ api: chatApi, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId: memberId,
           isAdmin, setMember, showSaveSuccess, dismissActionsHint, announcement, draftSession: chat,
-          summary: announcement ? overview?.announcements : peerId ? existingThread : overview?.crew } satisfies ChatContext} />
+          summary: announcement ? overview?.announcements : peerId ? existingThread : overview?.crew } satisfies ChatContext} />}
       </div>
     </div>
   );
@@ -973,6 +988,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   }) {
   const [messages, setMessages] = useState<ChatRow[] | null>(null);
   const [resumeId, setResumeId] = useState<number | null>(null);
+  const [initialSyncDone, setInitialSyncDone] = useState(false);
   const [liveDividerId, setLiveDividerId] = useState<number | null>(null);
   const [hasOlder, setHasOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -996,6 +1012,13 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const photoInput = useRef<HTMLInputElement>(null);
   const [replyToId, setReplyToId] = useState<number | null>(null);
   const [jumpTarget, setJumpTarget] = useState<number | null>(null);
+  const { key: locationKey, search } = useLocation();
+  const linkedId = chatMessageId(search);
+  const [linkResult, setLinkResult] = useState<{ key: string; outcome: 'highlighted' | 'found' | 'unavailable' | 'retryable' } | null>(null);
+  const linkOutcome = linkResult?.key === locationKey ? linkResult.outcome : undefined;
+  const linkPending = linkedId != null && !linkOutcome;
+  const linkSyncError = linkPending && !initialSyncDone && Boolean(syncError);
+  const linkedPage = useRef<AbortController | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
   const sending = draftSession.pendingSends.has(conversation);
   const [unavailable, setUnavailable] = useState(false);
@@ -1064,9 +1087,9 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     setLiveDividerId(firstUnreadId);
   }, [dividerId, firstUnreadId, following, messages, rememberViewport]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = history.current;
-    if (!verified || !node || !messages?.length || firstUnreadId == null) return;
+    if (linkPending || !verified || !node || !messages?.length || firstUnreadId == null) return;
     const viewport = window.visualViewport;
     let timer: ReturnType<typeof setTimeout>;
     const report = () => {
@@ -1125,7 +1148,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       document.removeEventListener('close', report, true);
       document.removeEventListener('focusin', report);
     };
-  }, [api, firstUnreadId, history, messageList, messages, readPath, updates, verified]);
+  }, [api, firstUnreadId, history, linkPending, messageList, messages, readPath, updates, verified]);
 
   useEffect(() => {
     if (editingId === undefined || !messages) return;
@@ -1137,10 +1160,12 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
 
   const makeUnavailable = useCallback(() => {
     controller.current?.abort();
+    linkedPage.current?.abort();
     newestId.current = null;
     historyStart.current = null;
     sendAttempts.delete(conversation);
     setUnavailable(true);
+    setLoadingOlder(false);
     setMessages(null);
     setPhoto(null);
     setReplyToId(null);
@@ -1200,6 +1225,8 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       newestId.current = null;
       historyStart.current = null;
       setMessages(null);
+      setInitialSyncDone(false);
+      setLinkResult(null);
       setResumeId(null);
       setLiveDividerId(null);
       lastRead.current = 0;
@@ -1257,6 +1284,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
             if (!signal.aborted) {
               setLoadedAttendanceRevision(readingAttendance);
               setSyncError('');
+              if (!requested) setInitialSyncDone(true);
             }
             continue;
           }
@@ -1283,6 +1311,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
           newestId.current = page.at(-1)?.id ?? olderPage.at(-1)?.id ?? cursor ?? 0;
           setLoadedAttendanceRevision(readingAttendance);
           setSyncError('');
+          if (!requested) setInitialSyncDone(true);
         } catch (error) {
           if (signal.aborted) break;
           reconcileLoaded ||= startAt !== null;
@@ -1334,6 +1363,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     sync();
     return () => {
       lifetime.abort();
+      linkedPage.current?.abort();
       updates.removeEventListener(changeEvent, sync);
       updates.removeEventListener('reconnect', reconnect);
       updates.removeEventListener('attendance', reconnect);
@@ -1343,10 +1373,13 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   }, [announcement, api, applyMessage, changeEvent, historyHeaders, historyRevision, makeUnavailable, peerId, readPages, readPath, refreshMeetups,
     rememberViewport, updates, verified, viewerId]);
 
-  const loadOlder = useCallback(async () => {
-    const signal = controller.current?.signal;
+  const loadOlder = useCallback(async (onLinkError?: () => void) => {
+    const lifetime = controller.current?.signal;
     const cursor = historyStart.current;
-    if (!signal || !cursor) return;
+    if (!lifetime || lifetime.aborted || !cursor) return;
+    const pageRequest = onLinkError ? new AbortController() : null;
+    if (pageRequest) linkedPage.current = pageRequest;
+    const signal = pageRequest?.signal ?? lifetime;
     pause();
     setLoadingOlder(true);
     try {
@@ -1366,26 +1399,66 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       if (!signal.aborted) {
         const { status, message } = requestError(error);
         if (status === 404) makeUnavailable();
-        else setOlderError(message);
+        else {
+          setOlderError(message);
+          onLinkError?.();
+        }
       }
     } finally {
-      if (!signal.aborted) setLoadingOlder(false);
+      if (linkedPage.current === pageRequest) linkedPage.current = null;
+      if (!lifetime.aborted) setLoadingOlder(false);
     }
   }, [pause, readPages, rememberOldest, makeUnavailable]);
 
   useLayoutEffect(() => {
-    if (jumpTarget === null || loadingOlder || !messages?.length || !verified) return;
-    const row = messageList.current?.querySelector<HTMLLIElement>(`[data-message-id="${jumpTarget}"]`);
+    setLinkResult(null);
+    return () => linkedPage.current?.abort();
+  }, [locationKey]);
+
+  useEffect(() => {
+    if (linkResult?.outcome !== 'highlighted') return;
+    const timer = setTimeout(() => setLinkResult({ key: linkResult.key, outcome: 'found' }), 2000);
+    return () => clearTimeout(timer);
+  }, [linkResult]);
+
+  useLayoutEffect(() => {
+    if (!verified || loadingOlder || loadedRevision.current !== historyRevision) return;
+    const failLink = () => setLinkResult({ key: locationKey, outcome: 'unavailable' });
+    if (linkPending && unavailable) {
+      failLink();
+      return;
+    }
+    if (linkSyncError) return;
+    const target = linkPending ? linkedId : jumpTarget;
+    if (target == null || !messages) return;
+    const message = messages.find(message => message.id === target);
+    const row = message && isChatMessage(message) && (!linkPending || message.deletedAt === null)
+      ? messageList.current?.querySelector<HTMLLIElement>(`[data-message-id="${target}"]`) : null;
     if (row) {
       jumpTo(row);
       setJumpTarget(null);
-    } else if (hasOlder && messages[0].id > jumpTarget && !olderError) {
-      void loadOlder();
+      if (linkPending) setLinkResult({ key: locationKey, outcome: 'highlighted' });
+    } else if (hasOlder && messages.length && messages[0].id > target && (linkPending || !olderError)) {
+      void loadOlder(linkPending ? () => setLinkResult({ key: locationKey, outcome: 'retryable' }) : undefined);
+    } else if (linkPending) {
+      if (initialSyncDone || (messages.at(-1)?.id ?? 0) >= target) {
+        failLink();
+        setJumpTarget(null);
+      }
     } else {
       if (!olderError) setOlderError('Original message is unavailable.');
       setJumpTarget(null);
     }
-  }, [jumpTarget, loadingOlder, messages, verified, messageList, jumpTo, hasOlder, olderError, loadOlder]);
+  }, [jumpTarget, loadingOlder, messages, verified, messageList, jumpTo, hasOlder, olderError, loadOlder,
+    historyRevision, initialSyncDone, linkedId, linkPending, linkSyncError, locationKey, unavailable]);
+
+  function retryHistory() {
+    if (linkOutcome === 'retryable') {
+      setOlderError('');
+      setLinkResult(null);
+    }
+    if (syncError) notify();
+  }
 
   function startReply(messageId: number) {
     setReplyToId(messageId);
@@ -1496,20 +1569,24 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   yesterday.setDate(today.getDate() - 1);
   const todayLabel = today.toDateString();
   const yesterdayLabel = yesterday.toDateString();
+  const retryLink = !unavailable && (linkSyncError || linkOutcome === 'retryable');
   return (
     <>
       {attachment}
       {settingsError && settingsErrorStatus !== 404 && <RequestError onRetry={refreshSettings}>{settingsError}</RequestError>}
+      {(linkedId === undefined || linkOutcome === 'unavailable' || retryLink) &&
+        <RequestError onRetry={retryLink ? retryHistory : undefined}>{linkedMessageUnavailable}</RequestError>}
+      {linkPending && !linkSyncError && <p className="flex items-center gap-2 text-sm text-muted" role="status"><Spinner />Finding linked message…</p>}
       <div className="chat-timeline">
         <div ref={history} className="chat-history" role={messages ? 'log' : undefined}
           aria-label={messages ? 'Message history' : undefined} tabIndex={0}
           onScroll={onScroll} onWheel={onWheel} onKeyDown={onHistoryKey}>
           {unavailable && <RequestError>This conversation is unavailable.</RequestError>}
-          {!unavailable && syncError && <RequestError onRetry={notify}>{syncError}</RequestError>}
+          {!unavailable && syncError && <RequestError onRetry={retryHistory}>{syncError}</RequestError>}
           {meetups.error && <RequestError onRetry={meetups.refresh}>{meetups.error}</RequestError>}
           {quickInvites.error && <RequestError onRetry={quickInvites.refresh} pending={quickInvites.refreshing}>{quickInvites.error}</RequestError>}
           {!unavailable && !messages && !syncError && <ChatLoading />}
-          {messages && hasOlder && <Button variant="quiet" disabled={loadingOlder} pending={loadingOlder} onClick={loadOlder}>
+          {messages && hasOlder && <Button variant="quiet" disabled={loadingOlder || linkPending} pending={loadingOlder} onClick={() => void loadOlder()}>
             Load older messages
           </Button>}
           {messages && olderError && <p className="mt-2 text-error" role="alert">{olderError}</p>}
@@ -1538,7 +1615,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                       {' is attending '}<Link className="rounded underline" to={`/meetups/${message.meetupId}`}>{message.meetupTitle}</Link>!
                     </li>
                   ) : (
-                    <ChatMessage rowRef={index === 0 ? oldest : undefined}
+                    <ChatMessage rowRef={index === 0 ? oldest : undefined} highlighted={linkOutcome === 'highlighted' && message.id === linkedId}
                       message={message} photo={photos.get(message.senderId)} viewerId={viewerId} isAdmin={isAdmin}
                       attachmentCard={message.quickInviteId !== undefined ? <ChatQuickInviteCard
                         invite={quickInviteCards.get(message.quickInviteId)}
@@ -1552,6 +1629,12 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                       onAuthor={openProfile}
                       mutate={mutate} reactToMessage={reactToMessage} changePoll={changePoll} onSheetOpen={dismissActionsHint}
                       onReply={startReply} onJumpToReply={jumpToReply} sending={sending} blocked={blocked}
+                      copyLink={async () => {
+                        const destination = peerId ? `/chat/dm/${message.senderId === viewerId ? encodeURIComponent(peerId) : viewerId}`
+                          : announcement ? '/chat/announcements' : '/chat';
+                        await navigator.clipboard.writeText(urls.share(`${destination}?message=${message.id}`));
+                        showSaveSuccess('Link copied.');
+                      }}
                       report={async reason => {
                         await api(`${path}/${message.id}/report`, { method: 'POST', body: { reason } });
                         showSaveSuccess('Report submitted.');
@@ -1729,10 +1812,11 @@ function ChatPollCard({ poll, blocked, owned, onChange }: {
   </div>;
 }
 
-function ChatMessage({ message, rowRef, photo, attachmentCard, viewerId, isAdmin, global, canPost, onAuthor, mutate, reactToMessage, changePoll, onSheetOpen,
-  onReply, onJumpToReply, sending, blocked, report, edit, setEdit }: {
+function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, viewerId, isAdmin, global, canPost, onAuthor, mutate, reactToMessage, changePoll, onSheetOpen,
+  onReply, onJumpToReply, sending, blocked, copyLink, report, edit, setEdit }: {
   message: Message;
   rowRef?: Ref<HTMLLIElement>;
+  highlighted: boolean;
   photo?: string | null;
   attachmentCard?: ReactNode;
   viewerId: number;
@@ -1748,6 +1832,7 @@ function ChatMessage({ message, rowRef, photo, attachmentCard, viewerId, isAdmin
   onJumpToReply: (id: number) => void;
   sending: boolean;
   blocked: boolean;
+  copyLink: () => Promise<void>;
   report: (reason: string) => Promise<void>;
   edit: Edit | null;
   setEdit: Dispatch<SetStateAction<Edit | null>>;
@@ -1878,6 +1963,20 @@ function ChatMessage({ message, rowRef, photo, attachmentCard, viewerId, isAdmin
     onReply(id);
   }
 
+  async function copy() {
+    if (pending) return;
+    const started = interaction.current;
+    setPending(true);
+    try {
+      await copyLink();
+      if (interaction.current === started) close();
+    } catch {
+      if (interaction.current === started) setError('Could not copy the message link.');
+    } finally {
+      setPending(false);
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const editing = active === 'edit';
@@ -1934,7 +2033,7 @@ function ChatMessage({ message, rowRef, photo, attachmentCard, viewerId, isAdmin
   );
   return (
     <li ref={rowRef} data-message-id={id} data-readable-id={!owned && actionable ? id : undefined} tabIndex={-1}
-      className={`chat-message${owned && !celebration ? ' own-message' : ''}${actionable ? ' chat-message-actionable' : ''}${sheet ? ' chat-message-selected' : ''}`}
+      className={`chat-message${owned && !celebration ? ' own-message' : ''}${actionable ? ' chat-message-actionable' : ''}${sheet ? ' chat-message-selected' : ''}${highlighted ? ' chat-message-highlighted' : ''}`}
       onPointerDown={startHold} onPointerMove={moveHold} onPointerUp={stopHold} onPointerCancel={stopHold}
       onContextMenu={event => { if (gesture.current || sheet) event.preventDefault(); }}>
       <div className="chat-message-heading">
@@ -2090,6 +2189,7 @@ function ChatMessage({ message, rowRef, photo, attachmentCard, viewerId, isAdmin
                 {sheet && canEdit && <Button variant="quiet" onClick={() => open('edit')}>
                   <Pencil aria-hidden="true" />Edit
                 </Button>}
+                {sheet && <Button variant="quiet" disabled={pending} pending={pending} onClick={copy}><Link2 aria-hidden="true" />Copy link</Button>}
                 {sheet && !owned && <Button variant="quiet" onClick={() => open('report')}><Flag aria-hidden="true" />Report</Button>}
                 {sheet && canDelete && <Button variant="danger-quiet" onClick={event => {
                   // The confirmation can replace this button during the click.
