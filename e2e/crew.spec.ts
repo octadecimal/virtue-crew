@@ -7519,10 +7519,14 @@ app('admin Users pins display names while single-line rows scroll within the pag
     for (const pagePosition of pagePositions) await expectMobileTableClear(pagePosition);
   }
   await page.setViewportSize({ width: 320, height: 800 });
+  const freeTimeLabel = mobileNav.locator('a[href="/free-time"] span');
+  const originalLabel = await freeTimeLabel.textContent();
+  await freeTimeLabel.evaluate(element => { element.textContent = 'Long Free Time'; });
   const wrappedLabel = await page.addStyleTag({ content: '.mobile-tabbar a[href="/free-time"] span { max-width: 28px; }' });
   expect((await boundingBox(mobileNav)).height).toBeGreaterThan(70);
   await expectMobileTableClear(0);
   await wrappedLabel.evaluate(element => { element.parentNode?.removeChild(element); });
+  await freeTimeLabel.evaluate((element, label) => { element.textContent = label; }, originalLabel);
 
   for (const [width, height] of [[2000, 1157], [1024, 600], [1024, 500]]) {
     await page.setViewportSize({ width, height });
@@ -8742,7 +8746,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     expect(crew.find(person => person.displayName === displayName)).toMatchObject({ phone: null, availableToChat: false });
     expect(JSON.stringify(crew)).not.toContain('Northwest');
 
-    await member.getByRole('navigation').getByRole('link', { name: 'My Free Time', exact: true }).click();
+    await member.getByRole('navigation').getByRole('link', { name: 'Free Time', exact: true }).click();
     const availabilityWrite = () => member.waitForRequest(request =>
       request.url() === `${app.origin}/api/me/availability` && request.method() !== 'GET');
     const firstWrite = availabilityWrite();
