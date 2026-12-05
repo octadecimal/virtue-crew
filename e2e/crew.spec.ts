@@ -1316,6 +1316,99 @@ app('mobile chat keeps only New Message pinned beside scrolling conversations', 
   await expect(dialog).toBeHidden();
 });
 
+app('meetup welcome shares arrival directions and arranges a private greeting on mobile', async ({ app, page, context, appBrowser }) => {
+  const { origin } = app;
+  const api = `${origin}/api`;
+  await expect(await context.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+  await using attendee = await appBrowser.newPage({ viewport: { width: 390, height: 750 }, isMobile: true, hasTouch: true });
+  await createViewer(context, attendee, origin, 'welcome-attendee', 'Riley Guest');
+  await expect(await attendee.request.patch(`${api}/me`, { data: { showMeetupAttendance: false } })).toBeOK();
+  const { id: buddyId } = await (await context.request.get(`${api}/me`)).json() as { id: number };
+  const { id: attendeeId } = await (await attendee.request.get(`${api}/me`)).json() as { id: number };
+  const start = new Date((Math.floor(Date.now() / 86_400_000) + 1) * 86_400_000 + 43_200_000).toISOString();
+  const date = start.slice(0, 10);
+  const title = 'Coffee and a hello';
+  const created = await context.request.post(`${api}/meetups`, {
+    data: { title, startDate: date, endDate: date, durationMinutes: 30, start,
+      planningTimeZone: 'UTC', acknowledgeAvailability: true },
+  });
+  await expect(created).toBeOK();
+  const { id } = await created.json() as { id: number };
+  const meetup = `${origin}/meetups/${id}`;
+  const endpoint = `${api}/meetups/${id}`;
+  await expect(await context.request.post(`${endpoint}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
+  const noteHeading = 'What to expect / how to find us';
+  const directions = 'Look for the blue mug by the patio door.';
+  await page.goto(meetup);
+  await page.getByRole('button', { name: 'Edit meetup' }).click();
+  const edit = page.getByRole('dialog', { name: 'Edit meetup' });
+  await expect(edit.getByLabel(noteHeading)).toBeVisible();
+  await edit.getByLabel(noteHeading).fill(directions);
+  await edit.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.locator('.save-toast')).toContainText('Meetup saved.');
+  await attendee.clock.install();
+  await attendee.goto(meetup);
+  await expect(attendee.getByRole('heading', { name: noteHeading })).toBeVisible();
+  await expect(attendee.getByText(directions)).toBeVisible();
+  const calendar = await attendee.getByRole('link', { name: 'Download for Apple Calendar' }).getAttribute('href');
+  expect(decodeURIComponent(calendar ?? '')).not.toContain(directions);
+  await expect(attendee.getByText('Reply Yes to ask for a greeting or volunteer.')).toBeVisible();
+  await page.getByRole('button', { name: 'Volunteer for this meetup' }).click();
+  await expect(attendee.getByRole('button', { name: 'Ask', exact: false }).filter({ hasText: 'to greet me' })).toHaveCount(0);
+  await expect(await attendee.request.post(`${endpoint}/rsvp`, { data: { proposalVersion: 1, answer: 'yes' } })).toBeOK();
+  await attendee.getByRole('radio', { name: /select .* as your welcome buddy/i }).check();
+  const ask = attendee.getByRole('button', { name: /Ask .* to greet me/ });
+  const before = await controlSize(ask);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await attendee.route(`${endpoint}/welcome/requests`, async route => {
+    await held;
+    await route.continue();
+  });
+  await ask.focus();
+  await attendee.keyboard.press('Enter');
+  try {
+    await expect(ask).toHaveAttribute('aria-busy', 'true');
+    await expect(ask).toBeDisabled();
+    expect(await controlSize(ask)).toEqual(before);
+  } finally {
+    release();
+  }
+  await expect(attendee.getByText('Your request is sent. A greeting is arranged only after your buddy accepts.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Crew responses' })).not.toContainText('Riley Guest');
+  await expect(page.getByRole('button', { name: 'Riley Guest' })).toBeVisible();
+  await page.getByRole('button', { name: 'Accept greeting' }).click();
+  const attendeeDm = attendee.getByRole('link', { name: /Message / });
+  await expect(attendeeDm).toHaveAttribute('href', `/chat/dm/${buddyId}`);
+  const buddyDm = page.getByRole('link', { name: 'Message Riley Guest' });
+  await expect(buddyDm).toHaveAttribute('href', `/chat/dm/${attendeeId}`);
+  await buddyDm.click();
+  await expect(page).toHaveURL(`${origin}/chat/dm/${attendeeId}`);
+  await page.goBack();
+  await attendeeDm.click();
+  await expect(attendee).toHaveURL(`${origin}/chat/dm/${buddyId}`);
+  await attendee.goBack();
+  await expect(attendeeDm).toBeVisible();
+  const startRefresh = attendee.waitForResponse(`${endpoint}/welcome`);
+  await attendee.clock.setSystemTime(Date.parse(start) - 1000);
+  await attendee.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await attendee.clock.runFor(1000);
+  await startRefresh;
+  await expect(attendeeDm).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel greeting' }).click();
+  await expect(attendee.getByText('Your greeting is no longer arranged.')).toBeVisible();
+  await expect(attendee.getByRole('button', { name: 'Volunteer for this meetup' })).toHaveCount(0);
+  await expect(attendeeDm).toHaveCount(0);
+  await expect(page.getByText('No one is available to greet you right now.')).toBeVisible();
+  await attendee.clock.setSystemTime(Date.parse(start) + 30 * 60_000 - 1000);
+  await attendee.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await attendee.clock.runFor(1000);
+  await expect(attendee.getByRole('heading', { name: 'Want a familiar face?' })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Duplicate meetup' }).click();
+  await expect(page.getByRole('heading', { name: 'Duplicate Meetup' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: noteHeading })).toHaveValue('');
+});
+
 app('copies the canonical meetup link and reports clipboard rejection', async ({ app, page, context }) => {
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
