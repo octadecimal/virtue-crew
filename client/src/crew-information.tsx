@@ -95,6 +95,11 @@ export const crewOpenSource: StepCopy = {
       ],
       <Link className="text-link" to="/privacy">Read our Privacy Policy</Link>,
     ],
+    [
+      'Shared expectations',
+      'Our Terms of Service explain the responsibilities we share, how we protect the community, and the limits of a volunteer-run peer-support service.',
+      <Link className="text-link" to="/terms">Read our Terms of Service</Link>,
+    ],
   ],
 };
 
