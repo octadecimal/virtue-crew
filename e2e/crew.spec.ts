@@ -8884,7 +8884,7 @@ app('Chat sounds default on and save on this device with push denied', async ({ 
   await expect(sounds).toBeChecked();
 });
 
-app('foreground chat sounds play only for live incoming unmuted messages after audio unlock', async ({ page, app, appBrowser }) => {
+app('chat sounds play for live incoming unmuted messages in hidden and unfocused tabs', async ({ page, app, appBrowser }) => {
   const { origin } = app;
   const pageErrors: Error[] = [];
   page.on('pageerror', error => pageErrors.push(error));
@@ -8902,7 +8902,7 @@ app('foreground chat sounds play only for live incoming unmuted messages after a
         return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} };
       }
       createOscillator() {
-        return { frequency: {}, connect() {}, start() { audio.starts++; }, stop() {} };
+        return { frequency: {}, connect() {}, addEventListener() {}, start() { audio.starts++; }, stop() {} };
       }
       async close() { this.state = 'closed'; }
     } });
@@ -8911,7 +8911,6 @@ app('foreground chat sounds play only for live incoming unmuted messages after a
   const start = Date.now();
   let now = start;
   const advance = async (ms: number) => page.clock.setFixedTime(now += ms);
-  await page.clock.install({ time: start });
   await advance(0);
   await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   const peer = await appBrowser.newContext();
@@ -8928,7 +8927,7 @@ app('foreground chat sounds play only for live incoming unmuted messages after a
     const received = async (body: string, tones: number) => {
       const id = await send(body);
       await seen(body);
-      expect((await readAudio()).starts).toBe(tones);
+      await expect.poll(async () => (await readAudio()).starts).toBe(tones);
       return id;
     };
     const historyId = await send('Older history');
@@ -8947,7 +8946,6 @@ app('foreground chat sounds play only for live incoming unmuted messages after a
     await advance(4999);
     await received('Burst message', 1);
     await advance(1);
-    await page.clock.fastForward(5000);
     await advance(0);
     expect((await readAudio()).starts).toBe(1);
     await received('After cooldown', 2);
@@ -8966,12 +8964,14 @@ app('foreground chat sounds play only for live incoming unmuted messages after a
     await received('Muted message', 2);
     await expect(await page.request.put(mute, { data: { ownerId: 1, muted: false } })).toBeOK();
     await page.evaluate(() => Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false }));
-    await received('Unfocused message', 2);
+    await received('Unfocused message', 3);
+    await advance(5000);
     await page.evaluate(() => Reflect.deleteProperty(document, 'hasFocus'));
     await page.evaluate(() => Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' }));
-    await received('Hidden message', 2);
+    await received('Hidden message', 4);
+    await advance(5000);
     await page.evaluate(() => Reflect.deleteProperty(document, 'visibilityState'));
-    await received('Unmuted foreground message', 3);
+    await received('Unmuted foreground message', 5);
 
     await page.goto(`${origin}/profile#notifications`);
     await page.getByRole('switch', { name: 'Chat sounds' }).click();
@@ -8984,6 +8984,120 @@ app('foreground chat sounds play only for live incoming unmuted messages after a
   } finally {
     await peer.close();
   }
+});
+
+app('chat sound is shared by open tabs and visible web push notifications', async ({ page, context, app, appBrowser }) => {
+  const { origin } = app;
+  await context.addInitScript(() => {
+    window.testChatAudio = { starts: 0, resumeAttempts: 0 };
+    const start = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function (...args) {
+      start.apply(this, args);
+      window.testChatAudio.starts++;
+    };
+  });
+
+  let hold: ((send: () => void, soundId: string) => void) | undefined;
+  let observe: ((soundId: string) => void) | undefined;
+  await context.routeWebSocket(url => url.pathname === '/api/chat/socket.io/', socket => {
+    const server = socket.connectToServer();
+    server.onMessage(message => {
+      if (typeof message === 'string' && message.startsWith('42["chat:incoming",')) {
+        const [, soundId] = JSON.parse(message.slice(2));
+        observe?.(soundId);
+        if (hold) return hold(() => socket.send(message), soundId);
+      }
+      socket.send(message);
+    });
+  });
+
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const peer = await appBrowser.newContext();
+  await createViewer(page, peer, origin, 'push-sound-peer');
+  await using otherTab = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  const registrationId = new Promise<string>(resolve => {
+    cdp.on('ServiceWorker.workerRegistrationUpdated', ({ registrations }) => {
+      const registration = registrations.find(({ scopeURL, isDeleted }) => scopeURL === `${origin}/` && !isDeleted);
+      if (registration) resolve(registration.registrationId);
+    });
+  });
+  await cdp.send('ServiceWorker.enable');
+
+  for (const tab of [page, otherTab]) {
+    await tab.goto(`${origin}/chat`);
+    await expect(tab.getByText('Reconnecting to chat…')).toHaveCount(0);
+    await tab.getByRole('textbox', { name: 'Message', exact: true }).click();
+  }
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.register('/notification-worker.js');
+    await navigator.serviceWorker.ready;
+  });
+  const id = await registrationId;
+  type NotificationCapture = { registration: ServiceWorkerRegistration; shown: NotificationOptions[] };
+  const worker = context.serviceWorkers()[0];
+  await worker.evaluate(() => {
+    const scope = self as unknown as NotificationCapture;
+    scope.shown = [];
+    scope.registration.showNotification = async (_title, options) => { scope.shown.push(options ?? {}); };
+  });
+  const send = async (body: string) => {
+    await expect(await peer.request.post(`${origin}/api/chat/crew/messages`, {
+      data: { body, clientId: body.replaceAll(' ', '-') },
+    })).toBeOK();
+  };
+  const push = async (soundId: string, tag: string) => {
+    await cdp.send('ServiceWorker.deliverPushMessage', {
+      origin, registrationId: id,
+      data: JSON.stringify({ title: 'New Crew chat activity', url: '/chat', memberId: 1, tag, soundId }),
+    });
+    return () => worker.evaluate(tag => {
+      const { shown } = self as unknown as NotificationCapture;
+      const notification = shown.find(item => item.tag === tag);
+      return notification ? { silent: notification.silent === true } : null;
+    }, tag);
+  };
+  const starts = async () => {
+    const tones = await Promise.all([page, otherTab].map(tab => tab.evaluate(() => window.testChatAudio.starts)));
+    return tones[0] + tones[1];
+  };
+
+  const first = new Promise<string>(resolve => { observe = resolve; });
+  await send('One tone across tabs');
+  await expect.poll(starts).toBe(1);
+  await expect(otherTab.getByRole('log').getByText('One tone across tabs')).toBeVisible();
+  await expect.poll(await push(await first, 'page-first')).toEqual({ silent: true });
+  expect(await starts()).toBe(1);
+  await context.route('**/api/notifications/session', route => route.fulfill({ status: 503 }));
+  await push(await first, 'unverified-page-first');
+  await expect.poll(() => worker.evaluate(() => {
+    const { shown } = self as unknown as NotificationCapture;
+    return shown.length === 2 ? shown[1].silent : null;
+  })).toBe(true);
+  await context.unroute('**/api/notifications/session');
+
+  // Advance the page cooldown without delaying the real socket or service worker.
+  const soundNow = Date.now() + 5000;
+  for (const tab of [page, otherTab]) await tab.clock.setFixedTime(soundNow);
+  await worker.evaluate(now => { Date.now = () => now; }, soundNow);
+  const pending: (() => void)[] = [];
+  const second = new Promise<string>(resolve => {
+    hold = (send, soundId) => {
+      pending.push(send);
+      if (pending.length === 2) resolve(soundId);
+    };
+  });
+  await send('System notification arrives first');
+  await expect.poll(await push(await second, 'push-first')).toEqual({ silent: false });
+  pending.forEach(send => send());
+  await expect(page.getByRole('log').getByText('System notification arrives first')).toBeVisible();
+  await expect(otherTab.getByRole('log').getByText('System notification arrives first')).toBeVisible();
+  expect(await starts()).toBe(1);
+  await expect.poll(await push(await second, 'push-retry')).toEqual({ silent: true });
+  hold = undefined;
+  await send('Another message during push cooldown');
+  await expect(page.getByRole('log').getByText('Another message during push cooldown')).toBeVisible();
+  expect(await starts()).toBe(1);
 });
 
 app('members can block, mute, and report a selected private message', async ({ page, app, appBrowser }) => {

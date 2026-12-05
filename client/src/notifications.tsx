@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { requestError, requireJson, useAction, type ApiRequest } from './api';
-import { chatSoundsEnabled, chatSoundsKey } from './chat-sounds';
+import { chatSoundsEnabled, chatSoundsKey, previewChatSound } from './chat-sounds';
 import { isAndroid, nativeResume } from './native';
 import { loadAndroidPreferences, loadNativeNotificationStatus, saveAndroidPreference, saveAndroidTiming } from './native-notifications';
 import { automaticDialogBlockers, Button, Feedback, Field, Setting, Spinner } from './ui';
@@ -349,6 +349,7 @@ export function useNotifications(api: ApiRequest, memberId: number, showSaveSucc
 
 function ChatSoundsSetting({ disabled, showSaveSuccess }: { disabled?: boolean; showSaveSuccess: (message: string) => void }) {
   const [checked, setChecked] = useState(chatSoundsEnabled);
+  const [previewError, setPreviewError] = useState('');
   const [error, setError] = useState('');
   useEffect(() => {
     const sync = (event: StorageEvent) => {
@@ -360,7 +361,9 @@ function ChatSoundsSetting({ disabled, showSaveSuccess }: { disabled?: boolean; 
 
   return <>
     <Setting title="Chat sounds"
-      description="Play a soft sound on this device when a new chat message arrives while you’re using the app."
+      description={isAndroid
+        ? 'Hear new messages while the app is open. Android handles sound for enabled chat notifications. Allow notifications and sound in Android settings.'
+        : 'Play a sound while the site is open, including in a background tab. When the site is closed or suspended, allow chat notifications on this device and check your system sound settings.'}
       checked={checked} disabled={disabled} onCheckedChange={enabled => {
         try {
           localStorage.setItem(chatSoundsKey, enabled ? 'on' : 'off');
@@ -371,6 +374,11 @@ function ChatSoundsSetting({ disabled, showSaveSuccess }: { disabled?: boolean; 
           setError('Could not save chat sounds on this device. Try again.');
         }
       }} />
+    <Button variant="quiet" disabled={disabled} onClick={() => {
+      setPreviewError('');
+      void previewChatSound().catch(() => setPreviewError('Could not play the sound. Check your browser audio settings and try again.'));
+    }}>Play sound</Button>
+    {previewError && <p className="text-sm text-error" role="alert">{previewError}</p>}
     {error && <p className="text-sm text-error" role="alert">{error}</p>}
   </>;
 }

@@ -16,7 +16,7 @@ import { Database } from './database';
 import { flag, id, object, trimmed } from './input';
 import { activePeer, blockedPair, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
 import { submitMessageReport } from './message-reports';
-import { cancelMutedNotifications, invalidateNotifications, queueGlobalChatNotification, queueNotification } from './notifications';
+import { cancelMutedNotifications, invalidateNotifications, Notifications, queueGlobalChatNotification, queueNotification } from './notifications';
 import { minute } from './schedule';
 import { recordSobrietyCelebrations } from './sobriety';
 
@@ -43,7 +43,7 @@ type ChatNotice = ['chat:changed', ('block' | 'mute' | 'announcements')?, 'annou
   | ['chat:role']
   | ['chat:poll-changed', ChatScope & { messageId: number }]
   | ['chat:updated', ChatScope & { message: MessageSnapshot }];
-type NewChatPost = { senderId: number; thread: Participants };
+type NewChatPost = { senderId: number; thread: Participants; soundId: string; createdAt: number; nativeSessions: Set<string> };
 type Mention = import('./chat-markdown.mjs', { with: { 'resolution-mode': 'import' } }).ChatMention;
 type ReplyQuote = { id: number; deleted: true } | {
   id: number; deleted: false; displayName: string; excerpt: string; editedAt: number | null; photoUrl?: string;
@@ -320,7 +320,7 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
         }
         if (typeof acknowledge === 'function') acknowledge();
       });
-      socket.emit('chat:history-revision', this.historyRevision);
+      socket.emit('chat:history-revision', this.historyRevision, Date.now());
     });
     this.heartbeat = setInterval(() => {
       for (const socket of io.sockets.sockets.values()) void this.check(socket);
@@ -348,7 +348,8 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
               WITH pair(owner_id, peer_id) AS (VALUES (?, ?))
               SELECT EXISTS (${conversationMute(thread[2])}) AS muted FROM pair
             `, [member.id, peer]);
-            if (!muted && socket.connected) socket.emit('chat:incoming');
+            if (!muted && socket.connected) socket.emit('chat:incoming', incoming.soundId, incoming.createdAt,
+              incoming.nativeSessions.has(socket.data.sessionHash));
           }
           const [event, ...args] = notice;
           socket.emit(event, ...args);
@@ -367,9 +368,9 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
     ));
   }
 
-  publish(thread: Participants, senderId?: number) {
+  publish(thread: Participants, post?: Omit<NewChatPost, 'thread'>) {
     return this.notify(thread, thread[2] ? ['chat:changed', 'announcements'] : ['chat:changed'],
-      senderId === undefined ? undefined : { senderId, thread });
+      post && { ...post, thread });
   }
 
   publishBoundaries([low, high]: [number, number], change: 'block' | 'mute', announcement = false) {
@@ -420,7 +421,8 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
 
 @Controller('chat')
 export class ChatController {
-  constructor(private readonly accounts: Accounts, private readonly notices: ChatNotices) {}
+  constructor(private readonly accounts: Accounts, private readonly notices: ChatNotices,
+    private readonly notifications: Notifications) {}
 
   @Get('threads')
   threads(@Req() request: Request) {
@@ -636,7 +638,7 @@ export class ChatController {
 
   @Post(messageRoutes)
   async send(@Req() request: Request, @Body() raw: unknown, @Param('memberId') memberId?: string): Promise<MessageSnapshot> {
-    const { message, thread, inserted } = await this.accounts.asMember(request, async (db, member) => {
+    const { message, thread, post } = await this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
       requirePostingAccess(announcementRoute(request), member.is_admin);
       const input = object(raw);
@@ -680,7 +682,7 @@ export class ChatController {
           member_low !== thread[0] || member_high !== thread[1] || announcement !== thread[2]) {
           throw new ConflictException('This client message ID is already in use.');
         }
-        return { message: (await withMessageDetails(db, [row], thread, member.id))[0], thread, inserted: false };
+        return { message: (await withMessageDetails(db, [row], thread, member.id))[0], thread, post: undefined };
       }
       if (meetupId !== null) {
         const [meetup] = await db.query<{ id: number }[]>('SELECT id FROM meetups WHERE id = ?', [meetupId]);
@@ -708,23 +710,25 @@ export class ChatController {
         [row.id, JSON.stringify(options), Number(showResultsWhileOpen)]);
       const fullRow = replyToId === null ? row : await findMessage(db, row.id, thread);
       const message = options ? (await withMessageDetails(db, [fullRow], thread, member.id))[0] : toMessage(fullRow, thread);
+      const soundId = randomUUID();
       if (thread[0] === null) {
         const mentionedIds = new Set(mentions.map(mention => mention.memberId));
         const recipients = await db.query<{ id: number }[]>('SELECT id FROM members WHERE active = 1 AND id <> ?', [member.id]);
         for (const recipient of recipients) {
           await queueGlobalChatNotification(db, recipient.id, member.id, message.id,
-            mentionedIds.has(null) || mentionedIds.has(recipient.id), thread[2]);
+            mentionedIds.has(null) || mentionedIds.has(recipient.id), thread[2], soundId);
         }
       } else {
         const recipient = thread[0] === member.id ? thread[1] : thread[0];
         await queueNotification(db, recipient, 'direct', {
           title: 'New direct message', body: 'Open Virtue Crew to see your message.',
-          url: `/chat/dm/${member.id}`, tag: `direct-${message.id}`,
+          url: `/chat/dm/${member.id}`, tag: `direct-${message.id}`, soundId,
         }, undefined, null, { actorId: member.id, peerId: member.id });
       }
-      return { message, thread, inserted: true };
+      const nativeSessions = await this.notifications.nativeChatDestinations(db, message.id, soundId);
+      return { message, thread, post: { senderId: message.senderId, soundId, createdAt: message.createdAt, nativeSessions } };
     }, { transaction: true });
-    if (inserted) await this.notices.publish(thread, message.senderId);
+    if (post) await this.notices.publish(thread, post);
     return message;
   }
 

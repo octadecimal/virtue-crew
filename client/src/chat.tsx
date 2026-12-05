@@ -88,10 +88,10 @@ type ChatServerEvents = {
   'chat:changed': (change?: 'block' | 'mute' | 'announcements', channel?: 'announcements') => void;
   'chat:read': () => void;
   'chat:role': () => void;
-  'chat:incoming': () => void;
+  'chat:incoming': (soundId: string, createdAt: number, nativePush: boolean) => void;
   'chat:updated': (detail: ChatUpdate) => void;
   'chat:poll-changed': (detail: PollUpdate) => void;
-  'chat:history-revision': (revision: string) => void;
+  'chat:history-revision': (revision: string, serverTime?: number) => void;
   'chat:attendance-changed': () => void;
 };
 type ChatClientEvents = { 'chat:focused-dm': (peerId: number | null) => void };
@@ -179,6 +179,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
   useEffect(() => {
     if (!enabled) return;
     const sound = listenForChatSoundGestures();
+    let serverClockOffset: number | undefined;
     const socket: Socket<ChatServerEvents, ChatClientEvents> = io(urls.apiOrigin, {
       path: '/api/chat/socket.io', autoConnect: false, auth: { memberId }, withCredentials: isAndroid,
     });
@@ -221,7 +222,8 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
       }
     };
     const updateRead = () => { if (identityVerified) refresh(); };
-    const reviseHistory = (revision: string) => {
+    const reviseHistory: ChatServerEvents['chat:history-revision'] = (revision, serverTime) => {
+      if (serverTime !== undefined) serverClockOffset = serverTime - performance.now();
       setHistoryRevision(revision);
       refresh();
       refreshCrew();
@@ -285,8 +287,12 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
       void verify();
     });
     socket.on('chat:updated', updateMessage);
-    socket.on('chat:incoming', () => {
-      if (identityVerified && document.visibilityState === 'visible' && document.hasFocus()) sound.play();
+    socket.on('chat:incoming', (soundId, createdAt, nativePush) => {
+      if (!identityVerified || serverClockOffset === undefined || (isAndroid && nativePush)) return;
+      const offset = serverClockOffset;
+      sound.play(memberId, soundId, () => identityVerified && socket.connected &&
+        (!isAndroid || (document.visibilityState === 'visible' && document.hasFocus())) &&
+        performance.now() + offset - createdAt < 2000);
     });
     socket.on('chat:poll-changed', detail => {
       if (identityVerified) updates.dispatchEvent(new ChatPollEvent(detail));
