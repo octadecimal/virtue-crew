@@ -15,6 +15,7 @@ import { removeOrganizedMeetups } from './meetups';
 import { assignMentionHandle } from './mention-handles';
 import { activePeer, blockedPair, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
 import { getMessageReport, getReportPhoto, listMessageReports, resolveMessageReport } from './message-reports';
+import { chatPhotoContentType } from './chat-photo';
 import { cancelBlockedNotifications, Notifications } from './notifications';
 import { aboutMeMaxLength } from './profile-limits';
 import { photoUrl, profilePhoto, storePhoto } from './profile-photo';
@@ -648,8 +649,10 @@ export class AdminController {
   @Header('Cross-Origin-Resource-Policy', 'same-origin')
   @Header('Cache-Control', 'private, no-store')
   reportPhoto(@Req() request: Request, @Param('id') reportId: string) {
-    return this.accounts.asMember(request, async db =>
-      new StreamableFile(await getReportPhoto(db, id(reportId)), { type: 'image/jpeg' }), { admin: true });
+    return this.accounts.asMember(request, async db => {
+      const photo = await getReportPhoto(db, id(reportId));
+      return new StreamableFile(photo, { type: chatPhotoContentType(photo) });
+    }, { admin: true });
   }
 
   @Patch('reports/:id')
