@@ -71,6 +71,7 @@ async function checkPopupBlockConfirmation(page: Page, popup: Locator) {
   await expect(toast.getByRole('status')).toHaveText('Member blocked.');
   await toast.getByRole('button', { name: 'Dismiss notification' }).click();
   await expect(popup.getByRole('link', { name: 'Send Private Message' })).toHaveCount(0);
+  await expect(popup.getByRole('link', { name: 'View Full Profile' })).toBeVisible();
   await unblock.click();
   await confirmation.getByRole('button', { name: 'Unblock', exact: true }).click();
   await expect(block).toBeEnabled();
@@ -2478,6 +2479,7 @@ app('Crew sections link to the directory and all three information pages', async
   })).toHaveCount(5);
   await expect(openSourceInfo.getByRole('heading', { level: 3 })).toHaveText([
     'Free by principle', 'Built in a spirit of service', 'A community built on trust', 'Open for everyone to improve', 'Privacy is part of the commitment',
+    'Shared expectations',
   ]);
   await expect(openSourceInfo.getByText('MIT License', { exact: false })).toBeVisible();
   await expect(openSourceInfo.getByText('Recent activity log entries remain until their 90-day retention period ends, and earlier backups may still contain copies.', { exact: false })).toBeVisible();
@@ -2701,6 +2703,7 @@ app('chat authors open crew profiles in place and can start a private message', 
     const popup = page.getByRole('dialog', { name: 'Jamie Crew', exact: true });
     const close = popup.getByRole('button', { name: 'Close', exact: true });
     const message = popup.getByRole('link', { name: /Private Message$/ });
+    const fullProfile = popup.getByRole('link', { name: 'View Full Profile' });
     await expect(history.getByText('Hello from Jamie')).toBeVisible();
     await editor.fill('Keep my crew draft');
     await history.press('Home');
@@ -2717,6 +2720,7 @@ app('chat authors open crew profiles in place and can start a private message', 
     await expect(popup.getByRole('heading', { name: 'Contact' })).toBeVisible();
     await expect(popup.getByRole('link', { name: 'jamie@example.com' })).toHaveAttribute('href', 'mailto:jamie@example.com');
     await expect(popup.getByText('415-555-0106')).toHaveCount(0);
+    await expect(fullProfile).toHaveAttribute('href', `/crew/${id}`);
     await expectFullWidth(message);
     await expect(message).toHaveAccessibleName('Send Private Message');
     await checkPopupBlockConfirmation(page, popup);
@@ -2736,6 +2740,7 @@ app('chat authors open crew profiles in place and can start a private message', 
     await own.click();
     const ownPopup = page.getByRole('dialog', { name: username, exact: true });
     await expect(ownPopup).toBeVisible();
+    await expect(ownPopup.getByRole('link', { name: 'View Full Profile' })).toBeVisible();
     await expect(ownPopup.getByRole('link', { name: 'Send Private Message', exact: true })).toHaveCount(0);
     await ownPopup.getByRole('button', { name: 'Close' }).click();
     await expect(own).toBeFocused();
@@ -2758,11 +2763,18 @@ app('chat authors open crew profiles in place and can start a private message', 
     await expect(editor).toHaveText('Keep my private draft');
     await expect(trigger).toBeFocused();
 
+    await trigger.click();
+    await fullProfile.click();
+    await expect(page).toHaveURL(`${origin}/crew/${id}`);
+    await expect(page.getByRole('heading', { name: 'Jamie Crew', level: 1 })).toBeVisible();
+    await expect(popup).toHaveCount(0);
+
     await expect(await context.request.patch(`${origin}/api/admin/members/${id}`, { data: { active: false } })).toBeOK();
-    await page.getByRole('link', { name: 'Crew Chat', exact: true }).click();
+    await page.goto(`${origin}/chat`);
     await trigger.click();
     await expect(popup.getByRole('alert')).toHaveText('This crew profile is unavailable.');
     await expect(message).toHaveCount(0);
+    await expect(fullProfile).toHaveCount(0);
   } finally {
     await peer.close();
   }
@@ -3793,9 +3805,16 @@ app('privacy and account deletion are public even when session lookup fails', as
     sessionRequests++;
     return route.fulfill({ status: 503, json: { message: 'Session service unavailable.' } });
   });
+  await page.goto(`${app.origin}/terms`);
+  await expect(page).toHaveURL(`${app.origin}/terms`);
+  const main = page.getByRole('main');
+  await expect(main.getByRole('heading', { name: 'Terms of Service', level: 1 })).toBeVisible();
+  await expect(main.getByText('Last updated December 4, 2026')).toBeVisible();
+  await expect(main.getByRole('heading', { name: 'Peer support, not professional care' })).toBeVisible();
+  await expect(main.getByRole('link', { name: 'Privacy Policy', exact: true })).toHaveAttribute('href', '/privacy');
+  await expect(main.getByRole('navigation', { name: 'Virtue Crew information' }).getByRole('link', { name: 'Terms of Service' })).toHaveAttribute('href', '/terms');
   await page.goto(`${app.origin}/privacy`);
   await expect(page).toHaveURL(`${app.origin}/privacy`);
-  const main = page.getByRole('main');
   await expect(main.getByRole('heading', { name: 'Privacy policy', level: 1 })).toBeVisible();
   await expect(main.getByText(/free and open source under the MIT License/i)).toBeVisible();
   await expect(main.getByRole('link', { name: 'review the source code on GitHub' })).toHaveAttribute('href', 'https://github.com/octadecimal/virtue-crew');
@@ -3812,6 +3831,7 @@ app('privacy and account deletion are public even when session lookup fails', as
   await expect(main.getByRole('link', { name: 'Sign in to delete your account' })).toHaveAttribute('href', '/login?next=%2Fprofile%23account');
   await expect(main.getByRole('link', { name: 'Email a deletion request' })).toHaveAttribute('href',
     'mailto:virtuecrewapp@gmail.com?subject=Virtue%20Crew%20account%20deletion');
+  await expect(main.getByRole('navigation', { name: 'Virtue Crew information' }).getByRole('link', { name: 'Terms of Service' })).toHaveAttribute('href', '/terms');
   await expect(main.getByText(/do not send your password/i)).toBeVisible();
   await page.reload();
   await expect(main.getByRole('heading', { name: 'Delete your Virtue Crew account', level: 1 })).toBeVisible();
@@ -3829,6 +3849,11 @@ app('privacy and account deletion are public even when session lookup fails', as
   await main.getByRole('link', { name: 'Read the privacy policy' }).click();
   await expect(page).toHaveURL(`${app.origin}/privacy`);
   await expect(main.getByRole('heading', { name: 'Privacy policy', level: 1 })).toBeVisible();
+  await page.goto(`${app.origin}/crew/open-source`);
+  await expect(main.getByRole('heading', { name: 'Shared expectations' })).toBeVisible();
+  await main.getByRole('link', { name: 'Read our Terms of Service' }).click();
+  await expect(page).toHaveURL(`${app.origin}/terms`);
+  await expect(main.getByRole('heading', { name: 'Terms of Service', level: 1 })).toBeVisible();
 });
 
 app('Android cold and warm app links retain their destination through sign-in', async ({ app, page }) => {
@@ -4124,6 +4149,46 @@ async function expectNotificationDescriptions(page: Page, settings: Locator) {
   }
   await page.setViewportSize(viewport);
 }
+
+app('Free Time weekdays fill one equal-width row without overlapping remove in the editor and setup', async ({ app, page }) => {
+  await expect(await page.request.post(app.origin + '/api/auth/login', { data: { username, password } })).toBeOK();
+  await expect(await page.request.put(app.origin + '/api/me/availability', {
+    data: { windows: [], weekly: [{ days: [1, 3, 5], start: '09:00', end: '11:00', exceptions: [] }] },
+  })).toBeOK();
+
+  for (const path of ['/free-time', '/setup']) {
+    if (path === '/setup') {
+      await expect(await page.request.patch(app.origin + '/api/me', { data: { setupStep: 4 } })).toBeOK();
+    }
+    await page.goto(app.origin + path);
+    const row = page.getByRole('group', { name: 'Weekly window 1', exact: true });
+    const days = row.getByRole('group', { name: 'Days of week', exact: true });
+    for (const width of [320, 360, 390, 480, 1200]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(days.getByRole('checkbox')).toHaveCount(7);
+      const tiles = await days.locator('label').all();
+      const boxes = await Promise.all(tiles.map(boundingBox));
+      const container = await boundingBox(days);
+      const remove = await boundingBox(row.getByRole('button', { name: 'Remove weekly window 1' }));
+      for (const box of boxes) {
+        expect(Math.abs(box.y - boxes[0].y), `${path} at ${width}: same row`).toBeLessThan(1);
+        expect(Math.abs(box.width - boxes[0].width), `${path} at ${width}: equal widths`).toBeLessThan(1);
+        expect(box.x).toBeGreaterThanOrEqual(container.x - 1);
+        expect(box.x + box.width).toBeLessThanOrEqual(container.x + container.width + 1);
+        expect(remove.y + remove.height, `${path} at ${width}: remove above days`).toBeLessThanOrEqual(box.y);
+      }
+      expect(Math.abs(boxes[0].x - container.x)).toBeLessThan(1);
+      expect(Math.abs(boxes[6].x + boxes[6].width - container.x - container.width)).toBeLessThan(1);
+      expect(await row.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    }
+    const monday = days.getByRole('checkbox', { name: 'Monday', exact: true });
+    await monday.focus();
+    await page.keyboard.press('Space');
+    await expect(monday).not.toBeChecked();
+    await expect(monday).toBeFocused();
+  }
+});
 
 app('Free Time adds editable presets without replacing same-day windows', async ({ app, page }) => {
   const { origin } = app;
@@ -6808,8 +6873,11 @@ app('admin Users pins display names while single-line rows scroll within the pag
     const members: TableMember[] = await response.json();
     const deactivated = members.find(member => member.username === longUsername);
     assert.ok(deactivated);
-    await route.fulfill({ json: [...members, ...Array.from({ length: 30 }, (_, index) => ({
-      ...deactivated, id: 10_000 + index, username: `scroll-test-${index}`, displayName: `scroll-test-${index}`,
+    await route.fulfill({ json: [...members.map(member => ({
+      ...member, hasSobrietyDate: member.id === deactivated.id, hasPhone: member.id === deactivated.id, hasEmail: member.id === deactivated.id,
+    })), ...Array.from({ length: 30 }, (_, index) => ({
+      ...deactivated, hasSobrietyDate: true, hasPhone: true, hasEmail: true,
+      id: 10_000 + index, username: `scroll-test-${index}`, displayName: `scroll-test-${index}`,
     }))] });
   });
 
@@ -6818,9 +6886,9 @@ app('admin Users pins display names while single-line rows scroll within the pag
   const headers = table.getByRole('columnheader');
   await expect(headers).toHaveText([
     'Display name', 'Username', 'Last active', 'Role', 'Deactivated', 'Push devices', 'Schedule set',
-    'DMs', 'Crew chat', 'Announce.', 'Mentions', 'Reactions', 'Invites', 'Time votes', 'Updates', 'RSVPs', 'Reminders', 'Check-ins',
+    'Sobriety date', 'Phone number', 'Email', 'DMs', 'Crew chat', 'Announce.', 'Mentions', 'Reactions', 'Invites', 'Time votes', 'Updates', 'RSVPs', 'Reminders', 'Check-ins',
   ]);
-  expect(await headers.evaluateAll(elements => elements.slice(7).map(element => element.getAttribute('title')))).toEqual([
+  expect(await headers.evaluateAll(elements => elements.slice(10).map(element => element.getAttribute('title')))).toEqual([
     'Direct messages', 'Crew chat', 'Announcements', 'Chat mentions', 'Chat reactions', 'Meetup invitations',
     'Meetup times to vote on', 'Confirmed meetup updates', 'RSVPs for meetups I organize', 'Starting-soon reminders',
     'Daily check-in reminders',
@@ -6829,12 +6897,12 @@ app('admin Users pins display names while single-line rows scroll within the pag
     const metrics = await table.evaluate((element: HTMLTableElement) => {
       const header = [...element.tHead!.rows[0].cells];
       const row = [...element.tBodies[0].rows[0].cells];
-      const notifications = [...header.slice(7), ...row.slice(7)];
+      const notifications = [...header.slice(10), ...row.slice(10)];
       return {
         widths: notifications.map(cell => cell.offsetWidth),
         renderedWidths: notifications.map(cell => cell.getBoundingClientRect().width),
-        headerFont: Number.parseFloat(getComputedStyle(header[7]).fontSize),
-        bodyFont: Number.parseFloat(getComputedStyle(row[7]).fontSize),
+        headerFont: Number.parseFloat(getComputedStyle(header[10]).fontSize),
+        bodyFont: Number.parseFloat(getComputedStyle(row[10]).fontSize),
       };
     });
     expect(metrics.widths).toEqual(Array(22).fill(98));
@@ -6851,6 +6919,10 @@ app('admin Users pins display names while single-line rows scroll within the pag
   const schedule = (name: string) => cells(name).nth(5);
   await expect(schedule(username)).toHaveAccessibleName('Yes');
   await expect(schedule(username).locator('svg')).toBeVisible();
+  for (const index of [6, 7, 8]) {
+    await expect(cells(displayName).nth(index)).toHaveAccessibleName('Yes');
+    await expect(cells(displayName).nth(index).locator('svg')).toBeVisible();
+  }
   async function expectCenteredChecks() {
     for (const cell of [deactivatedCell, schedule(username)]) {
       const bounds = await boundingBox(cell);
@@ -6981,15 +7053,15 @@ app('an admin can check notification status and queue a test from a member card'
   await page.goto(`${origin}/admin/users`);
   const targetCells = page.getByRole('row', { name: /test-target/ }).getByRole('cell');
   await expect(targetCells.nth(4)).toHaveText('2');
-  await expect(targetCells.nth(6)).toHaveAccessibleName('Yes');
-  const checked = targetCells.nth(6).locator('svg');
+  await expect(targetCells.nth(9)).toHaveAccessibleName('Yes');
+  const checked = targetCells.nth(9).locator('svg');
   await expect(checked).toBeVisible();
   await expect(checked).toHaveClass(/(?:^|\s)lucide-check(?:\s|$)/);
   await expect(checked).toHaveCSS('color', 'rgb(143, 215, 163)');
   await expect(checked).toHaveAttribute('aria-hidden', 'true');
-  await expect(targetCells.nth(6)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await expect(targetCells.nth(7)).toHaveAccessibleName('No');
-  await expect(targetCells.nth(7).locator('svg')).toHaveCount(0);
+  await expect(targetCells.nth(9)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(targetCells.nth(10)).toHaveAccessibleName('No');
+  await expect(targetCells.nth(10).locator('svg')).toHaveCount(0);
   await expect(targetCells.last()).toHaveAccessibleName('Yes');
   await expect(page.getByText('Gray means yes. Blank means no.', { exact: true })).toHaveCount(0);
   await expect(page.getByText(/Each notification column reflects/)).toHaveCount(0);

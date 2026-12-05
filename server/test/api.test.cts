@@ -1033,11 +1033,13 @@ test('admin users list reports current saved schedule status without exposing av
   async function checkSchedule(scheduleSet: boolean) {
     const response = await call('/admin/members', { cookie: admin });
     assert.equal(response.status, 200);
-    assert.deepEqual(response.data.map(user => [user.username, user.scheduleSet]), [
-      ['crew-admin', scheduleSet], ['no-schedule', false],
+    const users = response.data as unknown as { username: string; scheduleSet: boolean; hasSobrietyDate: boolean; hasPhone: boolean; hasEmail: boolean }[];
+    assert.deepEqual(users.map(user => [user.username, user.scheduleSet, user.hasSobrietyDate, user.hasPhone, user.hasEmail]), [
+      ['crew-admin', scheduleSet, false, false, false], ['no-schedule', false, false, false, false],
     ]);
-    const user = required(response.data[0]);
+    const user = required(users[0]);
     assert.ok(!('weekly_availability' in user) && !('weekly' in user) && !('windows' in user));
+    assert.ok(!('sobrietyDate' in user) && !('phone' in user) && !('email' in user));
   }
 
   async function saveSchedule(windows: UtcWindow[], weekly: unknown[] = []) {
@@ -1059,6 +1061,18 @@ test('admin users list reports current saved schedule status without exposing av
   await checkSchedule(true);
   await saveSchedule([]);
   await checkSchedule(false);
+
+  assert.equal((await call('/me', { method: 'PATCH', cookie: peer.cookie, body: {
+    sobrietyDate: '2024-01-02', phone: '415-555-0106', email: 'private@example.com',
+  } })).status, 200);
+  const contactStatus = required(((await call('/admin/members', { cookie: admin })).data as unknown as { username: string; hasSobrietyDate: boolean; hasPhone: boolean; hasEmail: boolean }[]).find(user => user.username === 'no-schedule'));
+  assert.deepEqual([contactStatus.hasSobrietyDate, contactStatus.hasPhone, contactStatus.hasEmail], [true, true, true]);
+  assert.ok(!('sobrietyDate' in contactStatus) && !('phone' in contactStatus) && !('email' in contactStatus));
+  assert.equal((await call('/me', { method: 'PATCH', cookie: peer.cookie, body: {
+    sobrietyDate: null, phone: '', email: '',
+  } })).status, 200);
+  const clearedStatus = required(((await call('/admin/members', { cookie: admin })).data as unknown as { username: string; hasSobrietyDate: boolean; hasPhone: boolean; hasEmail: boolean }[]).find(user => user.username === 'no-schedule'));
+  assert.deepEqual([clearedStatus.hasSobrietyDate, clearedStatus.hasPhone, clearedStatus.hasEmail], [false, false, false]);
 });
 
 test('admins can create ordinary members without an invitation or session', async t => {

@@ -26,6 +26,7 @@ import { androidAppLink, androidBackAction } from './native-urls';
 import { revealNavigationLink, setupRedirect } from './navigation.ts';
 import { NotificationPrompt } from './notifications';
 import { PrivacyPolicy } from './privacy-policy';
+import { TermsOfService } from './terms-of-service';
 import { Profile } from './profile';
 import { AccountDeletion, PublicInformation } from './public-information';
 import { SetupWizard } from './setup';
@@ -490,6 +491,7 @@ createRoot(root).render(
     <Routes>
       <Route element={<PublicInformation />}>
         <Route path="/privacy" element={<PrivacyPolicy />} />
+        <Route path="/terms" element={<TermsOfService />} />
         <Route path="/account-deletion" element={<AccountDeletion />} />
       </Route>
       <Route path="*" element={<App />} />
