@@ -11,6 +11,7 @@ import { CrewProfileDialog } from './crew-profile';
 import { BioReminder } from './bio-reminder';
 import { InstallReminder, useInstallReminder } from './install-reminder';
 import type { Availability } from './free-time';
+import { MeetupFeedback } from './meetup-feedback';
 import { ConfirmModeration } from './moderation';
 import { isAndroid, nativeResume, openExternal, urls } from './native';
 import { useRandomReminder, useReminderDismissal } from './reminders';
@@ -178,7 +179,9 @@ export function useMeetupNow(meetups: MeetupSummary | MeetupSummary[] | null) {
         const start = meetup.confirmedStart ?? meetup.proposedStart;
         if (!start) continue;
         const timestamp = Date.parse(start);
-        if (timestamp > time && timestamp < next) next = timestamp;
+        for (const boundary of [timestamp, timestamp + meetup.durationMinutes * 60_000]) {
+          if (boundary > time && boundary < next) next = boundary;
+        }
       }
       setNow(time);
       timer = window.setTimeout(update, next - time);
@@ -575,6 +578,8 @@ function MeetupPage({ id }: { id?: string }) {
         </div>
         <Feedback action={copyLink} className="mt-4 w-full empty:hidden" />
       </div>
+      {completed && <MeetupFeedback path={path} organizer={meetup.organizerName}
+        expected={isOrganizer || meetup.rsvp === 'yes' || meetup.rsvp === 'maybe'} />}
       {attendees && <section className="mt-6" aria-labelledby="meetup-responses-title">
         <h2 id="meetup-responses-title">Crew responses</h2>
         <p className="hint mt-1">For the current meetup time.</p>
