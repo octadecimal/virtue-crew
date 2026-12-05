@@ -410,7 +410,7 @@ export class MemberController {
 
   @Patch('me')
   async updateMe(@Req() request: Request, @Body() raw: unknown) {
-    const { updatedProfile, joined, attendanceChanged } = await this.accounts.asMember(request, async (db, member) => {
+    const { updatedProfile, joined, attendanceChanged, feedChanged } = await this.accounts.asMember(request, async (db, member) => {
       const body = object(raw);
       if (Object.keys(body).some(field => !profileFields.includes(field))) {
         throw new BadRequestException('Unknown profile field.');
@@ -498,9 +498,11 @@ export class MemberController {
       }
       const attendanceChanged = showMeetupAttendance !== member.show_meetup_attendance ||
         (showMeetupAttendance === 1 && display !== member.display_name);
-      return { updatedProfile: await profile(db, updated), joined, attendanceChanged };
+      const feedChanged = display !== member.display_name || sobrietyDate !== member.sobriety_date ||
+        celebrateSobriety !== member.celebrate_sobriety_milestones;
+      return { updatedProfile: await profile(db, updated), joined, attendanceChanged, feedChanged };
     }, { transaction: true });
-    if (joined) await this.chatNotices.publish([null, null, 0]);
+    if (joined || feedChanged) await this.chatNotices.publish([null, null, 0]);
     if (attendanceChanged) await this.chatNotices.publishAttendanceChange();
     return updatedProfile;
   }

@@ -13,6 +13,7 @@ test('sign-in restores local protected destinations with search and fragment', (
   assert.equal(from('/meetups/anyone-free/01'), '/profile');
   assert.equal(from('/meetups/ideas?closed=1'), '/meetups/ideas?closed=1');
   assert.equal(from('/meetups/ideas/new'), '/meetups/ideas/new');
+  assert.equal(from('/meetups/ideas/12'), '/meetups/ideas/12');
   assert.equal(from('/free-time'), '/free-time');
   assert.equal(from('/crew'), '/crew');
   assert.equal(from('/privacy'), '/privacy');

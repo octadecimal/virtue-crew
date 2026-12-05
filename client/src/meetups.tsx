@@ -480,7 +480,7 @@ function OrdinaryNewMeetup({ params }: { params: URLSearchParams }) {
     return <MeetupDraft key={draftKey} source={data} meetAgain={meetAgain} />;
   }
   return <>
-    <Link to="/" className="back-link">← Meetups</Link>
+    <Link to="/meetups" className="back-link">← Meetups</Link>
     {!valid ? <RequestError>Invalid meetup to duplicate.</RequestError>
       : error ? <RequestError onRetry={refresh}>{error}</RequestError>
       : data ? <RequestError>Only the organizer or an administrator can duplicate this meetup.</RequestError>
@@ -614,7 +614,7 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
 
   return (
     <>
-      <Link to={idea ? activityIdeasPath : '/'} className="back-link">← {idea ? 'Activity Ideas' : 'Meetups'}</Link>
+      <Link to={idea ? activityIdeasPath : '/meetups'} className="back-link">← {idea ? 'Activity Ideas' : 'Meetups'}</Link>
       <Intro eyebrow="Make a plan" title={meetAgain ? 'Meet Again' : source ? 'Duplicate Meetup' : 'New meetup'}
         summary={meetAgain ? 'Review the copied details, then choose a new date and propose a time.'
           : source ? 'Choose a new date and review the details before creating the meetup.'
@@ -822,7 +822,7 @@ function MeetupPage({ id }: { id?: string }) {
 
   return <>
     <div className="meetup-toolbar">
-      <Link to="/" className="back-link">← Meetups</Link>
+      <Link to="/meetups" className="back-link">← Meetups</Link>
       {meetup?.canManage && <MeetupActions api={api} meetup={meetup} resource={resource} isOrganizer={isOrganizer} completed={completed} />}
     </div>
     {error && <RequestError onRetry={refresh}>{error}</RequestError>}
@@ -954,7 +954,7 @@ function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, err
       description={`Permanently delete “${meetup.title}” and its RSVPs?`} action={deletion} disabled={disabled}
       onConfirm={reason => deletion.run(async () => {
         await api(path, { method: 'DELETE', body: reason ? { reason } : undefined });
-        navigate('/', { replace: true });
+        navigate('/meetups', { replace: true });
       })}>
       <Trash2 size={16} aria-hidden="true" />
     </ConfirmModeration>}

@@ -14,6 +14,7 @@ import { Accounts, type Member } from './auth';
 import { ChatNotices, hasAttendanceNotice } from './chat';
 import { createDailyRoom, dailyJoinUrl, deleteDailyRooms } from './daily';
 import { Database } from './database';
+import { recordHomeMeetupChange } from './home-meetup-changes';
 import { flag, id, meetupType, object, optionalDescription, trimmed } from './input';
 import { isBlocked, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
 import { meetupFeedbackMaxLength, meetupWelcomeNoteMaxLength, virtualMeetupWindow, type MeetupType } from './meetup-limits';
@@ -126,6 +127,7 @@ async function removeMeetup(
   db: EntityManager, meetup: MeetupNotificationContext & Pick<Meetup, 'confirmed_start' | 'series_id'>, actorId: number,
   audiences?: SeriesAudiences,
 ) {
+  await recordHomeMeetupChange(db, actorId === meetup.organizer_id ? meetup : { ...meetup, title: 'A crew meetup' }, null);
   await invalidateNotifications(db, meetupTag(meetup.id), ['invitation', 'proposal', 'confirmed', 'rsvp', 'reminder']);
   const audience = meetup.confirmed_start === null ? 'invited' : 'affected';
   if (audiences) await addSeriesAudience(db, audiences, 'confirmed', meetup, audience, actorId);
@@ -407,6 +409,7 @@ async function saveProposal(db: EntityManager, meetup: Meetup, schedule: MeetupS
   const time = formatMeetupTime(window.start, schedule.planning_time_zone);
   const previous = currentTime(meetup);
   const title = previous === null ? 'Meetup time proposed' : 'Meetup time changed';
+  await recordHomeMeetupChange(db, meetup, title);
   const body = previous === null ? `${meetup.title} is proposed for ${time}.`
     : previous === window.start
       ? `${meetup.title} is now ${schedule.duration_minutes} minutes long, starting at ${time}.`
@@ -579,6 +582,7 @@ async function editFutureDetails(db: EntityManager, selected: Meetup, series: Me
     const detailsChanged = title !== meetup.title || description !== meetup.description || spot !== meetup.meeting_spot;
     const noteChanged = welcomeNote !== meetup.welcome_note;
     if (!detailsChanged && !noteChanged) continue;
+    if (spot !== meetup.meeting_spot) await recordHomeMeetupChange(db, meetup, 'Meeting spot changed');
     await db.query('UPDATE meetups SET title = ?, description = ?, welcome_note = ?, meeting_spot = ?, seed_edited = is_seeded WHERE id = ?',
       [title, description, welcomeNote, spot, meetup.id]);
     const confirmed = meetup.confirmed_start !== null;
@@ -783,6 +787,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       const type = body.meetupType === undefined ? 'inPerson' : meetupType(body.meetupType);
       const meetingSpot = type === 'virtual' ? null : optionalMeetingSpot(body.meetingSpot);
       const duplicateAcknowledged = body.acknowledgeDuplicate === undefined ? false : flag(body.acknowledgeDuplicate, 'Duplicate acknowledgment');
+      const now = Date.now();
       if (recurrence) {
         const start = timestamp(body.start);
         const hash = createHash('sha256').update(JSON.stringify([
@@ -797,7 +802,6 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
         }
         if (schedule.planning_time_zone !== homeZone) throw new BadRequestException('Weekly meetups use your home time zone.');
         requireDstAcknowledgment(recurrence.acknowledgeDst);
-        const now = Date.now();
         const window = proposalWindow(schedule, body.start, nearby, now);
         const rule = seriesCreationRule(schedule, window, recurrence);
         const { slots } = upcomingSlots(rule, now);
@@ -817,6 +821,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
         const occurrenceIds = await materializeSeries(db, series, now);
         if (!occurrenceIds.length) throw new BadRequestException('Choose a future first meetup.');
         const result = { id: occurrenceIds[0], seriesId: series.id, occurrenceIds };
+        await db.query('UPDATE meetups SET created_at = ? WHERE id = ?', [now, result.id]);
         await db.query('UPDATE meetup_series SET creation_result = ? WHERE id = ?', [JSON.stringify(result), series.id]);
         const invited = await meetupAudience(db, { id: result.id, organizer_id: organizer.id, title, proposal_version: 1 },
           { audience: 'invited' });
@@ -842,11 +847,11 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       }
       const [meetup] = await db.query<MeetupNotificationContext[]>(`
         INSERT INTO meetups(title, description, welcome_note, start_date, end_date, duration_minutes, organizer_id, meeting_spot,
-          meetup_type, planning_time_zone, proposed_start, proposal_version, daily_room_name)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, title, organizer_id, proposal_version
+          meetup_type, planning_time_zone, proposed_start, proposal_version, daily_room_name, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, title, organizer_id, proposal_version
       `, [title, description, welcomeNote, schedule.start_date, schedule.end_date, schedule.duration_minutes, organizer.id, meetingSpot,
         type, schedule.planning_time_zone, window?.start ?? null, window ? 1 : 0,
-        window && type === 'virtual' ? randomUUID() : null]);
+        window && type === 'virtual' ? randomUUID() : null, now]);
       if (idea) await linkIdeaMeetup(db, idea, meetup.id);
       const time = window ? formatMeetupTime(window.start, schedule.planning_time_zone) : null;
       if (time) await notifyMeetup(db, meetup, {
@@ -999,6 +1004,10 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
         throw new ConflictException('The proposed time changed. Refresh and try again.');
       }
       const rePropose = window && durationChanged;
+      if ((!rePropose && scheduleChanged) || spotChanged || typeChanged) {
+        const detail = scheduleChanged && !rePropose ? 'Meetup schedule changed' : typeChanged ? 'Meetup format changed' : 'Meeting spot changed';
+        await recordHomeMeetupChange(db, meetup, detail);
+      }
       let roomName = meetup.daily_room_name;
       let roomUrl = meetup.daily_room_url;
       if (rePropose) {
@@ -1316,6 +1325,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
         WHERE id = ? AND confirmed_start IS NULL AND proposed_start IS NOT NULL AND proposal_version = ? RETURNING id
       `, [spot, roomUrl, meetup.id, version]);
       if (!confirmed) throw new ConflictException('The proposed time changed. Refresh and try again.');
+      await recordHomeMeetupChange(db, meetup, 'Meetup time confirmed');
       await invalidateNotifications(db, meetupTag(meetup.id), ['confirmed', 'proposal', 'rsvp', 'reminder']);
       const time = formatMeetupTime(meetup.proposed_start, meetup.planning_time_zone);
       await notifyMeetup(db, meetup, {
@@ -1447,12 +1457,12 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       const [changed] = body.answer === null ? await db.query<{ member_id: number }[]>(`
         DELETE FROM meetup_rsvps WHERE meetup_id = ? AND member_id = ? AND proposal_version = ? RETURNING member_id
       `, [meetup.id, member.id, version]) : await db.query<{ member_id: number }[]>(`
-        INSERT INTO meetup_rsvps(meetup_id, proposal_version, member_id, answer, chat_notice_due_at) VALUES (?, ?, ?, ?, ?)
+        INSERT INTO meetup_rsvps(meetup_id, proposal_version, member_id, answer, chat_notice_due_at, accepted_at) VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(meetup_id, member_id) DO UPDATE SET proposal_version = excluded.proposal_version, answer = excluded.answer,
-          chat_notice_due_at = excluded.chat_notice_due_at
+          chat_notice_due_at = excluded.chat_notice_due_at, accepted_at = excluded.accepted_at
           WHERE meetup_rsvps.proposal_version IS NOT excluded.proposal_version OR meetup_rsvps.answer IS NOT excluded.answer
         RETURNING member_id
-      `, [meetup.id, version, member.id, body.answer, body.answer === 'yes' ? now + 10_000 : null]);
+      `, [meetup.id, version, member.id, body.answer, body.answer === 'yes' ? now + 10_000 : null, body.answer === 'yes' ? now : null]);
       if (!changed) return;
       if (body.answer !== 'yes') await invalidateWelcome(db, { memberId: member.id, meetupId: meetup.id }, { actorId: member.id });
       const tag = meetupTag(meetup.id);

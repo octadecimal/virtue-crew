@@ -25,8 +25,9 @@ import {
   MemberAvailabilityExceptions1760000000032, ChatAttendanceNotices1760000000033,
   ActivityIdeas1760000000034, MeetupFeedback1760000000034, SpontaneousInvitations1760000000034, MeetupSeries1760000000034,
   MeetupWelcome1760000000035, ConnectionReminders1760000000036, MeetupSeriesWelcomeNote1760000000036, ChatQuickInvites1760000000036,
-  VirtualQuickInvites1760000000037,
+  VirtualQuickInvites1760000000037, HomeActivity1760000000038,
 } from './migration';
+import { pruneHomeMeetupChanges } from './home-meetup-changes';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
 import { inQuietHours } from './schedule';
 
@@ -54,6 +55,7 @@ export class Database implements OnApplicationBootstrap, OnApplicationShutdown {
     this.activityCleanup = setInterval(() => {
       void this.run(pruneActivity).catch(() => console.error('Admin activity cleanup failed.'));
       void this.run(pruneMessageReports).catch(() => console.error('Message report cleanup failed.'));
+      void this.run(pruneHomeMeetupChanges).catch(() => console.error('Home activity cleanup failed.'));
     }, 60 * 60 * 1000);
     this.activityCleanup.unref();
     const refill = () => this.run(refillSeries).then(ids => this.onMeetupsGenerated?.(ids))
@@ -102,7 +104,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       MemberAvailabilityExceptions1760000000032, ChatAttendanceNotices1760000000033,
       ActivityIdeas1760000000034, MeetupFeedback1760000000034, SpontaneousInvitations1760000000034, MeetupSeries1760000000034,
       MeetupWelcome1760000000035, ConnectionReminders1760000000036, MeetupSeriesWelcomeNote1760000000036, ChatQuickInvites1760000000036,
-      VirtualQuickInvites1760000000037,
+      VirtualQuickInvites1760000000037, HomeActivity1760000000038,
     ],
     migrationsRun: true,
   });
@@ -115,6 +117,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
     });
     await pruneActivity(source.manager);
     await pruneMessageReports(source.manager);
+    await pruneHomeMeetupChanges(source.manager);
     await pruneAvailabilityExceptions(source.manager);
     return new Database(source, rootCredential);
   } catch (error) {

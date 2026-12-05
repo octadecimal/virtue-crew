@@ -1,4 +1,5 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
+export { HomeActivity1760000000038 } from './migrations/home';
 
 export class ConnectionReminders1760000000036 implements MigrationInterface {
   async up(db: QueryRunner) {

@@ -1,6 +1,6 @@
 import { useHookstate } from '@hookstate/core';
 import { App as AndroidApp } from '@capacitor/app';
-import { CalendarDays, Clock, MessageCircle, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
+import { CalendarDays, Clock, House, MessageCircle, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext, useParams } from 'react-router-dom';
@@ -16,11 +16,12 @@ import { MyReminders, myRemindersPath } from './connection-reminders';
 import { crewCode, crewOpenSource, crewWelcome, StepContent } from './crew-information';
 import { CrewContact, CrewProfileActions, CrewProfileDetails, useCrewProfile } from './crew-profile';
 import { FreeTime } from './free-time';
+import { Home } from './home';
 import { Expenses } from './expenses';
 import { MemberReminder } from './member-reminder';
 import { Meetup, Meetups, NewMeetup } from './meetups';
 import { NewSpontaneous, Spontaneous } from './spontaneous';
-import { ActivityIdeas, SuggestActivity } from './activity-ideas';
+import { ActivityIdeaDetail, ActivityIdeas, SuggestActivity } from './activity-ideas';
 import { isAndroid, nativeResume, openExternalAnchor } from './native';
 import {
   clearNativeNotifications, consumeNativeNotificationTap, listenForNotificationTap, nativeNotificationSession,
@@ -39,7 +40,8 @@ import { Avatar, Brand, Button, Intro, Loading, RequestError, SaveToast, useSave
 import './styles.css';
 
 const navigation = [
-  { section: 'meetups', path: '/', label: 'Meetups', Icon: CalendarDays },
+  { section: 'home', path: '/', label: 'Home', Icon: House },
+  { section: 'meetups', path: '/meetups', label: 'Meetups', Icon: CalendarDays },
   { section: 'chat', path: '/chat', label: 'Chat', Icon: MessageCircle },
   { section: 'crew', path: '/crew', label: 'Crew', Icon: UsersRound },
   { section: 'free-time', path: '/free-time', label: 'My Free Time', Icon: Clock },
@@ -115,10 +117,11 @@ function App() {
       <Route path="/join/:token" element={<LinkLanding kind="invite" setMember={setMember} />} />
       <Route path="/reset/:token" element={<LinkLanding kind="reset" setMember={setMember} />} />
       <Route element={<Protected member={member} setMember={setMember} api={api} />}>
-        <Route index element={<Meetups />} />
+        <Route index element={<Home key={member?.id} />} />
         <Route path="/meetups" element={<Meetups />} />
         <Route path="/meetups/ideas" element={<ActivityIdeas />} />
         <Route path="/meetups/ideas/new" element={<SuggestActivity />} />
+        <Route path="/meetups/ideas/:id" element={<ActivityIdeaDetail />} />
         <Route path="/meetups/new" element={<NewMeetup />} />
         <Route path="/meetups/anyone-free/new" element={<NewSpontaneous />} />
         <Route path="/meetups/anyone-free/:id" element={<Spontaneous />} />
@@ -149,7 +152,7 @@ function App() {
         <Route path="/admin/members" element={<Navigate to={{ pathname: '/admin/actions', search, hash }} replace />} />
         <Route path="*" element={<>
           <Intro title="Page unavailable" summary="Check the address or return to your meetups." />
-          <Link to="/" className="text-link">Back to Meetups</Link>
+          <Link to="/meetups" className="text-link">Back to Meetups</Link>
         </>} />
       </Route>
     </Routes>
@@ -200,7 +203,7 @@ function Protected({ member, ...props }: Pick<AppContext, 'api' | 'setMember'> &
 function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMember' | 'api'>) {
   const { pathname, hash, key } = useLocation();
   const setup = Boolean(useMatch('/setup'));
-  const section = pathname.split('/')[1].toLowerCase() || 'meetups';
+  const section = pathname.split('/')[1].toLowerCase() || 'home';
   const crew = useResource<CrewPerson[]>('/crew', api);
   const chat = useChatConnection({ member, setMember, api, crew }, !setup);
   const [betaDismissed, setBetaDismissed] = useState(true); // Keep the notice available for a future beta launch.

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import type { ActivityIdea } from '../../server/src/activity-idea-types';
 import { meetupDescriptionMaxLength } from '../../server/src/meetup-limits';
 import { useAction, useResource } from './api';
@@ -68,6 +68,18 @@ export function ActivityIdeas() {
     <div className="grid gap-4">
       {visible?.map(idea => <IdeaCard key={idea.id} idea={idea} refresh={refresh} disabled={refreshing || Boolean(error)} />)}
     </div>
+  </>;
+}
+
+export function ActivityIdeaDetail() {
+  const { id } = useParams();
+  const { data, error, refresh, refreshing } = useActivityIdea(id ?? null);
+  return <>
+    <Link to={activityIdeasPath + (data && data.state !== 'open' ? '?closed=1' : '')} className="back-link">← Activity Ideas</Link>
+    <Intro title="Activity idea" />
+    {error && <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>}
+    {!data && !error && <Loading />}
+    {data && <IdeaCard idea={data} refresh={refresh} disabled={refreshing || Boolean(error)} />}
   </>;
 }
 

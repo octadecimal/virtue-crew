@@ -34,6 +34,7 @@ type MeetupController = import('../src/meetups.js').MeetupController;
 type SpontaneousController = import('../src/spontaneous.js').SpontaneousController;
 type ChatController = import('../src/chat.js').ChatController;
 type ActivityIdea = import('../src/activity-idea-types.js').ActivityIdea;
+type HomeDashboard = import('../src/home-types.js').HomeDashboard;
 type NotificationPayload = import('../src/notifications.js').NotificationPayload;
 
 type ResponseOf<T extends (...args: never[]) => unknown> = Awaited<ReturnType<T>>;
@@ -46,6 +47,7 @@ type PushRow = { member_id: number; category: string; payload: string; deliver_a
 type ChatPath = '/chat/crew/messages' | '/chat/announcements/messages' | `/chat/dm/${number}/messages`;
 type MeetupPath = `/meetups/${number}`;
 type ResponseData<P, M> =
+  P extends '/home' ? HomeDashboard :
   P extends '/admin/activity/search' ? ResponseOf<AdminController['activity']> :
   P extends '/admin/links' ? M extends 'POST' ? ResponseOf<AdminController['createLink']> : ResponseOf<AdminController['links']> :
   P extends '/admin/members' ? M extends 'POST' ? ResponseOf<AdminController['createMember']> : ResponseOf<AdminController['members']> :
@@ -333,7 +335,9 @@ test('chat attendance migration preserves existing system events and never sched
   try {
     await db.run(async sql => {
       assert.deepEqual(await sql.query(chat), before);
-      assert.deepEqual(await sql.query('SELECT answer, chat_notice_due_at FROM meetup_rsvps'), [{ answer: 'yes', chat_notice_due_at: null }]);
+      assert.deepEqual(await sql.query('SELECT answer, chat_notice_due_at, accepted_at FROM meetup_rsvps'),
+        [{ answer: 'yes', chat_notice_due_at: null, accepted_at: null }]);
+      assert.deepEqual(await sql.query('SELECT created_at FROM meetups'), [{ created_at: null }]);
       await assert.rejects(sql.query("UPDATE chat_messages SET body = 'Changed' WHERE id = 2"), /Automated celebrations cannot be edited/);
     });
   } finally {
@@ -341,6 +345,7 @@ test('chat attendance migration preserves existing system events and never sched
   }
   const upgraded = await new DataSource({ type: 'better-sqlite3', database: path, migrations }).initialize();
   try {
+    await upgraded.undoLastMigration(); // Home activity
     await upgraded.undoLastMigration(); // Virtual quick invites
     await upgraded.undoLastMigration(); // Chat quick invites
     assert.deepEqual(await upgraded.query("SELECT name FROM pragma_table_info('chat_messages') WHERE name = 'shared_spontaneous_id'"), []);
@@ -523,6 +528,109 @@ async function invite(call: Call, admin: string | undefined) {
 async function register(call: Call, token: string, username: string, displayName?: string) {
   return call('/auth/register', { method: 'POST', body: { token, username, password: peerPassword, displayName } });
 }
+
+test('Home shows recent public activity and keeps attendance and personal plans private', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-01T18:00:00Z') });
+  const { call, admin } = await fixture(t);
+  const viewer = required((await register(call, await invite(call, admin), 'home-viewer', 'Home Viewer')).cookie);
+  const peer = required((await register(call, await invite(call, admin), 'home-peer', 'Home Peer')).cookie);
+  const hidden = required((await register(call, await invite(call, admin), 'home-hidden', 'Home Hidden')).cookie);
+  for (const [cookie, displayName] of [[viewer, 'Home Viewer'], [peer, 'Home Peer'], [hidden, 'Home Hidden']]) {
+    assert.equal((await call('/me', { method: 'PATCH', cookie, body: { displayName, setupStep: 0 } })).status, 200);
+  }
+  assert.equal((await call('/home', { cookie: null })).status, 401);
+  assert.equal((await call('/home', { cookie: admin, headers: { 'X-Chat-Member-Id': '2' } })).status, 409);
+  const home = async (cookie: string) => {
+    const { status, data } = await call('/home', { cookie });
+    assert.equal(status, 200);
+    return data;
+  };
+  const { data: plan } = await call('/meetups', { method: 'POST', cookie: admin, body: {
+    title: 'Dashboard coffee', startDate: '2027-01-01', endDate: '2027-01-01', durationMinutes: 60,
+    start: '2027-01-01T20:00:00.000Z', acknowledgeAvailability: true,
+  } });
+  const path = `/meetups/${plan.id}` as const;
+  assert.equal((await call(`${path}/confirm`, { method: 'POST', cookie: admin, body: {
+    proposalVersion: 1, meetingSpot: 'Library',
+  } })).status, 204);
+  const invited = await home(viewer);
+  assert.deepEqual(invited.upcoming, []);
+  assert.equal(invited.invitation?.id, plan.id);
+  for (const cookie of [viewer, peer, hidden]) {
+    assert.equal((await call(`${path}/rsvp`, { method: 'POST', cookie, body: { proposalVersion: 1, answer: 'yes' } })).status, 204);
+  }
+  assert.equal((await call('/spontaneous', { method: 'POST', cookie: peer, body: {
+    title: 'Dash quick invite', clientId: 'home-quick-invite', startsAt: Date.now() + 30 * minute, location: 'Park',
+  } })).status, 201);
+  const { data: idea } = await call('/activity-ideas', { method: 'POST', cookie: admin, body: { title: 'Home idea' } });
+  assert.equal((await call(`/activity-ideas/${idea.id}/volunteer`, { method: 'PUT', cookie: admin, body: { volunteering: true } })).status, 204);
+  const conversion = await call('/meetups', { method: 'POST', cookie: admin, body: {
+    title: 'Converted home idea', sourceIdeaId: idea.id, startDate: '2027-01-02', endDate: '2027-01-02', durationMinutes: 60,
+  } });
+  assert.equal(conversion.status, 201);
+  const announcement = await call('/chat/announcements/messages', { method: 'POST', cookie: admin,
+    body: { clientId: 'home-announcement', body: 'News for the whole crew' } });
+  assert.equal(announcement.status, 201);
+  assert.equal((await call('/chat/dm/2/messages', { method: 'POST', cookie: admin,
+    body: { clientId: 'home-private', body: 'Private chat body' } })).status, 201);
+  assert.equal((await call('/chat/crew/messages', { method: 'POST', cookie: admin,
+    body: { clientId: 'home-ordinary', body: 'Ordinary chat body' } })).status, 201);
+  assert.equal((await call('/me', { method: 'PATCH', cookie: hidden, body: { sobrietyDate: '2026-01-01', showSobrietyDate: false } })).status, 200);
+  await call.chatNotices.celebrateSobriety(Date.now());
+  assert.ok((await home(viewer)).feed.some(row => row.kind === 'milestone' && row.title.includes('Home Hidden')));
+  const publish = t.mock.method(call.chatNotices, 'publish');
+  assert.equal((await call('/me', { method: 'PATCH', cookie: hidden, body: { celebrateSobrietyMilestones: false } })).status, 200);
+  assert.ok(publish.mock.calls.some(({ arguments: [thread] }) => thread[0] === null && thread[2] === 0),
+    'withdrawing milestone consent invalidates open crew feeds');
+  const dueAt = Date.now() + minute;
+  assert.equal((await call('/me/connection-reminders', { method: 'POST', cookie: viewer,
+    headers: { 'X-Reminder-Member-Id': '2' }, body: { peerId: 1, dueAt, note: 'Private Home reminder' } })).status, 200);
+  assert.deepEqual((await home(viewer)).reminders, []);
+  t.mock.timers.setTime(dueAt);
+  assert.deepEqual((await home(viewer)).reminders.map(row => row.note), ['Private Home reminder']);
+  assert.deepEqual((await home(admin)).reminders, []);
+  assert.equal((await call('/me', { method: 'PATCH', cookie: hidden, body: { showMeetupAttendance: false } })).status, 200);
+  assert.equal((await call('/me/blocks/2', { method: 'PUT', cookie: peer, body: { ownerId: 3 } })).status, 204);
+  const feed = (await home(viewer)).feed;
+  assert.ok(feed.some(row => row.kind === 'meetup' && row.href === path));
+  assert.ok(feed.some(row => row.kind === 'member' && row.href === '/crew/4'));
+  assert.ok(feed.some(row => row.kind === 'idea' && row.href === `/meetups/ideas/${idea.id}`));
+  assert.ok(feed.some(row => row.kind === 'idea-converted' && row.href === `/meetups/${conversion.data.id}`));
+  assert.ok(feed.some(row => row.kind === 'announcement' && row.detail === 'News for the whole crew'));
+  assert.ok(feed.every(row => !['invitation', 'milestone'].includes(row.kind) && row.href !== '/crew/3'));
+  assert.ok(!/Private chat body|Ordinary chat body|Private Home reminder/.test(JSON.stringify(feed)));
+  assert.ok(feed.every((row, index) => index === 0 || feed[index - 1].createdAt >= row.createdAt));
+  assert.deepEqual(feed.filter(row => row.kind === 'attendance').map(row => row.detail), ['Home Viewer']);
+  assert.ok((await home(admin)).feed.some(row => row.kind === 'invitation' && row.title === 'Dash quick invite'));
+  assert.deepEqual((await home(admin)).feed.filter(row => row.kind === 'attendance').map(row => row.detail), ['Home Viewer and 1 other']);
+  t.mock.timers.setTime(dueAt + 30 * minute);
+  assert.ok((await home(admin)).feed.every(row => row.kind !== 'invitation'));
+  assert.deepEqual((await home(viewer)).upcoming.map(row => row.id), [plan.id]);
+  assert.equal((await call(`${path}/rsvp`, { method: 'POST', cookie: viewer, body: { proposalVersion: 1, answer: 'maybe' } })).status, 204);
+  assert.equal((await home(viewer)).feed.some(row => row.kind === 'attendance'), false);
+  assert.equal((await call(`${path}/rsvp`, { method: 'POST', cookie: viewer, body: { proposalVersion: 1, answer: 'yes' } })).status, 204);
+  assert.equal((await call(path, { method: 'PATCH', cookie: admin, body: { meetingSpot: 'West entrance' } })).status, 204);
+  assert.ok((await home(viewer)).attention.some(row => row.kind === 'meetup-updated' && row.title === 'Dashboard coffee'));
+  const revised = await call(`${path}/proposal`, { method: 'POST', cookie: admin, body: {
+    proposalVersion: 1, startDate: '2027-01-02', endDate: '2027-01-02', start: '2027-01-02T20:00:00Z', acknowledgeAvailability: true,
+  } });
+  assert.equal(revised.status, 204);
+  assert.ok((await home(viewer)).attention.some(row => row.kind === 'meetup-updated' && row.title === 'Dashboard coffee'));
+  assert.ok((await home(admin)).feed.every(row => row.kind !== 'attendance'));
+  for (const cookie of [viewer, hidden]) {
+    assert.equal((await call(`${path}/rsvp`, { method: 'POST', cookie, body: { proposalVersion: 2, answer: 'yes' } })).status, 204);
+  }
+  assert.equal((await call(path, { method: 'DELETE', cookie: admin })).status, 204);
+  const canceled = await home(viewer);
+  assert.deepEqual(canceled.upcoming, []);
+  assert.ok(canceled.attention.some(row => row.kind === 'meetup-canceled' && row.title === 'Dashboard coffee'));
+  assert.ok(canceled.feed.some(row => row.kind === 'meetup-canceled' && row.href === '/meetups'));
+  assert.ok(canceled.feed.every(row => row.href !== path));
+  assert.ok((await home(hidden)).attention.some(row => row.kind === 'meetup-canceled'));
+  assert.equal((await call('/admin/members/4', { method: 'PATCH', cookie: admin, body: { active: false } })).status, 200);
+  assert.equal((await call('/home', { cookie: hidden })).status, 401);
+  assert.ok((await home(viewer)).feed.every(row => row.href !== '/crew/4'));
+});
 
 test('Anyone free requires membership and creates an active invitation', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
@@ -2568,11 +2676,11 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
       const expectedMeetups = meetups.map(meetup => ({
         ...meetup, planning_time_zone: legacyTimeZone, meetup_type: 'inPerson', daily_room_name: null, daily_room_url: null,
         series_id: null, series_ordinal: null, series_adjusted: 0,
-        welcome_note: null,
+        welcome_note: null, created_at: null,
       }));
       assert.deepEqual(await snapshot(db),
         [expectedMembers, sessions, links, availability, photos, expectedMeetups,
-          rsvps.map(rsvp => ({ ...rsvp, chat_notice_due_at: null })), grants, expectedMessages]);
+          rsvps.map(rsvp => ({ ...rsvp, chat_notice_due_at: null, accepted_at: null })), grants, expectedMessages]);
       assert.deepEqual(await db.query('PRAGMA foreign_keys'), [{ foreign_keys: 1 }]);
       assert.deepEqual(await db.query('PRAGMA foreign_key_check'), []);
       await assert.rejects(db.query("INSERT INTO members(username, password_hash, display_name) VALUES ('alexr', '', 'Duplicate')"),
@@ -2670,7 +2778,7 @@ test('upgrading chat and released databases applies only their missing migration
   const seriesRelease = [...feedbackRelease, meetupSeries, meetupWelcome, seriesWelcomeNote];
   const seriesAndConnectionRelease = [...feedbackRelease, meetupSeries, meetupWelcome, connectionReminders, seriesWelcomeNote];
   const preVirtualQuickInvites = [...quickInviteRelease, meetupSeries, meetupWelcome, connectionReminders, seriesWelcomeNote, chatQuickInvites];
-  const current = [...preVirtualQuickInvites, 'VirtualQuickInvites1760000000037'];
+  const current = [...preVirtualQuickInvites, 'VirtualQuickInvites1760000000037', 'HomeActivity1760000000038'];
   const migrations = Object.values(migrationTypes);
   for (const [caseIndex, applied] of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -4839,7 +4947,7 @@ test('upgrading meetup management keeps descriptions, meetup IDs, and replies wh
       }]);
       assert.deepEqual(await sql.query('SELECT id FROM chat_messages'), []);
       assert.deepEqual(await sql.query('SELECT * FROM meetup_rsvps'),
-        [{ meetup_id: 41, proposal_version: 3, member_id: 2, answer: 'yes', chat_notice_due_at: null }]);
+        [{ meetup_id: 41, proposal_version: 3, member_id: 2, answer: 'yes', chat_notice_due_at: null, accepted_at: null }]);
       await sql.query('DELETE FROM meetups WHERE id = 41');
       assert.deepEqual(await sql.query('SELECT * FROM meetup_rsvps'), []);
       const [next] = await sql.query(`
@@ -5928,6 +6036,7 @@ test('a pre-attendance server sees only normal messages and can insert after a p
     const migrated = await new DataSource({ type: 'better-sqlite3', database: path,
       migrations: Object.values(migrationTypes) }).initialize();
     try {
+      await migrated.undoLastMigration(); // Home activity
       await migrated.undoLastMigration(); // Virtual quick invites
       await migrated.undoLastMigration(); // Chat quick invites
       await migrated.undoLastMigration(); // Weekly meetup series welcome note
