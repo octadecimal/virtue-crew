@@ -8,6 +8,7 @@ import type { EntityManager } from 'typeorm';
 import { recordActivity, removalReason } from './admin-activity';
 import { activeAvailability, availableMembers, bestDailySuggestion, fullDurationMembers, meetupSuggestions, proposalScheduleFits, suggestionDetails } from './availability';
 import { Accounts, type Member } from './auth';
+import { ChatNotices, hasAttendanceNotice } from './chat';
 import { createDailyRoom, dailyJoinUrl, deleteDailyRooms } from './daily';
 import { flag, id, object, trimmed } from './input';
 import { meetupDescriptionMaxLength, virtualMeetupWindow, type MeetupType } from './meetup-limits';
@@ -356,7 +357,7 @@ export class MeetupController implements OnModuleDestroy {
   private readonly streams = new Map<Response, Request>();
   private stopping = false;
 
-  constructor(private readonly accounts: Accounts) {}
+  constructor(private readonly accounts: Accounts, private readonly chatNotices: ChatNotices) {}
 
   @Get('events')
   async events(@Req() request: Request, @Res() response: Response) {
@@ -560,7 +561,8 @@ export class MeetupController implements OnModuleDestroy {
           title: 'Meetup reminder', body: `${title} starts at ${formatMeetupTime(meetup.confirmed_start, meetup.planning_time_zone)}.`,
         });
       }
-      return { id: meetup.id, daily_room_name: rePropose || typeChanged ? meetup.daily_room_name : null };
+      return { id: meetup.id, daily_room_name: rePropose || typeChanged ? meetup.daily_room_name : null,
+        attendanceChanged: rePropose || titleChanged };
     }, { transaction: true }).catch(async error => {
       if (provisionedRoom && process.env.DAILY_API_KEY?.trim()) {
         await deleteDailyRooms([{ daily_room_name: provisionedRoom }]);
@@ -569,7 +571,7 @@ export class MeetupController implements OnModuleDestroy {
     });
     if (updated) {
       this.publishChange(updated.id);
-      await deleteDailyRooms([updated]);
+      await Promise.all([updated.attendanceChanged && this.chatNotices.publishAttendanceChange(), deleteDailyRooms([updated])]);
     }
   }
 
@@ -587,7 +589,7 @@ export class MeetupController implements OnModuleDestroy {
       return meetup;
     }, { transaction: true });
     this.publishChange(deleted.id);
-    await deleteDailyRooms([deleted]);
+    await Promise.all([this.chatNotices.publishAttendanceChange(), deleteDailyRooms([deleted])]);
   }
 
   @Get(':id')
@@ -750,13 +752,13 @@ export class MeetupController implements OnModuleDestroy {
       return meetup;
     }, { transaction: true });
     this.publishChange(previous.id);
-    await deleteDailyRooms([previous]);
+    await Promise.all([this.chatNotices.publishAttendanceChange(), deleteDailyRooms([previous])]);
   }
 
   @Post(':id/rsvp')
   @HttpCode(204)
-  rsvp(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
-    return this.accounts.asMember(request, async (db, member) => {
+  async rsvp(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
+    const removedNotice = await this.accounts.asMember(request, async (db, member) => {
       const meetup = await findMeetup(db, meetupId);
       if (meetup.organizer_id === member.id) throw new ForbiddenException('The organizer does not RSVP.');
       requirePending(meetup);
@@ -768,18 +770,22 @@ export class MeetupController implements OnModuleDestroy {
       if (body.answer !== null && !['yes', 'maybe', 'no'].includes(body.answer as string)) {
         throw new BadRequestException('Answer must be yes, maybe, no, or null.');
       }
+      const hadNotice = body.answer !== 'yes' && await hasAttendanceNotice(db, member.id, meetup.id);
       const [changed] = body.answer === null ? await db.query<{ member_id: number }[]>(`
         DELETE FROM meetup_rsvps WHERE meetup_id = ? AND member_id = ? AND proposal_version = ? RETURNING member_id
       `, [meetup.id, member.id, version]) : await db.query<{ member_id: number }[]>(`
-        INSERT INTO meetup_rsvps(meetup_id, proposal_version, member_id, answer) VALUES (?, ?, ?, ?)
-        ON CONFLICT(meetup_id, member_id) DO UPDATE SET proposal_version = excluded.proposal_version, answer = excluded.answer
+        INSERT INTO meetup_rsvps(meetup_id, proposal_version, member_id, answer, chat_notice_due_at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(meetup_id, member_id) DO UPDATE SET proposal_version = excluded.proposal_version, answer = excluded.answer,
+          chat_notice_due_at = excluded.chat_notice_due_at
           WHERE meetup_rsvps.proposal_version IS NOT excluded.proposal_version OR meetup_rsvps.answer IS NOT excluded.answer
         RETURNING member_id
-      `, [meetup.id, version, member.id, body.answer]);
+      `, [meetup.id, version, member.id, body.answer, body.answer === 'yes' ? Date.now() + 10_000 : null]);
       if (changed) await queueNotification(db, meetup.organizer_id, 'rsvp', {
         title: 'Meetup RSVP activity', body: `There are new or updated replies for ${meetup.title}.`,
         url: `/meetups/${meetup.id}`, tag: meetupTag(meetup.id),
       });
+      return Boolean(changed && hadNotice);
     }, { transaction: true });
+    if (removedNotice) await this.chatNotices.publishAttendanceChange();
   }
 }

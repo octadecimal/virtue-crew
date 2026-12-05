@@ -2533,6 +2533,144 @@ app('Crew sections link to the directory and all three information pages', async
   await expect(member).toBeVisible();
 });
 
+app('Crew Chat updates attendance notices in already loaded older history', async ({ app, page, context, appBrowser }) => {
+  test.setTimeout(55_000);
+  const { origin } = app;
+  const api = `${origin}/api`;
+  const title = 'Coffee on the patio';
+  const day = '2099-01-03';
+  await expect(await context.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+  await using attendee = await appBrowser.newContext();
+  await createViewer(context, attendee, origin, 'attendance-notice-peer', 'Dylan');
+  const result = await context.request.post(`${api}/meetups`, { data: {
+    title, startDate: day, endDate: day, durationMinutes: 60, start: `${day}T18:00:00.000Z`, acknowledgeAvailability: true,
+  } });
+  await expect(result).toBeOK();
+  const { id }: { id: number } = await result.json();
+  const rsvp = async (answer: string) => expect(await attendee.request.post(`${api}/meetups/${id}/rsvp`, {
+    data: { answer, proposalVersion: 1 },
+  })).toBeOK();
+  const chat = page.getByRole('log');
+  const notice = chat.locator('.chat-join-notice').filter({ hasText: 'is attending' });
+  const dylan = notice.getByRole('button', { name: 'Dylan', exact: true });
+  const popup = page.getByRole('dialog', { name: 'Dylan', exact: true });
+  await page.goto(`${origin}/chat`);
+  await expect(chat).toBeVisible();
+  await rsvp('yes');
+  await expect(notice).toHaveCount(0);
+  await expect(notice).toHaveText(`Dylan is attending ${title}!`, { timeout: 15_000 });
+  await expect(notice.getByRole('link', { name: title })).toHaveAttribute('href', `/meetups/${id}`);
+
+  for (let i = 0; i < 51; i++) {
+    await expect(await context.request.post(`${api}/chat/crew/messages`, {
+      data: { clientId: `after-attendance-${i}`, body: `Crew message ${i}` },
+    })).toBeOK();
+  }
+  await page.reload();
+  await expect(chat.getByText('Crew message 50', { exact: true })).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  const olderPage = Promise.withResolvers<void>();
+  const releaseOlder = Promise.withResolvers<void>();
+  await page.route(url => url.pathname === '/api/chat/crew/messages' && url.searchParams.has('before'), async route => {
+    const response = await route.fetch();
+    olderPage.resolve();
+    await releaseOlder.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  try {
+    await chat.getByRole('button', { name: 'Load older messages' }).click();
+    await olderPage.promise;
+    const refresh = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/chat/crew/messages' && url.searchParams.has('from');
+    });
+    await expect(await attendee.request.patch(`${api}/me`, { data: { showMeetupAttendance: false } })).toBeOK();
+    expect((await refresh).status()).toBe(200);
+  } finally {
+    releaseOlder.resolve();
+  }
+  await expect(notice).toHaveText(`Crew member is attending ${title}!`);
+  await expect(notice.getByRole('button')).toHaveCount(0);
+  await expect(chat.getByText('Crew message 0', { exact: true })).toHaveCount(1);
+  await expect(await attendee.request.patch(`${api}/me`, { data: { showMeetupAttendance: true } })).toBeOK();
+  const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+  await draft.fill('Keep this draft');
+  await dylan.click();
+  await expect(popup).toBeVisible();
+  await expect(page).toHaveURL(`${origin}/chat`);
+
+  await expect(await attendee.request.patch(`${api}/me`, { data: { showMeetupAttendance: false } })).toBeOK();
+  await expect(popup).toHaveCount(0);
+  await expect(notice).toHaveText(`Crew member is attending ${title}!`);
+  await expect(notice.getByRole('button')).toHaveCount(0);
+  await expect(chat.getByText('Crew message 0', { exact: true })).toBeAttached();
+  await expect(draft).toHaveText('Keep this draft');
+  await expect(await attendee.request.patch(`${api}/me`, { data: { showMeetupAttendance: true, displayName: 'Dylan B' } })).toBeOK();
+  await expect(notice.getByRole('button', { name: 'Dylan B', exact: true })).toBeVisible();
+  await rsvp('maybe');
+  await expect(notice).toHaveCount(0);
+  await expect(chat.getByText('Crew message 0', { exact: true })).toBeAttached();
+  await expect(draft).toHaveText('Keep this draft');
+});
+
+app('Crew Chat restores a hidden attendance notice before the oldest visible message', async ({ app, page, context, appBrowser }) => {
+  const { origin } = app;
+  const api = `${origin}/api`;
+  const title = 'Coffee before chat';
+  const day = '2099-01-03';
+  await expect(await context.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+  await using attendee = await appBrowser.newContext();
+  await expect(await context.request.post(`${api}/admin/members`, {
+    data: { username: 'returning-attendee', password, displayName: 'Dylan' },
+  })).toBeOK();
+  await expect(await attendee.request.post(`${api}/auth/login`, {
+    data: { username: 'returning-attendee', password },
+  })).toBeOK();
+  const profile = await attendee.request.get(`${api}/me`);
+  await expect(profile).toBeOK();
+  const { id: memberId }: { id: number } = await profile.json();
+  const meetup = await context.request.post(`${api}/meetups`, { data: {
+    title, startDate: day, endDate: day, durationMinutes: 60, start: `${day}T18:00:00.000Z`, acknowledgeAvailability: true,
+  } });
+  await expect(meetup).toBeOK();
+  const { id }: { id: number } = await meetup.json();
+  await expect(await attendee.request.post(`${api}/meetups/${id}/rsvp`, {
+    data: { answer: 'yes', proposalVersion: 1 },
+  })).toBeOK();
+  await expect.poll(async () => {
+    const history = await context.request.get(`${api}/chat/crew/messages`, { headers: { 'X-Chat-Attendance': '1' } });
+    await expect(history).toBeOK();
+    const rows: { kind?: string }[] = await history.json();
+    return rows.filter(row => row.kind === 'meetup-attendance').length;
+  }, { timeout: 15_000 }).toBe(1);
+  const setActive = async (active: boolean) => expect(await context.request.patch(`${api}/admin/members/${memberId}`, {
+    data: { active, reason: 'other' },
+  })).toBeOK();
+  const chat = page.getByRole('log');
+  const later = chat.getByText('Later Crew message', { exact: true });
+  const notice = chat.locator('.chat-join-notice').filter({ hasText: 'is attending' });
+  await setActive(false);
+  const loadedEmpty = page.waitForResponse(`${api}/chat/crew/messages`);
+  await page.goto(`${origin}/chat`);
+  expect(await (await loadedEmpty).json()).toEqual([]);
+  await setActive(true);
+  await expect(notice).toHaveText(`Dylan is attending ${title}!`);
+
+  await expect(await context.request.post(`${api}/chat/crew/messages`, {
+    data: { clientId: 'after-hidden-notice', body: 'Later Crew message' },
+  })).toBeOK();
+  await setActive(false);
+  await page.reload();
+  await expect(later).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await expect(chat.getByRole('button', { name: 'Load older messages' })).toHaveCount(0);
+  await setActive(true);
+  await expect(notice).toHaveText(`Dylan is attending ${title}!`);
+  await expect(later).toHaveCount(1);
+  await expect(chat.locator('.chat-messages > li').filter({ hasText: /is attending|Later Crew message/ }))
+    .toHaveText([`Dylan is attending ${title}!`, /Later Crew message/]);
+});
+
 app('chat authors open crew profiles in place and can start a private message', async ({ app, page, context, appBrowser: browser }) => {
   const origin = app.origin;
   const peer = await browser.newContext();

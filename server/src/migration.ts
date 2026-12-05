@@ -1025,3 +1025,32 @@ export class MeetupAttendancePrivacy1760000000031 implements MigrationInterface 
     await db.query('ALTER TABLE members DROP COLUMN show_meetup_attendance');
   }
 }
+
+export class ChatAttendanceNotices1760000000032 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE meetup_rsvps ADD COLUMN chat_notice_due_at INTEGER');
+    await db.query('CREATE INDEX meetup_rsvps_chat_due ON meetup_rsvps(chat_notice_due_at) WHERE chat_notice_due_at IS NOT NULL');
+    await db.query(`CREATE TABLE chat_attendance_notices (
+      id INTEGER PRIMARY KEY,
+      meetup_id INTEGER NOT NULL,
+      member_id INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      UNIQUE (member_id, meetup_id),
+      FOREIGN KEY (meetup_id, member_id) REFERENCES meetup_rsvps(meetup_id, member_id) ON DELETE CASCADE
+    )`);
+    await db.query(`CREATE TRIGGER chat_attendance_rsvp_changed
+      AFTER UPDATE OF answer ON meetup_rsvps WHEN NEW.answer <> 'yes'
+      BEGIN
+        DELETE FROM chat_attendance_notices WHERE meetup_id = NEW.meetup_id AND member_id = NEW.member_id;
+        UPDATE meetup_rsvps SET chat_notice_due_at = NULL
+          WHERE meetup_id = NEW.meetup_id AND member_id = NEW.member_id AND chat_notice_due_at IS NOT NULL;
+      END`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TRIGGER chat_attendance_rsvp_changed');
+    await db.query('DROP TABLE chat_attendance_notices');
+    await db.query('DROP INDEX meetup_rsvps_chat_due');
+    await db.query('ALTER TABLE meetup_rsvps DROP COLUMN chat_notice_due_at');
+  }
+}

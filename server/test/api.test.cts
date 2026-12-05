@@ -114,6 +114,7 @@ function messageBody(message: ResponseOf<ChatController['history']>[number]) {
 
 const adminCredentials = { username: 'crew-admin', password: 'admin-test-password' };
 const peerPassword = 'peer-test-password';
+const attendanceHeaders = { 'X-Chat-Attendance': '1' };
 
 test('meetup attendance migration enables names for existing members and defaults new members on', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'virtue-attendance-migration-'));
@@ -137,6 +138,50 @@ test('meetup attendance migration enables names for existing members and default
     });
   } finally {
     await upgraded.onApplicationShutdown();
+  }
+});
+
+test('chat attendance migration preserves existing system events and never schedules old Yes replies', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-chat-attendance-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'crew.sqlite');
+  const migrations = Object.values(migrationTypes);
+  const legacy = await new DataSource({
+    type: 'better-sqlite3', database: path, migrationsRun: true,
+    migrations: migrations.filter(migration => Number(migration.name.slice(-13)) < 1760000000032),
+  }).initialize();
+  const chat = 'SELECT id, kind, sobriety_milestone_day, body FROM chat_messages ORDER BY id';
+  let before: unknown;
+  try {
+    await legacy.query(`INSERT INTO members(username, display_name, password_hash)
+      VALUES ('host','Host',''), ('attendee','Attendee','')`);
+    await legacy.query(`INSERT INTO meetups(title, start_date, end_date, duration_minutes, organizer_id, proposal_version)
+      VALUES ('Coffee', '2099-01-01', '2099-01-01', 60, 1, 1)`);
+    await legacy.query("INSERT INTO meetup_rsvps VALUES (1, 1, 2, 'yes')");
+    await legacy.query(`INSERT INTO chat_messages(sender_id, client_id, body, created_at, kind, sobriety_milestone_day)
+      VALUES (2, '', '', 1, 'member-joined', NULL),
+        (2, 'sobriety:2026-11-01', 'A celebration', 2, 'message', '2026-11-01')`);
+    before = await legacy.query(chat);
+  } finally {
+    await legacy.destroy();
+  }
+  const db = await openDatabase(path);
+  try {
+    await db.run(async sql => {
+      assert.deepEqual(await sql.query(chat), before);
+      assert.deepEqual(await sql.query('SELECT answer, chat_notice_due_at FROM meetup_rsvps'), [{ answer: 'yes', chat_notice_due_at: null }]);
+      await assert.rejects(sql.query("UPDATE chat_messages SET body = 'Changed' WHERE id = 2"), /Automated celebrations cannot be edited/);
+    });
+  } finally {
+    await db.onApplicationShutdown();
+  }
+  const upgraded = await new DataSource({ type: 'better-sqlite3', database: path, migrations }).initialize();
+  try {
+    await upgraded.undoLastMigration();
+    assert.deepEqual(await upgraded.query(chat), before);
+    assert.deepEqual(await upgraded.query('SELECT answer FROM meetup_rsvps'), [{ answer: 'yes' }]);
+  } finally {
+    await upgraded.destroy();
   }
 });
 
@@ -205,8 +250,10 @@ async function seedLegacyAdmin(db: import('typeorm').DataSource) {
 
 async function start(t: TestContext, database: string, directory?: string, verifierPath?: string, pausePush = false) {
   const app = await createApp(database, verifierPath);
+  let closing: Promise<void> | undefined;
+  const close = () => closing ??= app.close();
   t.after(async () => {
-    await app.close();
+    await close();
     if (directory) await rm(directory, { recursive: true, force: true });
   });
   await app.listen(0, '127.0.0.1');
@@ -239,6 +286,7 @@ async function start(t: TestContext, database: string, directory?: string, verif
     };
   };
   call.origin = origin;
+  call.close = close;
   call.chatNotices = app.get<InstanceType<typeof ChatNotices>>(ChatNotices);
   return call;
 }
@@ -1318,7 +1366,8 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
         ...meetup, planning_time_zone: legacyTimeZone, meetup_type: 'inPerson', daily_room_name: null, daily_room_url: null,
       }));
       assert.deepEqual(await snapshot(db),
-        [expectedMembers, sessions, links, availability, photos, expectedMeetups, rsvps, grants, expectedMessages]);
+        [expectedMembers, sessions, links, availability, photos, expectedMeetups,
+          rsvps.map(rsvp => ({ ...rsvp, chat_notice_due_at: null })), grants, expectedMessages]);
       assert.deepEqual(await db.query('PRAGMA foreign_keys'), [{ foreign_keys: 1 }]);
       assert.deepEqual(await db.query('PRAGMA foreign_key_check'), []);
       await assert.rejects(db.query("INSERT INTO members(username, password_hash, display_name) VALUES ('alexr', '', 'Duplicate')"),
@@ -1396,7 +1445,8 @@ test('upgrading chat and released databases applies only their missing migration
   const pollsAndAnnouncementsRelease = [...pollsRelease, chatAnnouncements, pollVisibility];
   const combinedRelease = [...androidTiming, chatPolls, chatAnnouncements, pollVisibility];
   const sobrietyRelease = [...combinedRelease, 'SobrietyMilestones1760000000030'];
-  const current = [...sobrietyRelease, 'MeetupAttendancePrivacy1760000000031'];
+  const privacyRelease = [...sobrietyRelease, 'MeetupAttendancePrivacy1760000000031'];
+  const current = [...privacyRelease, 'ChatAttendanceNotices1760000000032'];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -1404,7 +1454,7 @@ test('upgrading chat and released databases applies only their missing migration
     [...released, joinNotices, activity, mentions, photos, reactions], [...released, joinNotices, activity, lastActive], masterMigrations.slice(0, -1), masterMigrations,
     recent, scheduleRelease, chatRepliesRelease, preview, deviceCheckinRelease, masterRelease, featurePreview,
     boundariesRelease, timingRelease, announcementRelease, androidPreview, androidTiming, androidRelease,
-    pollsRelease, pollVisibilityRelease, pollsAndAnnouncementsRelease, combinedRelease, sobrietyRelease, current,
+    pollsRelease, pollVisibilityRelease, pollsAndAnnouncementsRelease, combinedRelease, sobrietyRelease, privacyRelease, current,
     [...activityRelease, legacyReminders]]) {
     const missing = current.filter(name => !applied.includes(name));
     const hasLegacyReminders = applied.includes(legacyReminders);
@@ -3042,7 +3092,24 @@ test('meetup rescheduling previews and retains only full-duration same-planning-
   for (const [cookie, answer] of [[keep, 'yes'], [lose, 'yes'], [maybe, 'maybe'], [no, 'no']]) {
     assert.equal((await post(`${path}/rsvp`, cookie, { answer, proposalVersion: 1 })).status, 204);
   }
+  const observer = chatSocket(t, call, admin, { Origin: call.origin });
+  const ready = socketOnce(observer, 'connect', { signal: AbortSignal.timeout(3000) });
+  observer.connect();
+  await ready;
+  const attendance = async () => (await call('/chat/crew/messages', { cookie: admin, headers: attendanceHeaders })).data
+    .filter(row => row.kind === 'meetup-attendance');
+  const publishAttendance = async () => {
+    const published = socketOnce(observer, 'chat:changed', { signal: AbortSignal.timeout(3500) });
+    t.mock.timers.setTime(Date.now() + 10_000);
+    await published;
+  };
+  await publishAttendance();
+  const before = await attendance();
+  const keepId = (await call('/me', { cookie: keep })).data.id;
+  const loseId = (await call('/me', { cookie: lose })).data.id;
+  assert.deepEqual(before.map(row => 'memberId' in row ? row.memberId : undefined), [keepId, loseId]);
   assert.equal((await post(`${path}/confirm`, admin, { proposalVersion: 1 })).status, 204);
+  assert.deepEqual(await attendance(), before);
   const replacement = { start: later, durationMinutes: 90, proposalVersion: 1 };
   const preview = await post(`${path}/time-options`, admin, replacement);
   assert.equal(preview.status, 200);
@@ -3066,9 +3133,16 @@ test('meetup rescheduling previews and retains only full-duration same-planning-
   assert.deepEqual(updated.rsvpTally, { canMakeIt: 1, maybe: 0, cantMakeIt: 0, awaitingReply: 3 });
   assert.deepEqual(await Promise.all([keep, lose, maybe, no].map(async cookie => (await details(cookie)).rsvp)),
     ['yes', null, null, null]);
+  assert.deepEqual(await attendance(), [before[0]]);
   assert.equal((await post(`${path}/proposal`, admin, replacement)).status, 409);
   assert.equal((await post(`${path}/proposal`, admin, { start: nextDay, proposalVersion: 2 })).status, 204);
   assert.equal((await details(keep)).rsvp, null);
+  assert.deepEqual(await attendance(), []);
+  assert.equal((await post(`${path}/rsvp`, keep, { answer: 'yes', proposalVersion: 3 })).status, 204);
+  await publishAttendance();
+  assert.equal((await attendance()).length, 1);
+  assert.equal((await call(path, { method: 'DELETE', cookie: admin })).status, 204);
+  assert.deepEqual(await attendance(), []);
 });
 
 test('organizers and admins can edit and delete meetups without losing replies to unchanged times', async t => {
@@ -3247,7 +3321,7 @@ test('upgrading meetup management keeps descriptions, meetup IDs, and replies wh
       }]);
       assert.deepEqual(await sql.query('SELECT id FROM chat_messages'), []);
       assert.deepEqual(await sql.query('SELECT * FROM meetup_rsvps'),
-        [{ meetup_id: 41, proposal_version: 3, member_id: 2, answer: 'yes' }]);
+        [{ meetup_id: 41, proposal_version: 3, member_id: 2, answer: 'yes', chat_notice_due_at: null }]);
       await sql.query('DELETE FROM meetups WHERE id = 41');
       assert.deepEqual(await sql.query('SELECT * FROM meetup_rsvps'), []);
       const [next] = await sql.query(`
@@ -4282,6 +4356,246 @@ test('root can remove tracked demo data while preserving user data and its depen
   });
 });
 const chatPath = '/api/chat/socket.io';
+
+test('a pre-attendance server sees only normal messages and can insert after a private notice', async t => {
+  const now = Date.parse('2026-10-31T18:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const { cookie } = await register(call, await invite(call, admin), 'private-attendee');
+  const profile = await call('/me', { method: 'PATCH', cookie, body: { showMeetupAttendance: false } });
+  assert.equal(profile.status, 200);
+  const meetup = await call('/meetups', { method: 'POST', cookie: admin, body: {
+    title: 'Coffee', startDate: '2026-11-01', endDate: '2026-11-02', durationMinutes: 60,
+    start: '2026-11-01T19:00:00.000Z', acknowledgeAvailability: true,
+  } });
+  assert.equal(meetup.status, 201);
+  const { id: meetupId } = meetup.data;
+  const legacy = await new DataSource({ type: 'better-sqlite3', database: path }).initialize();
+  try {
+    // The first notice must be able to reserve an ID before the first ordinary message.
+    assert.deepEqual(await legacy.query("SELECT seq FROM sqlite_sequence WHERE name = 'chat_messages'"), []);
+    const observer = chatSocket(t, call, admin, { Origin: call.origin });
+    const ready = socketOnce(observer, 'connect', { signal: AbortSignal.timeout(3000) });
+    observer.connect();
+    await ready;
+    assert.equal((await call(`/meetups/${meetupId}/rsvp`, {
+      method: 'POST', cookie, body: { answer: 'yes', proposalVersion: 1 },
+    })).status, 204);
+    const published = socketOnce(observer, 'chat:changed', { signal: AbortSignal.timeout(3500) });
+    t.mock.timers.setTime(now + 10_000);
+    await published;
+    const crew = '/chat/crew/messages' as const;
+    const history = async () => (await call(crew, { cookie: admin, headers: attendanceHeaders })).data;
+    const [notice] = await history();
+    assert.deepEqual(notice, {
+      kind: 'meetup-attendance', id: 1, createdAt: now + 10_000, meetupId, meetupTitle: 'Coffee', displayName: 'Crew member',
+    });
+    // The previous binary selected every Crew Chat row and included these identity fields.
+    const oldHistory = () => legacy.query(`
+      SELECT c.id, c.kind, c.sender_id AS senderId, m.display_name AS displayName
+      FROM chat_messages c JOIN members m ON m.id = c.sender_id
+      WHERE c.member_low IS NULL AND c.member_high IS NULL AND c.announcement = 0
+      ORDER BY c.id DESC LIMIT 50
+    `);
+    assert.deepEqual(await oldHistory(), []);
+    const [message] = await legacy.query(`
+      INSERT INTO chat_messages(sender_id, client_id, body, created_at) VALUES (1, 'legacy', 'Hello', ?) RETURNING id
+    `, [now + 11_000]);
+    assert.equal(message.id, notice.id + 1);
+    assert.deepEqual(await oldHistory(), [{ id: message.id, kind: 'message', senderId: 1, displayName: adminCredentials.username }]);
+    assert.deepEqual((await history()).map(row => row.id), [notice.id, message.id]);
+
+    await call.close();
+    await legacy.destroy();
+    const migrated = await new DataSource({ type: 'better-sqlite3', database: path,
+      migrations: Object.values(migrationTypes) }).initialize();
+    try {
+      await migrated.undoLastMigration();
+      assert.deepEqual(await migrated.query('SELECT id, body FROM chat_messages'), [{ id: message.id, body: 'Hello' }]);
+      assert.deepEqual(await migrated.query('SELECT answer FROM meetup_rsvps'), [{ answer: 'yes' }]);
+      assert.deepEqual(await migrated.query("SELECT name FROM sqlite_master WHERE name = 'chat_attendance_notices'"), []);
+    } finally {
+      await migrated.destroy();
+    }
+  } finally {
+    if (legacy.isInitialized) await legacy.destroy();
+  }
+});
+
+test('legacy chat clients paginate and mark ordinary messages read without attendance capability', async t => {
+  const now = Date.parse('2026-10-31T18:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const { cookie } = await register(call, await invite(call, admin), 'chat-compatibility-peer');
+  const memberId = (await call('/me', { cookie })).data.id;
+  const meetup = await call('/meetups', { method: 'POST', cookie: admin, body: {
+    title: 'Coffee', startDate: '2026-11-01', endDate: '2026-11-02', durationMinutes: 60,
+    start: '2026-11-01T19:00:00.000Z', acknowledgeAvailability: true,
+  } });
+  assert.equal(meetup.status, 201);
+  const crew = '/chat/crew/messages' as const;
+  const read = '/chat/crew/read' as const;
+  const observer = chatSocket(t, call, admin, { Origin: call.origin });
+  const ready = socketOnce(observer, 'connect', { signal: AbortSignal.timeout(3000) });
+  observer.connect();
+  await ready;
+  const { id } = meetup.data;
+  assert.equal((await call(`/meetups/${id}/rsvp`, {
+    method: 'POST', cookie, body: { answer: 'yes', proposalVersion: 1 },
+  })).status, 204);
+  const published = socketOnce(observer, 'chat:changed', { signal: AbortSignal.timeout(3500) });
+  t.mock.timers.setTime(now + 10_000);
+  await published;
+  const [notice] = (await call(crew, { cookie: admin, headers: attendanceHeaders })).data;
+  assert.equal(notice.kind, 'meetup-attendance');
+  assert.deepEqual((await call(crew, { cookie: admin })).data, []);
+  const db = await openDatabase(path);
+  try {
+    const [{ id: first }] = await db.run(sql => sql.query<{ id: number }[]>(`
+      INSERT INTO chat_messages(sender_id, client_id, body, created_at) VALUES (?, 'first', 'First unread', ?) RETURNING id
+    `, [memberId, now + 11_000]));
+    assert.deepEqual((await call(read, { cookie: admin })).data, { firstUnreadId: first, hasOlder: false });
+    assert.deepEqual((await call(read, { cookie: admin, headers: attendanceHeaders })).data, { firstUnreadId: first, hasOlder: true });
+    assert.equal((await call(read, { method: 'PUT', cookie: admin, body: { messageId: first } })).status, 204);
+    assert.equal((await call(read, { cookie: admin })).data.firstUnreadId, null);
+    assert.equal((await call(`/meetups/${id}/rsvp`, {
+      method: 'POST', cookie, body: { answer: 'no', proposalVersion: 1 },
+    })).status, 204);
+    assert.equal((await call(`/meetups/${id}/rsvp`, {
+      method: 'POST', cookie, body: { answer: 'yes', proposalVersion: 1 },
+    })).status, 204);
+    const republished = socketOnce(observer, 'chat:changed', { signal: AbortSignal.timeout(3500) });
+    t.mock.timers.setTime(now + 20_000);
+    await republished;
+    const [currentNotice] = (await call(crew, { cookie: admin, headers: attendanceHeaders })).data
+      .filter(row => row.kind === 'meetup-attendance');
+    const later = await db.run(sql => sql.query<{ id: number }[]>(`
+      WITH RECURSIVE messages(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM messages WHERE n < 49)
+      INSERT INTO chat_messages(sender_id, client_id, body, created_at)
+      SELECT ?, 'later-' || n, 'Later', ? FROM messages RETURNING id
+    `, [memberId, now + 21_000]));
+    const normalIds = [first, ...later.map(row => row.id)];
+    assert.deepEqual((await call(crew, { cookie: admin })).data.map(row => row.id), normalIds);
+    assert.deepEqual((await call(crew, { cookie: admin, headers: attendanceHeaders })).data.map(row => row.id),
+      [currentNotice.id, ...normalIds.slice(1)]);
+    assert.deepEqual((await call(`${crew}?before=${currentNotice.id}`, { cookie: admin, headers: attendanceHeaders })).data
+      .map(row => row.id), [first]);
+    assert.deepEqual((await call(`${crew}?after=${first}`, { cookie: admin })).data.map(row => row.id), normalIds.slice(1));
+    assert.deepEqual((await call(`${crew}?after=${first}`, { cookie: admin, headers: attendanceHeaders })).data
+      .map(row => row.id), [currentNotice.id, ...normalIds.slice(1)]);
+  } finally {
+    await db.onApplicationShutdown();
+  }
+});
+
+test('Crew Chat attendance notices follow current Yes replies and profile visibility', async t => {
+  const now = Date.parse('2026-10-31T18:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  let { cookie } = await register(call, await invite(call, admin), 'chat-attendance');
+  const updateProfile = (body: unknown) => call('/me', { method: 'PATCH', cookie, body });
+  const profile = await updateProfile({ displayName: 'Dylan', setupStep: 0 });
+  assert.equal(profile.status, 200);
+  const memberId = profile.data.id;
+  const created = await call('/meetups', { method: 'POST', cookie: admin, body: {
+    title: 'Coffee', startDate: '2026-11-01', endDate: '2026-11-02', durationMinutes: 60,
+    start: '2026-11-01T19:00:00.000Z', acknowledgeAvailability: true,
+  } });
+  assert.equal(created.status, 201);
+  const meetupId = created.data.id;
+  const meetup = `/meetups/${meetupId}` as const;
+  const crew = '/chat/crew/messages' as const;
+  const history = async (client = call) => (await client(crew, { cookie: admin, headers: attendanceHeaders })).data
+    .filter(row => row.kind === 'meetup-attendance');
+  const rsvp = async (answer: string | null, proposalVersion = 1) => {
+    assert.equal((await call(`${meetup}/rsvp`, { method: 'POST', cookie, body: { answer, proposalVersion } })).status, 204);
+  };
+  const observer = chatSocket(t, call, admin, { Origin: call.origin });
+  const ready = socketOnce(observer, 'connect', { signal: AbortSignal.timeout(3000) });
+  observer.connect();
+  await ready;
+  const publishAfter = async (offset: number) => {
+    const published = socketOnce(observer, 'chat:changed', { signal: AbortSignal.timeout(3500) })
+      .then(() => true, () => false);
+    t.mock.timers.setTime(now + offset);
+    assert.equal(await published, true, 'The eligible Yes RSVP should publish a Crew Chat notice');
+  };
+  const expectRefresh = async (change: () => Promise<unknown>) => {
+    const event = socketOnce(observer, 'chat:attendance-changed', { signal: AbortSignal.timeout(3000) });
+    await change();
+    assert.deepEqual(await event, []);
+  };
+
+  await rsvp('yes');
+  assert.equal((await call(meetup, { cookie })).data.rsvp, 'yes');
+  t.mock.timers.setTime(now + 9_999);
+  assert.deepEqual(await history(), []);
+  await rsvp('maybe');
+  t.mock.timers.setTime(now + 10_000);
+  const [baseline] = await Promise.all([call('/chat/conversations', { cookie: admin }), rsvp('yes'), rsvp('yes')]);
+  assert.deepEqual(await history(), []);
+  t.mock.timers.setTime(now + 19_999);
+  await rsvp('yes');
+  assert.deepEqual(await history(), []);
+  await publishAfter(20_000);
+  await rsvp('yes');
+  const [notice] = await history();
+  assert.ok(notice);
+  const { id, createdAt } = notice;
+  const common = { kind: 'meetup-attendance', id, createdAt, meetupId, meetupTitle: 'Coffee' };
+  assert.deepEqual(await history(), [{ ...common, displayName: 'Dylan', memberId }]);
+  assert.deepEqual((await call('/chat/conversations', { cookie: admin })).data.crew, baseline.data.crew);
+  assert.deepEqual((await call(`${crew}?from=${id}`, { cookie: admin, headers: attendanceHeaders })).data, await history());
+  assert.deepEqual((await call('/chat/announcements/messages', { cookie: admin, headers: attendanceHeaders })).data, []);
+  assert.deepEqual((await call(`/chat/dm/${memberId}/messages`, { cookie: admin, headers: attendanceHeaders })).data, []);
+  assert.equal((await call('/chat/crew/read', { method: 'PUT', cookie: admin, body: { messageId: id } })).status, 404);
+  assert.equal((await call(crew, { method: 'POST', cookie: admin, body: { body: 'Reply', clientId: 'attendance-reply', replyToId: id } })).status, 400);
+  assert.equal((await call(`${crew}/${id}/reactions/${encodeURIComponent('👍')}`, { method: 'PUT', cookie: admin })).status, 404);
+  await expectRefresh(async () => assert.equal((await updateProfile({ showMeetupAttendance: false })).status, 200));
+  assert.deepEqual(await history(), [{ ...common, displayName: 'Crew member' }]);
+  assert.equal((await call(`/me/blocks/${memberId}`, { method: 'PUT', cookie: admin, body: { ownerId: 1 } })).status, 204);
+  assert.equal((await call('/chat/crew/mute', { method: 'PUT', cookie: admin, body: { ownerId: 1, muted: true } })).status, 204);
+  assert.deepEqual(await history(), [{ ...common, displayName: 'Crew member' }]);
+  await expectRefresh(async () => assert.equal((await updateProfile({ displayName: 'Dylan B', showMeetupAttendance: true })).status, 200));
+  assert.deepEqual(await history(), [{ ...common, displayName: 'Dylan B', memberId }]);
+  await expectRefresh(() => rsvp('no'));
+  assert.deepEqual(await history(), []);
+
+  await rsvp('yes');
+  assert.deepEqual(await history(), []);
+  await publishAfter(30_000);
+  const [returned] = await history();
+  assert.ok(returned.id > id);
+  await expectRefresh(async () => assert.equal((await call(meetup, {
+    method: 'PATCH', cookie: admin, body: { title: 'Coffee outside' },
+  })).status, 204));
+  assert.deepEqual(await history(), [{ ...returned, meetupTitle: 'Coffee outside' }]);
+  for (const active of [false, true]) {
+    await expectRefresh(async () => assert.equal((await call(`/admin/members/${memberId}`, {
+      method: 'PATCH', cookie: admin, body: { active, reason: 'other' },
+    })).status, 200));
+    assert.deepEqual(await history(), active ? [{ ...returned, meetupTitle: 'Coffee outside' }] : []);
+  }
+  const login = await call('/auth/login', { method: 'POST', body: { username: 'chat-attendance', password: peerPassword } });
+  assert.equal(login.status, 204);
+  cookie = login.cookie;
+  await expectRefresh(() => rsvp(null));
+  assert.deepEqual(await history(), []);
+
+  await rsvp('yes');
+  await call.close();
+  t.mock.timers.setTime(now + 40_000);
+  const restarted = await start(t, path, undefined, undefined, true);
+  try {
+    const [recovered] = await history(restarted);
+    assert.ok(recovered.id > returned.id);
+    assert.deepEqual(await history(restarted), [{ ...recovered, memberId, meetupTitle: 'Coffee outside' }]);
+    assert.equal((await restarted('/me', { method: 'DELETE', cookie, body: { currentPassword: peerPassword } })).status, 204);
+    assert.deepEqual(await history(restarted), []);
+  } finally {
+    await restarted.close();
+  }
+});
 
 function socketOnce(socket: Socket, event: string, options: { signal: AbortSignal }): Promise<unknown[]> {
   // Socket.IO exposes the listener methods used by node:events.once.
