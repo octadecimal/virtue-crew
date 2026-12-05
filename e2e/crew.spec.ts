@@ -6971,8 +6971,12 @@ app('admin Users pins display names while single-line rows scroll within the pag
     assert.ok(deactivated);
     await route.fulfill({ json: [...members.map(member => ({
       ...member, hasSobrietyDate: member.id === deactivated.id, hasPhone: member.id === deactivated.id, hasEmail: member.id === deactivated.id,
+      lastActiveAt: member.id === deactivated.id ? '2026-02-02T12:00:00Z' : '2026-10-02T12:00:00Z',
+      pushDeviceCount: member.id === deactivated.id ? 10 : 2,
+      notificationCategories: member.id === deactivated.id ? ['checkin'] : [],
     })), ...Array.from({ length: 30 }, (_, index) => ({
       ...deactivated, hasSobrietyDate: true, hasPhone: true, hasEmail: true,
+      lastActiveAt: null, pushDeviceCount: 0,
       id: 10_000 + index, username: `scroll-test-${index}`, displayName: `scroll-test-${index}`,
     }))] });
   });
@@ -6984,6 +6988,10 @@ app('admin Users pins display names while single-line rows scroll within the pag
     'Display name', 'Username', 'Last active', 'Role', 'Deactivated', 'Push devices', 'Schedule set',
     'Sobriety date', 'Phone number', 'Email', 'DMs', 'Crew chat', 'Announce.', 'Mentions', 'Reactions', 'Invites', 'Time votes', 'Updates', 'RSVPs', 'Reminders', 'Check-ins',
   ]);
+  const rowNames = table.getByRole('rowheader');
+  await expect(rowNames.first()).toHaveText(username);
+  await expect(table.locator('th[aria-sort]')).toHaveCount(0);
+  await expect(headers.getByRole('button')).toHaveCount(21);
   expect(await headers.evaluateAll(elements => elements.slice(10).map(element => element.getAttribute('title')))).toEqual([
     'Direct messages', 'Crew chat', 'Announcements', 'Chat mentions', 'Chat reactions', 'Meetup invitations',
     'Meetup times to vote on', 'Confirmed meetup updates', 'RSVPs for meetups I organize', 'Starting-soon reminders',
@@ -7035,6 +7043,18 @@ app('admin Users pins display names while single-line rows scroll within the pag
 
   const scroller = page.getByRole('region', { name: 'Users table' });
   const displayNameHeader = headers.first();
+  const headerButtons = headers.getByRole('button');
+  await headerButtons.last().focus();
+  for (const index of [19, 18, 17]) {
+    await page.keyboard.press('Shift+Tab');
+    const button = headerButtons.nth(index);
+    await expect(button).toBeFocused();
+    expect(await button.evaluate(element => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    })).toBe(true);
+  }
+  await scroller.evaluate(element => element.scrollTo(0, 0));
   const rowHeader = table.getByRole('rowheader', { name: displayName });
   for (const cell of [displayNameHeader, rowHeader, headers.nth(1), cells(displayName).first()]) {
     await expect(cell).toHaveCSS('border-right-width', '1px');
@@ -7125,6 +7145,34 @@ app('admin Users pins display names while single-line rows scroll within the pag
       })).toBe(true);
     }
   }
+
+  const checkIns = headers.last();
+  await checkIns.getByRole('button', { name: 'Check-ins' }).click();
+  await expect(checkIns).toHaveAttribute('aria-sort', 'ascending');
+  await expect(rowNames.last()).toHaveText(displayName);
+
+  await page.setViewportSize({ width: 2000, height: 1157 });
+  await scroller.evaluate(element => element.scrollTo(0, 0));
+  await displayNameHeader.getByRole('button').click();
+  await expect(displayNameHeader).toHaveAttribute('aria-sort', 'ascending');
+  await expect(checkIns).not.toHaveAttribute('aria-sort');
+  await expect(rowNames.first()).toHaveText(displayName);
+  await page.keyboard.press('Space');
+  await expect(displayNameHeader).toHaveAttribute('aria-sort', 'descending');
+  await expect(rowNames.last()).toHaveText(displayName);
+
+  const lastActive = headers.filter({ hasText: 'Last active' });
+  await lastActive.getByRole('button').click();
+  await expect(rowNames.first()).toHaveText(displayName);
+  await expect(rowNames.nth(1)).toHaveText(username);
+  await expect(rowNames.last()).toHaveText('scroll-test-29');
+  await page.keyboard.press('Enter');
+  await expect(rowNames.first()).toHaveText(username);
+  await expect(rowNames.nth(1)).toHaveText(displayName);
+  await expect(rowNames.last()).toHaveText('scroll-test-29');
+
+  await headers.getByRole('button', { name: 'Push devices' }).click();
+  await expect(rowNames.last()).toHaveText(displayName);
 });
 
 app('an admin can check notification status and queue a test from a member card', async ({ app, page }) => {

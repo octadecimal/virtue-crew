@@ -2,34 +2,21 @@ import { useDialogViewport } from './dialog-viewport';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useHookstate } from '@hookstate/core';
-import { Bell, CalendarClock, Check, ChevronDown, KeyRound, ListRestart, Send, ShieldMinus, ShieldPlus, Trash2, UserCheck, UserX } from 'lucide-react';
+import { ArrowUp, Bell, CalendarClock, Check, ChevronDown, KeyRound, ListRestart, Send, ShieldMinus, ShieldPlus, Trash2, UserCheck, UserX } from 'lucide-react';
 import { NavLink, useOutletContext } from 'react-router-dom';
 import type { ReminderKind } from './member-reminder';
 import { ActivityLog } from './activity-log';
+import { adminUserColumns, adminUserRole, notificationColumns, sortAdminUsers, type AdminMember, type SortDirection } from './admin-users-sort';
 import { requireJson, useAction, useResource } from './api';
 import type { AppContext } from './app-types';
 import { ChangelogEntries } from './changelog';
 import { ConfirmModeration } from './moderation';
 import { isAndroid, urls } from './native';
 import { revealNavigationLink } from './navigation.ts';
-import type { NotificationCategory } from './notifications';
 import { localTimestamp } from './time.ts';
 import { Avatar, Button, ConfirmAction, CopyLink, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
 const invitationMessage = 'You’re invited to join Virtue Crew! It’s a private, invite-only group for those of us in recovery who are at Virtue now or have spent time there.\n\nIt’s a place to stay in touch, plan get-togethers, and keep showing up for each other. We’d love to have you!';
-const notificationColumns = Object.entries({
-  direct: ['DMs', 'Direct messages'],
-  crew: ['Crew chat', 'Crew chat'],
-  announcements: ['Announce.', 'Announcements'],
-  mention: ['Mentions', 'Chat mentions'],
-  reaction: ['Reactions', 'Chat reactions'],
-  invitation: ['Invites', 'Meetup invitations'],
-  proposal: ['Time votes', 'Meetup times to vote on'],
-  confirmed: ['Updates', 'Confirmed meetup updates'],
-  rsvp: ['RSVPs', 'RSVPs for meetups I organize'],
-  reminder: ['Reminders', 'Starting-soon reminders'],
-  checkin: ['Check-ins', 'Daily check-in reminders'],
-} satisfies Record<NotificationCategory, [label: string, title: string]>);
 
 type LinkSection = 'invites' | 'actions';
 type AdminSectionName = LinkSection | 'users' | 'activity' | 'reports' | 'changelog' | 'developer';
@@ -45,22 +32,6 @@ type LinkRecord = {
   expiresAt: string;
   status: 'active' | 'expired' | 'revoked' | 'used';
   usedBy: string | null;
-};
-type AdminMember = {
-  id: number;
-  username: string;
-  displayName: string;
-  isAdmin: boolean;
-  active: boolean;
-  lastActiveAt: string | null;
-  operatorManaged: boolean;
-  notificationsEnabled: boolean;
-  notificationCategories: NotificationCategory[];
-  pushDeviceCount: number;
-  scheduleSet: boolean;
-  hasSobrietyDate: boolean;
-  hasPhone: boolean;
-  hasEmail: boolean;
 };
 type DatabaseScenario = { id: string; title: string; requiresDemoPassword: boolean };
 type CleanupSummary = {
@@ -354,36 +325,39 @@ function UserStatusCell({ enabled, className }: { enabled: boolean; className?: 
 function Users() {
   const { api } = useOutletContext<AppContext>();
   const { data, error, refresh } = useResource<AdminMember[]>('/admin/members', api);
+  const [sort, setSort] = useState<{ column: typeof adminUserColumns[number]; direction: SortDirection }>();
+  const rows = data && sort ? sortAdminUsers(data, sort.column.value, sort.direction) : data;
   return (
     <section aria-label="Users">
       <h2>Users</h2>
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       {!data && !error && <Loading />}
-      {data && (data.length ? (
+      {rows && (rows.length ? (
         <div className="admin-users-scroll" role="region" aria-label="Users table" tabIndex={0}>
           <table className="admin-users-table">
             <thead><tr>
-              <th scope="col">Display name</th>
-              <th scope="col">Username</th>
-              <th scope="col">Last active</th>
-              <th scope="col">Role</th>
-              <th scope="col">Deactivated</th>
-              <th scope="col" title="Eligible devices with notifications enabled">Push devices</th>
-              <th scope="col">Schedule set</th>
-              <th scope="col">Sobriety date</th>
-              <th scope="col">Phone number</th>
-              <th scope="col">Email</th>
-              {notificationColumns.map(([category, [label, title]]) => (
-                <th key={category} scope="col" className="admin-users-notification" title={title}>{label}</th>
-              ))}
+              {adminUserColumns.map((column, index) => {
+                const direction = sort?.column === column ? sort.direction : undefined;
+                return <th key={column.label} scope="col" aria-sort={direction} title={column.title}
+                  className={column.notification ? 'admin-users-notification' : undefined}>
+                  <button type="button" onClick={() => setSort({ column, direction: direction === 'ascending' ? 'descending' : 'ascending' })}
+                    onFocus={({ currentTarget }) => {
+                      // Keep keyboard focus clear of the pinned first column.
+                      if (index > 0 && currentTarget.matches(':focus-visible')) currentTarget.scrollIntoView({ block: 'nearest', inline: 'center' });
+                    }}>
+                    {column.label}
+                    <ArrowUp aria-hidden="true" className={!direction ? 'invisible' : direction === 'descending' ? 'rotate-180' : undefined} />
+                  </button>
+                </th>;
+              })}
             </tr></thead>
-            <tbody>{data.map(user => <tr key={user.id}>
+            <tbody>{rows.map(user => <tr key={user.id}>
               <th scope="row">
                 <span className="block max-w-32 truncate sm:max-w-40" title={user.displayName}>{user.displayName}</span>
               </th>
               <td><span className="block max-w-32 truncate sm:max-w-40" title={user.username}>{user.username}</span></td>
               <td>{user.lastActiveAt ? localTimestamp(user.lastActiveAt) : 'No activity recorded'}</td>
-              <td>{user.isAdmin ? 'Admin' : 'Member'}</td>
+              <td>{adminUserRole(user)}</td>
               <UserStatusCell enabled={!user.active} />
               <td>{user.pushDeviceCount}</td>
               <UserStatusCell enabled={user.scheduleSet} />
