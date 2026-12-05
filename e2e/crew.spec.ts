@@ -6721,8 +6721,11 @@ app('admin Users pins display names while single-line rows scroll within the pag
     const members: TableMember[] = await response.json();
     const deactivated = members.find(member => member.username === longUsername);
     assert.ok(deactivated);
-    await route.fulfill({ json: [...members, ...Array.from({ length: 30 }, (_, index) => ({
-      ...deactivated, id: 10_000 + index, username: `scroll-test-${index}`, displayName: `scroll-test-${index}`,
+    await route.fulfill({ json: [...members.map(member => ({
+      ...member, hasSobrietyDate: member.id === deactivated.id, hasPhone: member.id === deactivated.id, hasEmail: member.id === deactivated.id,
+    })), ...Array.from({ length: 30 }, (_, index) => ({
+      ...deactivated, hasSobrietyDate: true, hasPhone: true, hasEmail: true,
+      id: 10_000 + index, username: `scroll-test-${index}`, displayName: `scroll-test-${index}`,
     }))] });
   });
 
@@ -6731,9 +6734,9 @@ app('admin Users pins display names while single-line rows scroll within the pag
   const headers = table.getByRole('columnheader');
   await expect(headers).toHaveText([
     'Display name', 'Username', 'Last active', 'Role', 'Deactivated', 'Push devices', 'Schedule set',
-    'DMs', 'Crew chat', 'Announce.', 'Mentions', 'Reactions', 'Invites', 'Time votes', 'Updates', 'RSVPs', 'Reminders', 'Check-ins',
+    'Sobriety date', 'Phone number', 'Email', 'DMs', 'Crew chat', 'Announce.', 'Mentions', 'Reactions', 'Invites', 'Time votes', 'Updates', 'RSVPs', 'Reminders', 'Check-ins',
   ]);
-  expect(await headers.evaluateAll(elements => elements.slice(7).map(element => element.getAttribute('title')))).toEqual([
+  expect(await headers.evaluateAll(elements => elements.slice(10).map(element => element.getAttribute('title')))).toEqual([
     'Direct messages', 'Crew chat', 'Announcements', 'Chat mentions', 'Chat reactions', 'Meetup invitations',
     'Meetup times to vote on', 'Confirmed meetup updates', 'RSVPs for meetups I organize', 'Starting-soon reminders',
     'Daily check-in reminders',
@@ -6742,12 +6745,12 @@ app('admin Users pins display names while single-line rows scroll within the pag
     const metrics = await table.evaluate((element: HTMLTableElement) => {
       const header = [...element.tHead!.rows[0].cells];
       const row = [...element.tBodies[0].rows[0].cells];
-      const notifications = [...header.slice(7), ...row.slice(7)];
+      const notifications = [...header.slice(10), ...row.slice(10)];
       return {
         widths: notifications.map(cell => cell.offsetWidth),
         renderedWidths: notifications.map(cell => cell.getBoundingClientRect().width),
-        headerFont: Number.parseFloat(getComputedStyle(header[7]).fontSize),
-        bodyFont: Number.parseFloat(getComputedStyle(row[7]).fontSize),
+        headerFont: Number.parseFloat(getComputedStyle(header[10]).fontSize),
+        bodyFont: Number.parseFloat(getComputedStyle(row[10]).fontSize),
       };
     });
     expect(metrics.widths).toEqual(Array(22).fill(98));
@@ -6764,6 +6767,10 @@ app('admin Users pins display names while single-line rows scroll within the pag
   const schedule = (name: string) => cells(name).nth(5);
   await expect(schedule(username)).toHaveAccessibleName('Yes');
   await expect(schedule(username).locator('svg')).toBeVisible();
+  for (const index of [6, 7, 8]) {
+    await expect(cells(displayName).nth(index)).toHaveAccessibleName('Yes');
+    await expect(cells(displayName).nth(index).locator('svg')).toBeVisible();
+  }
   async function expectCenteredChecks() {
     for (const cell of [deactivatedCell, schedule(username)]) {
       const bounds = await boundingBox(cell);
@@ -6894,15 +6901,15 @@ app('an admin can check notification status and queue a test from a member card'
   await page.goto(`${origin}/admin/users`);
   const targetCells = page.getByRole('row', { name: /test-target/ }).getByRole('cell');
   await expect(targetCells.nth(4)).toHaveText('2');
-  await expect(targetCells.nth(6)).toHaveAccessibleName('Yes');
-  const checked = targetCells.nth(6).locator('svg');
+  await expect(targetCells.nth(9)).toHaveAccessibleName('Yes');
+  const checked = targetCells.nth(9).locator('svg');
   await expect(checked).toBeVisible();
   await expect(checked).toHaveClass(/(?:^|\s)lucide-check(?:\s|$)/);
   await expect(checked).toHaveCSS('color', 'rgb(143, 215, 163)');
   await expect(checked).toHaveAttribute('aria-hidden', 'true');
-  await expect(targetCells.nth(6)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await expect(targetCells.nth(7)).toHaveAccessibleName('No');
-  await expect(targetCells.nth(7).locator('svg')).toHaveCount(0);
+  await expect(targetCells.nth(9)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(targetCells.nth(10)).toHaveAccessibleName('No');
+  await expect(targetCells.nth(10).locator('svg')).toHaveCount(0);
   await expect(targetCells.last()).toHaveAccessibleName('Yes');
   await expect(page.getByText('Gray means yes. Blank means no.', { exact: true })).toHaveCount(0);
   await expect(page.getByText(/Each notification column reflects/)).toHaveCount(0);
