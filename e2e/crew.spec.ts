@@ -9527,10 +9527,12 @@ app('expenses are limited to signed-in members and fit narrow screens', async ({
   await expect(page.getByRole('heading', { name: 'Virtue Crew expenses' })).toBeVisible();
   const table = page.getByRole('table', { name: /Recurring expenses/ });
   await expect(table.getByRole('columnheader')).toHaveText(['Item', 'Monthly equivalent', 'Annual estimate', 'Basis']);
-  await expect(table.getByRole('row', { name: /Total recurring/ })).toContainText('$26.09');
-  await expect(table.getByRole('row', { name: /Total recurring/ })).toContainText('$313.09');
+  await expect(table.getByRole('row', { name: /Total recurring/ })).toContainText('$22.09');
+  await expect(table.getByRole('row', { name: /Total recurring/ })).toContainText('$265.09');
   await expect(page.getByText(/Cloudflare Workers/i)).toHaveCount(0);
-  await expect(page.getByText(/GitHub account-wide charges are not yet attributed specifically to Virtue Crew/i)).toBeVisible();
+  await expect(page.getByText(/GitHub Pro/i)).toHaveCount(0);
+  await expect(page.getByText('First-year projection including registration: $290.09.')).toBeVisible();
+  await expect(page.getByText(/GitHub Actions usage is account-wide and not yet attributed specifically to Virtue Crew/i)).toBeVisible();
   await page.setViewportSize({ width: 375, height: 812 });
   expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   expect(await page.locator('table').locator('..').evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);

@@ -8,7 +8,6 @@ const expenses = [
   ['Daily video calls', '$0', '$0', 'Within allowance; first 10,000 participant-minutes monthly free'],
   ['Firebase push notifications', '$0', '$0', 'No-charge service'],
   ['DNS and HTTPS certificates', '$0 expected', '$0 expected', 'Existing configuration'],
-  ['GitHub Pro', '$4', '$48', 'Account subscription'],
   ['GitHub Actions CI', '$17.51 projected', '$210.12 projected', 'November 2026 account-wide bill times twelve'],
 ] as const;
 
@@ -41,9 +40,9 @@ export function Expenses() {
                 ))}
                 <tr className="font-semibold">
                   <th scope="row" className="py-2 pr-4">Total recurring</th>
-                  <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">$26.09</td>
-                  <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">$313.09</td>
-                  <td className="py-2 pl-3">Includes all GitHub charges</td>
+                  <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">$22.09</td>
+                  <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">$265.09</td>
+                  <td className="py-2 pl-3">Includes projected GitHub Actions usage</td>
                 </tr>
               </tbody>
             </table>
@@ -52,13 +51,13 @@ export function Expenses() {
         <section className="space-y-2" aria-labelledby="one-time-expenses">
           <h2 id="one-time-expenses" className="text-primary">One-time expense</h2>
           <p>Google Play developer registration: $25, paid December 2, 2026.</p>
-          <p>First-year projection including registration: $338.09.</p>
+          <p>First-year projection including registration: $290.09.</p>
         </section>
         <section className="space-y-2" aria-labelledby="expense-notes">
           <h2 id="expense-notes" className="text-primary">Notes</h2>
           <ul className="list-disc space-y-1 pl-5">
             <li>These figures are estimates, not a fixed bill.</li>
-            <li>GitHub account-wide charges are not yet attributed specifically to Virtue Crew.</li>
+            <li>GitHub Actions usage is account-wide and not yet attributed specifically to Virtue Crew.</li>
             <li>The full shared server IP cost is allocated here.</li>
             <li>Monthly values are rounded.</li>
             <li>Labor, AI development subscriptions, and usage overages are excluded.</li>
