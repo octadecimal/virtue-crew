@@ -86,7 +86,7 @@ export function MeetupPhotos({ path, meetup, resource, focusFallback }: {
   function photoActions(photo: MeetupPhoto, report: (trigger: HTMLButtonElement) => void) {
     const own = photo.uploaderId === member.id;
     return <>
-      {!own && <Button variant="quiet" onClick={event => report(event.currentTarget)}>Report</Button>}
+      {!own && <Button variant="plain" className="text-muted font-normal" onClick={event => report(event.currentTarget)}>Report</Button>}
       {photo.canRemove && <ConfirmModeration title={own ? 'Remove your photo?' : 'Remove photo?'}
         action={deletion} disabled={refreshing} recordReason={!own} reasonLabel="Removal reason"
         variant="danger-quiet" confirmVariant="danger" confirmLabel="Remove photo" cancelLabel="Keep photo"
