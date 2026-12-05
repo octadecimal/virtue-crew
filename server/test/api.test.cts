@@ -339,6 +339,7 @@ test('chat attendance migration preserves existing system events and never sched
   const upgraded = await new DataSource({ type: 'better-sqlite3', database: path, migrations }).initialize();
   try {
     await upgraded.undoLastMigration(); // Weekly meetup series welcome note.
+    await upgraded.undoLastMigration(); // Connection reminders
     await upgraded.undoLastMigration(); // Meetup welcome
     assert.deepEqual(await upgraded.query("SELECT name FROM pragma_table_info('meetups') WHERE name = 'welcome_note'"), []);
     await upgraded.undoLastMigration(); // Weekly meetup series.
@@ -2331,9 +2332,14 @@ test('upgrading chat and released databases applies only their missing migration
   const meetupFeedback = 'MeetupFeedback1760000000034';
   const meetupSeries = 'MeetupSeries1760000000034';
   const meetupWelcome = 'MeetupWelcome1760000000035';
+  const connectionReminders = 'ConnectionReminders1760000000036';
   const seriesWelcomeNote = 'MeetupSeriesWelcomeNote1760000000036';
-  const feedbackRelease = [...attendanceRelease, activityIdeas, meetupFeedback];
-  const current = [...feedbackRelease, meetupSeries, meetupWelcome, seriesWelcomeNote];
+  const activityIdeasRelease = [...attendanceRelease, activityIdeas];
+  const feedbackRelease = [...activityIdeasRelease, meetupFeedback];
+  const welcomeRelease = [...feedbackRelease, meetupWelcome];
+  const connectionRelease = [...welcomeRelease, connectionReminders];
+  const seriesRelease = [...feedbackRelease, meetupSeries, meetupWelcome, seriesWelcomeNote];
+  const current = [...feedbackRelease, meetupSeries, meetupWelcome, connectionReminders, seriesWelcomeNote];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -2343,14 +2349,15 @@ test('upgrading chat and released databases applies only their missing migration
     boundariesRelease, timingRelease, announcementRelease, androidPreview, androidTiming, androidRelease,
     pollsRelease, pollVisibilityRelease, pollsAndAnnouncementsRelease, combinedRelease, sobrietyRelease,
     privacyRelease, availabilityRelease, attendanceRelease,
-    [...attendanceRelease, activityIdeas], [...attendanceRelease, meetupFeedback],
-    [...attendanceRelease, meetupSeries], feedbackRelease, [...feedbackRelease, meetupSeries],
-    [...feedbackRelease, meetupWelcome], [...feedbackRelease, meetupSeries, meetupWelcome], current,
+    activityIdeasRelease, [...attendanceRelease, meetupFeedback], [...attendanceRelease, meetupSeries],
+    feedbackRelease, [...feedbackRelease, meetupSeries], welcomeRelease, [...feedbackRelease, connectionReminders],
+    [...feedbackRelease, meetupSeries, meetupWelcome], connectionRelease, seriesRelease, current,
     [...activityRelease, legacyReminders]]) {
     const missing = current.filter(name => !applied.includes(name));
     const hasLegacyReminders = applied.includes(legacyReminders);
     const hasMeetupSeries = applied.includes(meetupSeries);
     const hasMeetupWelcome = applied.includes(meetupWelcome);
+    const hasConnectionReminders = applied.includes(connectionReminders);
     class PreviewMemberReminders extends migrationTypes.MemberReminders1760000000022 { name = legacyReminders; }
     const database = join(directory, applied.length + '-' + applied.at(-1) + '.sqlite');
     const branch = await new DataSource({
@@ -2404,6 +2411,11 @@ test('upgrading chat and released databases applies only their missing migration
       if (applied.includes(meetupFeedback)) {
         await branch.query(`INSERT INTO meetup_feedback VALUES (1, 1, 'Saved feedback', '', 1, 2)`);
       }
+      if (hasConnectionReminders) {
+        await branch.query("INSERT INTO members(id, username, password_hash, display_name) VALUES (2, 'peer', '', 'Peer')");
+        await branch.query(`INSERT INTO connection_reminders(id, owner_id, peer_id, due_at, note, processed)
+          VALUES (9, 1, 2, 1234, 'Saved reminder note', 1)`);
+      }
     } finally {
       await branch.destroy();
     }
@@ -2412,18 +2424,18 @@ test('upgrading chat and released databases applies only their missing migration
       await upgraded.run(async db => {
         assert.deepEqual(await db.query('SELECT name FROM migrations WHERE timestamp >= 1760000000015 ORDER BY id'),
           [...applied, ...missing].map(name => ({ name })));
-        assert.deepEqual(await db.query('SELECT setup_on_next_open, setup_at_crew_code, setup_step FROM members'), [{
+        assert.deepEqual(await db.query('SELECT setup_on_next_open, setup_at_crew_code, setup_step FROM members WHERE id = 1'), [{
           setup_on_next_open: Number(applied.includes(setup)), setup_at_crew_code: Number(applied.includes(crewCode)),
           setup_step: applied.includes(notificationSetup) ? 8 : 0,
         }]);
         assert.deepEqual(await db.query('SELECT public_key FROM push_identity'),
           applied.includes(push) ? [{ public_key: 'saved-public-key' }] : []);
-        assert.deepEqual(await db.query('SELECT notification_prompt_at FROM members'), [{ notification_prompt_at: null }]);
-        assert.deepEqual(await db.query('SELECT sobriety_date, show_sobriety_date, celebrate_sobriety_milestones FROM members'),
+        assert.deepEqual(await db.query('SELECT notification_prompt_at FROM members WHERE id = 1'), [{ notification_prompt_at: null }]);
+        assert.deepEqual(await db.query('SELECT sobriety_date, show_sobriety_date, celebrate_sobriety_milestones FROM members WHERE id = 1'),
           [{ sobriety_date: null, show_sobriety_date: 1, celebrate_sobriety_milestones: 1 }]);
         assert.deepEqual(await db.query('SELECT id FROM push_checkin_schedule'), []);
         assert.deepEqual(await db.query('SELECT session_hash FROM push_checkin_slots'), []);
-        assert.deepEqual(await db.query('SELECT home_time_zone FROM members'),
+        assert.deepEqual(await db.query('SELECT home_time_zone FROM members WHERE id = 1'),
           [{ home_time_zone: applied.includes(scheduleTimeZones) ? 'America/Chicago' : 'America/Los_Angeles' }]);
         assert.deepEqual(await db.query('SELECT meetup_type, daily_room_name, daily_room_url, planning_time_zone, welcome_note FROM meetups'), [{
           meetup_type: applied.includes(virtualMeetups) ? 'virtual' : 'inPerson',
@@ -2440,8 +2452,8 @@ test('upgrading chat and released databases applies only their missing migration
         assert.deepEqual(await db.query('SELECT mentions_json, photo_hash, reaction_revision, reply_to_id, shared_meetup_id FROM chat_messages'), [
           { mentions_json: '[]', photo_hash: null, reaction_revision: 0, reply_to_id: null, shared_meetup_id: null },
         ]);
-        assert.deepEqual(await db.query('SELECT chat_read_baseline FROM members'), [{ chat_read_baseline: applied.includes(chatDetails) ? 0 : 1 }]);
-        assert.deepEqual(await db.query('SELECT last_active_at FROM members'),
+        assert.deepEqual(await db.query('SELECT chat_read_baseline FROM members WHERE id = 1'), [{ chat_read_baseline: applied.includes(chatDetails) ? 0 : 1 }]);
+        assert.deepEqual(await db.query('SELECT last_active_at FROM members WHERE id = 1'),
           [{ last_active_at: applied.includes(lastActive) ? 123 : null }]);
         assert.deepEqual(await db.query('SELECT id FROM admin_activity'), []);
         assert.deepEqual(await db.query('SELECT id, author_id, title, closed_reason, meetup_id FROM activity_ideas'),
@@ -2458,6 +2470,9 @@ test('upgrading chat and released databases applies only their missing migration
           hasMeetupWelcome ? [{ meetup_id: 1, member_id: 1, proposal_version: 1 }] : []);
         assert.deepEqual(await db.query('SELECT series_id, series_ordinal FROM meetups'),
           [hasMeetupSeries ? { series_id: 1, series_ordinal: 0 } : { series_id: null, series_ordinal: null }]);
+        assert.deepEqual(await db.query('SELECT * FROM connection_reminders'), hasConnectionReminders ? [{
+          id: 9, owner_id: 1, peer_id: 2, due_at: 1234, note: 'Saved reminder note', processed: 1,
+        }] : []);
         assert.deepEqual(await db.query('PRAGMA foreign_key_check'), []);
       });
     } finally {
@@ -5568,6 +5583,7 @@ test('a pre-attendance server sees only normal messages and can insert after a p
       migrations: Object.values(migrationTypes) }).initialize();
     try {
       await migrated.undoLastMigration(); // Weekly meetup series welcome note.
+      await migrated.undoLastMigration(); // Connection reminders
       await migrated.undoLastMigration(); // Meetup welcome
       await migrated.undoLastMigration(); // Weekly meetup series.
       await migrated.undoLastMigration(); // Private meetup feedback
@@ -7223,6 +7239,63 @@ test('Crew handles and spans recover safely after an older app writes to the mig
     assert.equal(message(removed.data.id).body, '');
     assert.deepEqual(message(removed.data.id).mentions, []);
   });
+});
+
+test('connection reminders are private, unique, account-bound, and removed by blocking or account deletion', async t => {
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const peer = required((await register(call, await invite(call, admin), 'reminder-peer', 'Reminder Peer')).cookie);
+  const route = '/me/connection-reminders';
+  const headers = (owner: number) => ({ 'X-Reminder-Member-Id': String(owner) });
+  const at = Date.now() + 86_400_000;
+  const note = '<b>Private note</b>';
+  const create = (cookie: Session, owner: number, peerId: number, extra = {}) =>
+    call(route, { method: 'POST', cookie, headers: headers(owner), body: { peerId, dueAt: at, note, ...extra } });
+  assert.equal((await call(route, { headers: headers(2) })).status, 401);
+  assert.deepEqual((await call(route, { cookie: peer, headers: headers(2) })).data, []);
+  assert.equal((await create(admin, 2, 2)).status, 409);
+  assert.equal((await create(peer, 2, 2)).status, 400);
+  assert.equal((await create(peer, 2, 1, { dueAt: at - 172_800_000 })).status, 400);
+  assert.equal((await create(peer, 2, 1, { note: 'x'.repeat(241) })).status, 400);
+  const first = await create(peer, 2, 1);
+  assert.equal(first.status, 200);
+  const { reminder } = first.data as { reminder: { id: number; peerId: number; dueAt: number; note: string } };
+  assert.deepEqual([reminder.peerId, reminder.dueAt, reminder.note], [1, at, note]);
+  assert.deepEqual((await create(peer, 2, 1, { note: 'overwrite' })).data, { reminder, created: false });
+  assert.deepEqual((await call(route, { cookie: admin, headers: headers(1) })).data, []);
+  const item = `${route}/${reminder.id}`;
+  assert.equal((await call(item, { method: 'PATCH', cookie: admin, headers: headers(1), body: { note: 'changed' } })).status, 404);
+  assert.equal((await call(item, { method: 'DELETE', cookie: admin, headers: headers(1) })).status, 404);
+  assert.equal((await call(`${item}/dismiss`, { method: 'DELETE', cookie: peer, headers: headers(2) })).status, 409);
+  assert.equal((await call(route, { cookie: peer, headers: headers(1) })).status, 409);
+  assert.ok(!(JSON.stringify((await call('/crew/2', { cookie: admin })).data).includes(note)));
+
+  const now = Date.now();
+  const db = await openDatabase(path);
+  try {
+    await db.run(tx => tx.query('UPDATE connection_reminders SET due_at = ? WHERE id = ?', [now - 1, reminder.id]));
+    const edit = await call(item, { method: 'PATCH', cookie: peer, headers: headers(2), body: { note: 'due edit' } });
+    assert.equal(edit.status, 200);
+    assert.equal((edit.data as { dueAt: number }).dueAt, now - 1);
+    assert.equal((await call(`${item}/dismiss`, { method: 'DELETE', cookie: peer, headers: headers(2) })).status, 204);
+    assert.deepEqual((await call(route, { cookie: peer, headers: headers(2) })).data, []);
+
+    for (const [cookie, blocker, target] of [[admin, 1, 2], [peer, 2, 1]] as const) {
+      assert.equal((await create(peer, 2, 1)).status, 200);
+      assert.equal((await create(admin, 1, 2)).status, 200);
+      const block = (method: 'PUT' | 'DELETE') => call(`/me/blocks/${target}`, { method, cookie, body: { ownerId: blocker } });
+      assert.equal((await block('PUT')).status, 204);
+      assert.equal((await create(peer, 2, 1)).status, 403);
+      assert.equal((await create(admin, 1, 2)).status, 403);
+      assert.equal((await block('DELETE')).status, 204);
+      assert.deepEqual(await db.run(tx => tx.query('SELECT * FROM connection_reminders')), []);
+    }
+    await create(peer, 2, 1);
+    await create(admin, 1, 2);
+    assert.equal((await call('/me', { method: 'DELETE', cookie: peer, body: { currentPassword: peerPassword } })).status, 204);
+    assert.deepEqual(await db.run(tx => tx.query('SELECT * FROM connection_reminders')), []);
+  } finally {
+    await db.onApplicationShutdown();
+  }
 });
 
 test('member blocks stop new direct activity and contact sharing in both directions while preserving history', async t => {

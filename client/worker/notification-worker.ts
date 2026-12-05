@@ -1,6 +1,6 @@
 const icon = '/icons/virtue-crew-starburst-192.png';
 const badge = '/icons/virtue-crew-badge-96.png';
-const notificationPath = /^\/(?:chat(?:\/(?:announcements|dm\/[1-9][0-9]*))?|meetups(?:\/[1-9][0-9]*)?)$/;
+const notificationPath = /^\/(?:chat(?:\/(?:announcements|dm\/[1-9][0-9]*))?|meetups(?:\/[1-9][0-9]*)?|crew\/my-reminders)$/;
 const worker = self as ServiceWorkerGlobalScope & typeof self;
 
 type NotificationData = { url?: unknown; memberId?: unknown };
@@ -24,7 +24,7 @@ async function notificationMember() {
 worker.addEventListener('push', event => {
   event.waitUntil((async () => {
     const { title, body, url, tag, memberId }: PushData = event.data?.json() ?? {};
-    if (typeof memberId !== 'number' || !Number.isSafeInteger(memberId) || typeof url !== 'string' || !notificationPath.test(url)) return;
+    if (typeof memberId !== 'number' || !Number.isSafeInteger(memberId) || typeof url !== 'string' || notificationPath.exec(url)?.[0] !== url) return;
     const currentMember = await notificationMember();
     if (currentMember === undefined) {
       await worker.registration.showNotification('Virtue Crew', {
@@ -43,7 +43,7 @@ worker.addEventListener('notificationclick', event => {
   event.notification.close();
   event.waitUntil((async () => {
     const { url, memberId }: NotificationData = event.notification.data ?? {};
-    if (url !== '/' && (typeof url !== 'string' || !notificationPath.test(url)
+    if (url !== '/' && (typeof url !== 'string' || notificationPath.exec(url)?.[0] !== url
       || typeof memberId !== 'number' || !Number.isSafeInteger(memberId) || await notificationMember() !== memberId)) return;
     const destination = new URL(url, worker.location.origin).href;
     const windows = await worker.clients.matchAll({ type: 'window', includeUncontrolled: true });
