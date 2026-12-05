@@ -3198,6 +3198,16 @@ app('chat authors open crew profiles in place and can start a private message', 
     await expect(fullProfile).toHaveAttribute('href', `/crew/${id}`);
     await expectFullWidth(message);
     await expect(message).toHaveAccessibleName('Send Private Message');
+    const block = popup.getByRole('button', { name: 'Block', exact: true });
+    const [dialogBox, closeBox, profileBox, blockBox] = await Promise.all([popup, close, fullProfile, block].map(boundingBox));
+    const insets = [closeBox.y - dialogBox.y, profileBox.x - dialogBox.x,
+      dialogBox.x + dialogBox.width - profileBox.x - profileBox.width,
+      dialogBox.y + dialogBox.height - blockBox.y - blockBox.height];
+    expect.soft(Math.max(...insets) - Math.min(...insets), 'Profile popup insets differ by at most one pixel').toBeLessThanOrEqual(1);
+    expect.soft({ width: closeBox.width, height: closeBox.height }).toEqual({ width: 44, height: 44 });
+    await expect.soft(close).toHaveText('');
+    await expect.soft(close.locator('svg[aria-hidden="true"]')).toBeVisible();
+    await expect.soft(close).toHaveCSS('background-color', await block.evaluate(node => getComputedStyle(node).color));
     await checkPopupBlockConfirmation(page, popup);
     await page.keyboard.press('Escape');
     await expect(popup).toHaveCount(0);

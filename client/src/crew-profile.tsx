@@ -1,4 +1,4 @@
-import { ArrowRight, Mail, MessageCircle, Phone, UserRound } from 'lucide-react';
+import { ArrowRight, Mail, MessageCircle, Phone, UserRound, X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link, type LinkProps } from 'react-router-dom';
 import { requireJson, useAction, useResource } from './api';
@@ -78,7 +78,7 @@ export function CrewProfileDetails({ person, heading: Heading = 'h2', api, viewe
         <ContactSharing key={person.id} person={person} contactSharing={person.contactSharing} heading={Heading} api={api} viewerId={viewerId}
           setMember={setMember} refresh={refresh} refreshing={refreshing} showSaveSuccess={showSaveSuccess} />
       )}
-      {person.id !== viewerId && <div className="border-t border-border pt-4">
+      {person.id !== viewerId && <div className="flex flex-col items-start border-t border-border pt-4">
         <BlockMember peerId={person.id} state={person} viewerId={viewerId} api={api} refresh={refresh} showSaveSuccess={showSaveSuccess} />
       </div>}
     </div>
@@ -121,7 +121,7 @@ export function BlockMember({ peerId, state, viewerId, api, refresh, showSaveSuc
         refresh();
         showSaveSuccess(unblocking ? 'Member unblocked.' : 'Member blocked.');
       })}>{label}</ConfirmAction>
-    <Feedback action={action} />
+    <Feedback action={action} className="empty:sr-only" />
   </>;
 }
 
@@ -193,7 +193,9 @@ export function CrewProfileDialog({ author, api, viewerId, peerId, setMember, up
           <Avatar displayName={profile?.displayName ?? author.displayName} photoUrl={profile?.photoUrl} className="profile-avatar" />
           <h2 id={title} className="min-w-0 break-words text-lg">{profile?.displayName ?? author.displayName}</h2>
         </div>
-        <Button variant="quiet" className="shrink-0" onClick={() => dialog.current?.close()}>Close</Button>
+        <Button variant="danger" className="size-[44px] shrink-0 p-0" aria-label="Close" onClick={() => dialog.current?.close()}>
+          <X size={20} aria-hidden="true" />
+        </Button>
       </div>
       {error && <RequestError onRetry={errorStatus === 404 ? undefined : refresh} pending={refreshing}>{error}</RequestError>}
       {!data && !error && <Loading />}
