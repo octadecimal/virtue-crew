@@ -144,8 +144,10 @@ const withApp = test.extend<{
   app: AppFixture;
   appBrowser: Pick<Browser, 'newContext' | 'newPage'>;
   suppressNotificationPrompt: boolean;
+  acceptAdminTerms: boolean;
 }>({
-  app: async ({}, use) => {
+  acceptAdminTerms: true,
+  app: async ({ acceptAdminTerms }, use) => {
     const name = `virtue-crew-e2e-${randomUUID()}`;
     const directory = image ? undefined : await mkdtemp(join(tmpdir(), 'virtue-crew-e2e-'));
     const env: NodeJS.ProcessEnv = {
@@ -199,6 +201,15 @@ const withApp = test.extend<{
       const input = `${password}\n`;
       if (container) docker(['exec', '-i', container, 'node', ...args], { input });
       else execFileSync(process.execPath, args, { cwd: appDir, env, input, timeout: 10_000 });
+      if (acceptAdminTerms) {
+        const login = await fetch(`${origin}/api/auth/login`, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });
+        const cookie = login.headers.get('set-cookie')?.split(';')[0];
+        assert.ok(cookie);
+        const profile = await fetch(`${origin}/api/me`, { headers: { Cookie: cookie } });
+        const { id: memberId } = await profile.json() as { id: number };
+        const acceptance = await fetch(`${origin}/api/auth/terms`, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', Cookie: cookie }, body: JSON.stringify({ version: '2026-12-04', memberId }) });
+        assert.equal(acceptance.status, 204);
+      }
       await use({ origin, restart: async () => { await stop(); return start(); }, completeMeetup: id => {
         // Move a confirmed meetup into the past in this test's disposable database.
         const script = `const db = require('better-sqlite3')(process.env.DB_PATH, { fileMustExist: true });
@@ -268,17 +279,213 @@ const withApp = test.extend<{
   },
 });
 
+async function acceptTerms(client: Page | BrowserContext, origin: string) {
+  const response = await client.request.get(`${origin}/api/me`);
+  await expect(response).toBeOK();
+  const { id: memberId } = await response.json() as { id: number };
+  await expect(await client.request.post(`${origin}/api/auth/terms`, { data: { version: '2026-12-04', memberId } })).toBeOK();
+}
+
 async function skipNotificationPrompt(context: BrowserContext) {
   await context.route('**/api/notifications/prompt', route => route.fulfill({ json: { show: false } }));
 }
 
 const app = withApp.extend({ suppressNotificationPrompt: true });
+const termsApp = app.extend({ acceptAdminTerms: false });
 
 const checkShutdownOrder = app.extend({
   app: async ({ app, browser }, use) => {
     await use(app);
     expect(browser.contexts().length, 'Open browser contexts at app teardown').toBe(0);
   },
+});
+
+termsApp('an unaccepted member can delete their account without accepting terms', async ({ app, page, appBrowser }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await acceptTerms(page, app.origin);
+  await expect(await page.request.post(`${app.origin}/api/admin/members`, {
+    data: { username: 'delete-without-terms', password, displayName: 'Delete test' },
+  })).toBeOK();
+  const member = await appBrowser.newPage();
+  await member.goto(`${app.origin}/login`);
+  await member.getByLabel('Username').fill('delete-without-terms');
+  await member.getByLabel('Password').fill(password);
+  await member.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(member.getByRole('heading', { name: 'Terms of service' })).toBeVisible();
+  const trigger = member.getByRole('button', { name: 'Delete my account', exact: true });
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  const dialog = member.getByRole('alertdialog');
+  await dialog.getByLabel('Your current password').fill('wrong');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await expect(dialog.getByLabel('Your current password')).toBeEmpty();
+  await dialog.getByLabel('Your current password').fill('wrong');
+  await dialog.getByRole('button', { name: 'Delete my account' }).click();
+  await expect(dialog.getByText('Current password is incorrect.')).toBeVisible();
+  const me = await member.request.get(`${app.origin}/api/me`);
+  expect((await me.json()).acceptedTermsVersion).toBeNull();
+  await dialog.getByLabel('Your current password').fill(password);
+  await dialog.getByRole('button', { name: 'Delete my account' }).click();
+  await expect(member.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  expect((await member.request.post(`${app.origin}/api/auth/login`, { data: { username: 'delete-without-terms', password } })).status()).toBe(401);
+});
+
+termsApp('terms prompt follows account changes and acceptance on return', async ({ app, page, appBrowser }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await acceptTerms(page, app.origin);
+  for (const name of ['prompt-one', 'prompt-two']) {
+    await expect(await page.request.post(`${app.origin}/api/admin/members`, { data: { username: name, password, displayName: name } })).toBeOK();
+  }
+  const member = await appBrowser.newPage();
+  await expect(await member.request.post(`${app.origin}/api/auth/login`, { data: { username: 'prompt-one', password } })).toBeOK();
+  await member.goto(`${app.origin}/profile`);
+  await expect(member.getByRole('heading', { name: 'Terms of service' })).toBeVisible();
+  await expect(await member.request.post(`${app.origin}/api/auth/login`, { data: { username: 'prompt-two', password } })).toBeOK();
+  await member.getByRole('button', { name: 'Agree and continue' }).click();
+  await expect(member.getByText('Your signed-in account changed. Reload and try again.')).toBeVisible();
+  await member.getByRole('button', { name: 'Delete my account', exact: true }).click();
+  const dialog = member.getByRole('alertdialog');
+  await dialog.getByLabel('Your current password').fill(password);
+  await dialog.getByRole('button', { name: 'Delete my account' }).click();
+  await expect(dialog.getByText('Your signed-in account changed. Reload and try again.')).toBeVisible();
+  expect((await (await member.request.get(`${app.origin}/api/me`)).json()).acceptedTermsVersion).toBeNull();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await member.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(member.getByText('Your signed-in account changed. Reload and try again.')).toHaveCount(0);
+  await acceptTerms(member, app.origin);
+  await member.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(member.getByRole('heading', { name: 'Terms of service' })).toHaveCount(0);
+});
+
+termsApp('terms prompt signs out when the session expires on return', async ({ app, page }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${app.origin}/profile`);
+  await expect(page.getByRole('heading', { name: 'Terms of service' })).toBeVisible();
+  await expect(await page.request.post(`${app.origin}/api/auth/logout`)).toBeOK();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+});
+
+termsApp('terms acceptance gates existing members and is explicit at registration', async ({ app, page, appBrowser }) => {
+  await page.goto(`${app.origin}/profile?from=terms#account`);
+  await page.getByLabel('Username').fill(username);
+  await page.getByLabel('Password').fill(password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Terms of service' })).toBeVisible();
+  await page.getByRole('link', { name: 'Account deletion' }).click();
+  await expect(page.getByRole('heading', { name: 'Delete your Virtue Crew account' })).toBeVisible();
+  await page.goBack();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page.getByLabel('Username')).toBeVisible();
+  await page.getByLabel('Username').fill(username);
+  await page.getByLabel('Password').fill(password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Terms of service' })).toBeVisible();
+  await page.getByRole('link', { name: 'Terms of service', exact: true }).click();
+  await expect(page).toHaveURL(`${app.origin}/terms`);
+  await page.getByRole('link', { name: 'Back to Virtue Crew' }).click();
+  await page.getByRole('link', { name: 'Privacy policy', exact: true }).click();
+  await expect(page).toHaveURL(`${app.origin}/privacy`);
+  await page.getByRole('link', { name: 'Back to Virtue Crew' }).click();
+  await page.getByRole('button', { name: 'Agree and continue' }).click();
+  await expect(page).toHaveURL(`${app.origin}/profile?from=terms#account`);
+  await expect(page.getByRole('tab', { name: 'Account', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Your profile' })).toBeVisible();
+  await page.goto(`${app.origin}/admin/invites`);
+  await page.getByRole('textbox', { name: 'Recipient name' }).fill('Terms test');
+  await page.getByRole('button', { name: 'Generate invite' }).click();
+  await page.getByRole('checkbox', { name: 'Include invitation message' }).uncheck();
+  const invite = page.getByLabel('New invitation link');
+  await expect(invite).toHaveValue(/\/join\//);
+  const member = await appBrowser.newPage();
+  await member.goto(await invite.inputValue());
+  await expect(member.getByText(/you accept the/i)).toBeVisible();
+  await member.getByLabel('Username').fill('terms-member');
+  await member.getByLabel('Password').fill(password);
+  for (const [label, path] of [['Terms of service', '/terms'], ['Privacy policy', '/privacy']]) {
+    for (const area of [member.locator('form'), member.getByRole('contentinfo')]) {
+      const popup = member.waitForEvent('popup', { timeout: 5000 });
+      await area.getByRole('link', { name: label }).click();
+      const policy = await popup;
+      await expect(policy).toHaveURL(`${app.origin}${path}`);
+      await policy.close();
+      await expect(member.getByLabel('Username')).toHaveValue('terms-member');
+      await expect(member.getByLabel('Password')).toHaveValue(password);
+    }
+  }
+  const beforeRegistration = await page.request.get(`${app.origin}/api/admin/members`);
+  expect((await beforeRegistration.json() as { username: string }[]).some(person => person.username === 'terms-member')).toBe(false);
+  await member.getByRole('button', { name: 'Agree and create account' }).click();
+  await expect(member.getByRole('heading', { name: 'Terms of service' })).toHaveCount(0);
+  await expect(member).toHaveURL(/\/setup/);
+});
+
+app('legal footer appears on sign-in, registration and account only', async ({ app, page, appBrowser }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  const footer = page.getByRole('contentinfo').filter({ hasText: 'Virtue Crew contributors' });
+  async function checkFooter() {
+    await expect(footer).toHaveCount(1);
+    await expect(footer).toContainText(`© ${new Date().getFullYear()} Virtue Crew contributors`);
+    for (const [name, path] of [['Terms of service', '/terms'], ['Privacy policy', '/privacy']]) {
+      const link = footer.getByRole('link', { name, exact: true });
+      await expect(link).toHaveAttribute('href', path);
+      await link.click();
+      await expect(page).toHaveURL(`${app.origin}${path}`);
+      await page.goBack();
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  }
+  await page.goto(`${app.origin}/login`);
+  await checkFooter();
+  await signIn(page, username);
+  await expect(page).not.toHaveURL(/\/login/);
+  await page.goto(`${app.origin}/admin/invites`);
+  await page.getByRole('textbox', { name: 'Recipient name' }).fill('Footer test');
+  await page.getByRole('button', { name: 'Generate invite' }).click();
+  await page.getByRole('checkbox', { name: 'Include invitation message' }).uncheck();
+  const invite = page.getByLabel('New invitation link');
+  await expect(invite).toHaveValue(/\/join\//);
+  const member = await appBrowser.newPage({ viewport: { width: 320, height: 740 } });
+  await member.goto(await invite.inputValue());
+  const registrationFooter = member.getByRole('contentinfo').filter({ hasText: 'Virtue Crew contributors' });
+  await expect(registrationFooter).toHaveCount(1);
+  await expect(registrationFooter.getByRole('link', { name: 'Terms of service' })).toHaveAttribute('href', '/terms');
+  await expect(registrationFooter.getByRole('link', { name: 'Privacy policy' })).toHaveAttribute('href', '/privacy');
+  await page.goto(app.origin);
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+  await checkFooter();
+  for (const path of ['/meetups', '/chat', '/setup', '/profile']) {
+    await page.goto(`${app.origin}${path}`);
+    await expect(footer).toHaveCount(0);
+  }
+  await page.goto(`${app.origin}/profile#account`);
+  await checkFooter();
+  await page.getByRole('tab', { name: 'Privacy', exact: true }).click();
+  await expect(footer).toHaveCount(0);
+  await page.goto(`${app.origin}/reset/invalid`);
+  await expect(footer).toHaveCount(0);
+});
+
+app('Home keeps the legal footer while loading and after an error', async ({ app, page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const release = Promise.withResolvers<void>();
+  await page.route('**/api/home', async route => { await release.promise; await route.continue(); });
+  await page.goto(app.origin);
+  const footer = page.getByRole('contentinfo').filter({ hasText: 'Virtue Crew contributors' });
+  await expect(footer).toHaveCount(1);
+  await expect(footer.getByRole('link', { name: 'Terms of service' })).toHaveAttribute('href', '/terms');
+  release.resolve();
+  await page.unrouteAll({ behavior: 'wait' });
+  await page.route('**/api/home', route => route.fulfill({ status: 500, json: { message: 'Dashboard unavailable' } }));
+  await page.reload();
+  await expect(page.getByText('Dashboard unavailable')).toBeVisible();
+  await expect(footer).toHaveCount(1);
+  await expect(footer.getByRole('link', { name: 'Privacy policy' })).toHaveAttribute('href', '/privacy');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
 checkShutdownOrder('graceful shutdown starts after browser contexts close', async ({ page, appBrowser, app }) => {
@@ -507,7 +714,14 @@ app('time zone changes defer to a schedule draft and can be retried safely', asy
 async function signIn(page: Page, login: string, secret = password) {
   await page.getByLabel('Username').fill(login);
   await page.getByLabel('Password').fill(secret);
+  const loginResponse = page.waitForResponse(response => response.url().endsWith('/api/auth/login') && response.request().method() === 'POST');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  if ((await loginResponse).ok()) {
+    const me = await page.request.get(new URL('/api/me', page.url()).href);
+    if (me.ok() && (await me.json()).acceptedTermsVersion !== '2026-12-04') {
+      await page.getByRole('button', { name: 'Agree and continue' }).click();
+    }
+  }
 }
 
 async function openProfileTab(page: Page, name: 'About you' | 'Privacy' | 'Notifications' | 'Account') {
@@ -521,6 +735,7 @@ async function createViewer(admin: Page | BrowserContext, viewer: Page | Browser
   await expect(await viewer.request.post(`${origin}/api/auth/login`, {
     data: { username: login, password },
   })).toBeOK();
+  await acceptTerms(viewer, origin);
   await expect(await viewer.request.patch(`${origin}/api/me`, { data: { setupStep: 0 } })).toBeOK();
 }
 
@@ -3438,6 +3653,7 @@ app('Crew Chat restores a hidden attendance notice before the oldest visible mes
   await expect(await attendee.request.post(`${api}/auth/login`, {
     data: { username: 'returning-attendee', password },
   })).toBeOK();
+  await acceptTerms(attendee, origin);
   const profile = await attendee.request.get(`${api}/me`);
   await expect(profile).toBeOK();
   const { id: memberId }: { id: number } = await profile.json();
@@ -5237,7 +5453,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(rerun).toHaveAccessibleDescription('Walk through your profile, sharing preferences, and availability again.');
   await expect(deleteAccount).toHaveAccessibleDescription(/WARNING: Deleting your account is permanent and cannot be undone\./);
   const [footerBox, signOutBox, rerunBox, deleteBox] = await Promise.all([
-    boundingBox(account.locator('footer')), boundingBox(signOut), boundingBox(rerun), boundingBox(deleteAccount),
+    boundingBox(account.locator('footer').filter({ has: signOut })), boundingBox(signOut), boundingBox(rerun), boundingBox(deleteAccount),
   ]);
   expect(rerunBox.y).toBeGreaterThan(signOutBox.y + signOutBox.height);
   expect(deleteBox.y).toBeGreaterThan(rerunBox.y + rerunBox.height);
@@ -7662,11 +7878,7 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     await expect(main.getByText(version, { exact: true })).toHaveCount(0);
     await tabs.getByRole('link', { name: 'Developer' }).click();
     await expect(admin).toHaveURL(`${app.origin}/admin/developer`);
-    const signInUser = async () => {
-      await user.getByLabel('Username').fill('direct-user');
-      await user.getByLabel('Password').fill('direct-test-password');
-      await user.getByRole('button', { name: 'Sign in', exact: true }).click();
-    };
+    const signInUser = () => signIn(user, 'direct-user', 'direct-test-password');
     const resetUser = async () => {
       const member = admin.getByRole('listitem').filter({ hasText: '@direct-user' });
       await member.locator('summary').click();
@@ -7803,14 +8015,14 @@ app('admin Users pins display names while single-line rows scroll within the pag
   const table = page.getByRole('table');
   const headers = table.getByRole('columnheader');
   await expect(headers).toHaveText([
-    'Display name', 'Username', 'Last active', 'Role', 'Deactivated', 'Push devices', 'Schedule set',
+    'Display name', 'Username', 'Last active', 'Role', 'Deactivated', 'TOS', 'Push devices', 'Schedule set',
     'Sobriety date', 'Phone number', 'Email', 'DMs', 'Crew chat', 'Announce.', 'Mentions', 'Reactions', 'Invites', 'Time votes', 'Updates', 'RSVPs', 'Reminders', 'Check-ins',
   ]);
   const rowNames = table.getByRole('rowheader');
   await expect(rowNames.first()).toHaveText(username);
   await expect(table.locator('th[aria-sort]')).toHaveCount(0);
-  await expect(headers.getByRole('button')).toHaveCount(21);
-  expect(await headers.evaluateAll(elements => elements.slice(10).map(element => element.getAttribute('title')))).toEqual([
+  await expect(headers.getByRole('button')).toHaveCount(22);
+  expect(await headers.evaluateAll(elements => elements.slice(11).map(element => element.getAttribute('title')))).toEqual([
     'Direct messages', 'Crew chat', 'Announcements', 'Chat mentions', 'Chat reactions', 'Meetup invitations',
     'Meetup times to vote on', 'Confirmed meetup updates', 'RSVPs for meetups I organize', 'Starting-soon reminders',
     'Daily check-in reminders',
@@ -7819,12 +8031,12 @@ app('admin Users pins display names while single-line rows scroll within the pag
     const metrics = await table.evaluate((element: HTMLTableElement) => {
       const header = [...element.tHead!.rows[0].cells];
       const row = [...element.tBodies[0].rows[0].cells];
-      const notifications = [...header.slice(10), ...row.slice(10)];
+      const notifications = [...header.slice(11), ...row.slice(11)];
       return {
         widths: notifications.map(cell => cell.offsetWidth),
         renderedWidths: notifications.map(cell => cell.getBoundingClientRect().width),
-        headerFont: Number.parseFloat(getComputedStyle(header[10]).fontSize),
-        bodyFont: Number.parseFloat(getComputedStyle(row[10]).fontSize),
+        headerFont: Number.parseFloat(getComputedStyle(header[11]).fontSize),
+        bodyFont: Number.parseFloat(getComputedStyle(row[11]).fontSize),
       };
     });
     expect(metrics.widths).toEqual(Array(22).fill(98));
@@ -7838,10 +8050,22 @@ app('admin Users pins display names while single-line rows scroll within the pag
   await expect(deactivatedCell.locator('svg')).toBeVisible();
   await expect(cells(username).nth(3)).toHaveAccessibleName('No');
   await expect(cells(username).nth(3).locator('svg')).toHaveCount(0);
-  const schedule = (name: string) => cells(name).nth(5);
+  const terms = headers.filter({ hasText: 'TOS' });
+  await expect(terms).toHaveAttribute('title', 'Accepted current Terms of Service');
+  await expect(cells(username).nth(4)).toHaveAccessibleName('Yes');
+  await expect(cells(username).nth(4).locator('svg')).toBeVisible();
+  await expect(cells(displayName).nth(4)).toHaveAccessibleName('No');
+  await expect(cells(displayName).nth(4).locator('svg')).toHaveCount(0);
+  await terms.getByRole('button').click();
+  await expect(terms).toHaveAttribute('aria-sort', 'ascending');
+  await expect(rowNames.last()).toHaveText(username);
+  await terms.getByRole('button').click();
+  await expect(terms).toHaveAttribute('aria-sort', 'descending');
+  await expect(rowNames.first()).toHaveText(username);
+  const schedule = (name: string) => cells(name).nth(6);
   await expect(schedule(username)).toHaveAccessibleName('Yes');
   await expect(schedule(username).locator('svg')).toBeVisible();
-  for (const index of [6, 7, 8]) {
+  for (const index of [7, 8, 9]) {
     await expect(cells(displayName).nth(index)).toHaveAccessibleName('Yes');
     await expect(cells(displayName).nth(index).locator('svg')).toBeVisible();
   }
@@ -7863,7 +8087,7 @@ app('admin Users pins display names while single-line rows scroll within the pag
   const displayNameHeader = headers.first();
   const headerButtons = headers.getByRole('button');
   await headerButtons.last().focus();
-  for (const index of [19, 18, 17]) {
+  for (const index of [20, 19, 18]) {
     await page.keyboard.press('Shift+Tab');
     const button = headerButtons.nth(index);
     await expect(button).toBeFocused();
@@ -8022,20 +8246,20 @@ app('an admin can check notification status and queue a test from a member card'
 
   await page.goto(`${origin}/admin/users`);
   const targetCells = page.getByRole('row', { name: /test-target/ }).getByRole('cell');
-  await expect(targetCells.nth(4)).toHaveText('2');
-  await expect(targetCells.nth(9)).toHaveAccessibleName('Yes');
-  const checked = targetCells.nth(9).locator('svg');
+  await expect(targetCells.nth(5)).toHaveText('2');
+  await expect(targetCells.nth(10)).toHaveAccessibleName('Yes');
+  const checked = targetCells.nth(10).locator('svg');
   await expect(checked).toBeVisible();
   await expect(checked).toHaveClass(/(?:^|\s)lucide-check(?:\s|$)/);
   await expect(checked).toHaveCSS('color', 'rgb(143, 215, 163)');
   await expect(checked).toHaveAttribute('aria-hidden', 'true');
-  await expect(targetCells.nth(9)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await expect(targetCells.nth(10)).toHaveAccessibleName('No');
-  await expect(targetCells.nth(10).locator('svg')).toHaveCount(0);
+  await expect(targetCells.nth(10)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(targetCells.nth(11)).toHaveAccessibleName('No');
+  await expect(targetCells.nth(11).locator('svg')).toHaveCount(0);
   await expect(targetCells.last()).toHaveAccessibleName('Yes');
   await expect(page.getByText('Gray means yes. Blank means no.', { exact: true })).toHaveCount(0);
   await expect(page.getByText(/Each notification column reflects/)).toHaveCount(0);
-  await expect(page.getByRole('row', { name: /e2e-admin/ }).getByRole('cell', { name: 'Yes', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('row', { name: /e2e-admin/ }).getByRole('cell', { name: 'Yes', exact: true })).toHaveCount(1);
 
   await page.getByRole('link', { name: 'Actions', exact: true }).click();
   const card = (name: string) => page.getByRole('listitem').filter({ hasText: `@${name}` });
@@ -8118,6 +8342,7 @@ app('a reactivated crew member can sign in with their existing admin access', as
 app('admin Actions opens from legacy links and lets admins search and filter collapsed member rows', async ({ app, page }) => {
   const origin = await app.configureRoot();
   await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username: 'dylanh', password } })).toBeOK();
+  await acceptTerms(page, origin);
   const membersPath = `${origin}/api/admin/members`;
   for (const [username, displayName] of [['harbor-active', 'Sam Harbor'], ['ridge-inactive', 'Pat Ridge']]) {
     await expect(await page.request.post(membersPath, {
@@ -8217,6 +8442,7 @@ app('only root can permanently delete a member after confirmation', async ({ app
     await memberRow(ordinary).locator('summary').click();
     await expect(deleteAccount(memberRow(ordinary))).toHaveCount(0);
     await expect(await author.request.post(`${origin}/api/auth/login`, { data: { username: 'alexr', password } })).toBeOK();
+    await acceptTerms(author, origin);
     const messages = `${origin}/api/chat/crew/messages`;
     await expect(await author.request.post(messages, {
       data: { body: 'Alex’s group message', clientId: 'alex-message' },
@@ -8753,6 +8979,7 @@ app('activity ideas lead from private interest to a separate meetup RSVP on mobi
   await expect(page.getByText(welcomeNote, { exact: true })).toBeVisible();
   const yes = page.getByRole('group', { name: 'Can you make it?' }).getByRole('button', { name: 'Yes', exact: true });
   await expect(yes).toHaveAttribute('aria-pressed', 'false');
+  await expect(yes).toBeEnabled();
   await yes.press('Enter');
   await expect(yes).toHaveAttribute('aria-pressed', 'true');
 });
@@ -9174,7 +9401,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(member.locator('form input').first()).toHaveAccessibleName('Username');
     await member.getByLabel('Username').fill('e2e-member');
     await member.getByLabel('Password').fill(password);
-    await member.getByRole('button', { name: 'Create account' }).click();
+    await member.getByRole('button', { name: 'Agree and create account' }).click();
     const setupHeading = member.getByRole('heading', { level: 1 });
     const continueSetup = member.getByRole('button', { name: 'Continue', exact: true });
     await expect(setupHeading).toHaveAccessibleDescription('Step 1 of 9');

@@ -1,7 +1,9 @@
 import { useHookstate } from '@hookstate/core';
+import { currentTermsVersion } from '../../server/src/terms-version';
 import type { FormEvent } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { request, requireJson, useAction, useResource } from './api';
+import { LegalFooter, PolicyLink } from './legal-footer';
 import type { Member, SetMember } from './app-types';
 import { signInDestination } from './navigation.ts';
 import { deviceTimeZone } from './time.ts';
@@ -43,7 +45,7 @@ const copy = {
   invite: {
     title: 'Create your account',
     summary: 'Welcome to the crew! Choose a username and password to sign in.',
-    button: 'Create account',
+    button: 'Agree and create account',
     action: 'register',
     passwordHint: 'Use at least 8 characters. Forget it later? No sweat. Ask a crew admin for a reset link.',
   },
@@ -68,7 +70,7 @@ function Credentials({ kind, token, setMember, params }: { kind: LinkKind | 'log
     action.run(async () => {
       const body = {
         password: form.password.get(),
-        ...(kind === 'invite' ? { homeTimeZone: deviceTimeZone() } : { deviceTimeZone: deviceTimeZone() }),
+        ...(kind === 'invite' ? { homeTimeZone: deviceTimeZone(), termsVersion: currentTermsVersion } : { deviceTimeZone: deviceTimeZone() }),
         ...(kind !== 'reset' && { username: form.username.get().trim() }),
         ...(!login && { token }),
       };
@@ -93,6 +95,7 @@ function Credentials({ kind, token, setMember, params }: { kind: LinkKind | 'log
           autoComplete={login ? 'current-password' : 'new-password'} required minLength={login ? 1 : 8} maxLength={128}
           hint={passwordHint}
           value={form.password.get()} onChange={(event) => form.password.set(event.target.value)} />
+        {kind === 'invite' && <p className="text-sm text-muted">By selecting Agree and create account, you accept the <PolicyLink path="/terms" separate>Terms of service</PolicyLink>. Read our <PolicyLink path="/privacy" separate>Privacy policy</PolicyLink>.</p>}
         <Button type="submit" disabled={action.pending} pending={action.pending}>{button}</Button>
       </form>
       <Feedback action={action} />
@@ -102,6 +105,7 @@ function Credentials({ kind, token, setMember, params }: { kind: LinkKind | 'log
           <AppVersion className="login-version mt-2" />
         </>
         : <Link to="/login" className="text-link mt-4 inline-flex">Back to sign in</Link>}
+      {kind !== 'reset' && <LegalFooter separate={kind === 'invite'} />}
     </main>
   );
 }

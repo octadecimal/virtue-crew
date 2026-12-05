@@ -6,6 +6,7 @@ export type AdminMember = {
   displayName: string;
   isAdmin: boolean;
   active: boolean;
+  acceptedTerms: boolean;
   lastActiveAt: string | null;
   operatorManaged: boolean;
   notificationsEnabled: boolean;
@@ -50,6 +51,7 @@ export const adminUserColumns: AdminUserColumn[] = [
   { label: 'Last active', value: user => user.lastActiveAt === null ? null : Date.parse(user.lastActiveAt) },
   { label: 'Role', value: adminUserRole },
   { label: 'Deactivated', value: user => !user.active },
+  { label: 'TOS', title: 'Accepted current Terms of Service', value: user => user.acceptedTerms },
   { label: 'Push devices', value: user => user.pushDeviceCount, title: 'Eligible devices with notifications enabled' },
   { label: 'Schedule set', value: user => user.scheduleSet },
   { label: 'Sobriety date', value: user => user.hasSobrietyDate },

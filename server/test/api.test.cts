@@ -123,7 +123,81 @@ function messageBody(message: ResponseOf<ChatController['history']>[number]) {
 
 const adminCredentials = { username: 'crew-admin', password: 'admin-test-password' };
 const peerPassword = 'peer-test-password';
+const termsVersion = '2026-12-04';
 const attendanceHeaders = { 'X-Chat-Attendance': '1' };
+
+test('admin users report only current terms acceptance', async t => {
+  const { call, admin, path } = await fixture(t);
+  const peer = (await register(call, await invite(call, admin), 'terms-viewer')).cookie;
+  assert.equal((await call('/admin/members', { cookie: peer })).status, 403);
+  for (const name of ['terms-none', 'terms-stale']) {
+    assert.equal((await call('/admin/members', { method: 'POST', cookie: admin, body: { username: name, password: peerPassword, displayName: name } })).status, 201);
+  }
+  const db = await openDatabase(path);
+  try { await db.run(sql => sql.query("UPDATE members SET accepted_terms_version = 'old' WHERE username = 'terms-stale'")); }
+  finally { await db.onApplicationShutdown(); }
+  const users = (await call('/admin/members', { cookie: admin })).data;
+  assert.equal(users.find(user => user.username === adminCredentials.username)?.acceptedTerms, true);
+  assert.equal(users.find(user => user.username === 'terms-none')?.acceptedTerms, false);
+  assert.equal(users.find(user => user.username === 'terms-stale')?.acceptedTerms, false);
+});
+
+test('terms and deletion reject a different signed-in account', async t => {
+  const { call, admin, path } = await fixture(t);
+  const expectedId = (await call('/me', { cookie: admin })).data.id;
+  assert.equal((await call('/admin/members', { method: 'POST', cookie: admin, body: { username: 'identity-other', password: adminCredentials.password, displayName: 'Other' } })).status, 201);
+  const other = (await call('/auth/login', { method: 'POST', body: { username: 'identity-other', password: adminCredentials.password } })).cookie;
+  const otherId = (await call('/me', { cookie: other })).data.id;
+  const db = await openDatabase(path);
+  try { await db.run(sql => sql.query('UPDATE members SET accepted_terms_version = NULL, terms_accepted_at = NULL WHERE id = ?', [otherId])); }
+  finally { await db.onApplicationShutdown(); }
+  assert.equal((await call('/changelog')).status, 401);
+  assert.equal((await call('/changelog', { cookie: other })).status, 200);
+  for (const memberId of [undefined, null, '1', 0]) {
+    assert.equal((await call('/auth/terms', { method: 'POST', cookie: other, body: { version: termsVersion, memberId } })).status, 400);
+  }
+  assert.equal((await call('/auth/terms', { method: 'POST', cookie: other, body: { version: termsVersion, memberId: expectedId } })).status, 409);
+  assert.equal((await call('/me', { method: 'DELETE', cookie: other, body: { currentPassword: adminCredentials.password, memberId: expectedId } })).status, 409);
+  assert.equal((await call('/me', { cookie: other })).data.acceptedTermsVersion, null);
+});
+
+test('terms require explicit current acceptance and preserve the first acceptance time', async t => {
+  const { call, admin, path } = await fixture(t, { acceptTerms: false });
+  assert.equal((await call('/meetups', { cookie: admin })).status, 403);
+  const memberId = (await call('/me', { cookie: admin })).data.id;
+  for (const version of [undefined, 'old']) {
+    assert.equal((await call('/auth/terms', { method: 'POST', cookie: admin, body: { version, memberId } })).status, 400);
+  }
+  assert.equal((await call('/auth/terms', { method: 'POST', cookie: admin, body: { version: termsVersion, memberId } })).status, 204);
+  assert.equal((await call('/meetups', { cookie: admin })).status, 200);
+  const db = await openDatabase(path);
+  try {
+    const before = await db.run(sql => sql.query('SELECT accepted_terms_version, terms_accepted_at FROM members WHERE username = ?', [adminCredentials.username]));
+    assert.equal(before[0].accepted_terms_version, termsVersion);
+    assert.equal(typeof before[0].terms_accepted_at, 'number');
+    assert.equal((await call('/auth/terms', { method: 'POST', cookie: admin, body: { version: termsVersion, memberId } })).status, 204);
+    assert.deepEqual(await db.run(sql => sql.query('SELECT accepted_terms_version, terms_accepted_at FROM members WHERE username = ?', [adminCredentials.username])), before);
+  } finally { await db.onApplicationShutdown(); }
+  const token = await invite(call, admin);
+  const body = { token, username: 'terms-test', password: peerPassword };
+  assert.equal((await call('/auth/register', { method: 'POST', body })).status, 400);
+  assert.equal((await call('/auth/register', { method: 'POST', body: { ...body, termsVersion: 'old' } })).status, 400);
+  const registered = await call('/auth/register', { method: 'POST', body: { ...body, termsVersion } });
+  assert.equal(registered.status, 204);
+  assert.equal((await call('/me', { cookie: registered.cookie })).data.acceptedTermsVersion, termsVersion);
+  const memberDb = await openDatabase(path);
+  try { await memberDb.run(async sql => {
+    const [row] = await sql.query('SELECT accepted_terms_version, terms_accepted_at FROM members WHERE username = ?', ['terms-test']);
+    assert.equal(row.accepted_terms_version, termsVersion);
+    assert.equal(typeof row.terms_accepted_at, 'number');
+    await sql.query('UPDATE members SET accepted_terms_version = ? WHERE username = ?', ['old', 'terms-test']);
+  }); }
+  finally { await memberDb.onApplicationShutdown(); }
+  assert.equal((await call('/chat/crew/messages', { method: 'POST', cookie: registered.cookie, body: { body: 'Denied', clientId: 'terms-denied' } })).status, 403);
+  assert.equal((await call('/me', { cookie: registered.cookie })).data.acceptedTermsVersion, 'old');
+  assert.equal((await call('/me', { method: 'DELETE', cookie: registered.cookie, body: { currentPassword: 'incorrect' } })).status, 403);
+  assert.equal((await call('/me', { method: 'DELETE', cookie: registered.cookie, body: { currentPassword: peerPassword } })).status, 204);
+});
 
 test('private meetup feedback enforces access, eligibility and lifecycle at the API', async t => {
   const end = Date.parse('2026-11-01T21:00:00Z');
@@ -345,6 +419,7 @@ test('chat attendance migration preserves existing system events and never sched
   }
   const upgraded = await new DataSource({ type: 'better-sqlite3', database: path, migrations }).initialize();
   try {
+    await upgraded.undoLastMigration(); // Terms
     await upgraded.undoLastMigration(); // Home activity
     await upgraded.undoLastMigration(); // Virtual quick invites
     await upgraded.undoLastMigration(); // Chat quick invites
@@ -459,7 +534,7 @@ async function seedLegacyAdmin(db: import('typeorm').DataSource) {
     [username, await hashPassword(password), username]);
 }
 
-async function start(t: TestContext, database: string, directory?: string, verifierPath?: string, pausePush = false) {
+async function start(t: TestContext, database: string, directory?: string, verifierPath?: string, pausePush = false, acceptTerms = true) {
   const app = await createApp(database, verifierPath);
   let closing: Promise<void> | undefined;
   const close = () => closing ??= app.close();
@@ -485,6 +560,14 @@ async function start(t: TestContext, database: string, directory?: string, verif
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+    if (acceptTerms && path === '/auth/login' && verb === 'POST' && response.status === 204) {
+      const session = response.headers.get('set-cookie')?.split(';')[0];
+      const profile = await fetch(origin + '/api/me', { headers: { ...headers, Cookie: session! } });
+      assert.equal(profile.status, 200, await profile.clone().text());
+      const member = await profile.json() as { id: number };
+      const acceptance = await fetch(origin + '/api/auth/terms', { method: 'POST', headers: { Origin: origin, ...headers, 'Content-Type': 'application/json', Cookie: session! }, body: JSON.stringify({ version: termsVersion, memberId: member.id }) });
+      assert.equal(acceptance.status, 204, await acceptance.text());
+    }
     const type = response.headers.get('content-type')?.split(';', 1)[0];
     const data: unknown = response.status === 204 ? undefined : type === 'text/event-stream' ? response.body
       : type?.startsWith('image/') ? Buffer.from(await response.arrayBuffer()) : await response.json();
@@ -502,7 +585,7 @@ async function start(t: TestContext, database: string, directory?: string, verif
   return call;
 }
 
-async function fixture(t: TestContext, { pausePush = false } = {}) {
+async function fixture(t: TestContext, { pausePush = false, acceptTerms = true } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-api-'));
   const path = join(directory, 'test.sqlite');
   const db = await openDatabase(path);
@@ -511,7 +594,7 @@ async function fixture(t: TestContext, { pausePush = false } = {}) {
   } finally {
     await db.onApplicationShutdown();
   }
-  const call = await start(t, path, directory, undefined, pausePush);
+  const call = await start(t, path, directory, undefined, pausePush, acceptTerms);
   const login = await call('/auth/login', { method: 'POST', body: adminCredentials });
   assert.equal(login.status, 204);
   assert.match(login.headers.get('set-cookie') ?? '', /HttpOnly; SameSite=Lax/i);
@@ -526,7 +609,7 @@ async function invite(call: Call, admin: string | undefined) {
 }
 
 async function register(call: Call, token: string, username: string, displayName?: string) {
-  return call('/auth/register', { method: 'POST', body: { token, username, password: peerPassword, displayName } });
+  return call('/auth/register', { method: 'POST', body: { token, username, password: peerPassword, displayName, termsVersion } });
 }
 
 test('Home shows recent public activity and keeps attendance and personal plans private', async t => {
@@ -2767,6 +2850,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
         ...member, setup_required: 0, setup_step: 0, setup_skipped_free_time: 0, setup_name_pending: 0,
         setup_on_next_open: 0, setup_at_crew_code: 0, last_active_at: null, mention_handle: member.id === 1 ? 'root' : 'alex',
         notification_prompt_at: null, home_time_zone: legacyTimeZone, chat_read_baseline: 1,
+        accepted_terms_version: null, terms_accepted_at: null,
         sobriety_date: null, show_sobriety_date: 1, celebrate_sobriety_milestones: 1, show_meetup_attendance: 1,
       }));
       const expectedMessages = legacyMessages.map(message => ({
@@ -2879,7 +2963,7 @@ test('upgrading chat and released databases applies only their missing migration
   const seriesRelease = [...feedbackRelease, meetupSeries, meetupWelcome, seriesWelcomeNote];
   const seriesAndConnectionRelease = [...feedbackRelease, meetupSeries, meetupWelcome, connectionReminders, seriesWelcomeNote];
   const preVirtualQuickInvites = [...quickInviteRelease, meetupSeries, meetupWelcome, connectionReminders, seriesWelcomeNote, chatQuickInvites];
-  const current = [...preVirtualQuickInvites, 'VirtualQuickInvites1760000000037', 'HomeActivity1760000000038'];
+  const current = [...preVirtualQuickInvites, 'VirtualQuickInvites1760000000037', 'HomeActivity1760000000038', 'MemberTerms1760000000039'];
   const migrations = Object.values(migrationTypes);
   for (const [caseIndex, applied] of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -3321,6 +3405,7 @@ test('invite claims are atomic and directory responses respect profile sharing',
   const { data: me } = await call('/me', { cookie: peer });
   assert.deepEqual(me, {
     id: 2,
+    acceptedTermsVersion: termsVersion,
     displayName: 'Crew member',
     photoUrl: null,
     username: me.username,
@@ -5372,7 +5457,7 @@ test('weekly home zones match in UTC across DST, fixed offsets, and non-hour off
   const newMember = async (username: string, homeTimeZone: string) => {
     const token = await invite(call, admin);
     const response = await call('/auth/register', {
-      method: 'POST', body: { token, username, password: peerPassword, homeTimeZone },
+      method: 'POST', body: { token, username, password: peerPassword, homeTimeZone, termsVersion },
     });
     assert.equal(response.status, 204);
     return response.cookie;
@@ -6137,6 +6222,7 @@ test('a pre-attendance server sees only normal messages and can insert after a p
     const migrated = await new DataSource({ type: 'better-sqlite3', database: path,
       migrations: Object.values(migrationTypes) }).initialize();
     try {
+      await migrated.undoLastMigration(); // Terms
       await migrated.undoLastMigration(); // Home activity
       await migrated.undoLastMigration(); // Virtual quick invites
       await migrated.undoLastMigration(); // Chat quick invites
