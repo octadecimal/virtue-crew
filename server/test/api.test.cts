@@ -119,6 +119,160 @@ const adminCredentials = { username: 'crew-admin', password: 'admin-test-passwor
 const peerPassword = 'peer-test-password';
 const attendanceHeaders = { 'X-Chat-Attendance': '1' };
 
+test('private meetup feedback enforces access, eligibility and lifecycle at the API', async t => {
+  const end = Date.parse('2026-11-01T21:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: end - 1 });
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const add = async (name: string, displayName?: string) => {
+    const { cookie, status } = await register(call, await invite(call, admin), name);
+    assert.equal(status, 204);
+    if (displayName) assert.equal((await call('/me', { method: 'PATCH', cookie, body: { displayName } })).status, 200);
+    return { cookie, id: (await call('/me', { cookie })).data.id };
+  };
+  const organizer = await add('feedback-organizer', 'Meetup Host');
+  const author = await add('feedback-author', 'Hidden Attendee');
+  const peer = await add('feedback-peer');
+  const { data: meetup, status } = await call('/meetups', { method: 'POST', cookie: organizer.cookie,
+    body: { title: 'Library meetup', startDate: '2026-11-01', endDate: '2026-11-03', durationMinutes: 60 } });
+  assert.equal(status, 201);
+  const route = `/meetups/${meetup.id}` as const;
+  const feedback = `${route}/feedback`;
+  const body = { ownerId: author.id, workedWell: '  Private notes <b>in plain text</b>  ', attended: true, proposalVersion: 2 };
+  const save = (cookie: Session = author.cookie, data: unknown = body) => call(feedback, { method: 'POST', cookie, body: data });
+  const edit = (cookie: Session, ownerId: number) => call(feedback, { method: 'PATCH', cookie, body: { ownerId, couldImprove: 'More seats', proposalVersion: 2 } });
+  const remove = (cookie: Session, ownerId: number) => call(feedback, { method: 'DELETE', cookie, body: { ownerId } });
+  const read = (cookie: Session) => call(feedback, { cookie });
+  const db = await openDatabase(path);
+  try {
+    const startAt = end - 60 * minute;
+    assert.equal((await save()).status, 409, 'an unconfirmed meetup never qualifies');
+    await db.run(async sql => {
+      await sql.query('UPDATE meetups SET proposed_start = ?, proposal_version = 2 WHERE id = ?', [startAt, meetup.id]);
+      await sql.query('INSERT INTO meetup_rsvps(meetup_id, member_id, proposal_version, answer) VALUES (?, ?, 1, ?)', [meetup.id, author.id, 'yes']);
+      await sql.query('UPDATE members SET show_meetup_attendance = 0 WHERE id = ?', [author.id]);
+    });
+    assert.equal((await read(null)).status, 401);
+    assert.equal((await save(null)).status, 401);
+    assert.equal((await save()).status, 409, 'a proposed time never qualifies');
+    await db.run(sql => sql.query('UPDATE meetups SET confirmed_start = proposed_start WHERE id = ?', [meetup.id]));
+    assert.equal((await save()).status, 409, 'one millisecond before the end');
+    assert.deepEqual((await read(organizer.cookie)).data, { role: 'pending', retryAfterMs: 1 }, 'fast device clocks can retry at the server end boundary');
+    assert.equal((await read(peer.cookie)).status, 404, 'the pending response is private too');
+    t.mock.timers.setTime(end);
+    assert.equal((await save()).status, 403, 'a stale Yes does not qualify');
+    const rsvp = (answer: string) => db.run(sql => sql.query(
+      'UPDATE meetup_rsvps SET proposal_version = 2, answer = ? WHERE meetup_id = ? AND member_id = ?', [answer, meetup.id, author.id]));
+    await rsvp('no');
+    assert.equal((await save()).status, 403);
+    assert.equal((await save(peer.cookie, { ...body, ownerId: peer.id })).status, 403, 'no RSVP does not qualify');
+    await rsvp('maybe');
+    assert.equal((await save(author.cookie, { ...body, proposalVersion: 1 })).status, 409, 'a form for an older occurrence cannot submit to this one');
+    assert.equal((await save(peer.cookie)).status, 409, 'the signed-in account must match');
+    for (const invalid of [{ attended: undefined }, { attended: false }, { attended: 'true' },
+      { workedWell: '  ' }, { workedWell: 12 }, { workedWell: 'x'.repeat(2001) },
+      { couldImprove: null }, { couldImprove: 'x'.repeat(2001) }, { authorId: peer.id }]) {
+      assert.equal((await save(author.cookie, { ...body, ...invalid })).status, 400);
+    }
+    assert.equal((await save(organizer.cookie, { ...body, ownerId: organizer.id })).status, 403);
+    assert.deepEqual((await read(organizer.cookie)).data, { role: 'organizer', entries: [] });
+    const block = (cookie: Session, ownerId: number, peerId: number, method: 'PUT' | 'DELETE') =>
+      call(`/me/blocks/${peerId}`, { method, cookie, body: { ownerId } });
+    for (const [cookie, ownerId, peerId] of [[organizer.cookie, organizer.id, author.id], [author.cookie, author.id, organizer.id]] as const) {
+      assert.equal((await block(cookie, ownerId, peerId, 'PUT')).status, 204);
+      assert.equal((await save()).status, 403, 'new feedback respects blocks in either direction');
+      assert.equal((await block(cookie, ownerId, peerId, 'DELETE')).status, 204);
+    }
+    const readSideEffects = () => db.run(async sql => Promise.all([
+      sql.query('SELECT * FROM push_jobs ORDER BY id'), sql.query('SELECT * FROM admin_activity ORDER BY id'),
+      sql.query('SELECT * FROM chat_messages ORDER BY id'),
+    ]));
+    assert.equal((await call('/chat/crew/messages', { method: 'POST', cookie: organizer.cookie,
+      body: { meetupId: meetup.id, clientId: 'feedback-privacy-test' } })).status, 201);
+    const sharedPayloads = () => Promise.all([
+      call('/chat/crew/messages', { cookie: peer.cookie }), call('/meetups', { cookie: peer.cookie }),
+      call(route, { cookie: peer.cookie }), call(route, { cookie: admin }),
+    ]).then(results => results.map(result => result.data));
+    const before = await readSideEffects();
+    const sharedBefore = await sharedPayloads();
+    const [created, repeated] = await Promise.all([save(), save()]);
+    assert.equal(created.status, 201, 'a current Maybe qualifies at the exact end');
+    assert.deepEqual(created.data, repeated.data);
+    assert.equal((await save(author.cookie, { ...body, workedWell: 'Second tab draft' })).status, 409);
+    const entry = { authorId: author.id, authorName: 'Hidden Attendee', workedWell: body.workedWell.trim(), couldImprove: '',
+      createdAt: new Date(end).toISOString(), updatedAt: new Date(end).toISOString() };
+    assert.deepEqual((await read(organizer.cookie)).data, { role: 'organizer', entries: [entry] });
+    assert.deepEqual((await read(author.cookie)).data, { role: 'attendee', entry, canWrite: true, blocked: false });
+    assert.equal((await call(feedback, { cookie: organizer.cookie,
+      headers: { 'X-Meetup-Feedback-Member-Id': String(author.id) } })).status, 409);
+    assert.deepEqual(await readSideEffects(), before);
+    assert.deepEqual(await sharedPayloads(), sharedBefore);
+
+    for (const { cookie, id: ownerId } of [peer, { cookie: admin, id: 1 }]) {
+      assert.equal((await read(cookie)).status, 404);
+      assert.equal((await edit(cookie, ownerId)).status, 403);
+      assert.equal((await remove(cookie, ownerId)).status, 404);
+      const detail = await call(route, { cookie });
+      assert.equal(detail.status, 200);
+      assert.equal(detail.data.canManage, ownerId === 1);
+      assert.doesNotMatch(JSON.stringify(detail.data), /feedback|Private notes|Hidden Attendee/i);
+    }
+    assert.equal((await edit(organizer.cookie, organizer.id)).status, 403);
+    assert.equal((await remove(organizer.cookie, organizer.id)).status, 404);
+    const proposal = { start: '2026-11-02T20:00:00Z', proposalVersion: 2, acknowledgeAvailability: true };
+    const proposed = await call(`${route}/proposal`, { method: 'POST', cookie: organizer.cookie, body: proposal });
+    assert.equal(proposed.status, 409);
+    assert.match(errorMessage(proposed.data), /Meet Again/);
+    for (const changes of [{ durationMinutes: 90 }, { startDate: '2026-10-31', endDate: '2026-11-03' }]) {
+      const edited = await call(route, { method: 'PATCH', cookie: organizer.cookie, body: { proposalVersion: 2, ...changes } });
+      assert.equal(edited.status, 409);
+      assert.match(errorMessage(edited.data), /Meet Again/);
+      assert.equal((await call(route, { method: 'PATCH', cookie: admin, body: { proposalVersion: 2, ...changes } })).status, 403);
+    }
+    assert.equal((await call(route, { method: 'PATCH', cookie: organizer.cookie, body: { meetingSpot: 'Library' } })).status, 204);
+    const duplicate = await call('/meetups', { method: 'POST', cookie: organizer.cookie,
+      body: { title: 'Another meetup', startDate: '2026-11-02', endDate: '2026-11-02', durationMinutes: 60 } });
+    assert.equal(duplicate.status, 201);
+    assert.deepEqual(await db.run(sql => sql.query('SELECT meetup_id FROM meetup_feedback')), [{ meetup_id: meetup.id }]);
+
+    t.mock.timers.tick(1000);
+    const beforeEdit = await readSideEffects();
+    assert.equal((await edit(author.cookie, author.id)).status, 200);
+    assert.deepEqual(await readSideEffects(), beforeEdit);
+    const updated = { ...entry, workedWell: '', couldImprove: 'More seats', updatedAt: new Date(end + 1000).toISOString() };
+    assert.deepEqual((await read(organizer.cookie)).data, { role: 'organizer', entries: [updated] });
+    await rsvp('yes');
+    for (const [cookie, ownerId, peerId] of [[organizer.cookie, organizer.id, author.id], [author.cookie, author.id, organizer.id]] as const) {
+      assert.equal((await block(cookie, ownerId, peerId, 'PUT')).status, 204);
+      assert.equal((await edit(author.cookie, author.id)).status, 403);
+      assert.equal((await read(author.cookie)).status, 200);
+      assert.equal((await read(organizer.cookie)).status, 200);
+      const beforeDelete = await readSideEffects();
+      assert.equal((await remove(author.cookie, author.id)).status, 204);
+      assert.deepEqual(await readSideEffects(), beforeDelete);
+      assert.equal((await block(cookie, ownerId, peerId, 'DELETE')).status, 204);
+      assert.equal((await edit(author.cookie, author.id)).status, 404, 'an edit cannot recreate deleted feedback');
+      assert.equal((await save()).status, 201, 'a current Yes qualifies');
+    }
+    await db.run(sql => sql.query('UPDATE members SET active = 0 WHERE id = ?', [author.id]));
+    assert.equal((await read(author.cookie)).status, 401);
+    assert.equal((await edit(author.cookie, author.id)).status, 401);
+    assert.equal((await remove(author.cookie, author.id)).status, 401);
+    assert.equal((await read(organizer.cookie)).status, 200);
+    await db.run(sql => sql.query('INSERT INTO meetup_rsvps(meetup_id, member_id, proposal_version, answer) VALUES (?, ?, 2, ?)', [meetup.id, peer.id, 'yes']));
+    assert.deepEqual((await read(peer.cookie)).data, { role: 'attendee', entry: null, canWrite: true, blocked: false });
+    await db.run(sql => sql.query('UPDATE members SET active = 1 WHERE id = ?', [author.id]));
+    assert.equal((await call('/me', { method: 'DELETE', cookie: author.cookie, body: { currentPassword: peerPassword } })).status, 204);
+    assert.deepEqual((await read(organizer.cookie)).data, { role: 'organizer', entries: [] });
+    assert.equal((await save(peer.cookie, { ...body, ownerId: peer.id, couldImprove: 'x'.repeat(2000) })).status, 201);
+    assert.equal((await call(route, { method: 'DELETE', cookie: organizer.cookie })).status, 204);
+    assert.equal((await read(organizer.cookie)).status, 404);
+    assert.equal((await save(peer.cookie, { ...body, ownerId: peer.id })).status, 404);
+    assert.deepEqual(await db.run(sql => sql.query('SELECT * FROM meetup_feedback')), []);
+  } finally {
+    await db.onApplicationShutdown();
+  }
+});
+
 test('meetup attendance migration enables names for existing members and defaults new members on', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'virtue-attendance-migration-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -184,8 +338,10 @@ test('chat attendance migration preserves existing system events and never sched
   const upgraded = await new DataSource({ type: 'better-sqlite3', database: path, migrations }).initialize();
   try {
     await upgraded.undoLastMigration(); // Connection reminders
+    await upgraded.undoLastMigration(); // Meetup feedback
+    assert.deepEqual(await upgraded.query("SELECT name FROM sqlite_schema WHERE name = 'meetup_feedback'"), []);
     await upgraded.undoLastMigration(); // Activity ideas
-    await upgraded.undoLastMigration();
+    await upgraded.undoLastMigration(); // Chat attendance notices
     assert.deepEqual(await upgraded.query(chat), before);
     assert.deepEqual(await upgraded.query('SELECT answer FROM meetup_rsvps'), [{ answer: 'yes' }]);
     assert.deepEqual(await upgraded.query('SELECT member_id, start, end FROM member_availability_exceptions'),
@@ -1517,8 +1673,11 @@ test('upgrading chat and released databases applies only their missing migration
   const availabilityRelease = [...privacyRelease, 'MemberAvailabilityExceptions1760000000032'];
   const attendanceRelease = [...availabilityRelease, 'ChatAttendanceNotices1760000000033'];
   const activityIdeas = 'ActivityIdeas1760000000034';
+  const meetupFeedback = 'MeetupFeedback1760000000034';
+  const connectionReminders = 'ConnectionReminders1760000000035';
   const activityIdeasRelease = [...attendanceRelease, activityIdeas];
-  const current = [...activityIdeasRelease, 'ConnectionReminders1760000000035'];
+  const feedbackRelease = [...activityIdeasRelease, meetupFeedback];
+  const current = [...feedbackRelease, connectionReminders];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -1527,7 +1686,9 @@ test('upgrading chat and released databases applies only their missing migration
     recent, scheduleRelease, chatRepliesRelease, preview, deviceCheckinRelease, masterRelease, featurePreview,
     boundariesRelease, timingRelease, announcementRelease, androidPreview, androidTiming, androidRelease,
     pollsRelease, pollVisibilityRelease, pollsAndAnnouncementsRelease, combinedRelease, sobrietyRelease,
-    privacyRelease, availabilityRelease, attendanceRelease, activityIdeasRelease, current,
+    privacyRelease, availabilityRelease, attendanceRelease,
+    activityIdeasRelease, [...attendanceRelease, meetupFeedback], feedbackRelease,
+    [...activityIdeasRelease, connectionReminders], current,
     [...activityRelease, legacyReminders]]) {
     const missing = current.filter(name => !applied.includes(name));
     const hasLegacyReminders = applied.includes(legacyReminders);
@@ -1562,8 +1723,14 @@ test('upgrading chat and released databases applies only their missing migration
       }
       if (applied.includes(scheduleTimeZones)) await branch.query("UPDATE meetups SET planning_time_zone = 'Asia/Tokyo'");
       if (hasLegacyReminders) await branch.query("INSERT INTO member_reminders(id, member_id, kind) VALUES (42, 1, 'schedule')");
-      if (applied.includes(activityIdeas)) await branch.query(
-        "INSERT INTO activity_ideas(author_id, title, created_at, expires_at) VALUES (1, 'Existing idea', 1, 2)");
+      if (applied.includes(activityIdeas)) {
+        await branch.query(`INSERT INTO activity_ideas(id, author_id, title, created_at, expires_at)
+          VALUES (1, 1, 'Saved idea', 1, 2)`);
+        await branch.query('INSERT INTO activity_idea_interests VALUES (1, 1)');
+      }
+      if (applied.includes(meetupFeedback)) {
+        await branch.query(`INSERT INTO meetup_feedback VALUES (1, 1, 'Saved feedback', '', 1, 2)`);
+      }
     } finally {
       await branch.destroy();
     }
@@ -1593,8 +1760,6 @@ test('upgrading chat and released databases applies only their missing migration
         }]);
         assert.deepEqual(await db.query('SELECT id, member_id, kind FROM member_reminders'),
           hasLegacyReminders ? [{ id: 42, member_id: 1, kind: 'schedule' }] : []);
-        assert.deepEqual(await db.query('SELECT author_id, title FROM activity_ideas'),
-          applied.includes(activityIdeas) ? [{ author_id: 1, title: 'Existing idea' }] : []);
         assert.deepEqual(await db.query('SELECT body, deleted_at, deleted_by_name, kind FROM chat_messages'), [applied.includes(chat)
           ? { body: '', deleted_at: 2, deleted_by_name: 'Member', kind: 'message' }
           : { body: 'Message', deleted_at: null, deleted_by_name: null, kind: 'message' }]);
@@ -1605,6 +1770,14 @@ test('upgrading chat and released databases applies only their missing migration
         assert.deepEqual(await db.query('SELECT last_active_at FROM members'),
           [{ last_active_at: applied.includes(lastActive) ? 123 : null }]);
         assert.deepEqual(await db.query('SELECT id FROM admin_activity'), []);
+        assert.deepEqual(await db.query('SELECT id, author_id, title FROM activity_ideas'),
+          applied.includes(activityIdeas) ? [{ id: 1, author_id: 1, title: 'Saved idea' }] : []);
+        assert.deepEqual(await db.query('SELECT * FROM activity_idea_interests'),
+          applied.includes(activityIdeas) ? [{ idea_id: 1, member_id: 1 }] : []);
+        assert.deepEqual(await db.query('SELECT * FROM meetup_feedback'), applied.includes(meetupFeedback) ? [
+          { meetup_id: 1, author_id: 1, worked_well: 'Saved feedback', could_improve: '', created_at: 1, updated_at: 2 },
+        ] : []);
+        assert.deepEqual(await db.query('PRAGMA foreign_key_check'), []);
       });
     } finally {
       await upgraded.onApplicationShutdown();
@@ -4710,8 +4883,9 @@ test('a pre-attendance server sees only normal messages and can insert after a p
       migrations: Object.values(migrationTypes) }).initialize();
     try {
       await migrated.undoLastMigration(); // Connection reminders
+      await migrated.undoLastMigration(); // Meetup feedback
       await migrated.undoLastMigration(); // Activity ideas
-      await migrated.undoLastMigration();
+      await migrated.undoLastMigration(); // Chat attendance notices
       assert.deepEqual(await migrated.query('SELECT id, body FROM chat_messages'), [{ id: message.id, body: 'Hello' }]);
       assert.deepEqual(await migrated.query('SELECT answer FROM meetup_rsvps'), [{ answer: 'yes' }]);
       assert.deepEqual(await migrated.query("SELECT name FROM sqlite_master WHERE name = 'chat_attendance_notices'"), []);
