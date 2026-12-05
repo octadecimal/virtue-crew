@@ -1153,6 +1153,8 @@ export class MeetupFeedback1760000000034 implements MigrationInterface {
   }
 }
 
+export { SpontaneousInvitations1760000000034 } from './migrations/spontaneous';
+
 export class MeetupSeries1760000000034 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query(`CREATE TABLE meetup_series (
@@ -1249,5 +1251,15 @@ export class MeetupSeriesWelcomeNote1760000000036 implements MigrationInterface 
 
   async down(db: QueryRunner) {
     await db.query('ALTER TABLE meetup_series DROP COLUMN welcome_note');
+  }
+}
+
+export class ChatQuickInvites1760000000036 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_messages ADD COLUMN shared_spontaneous_id INTEGER');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_messages DROP COLUMN shared_spontaneous_id');
   }
 }

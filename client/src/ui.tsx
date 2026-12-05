@@ -243,7 +243,8 @@ export function ConfirmAction({
       if (open) setContainer(trigger.current?.closest('dialog') ?? undefined);
     }}>
       <AlertDialog.Trigger asChild>
-        <Button ref={trigger} variant={variant} disabled={disabled || action.pending} pending={pending} aria-label={triggerLabel}>{children}</Button>
+        <Button ref={trigger} variant={variant} disabled={disabled || action.pending} pending={pending}
+          aria-label={triggerLabel} title={triggerLabel}>{children}</Button>
       </AlertDialog.Trigger>
       <AlertDialog.Portal container={container}>
         <AlertDialog.Overlay className="dialog-overlay" />

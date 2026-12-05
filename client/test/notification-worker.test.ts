@@ -86,6 +86,15 @@ test('the notification worker displays and opens only the signed-in account’s 
     await click(notification.data);
   }
   assert.deepEqual(opened.slice(4), [`${origin}/`, `${origin}/`]);
+  status = 200;
+  offline = false;
+  session = 3;
+  const spontaneous = '/meetups/anyone-free/42';
+  await deliver('push', { data: { json: () => ({ ...payload, url: spontaneous }) } });
+  await deliver('push', { data: { json: () => ({ ...payload, url: '/meetups/anyone-free/new' }) } });
+  assert.equal(displayed.length, 7);
+  await click(displayed[6].data);
+  assert.equal(opened.at(-1), `${origin}${spontaneous}`);
   for (const notification of displayed) {
     assert.equal(notification.icon, '/icons/virtue-crew-starburst-192.png');
     assert.equal(notification.badge, '/icons/virtue-crew-badge-96.png');
