@@ -243,7 +243,10 @@ test('meetup attending lists expose only sanitized names for the organizer and a
     const viewer = (await register(call, await invite(call, admin), 'attendance-viewer')).cookie;
     assert.equal(Object.hasOwn(await summary(viewer), 'rsvpTally'), false);
     await db.run(sql => sql.query('UPDATE meetups SET confirmed_start = proposed_start WHERE id = ?', [meetup.id]));
-    assert.equal(Object.hasOwn(await summary(admin), 'rsvpTally'), false);
+    const confirmedSummary = await summary(admin);
+    assert.deepEqual('rsvpTally' in confirmedSummary ? confirmedSummary.rsvpTally : undefined,
+      { canMakeIt: 2, maybe: 1, cantMakeIt: 1 });
+    assert.equal(Object.hasOwn(await summary(viewer), 'rsvpTally'), false);
     assert.deepEqual(await attending(), { yes: [{ displayName: 'Crew member' }, { displayName: 'Crew member' }, { id: 2, displayName: 'Zulu' }], maybe: [{ displayName: 'Crew member' }], no: [{ displayName: 'Crew member' }] });
     const visible = (await call(path, { cookie: viewer })).data;
     assert.deepEqual(visible.attendees, await attending());
@@ -488,6 +491,24 @@ test('meetup push follows the invitation, votes, confirmation, and reminder life
   assert.deepEqual((await inCategory('reminder')).map(row => [row.member_id, row.deliver_at, row.payload.url]),
     [[1, Date.parse(second) - 3_600_000, meetup], [2, Date.parse(second) - 3_600_000, meetup]]);
   assert.doesNotMatch(JSON.stringify(await jobs()), /Private notes/);
+
+  assert.equal((await vote(silent, 'yes', 2)).status, 204);
+  assert.deepEqual((await inCategory('reminder')).map(row => [row.member_id, row.deliver_at]),
+    [[1, Date.parse(second) - 3_600_000], [2, Date.parse(second) - 3_600_000], [4, Date.parse(second) - 3_600_000]]);
+  assert.equal((await vote(silent, 'maybe', 2)).status, 204);
+  assert.deepEqual(await recipients('reminder'), [1, 2, 4]);
+  assert.equal((await vote(silent, 'no', 2)).status, 204);
+  assert.deepEqual(await recipients('reminder'), [1, 2]);
+  assert.equal((await vote(silent, 'maybe', 2)).status, 204);
+  assert.equal((await vote(silent, null, 2)).status, 204);
+  assert.deepEqual(await recipients('reminder'), [1, 2]);
+
+  const beforeReminder = Date.now();
+  t.mock.timers.setTime(Date.parse(second) - 30 * 60_000);
+  assert.equal((await vote(silent, 'yes', 2)).status, 204);
+  assert.deepEqual(await recipients('reminder'), [1, 2]);
+  assert.equal((await vote(silent, null, 2)).status, 204);
+  t.mock.timers.setTime(beforeReminder);
 
   assert.equal((await write(meetup, admin, { meetingSpot: 'West entrance' }, 'PATCH')).status, 204);
   assert.deepEqual(await recipients('confirmed'), [2, 4]);
@@ -3024,6 +3045,9 @@ test('meetup proposals collect fresh editable RSVPs and reject stale or unauthor
   assert.equal(neutral.proposedStart, null);
   assert.equal(neutral.rsvp, null);
   assert.deepEqual(neutral.suggestions, []);
+  assert.equal((await call(`${path}/rsvp`, {
+    method: 'POST', cookie: yes, body: { answer: 'yes', proposalVersion: 0 },
+  })).status, 409);
 
   const first = '2026-11-01T19:00:00.000Z';
   const second = '2026-11-01T20:00:00.000Z';
@@ -3101,11 +3125,43 @@ test('meetup proposals collect fresh editable RSVPs and reject stale or unauthor
   const now = Date.now();
   t.mock.timers.setTime(Date.parse(second));
   assert.equal((await confirm(admin, 2)).status, 400);
+  assert.equal((await respond(yes, 'yes', 2)).status, 409);
   t.mock.timers.setTime(now);
   assert.equal((await saveOrganizer([])).status, 204);
   assert.equal((await confirm(admin, 2)).status, 204);
-  assert.equal((await respond(yes, null, 2)).status, 409);
   assert.equal((await call(path, { cookie: maybe })).data.confirmedStart, replaced.proposedStart);
+  assert.equal((await respond(yes, 'yes', 1)).status, 409);
+  assert.equal((await respond(admin, 'yes', 2)).status, 403);
+  assert.equal((await respond(maybe, 'yes', 2)).status, 204);
+  assert.equal(required(await listEntry(maybe)).rsvp, 'yes');
+  assert.deepEqual(required(await listEntry(admin)).rsvpTally, { canMakeIt: 1, maybe: 1, cantMakeIt: 0 });
+  assert.equal((await respond(maybe, 'no', 2)).status, 204);
+  assert.equal((await respond(maybe, null, 2)).status, 204);
+  assert.equal((await call(path, { cookie: maybe })).data.rsvp, null);
+  t.mock.timers.setTime(Date.parse(second) - 1);
+  assert.equal((await respond(maybe, 'yes', 2)).status, 204);
+  t.mock.timers.setTime(Date.parse(second));
+  assert.equal((await respond(maybe, 'no', 2)).status, 409);
+  t.mock.timers.setTime(Date.parse(second) + 1);
+  assert.equal((await respond(maybe, null, 2)).status, 409);
+  assert.equal((await call(path, { cookie: maybe })).data.rsvp, 'yes');
+});
+
+test('RSVPs work for future legacy meetups with only a confirmed time', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-31T18:00:00.000Z') });
+  const { call, admin, path } = await fixture(t);
+  const { cookie } = await register(call, await invite(call, admin), 'legacy-rsvp');
+  const db = await openDatabase(path);
+  try {
+    await db.run(sql => sql.query(`
+      INSERT INTO meetups(id, title, organizer_id, start_date, end_date, duration_minutes, confirmed_start)
+      VALUES (1, 'Legacy coffee', 1, '2026-11-01', '2026-11-01', 60, ?)
+    `, [Date.parse('2026-11-01T20:00:00Z')]));
+  } finally {
+    await db.onApplicationShutdown();
+  }
+  assert.equal((await call('/meetups/1/rsvp', { method: 'POST', cookie, body: { answer: 'yes', proposalVersion: 0 } })).status, 204);
+  assert.equal((await call('/meetups', { cookie })).data[0].rsvp, 'yes');
 });
 
 test('meetup rescheduling previews and retains only full-duration same-planning-day Yes replies', async t => {
@@ -4550,6 +4606,7 @@ test('Crew Chat attendance notices follow current Yes replies and profile visibi
   assert.equal(created.status, 201);
   const meetupId = created.data.id;
   const meetup = `/meetups/${meetupId}` as const;
+  assert.equal((await call(`${meetup}/confirm`, { method: 'POST', cookie: admin, body: { proposalVersion: 1 } })).status, 204);
   const crew = '/chat/crew/messages' as const;
   const history = async (client = call) => (await client(crew, { cookie: admin, headers: attendanceHeaders })).data
     .filter(row => row.kind === 'meetup-attendance');

@@ -1123,6 +1123,8 @@ app('Meetups prioritizes unanswered proposals and separates history at the meetu
   for (const title of ['Later meetup', 'In progress', 'Already declined', 'My proposal', 'Still Friday in Pacific']) {
     await expect(region('Upcoming Meetups').getByRole('link', { name: new RegExp(title) })).toBeVisible();
   }
+  await expect(region('Upcoming Meetups').getByRole('group', { name: 'Reply to Later meetup' })).toBeVisible();
+  await expect(region('Upcoming Meetups').getByRole('group', { name: 'Reply to In progress' })).toHaveCount(0);
   await expect(region('Meetup History').getByRole('link')).toHaveCount(3);
   await expect(region('Meetup History').getByRole('link', { name: /Just finished.*Completed/ })).toBeVisible();
   await expect(region('Meetup History').getByRole('link', { name: /Over in Tokyo.*Expired/ })).toBeVisible();
@@ -1779,10 +1781,34 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
 
   await expect(await context.request.post(`${api}/meetups/${id}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
   await expect(cards.last()).toContainText('Confirmed');
-  await expect(replies).toHaveCount(0);
-  await expect(totals).toHaveCount(0);
+  await expectReply(null);
+  await expectTotals(0, 0, 0);
+  await option(0, 'Maybe').click();
+  await expectReply('Maybe');
+  await expectTotals(0, 1, 0);
   await cards.last().click();
   await expect(member).toHaveURL(`${origin}/meetups/${id}`);
+  const confirmedReply = member.getByRole('group', { name: 'Can you make it?' });
+  const maybeReply = confirmedReply.getByRole('button', { name: 'Maybe', exact: true });
+  await expect(maybeReply).toHaveAttribute('aria-pressed', 'true');
+  await maybeReply.click();
+  await expect(maybeReply).toHaveAttribute('aria-pressed', 'false');
+  await expectTotals(0, 0, 0);
+
+  const startTime = Date.parse(start);
+  await member.clock.install({ time: new Date(startTime - 60_000) });
+  await member.clock.pauseAt(new Date(startTime - 1000));
+  await member.reload();
+  await details.goto(`${origin}/chat`);
+  const confirmedChatReply = details.getByRole('group', { name: `Reply to ${title}` });
+  await expect(confirmedReply).toBeVisible();
+  await expect(confirmedChatReply).toHaveCount(2);
+  await member.clock.runFor(999);
+  await expect(confirmedReply).toBeVisible();
+  await expect(confirmedChatReply).toHaveCount(2);
+  await member.clock.runFor(1);
+  await expect(confirmedReply).toHaveCount(0);
+  await expect(confirmedChatReply).toHaveCount(0);
 });
 
 withApp('chat keeps messages unread while a modal covers the timeline', async ({ app, page, context, appBrowser: browser }) => {

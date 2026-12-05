@@ -11,7 +11,7 @@ import type { AppContext, BlockState, CrewMember, Member, SetMember } from './ap
 import { BioReminder } from './bio-reminder';
 import { ChatMessageBody, ChatMessagePreview } from './chat-message-body';
 import { CrewProfileDialog } from './crew-profile';
-import { canReplyToProposal, meetupHistoryStatus, RsvpControls, RsvpTotals, useMeetupEvents, type MeetupResource, type MeetupSummary } from './meetups';
+import { canReplyToMeetup, meetupHistoryStatus, RsvpControls, RsvpTotals, useMeetupEvents, useMeetupNow, type MeetupResource, type MeetupSummary } from './meetups';
 import { ModerationReason, reportEvidence } from './moderation';
 import { pushUnavailable } from './notifications';
 import { useReminderDismissal } from './reminders';
@@ -985,6 +985,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const notify = useCallback(() => updates.dispatchEvent(new Event(changeEvent)), [changeEvent, updates]);
   const showMeetups = verified && Boolean(messages?.some(row => !row.kind && row.meetupId !== undefined));
   const meetups = useResource<MeetupSummary[]>(showMeetups ? '/meetups' : null, api);
+  const meetupNow = useMeetupNow(meetups.data);
   const meetupReplyPending = useHookstate<Record<number, boolean | undefined>>({});
   const refreshMeetups = meetups.refresh;
   useMeetupEvents(refreshMeetups, viewerId, undefined, showMeetups);
@@ -1470,7 +1471,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                   ) : (
                     <ChatMessage rowRef={index === 0 ? oldest : undefined}
                       message={message} photo={photos.get(message.senderId)} viewerId={viewerId} isAdmin={isAdmin}
-                      meetupCard={message.meetupId === undefined ? undefined : <ChatMeetupCard viewerId={viewerId} resource={meetups}
+                      meetupCard={message.meetupId === undefined ? undefined : <ChatMeetupCard viewerId={viewerId} resource={meetups} now={meetupNow}
                         meetup={meetups.error ? undefined : meetupCards.get(message.meetupId)} loading={showMeetups && !meetups.data && !meetups.error}
                         replyPending={meetupReplyPending.nested(message.meetupId)} />}
                       global={!peerId} canPost={canPost}
@@ -1526,14 +1527,14 @@ function chatMeetupTime(meetup: MeetupSummary, { showZone = true } = {}) {
 
 const chatRsvpMessages = { yes: 'You’re going.', maybe: 'You might go.', no: 'You’re not going.' };
 
-function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending }: {
-  meetup?: MeetupSummary; loading: boolean; viewerId: number; resource: MeetupResource; replyPending: State<boolean | undefined>;
+function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now }: {
+  meetup?: MeetupSummary; loading: boolean; viewerId: number; resource: MeetupResource; replyPending: State<boolean | undefined>; now: number;
 }) {
   const { showSaveSuccess } = useOutletContext<ChatContext>();
   const details = useId();
   if (!meetup) return <div className="chat-meetup-card">{loading ? 'Loading meetup…' : 'Meetup unavailable'}</div>;
-  const upcoming = !meetupHistoryStatus(meetup, Date.now());
-  const canReply = upcoming && canReplyToProposal(meetup, viewerId);
+  const upcoming = !meetupHistoryStatus(meetup, now);
+  const canReply = canReplyToMeetup(meetup, viewerId, now);
   const tally = upcoming && meetup.organizerId === viewerId && meetup.rsvpTally;
   return (
     <div className="chat-meetup-card">

@@ -423,14 +423,16 @@ export class MeetupController implements OnModuleDestroy {
         FROM meetups m JOIN members organizer ON organizer.id = m.organizer_id
         LEFT JOIN meetup_rsvps r ON r.meetup_id = m.id AND r.member_id = ?
           AND r.member_id <> m.organizer_id AND r.proposal_version = m.proposal_version
-          AND m.confirmed_start IS NULL AND m.proposed_start IS NOT NULL
+          AND COALESCE(m.confirmed_start, m.proposed_start) IS NOT NULL
         ORDER BY m.start_date, m.id
       `, [member.id]);
       const fits = await proposalScheduleFits(db, member, rows.flatMap(row => inviteeProposal(row, member.id)));
       const now = Date.now();
-      const proposals = rows.filter(row => row.organizer_id === member.id && row.confirmed_start === null &&
-        row.proposed_start !== null && row.proposed_start + row.duration_minutes * minute > now);
-      const counts = await organizerRsvpCounts(db, member.id, proposals.map(row => row.id));
+      const scheduled = rows.filter(row => {
+        const start = row.confirmed_start ?? row.proposed_start;
+        return row.organizer_id === member.id && start !== null && start + row.duration_minutes * minute > now;
+      });
+      const counts = await organizerRsvpCounts(db, member.id, scheduled.map(row => row.id));
       return rows.map(row => {
         const tally = counts.get(row.id);
         return { ...meetupSummary(row), rsvp: row.rsvp, proposalFitsSchedule: fits.get(row.id) ?? null,
@@ -780,11 +782,15 @@ export class MeetupController implements OnModuleDestroy {
     const updated = await this.accounts.asMember(request, async (db, member) => {
       const meetup = await findMeetup(db, meetupId);
       if (meetup.organizer_id === member.id) throw new ForbiddenException('The organizer does not RSVP.');
-      requirePending(meetup);
       const body = object(raw);
       const version = proposalVersion(body.proposalVersion);
-      if (meetup.proposed_start === null || meetup.proposal_version !== version) {
+      const start = meetup.confirmed_start ?? meetup.proposed_start;
+      if (start === null || meetup.proposal_version !== version) {
         throw new ConflictException('The proposed time changed. Refresh and try again.');
+      }
+      const now = Date.now();
+      if (start <= now) {
+        throw new ConflictException('This meetup time has already started.');
       }
       if (body.answer !== null && !['yes', 'maybe', 'no'].includes(body.answer as string)) {
         throw new BadRequestException('Answer must be yes, maybe, no, or null.');
@@ -798,11 +804,24 @@ export class MeetupController implements OnModuleDestroy {
           chat_notice_due_at = excluded.chat_notice_due_at
           WHERE meetup_rsvps.proposal_version IS NOT excluded.proposal_version OR meetup_rsvps.answer IS NOT excluded.answer
         RETURNING member_id
-      `, [meetup.id, version, member.id, body.answer, body.answer === 'yes' ? Date.now() + 10_000 : null]);
+      `, [meetup.id, version, member.id, body.answer, body.answer === 'yes' ? now + 10_000 : null]);
       if (!changed) return;
+      const tag = meetupTag(meetup.id);
+      const url = `/meetups/${meetup.id}`;
+      if (meetup.confirmed_start !== null) {
+        const deliverAt = meetup.confirmed_start - 60 * minute;
+        if (body.answer === 'no' || body.answer === null) {
+          await db.query("DELETE FROM push_jobs WHERE category = 'reminder' AND tag = ? AND member_id = ?", [tag, member.id]);
+        } else if (deliverAt > now) {
+          const time = formatMeetupTime(meetup.confirmed_start, meetup.planning_time_zone);
+          await queueNotification(db, member.id, 'reminder', {
+            title: 'Meetup reminder', body: `${meetup.title} starts at ${time}.`, url, tag,
+          }, deliverAt);
+        }
+      }
       await queueNotification(db, meetup.organizer_id, 'rsvp', {
         title: 'Meetup RSVP activity', body: `There are new or updated replies for ${meetup.title}.`,
-        url: `/meetups/${meetup.id}`, tag: meetupTag(meetup.id),
+        url, tag,
       });
       return { id: meetup.id, organizerId: meetup.organizer_id, hadNotice };
     }, { transaction: true });
