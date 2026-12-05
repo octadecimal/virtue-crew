@@ -1,6 +1,6 @@
 import { useHookstate } from '@hookstate/core';
 import { App as AndroidApp } from '@capacitor/app';
-import { CalendarDays, Clock, MessageCircle, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
+import { CalendarDays, ChevronRight, Clock, MessageCircle, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext, useParams } from 'react-router-dom';
@@ -427,10 +427,7 @@ function CrewDirectory() {
         : (
         <>
           <div className="crew-summary">
-            <div>
-              <strong>{data.filter((person) => person.availableToChat).length} available to call</strong>
-              <p className="hint mt-1">Based on shared availability</p>
-            </div>
+            <strong><span className="dot" aria-hidden="true" />{data.filter((person) => person.availableToChat).length} available to call</strong>
             <span className="hint whitespace-nowrap">{memberCount(data.length)}</span>
           </div>
           <ul className="crew-directory">
@@ -438,11 +435,12 @@ function CrewDirectory() {
               <li className="panel crew-member" key={person.id}>
                 <div className="member-heading">
                   <Avatar displayName={person.displayName} photoUrl={person.photoUrl} lazy />
-                  <h2 className="break-words text-sm">
-                    <Link className="text-link" to={`/crew/${person.id}`} title={person.displayName}>{person.displayName}</Link>
+                  <h2>
+                    <Link className="crew-member-link" to={`/crew/${person.id}`}>{person.displayName}</Link>
                     {person.id === member.id && <span className="hint ml-1.5 font-normal">You</span>}
                   </h2>
                 </div>
+                <ChevronRight className="crew-member-chevron" size={18} aria-hidden="true" />
                 <CrewContact person={person} directory />
               </li>
             ))}

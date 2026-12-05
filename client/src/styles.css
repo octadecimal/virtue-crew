@@ -1113,11 +1113,57 @@
   }
 
   .crew-summary {
-    @apply mb-4 flex items-center justify-between gap-3 rounded-xl bg-secondary px-4 py-3.5;
+    @apply mb-4 flex items-center justify-between gap-3 rounded-xl bg-secondary px-4 py-3 text-sm;
   }
 
   .crew-directory {
-    @apply grid grid-cols-2 gap-2.5;
+    @apply grid grid-cols-2 gap-[12px];
+  }
+
+  .panel.crew-member {
+    @apply relative isolate flex flex-col gap-[12px] p-[16px];
+  }
+
+  .crew-member:has(.crew-member-link:hover) {
+    @apply border-primary/50;
+  }
+
+  .crew-member .member-heading {
+    @apply gap-[12px] pr-6;
+  }
+
+  .crew-member .avatar {
+    @apply size-[44px];
+  }
+
+  .crew-member h2 {
+    @apply min-w-0 text-[16px] font-semibold;
+    overflow-wrap: anywhere;
+  }
+
+  .crew-member-link::after {
+    @apply absolute inset-0 z-10 rounded-xl content-[''];
+  }
+
+  .crew-member-link:focus-visible {
+    @apply outline-none;
+  }
+
+  .crew-member-link:focus-visible::after {
+    @apply outline outline-2 outline-offset-2 outline-ring;
+  }
+
+  .crew-member-chevron {
+    @apply absolute right-[16px] top-[16px] text-muted;
+  }
+
+  .crew-member-availability {
+    @apply self-start rounded-full bg-success/10 px-2.5 py-1 text-[12px] font-semibold text-success;
+  }
+
+  .crew-contact-link {
+    @apply relative z-20 flex min-h-[44px] items-center gap-2.5 rounded-md bg-secondary px-3 py-2 text-[14px] hover:text-primary;
+    overflow-wrap: anywhere;
   }
 
   .member-heading {
@@ -1205,28 +1251,6 @@
 
   .text-link {
     @apply underline decoration-input underline-offset-4 hover:text-primary;
-  }
-
-  .phone-link, .email-link {
-    @apply mt-1 min-h-11 break-all;
-    font-size: 13px;
-  }
-
-  .phone-link {
-    @apply inline-flex items-center;
-  }
-
-  .email-link {
-    @apply col-span-full block w-fit max-w-full py-3;
-  }
-
-  .crew-contact-icon {
-    @apply hidden;
-  }
-
-  .chat-status {
-    @apply flex min-h-5 items-center;
-    font-size: 10px;
   }
 
   .dot {
@@ -1953,58 +1977,6 @@
 
   .save-toast.above-bottom-actions {
     bottom: calc(61px + 4.5rem + env(safe-area-inset-bottom, 0px));
-  }
-
-  .phone-link, .email-link {
-    @apply m-0 text-xs;
-  }
-
-  .crew-directory {
-    gap: 8px;
-  }
-
-  .crew-member {
-    @apply grid min-w-0 auto-rows-[30px] grid-cols-[minmax(0,1fr)_auto] grid-rows-[38px] gap-x-2 rounded-[14px];
-    padding: 12px 16px;
-  }
-
-  .crew-member .member-heading {
-    @apply col-start-1 row-start-1 gap-[10px];
-  }
-
-  .crew-member .avatar {
-    @apply size-[32px];
-  }
-
-  .crew-member h2 {
-    @apply flex min-w-0 items-baseline;
-    font-size: 16px;
-  }
-
-  .crew-member h2 a, .crew-member .email-link > span {
-    @apply truncate;
-  }
-
-  .crew-member .email-link > span {
-    line-height: 20px;
-  }
-
-  .crew-member > .chat-status {
-    @apply col-start-2 row-start-1 whitespace-nowrap;
-    font-size: 12px;
-  }
-
-  .crew-member > :is(.phone-link, .email-link) {
-    @apply col-span-full flex min-h-0 w-full items-center gap-[10px] py-0 pl-[9px];
-    font-size: 13px;
-  }
-
-  .crew-member > a.text-link {
-    font-size: 15px;
-  }
-
-  .crew-member .crew-contact-icon {
-    @apply block shrink-0;
   }
 
   .invite-create, .copy-row {

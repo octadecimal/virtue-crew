@@ -5517,7 +5517,7 @@ app('mobile Crew cards fit shared contact details and call availability without 
           })).toBeOK();
           await viewer.goto(`${app.origin}/crew`);
           await expect(name).toBeVisible();
-          await expect(card.locator('.avatar')).toHaveCSS('width', '32px');
+          await expect(card.locator('.avatar')).toHaveCSS('width', '44px');
           if (shareChat) await expect(callBadge).toBeVisible();
           else await expect(callBadge).toHaveCount(0);
 
@@ -5528,6 +5528,8 @@ app('mobile Crew cards fit shared contact details and call availability without 
           if (phoneAudience === 'everyone' && emailAudience === 'everyone') {
             const phoneBox = await boundingBox(phoneRow);
             const emailBox = await boundingBox(emailRow);
+            expect(phoneBox.height).toBeGreaterThanOrEqual(44);
+            expect(emailBox.height).toBeGreaterThanOrEqual(44);
             expect(phoneBox.y + phoneBox.height).toBeLessThanOrEqual(emailBox.y);
             expect(emailBox.x).toBe(phoneBox.x);
             expect(emailBox.width).toBe(phoneBox.width);
@@ -6811,7 +6813,7 @@ app('profile email can be shared with Crew, hidden, and cleared', async ({ app, 
   await expect(email).toBeEmpty();
 });
 
-app('a Crew name opens a members-only page with their introduction and shared contact links', async ({ app, page }) => {
+app('a Crew card opens a members-only page with their introduction and shared contact links', async ({ app, page }) => {
   await page.goto(`${app.origin}/crew/1`);
   await signIn(page, username);
   await expect(page).toHaveURL(`${app.origin}/crew/1`);
@@ -6836,7 +6838,31 @@ app('a Crew name opens a members-only page with their introduction and shared co
   await expect(saved).toBeVisible();
 
   await page.getByRole('link', { name: 'Crew', exact: true }).filter({ visible: true }).click();
-  await page.getByRole('link', { name: 'Crew Member', exact: true }).click();
+  const profile = page.getByRole('link', { name: 'Crew Member', exact: true });
+  const card = page.getByRole('listitem').filter({ has: profile });
+  for (const width of [320, 1024]) {
+    await page.setViewportSize({ width, height: 800 });
+    await card.click({ position: { x: 8, y: 8 } });
+    await expect(page).toHaveURL(`${app.origin}/crew/1`);
+    await page.getByRole('link', { name: 'Back to Crew' }).click();
+    await expect(card).toBeVisible();
+
+    await card.evaluate(element => {
+      element.addEventListener('click', event => {
+        const anchor = (event.target as Element).closest('a');
+        if (!anchor || !['tel:', 'mailto:'].includes(anchor.protocol)) return;
+        event.preventDefault();
+        element.dataset.clickedContact = anchor.getAttribute('href')!;
+      });
+    });
+    await card.getByRole('link', { name: '415-555-0106' }).click();
+    await expect(card).toHaveAttribute('data-clicked-contact', 'tel:+14155550106');
+    await card.getByRole('link', { name: 'crew.member@example.com' }).click();
+    await expect(card).toHaveAttribute('data-clicked-contact', 'mailto:crew.member@example.com');
+    await expect(page).toHaveURL(`${app.origin}/crew`);
+  }
+  await profile.focus();
+  await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Crew Member', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'About Me' })).toBeVisible();
   const bio = page.getByText(introduction, { exact: true });
