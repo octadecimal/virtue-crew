@@ -143,7 +143,7 @@ const spontaneousEligible = (now: string) => `(j.spontaneous_id IS NULL OR EXIST
   JOIN members organizer ON organizer.id = i.organizer_id AND organizer.active = 1
   JOIN members actor ON actor.id = j.actor_id AND actor.active = 1
   WHERE i.id = j.spontaneous_id AND NOT ${blockedPair('j.member_id', 'j.actor_id')}
-    AND (i.canceled_at IS NOT NULL OR i.starts_at > ${now})
+    AND (i.canceled_at IS NOT NULL OR i.expires_at > ${now})
     AND CASE j.category
       WHEN 'invitation' THEN i.canceled_at IS NULL AND i.organizer_id = j.actor_id
       WHEN 'rsvp' THEN i.canceled_at IS NULL AND i.organizer_id = j.member_id

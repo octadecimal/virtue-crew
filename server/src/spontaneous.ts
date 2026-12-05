@@ -2,14 +2,17 @@ import {
   BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode,
   NotFoundException, Param, Patch, Post, Put, Req,
 } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import type { Request } from 'express';
 import type { EntityManager } from 'typeorm';
 import { Accounts, type Member } from './auth';
 import { ChatNotices, requireCurrentMember } from './chat';
-import { id, object, trimmed } from './input';
+import { createDailyRoom, dailyJoinUrl, deleteDailyRooms } from './daily';
+import { id, meetupType, object, trimmed } from './input';
 import { blockedPair } from './member-boundaries';
+import { quickInviteCallDurationMinutes, virtualMeetupWindow, type MeetupType } from './meetup-limits';
 import { queueNotification, quickInviteUpdateTag, type NotificationCategory } from './notifications';
-import { day } from './schedule';
+import { day, minute } from './schedule';
 
 interface Invitation {
   id: number;
@@ -17,7 +20,11 @@ interface Invitation {
   organizer_name: string;
   title: string;
   location: string | null;
+  meetup_type: MeetupType;
   starts_at: number;
+  expires_at: number;
+  daily_room_name: string | null;
+  daily_room_url: string | null;
   canceled_at: number | null;
   interested: number;
   interest_count: number;
@@ -34,7 +41,7 @@ function invitations(activeOnly: boolean, byId: boolean) {
     FROM spontaneous_invitations i JOIN members organizer ON organizer.id = i.organizer_id AND organizer.active = 1
     CROSS JOIN viewer
     WHERE NOT ${blockedPair('i.organizer_id', 'viewer.id')}
-      ${activeOnly ? 'AND i.canceled_at IS NULL AND i.starts_at > ?' : ''}
+      ${activeOnly ? 'AND i.canceled_at IS NULL AND i.expires_at > ?' : ''}
       ${byId ? 'AND i.id = ?' : 'ORDER BY i.starts_at, i.id'}
   `;
 }
@@ -46,17 +53,18 @@ async function invitation(db: EntityManager, member: Member, invitationId: numbe
 }
 
 function status(row: Invitation, now: number): 'active' | 'canceled' | 'expired' {
-  return row.canceled_at !== null ? 'canceled' : row.starts_at <= now ? 'expired' : 'active';
+  return row.canceled_at !== null ? 'canceled' : row.expires_at <= now ? 'expired' : 'active';
 }
 
-function invitationFields(input: Record<string, unknown>) {
+function invitationFields(input: Record<string, unknown>, currentType: MeetupType = 'inPerson') {
   const title = trimmed(input.title, 'Invitation', 120);
-  const location = input.location == null ? null : trimmed(input.location, 'Location', 120, 0) || null;
+  const type = input.meetupType === undefined ? currentType : meetupType(input.meetupType);
+  const location = type === 'virtual' || input.location == null ? null : trimmed(input.location, 'Location', 120, 0) || null;
   const { startsAt } = input;
   if (typeof startsAt !== 'number' || !Number.isSafeInteger(startsAt)) {
     throw new BadRequestException('Choose a start time in the next 24 hours.');
   }
-  return { title, location, startsAt };
+  return { title, location, startsAt, meetupType: type };
 }
 
 function requireInvitationWindow(startsAt: number, now: number) {
@@ -64,7 +72,8 @@ function requireInvitationWindow(startsAt: number, now: number) {
 }
 
 function matchesInvitation(input: Record<string, unknown>, row: Invitation) {
-  return input.title === row.title && input.location === row.location && input.startsAt === row.starts_at;
+  return input.title === row.title && input.location === row.location && input.startsAt === row.starts_at
+    && (input.meetupType === undefined ? 'inPerson' : input.meetupType) === row.meetup_type;
 }
 
 function activeDetails(row: Invitation, member: Member) {
@@ -74,7 +83,9 @@ function activeDetails(row: Invitation, member: Member) {
     status: 'active' as const,
     title: row.title,
     location: row.location,
+    meetupType: row.meetup_type,
     startsAt: row.starts_at,
+    expiresAt: row.expires_at,
     organizer: { id: row.organizer_id, displayName: row.organizer_name },
     canManage: isOrganizer || Boolean(member.is_admin),
     isOrganizer,
@@ -118,6 +129,23 @@ function notify(db: EntityManager, memberId: number, kind: keyof typeof alerts, 
 export class SpontaneousController {
   constructor(private readonly accounts: Accounts, private readonly chatNotices: ChatNotices) {}
 
+  private async saveWithRoom<T>(request: Request, save: (db: EntityManager, member: Member,
+    provision: (startsAt: number) => Promise<{ name: string; url: string }>) => Promise<T>) {
+    let pendingRoom: string | undefined;
+    try {
+      return await this.accounts.asMember(request, (db, member) => save(db, member, async startsAt => {
+        const name = randomUUID();
+        if (process.env.DAILY_API_KEY?.trim()) pendingRoom = name;
+        const { opensAt, closesAt } = virtualMeetupWindow(startsAt, quickInviteCallDurationMinutes);
+        // shortcut: holds the SQLite queue for one bounded Daily request, split if it causes contention.
+        return { name, url: await createDailyRoom(name, opensAt, closesAt) };
+      }), { transaction: true });
+    } catch (error) {
+      if (pendingRoom) await deleteDailyRooms([{ daily_room_name: pendingRoom }]);
+      throw error;
+    }
+  }
+
   @Get()
   list(@Req() request: Request) {
     return this.accounts.asMember(request, async (db, member) => {
@@ -129,9 +157,9 @@ export class SpontaneousController {
 
   @Post()
   async create(@Req() request: Request, @Body() raw: unknown) {
-    const { data, changed } = await this.accounts.asMember(request, async (db, member) => {
+    const { data, changed } = await this.saveWithRoom(request, async (db, member, provision) => {
       const input = object(raw);
-      if (Object.keys(input).some(key => !['clientId', 'title', 'startsAt', 'location'].includes(key))) {
+      if (Object.keys(input).some(key => !['clientId', 'title', 'startsAt', 'location', 'meetupType'].includes(key))) {
         throw new BadRequestException('Unknown invitation field.');
       }
       const { clientId } = input;
@@ -143,23 +171,29 @@ export class SpontaneousController {
         'SELECT id FROM spontaneous_invitations WHERE organizer_id = ? AND client_id = ?', [member.id, clientId],
       );
       if (existing) return { data: await details(db, await invitation(db, member, existing.id), member, now), changed: false };
-      const { title, location, startsAt } = invitationFields(input);
+      const { title, location, startsAt, meetupType: type } = invitationFields(input);
       requireInvitationWindow(startsAt, now);
       const [created] = await db.query<{ id: number }[]>(`
-        INSERT INTO spontaneous_invitations(organizer_id, client_id, title, location, starts_at, created_at)
-        SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
-          SELECT 1 FROM spontaneous_invitations WHERE organizer_id = ? AND canceled_at IS NULL AND starts_at > ?
+        INSERT INTO spontaneous_invitations(organizer_id, client_id, title, location, starts_at, created_at, meetup_type)
+        SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
+          SELECT 1 FROM spontaneous_invitations WHERE organizer_id = ? AND canceled_at IS NULL AND expires_at > ?
         ) RETURNING id
-      `, [member.id, clientId, title, location, startsAt, now, member.id, now]);
+      `, [member.id, clientId, title, location, startsAt, now, type, member.id, now]);
       if (!created) throw new ConflictException('Cancel your active invitation before posting another.');
+      if (type === 'virtual') {
+        const { name, url } = await provision(startsAt);
+        await db.query('UPDATE spontaneous_invitations SET daily_room_name = ?, daily_room_url = ? WHERE id = ?',
+          [name, url, created.id]);
+      }
+      const row = await invitation(db, member, created.id);
       const recipients = await db.query<{ id: number }[]>(`
         SELECT DISTINCT p.member_id AS id FROM push_subscriptions p
         JOIN members m ON m.id = p.member_id AND m.active = 1
         WHERE p.member_id <> ? AND EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = 'invitation')
       `, [member.id]);
-      for (const recipient of recipients) await notify(db, recipient.id, 'invitation', created.id, member.id, startsAt);
-      return { data: await details(db, await invitation(db, member, created.id), member, now), changed: true };
-    }, { transaction: true });
+      for (const recipient of recipients) await notify(db, recipient.id, 'invitation', row.id, member.id, row.expires_at);
+      return { data: await details(db, row, member, now), changed: true };
+    });
     if (changed) await this.chatNotices.publishQuickInvitesChange();
     return data;
   }
@@ -172,7 +206,7 @@ export class SpontaneousController {
 
   @Patch(':id')
   async edit(@Req() request: Request, @Param('id') value: string, @Body() raw: unknown) {
-    const { data, changed } = await this.accounts.asMember(request, async (db, member) => {
+    const { data, changed, retiredRoom } = await this.saveWithRoom(request, async (db, member, provision) => {
       const row = await invitation(db, member, id(value));
       if (row.organizer_id !== member.id && !member.is_admin) {
         throw new ForbiddenException('Only the organizer or an administrator can edit this invitation.');
@@ -181,36 +215,71 @@ export class SpontaneousController {
       if (status(row, now) !== 'active') throw new ConflictException('This invitation is closed.');
       const input = object(raw);
       const fields = ['title', 'startsAt', 'location'];
-      if (Object.keys(input).some(key => key !== 'original' && !fields.includes(key))) {
+      const allowed = [...fields, 'meetupType'];
+      if (Object.keys(input).some(key => key !== 'original' && !allowed.includes(key))) {
         throw new BadRequestException('Unknown invitation field.');
       }
       if (fields.some(field => !(field in input))) throw new BadRequestException('Include the updated invitation details.');
       const original = object(input.original);
-      if (Object.keys(original).length !== fields.length || fields.some(field => !(field in original))) {
+      if (Object.keys(original).some(field => !allowed.includes(field)) || fields.some(field => !(field in original))) {
         throw new BadRequestException('Include the original invitation details.');
       }
-      const next = invitationFields(input);
+      const next = invitationFields(input, row.meetup_type);
       if (matchesInvitation(next, row)) return { data: await details(db, row, member, now), changed: false };
       if (!matchesInvitation(original, row)) throw new ConflictException('This invitation changed. Close and reopen the editor to use the latest details.');
 
-      const { title, startsAt, location } = next;
-      requireInvitationWindow(startsAt, now);
-      await db.query('UPDATE spontaneous_invitations SET title = ?, starts_at = ?, location = ? WHERE id = ?',
-        [title, startsAt, location, row.id]);
+      const { title, startsAt, location, meetupType: type } = next;
+      const callChanged = startsAt !== row.starts_at || type !== row.meetup_type;
+      if (callChanged) requireInvitationWindow(startsAt, now);
+      const room = callChanged && type === 'virtual' ? await provision(startsAt) : null;
+      await db.query(`
+        UPDATE spontaneous_invitations SET title = ?, starts_at = ?, location = ?, meetup_type = ?,
+          daily_room_name = ?, daily_room_url = ? WHERE id = ?
+      `, [title, startsAt, location, type, callChanged ? room?.name ?? null : row.daily_room_name,
+        callChanged ? room?.url ?? null : row.daily_room_url, row.id]);
+      const updated = await invitation(db, member, row.id);
       await db.query("DELETE FROM push_jobs WHERE spontaneous_id = ? AND category = 'confirmed' AND tag = ?",
         [row.id, `${quickInviteUpdateTag}${row.id}`]);
-      if (startsAt < row.starts_at) {
+      if (updated.expires_at < row.expires_at) {
         await db.query('UPDATE push_jobs SET expires_at = ? WHERE spontaneous_id = ? AND expires_at > ?',
-          [startsAt, row.id, startsAt]);
+          [updated.expires_at, row.id, updated.expires_at]);
       }
       const recipients = await db.query<{ member_id: number }[]>(
         'SELECT member_id FROM spontaneous_interests WHERE invitation_id = ? AND member_id <> ?', [row.id, member.id],
       );
-      for (const recipient of recipients) await notify(db, recipient.member_id, 'update', row.id, row.organizer_id, startsAt);
-      return { data: await details(db, { ...row, title, location, starts_at: startsAt }, member, now), changed: true };
-    }, { transaction: true });
-    if (changed) await this.chatNotices.publishQuickInvitesChange();
+      for (const recipient of recipients) await notify(db, recipient.member_id, 'update', row.id, row.organizer_id, updated.expires_at);
+      return { data: await details(db, updated, member, now), changed: true, retiredRoom: callChanged ? row : undefined };
+    });
+    if (changed) await Promise.all([
+      this.chatNotices.publishQuickInvitesChange(), retiredRoom && deleteDailyRooms([retiredRoom]),
+    ]);
     return data;
+  }
+
+  @Post(':id/join')
+  @HttpCode(200)
+  async join(@Req() request: Request, @Param('id') value: string) {
+    const authorize = () => this.accounts.asMember(request, async (db, member) => {
+      requireCurrentMember(request, member.id);
+      const row = await invitation(db, member, id(value));
+      const { daily_room_name: name, daily_room_url: url } = row;
+      if (row.meetup_type !== 'virtual' || row.canceled_at !== null || !name || !url) {
+        throw new ConflictException('This invitation does not have an available video call.');
+      }
+      const { opensAt, closesAt } = virtualMeetupWindow(row.starts_at, quickInviteCallDurationMinutes);
+      const now = Date.now();
+      if (now < opensAt) throw new ConflictException('The video call opens 15 minutes before the invitation starts.');
+      if (now >= closesAt) throw new ConflictException('The video call has ended.');
+      return { name, url, member, isOwner: member.id === row.organizer_id,
+        expiresAt: Math.min(closesAt, Math.floor(now / 1000) * 1000 + 5 * minute) };
+    });
+    const { name, url, member, isOwner, expiresAt } = await authorize();
+    const joinUrl = await dailyJoinUrl(name, url, member.display_name, isOwner, expiresAt);
+    const current = await authorize();
+    if (current.name !== name || current.member.id !== member.id || current.isOwner !== isOwner) {
+      throw new ConflictException('The video call changed. Refresh and try again.');
+    }
+    return { url: joinUrl };
   }
 
   @Put(':id/interest')
@@ -234,7 +303,7 @@ export class SpontaneousController {
         ? 'INSERT INTO spontaneous_interests VALUES (?, ?) ON CONFLICT DO NOTHING RETURNING member_id'
         : 'DELETE FROM spontaneous_interests WHERE invitation_id = ? AND member_id = ? RETURNING member_id',
       [row.id, member.id]);
-      if (changed.length) await notify(db, row.organizer_id, 'rsvp', row.id, member.id, row.starts_at);
+      if (changed.length) await notify(db, row.organizer_id, 'rsvp', row.id, member.id, row.expires_at);
       return details(db, await invitation(db, member, row.id), member, now);
     }, { transaction: true });
   }
@@ -242,7 +311,7 @@ export class SpontaneousController {
   @Post(':id/cancel')
   @HttpCode(200)
   async cancel(@Req() request: Request, @Param('id') value: string) {
-    const { data, changed } = await this.accounts.asMember(request, async (db, member) => {
+    const { data, changed, row } = await this.accounts.asMember(request, async (db, member) => {
       const row = await invitation(db, member, id(value));
       if (row.organizer_id !== member.id && !member.is_admin) {
         throw new ForbiddenException('Only the organizer or an administrator can cancel this invitation.');
@@ -250,7 +319,9 @@ export class SpontaneousController {
       const now = Date.now();
       const changed = status(row, now) === 'active';
       if (changed) {
-        await db.query('UPDATE spontaneous_invitations SET canceled_at = ? WHERE id = ?', [now, row.id]);
+        await db.query(`
+          UPDATE spontaneous_invitations SET canceled_at = ?, daily_room_name = NULL, daily_room_url = NULL WHERE id = ?
+        `, [now, row.id]);
         await db.query('DELETE FROM push_jobs WHERE spontaneous_id = ?', [row.id]);
         const recipients = await db.query<{ member_id: number }[]>(
           'SELECT member_id FROM spontaneous_interests WHERE invitation_id = ?', [row.id],
@@ -258,9 +329,9 @@ export class SpontaneousController {
         for (const recipient of recipients) await notify(db, recipient.member_id, 'confirmed', row.id, row.organizer_id);
         row.canceled_at = now;
       }
-      return { data: await details(db, row, member, now), changed };
+      return { data: await details(db, row, member, now), changed, row };
     }, { transaction: true });
-    if (changed) await this.chatNotices.publishQuickInvitesChange();
+    if (changed) await Promise.all([this.chatNotices.publishQuickInvitesChange(), deleteDailyRooms([row])]);
     return data;
   }
 }

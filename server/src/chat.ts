@@ -717,7 +717,7 @@ export class ChatController {
           SELECT i.id FROM spontaneous_invitations i
           JOIN members organizer ON organizer.id = i.organizer_id AND organizer.active = 1
           CROSS JOIN viewers
-          WHERE i.id = ? AND i.canceled_at IS NULL AND i.starts_at > ?
+          WHERE i.id = ? AND i.canceled_at IS NULL AND i.expires_at > ?
             AND NOT ${blockedPair('i.organizer_id', 'viewers.sender')}
             AND NOT ${blockedPair('i.organizer_id', 'viewers.recipient')}
         `, [member.id, recipient, quickInviteId, now]);

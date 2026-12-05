@@ -1,9 +1,11 @@
 import { ChevronRight, Copy, Pencil, Share2, Trash2, Zap } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
+import { quickInviteCallDurationMinutes, type MeetupType } from '../../server/src/meetup-limits.ts';
 import { newClientId, requestError, requireJson, useAction, useResource, type ApiRequest } from './api';
 import type { AppContext } from './app-types';
 import { useDialogViewport } from './dialog-viewport';
+import { JoinVideoCall, MeetupTypeSelector, meetupTypeLabels } from './meetup-format';
 import { nativeResume, urls } from './native';
 import { ShareToChatDialog } from './share-to-chat';
 import { deviceTimeZone, localTimestamp, zonedInput, zonedInstants } from './time';
@@ -12,6 +14,7 @@ import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError, S
 export const quickInvitePath = '/meetups/anyone-free';
 export const quickInviteEndpoint = '/spontaneous';
 const back = <Link to="/meetups" className="back-link">← Meetups</Link>;
+const quickInviteCallHint = 'Scheduled for one hour. Join from 15 minutes before the start until one hour after the scheduled end.';
 
 type Person = { id: number; displayName: string };
 export type ActiveInvitation = {
@@ -19,7 +22,9 @@ export type ActiveInvitation = {
   status: 'active';
   title: string;
   location: string | null;
+  meetupType: MeetupType;
   startsAt: number;
+  expiresAt: number;
   organizer: Person;
   isOrganizer: boolean;
   canManage: boolean;
@@ -28,11 +33,11 @@ export type ActiveInvitation = {
   roster?: Person[];
 };
 type Invitation = ActiveInvitation | { id: number; status: 'canceled' | 'expired' };
-type InvitationFields = Pick<ActiveInvitation, 'title' | 'startsAt' | 'location'>;
+type InvitationFields = Pick<ActiveInvitation, 'title' | 'startsAt' | 'location' | 'meetupType'>;
 
 type InvitationUpdates = Pick<AppContext['chat'], 'updates' | 'historyRevision'>;
 
-function useInvitationRefresh(refresh: () => void, startsAt: number | undefined, { updates, historyRevision }: InvitationUpdates,
+function useInvitationRefresh(refresh: () => void, expiresAt: number | undefined, { updates, historyRevision }: InvitationUpdates,
   enabled = true, invalidate = refresh) {
   const previousRevision = useRef(historyRevision);
   useEffect(() => {
@@ -51,10 +56,10 @@ function useInvitationRefresh(refresh: () => void, startsAt: number | undefined,
     return () => controller.abort();
   }, [enabled, invalidate, refresh, updates]);
   useEffect(() => {
-    if (!enabled || startsAt === undefined) return;
-    const timeout = window.setTimeout(refresh, Math.max(0, startsAt - Date.now()));
+    if (!enabled || expiresAt === undefined) return;
+    const timeout = window.setTimeout(refresh, Math.max(0, expiresAt - Date.now()));
     return () => window.clearTimeout(timeout);
-  }, [enabled, refresh, startsAt]);
+  }, [enabled, refresh, expiresAt]);
 }
 
 export function useActiveQuickInvites(api: ApiRequest, notifications: InvitationUpdates, enabled = true) {
@@ -72,8 +77,10 @@ export function useActiveQuickInvites(api: ApiRequest, notifications: Invitation
     refresh();
   }, [data, refresh]);
   const invalidated = data !== null && data === stale;
-  const active = error || invalidated ? [] : (data ?? []).filter(row => row.startsAt > Date.now());
-  useInvitationRefresh(refresh, active[0]?.startsAt, notifications, enabled, invalidate);
+  const now = Date.now();
+  const active = error || invalidated ? [] : (data ?? []).filter(row => row.expiresAt > now);
+  const nextExpiry = active.length ? active.reduce((first, row) => Math.min(first, row.expiresAt), Infinity) : undefined;
+  useInvitationRefresh(refresh, nextExpiry, notifications, enabled, invalidate);
   return { ...resource, active, invalidated };
 }
 
@@ -98,7 +105,9 @@ export function AnyoneFree() {
           <Link className="meetup-link" to={`${quickInvitePath}/${row.id}`}>
             <span className="min-w-0 break-words">
               <strong className="block">{row.title}</strong>
-              <span className="hint block"><InvitationTime startsAt={row.startsAt} />{row.location && ` · ${row.location}`}</span>
+              <span className="hint block"><InvitationTime startsAt={row.startsAt} />
+                {row.meetupType === 'virtual' ? ' · Virtual' : row.location && ` · ${row.location}`}
+              </span>
               <span className="hint block">{row.organizer.displayName} · {row.interestCount} interested</span>
             </span>
             <ChevronRight size={17} aria-hidden="true" className="ml-auto shrink-0 text-muted" />
@@ -118,13 +127,25 @@ function invitationStart(value: string, zone: string) {
 }
 
 function QuickInviteFields({ zone, disabled, initial }: {
-  zone: string; disabled: boolean; initial?: { title: string; start: string; location: string | null };
+  zone: string; disabled: boolean; initial?: Omit<InvitationFields, 'startsAt'> & { start: string };
 }) {
+  const [type, setType] = useState<MeetupType>(initial?.meetupType ?? 'inPerson');
+  const [location, setLocation] = useState(initial?.location ?? '');
   return <>
     <Field name="title" label="Invitation" placeholder="Coffee in an hour?" required maxLength={120} disabled={disabled}
       autoFocus={Boolean(initial)} defaultValue={initial?.title} />
+    <MeetupTypeSelector value={type} disabled={disabled} onChange={next => {
+      setType(next);
+      if (next === 'virtual') setLocation('');
+    }} />
     <Field name="start" label="Start time" type="datetime-local" required hint={zone} disabled={disabled} defaultValue={initial?.start} />
-    <Field name="location" label="Location" optional maxLength={120} disabled={disabled} defaultValue={initial?.location ?? ''} />
+    {type === 'virtual' ? <p className="hint">Crew members can join a private video call. {quickInviteCallHint}</p>
+      : <>
+        <Field name="location" label="Location" optional maxLength={120} disabled={disabled} value={location}
+          onChange={event => setLocation(event.target.value)} />
+        {!initial && <p className="hint">Choose a public place, or arrange the spot in a message.
+          This invitation closes automatically at its start time.</p>}
+      </>}
   </>;
 }
 
@@ -143,7 +164,7 @@ export function NewSpontaneous() {
       const startsAt = invitationStart(String(form.get('start')), zone);
       const result = requireJson(await api<Invitation>(quickInviteEndpoint, {
         method: 'POST',
-        body: { clientId, title: form.get('title'), location: form.get('location'), startsAt },
+        body: { clientId, title: form.get('title'), location: form.get('location'), meetupType: form.get('meetupType'), startsAt },
       }));
       showSaveSuccess('Invitation posted.');
       navigate(`${quickInvitePath}/${result.id}`, { replace: true });
@@ -156,8 +177,7 @@ export function NewSpontaneous() {
     <form className="panel detail-panel grid gap-4" onSubmit={submit} onChange={() => setEditing(true)}
       data-release-editing={editing || action.pending || undefined}>
       <QuickInviteFields zone={zone} disabled={action.pending} />
-      <p className="hint">Visible to crew members. Choose a public place, or arrange the spot in a message.
-        This invitation closes automatically at its start time.</p>
+      <p className="hint">Visible to crew members.</p>
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" disabled={action.pending} pending={action.pending}>Post invitation</Button>
         {action.pending ? <span className="button quiet" aria-disabled="true">Cancel</span>
@@ -189,9 +209,10 @@ function InvitationDetail({ id }: { id: string }) {
   const [editing, setEditing] = useState<InvitationFields>();
   const shareButton = useRef<HTMLButtonElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
-  const active = !error && data?.status === 'active' && data.startsAt > Date.now() ? data : null;
-  useInvitationRefresh(refresh, active?.startsAt, chat);
+  const active = !error && data?.status === 'active' && data.expiresAt > Date.now() ? data : null;
+  useInvitationRefresh(refresh, active?.expiresAt, chat);
   const busy = refreshing || interest.pending || cancel.pending;
+  const virtual = active?.meetupType === 'virtual';
 
   function change(action: typeof interest, route: string, method: string, confirmation: string) {
     void action.run(async () => {
@@ -213,7 +234,9 @@ function InvitationDetail({ id }: { id: string }) {
       {active?.canManage && <div className="ml-auto flex items-center gap-1">
         <Button ref={editButton} variant="quiet icon" aria-label="Edit quick invite" title="Edit quick invite" aria-haspopup="dialog"
           aria-disabled={busy} onClick={() => {
-            if (!busy) setEditing({ title: active.title, startsAt: active.startsAt, location: active.location });
+            if (!busy) setEditing({
+              title: active.title, startsAt: active.startsAt, location: active.location, meetupType: active.meetupType,
+            });
           }}>
           <Pencil size={16} aria-hidden="true" />
         </Button>
@@ -239,6 +262,7 @@ function InvitationDetail({ id }: { id: string }) {
           <div className="facts">
             <span className="fact break-words">{active.organizer.displayName} is organizing</span>
             <span className="fact" aria-live="polite">{active.interestCount} interested</span>
+            {virtual && <span className="fact">{meetupTypeLabels.virtual}</span>}
           </div>
         </Intro>
         <Feedback action={cancel} className="mb-3 empty:hidden" />
@@ -247,7 +271,10 @@ function InvitationDetail({ id }: { id: string }) {
           <p className="text-xl font-semibold"><InvitationTime startsAt={active.startsAt} /></p>
           {refreshing && <Spinner className="absolute right-4 top-4" />}
           {active.location && <p className="mt-3 break-words">{active.location}</p>}
-          <p className="hint mt-2">Closes automatically at the start time.</p>
+          {virtual
+            ? <JoinVideoCall key={active.startsAt} api={api} path={detailPath} start={active.startsAt}
+                durationMinutes={quickInviteCallDurationMinutes} hint={quickInviteCallHint} disabled={busy} />
+            : <p className="hint mt-2">Closes automatically at the start time.</p>}
         </section>
         {!active.isOrganizer && <section className="mt-4" aria-label="Your response">
           <div className="flex flex-wrap gap-2">
@@ -314,7 +341,7 @@ function EditQuickInvite({ path, original, refresh, unavailable, onClose }: {
   const [conflict, setConflict] = useState(false);
   const [zone] = useState(deviceTimeZone);
   const { date, time } = zonedInput(original.startsAt, zone);
-  const initial = { title: original.title, location: original.location, start: `${date}T${time}` };
+  const initial = { title: original.title, location: original.location, meetupType: original.meetupType, start: `${date}T${time}` };
   const disabled = unavailable || conflict || action.pending;
 
   useLayoutEffect(() => {
@@ -330,7 +357,8 @@ function EditQuickInvite({ path, original, refresh, unavailable, onClose }: {
       const startsAt = start === initial.start ? original.startsAt : invitationStart(start, zone);
       try {
         await api(path, {
-          method: 'PATCH', body: { title: form.get('title'), location: form.get('location'), startsAt, original },
+          method: 'PATCH',
+          body: { title: form.get('title'), location: form.get('location'), meetupType: form.get('meetupType'), startsAt, original },
         });
       } catch (problem) {
         const { status } = requestError(problem);

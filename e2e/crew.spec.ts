@@ -9904,7 +9904,7 @@ app('chat form dialog follows the visible viewport while the keyboard is open', 
   await expect(note).toHaveValue('');
 });
 
-app('Meetups places content-width actions beside the title on desktop and below on mobile', async ({ app, page }) => {
+app('Meetup actions fit their labels on desktop and fill the content width on mobile', async ({ app, page }) => {
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(`${app.origin}/meetups`);
   const heading = page.getByRole('heading', { name: 'Meetups', exact: true });
@@ -9926,6 +9926,11 @@ app('Meetups places content-width actions beside the title on desktop and below 
     if (width < 640) {
       expect(left.x).toBeCloseTo(title.x);
       expect(left.y).toBeGreaterThan(subheading.y + subheading.height);
+      const row = await boundingBox(actions);
+      const container = await boundingBox(actions.locator('..'));
+      expect(row.width).toBeCloseTo(container.width);
+      expect(left.width).toBeCloseTo(right.width);
+      expect(right.x + right.width).toBeCloseTo(container.x + container.width);
     } else {
       expect(left.x).toBeGreaterThan(title.x + title.width);
       expect(left.y).toBeLessThan(title.y + title.height);
@@ -9933,7 +9938,7 @@ app('Meetups places content-width actions beside the title on desktop and below 
     }
     expect(await actions.evaluate(node => node.scrollWidth)).toBe(await actions.evaluate(node => node.clientWidth));
 
-    for (const link of [organize, quickInvite]) {
+    for (const link of width >= 640 ? [organize, quickInvite] : []) {
       const { actual, intrinsic } = await link.evaluate(node => {
         const actual = node.getBoundingClientRect().width;
         const style = node.style.cssText;
@@ -10066,6 +10071,60 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
   await viewer.clock.runFor(1);
   await expect(viewer.getByRole('heading', { name: 'Invitation closed' })).toBeVisible();
   await expect(interest).toHaveCount(0);
+});
+
+app('quick invites offer the shared virtual call controls', async ({ app, page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto(`${app.origin}/meetups`);
+  await signIn(page, username);
+  await page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Quick invite' }).click();
+  const options = page.getByRole('group', { name: 'Meetup Type' });
+  const inPerson = options.getByRole('radio', { name: 'In Person' });
+  const virtual = options.getByRole('radio', { name: 'Virtual' });
+  const location = page.getByLabel('Location');
+  await expect(inPerson).toBeChecked();
+  await location.fill('Cafe');
+  await inPerson.focus();
+  await inPerson.press('ArrowRight');
+  await expect(virtual).toBeChecked();
+  await expect(location).toHaveCount(0);
+  await virtual.press('ArrowLeft');
+  await expect(location).toHaveValue('');
+  await inPerson.press('ArrowRight');
+  await expect(page.getByText(/15 minutes before/)).toBeVisible();
+  await page.getByLabel('Invitation').fill('Quick video call');
+  const start = await page.evaluate(() => {
+    const local = new Date(Date.now() + 5 * 60_000);
+    return new Date(local.getTime() - local.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  });
+  await page.getByLabel('Start time').fill(start);
+  const endpoint = `${app.origin}/api/spontaneous`;
+  let posted: { startsAt: number } | undefined;
+  await page.route(endpoint, async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    posted = route.request().postDataJSON();
+    await route.fulfill({ status: 201, json: { id: 25 } });
+  });
+  await page.route(`${endpoint}/25`, async route => route.fulfill({ json: {
+    ...posted, expiresAt: (posted?.startsAt ?? 0) + 7_200_000,
+    id: 25, status: 'active', organizer: { id: 1, displayName: 'Organizer' }, canManage: true,
+    isOrganizer: true, interested: false, interestCount: 0,
+  } }));
+  await page.getByRole('button', { name: 'Post invitation' }).click();
+  await expect(page.getByRole('heading', { name: 'Quick video call' })).toBeVisible();
+  expect(posted).toMatchObject({ meetupType: 'virtual', location: null });
+  await page.getByRole('button', { name: 'Edit quick invite' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit quick invite' });
+  await expect(dialog.getByRole('radio', { name: 'Virtual' })).toBeChecked();
+  await expect(dialog.getByLabel('Location')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const join = page.getByRole('button', { name: 'Join video call' });
+  await expect(join).toBeEnabled();
+  const callUrl = 'https://crew-test.daily.co/quick-call?t=mocked.meeting.token';
+  await page.route(`${endpoint}/25/join`, route => route.fulfill({ json: { url: callUrl } }));
+  await page.route(callUrl, route => route.fulfill({ body: 'Mocked Daily Prebuilt' }));
+  await join.click();
+  await expect(page).toHaveURL(callUrl);
 });
 
 app('editing a quick invite updates a shared card and retains interest', async ({ app, page, appBrowser }) => {

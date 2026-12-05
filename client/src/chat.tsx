@@ -642,7 +642,8 @@ function ChatMeetupPicker({ api, share, onClose }: { api: ApiRequest; share: Sha
                 <span className="min-w-0 break-words">
                   <strong className="block text-foreground">{invite.title}</strong>
                   <span className="block"><InvitationTime startsAt={invite.startsAt} /></span>
-                  {invite.location && <span className="block">{invite.location}</span>}
+                  {invite.meetupType === 'virtual' ? <span className="block">Virtual</span>
+                    : invite.location && <span className="block">{invite.location}</span>}
                 </span>
               </label>
             ))}
@@ -1641,7 +1642,7 @@ function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
         <strong className="text-foreground group-hover:underline">{invite.title}</strong>
         <div id={details}>
           <div><InvitationTime startsAt={invite.startsAt} /></div>
-          <div className="text-xs">Quick invite</div>
+          <div className="text-xs">{invite.meetupType === 'virtual' ? 'Quick invite · Virtual' : 'Quick invite'}</div>
           {invite.location && <div>{invite.location}</div>}
         </div>
       </div>
