@@ -673,8 +673,12 @@ export class AdminController {
   @Get('members')
   members(@Req() request: Request) {
     return this.accounts.asMember(request, async db => {
-      const members = await db.query<(Member & { schedule_set: number })[]>(`
-        SELECT m.*, (json_array_length(m.weekly_availability) > 0 OR EXISTS (
+      const members = await db.query<(Member & { schedule_set: number; has_sobriety_date: number; has_phone: number; has_email: number })[]>(`
+        SELECT m.*,
+          (m.sobriety_date IS NOT NULL) AS has_sobriety_date,
+          (m.phone <> '') AS has_phone,
+          (m.email <> '') AS has_email,
+          (json_array_length(m.weekly_availability) > 0 OR EXISTS (
           SELECT 1 FROM member_availability a WHERE a.member_id = m.id AND a.end > ?
         )) AS schedule_set
         FROM members m ORDER BY m.username COLLATE NOCASE
@@ -688,6 +692,9 @@ export class AdminController {
           notificationCategories: status?.categories ?? [],
           pushDeviceCount: status?.deviceCount ?? 0,
           scheduleSet: Boolean(member.schedule_set),
+          hasSobrietyDate: Boolean(member.has_sobriety_date),
+          hasPhone: Boolean(member.has_phone),
+          hasEmail: Boolean(member.has_email),
         };
       });
     }, { admin: true });

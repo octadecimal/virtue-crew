@@ -98,6 +98,22 @@ function activeMembers(db: EntityManager) {
   );
 }
 
+type RsvpCounts = { canMakeIt: number; maybe: number; cantMakeIt: number };
+
+async function organizerRsvpCounts(db: EntityManager, organizerId: number, meetupIds: number[]) {
+  if (!meetupIds.length) return new Map<number, RsvpCounts>();
+  const counts = await db.query<({ id: number } & RsvpCounts)[]>(`
+    SELECT m.id, COUNT(CASE WHEN r.answer = 'yes' THEN 1 END) AS canMakeIt,
+      COUNT(CASE WHEN r.answer = 'maybe' THEN 1 END) AS maybe,
+      COUNT(CASE WHEN r.answer = 'no' THEN 1 END) AS cantMakeIt
+    FROM meetups m LEFT JOIN meetup_rsvps r ON r.meetup_id = m.id AND r.proposal_version = m.proposal_version
+      AND r.member_id <> m.organizer_id AND r.member_id IN (SELECT id FROM members WHERE active = 1)
+    WHERE m.organizer_id = ? AND m.id IN (SELECT value FROM json_each(?))
+    GROUP BY m.id
+  `, [organizerId, JSON.stringify(meetupIds)]);
+  return new Map(counts.map(({ id, ...tally }) => [id, tally]));
+}
+
 function meetupSummary(meetup: Meetup) {
   return {
     id: meetup.id,
@@ -353,19 +369,19 @@ async function timeOptions(db: EntityManager, organizer: number, schedule: Meetu
 @Controller('meetups')
 export class MeetupController implements OnModuleDestroy {
   // shortcut: notices reach this server process only, add shared delivery if the app runs multiple replicas.
-  private readonly streams = new Map<Response, Request>();
+  private readonly streams = new Map<Response, { request: Request; memberId: number }>();
   private stopping = false;
 
   constructor(private readonly accounts: Accounts) {}
 
   @Get('events')
   async events(@Req() request: Request, @Res() response: Response) {
-    await this.accounts.asMember(request, async () => {});
+    const memberId = await this.accounts.asMember(request, async (_db, member) => member.id);
     if (this.stopping) throw new ServiceUnavailableException();
     if (response.destroyed) return;
 
     response.set('Content-Type', 'text/event-stream');
-    this.streams.set(response, request);
+    this.streams.set(response, { request, memberId });
     const heartbeat = setInterval(() => void this.sendEvent(response, request, ': keepalive\n\n'), 25_000);
     response.once('close', () => {
       clearInterval(heartbeat);
@@ -390,9 +406,11 @@ export class MeetupController implements OnModuleDestroy {
     }
   }
 
-  private publishChange(meetupId: number) {
-    for (const [response, request] of this.streams) {
-      void this.sendEvent(response, request, `data: ${meetupId}\n\n`);
+  private publishChange(meetupId: number, recipientId?: number) {
+    for (const [response, { request, memberId }] of this.streams) {
+      if (recipientId === undefined || memberId === recipientId) {
+        void this.sendEvent(response, request, `data: ${meetupId}\n\n`);
+      }
     }
   }
 
@@ -408,7 +426,15 @@ export class MeetupController implements OnModuleDestroy {
         ORDER BY m.start_date, m.id
       `, [member.id]);
       const fits = await proposalScheduleFits(db, member, rows.flatMap(row => inviteeProposal(row, member.id)));
-      return rows.map(row => ({ ...meetupSummary(row), rsvp: row.rsvp, proposalFitsSchedule: fits.get(row.id) ?? null }));
+      const now = Date.now();
+      const proposals = rows.filter(row => row.organizer_id === member.id && row.confirmed_start === null &&
+        row.proposed_start !== null && row.proposed_start + row.duration_minutes * minute > now);
+      const counts = await organizerRsvpCounts(db, member.id, proposals.map(row => row.id));
+      return rows.map(row => {
+        const tally = counts.get(row.id);
+        return { ...meetupSummary(row), rsvp: row.rsvp, proposalFitsSchedule: fits.get(row.id) ?? null,
+          ...(tally && { rsvpTally: tally }) };
+      });
     });
   }
 
@@ -616,17 +642,10 @@ export class MeetupController implements OnModuleDestroy {
       for (const names of Object.values(attendees)) names.sort((a, b) => a.displayName.localeCompare(b.displayName));
       let tally;
       if (member.id === meetup.organizer_id) {
-        const [counts] = await db.query<{ yes: number; maybe: number; no: number }[]>(`
-          SELECT COUNT(CASE WHEN answer = 'yes' THEN 1 END) AS yes,
-            COUNT(CASE WHEN answer = 'maybe' THEN 1 END) AS maybe,
-            COUNT(CASE WHEN answer = 'no' THEN 1 END) AS no
-          FROM meetup_rsvps r JOIN members m ON m.id = r.member_id
-          WHERE r.meetup_id = ? AND r.proposal_version = ? AND m.active = 1 AND m.id <> ?
-        `, [meetup.id, meetup.proposal_version, meetup.organizer_id]);
+        const counts = (await organizerRsvpCounts(db, member.id, [meetup.id])).get(meetup.id);
         const invitees = members.filter(candidate => candidate.id !== meetup.organizer_id).length;
-        tally = {
-          canMakeIt: counts.yes, maybe: counts.maybe, cantMakeIt: counts.no,
-          awaitingReply: invitees - counts.yes - counts.maybe - counts.no,
+        tally = counts && {
+          ...counts, awaitingReply: invitees - counts.canMakeIt - counts.maybe - counts.cantMakeIt,
         };
       }
       const fits = await proposalScheduleFits(db, member, inviteeProposal(meetup, member.id));
@@ -755,8 +774,8 @@ export class MeetupController implements OnModuleDestroy {
 
   @Post(':id/rsvp')
   @HttpCode(204)
-  rsvp(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
-    return this.accounts.asMember(request, async (db, member) => {
+  async rsvp(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
+    const updated = await this.accounts.asMember(request, async (db, member) => {
       const meetup = await findMeetup(db, meetupId);
       if (meetup.organizer_id === member.id) throw new ForbiddenException('The organizer does not RSVP.');
       requirePending(meetup);
@@ -776,10 +795,13 @@ export class MeetupController implements OnModuleDestroy {
           WHERE meetup_rsvps.proposal_version IS NOT excluded.proposal_version OR meetup_rsvps.answer IS NOT excluded.answer
         RETURNING member_id
       `, [meetup.id, version, member.id, body.answer]);
-      if (changed) await queueNotification(db, meetup.organizer_id, 'rsvp', {
+      if (!changed) return;
+      await queueNotification(db, meetup.organizer_id, 'rsvp', {
         title: 'Meetup RSVP activity', body: `There are new or updated replies for ${meetup.title}.`,
         url: `/meetups/${meetup.id}`, tag: meetupTag(meetup.id),
       });
+      return meetup;
     }, { transaction: true });
+    if (updated) this.publishChange(updated.id, updated.organizer_id);
   }
 }

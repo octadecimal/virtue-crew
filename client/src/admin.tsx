@@ -58,6 +58,9 @@ type AdminMember = {
   notificationCategories: NotificationCategory[];
   pushDeviceCount: number;
   scheduleSet: boolean;
+  hasSobrietyDate: boolean;
+  hasPhone: boolean;
+  hasEmail: boolean;
 };
 type DatabaseScenario = { id: string; title: string; requiresDemoPassword: boolean };
 type CleanupSummary = {
@@ -367,6 +370,9 @@ function Users() {
               <th scope="col">Deactivated</th>
               <th scope="col" title="Eligible devices with notifications enabled">Push devices</th>
               <th scope="col">Schedule set</th>
+              <th scope="col">Sobriety date</th>
+              <th scope="col">Phone number</th>
+              <th scope="col">Email</th>
               {notificationColumns.map(([category, [label, title]]) => (
                 <th key={category} scope="col" className="admin-users-notification" title={title}>{label}</th>
               ))}
@@ -381,6 +387,9 @@ function Users() {
               <UserStatusCell enabled={!user.active} />
               <td>{user.pushDeviceCount}</td>
               <UserStatusCell enabled={user.scheduleSet} />
+              <UserStatusCell enabled={user.hasSobrietyDate} />
+              <UserStatusCell enabled={user.hasPhone} />
+              <UserStatusCell enabled={user.hasEmail} />
               {notificationColumns.map(([category]) => <UserStatusCell key={category} className="admin-users-notification"
                 enabled={user.notificationCategories.some(enabled => enabled === category)} />)}
             </tr>)}</tbody>

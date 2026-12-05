@@ -1175,19 +1175,31 @@
   }
 
   .window-row {
-    @apply grid min-w-0 grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)_minmax(0,1fr)_auto] items-start gap-2.5 border-t border-border py-3;
+    @apply grid min-w-0 grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)_minmax(0,1fr)] items-start gap-3 border-t border-border py-4;
   }
 
   .weekly-row {
-    @apply grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2.5 border-t border-border py-3;
+    @apply grid min-w-0 gap-3 border-t border-border py-4;
+  }
+
+  .availability-window-heading {
+    @apply col-span-full flex min-w-0 items-center justify-between gap-2;
   }
 
   .weekly-hours {
-    @apply col-span-full grid grid-cols-2 gap-2.5;
+    @apply col-span-full grid grid-cols-2 gap-3;
+  }
+
+  .weekday-options {
+    @apply grid grid-cols-[repeat(7,minmax(0,1fr))] gap-1;
   }
 
   .weekday-option {
-    @apply inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-input px-2 text-xs font-semibold max-sm:min-h-[44px];
+    @apply flex min-h-[52px] min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-input text-xs font-semibold;
+  }
+
+  .weekday-option:has(input:focus-visible) {
+    @apply outline outline-2 outline-offset-2 outline-ring;
   }
 
   :is(.weekly-row, .window-row) .button.icon {
@@ -1276,8 +1288,16 @@
     @apply grid grid-cols-3;
   }
 
-  .chat-meetup-card .rsvp-option {
+  .chat-meetup-card :is(.rsvp-option, .rsvp-count) {
     @apply h-[28px] min-h-[28px] w-full min-w-0;
+  }
+
+  .rsvp-count {
+    @apply flex items-center justify-center gap-1 text-xs font-semibold tabular-nums text-foreground;
+  }
+
+  .rsvp-count svg {
+    color: var(--rsvp-color);
   }
 
   .rsvp-detail-options {
@@ -1901,7 +1921,7 @@
 
 @media (max-width: 480px) {
   .window-row {
-    @apply grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2;
+    @apply grid-cols-2;
   }
 
   .window-date {
@@ -1909,15 +1929,11 @@
   }
 
   .window-start {
-    @apply col-start-1 row-start-2;
+    @apply col-start-1;
   }
 
   .window-end {
-    @apply col-span-2 col-start-2 row-start-2;
-  }
-
-  .window-remove {
-    @apply col-start-3 row-start-1;
+    @apply col-start-2;
   }
 }
 
@@ -1942,10 +1958,6 @@
 
   .window-start, .window-end {
     @apply col-span-full col-start-1;
-  }
-
-  .window-end {
-    @apply row-start-3;
   }
 }
 

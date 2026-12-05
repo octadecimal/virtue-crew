@@ -150,16 +150,16 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
           </div>
         </div>)}
       </div>}
-      {summary.length ? <dl className="mt-2 divide-y divide-border">
-        {summary.map(({ day, times }) => <div key={day} className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-3 py-2 sm:grid-cols-[7rem_minmax(0,1fr)]">
-          <dt className="font-semibold">{day}</dt>
-          <dd className="grid gap-1 tabular-nums">
-            {times.map(({ range, overnight }, index) => <div key={`${range}:${index}`}>
-              {range}{overnight && <span className="whitespace-nowrap text-xs text-muted"> (next day)</span>}
-            </div>)}
-          </dd>
-        </div>)}
-      </dl> : <p className="empty-state mt-3">No weekly hours entered. Add a time under Usual Week to see it here.</p>}
+      {summary.length ? <table className="mt-2 w-full border-collapse">
+        <thead className="sr-only"><tr><th scope="col">Day</th><th scope="col">Start</th><th scope="col">End</th></tr></thead>
+        {summary.map(({ day, times }) => <tbody key={day} className="border-b border-border last:border-0">
+          {times.map(({ start, end, overnight }, index) => <tr key={`${start}/${end}:${index}`}>
+            {index === 0 && <th scope="rowgroup" rowSpan={times.length} className="py-2 pr-3 text-left font-semibold">{day}</th>}
+            <td className="py-2 pr-3 text-sm tabular-nums">{start}</td>
+            <td className="py-2 text-sm tabular-nums">{end}{overnight && <span className="text-xs text-muted"> (next day)</span>}</td>
+          </tr>)}
+        </tbody>)}
+      </table> : <p className="empty-state mt-3">No weekly hours entered. Add a time under Usual Week to see it here.</p>}
     </section>
   );
 
@@ -338,9 +338,15 @@ function WeeklyRow({ row, index, disabled, remove }: RowControls & { row: State<
 
   return (
     <fieldset className="weekly-row" disabled={disabled} aria-label={`Weekly window ${index + 1}`}>
+      <div className="availability-window-heading">
+        <h3>Weekly window {index + 1}</h3>
+        <Button variant="icon" onClick={remove} aria-label={`Remove weekly window ${index + 1}`}>
+          <X size={19} aria-hidden="true" />
+        </Button>
+      </div>
       <fieldset className="min-w-0">
-        <legend className="hint font-semibold mb-1">Days of week</legend>
-        <div className="flex flex-wrap gap-1.5">
+        <legend className="hint font-semibold mb-2">Days of week</legend>
+        <div className="weekday-options">
           {displayDays.map((day) => (
             <label className="weekday-option" key={day}>
               <input type="checkbox" aria-label={daysOfWeek[day]} checked={days.includes(day)} autoFocus={focus && day === 1}
@@ -352,9 +358,6 @@ function WeeklyRow({ row, index, disabled, remove }: RowControls & { row: State<
           ))}
         </div>
       </fieldset>
-      <Button variant="icon" onClick={remove} aria-label={`Remove weekly window ${index + 1}`}>
-        <X size={19} aria-hidden="true" />
-      </Button>
       <div className="weekly-hours">
         <Field label="From" type="time" required value={start} onChange={(event) => row.start.set(event.target.value)} />
         <Field label="Until" type="time" required value={end}
@@ -412,6 +415,12 @@ function WindowRow({ row, index, disabled, remove, timeZone }: RowControls & { r
 
   return (
     <fieldset className="window-row" disabled={disabled} aria-label={`Window ${index + 1}`}>
+      <div className="availability-window-heading">
+        <h3>Date window {index + 1}</h3>
+        <Button variant="icon" onClick={remove} aria-label={`Remove window ${index + 1}`}>
+          <X size={19} aria-hidden="true" />
+        </Button>
+      </div>
       <div className="window-date">
         <Field label="Date" type="date" required value={value.date} autoFocus={value.focus} onChange={changeStartDate} />
       </div>
@@ -427,9 +436,6 @@ function WindowRow({ row, index, disabled, remove, timeZone }: RowControls & { r
         {endOptions.length > 1 && <Occurrence id={`${id}-end`} label="End time occurrence" options={endOptions}
           value={value.endInstant} onChange={(event) => row.endInstant.set(event.target.value)} />}
       </div>
-      <Button variant="icon" className="window-remove" onClick={remove} aria-label={`Remove window ${index + 1}`}>
-        <X size={19} aria-hidden="true" />
-      </Button>
       {showEndDate && <div className="col-span-full">
         <Field label="End date" type="date" required value={endDate} min={value.date}
           onChange={(event) => row.merge({ endDate: event.target.value, endInstant: '' })} />

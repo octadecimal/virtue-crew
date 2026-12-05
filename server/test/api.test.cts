@@ -158,6 +158,7 @@ test('meetup attendance privacy defaults on and requires a persisted boolean', a
 });
 
 test('meetup attending lists expose only sanitized names for the organizer and active current replies', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-01T18:00:00Z') });
   const { call, admin, path: databasePath } = await fixture(t);
   const db = await openDatabase(databasePath);
   try {
@@ -170,7 +171,13 @@ test('meetup attending lists expose only sanitized names for the organizer and a
       body: { title: 'Attendance', startDate: '2027-01-01', endDate: '2027-01-01', durationMinutes: 60 } });
     const path = `/meetups/${meetup.id}` as const;
     const attending = async () => (await call(path, { cookie: admin })).data.attendees;
+    const summary = async (cookie: Session) => {
+      const { status, data } = await call('/meetups', { cookie });
+      assert.equal(status, 200);
+      return required(data.find(row => row.id === meetup.id));
+    };
     assert.deepEqual(await attending(), { yes: [{ id: 1, displayName: 'crew-admin' }], maybe: [], no: [] });
+    assert.equal(Object.hasOwn(await summary(admin), 'rsvpTally'), false);
     await db.run(async sql => {
       await sql.query('UPDATE meetups SET proposal_version = 2, proposed_start = ? WHERE id = ?', [Date.parse('2027-01-01T20:00:00Z'), meetup.id]);
       for (const [memberId, version, answer] of [[1, 2, 'yes'], [2, 2, 'yes'], [3, 2, 'yes'], [4, 2, 'maybe'], [5, 2, 'no'], [6, 1, 'yes'], [7, 2, 'yes']]) {
@@ -186,12 +193,19 @@ test('meetup attending lists expose only sanitized names for the organizer and a
     const detail = (await call(path, { cookie: admin })).data;
     assert.equal(detail.organizerName, 'crew-admin');
     assert.deepEqual(detail.rsvpTally, { canMakeIt: 2, maybe: 1, cantMakeIt: 1, awaitingReply: 1 });
-    await db.run(sql => sql.query('UPDATE meetups SET confirmed_start = proposed_start WHERE id = ?', [meetup.id]));
-    assert.deepEqual(await attending(), { yes: [{ displayName: 'Crew member' }, { displayName: 'Crew member' }, { id: 2, displayName: 'Zulu' }], maybe: [{ displayName: 'Crew member' }], no: [{ displayName: 'Crew member' }] });
+    const organizerSummary = await summary(admin);
+    assert.deepEqual('rsvpTally' in organizerSummary ? organizerSummary.rsvpTally : undefined, { canMakeIt: 2, maybe: 1, cantMakeIt: 1 });
     const viewer = (await register(call, await invite(call, admin), 'attendance-viewer')).cookie;
+    assert.equal(Object.hasOwn(await summary(viewer), 'rsvpTally'), false);
+    await db.run(sql => sql.query('UPDATE meetups SET confirmed_start = proposed_start WHERE id = ?', [meetup.id]));
+    assert.equal(Object.hasOwn(await summary(admin), 'rsvpTally'), false);
+    assert.deepEqual(await attending(), { yes: [{ displayName: 'Crew member' }, { displayName: 'Crew member' }, { id: 2, displayName: 'Zulu' }], maybe: [{ displayName: 'Crew member' }], no: [{ displayName: 'Crew member' }] });
     const visible = (await call(path, { cookie: viewer })).data;
     assert.deepEqual(visible.attendees, await attending());
     assert.equal(Object.hasOwn(visible, 'rsvpTally'), false);
+    await db.run(sql => sql.query('UPDATE meetups SET confirmed_start = NULL WHERE id = ?', [meetup.id]));
+    t.mock.timers.setTime(Date.parse('2027-01-01T21:00:00Z'));
+    assert.equal(Object.hasOwn(await summary(admin), 'rsvpTally'), false);
   } finally {
     await db.onApplicationShutdown();
   }
@@ -985,11 +999,13 @@ test('admin users list reports current saved schedule status without exposing av
   async function checkSchedule(scheduleSet: boolean) {
     const response = await call('/admin/members', { cookie: admin });
     assert.equal(response.status, 200);
-    assert.deepEqual(response.data.map(user => [user.username, user.scheduleSet]), [
-      ['crew-admin', scheduleSet], ['no-schedule', false],
+    const users = response.data as unknown as { username: string; scheduleSet: boolean; hasSobrietyDate: boolean; hasPhone: boolean; hasEmail: boolean }[];
+    assert.deepEqual(users.map(user => [user.username, user.scheduleSet, user.hasSobrietyDate, user.hasPhone, user.hasEmail]), [
+      ['crew-admin', scheduleSet, false, false, false], ['no-schedule', false, false, false, false],
     ]);
-    const user = required(response.data[0]);
+    const user = required(users[0]);
     assert.ok(!('weekly_availability' in user) && !('weekly' in user) && !('windows' in user));
+    assert.ok(!('sobrietyDate' in user) && !('phone' in user) && !('email' in user));
   }
 
   async function saveSchedule(windows: UtcWindow[], weekly: unknown[] = []) {
@@ -1011,6 +1027,18 @@ test('admin users list reports current saved schedule status without exposing av
   await checkSchedule(true);
   await saveSchedule([]);
   await checkSchedule(false);
+
+  assert.equal((await call('/me', { method: 'PATCH', cookie: peer.cookie, body: {
+    sobrietyDate: '2024-01-02', phone: '415-555-0106', email: 'private@example.com',
+  } })).status, 200);
+  const contactStatus = required(((await call('/admin/members', { cookie: admin })).data as unknown as { username: string; hasSobrietyDate: boolean; hasPhone: boolean; hasEmail: boolean }[]).find(user => user.username === 'no-schedule'));
+  assert.deepEqual([contactStatus.hasSobrietyDate, contactStatus.hasPhone, contactStatus.hasEmail], [true, true, true]);
+  assert.ok(!('sobrietyDate' in contactStatus) && !('phone' in contactStatus) && !('email' in contactStatus));
+  assert.equal((await call('/me', { method: 'PATCH', cookie: peer.cookie, body: {
+    sobrietyDate: null, phone: '', email: '',
+  } })).status, 200);
+  const clearedStatus = required(((await call('/admin/members', { cookie: admin })).data as unknown as { username: string; hasSobrietyDate: boolean; hasPhone: boolean; hasEmail: boolean }[]).find(user => user.username === 'no-schedule'));
+  assert.deepEqual([clearedStatus.hasSobrietyDate, clearedStatus.hasPhone, clearedStatus.hasEmail], [false, false, false]);
 });
 
 test('admins can create ordinary members without an invitation or session', async t => {
@@ -2824,25 +2852,39 @@ test('meetup change streams require an active session and only send meetup IDs',
   assert.equal(stream.status, 200);
   assert.equal(stream.headers.get('cache-control'), 'no-store');
   const reader = stream.data.pipeThrough(new TextDecoderStream()).getReader();
+  const organizerStream = await call(events, { cookie: admin, signal });
+  assert.equal(organizerStream.status, 200);
+  const organizerReader = organizerStream.data.pipeThrough(new TextDecoderStream()).getReader();
   try {
     const create = (title: string) => call('/meetups', {
-      method: 'POST', cookie: admin, body: { title, startDate: '2027-01-01', endDate: '2027-01-01', durationMinutes: 60 },
+      method: 'POST', cookie: admin, body: {
+        title, startDate: '2099-01-03', endDate: '2099-01-03', durationMinutes: 60,
+        start: '2099-01-03T18:00:00.000Z', acknowledgeAvailability: true,
+      },
     });
     assert.equal((await create('')).status, 400);
     const created = await create('Private meetup title');
     assert.equal(created.status, 201);
-    assert.deepEqual(await reader.read(), { value: `data: ${created.data.id}\n\n`, done: false });
+    const createdEvent = { value: `data: ${created.data.id}\n\n`, done: false };
+    assert.deepEqual(await reader.read(), createdEvent);
+    assert.deepEqual(await organizerReader.read(), createdEvent);
     const path = `/meetups/${created.data.id}` as const;
     assert.equal((await call(path, { method: 'PATCH', cookie: admin, body: { title: 'Edited' } })).status, 204);
-    assert.deepEqual(await reader.read(), { value: `data: ${created.data.id}\n\n`, done: false });
+    assert.deepEqual(await reader.read(), createdEvent);
+    assert.deepEqual(await organizerReader.read(), createdEvent);
+    assert.equal((await call(`${path}/rsvp`, { method: 'POST', cookie: peer, body: { answer: 'yes', proposalVersion: 1 } })).status, 204);
+    assert.deepEqual(await organizerReader.read(), createdEvent);
+    const next = await create('Broadcast after the private RSVP event');
+    assert.equal(next.status, 201);
+    assert.deepEqual(await reader.read(), { value: `data: ${next.data.id}\n\n`, done: false });
     assert.equal((await call(path, { method: 'DELETE', cookie: admin })).status, 204);
-    assert.deepEqual(await reader.read(), { value: `data: ${created.data.id}\n\n`, done: false });
+    assert.deepEqual(await reader.read(), createdEvent);
     assert.equal((await call('/auth/logout', { method: 'POST', cookie: peer })).status, 204);
     assert.equal((await create('Do not notify revoked sessions')).status, 201);
     assert.equal((await reader.read()).done, true);
     assert.equal((await call(events, { cookie: peer, signal })).status, 401);
   } finally {
-    await reader.cancel();
+    await Promise.allSettled([reader.cancel(), organizerReader.cancel()]);
   }
 });
 

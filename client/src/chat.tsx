@@ -11,7 +11,7 @@ import type { AppContext, BlockState, CrewMember, Member, SetMember } from './ap
 import { BioReminder } from './bio-reminder';
 import { ChatMessageBody, ChatMessagePreview } from './chat-message-body';
 import { CrewProfileDialog } from './crew-profile';
-import { canReplyToProposal, meetupHistoryStatus, RsvpControls, useMeetupEvents, type MeetupResource, type MeetupSummary } from './meetups';
+import { canReplyToProposal, meetupHistoryStatus, RsvpControls, RsvpTotals, useMeetupEvents, type MeetupResource, type MeetupSummary } from './meetups';
 import { ModerationReason, reportEvidence } from './moderation';
 import { pushUnavailable } from './notifications';
 import { useReminderDismissal } from './reminders';
@@ -1472,7 +1472,9 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending }: {
   const { showSaveSuccess } = useOutletContext<ChatContext>();
   const details = useId();
   if (!meetup) return <div className="chat-meetup-card">{loading ? 'Loading meetup…' : 'Meetup unavailable'}</div>;
-  const canReply = canReplyToProposal(meetup, viewerId) && !meetupHistoryStatus(meetup, Date.now());
+  const upcoming = !meetupHistoryStatus(meetup, Date.now());
+  const canReply = upcoming && canReplyToProposal(meetup, viewerId);
+  const tally = upcoming && meetup.organizerId === viewerId && meetup.rsvpTally;
   return (
     <div className="chat-meetup-card">
       <Link to={`/meetups/${meetup.id}`} className="group flex items-start gap-2" aria-label={meetup.title} aria-describedby={details}>
@@ -1489,6 +1491,9 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending }: {
       {canReply && <div className="mt-2 border-t border-border">
         <RsvpControls meetup={meetup} resource={resource} compact pending={replyPending}
           onSaved={answer => showSaveSuccess(answer === null ? 'Reply cleared.' : chatRsvpMessages[answer])} />
+      </div>}
+      {tally && <div className="mt-2 border-t border-border">
+        <RsvpTotals title={meetup.title} tally={tally} />
       </div>}
     </div>
   );
