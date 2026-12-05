@@ -2552,6 +2552,89 @@ app('chat message links page through history without marking the transient viewp
   await expect(editor).toBeEditable();
 });
 
+app('message links retry after a temporary history failure', async ({ app, page, context }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const path = `${origin}/api/chat/crew/messages`;
+  const response = await context.request.post(path, {
+    data: { body: 'Retry linked message', clientId: 'retry-linked-message' },
+  });
+  await expect(response).toBeOK();
+  const { id } = await response.json() as { id: number };
+  for (let i = 0; i < 51; i++) {
+    await expect(await context.request.post(path, {
+      data: { body: `History ${i}`, clientId: `retry-history-${i}` },
+    })).toBeOK();
+  }
+  // Leave the socket handshake pending so only the user-triggered retry can reload history.
+  await page.route('**/api/chat/socket.io/?*', () => {});
+  const syncFailure = 'Temporary history failure';
+  const olderFailure = 'Temporary older page failure';
+  const linkFailure = 'Linked message is unavailable.';
+  let failure: 'sync' | 'older' | null = null;
+  await page.route(`${origin}/api/chat/crew/read`, route => failure === 'sync' && route.request().method() === 'GET'
+    ? route.fulfill({ status: 503, json: { message: syncFailure } })
+    : route.continue());
+  await page.route(`${path}?before=*`, route => failure === 'older'
+    ? route.fulfill({ status: 503, json: { message: olderFailure } })
+    : route.continue());
+  for (const [endpoint, buttonError] of [['sync', syncFailure], ['sync', linkFailure], ['older', linkFailure]] as const) {
+    await test.step(`Retry a ${endpoint} failure from "${buttonError}"`, async () => {
+      failure = endpoint;
+      await page.goto(`${origin}/chat?message=${id}`);
+      await expect(page.getByText(endpoint === 'sync' ? syncFailure : olderFailure)).toBeVisible();
+      await expect(page.getByText(linkFailure)).toBeVisible();
+      failure = null;
+      const panel = page.getByRole('alert').filter({ hasText: buttonError }).locator('..');
+      await panel.getByRole('button', { name: 'Try again', exact: true }).click({ timeout: 5000 });
+      await expect(page.locator(`[data-message-id="${id}"]`)).toBeFocused();
+      await expect(page.getByText(linkFailure)).toHaveCount(0);
+    });
+  }
+});
+
+app('message links restore focus after the first socket history revision', async ({ app, context, appBrowser }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const reader = await appBrowser.newContext();
+  await createViewer(context, reader, origin, 'late-history-revision');
+  const path = `${origin}/api/chat/crew/messages`;
+  const post = async (body: string, clientId: string) => {
+    const response = await context.request.post(path, { data: { body, clientId } });
+    await expect(response).toBeOK();
+    return (await response.json() as { id: number }).id;
+  };
+  const id = await post('Old message linked before socket connection', 'late-revision-target');
+  let readThrough = id;
+  for (let i = 0; i < 51; i++) readThrough = await post(`History ${i}`, `late-revision-${i}`);
+  const unread = await post('Unread after linked message', 'late-revision-unread');
+  const readPath = `${origin}/api/chat/crew/read`;
+  await expect(await reader.request.put(readPath, { data: { messageId: readThrough } })).toBeOK();
+
+  const viewer = await reader.newPage();
+  const { promise: handshake, resolve: holdHandshake } = Promise.withResolvers<Route>();
+  await viewer.route('**/api/chat/socket.io/?*', holdHandshake, { times: 1 });
+  await viewer.goto(`${origin}/chat?message=${id}`);
+  const row = viewer.locator(`[data-message-id="${id}"]`);
+  await expect(row).toBeFocused();
+  await expect(row).toBeInViewport();
+
+  const { promise: olderPage, resolve: holdOlderPage } = Promise.withResolvers<Route>();
+  await viewer.route(url => url.pathname === '/api/chat/crew/messages' &&
+    url.searchParams.has('before') && url.searchParams.get('before') !== String(unread), holdOlderPage, { times: 1 });
+  await (await handshake).continue();
+  await expect(row).toHaveCount(0);
+  await expect(viewer.getByText('Finding linked message…')).toBeVisible();
+  await viewer.locator(`[data-message-id="${unread}"]`).scrollIntoViewIfNeeded({ timeout: 5000 });
+  // Let the viewport read debounce run while the second linked lookup is pending.
+  await viewer.waitForTimeout(250);
+  expect((await (await reader.request.get(readPath)).json()).firstUnreadId).toBe(unread);
+  await (await olderPage).continue();
+  await expect(row).toBeFocused();
+  await expect(row).toBeInViewport();
+  await expect(viewer.getByText('Finding linked message…')).toHaveCount(0);
+});
+
 app('copied private message links open for both participants', async ({ app, page, context, appBrowser }) => {
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();

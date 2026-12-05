@@ -1012,9 +1012,10 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const [jumpTarget, setJumpTarget] = useState<number | null>(null);
   const { key: locationKey, search } = useLocation();
   const linkedId = chatMessageId(search);
-  const [linkResult, setLinkResult] = useState<{ key: string; outcome: 'highlighted' | 'found' | 'unavailable' } | null>(null);
+  const [linkResult, setLinkResult] = useState<{ key: string; outcome: 'highlighted' | 'found' | 'unavailable' | 'retryable' } | null>(null);
   const linkOutcome = linkResult?.key === locationKey ? linkResult.outcome : undefined;
   const linkPending = linkedId != null && !linkOutcome;
+  const linkSyncError = linkPending && !initialSyncDone && Boolean(syncError);
   const linkedPage = useRef<AbortController | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
   const sending = draftSession.pendingSends.has(conversation);
@@ -1223,6 +1224,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       historyStart.current = null;
       setMessages(null);
       setInitialSyncDone(false);
+      setLinkResult(null);
       setResumeId(null);
       setLiveDividerId(null);
       lastRead.current = 0;
@@ -1395,8 +1397,10 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       if (!signal.aborted) {
         const { status, message } = requestError(error);
         if (status === 404) makeUnavailable();
-        else setOlderError(message);
-        onLinkError?.();
+        else {
+          setOlderError(message);
+          onLinkError?.();
+        }
       }
     } finally {
       if (linkedPage.current === pageRequest) linkedPage.current = null;
@@ -1418,10 +1422,11 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   useLayoutEffect(() => {
     if (!verified || loadingOlder || loadedRevision.current !== historyRevision) return;
     const failLink = () => setLinkResult({ key: locationKey, outcome: 'unavailable' });
-    if (linkPending && (unavailable || (!initialSyncDone && syncError))) {
+    if (linkPending && unavailable) {
       failLink();
       return;
     }
+    if (linkSyncError) return;
     const target = linkPending ? linkedId : jumpTarget;
     if (target == null || !messages) return;
     const message = messages.find(message => message.id === target);
@@ -1432,7 +1437,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       setJumpTarget(null);
       if (linkPending) setLinkResult({ key: locationKey, outcome: 'highlighted' });
     } else if (hasOlder && messages.length && messages[0].id > target && (linkPending || !olderError)) {
-      void loadOlder(linkPending ? failLink : undefined);
+      void loadOlder(linkPending ? () => setLinkResult({ key: locationKey, outcome: 'retryable' }) : undefined);
     } else if (linkPending) {
       if (initialSyncDone || (messages.at(-1)?.id ?? 0) >= target) {
         failLink();
@@ -1443,7 +1448,15 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       setJumpTarget(null);
     }
   }, [jumpTarget, loadingOlder, messages, verified, messageList, jumpTo, hasOlder, olderError, loadOlder,
-    historyRevision, initialSyncDone, linkedId, linkPending, locationKey, syncError, unavailable]);
+    historyRevision, initialSyncDone, linkedId, linkPending, linkSyncError, locationKey, unavailable]);
+
+  function retryHistory() {
+    if (linkOutcome === 'retryable') {
+      setOlderError('');
+      setLinkResult(null);
+    }
+    if (syncError) notify();
+  }
 
   function startReply(messageId: number) {
     setReplyToId(messageId);
@@ -1554,18 +1567,20 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   yesterday.setDate(today.getDate() - 1);
   const todayLabel = today.toDateString();
   const yesterdayLabel = yesterday.toDateString();
+  const retryLink = !unavailable && (linkSyncError || linkOutcome === 'retryable');
   return (
     <>
       {attachment}
       {settingsError && settingsErrorStatus !== 404 && <RequestError onRetry={refreshSettings}>{settingsError}</RequestError>}
-      {(linkedId === undefined || linkOutcome === 'unavailable') && <RequestError>{linkedMessageUnavailable}</RequestError>}
-      {linkPending && <p className="flex items-center gap-2 text-sm text-muted" role="status"><Spinner />Finding linked message…</p>}
+      {(linkedId === undefined || linkOutcome === 'unavailable' || retryLink) &&
+        <RequestError onRetry={retryLink ? retryHistory : undefined}>{linkedMessageUnavailable}</RequestError>}
+      {linkPending && !linkSyncError && <p className="flex items-center gap-2 text-sm text-muted" role="status"><Spinner />Finding linked message…</p>}
       <div className="chat-timeline">
         <div ref={history} className="chat-history" role={messages ? 'log' : undefined}
           aria-label={messages ? 'Message history' : undefined} tabIndex={0}
           onScroll={onScroll} onWheel={onWheel} onKeyDown={onHistoryKey}>
           {unavailable && <RequestError>This conversation is unavailable.</RequestError>}
-          {!unavailable && syncError && <RequestError onRetry={notify}>{syncError}</RequestError>}
+          {!unavailable && syncError && <RequestError onRetry={retryHistory}>{syncError}</RequestError>}
           {meetups.error && <RequestError onRetry={meetups.refresh}>{meetups.error}</RequestError>}
           {quickInvites.error && <RequestError onRetry={quickInvites.refresh} pending={quickInvites.refreshing}>{quickInvites.error}</RequestError>}
           {!unavailable && !messages && !syncError && <ChatLoading />}
