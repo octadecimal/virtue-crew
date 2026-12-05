@@ -10207,7 +10207,11 @@ app('quick invites offer the shared virtual call controls', async ({ app, page }
   const join = page.getByRole('button', { name: 'Join video call' });
   await expect(join).toBeEnabled();
   const callUrl = 'https://crew-test.daily.co/quick-call?t=mocked.meeting.token';
-  await page.route(`${endpoint}/25/join`, route => route.fulfill({ json: { url: callUrl } }));
+  const viewer = await page.request.get(`${app.origin}/api/me`).then(response => response.json());
+  await page.route(`${endpoint}/25/join`, route => {
+    expect(route.request().headers()['x-chat-member-id']).toBe(String(viewer.id));
+    return route.fulfill({ json: { url: callUrl } });
+  });
   await page.route(callUrl, route => route.fulfill({ body: 'Mocked Daily Prebuilt' }));
   await join.click();
   await expect(page).toHaveURL(callUrl);

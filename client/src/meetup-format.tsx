@@ -1,6 +1,8 @@
 import { useEffect, useId, useState } from 'react';
+import { useOutletContext } from 'react-router-dom';
 import { virtualMeetupWindow, type MeetupType } from '../../server/src/meetup-limits.ts';
 import { requireJson, useAction, type ApiRequest } from './api';
+import type { AppContext } from './app-types';
 import { openExternal } from './native';
 import { Button, Feedback } from './ui';
 
@@ -28,6 +30,7 @@ export function MeetupTypeSelector({ value, onChange, disabled }: {
 export function JoinVideoCall({ api, path, start, durationMinutes, disabled, hint }: {
   api: ApiRequest; path: string; start: number; durationMinutes: number; disabled?: boolean; hint?: string;
 }) {
+  const { member } = useOutletContext<AppContext>();
   const action = useAction();
   const hintId = useId();
   const [now, setNow] = useState(Date.now);
@@ -48,7 +51,9 @@ export function JoinVideoCall({ api, path, start, durationMinutes, disabled, hin
   return <div className="mt-4">
     <Button className="w-full" disabled={disabled || action.pending || now < opensAt || now >= closesAt}
       pending={action.pending} aria-describedby={hintId} onClick={() => action.run(async () => {
-        const { url } = requireJson(await api<{ url: string }>(`${path}/join`, { method: 'POST' }));
+        const { url } = requireJson(await api<{ url: string }>(`${path}/join`, {
+          method: 'POST', headers: { 'X-Chat-Member-Id': String(member.id) },
+        }));
         await openExternal(url);
       })}>Join video call</Button>
     <p id={hintId} className="hint mt-2">

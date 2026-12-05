@@ -46,6 +46,8 @@ Without a working key, the organizer sees a retryable error when confirming a vi
 
 Posting or rescheduling a virtual quick invite or switching an invite to Virtual also requires a working key. Canceling the invite, switching it to In Person, rescheduling it, deactivating or deleting the organizer, or clearing the database revokes access and attempts to delete the old room.
 
+Before rolling back to a server version without virtual quick invites, cancel active virtual invites while the current version is still running. Older versions cannot maintain their Daily rooms when editing or canceling invites on the retained database.
+
 ### Provision or rotate the local root admin
 
 Build the app and configure `HOST`, `PORT`, and `DB_PATH` as shown in the local setup instructions. You can skip the `crew-admin` bootstrap when you provision the root admin. With the app stopped, run the following in PowerShell. Use a long, unique password from a password manager. The CLI prompts without echo and writes a password verifier. Keep the file in your private user directory, outside the checkout and the database directory.
