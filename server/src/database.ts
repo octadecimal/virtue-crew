@@ -5,6 +5,7 @@ import { DataSource, type EntityManager } from 'typeorm';
 import { normalizeActivityName, pruneActivity } from './admin-activity';
 import { pruneAvailabilityExceptions } from './availability';
 import { pruneMessageReports } from './message-reports';
+import { refillSeries } from './meetup-series';
 import { backfillMentionHandles } from './mention-handles';
 import {
   InitialSchema1760000000000, MemberAvailability1760000000001, RootAdmin1760000000002,
@@ -22,9 +23,9 @@ import {
   DeviceCheckinTimeZones1760000000025, MemberBoundaries1760000000026, NativePush1760000000026, DeviceNotificationTiming1760000000027,
   ChatPolls1760000000028, ChatAnnouncements1760000000028, ChatPollResultVisibility1760000000029, SobrietyMilestones1760000000030, MeetupAttendancePrivacy1760000000031,
   MemberAvailabilityExceptions1760000000032, ChatAttendanceNotices1760000000033,
-  ActivityIdeas1760000000034, MeetupFeedback1760000000034, MeetupPhotos1760000000034,
+  ActivityIdeas1760000000034, MeetupFeedback1760000000034, MeetupPhotos1760000000034, MeetupSeries1760000000034,
   MeetupPhotoReports1760000000035, MeetupWelcome1760000000035,
-  ConnectionReminders1760000000036,
+  ConnectionReminders1760000000036, MeetupSeriesWelcomeNote1760000000036,
 } from './migration';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
 import { inQuietHours } from './schedule';
@@ -33,6 +34,8 @@ export class Database implements OnApplicationBootstrap, OnApplicationShutdown {
   private pending = Promise.resolve();
   private activityCleanup?: NodeJS.Timeout;
   private availabilityCleanup?: NodeJS.Timeout;
+  private seriesRefill?: NodeJS.Timeout;
+  onMeetupsGenerated?: (ids: number[]) => void;
 
   constructor(private readonly source: DataSource, readonly rootCredential?: RootCredential) {}
 
@@ -43,7 +46,7 @@ export class Database implements OnApplicationBootstrap, OnApplicationShutdown {
     return result;
   }
 
-  onApplicationBootstrap() {
+  async onApplicationBootstrap() {
     this.availabilityCleanup = setInterval(() => {
       void this.run(pruneAvailabilityExceptions).catch(() => console.error('Availability exception cleanup failed.'));
     }, 60 * 1000);
@@ -53,11 +56,17 @@ export class Database implements OnApplicationBootstrap, OnApplicationShutdown {
       void this.run(pruneMessageReports).catch(() => console.error('Message report cleanup failed.'));
     }, 60 * 60 * 1000);
     this.activityCleanup.unref();
+    const refill = () => this.run(refillSeries).then(ids => this.onMeetupsGenerated?.(ids))
+      .catch(() => console.error('Meetup series refill failed.'));
+    this.seriesRefill = setInterval(() => void refill(), 60 * 60 * 1000);
+    this.seriesRefill.unref();
+    await refill();
   }
 
   onApplicationShutdown() {
     clearInterval(this.activityCleanup);
     clearInterval(this.availabilityCleanup);
+    clearInterval(this.seriesRefill);
     return this.run(() => this.source.destroy());
   }
 }
@@ -91,9 +100,9 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       DeviceCheckinTimeZones1760000000025, MemberBoundaries1760000000026, NativePush1760000000026, DeviceNotificationTiming1760000000027,
       ChatPolls1760000000028, ChatAnnouncements1760000000028, ChatPollResultVisibility1760000000029, SobrietyMilestones1760000000030, MeetupAttendancePrivacy1760000000031,
       MemberAvailabilityExceptions1760000000032, ChatAttendanceNotices1760000000033,
-      ActivityIdeas1760000000034, MeetupFeedback1760000000034, MeetupPhotos1760000000034,
+      ActivityIdeas1760000000034, MeetupFeedback1760000000034, MeetupPhotos1760000000034, MeetupSeries1760000000034,
       MeetupPhotoReports1760000000035, MeetupWelcome1760000000035,
-      ConnectionReminders1760000000036,
+      ConnectionReminders1760000000036, MeetupSeriesWelcomeNote1760000000036,
     ],
     migrationsRun: true,
   });
