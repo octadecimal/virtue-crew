@@ -3183,6 +3183,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
   try {
     await expect(await moderator.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
     await createViewer(moderator, mobile, origin, 'touch-chat-actions', 'Morgan');
+    await expect(await mobile.request.patch(`${origin}/api/me`, { data: { sobrietyDate: '2020-01-01' } })).toBeOK();
     const admin = await (await moderator.request.get(`${origin}/api/me`)).json();
     const member = await (await mobile.request.get(`${origin}/api/me`)).json();
     const path = `${origin}/api/chat/dm/${admin.id}/messages`;
@@ -8452,7 +8453,7 @@ app('admin Actions opens from legacy links and lets admins search and filter col
         icon: Boolean(button.querySelector('svg[aria-hidden="true"]')),
       })),
     })));
-    expect(layout.map(group => group.controls.length)).toEqual([3, 3, 2]);
+    expect(layout.map(group => group.controls.length)).toEqual([3, 4, 2]);
     for (const { controls, left, right, overflow } of layout) {
       expect(controls[0].left).toBeCloseTo(left);
       expect(controls[controls.length - 1].right).toBeCloseTo(right);
