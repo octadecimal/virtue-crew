@@ -165,48 +165,48 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
 
   return (
     <div className="grid gap-[24px]">
-    <form id={editorFormId} className="contents" onSubmit={submit} data-release-editing={editing || undefined}>
-      {!inSetup && overview}
-      <section className="panel detail-panel" aria-labelledby="weekly-title">
-        <div className="section-heading">
-          <h2 id="weekly-title">Usual Week</h2>
-        </div>
-        <p className="hint mb-3">
-          {!inSetup && 'Add times that repeat each week. '}
-          Free on Tuesday from 9–11 am and 6–8 pm? Add two weekly windows and select Tuesday in each.
-        </p>
-        <div className="mb-3" role="group" aria-labelledby={templatesId}>
-          <p id={templatesId} className="hint mb-2">Templates</p>
-          <div className="flex flex-wrap gap-2">
-            {weeklyPresets.map(preset => <Button key={preset.label} variant="quiet"
-              className="border-border bg-transparent px-3 font-normal text-muted" disabled={save.pending}
-              onClick={() => addWeekly(preset)}><Plus size={15} aria-hidden="true" />{preset.label}</Button>)}
+      <form id={editorFormId} className="contents" onSubmit={submit} data-release-editing={editing || undefined}>
+        {!inSetup && overview}
+        <section className="panel detail-panel" aria-labelledby="weekly-title">
+          <div className="section-heading">
+            <h2 id="weekly-title">Usual Week</h2>
           </div>
-          <p className="hint mt-2">Add a starting point, then adjust the days and times.</p>
-        </div>
-        <div className="grid">
-          {weekly.map((row, index) => <WeeklyRow key={row.id.get()} row={row} index={index}
-            disabled={save.pending} remove={() => weekly.set((current) => current.filter((item) => item.id !== row.id.get()))} />)}
-        </div>
-        <Button variant="quiet" className="mt-3" disabled={save.pending} onClick={() => addWeekly()}>
-          <Plus size={15} aria-hidden="true" />{weekly.length ? 'Add Another Time' : 'Add a Weekly Time'}
-        </Button>
-      </section>
+          <p className="hint mb-3">
+            {!inSetup && 'Add times that repeat each week. '}
+            Free on Tuesday from 9–11 am and 6–8 pm? Add two weekly windows and select Tuesday in each.
+          </p>
+          <div className="mb-3" role="group" aria-labelledby={templatesId}>
+            <p id={templatesId} className="hint mb-2">Templates</p>
+            <div className="flex flex-wrap gap-2">
+              {weeklyPresets.map(preset => <Button key={preset.label} variant="quiet"
+                className="border-border bg-transparent px-3 font-normal text-muted" disabled={save.pending}
+                onClick={() => addWeekly(preset)}><Plus size={15} aria-hidden="true" />{preset.label}</Button>)}
+            </div>
+            <p className="hint mt-2">Add a starting point, then adjust the days and times.</p>
+          </div>
+          <div className="grid">
+            {weekly.map((row, index) => <WeeklyRow key={row.id.get()} row={row} index={index}
+              disabled={save.pending} remove={() => weekly.set((current) => current.filter((item) => item.id !== row.id.get()))} />)}
+          </div>
+          <Button variant="quiet" className="mt-3" disabled={save.pending} onClick={() => addWeekly()}>
+            <Plus size={15} aria-hidden="true" />{weekly.length ? 'Add Another Time' : 'Add a Weekly Time'}
+          </Button>
+        </section>
 
-      <section className="panel detail-panel" aria-labelledby="one-time-title">
-        <div className="section-heading"><h2 id="one-time-title">Specific Dates</h2></div>
-        <p className="hint mb-3">Add an opening for a particular date.</p>
-        <div className="grid">
-          {windows.map((row, index) => <WindowRow key={row.id.get()} row={row} index={index} disabled={save.pending} timeZone={inputTimeZone}
-            remove={() => windows.set((current) => current.filter((item) => item.id !== row.id.get()))} />)}
-        </div>
-        <Button variant="quiet" className="mt-3" disabled={save.pending} onClick={() => windows.set((current) => [
-          ...current, { id: ++nextRow, date: today, endDate: '', start: '', end: '', startInstant: '', endInstant: '', focus: true },
-        ])}><Plus size={15} aria-hidden="true" />Add a Date and Time</Button>
-      </section>
+        <section className="panel detail-panel" aria-labelledby="one-time-title">
+          <div className="section-heading"><h2 id="one-time-title">Specific Dates</h2></div>
+          <p className="hint mb-3">Add an opening for a particular date.</p>
+          <div className="grid">
+            {windows.map((row, index) => <WindowRow key={row.id.get()} row={row} index={index} disabled={save.pending} timeZone={inputTimeZone}
+              remove={() => windows.set((current) => current.filter((item) => item.id !== row.id.get()))} />)}
+          </div>
+          <Button variant="quiet" className="mt-3" disabled={save.pending} onClick={() => windows.set((current) => [
+            ...current, { id: ++nextRow, date: today, endDate: '', start: '', end: '', startInstant: '', endInstant: '', focus: true },
+          ])}><Plus size={15} aria-hidden="true" />Add a Date and Time</Button>
+        </section>
 
-      {inSetup && overview}
-    </form>
+        {inSetup && overview}
+      </form>
 
       {!inSetup && <OneTimeExceptions api={api} timeZone={inputTimeZone} />}
 
