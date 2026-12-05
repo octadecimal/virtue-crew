@@ -234,7 +234,8 @@ export function Profile() {
             </div>
           </form>
         )}
-        {tab === 'notifications' && <NotificationSettings notifications={notifications} title disabled={logout.pending} />}
+        {tab === 'notifications' && <NotificationSettings notifications={notifications} title disabled={logout.pending}
+          showSaveSuccess={showSaveSuccess} />}
         {tab === 'account' && <footer className="mt-5 divide-y divide-border border-t border-border text-sm text-muted">
           <div className="py-6">
             <div className="grid gap-3">
