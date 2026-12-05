@@ -1,10 +1,10 @@
 import { useDialogViewport } from './dialog-viewport';
 import { useHookstate, type State } from '@hookstate/core';
-import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, Check, ChevronRight, HelpCircle, Clock, Copy, MessageCircle, Pencil, Plus, Share2, Trash2, X, Zap } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, Check, ChevronRight, HelpCircle, Clock, Copy, MessageCircle, Pencil, Plus, Trash2, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MutableRefObject, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import {
-  meetupDescriptionMaxLength, meetupWelcomeNoteMaxLength, virtualMeetupWindow, type MeetupType, type WelcomePerson, type WelcomeState,
+  meetupDescriptionMaxLength, meetupWelcomeNoteMaxLength, type MeetupType, type WelcomePerson, type WelcomeState,
 } from '../../server/src/meetup-limits.ts';
 import { AddToCalendar } from './add-to-calendar';
 import { activityIdeasPath, MeetupSections, useActivityIdea } from './activity-ideas';
@@ -15,9 +15,10 @@ import { BioReminder } from './bio-reminder';
 import { InstallReminder, useInstallReminder } from './install-reminder';
 import type { Availability } from './free-time';
 import { MeetupFeedback } from './meetup-feedback';
+import { JoinVideoCall, MeetupTools, MeetupTypeSelector, meetupTypeLabels } from './meetup-format';
 import { ConfirmModeration, ModerationReason } from './moderation';
 import { MeetupWelcome, welcomeNoteLabel } from './meetup-welcome';
-import { isAndroid, nativeResume, openExternal, urls } from './native';
+import { isAndroid, nativeResume, urls } from './native';
 import { useRandomReminder, useReminderDismissal } from './reminders';
 import { ShareToChatDialog } from './share-to-chat';
 import { AnyoneFree } from './spontaneous';
@@ -26,7 +27,6 @@ import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError, S
 
 type Rsvp = 'yes' | 'maybe' | 'no';
 type RsvpCounts = { canMakeIt: number; maybe: number; cantMakeIt: number };
-const meetupTypeLabels: Record<MeetupType, string> = { inPerson: 'In Person', virtual: 'Virtual' };
 export type MeetupSummary = {
   id: number; title: string; startDate: string; endDate: string; durationMinutes: number; planningTimeZone: string;
   organizerId: number; organizerName: string; confirmedStart: string | null; meetingSpot: string | null;
@@ -252,7 +252,7 @@ function MeetupList() {
       <div className="mb-5 flex flex-col items-start gap-3 max-sm:[&>.intro]:pb-0 sm:mb-0 sm:flex-row sm:items-center sm:justify-between">
         <Intro eyebrow="Find time together" title="Meetups"
           summary="Plan something ahead, or see who’s free today." />
-        <section className="flex flex-wrap gap-2 sm:shrink-0" aria-label="Meetup actions">
+        <section className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:shrink-0 sm:flex-wrap" aria-label="Meetup actions">
           <Link to="/meetups/new" className="button primary whitespace-nowrap" aria-label="Organize a Meetup">
             <Plus size={16} aria-hidden="true" />Organize
           </Link>
@@ -690,20 +690,7 @@ function MeetupFields({ form, disabled, scheduled, future }: {
   return <>
     <Field label="Title" name="title" required maxLength={120} disabled={disabled} value={form.title.get()}
       onChange={(event) => form.title.set(event.target.value)} />
-    {!future && <fieldset disabled={disabled} className="min-w-0">
-      <legend className="mb-1.5 text-xs font-semibold">Meetup Type</legend>
-      <div className="grid w-full grid-cols-2 rounded-lg border border-input bg-card p-0.5">
-        {(['inPerson', 'virtual'] as const).map(type => <label key={type} className="min-w-0">
-          <input className="peer sr-only" type="radio" name="meetupType" value={type}
-            checked={form.meetupType.get() === type} onChange={() => form.meetupType.set(type)} />
-          <span className="button w-full cursor-pointer text-muted peer-[:not(:checked)]:hover:text-foreground peer-checked:bg-primary
-            peer-checked:text-primary-foreground peer-focus-visible:outline peer-focus-visible:outline-2
-            peer-focus-visible:outline-ring peer-disabled:cursor-not-allowed peer-disabled:opacity-60">
-            {meetupTypeLabels[type]}
-          </span>
-        </label>)}
-      </div>
-    </fieldset>}
+    {!future && <MeetupTypeSelector disabled={disabled} value={form.meetupType.get()} onChange={type => form.meetupType.set(type)} />}
     <Field as="textarea" label="Description" name="description" optional rows={4} maxLength={meetupDescriptionMaxLength}
       className="resize-y" disabled={disabled} value={form.description.get()}
       onChange={(event) => form.description.set(event.target.value)} />
@@ -1218,27 +1205,6 @@ function DetailRsvp({ meetup, resource }: { meetup: MeetupSummary; resource: Mee
   </div>;
 }
 
-function MeetupTools({ calendar, shareActions }: { calendar?: ReactNode; shareActions: ReactNode }) {
-  return <footer className="meetup-tools">
-    {calendar && <details className="group min-w-0">
-      <summary>
-        <CalendarDays size={14} aria-hidden="true" className="shrink-0" />
-        Add to calendar
-        <ChevronRight size={14} aria-hidden="true" className="ml-auto shrink-0 group-open:rotate-90" />
-      </summary>
-      {calendar}
-    </details>}
-    <details className="group min-w-0">
-      <summary>
-        <Share2 size={14} aria-hidden="true" className="shrink-0" />
-        Share
-        <ChevronRight size={14} aria-hidden="true" className="ml-auto shrink-0 group-open:rotate-90" />
-      </summary>
-      {shareActions}
-    </details>
-  </footer>;
-}
-
 function ScheduleFit({ fits }: { fits: boolean | null }) {
   return <span className={`schedule-fit ${fits ? 'fits' : ''}`}>
     {fits === null ? 'No saved availability' : fits ? 'Fits your schedule' : 'Doesn’t fit your schedule'}
@@ -1681,7 +1647,7 @@ function ConfirmedMeetup({ path, meetup, start, api, replyResource, attendeeShar
       <p className="eyebrow">Confirmed time</p>
       <MeetupTime start={start} end={end} id={attendeeShare ? 'confirmed-time-title' : undefined} />
       {meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
-      {virtual && <JoinVirtualMeetup api={api} path={path} start={start} durationMinutes={meetup.durationMinutes} />}
+      {virtual && <JoinVideoCall api={api} path={path} start={Date.parse(start)} durationMinutes={meetup.durationMinutes} />}
       {replyResource && <DetailRsvp meetup={meetup} resource={replyResource} />}
       {attendeeShare ? <MeetupTools calendar={<>{calendar}{calendarNote}</>} shareActions={attendeeShare} /> : <>
         <div className="mt-4">{calendar}</div>
@@ -1689,36 +1655,4 @@ function ConfirmedMeetup({ path, meetup, start, api, replyResource, attendeeShar
       </>}
     </section>
   );
-}
-
-function JoinVirtualMeetup({ api, path, start, durationMinutes }: {
-  api: ApiRequest; path: string; start: string; durationMinutes: number;
-}) {
-  const action = useAction();
-  const [now, setNow] = useState(Date.now);
-  const { opensAt, closesAt } = virtualMeetupWindow(Date.parse(start), durationMinutes);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    function update() {
-      const time = Date.now();
-      setNow(time);
-      if (time >= closesAt) return;
-      const next = time < opensAt ? opensAt : closesAt;
-      timer = setTimeout(update, Math.min(next - time, 2_147_483_647));
-    }
-    update();
-    return () => clearTimeout(timer);
-  }, [opensAt, closesAt]);
-
-  return <div className="mt-4">
-    <Button className="w-full" disabled={action.pending || now < opensAt || now >= closesAt} pending={action.pending} aria-describedby="video-call-window"
-      onClick={() => action.run(async () => {
-        const { url } = requireJson(await api<{ url: string }>(`${path}/join`, { method: 'POST' }));
-        await openExternal(url);
-      })}>Join video call</Button>
-    <p id="video-call-window" className="hint mt-2">
-      {now >= closesAt ? 'The video call has ended.' : 'The call opens 15 minutes before the meetup and closes one hour after it ends.'}
-    </p>
-    <Feedback action={action} />
-  </div>;
 }

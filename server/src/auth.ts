@@ -279,9 +279,11 @@ export class Accounts {
       return scenario.prepare(demoPassword);
     });
     const rooms = await this.databaseTransaction(request, authorization, async (db, member) => {
-      const rooms = await db.query<{ daily_room_name: string }[]>(
-        'SELECT daily_room_name FROM meetups WHERE daily_room_name IS NOT NULL',
-      );
+      const rooms = await db.query<{ daily_room_name: string }[]>(`
+        SELECT daily_room_name FROM meetups WHERE daily_room_name IS NOT NULL
+        UNION ALL
+        SELECT daily_room_name FROM spontaneous_invitations WHERE daily_room_name IS NOT NULL AND expires_at > ?
+      `, [Date.now()]);
       for (const table of ['push_jobs', 'member_blocks', 'chat_mutes', 'announcement_mutes', 'message_reports',
         'member_availability', 'member_availability_exceptions', 'activity_ideas', 'meetups', 'meetup_series', 'spontaneous_invitations',
         'chat_messages', 'chat_read_cursors', 'announcement_read_cursors',

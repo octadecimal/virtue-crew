@@ -32,3 +32,23 @@ export class SpontaneousInvitations1760000000034 implements MigrationInterface {
     await db.query('DROP TABLE spontaneous_invitations');
   }
 }
+
+export class VirtualQuickInvites1760000000037 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`ALTER TABLE spontaneous_invitations ADD COLUMN meetup_type TEXT NOT NULL DEFAULT 'inPerson'
+      CHECK (meetup_type IN ('inPerson', 'virtual'))`);
+    await db.query('ALTER TABLE spontaneous_invitations ADD COLUMN daily_room_name TEXT');
+    await db.query('ALTER TABLE spontaneous_invitations ADD COLUMN daily_room_url TEXT');
+    // Match the whole-second Daily deadline for a one-hour call plus the one-hour grace period.
+    await db.query(`ALTER TABLE spontaneous_invitations ADD COLUMN expires_at INTEGER GENERATED ALWAYS AS (
+      CASE meetup_type WHEN 'virtual' THEN starts_at - starts_at % 1000 + 7200000 ELSE starts_at END
+    ) VIRTUAL`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE spontaneous_invitations DROP COLUMN expires_at');
+    await db.query('ALTER TABLE spontaneous_invitations DROP COLUMN daily_room_url');
+    await db.query('ALTER TABLE spontaneous_invitations DROP COLUMN daily_room_name');
+    await db.query('ALTER TABLE spontaneous_invitations DROP COLUMN meetup_type');
+  }
+}

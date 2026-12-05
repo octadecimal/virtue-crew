@@ -10026,7 +10026,7 @@ app('chat form dialog follows the visible viewport while the keyboard is open', 
   await expect(note).toHaveValue('');
 });
 
-app('Meetups places content-width actions beside the title on desktop and below on mobile', async ({ app, page }) => {
+app('Meetup actions fit their labels on desktop and fill the content width on mobile', async ({ app, page }) => {
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(`${app.origin}/meetups`);
   const heading = page.getByRole('heading', { name: 'Meetups', exact: true });
@@ -10048,6 +10048,11 @@ app('Meetups places content-width actions beside the title on desktop and below 
     if (width < 640) {
       expect(left.x).toBeCloseTo(title.x);
       expect(left.y).toBeGreaterThan(subheading.y + subheading.height);
+      const row = await boundingBox(actions);
+      const container = await boundingBox(actions.locator('..'));
+      expect(row.width).toBeCloseTo(container.width);
+      expect(left.width).toBeCloseTo(right.width);
+      expect(right.x + right.width).toBeCloseTo(container.x + container.width);
     } else {
       expect(left.x).toBeGreaterThan(title.x + title.width);
       expect(left.y).toBeLessThan(title.y + title.height);
@@ -10055,7 +10060,7 @@ app('Meetups places content-width actions beside the title on desktop and below 
     }
     expect(await actions.evaluate(node => node.scrollWidth)).toBe(await actions.evaluate(node => node.clientWidth));
 
-    for (const link of [organize, quickInvite]) {
+    for (const link of width >= 640 ? [organize, quickInvite] : []) {
       const { actual, intrinsic } = await link.evaluate(node => {
         const actual = node.getBoundingClientRect().width;
         const style = node.style.cssText;
@@ -10071,6 +10076,32 @@ app('Meetups places content-width actions beside the title on desktop and below 
   }
   await expect(summary).toHaveText('Plan something ahead, or see who’s free today.');
 });
+
+async function expectQuickInviteCalendar(card: Locator, { title, location, url, startsAt }: {
+  title: string; location: string; url: string; startsAt: number;
+}) {
+  const google = card.getByRole('link', { name: 'Add to Google Calendar' });
+  const apple = card.getByRole('link', { name: 'Download for Apple Calendar' });
+  const calendar = card.getByText('Add to calendar', { exact: true });
+  await expect(calendar).toBeVisible();
+  await expect(google).toBeHidden();
+  await expect(apple).toBeHidden();
+  await calendar.press('Enter');
+  await expect(google).toBeVisible();
+  const event = new URL((await google.getAttribute('href'))!);
+  const start = new Date(startsAt).toISOString().replace(/[-:]|\.\d{3}/g, '');
+  const end = new Date(startsAt + 3_600_000).toISOString().replace(/[-:]|\.\d{3}/g, '');
+  expect(event.origin).toBe('https://calendar.google.com');
+  expect(Object.fromEntries(event.searchParams)).toMatchObject({ text: title, location, details: url, dates: `${start}/${end}` });
+  const downloaded = card.page().waitForEvent('download');
+  await apple.click();
+  const file = await downloaded;
+  expect(file.suggestedFilename()).toBe('meetup.ics');
+  const ics = (await readFile(await file.path(), 'utf8')).replace(/\r\n /g, '').split('\r\n');
+  expect(ics).toEqual(expect.arrayContaining([
+    `SUMMARY:${title}`, `LOCATION:${location}`, `URL:${url}`, `DESCRIPTION:${url}`, `DTSTART:${start}`, `DTEND:${end}`,
+  ]));
+}
 
 app('Quick invite invites the crew, supports private interest and manual DMs, and closes on cancellation', async ({ app, page, context, appBrowser }) => {
   const api = `${app.origin}/api`;
@@ -10106,9 +10137,14 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
   const back = page.getByRole('link', { name: '← Meetups' });
   const edit = page.getByRole('button', { name: 'Edit quick invite' });
   const cancel = page.getByRole('button', { name: 'Cancel invitation' });
-  const share = page.getByRole('button', { name: 'Share to Chat' });
-  const copy = page.getByRole('button', { name: 'Copy link' });
   const details = page.getByRole('region', { name: 'Invitation details' });
+  const share = details.getByText('Share', { exact: true });
+  const calendar = details.getByText('Add to calendar', { exact: true });
+  const shareToChat = details.getByRole('button', { name: 'Share to Chat' });
+  const copy = details.getByRole('button', { name: 'Copy link' });
+  await expect(share).toBeVisible();
+  await expect(shareToChat).toBeHidden();
+  await expect(copy).toBeHidden();
   for (const width of [320, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     const backBounds = await boundingBox(back);
@@ -10123,11 +10159,30 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
     expect(cancelBounds.height).toBeGreaterThanOrEqual(44);
     expect(editBounds.width).toBeCloseTo(cancelBounds.width);
     expect(editBounds.height).toBeCloseTo(cancelBounds.height);
-    expect((await boundingBox(share)).y).toBeCloseTo((await boundingBox(copy)).y);
+    expect((await boundingBox(share)).y).toBeCloseTo((await boundingBox(calendar)).y);
+    expect((await boundingBox(share)).height).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
   await expect(details.getByText('Start time', { exact: true })).toBeVisible();
   await expect(details.getByText('Corner Cafe')).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 844 });
+  await expectQuickInviteCalendar(details, {
+    title: 'Coffee in an hour?', location: 'Corner Cafe', url: invitation,
+    startsAt: Date.parse((await details.locator('time').getAttribute('datetime'))!),
+  });
+  await expect(details.getByText(/reserves one hour/i)).toBeVisible();
+  await share.press('Enter');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await shareToChat.click();
+  const shareDialog = page.getByRole('dialog', { name: 'Share to Chat' });
+  await expect(shareDialog.getByRole('combobox', { name: 'Conversation' })).toBeFocused();
+  await shareDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(shareToChat).toBeFocused();
+  await shareToChat.click();
+  await share.evaluate(summary => { summary.closest('details')!.open = false; });
+  await page.keyboard.press('Escape');
+  await expect(share).toBeFocused();
+  await share.press('Space');
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: app.origin });
   await copy.click();
   const toast = page.locator('.save-toast');
@@ -10142,8 +10197,9 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
   await expect(plannedMeetups.locator(plannedTitle)).toBeVisible();
   await quickInvites.getByRole('link', { name: /Coffee in an hour/ }).click();
   await expect(viewer.getByRole('button', { name: 'Cancel invitation' })).toHaveCount(0);
-  await expect(viewer.getByRole('link', { name: 'Message organizer' })).toHaveCount(0);
-  await viewer.getByRole('button', { name: 'I’m interested' }).click();
+  const response = viewer.getByRole('region', { name: 'Invitation details' }).getByRole('region', { name: 'Your response' });
+  await expect(response.getByRole('link', { name: 'Message organizer' })).toHaveCount(0);
+  await response.getByRole('button', { name: 'I’m interested' }).click();
   await expect(viewer.getByText('1 interested', { exact: true })).toBeVisible();
   await expect(viewer.getByRole('heading', { name: 'Interested crew' })).toHaveCount(0);
   await viewer.getByRole('button', { name: 'Withdraw' }).click();
@@ -10188,6 +10244,69 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
   await viewer.clock.runFor(1);
   await expect(viewer.getByRole('heading', { name: 'Invitation closed' })).toBeVisible();
   await expect(interest).toHaveCount(0);
+});
+
+app('quick invites offer the shared virtual call controls', async ({ app, page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto(`${app.origin}/meetups`);
+  await signIn(page, username);
+  await page.clock.setFixedTime(new Date('2026-12-06T07:30:00Z'));
+  await page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Quick invite' }).click();
+  const start = page.getByLabel('Start time');
+  await expect(start).toHaveValue('2026-12-05T23:30');
+  await start.fill('2026-12-05T23:35');
+  const options = page.getByRole('group', { name: 'Meetup Type' });
+  const inPerson = options.getByRole('radio', { name: 'In Person' });
+  const virtual = options.getByRole('radio', { name: 'Virtual' });
+  const location = page.getByLabel('Location');
+  await expect(inPerson).toBeChecked();
+  await location.fill('Cafe');
+  await inPerson.focus();
+  await inPerson.press('ArrowRight');
+  await expect(virtual).toBeChecked();
+  await expect(location).toHaveCount(0);
+  await virtual.press('ArrowLeft');
+  await expect(location).toHaveValue('');
+  await inPerson.press('ArrowRight');
+  await expect(page.getByText(/15 minutes before/)).toBeVisible();
+  await page.getByLabel('Invitation').fill('Quick video call');
+  await expect(start).toHaveValue('2026-12-05T23:35');
+  const endpoint = `${app.origin}/api/spontaneous`;
+  let posted: { startsAt: number } | undefined;
+  await page.route(endpoint, async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    posted = route.request().postDataJSON();
+    await route.fulfill({ status: 201, json: { id: 25 } });
+  });
+  await page.route(`${endpoint}/25`, async route => route.fulfill({ json: {
+    ...posted, expiresAt: (posted?.startsAt ?? 0) + 7_200_000,
+    id: 25, status: 'active', organizer: { id: 1, displayName: 'Organizer' }, canManage: true,
+    isOrganizer: true, interested: false, interestCount: 0,
+  } }));
+  await page.getByRole('button', { name: 'Post invitation' }).click();
+  await expect(page.getByRole('heading', { name: 'Quick video call' })).toBeVisible();
+  expect(posted).toMatchObject({ meetupType: 'virtual', location: null });
+  await expectQuickInviteCalendar(page.getByRole('region', { name: 'Invitation details' }), {
+    title: 'Quick video call', location: 'Virtual', url: `${app.origin}/meetups/anyone-free/25`,
+    startsAt: Date.parse('2026-12-06T07:35:00Z'),
+  });
+  await page.getByRole('button', { name: 'Edit quick invite' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit quick invite' });
+  await expect(dialog.getByLabel('Start time')).toHaveValue('2026-12-05T23:35');
+  await expect(dialog.getByRole('radio', { name: 'Virtual' })).toBeChecked();
+  await expect(dialog.getByLabel('Location')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const join = page.getByRole('button', { name: 'Join video call' });
+  await expect(join).toBeEnabled();
+  const callUrl = 'https://crew-test.daily.co/quick-call?t=mocked.meeting.token';
+  const viewer = await page.request.get(`${app.origin}/api/me`).then(response => response.json());
+  await page.route(`${endpoint}/25/join`, route => {
+    expect(route.request().headers()['x-chat-member-id']).toBe(String(viewer.id));
+    return route.fulfill({ json: { url: callUrl } });
+  });
+  await page.route(callUrl, route => route.fulfill({ body: 'Mocked Daily Prebuilt' }));
+  await join.click();
+  await expect(page).toHaveURL(callUrl);
 });
 
 app('editing a quick invite updates a shared card and retains interest', async ({ app, page, appBrowser }) => {
@@ -10332,6 +10451,7 @@ app('quick invites share from chat and invite details and respect live access an
   await expect(cardLink).toBeVisible();
 
   await page.goto(origin + invitePath);
+  await page.getByRole('region', { name: 'Invitation details' }).getByText('Share', { exact: true }).click();
   await page.getByRole('button', { name: 'Share to Chat' }).click();
   const dialog = page.getByRole('dialog', { name: 'Share to Chat' });
   await dialog.getByLabel('Conversation').selectOption(String(viewerId));
