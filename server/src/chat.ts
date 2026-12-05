@@ -7,10 +7,10 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http';
 import { Server, type Socket } from 'socket.io';
 import type { EntityManager } from 'typeorm';
-import sharp from 'sharp';
 import { recordActivity, removalReason } from './admin-activity';
 import { Accounts, sessionHash } from './auth';
 import { bodyHash, readMentions, serializeMentions } from './chat-mentions';
+import { chatPhoto, chatPhotoContentType } from './chat-photo';
 import { chatPolls, pollOptions, type ChatPoll } from './chat-polls';
 import { Database } from './database';
 import { flag, id, object, trimmed } from './input';
@@ -207,18 +207,6 @@ async function resolveMentions(db: EntityManager, body: string, admin: boolean):
     if (memberId !== undefined) mentions.push({ start, end, memberId });
   }
   return mentions;
-}
-
-async function chatPhoto(value: unknown) {
-  try {
-    if (typeof value !== 'string' || value.length > 65536) throw new Error();
-    const bytes = Buffer.from(value, 'base64');
-    if (!bytes.length || bytes.toString('base64') !== value) throw new Error();
-    const image = sharp(bytes, { failOn: 'warning', limitInputPixels: 4_000_000 });
-    const info = await image.metadata();
-    if (info.format !== 'jpeg' || !info.width || !info.height || info.width > 2000 || info.height > 2000) throw new Error();
-    return await image.jpeg({ quality: 85 }).toBuffer();
-  } catch { throw new BadRequestException('Choose a valid photo.'); }
 }
 
 function announcementRoute(request: Request) {
@@ -655,8 +643,8 @@ export class ChatController {
       const body = options ? trimmed(input.body, 'Question', 2000) : messageBody(input.body ?? (minBody ? undefined : ''), minBody);
       // Preserve the original poll identity for retries after removal.
       const pollHash = options ? `poll:${bodyHash(JSON.stringify([body, options, showResultsWhileOpen]))}` : null;
-      const jpeg = input.photo === undefined ? null : await chatPhoto(input.photo);
-      const photoHash = jpeg ? bodyHash(String(input.photo)) : null;
+      const photo = input.photo === undefined ? null : await chatPhoto(input.photo);
+      const photoHash = photo ? bodyHash(String(input.photo)) : null;
       const replyToId = input.replyToId === undefined ? null : id(input.replyToId);
       const clientId = input.clientId;
       if (typeof clientId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(clientId)) {
@@ -701,8 +689,8 @@ export class ChatController {
         RETURNING id, sender_id AS senderId, ? AS displayName, body, created_at AS createdAt, mentions_json, reaction_revision AS reactionRevision,
           edited_at AS editedAt, deleted_at AS deletedAt, deleted_by_name AS deletedByName, shared_meetup_id, reply_to_id AS replyToId
       `, [member.id, clientId, ...thread, body, Date.now(), serializeMentions(body, mentions), photoHash, meetupId, replyToId, pollHash, member.display_name]);
-      if (jpeg) {
-        await db.query('INSERT INTO chat_photos(message_id, jpeg) VALUES (?, ?)', [row.id, jpeg]);
+      if (photo) {
+        await db.query('INSERT INTO chat_photos(message_id, jpeg) VALUES (?, ?)', [row.id, photo]);
         row.photoUrl = `/api/chat/photos/${row.id}`;
       }
       if (options) await db.query('INSERT INTO chat_polls(message_id, options_json, show_results_while_open) VALUES (?, ?, ?)',
@@ -738,7 +726,7 @@ export class ChatController {
           AND EXISTS (SELECT 1 FROM members peer WHERE peer.id = CASE WHEN c.member_low = ? THEN c.member_high ELSE c.member_low END AND peer.active = 1)))`,
       [id(messageId), member.id, member.id, member.id]);
       if (!photo) throw new NotFoundException('Photo not found.');
-      return new StreamableFile(photo.jpeg, { type: 'image/jpeg' });
+      return new StreamableFile(photo.jpeg, { type: chatPhotoContentType(photo.jpeg) });
     });
   }
 

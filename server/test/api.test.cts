@@ -307,7 +307,7 @@ async function start(t: TestContext, database: string, directory?: string, verif
     });
     const type = response.headers.get('content-type')?.split(';', 1)[0];
     const data: unknown = response.status === 204 ? undefined : type === 'text/event-stream' ? response.body
-      : type === 'image/jpeg' ? Buffer.from(await response.arrayBuffer()) : await response.json();
+      : type?.startsWith('image/') ? Buffer.from(await response.arrayBuffer()) : await response.json();
     return {
       status: response.status,
       // Tests assert the response status and expected payload separately.
@@ -4911,15 +4911,24 @@ test('chat photos are private and allow photo-only messages', async t => {
   const { cookie: peer } = await register(call, await invite(call, admin), 'photo-chat-peer');
   const { cookie: outsider } = await register(call, await invite(call, admin), 'photo-chat-outsider');
   const photo = (await sharp({ create: { width: 80, height: 120, channels: 3, background: 'red' } }).jpeg().toBuffer()).toString('base64');
+  const transparent = (await sharp({ create: { width: 2, height: 2, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 0 } } })
+    .webp().toBuffer()).toString('base64');
+  const transparentSent = await call('/chat/dm/2/messages', { method: 'POST', cookie: admin, body: { photo: transparent, clientId: 'transparent' } });
+  assert.equal(transparentSent.status, 201);
+  const transparentResponse = await call(`/chat/photos/${transparentSent.data.id}`, { cookie: admin });
+  assert.equal(transparentResponse.headers.get('content-type')?.split(';')[0], 'image/webp');
+  assert.equal((await sharp(imageBytes(transparentResponse.data)).ensureAlpha().raw().toBuffer())[3], 0);
   const sent = await call('/chat/dm/2/messages', { method: 'POST', cookie: admin, body: { photo, clientId: 'photo' } });
   assert.equal(sent.status, 201);
   assert.equal(sent.data.photoUrl, `/api/chat/photos/${sent.data.id}`);
   const retry = await call('/chat/dm/2/messages', { method: 'POST', cookie: admin, body: { body: '', photo, clientId: 'photo' } });
   assert.deepEqual(retry.data, sent.data);
   assert.equal((await call('/chat/dm/2/messages', { method: 'POST', cookie: admin, body: { body: 'changed', photo, clientId: 'photo' } })).status, 409);
-  assert.deepEqual((await call('/chat/dm/1/messages', { cookie: peer })).data, [sent.data]);
+  assert.deepEqual((await call('/chat/dm/1/messages', { cookie: peer })).data, [transparentSent.data, sent.data]);
   const path = `/chat/photos/${sent.data.id}`;
-  assert.equal((await call(path, { cookie: admin })).status, 200);
+  const jpegResponse = await call(path, { cookie: admin });
+  assert.equal(jpegResponse.status, 200);
+  assert.equal(jpegResponse.headers.get('content-type')?.split(';')[0], 'image/jpeg');
   assert.equal((await call(path, { cookie: peer })).status, 200);
   assert.equal((await call(path, { cookie: outsider })).status, 404);
   assert.equal((await call(path)).status, 401);
@@ -6288,8 +6297,10 @@ test('message reports capture one authorized immutable snapshot and enforce repo
   const send = (clientId: string, body: string, replyToId?: number, photo?: string) =>
     call(dm, { method: 'POST', cookie: admin, body: { clientId, body, replyToId, photo } });
   const photo = (await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } }).jpeg().toBuffer()).toString('base64');
+  const transparentPhoto = (await sharp({ create: { width: 2, height: 2, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 0 } } })
+    .webp().toBuffer()).toString('base64');
   const original = await send('report-unrelated', 'Unrelated quoted text');
-  const selected = await send('report-selected', 'Selected text', original.data.id, photo);
+  const selected = await send('report-selected', 'Selected text', original.data.id, transparentPhoto);
   const selectedPath = `${dm}/${selected.data.id}` as const;
   const image = await call(`/chat/photos/${selected.data.id}`, { cookie: peer });
   const report = (messageId: number, cookie: Session = peer, reason: unknown = 'Concern', path = '/chat/dm/1/messages') =>
@@ -6319,6 +6330,7 @@ test('message reports capture one authorized immutable snapshot and enforce repo
   assert.equal((await call('/admin/members/3', { method: 'PATCH', cookie: admin, body: { isAdmin: true } })).status, 200);
   assert.equal((await call(`/chat/photos/${selected.data.id}`, { cookie: outsider })).status, 404);
   assert.equal((await call(`${reportPath}/photo`, { cookie: outsider })).status, 200);
+  assert.equal((await call(`${reportPath}/photo`, { cookie: admin })).headers.get('content-type')?.split(';')[0], 'image/webp');
   const detail = (await call(reportPath, { cookie: admin })).data;
   assert.match(JSON.stringify(detail), /Selected text/);
   assert.match(JSON.stringify(detail), /Concern/);
