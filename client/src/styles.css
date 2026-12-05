@@ -467,7 +467,7 @@
     line-height: 1.2;
   }
 
-  .chat-message-selected {
+  .chat-message-selected, .chat-message-highlighted {
     @apply ring-2 ring-primary;
   }
 

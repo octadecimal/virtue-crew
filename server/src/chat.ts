@@ -547,6 +547,20 @@ export class ChatController {
     }, { transaction: true });
   }
 
+  @Get('dm/message-links/:messageId')
+  directMessageLink(@Req() request: Request, @Param('messageId') messageId: string) {
+    return this.accounts.asMember(request, async (db, member) => {
+      requireCurrentMember(request, member.id);
+      const [peer] = await db.query<{ peerId: number }[]>(`
+        SELECT p.id AS peerId FROM chat_messages c
+        JOIN members p ON p.id = CASE WHEN c.member_low = ? THEN c.member_high ELSE c.member_low END AND p.active = 1
+        WHERE c.id = ? AND ? IN (c.member_low, c.member_high) AND ${liveMessage('c')}
+      `, [member.id, id(messageId), member.id]);
+      if (!peer) throw new NotFoundException('Linked message is unavailable.');
+      return peer;
+    });
+  }
+
   @Get(readRoutes)
   readState(@Req() request: Request, @Param('memberId') peerId?: string) {
     return this.accounts.asMember(request, async (db, member) => {
