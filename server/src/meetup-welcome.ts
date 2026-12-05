@@ -190,10 +190,20 @@ export async function invalidateWelcome(db: EntityManager, scope: WelcomeScope, 
   return [...changed];
 }
 
-export async function notifyWelcomeDetails(db: EntityManager, meetup: WelcomeMeetup, actorId: number) {
-  const rows = await db.query<RequestRow[]>(`
+function activeWelcomeRequests(db: EntityManager, meetup: WelcomeMeetup) {
+  return db.query<RequestRow[]>(`
     SELECT * FROM meetup_welcome_requests WHERE meetup_id = ? AND proposal_version = ? AND ${active}
   `, [meetup.id, meetup.proposal_version]);
+}
+
+export async function welcomeDetailRecipients(db: EntityManager, meetup: WelcomeMeetup, actorId: number) {
+  await pruneWelcome(db, Date.now(), meetup.id);
+  return (await activeWelcomeRequests(db, meetup)).flatMap(row => [row.requester_id, row.buddy_id])
+    .filter((id): id is number => id !== null && id !== actorId);
+}
+
+export async function notifyWelcomeDetails(db: EntityManager, meetup: WelcomeMeetup, actorId: number) {
+  const rows = await activeWelcomeRequests(db, meetup);
   for (const row of rows) {
     for (const recipient of [row.requester_id, row.buddy_id]) {
       if (recipient !== actorId) await notifyWelcome(db, meetup, row, recipient);
