@@ -9393,24 +9393,33 @@ app('chat form dialog follows the visible viewport while the keyboard is open', 
   await expect(note).toHaveValue('');
 });
 
-app('Meetups keeps both action links at content width on mobile and desktop', async ({ app, page }) => {
+app('Meetups places content-width actions beside the title on desktop and below on mobile', async ({ app, page }) => {
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(`${app.origin}/meetups`);
+  const heading = page.getByRole('heading', { name: 'Meetups', exact: true });
+  const summary = page.locator('main .intro .subtitle');
   const actions = page.getByRole('region', { name: 'Meetup actions' });
   const organize = actions.getByRole('link', { name: 'Organize a Meetup', exact: true });
   const quickInvite = actions.getByRole('link', { name: 'Quick invite', exact: true });
 
-  for (const width of [320, 1280]) {
+  for (const width of [1280, 728, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
-    await expect(actions).toBeVisible();
-    const panel = await boundingBox(actions);
+    await expect(summary).toBeVisible();
+    const title = await boundingBox(heading);
+    const subheading = await boundingBox(summary);
     const left = await boundingBox(organize);
     const right = await boundingBox(quickInvite);
     expect(right.y).toBeCloseTo(left.y);
     expect(left.x + left.width).toBeLessThan(right.x);
-    expect(left.x).toBeGreaterThan(panel.x);
-    expect(right.x + right.width).toBeLessThan(panel.x + panel.width);
-    expect(panel.x + panel.width).toBeLessThanOrEqual(width);
+    expect(right.x + right.width).toBeLessThanOrEqual(width);
+    if (width < 640) {
+      expect(left.x).toBeCloseTo(title.x);
+      expect(left.y).toBeGreaterThan(subheading.y + subheading.height);
+    } else {
+      expect(left.x).toBeGreaterThan(title.x + title.width);
+      expect(left.y).toBeLessThan(title.y + title.height);
+      expect(left.y + left.height).toBeGreaterThan(title.y);
+    }
     expect(await actions.evaluate(node => node.scrollWidth)).toBe(await actions.evaluate(node => node.clientWidth));
 
     for (const link of [organize, quickInvite]) {
@@ -9427,6 +9436,7 @@ app('Meetups keeps both action links at content width on mobile and desktop', as
       expect(actual).toBeCloseTo(intrinsic);
     }
   }
+  await expect(summary).toHaveText('Plan something ahead, or see who’s free today.');
 });
 
 app('Quick invite invites the crew, supports private interest and manual DMs, and closes on cancellation', async ({ app, page, appBrowser }) => {

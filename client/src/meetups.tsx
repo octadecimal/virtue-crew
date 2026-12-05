@@ -235,28 +235,18 @@ function MeetupList() {
 
   return (
     <>
-      <Intro eyebrow="Find time together" title="Meetups"
-        summary="See what’s coming up and find a time that works for the crew." />
-      <section className="panel mb-5 grid grid-cols-2 gap-2 sm:gap-6" aria-label="Meetup actions">
-        <div>
-          <Link to="/meetups/new" className="button quiet whitespace-nowrap" aria-label="Organize a Meetup">
+      <div className="mb-5 flex flex-col items-start gap-3 max-sm:[&>.intro]:pb-0 sm:mb-0 sm:flex-row sm:items-center sm:justify-between">
+        <Intro eyebrow="Find time together" title="Meetups"
+          summary="Plan something ahead, or see who’s free today." />
+        <section className="flex flex-wrap gap-2 sm:shrink-0" aria-label="Meetup actions">
+          <Link to="/meetups/new" className="button primary whitespace-nowrap" aria-label="Organize a Meetup">
             <Plus size={16} aria-hidden="true" />Organize
           </Link>
-          <p className="mt-2 text-sm">
-            Schedule a meetup.
-            <span className="block text-muted">Collect RSVPs and confirm.</span>
-          </p>
-        </div>
-        <div>
           <Link to="/meetups/anyone-free/new" className="button quiet whitespace-nowrap">
             <Zap size={16} aria-hidden="true" />Quick invite
           </Link>
-          <p className="mt-2 text-sm">
-            See who’s free soon.
-            <span className="block text-muted">For the next 24 hours.</span>
-          </p>
-        </div>
-      </section>
+        </section>
+      </div>
       <MeetupSections />
       <AnyoneFree />
       <section aria-labelledby="planned-meetups-title">
