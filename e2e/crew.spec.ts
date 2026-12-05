@@ -7991,6 +7991,106 @@ app('exact meetup time uses the latest full-duration count and returns to the li
   expect(await (await page.request.get(`${api}/me/availability`)).json()).toEqual(saved);
 });
 
+app('weekly meetup preview, independent replies, scoped changes, and stopping the remaining dates', async ({ app, page, appBrowser }) => {
+  const { origin } = app;
+  const date = new Date(Date.now() + 3 * 86_400_000).toLocaleDateString('sv-SE', { timeZone: pacificZone });
+  const end = new Date(Date.now() + 17 * 86_400_000).toLocaleDateString('sv-SE', { timeZone: pacificZone });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${origin}/meetups/new`);
+  await signIn(page, username);
+  await page.getByLabel('Title', { exact: true }).fill('Weekly coffee');
+  await page.getByLabel('Date', { exact: true }).fill(date);
+  await expect(page.getByLabel('Repeat', { exact: true })).toHaveValue('none', { timeout: 3000 });
+  await page.getByLabel('Repeat', { exact: true }).selectOption('weekly');
+  await page.getByLabel('Ends', { exact: true }).selectOption('date');
+  await page.getByLabel('Series end date').fill(end);
+  await page.getByRole('tab', { name: 'Choose a time' }).click();
+  await page.getByLabel('Start time', { exact: true }).fill('09:00');
+  await page.getByRole('checkbox', { name: /I’m available for this meetup/ }).check();
+  await page.getByRole('button', { name: 'Propose this time' }).click();
+  const review = page.getByRole('region', { name: 'Review weekly dates' });
+  await expect(review.getByText(/Every .* at 9 AM/)).toBeVisible();
+  await expect(review.getByRole('listitem')).toHaveCount(3);
+  const save = review.getByRole('button', { name: 'Propose weekly meetups' });
+  await expect(save).toBeDisabled();
+  await review.getByRole('checkbox', { name: /clock changes/ }).check();
+  await review.getByRole('checkbox', { name: /saved availability as is/ }).check();
+  await save.click();
+  await expect(page).toHaveURL(/\/meetups\?series=\d+$/);
+  const occurrences = await (await page.request.get(`${origin}/api/meetups`)).json() as { id: number; title: string }[];
+  expect(occurrences.map(row => row.title)).toEqual(Array(3).fill('Weekly coffee'));
+  const [first, second] = occurrences;
+  const peerContext = await appBrowser.newContext();
+  try {
+    const peer = await peerContext.newPage();
+    await createViewer(page, peer, origin, 'weekly-test-peer', 'Weekly Test Peer');
+    await peer.goto(`${origin}/meetups/${first.id}`);
+    const yes = peer.getByRole('button', { name: /\bYes\b/ });
+    await expect(yes).toBeVisible();
+    await yes.click();
+    await expect(yes).toHaveAttribute('aria-pressed', 'true');
+    await peer.goto(`${origin}/meetups/${second.id}`);
+    await expect(yes).toHaveAttribute('aria-pressed', 'false');
+  } finally {
+    await peerContext.close();
+  }
+  await page.goto(`${origin}/meetups/${first.id}`);
+  const editButton = page.getByRole('button', { name: 'Edit meetup' });
+  await editButton.click();
+  const edit = page.getByRole('dialog', { name: 'Edit meetup' });
+  await expect(edit.getByRole('radio', { name: 'Only this meetup' })).toBeChecked();
+  await edit.getByLabel('Title', { exact: true }).fill('Old draft must not overwrite');
+  const otherEditor = await appBrowser.newContext();
+  try {
+    await expect(await otherEditor.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    const latest = await (await otherEditor.request.get(`${origin}/api/meetups/${first.id}`)).json();
+    await expect(await otherEditor.request.patch(`${origin}/api/meetups/${first.id}`, { data: {
+      title: 'Changed in another session', proposalVersion: latest.proposalVersion, seriesRevision: latest.series.revision,
+    } })).toBeOK();
+    await expect(page.getByRole('heading', { name: 'Changed in another session' })).toBeVisible();
+    await expect(edit.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    await expect(edit.getByText(/Close and reopen this dialog/)).toBeVisible();
+    await expect(edit.getByLabel('Title', { exact: true })).toHaveValue('Old draft must not overwrite');
+    await edit.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await editButton.click();
+    await expect(edit.getByLabel('Title', { exact: true })).toHaveValue('Changed in another session');
+  } finally {
+    await otherEditor.close();
+  }
+  await edit.getByLabel('Title', { exact: true }).fill('Just this coffee');
+  await edit.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByRole('heading', { name: 'Just this coffee' })).toBeVisible();
+  await expect(editButton).toBeFocused();
+  await page.getByRole('link', { name: 'Weekly series' }).click();
+  await expect(page.getByRole('link', { name: /Weekly coffee/ })).toHaveCount(2);
+  await page.goto(`${origin}/meetups/${second.id}`);
+  await page.getByRole('button', { name: 'Propose another time' }).click();
+  const replacement = page.getByRole('region', { name: 'Replace the proposal' });
+  await replacement.getByRole('radio', { name: 'This and following meetups' }).check();
+  await replacement.getByRole('tab', { name: 'Choose a time' }).click();
+  await replacement.getByLabel('Start time', { exact: true }).fill('10:00');
+  await replacement.getByRole('checkbox', { name: /I’m available for this meetup/ }).check();
+  await replacement.getByRole('button', { name: 'Propose this time' }).click();
+  const impact = replacement.getByRole('region', { name: 'Review date and reply changes' });
+  await expect(impact.getByText('2 upcoming dates and future weekly meetups')).toBeVisible();
+  await expect(impact.getByText(/0 Yes replies kept/)).toHaveCount(2);
+  await impact.getByRole('checkbox', { name: /clock changes/ }).check();
+  await impact.getByRole('checkbox', { name: /saved availability as is/ }).check();
+  await impact.getByRole('button', { name: 'Propose new weekly times' }).click();
+  await expect(page).toHaveURL(/\/meetups\?series=\d+$/);
+  await page.goto(`${origin}/meetups/${second.id}`);
+  await page.getByRole('button', { name: 'Delete meetup' }).click();
+  const cancel = page.getByRole('dialog', { name: 'Cancel meetups' });
+  await cancel.getByRole('radio', { name: 'This and following meetups' }).check();
+  await expect(cancel.getByText('2 upcoming dates and future weekly meetups')).toBeVisible();
+  await expect(cancel.getByText(/permanently.*stop/i)).toBeVisible();
+  await cancel.getByRole('button', { name: 'Cancel dates and stop repeating' }).click();
+  await expect(page).toHaveURL(/\/meetups\?series=\d+$/);
+  const remaining = await (await page.request.get(`${origin}/api/meetups`)).json() as { id: number }[];
+  expect(remaining.map(row => row.id)).toEqual([first.id]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
 app('virtual meetup fields, confirmation errors, and join retry', async ({ app, page }) => {
   const { origin } = app;
   await page.goto(`${origin}/meetups/new`);

@@ -240,6 +240,36 @@ export async function invalidateNotifications(db: EntityManager, tag: string, ca
     [tag, JSON.stringify(cancel)]);
 }
 
+export async function queueMeetupSeriesSummary(db: EntityManager, payload: NotificationPayload,
+  audiences: ReadonlyMap<NotificationCategory, Set<number>>) {
+  const now = Date.now();
+  const choices = JSON.stringify([...audiences].flatMap(([category, members]) =>
+    [...members].map(memberId => ({ category, memberId }))));
+  const devices = `WITH choices AS (
+    SELECT key AS priority, json_extract(value, '$.category') AS category, json_extract(value, '$.memberId') AS member_id
+    FROM json_each(?)
+  ), targets AS (
+    SELECT p.id, p.member_id, choices.category,
+      ROW_NUMBER() OVER (PARTITION BY p.id ORDER BY choices.priority) AS rank
+    ${deviceJoins} JOIN choices ON choices.member_id = p.member_id
+    WHERE ${activeDevice} AND EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = choices.category)
+  )`;
+  const body = JSON.stringify(payload);
+  await db.query('DELETE FROM push_jobs WHERE tag = ? AND expires_at <= ?', [payload.tag, now]);
+  await db.query(`${devices}
+    UPDATE push_jobs SET category = targets.category, payload = json_set(?, '$.memberId', push_jobs.member_id),
+      version = version + 1
+    FROM targets WHERE push_jobs.subscription_id = targets.id AND push_jobs.tag = ? AND targets.rank = 1
+  `, [choices, now, now, body, payload.tag]);
+  await db.query(`${devices}
+    INSERT INTO push_jobs(subscription_id, member_id, category, tag, payload, deliver_at, expires_at, available_at)
+    SELECT targets.id, targets.member_id, category, ?, json_set(?, '$.memberId', targets.member_id), ?, ?, ?
+    FROM targets WHERE rank = 1 AND NOT EXISTS (
+      SELECT 1 FROM push_jobs j WHERE j.subscription_id = targets.id AND j.tag = ?
+    )
+  `, [choices, now, now, payload.tag, body, now, now + hour, now, payload.tag]);
+}
+
 interface CheckinSchedule {
   time_zone: string;
   checkin_first: string;
