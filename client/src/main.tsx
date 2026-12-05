@@ -140,7 +140,7 @@ function App() {
           <Route path="dm/:memberId" element={<ChatConversation />} />
         </Route>
         <Route path="/profile" element={<Profile />} />
-        <Route path="/help" element={<Help />} />
+        <Route path="/help" element={<Crew section="help" />} />
         <Route path="/setup" element={<SetupWizard />} />
         <Route path="/admin" element={<Navigate to="/admin/invites" replace />} />
         <Route path="/admin/invites" element={<Admin section="invites" />} />
@@ -204,7 +204,8 @@ function Protected({ member, ...props }: Pick<AppContext, 'api' | 'setMember'> &
 function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMember' | 'api'>) {
   const { pathname, hash, key } = useLocation();
   const setup = Boolean(useMatch('/setup'));
-  const section = pathname.split('/')[1].toLowerCase() || 'home';
+  const help = Boolean(useMatch('/help'));
+  const section = help ? 'crew' : pathname.split('/')[1].toLowerCase() || 'home';
   const crew = useResource<CrewPerson[]>('/crew', api);
   const chat = useChatConnection({ member, setMember, api, crew }, !setup);
   const [betaDismissed, setBetaDismissed] = useState(true); // Keep the notice available for a future beta launch.
@@ -299,12 +300,15 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
   }, [pathname]);
 
   useEffect(() => {
-    const heading = pathname === '/profile' && hash === '#notifications' ? document.getElementById('notifications')
-      : pathname === '/help' && hash ? main.current?.ownerDocument.getElementById(hash.slice(1)) : undefined;
-    if (!heading || !main.current?.contains(heading)) return;
-    heading.focus({ preventScroll: true });
-    heading.scrollIntoView({ block: pathname === '/help' ? 'start' : 'center' });
-  }, [pathname, hash, key]);
+    const target = pathname === '/profile' && hash === '#notifications' ? document.getElementById('notifications')
+      : help && hash ? document.getElementById(hash.slice(1)) : undefined;
+    if (!target || !main.current?.contains(target)) return;
+    if (help && target.tagName === 'SUMMARY' && target.parentElement instanceof HTMLDetailsElement) {
+      target.parentElement.open = true;
+    }
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: help ? 'start' : 'center' });
+  }, [pathname, hash, key, help]);
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -381,9 +385,10 @@ const crewInformation = {
   code: crewCode,
   'open-source': crewOpenSource,
 };
+const helpTitle = 'Help & FAQ';
 
-function Crew({ section }: { section?: keyof typeof crewInformation | 'reminders' }) {
-  const information = section && section !== 'reminders' && crewInformation[section];
+function Crew({ section }: { section?: keyof typeof crewInformation | 'reminders' | 'help' }) {
+  const information = section && section !== 'reminders' && section !== 'help' && crewInformation[section];
   const tabs = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const activeTab = tabs.current?.querySelector<HTMLAnchorElement>('[aria-current="page"]');
@@ -392,12 +397,15 @@ function Crew({ section }: { section?: keyof typeof crewInformation | 'reminders
 
   return (
     <>
-      <Intro title="Crew" summary="A familiar name when you feel like calling someone." />
+      <Intro title={section === 'help' ? helpTitle : 'Crew'} summary={section === 'help'
+        ? 'Find answers about your account, making plans, and staying in touch with the crew.'
+        : 'A familiar name when you feel like calling someone.'} />
       <nav className="subnav" aria-label="Crew sections" ref={tabs}
         onFocus={({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
         <NavLink to="/crew" end>The Crew</NavLink>
         <NavLink to={myRemindersPath}>My Reminders</NavLink>
         <NavLink to="/crew/about">{crewInformation.about.title}</NavLink>
+        <NavLink to="/help">{helpTitle}</NavLink>
         <NavLink to="/crew/code">{crewCode.title}</NavLink>
         <NavLink to="/crew/open-source">{crewOpenSource.title}</NavLink>
       </nav>
@@ -405,9 +413,8 @@ function Crew({ section }: { section?: keyof typeof crewInformation | 'reminders
         <section className="[&_.subtitle]:max-w-none" aria-labelledby="crew-information-heading">
           <h2 id="crew-information-heading" className="mb-3">{information.title}</h2>
           <StepContent data={information} nested cards={section === 'code' || section === 'open-source'} />
-          {section === 'about' && <Link to="/help" className="text-link mt-4 inline-block">Help & FAQ</Link>}
         </section>
-      ) : section === 'reminders' ? <MyReminders /> : <CrewDirectory />}
+      ) : section === 'reminders' ? <MyReminders /> : section === 'help' ? <Help /> : <CrewDirectory />}
     </>
   );
 }

@@ -3003,7 +3003,7 @@ app('chat uses 90% bubble width on mobile and desktop with compact desktop text'
   }).toPass({ timeout: 5000 });
 });
 
-app('Crew sections link to the directory and all three information pages', async ({ app, page }) => {
+app('Crew sections link to the directory, help, and information pages', async ({ app, page }) => {
   const { origin } = app;
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto(`${origin}/crew`);
@@ -3014,7 +3014,9 @@ app('Crew sections link to the directory and all three information pages', async
   const code = sections.getByRole('link', { name: 'The Crew Code' });
   const openSource = sections.getByRole('link', { name: 'Our Commitment' });
   const member = page.getByRole('main').getByRole('link', { name: username, exact: true });
-  await expect(sections.getByRole('link')).toHaveText(['The Crew', 'My Reminders', 'About Virtue Crew', 'The Crew Code', 'Our Commitment']);
+  await expect(sections.getByRole('link')).toHaveText([
+    'The Crew', 'My Reminders', 'About Virtue Crew', 'Help & FAQ', 'The Crew Code', 'Our Commitment',
+  ]);
   await expect(directory).toHaveAttribute('aria-current', 'page');
   await expect(member).toBeVisible();
 
@@ -4968,7 +4970,7 @@ app('setup finishes once and opens Home from a meetup deep link', async ({ app, 
   await expect(viewer).toHaveURL(origin + '/profile');
 });
 
-app('Help is protected and discoverable from Profile Account and About on mobile', async ({ app, page }) => {
+app('Help is protected and discoverable from Profile Account and Crew on mobile', async ({ app, page }) => {
   const { origin } = app;
   await page.setViewportSize({ width: 320, height: 660 });
   await page.goto(origin + '/help#meetups');
@@ -4978,12 +4980,26 @@ app('Help is protected and discoverable from Profile Account and About on mobile
   const help = page.getByRole('heading', { name: 'Help & FAQ', level: 1 });
   await expect(help).toBeVisible();
   await expect(page).toHaveTitle('Help & FAQ · Virtue Crew');
+  const mainNav = page.getByRole('navigation', { name: 'Main navigation' });
+  const crew = mainNav.getByRole('link', { name: 'Crew', exact: true });
+  const sections = page.getByRole('navigation', { name: 'Crew sections' });
+  const helpTab = sections.getByRole('link', { name: 'Help & FAQ', exact: true });
+  await expect(crew).toHaveAttribute('aria-current', 'page');
+  await expect(helpTab).toHaveAttribute('aria-current', 'page');
   const topics = page.getByRole('navigation', { name: 'Help topics' });
   await expect(topics.getByRole('link')).toHaveCount(6);
+  const [firstTopic, secondTopic, thirdTopic] = await topics.getByRole('link').all();
+  const [firstBounds, secondBounds, thirdBounds] = await Promise.all([firstTopic, secondTopic, thirdTopic].map(boundingBox));
+  expect(firstBounds.height).toBeGreaterThanOrEqual(44);
+  expect(secondBounds.y).toBe(firstBounds.y);
+  expect(secondBounds.x).toBeGreaterThan(firstBounds.x);
+  expect(thirdBounds.x).toBe(firstBounds.x);
+  expect(thirdBounds.y).toBeGreaterThan(firstBounds.y);
   await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeFocused();
   await topics.getByRole('link', { name: 'Making Plans' }).press('Enter');
   await expect(page).toHaveURL(origin + '/help#making-plans');
   const plans = page.getByRole('region', { name: 'Making Plans' });
+  await expect(plans.getByRole('heading', { name: 'Making Plans' })).toBeFocused();
   await expect(plans.getByRole('heading', { name: 'Making Plans' })).toBeInViewport();
   const question = plans.locator('summary').filter({ hasText: 'How do I add my free time?' });
   const answer = plans.getByRole('link', { name: 'My Free Time', exact: true });
@@ -5001,9 +5017,11 @@ app('Help is protected and discoverable from Profile Account and About on mobile
   await openProfileTab(page, 'Account');
   await page.getByRole('link', { name: 'Help & FAQ' }).click();
   await expect(help).toBeVisible();
-  await page.getByRole('link', { name: 'Crew', exact: true }).click();
-  await page.getByRole('link', { name: 'About Virtue Crew' }).click();
-  await page.getByRole('link', { name: 'Help & FAQ' }).click();
+  await expect(helpTab).toBeInViewport({ ratio: 0.99 });
+  await sections.getByRole('link', { name: 'About Virtue Crew' }).click();
+  await expect(page).toHaveURL(origin + '/crew/about');
+  await helpTab.click();
+  await expect(page).toHaveURL(origin + '/help');
   await expect(help).toBeVisible();
 
   const destinations = await page.getByRole('main').locator('details a').evaluateAll(links =>
@@ -5014,6 +5032,57 @@ app('Help is protected and discoverable from Profile Account and About on mobile
     await expect(page).toHaveTitle(/ · Virtue Crew$/);
     await expect(page.getByRole('heading', { name: 'Page unavailable' })).toHaveCount(0);
   }
+});
+
+app('Help answer links open after sign-in and can be copied or retried', async ({ app, page, context }) => {
+  const { origin } = app;
+  const question = '/help#add-free-time';
+  await page.setViewportSize({ width: 320, height: 660 });
+  await page.goto(origin + question);
+  await expect(page).toHaveURL(origin + '/login?next=' + encodeURIComponent(question));
+  await signIn(page, username);
+  await expect(page).toHaveURL(origin + question);
+
+  const plans = page.getByRole('region', { name: 'Making Plans' });
+  const freeTime = plans.locator('details').filter({ hasText: 'How do I add my free time?' });
+  const summary = freeTime.locator('summary');
+  const answer = freeTime.getByRole('link', { name: 'My Free Time', exact: true });
+  await expect(summary).toBeFocused();
+  await expect(summary).toBeInViewport();
+  await expect(answer).toBeVisible();
+  await summary.press('Space');
+  await expect(answer).toBeHidden();
+
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  const copy = plans.getByRole('button', { name: 'Copy link to How do I add my free time?' });
+  expect(await controlSize(copy)).toEqual({ width: 44, height: 44 });
+  await copy.press('Enter');
+  const toast = page.locator('.save-toast');
+  await expect(toast).toContainText('Link copied.');
+  await expect(summary).toBeFocused();
+  await expect(answer).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(origin + question);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await toast.getByRole('button', { name: 'Dismiss notification' }).click();
+
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); };
+  });
+  const timeZone = '/help#time-zone';
+  const copyTimeZone = plans.getByRole('button', { name: 'Copy link to Which time zone does Virtue Crew use?' });
+  await copyTimeZone.click();
+  await expect(page).toHaveURL(origin + timeZone);
+  await expect(plans.locator('summary').filter({ hasText: 'Which time zone does Virtue Crew use?' })).toBeFocused();
+  await expect(plans.getByRole('status')).toContainText('Copy the URL from your browser’s address bar.');
+  await expect(copyTimeZone).toBeEnabled();
+  await expect(answer).toBeVisible();
+  await expect(toast).toHaveCount(0);
+
+  await page.evaluate(() => Reflect.deleteProperty(navigator.clipboard, 'writeText'));
+  await copyTimeZone.click();
+  await expect(toast).toContainText('Link copied.');
+  await expect(plans.getByRole('status')).toHaveCount(0);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(origin + timeZone);
 });
 
 app('the last setup step opens Help and resumes before finishing on Home', async ({ app, page, appBrowser }) => {
