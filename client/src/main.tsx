@@ -16,6 +16,7 @@ import { MyReminders, myRemindersPath } from './connection-reminders';
 import { crewCode, crewOpenSource, crewWelcome, StepContent } from './crew-information';
 import { CrewContact, CrewProfileActions, CrewProfileDetails, useCrewProfile } from './crew-profile';
 import { FreeTime } from './free-time';
+import { Expenses } from './expenses';
 import { MemberReminder } from './member-reminder';
 import { Meetup, Meetups, NewMeetup } from './meetups';
 import { ActivityIdeas, SuggestActivity } from './activity-ideas';
@@ -120,6 +121,7 @@ function App() {
         <Route path="/meetups/new" element={<NewMeetup />} />
         <Route path="/meetups/:id" element={<Meetup />} />
         <Route path="/free-time" element={<FreeTime />} />
+        <Route path="/expenses" element={<Expenses />} />
         <Route path="/crew" element={<Crew />} />
         <Route path={myRemindersPath} element={<Crew section="reminders" />} />
         <Route path="/crew/about" element={<Crew section="about" />} />
@@ -355,7 +357,7 @@ function Navigation({ className, isAdmin, mobile, section, unreadCount }: { clas
         <Link key={path} to={path} aria-current={section === itemSection ? 'page' : undefined}
           aria-description={itemSection === 'chat' && unreadCount > 0 ? unreadLabel(unreadCount) : undefined}>
           {mobile && <Icon size={23} strokeWidth={1.8} aria-hidden="true" />}
-          <span>{label}</span>
+          <span>{mobile && itemSection === 'free-time' ? 'Free Time' : label}</span>
           {itemSection === 'chat' && unreadCount > 0 && <span className="chat-unread-badge nav-unread-badge" aria-hidden="true">
             {unreadCount > 99 ? '99+' : unreadCount}
           </span>}
