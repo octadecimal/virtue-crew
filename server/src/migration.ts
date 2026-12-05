@@ -1176,3 +1176,49 @@ export class MeetupSeries1760000000034 implements MigrationInterface {
     await db.query('DROP TABLE meetup_series');
   }
 }
+
+export class MeetupWelcome1760000000035 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE meetups ADD COLUMN welcome_note TEXT');
+    await db.query(`CREATE TABLE meetup_welcome_volunteers (
+      meetup_id INTEGER NOT NULL REFERENCES meetups(id) ON DELETE CASCADE,
+      member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      proposal_version INTEGER NOT NULL,
+      PRIMARY KEY (meetup_id, member_id)
+    )`);
+    await db.query(`CREATE TABLE meetup_welcome_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      meetup_id INTEGER NOT NULL REFERENCES meetups(id) ON DELETE CASCADE,
+      requester_id INTEGER REFERENCES members(id) ON DELETE CASCADE,
+      buddy_id INTEGER REFERENCES members(id) ON DELETE CASCADE,
+      proposal_version INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('pending', 'accepted', 'declined', 'canceled', 'unavailable')),
+      CHECK (requester_id IS NOT buddy_id),
+      CHECK (status NOT IN ('pending', 'accepted') OR (requester_id IS NOT NULL AND buddy_id IS NOT NULL))
+    )`);
+    await db.query(`CREATE UNIQUE INDEX meetup_welcome_active_request ON meetup_welcome_requests(meetup_id, requester_id)
+      WHERE status IN ('pending', 'accepted')`);
+    await db.query(`CREATE UNIQUE INDEX meetup_welcome_accepted_request ON meetup_welcome_requests(meetup_id, buddy_id)
+      WHERE status = 'accepted'`);
+    await db.query('CREATE INDEX meetup_welcome_requests_by_meetup ON meetup_welcome_requests(meetup_id, id)');
+    await db.query(`CREATE TRIGGER meetup_welcome_remove_request_push AFTER DELETE ON meetup_welcome_requests
+      BEGIN DELETE FROM push_jobs WHERE category = 'confirmed' AND tag = 'meetup-welcome-request-' || OLD.id; END`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query("DELETE FROM push_jobs WHERE category = 'confirmed' AND tag GLOB 'meetup-welcome-request-*'");
+    await db.query('DROP TABLE meetup_welcome_requests');
+    await db.query('DROP TABLE meetup_welcome_volunteers');
+    await db.query('ALTER TABLE meetups DROP COLUMN welcome_note');
+  }
+}
+
+export class MeetupSeriesWelcomeNote1760000000036 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE meetup_series ADD COLUMN welcome_note TEXT');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE meetup_series DROP COLUMN welcome_note');
+  }
+}

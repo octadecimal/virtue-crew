@@ -17,6 +17,7 @@ export interface MeetupSeries {
   revision: number;
   title: string;
   description: string | null;
+  welcome_note: string | null;
   meetup_type: MeetupType;
   meeting_spot: string | null;
   planning_time_zone: string;
@@ -78,10 +79,10 @@ export async function materializeSeries(db: EntityManager, series: MeetupSeries,
   const ids: number[] = [];
   for (const slot of slots) {
     const [row] = await db.query<{ id: number }[]>(`
-      INSERT INTO meetups(title, description, start_date, end_date, duration_minutes, organizer_id, meeting_spot,
+      INSERT INTO meetups(title, description, welcome_note, start_date, end_date, duration_minutes, organizer_id, meeting_spot,
         meetup_type, planning_time_zone, proposed_start, proposal_version, daily_room_name, series_id, series_ordinal, series_adjusted)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?) RETURNING id
-    `, [series.title, series.description, slot.start_date, slot.end_date, series.duration_minutes, series.organizer_id,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?) RETURNING id
+    `, [series.title, series.description, series.welcome_note, slot.start_date, slot.end_date, series.duration_minutes, series.organizer_id,
       series.meeting_spot, series.meetup_type, series.planning_time_zone, slot.start,
       series.meetup_type === 'virtual' ? randomUUID() : null, series.id, slot.ordinal, Number(slot.adjusted)]);
     ids.push(row.id);

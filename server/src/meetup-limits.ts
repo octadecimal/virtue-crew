@@ -1,7 +1,20 @@
 export const meetupDescriptionMaxLength = 2000;
+export const meetupWelcomeNoteMaxLength = 1000;
 export const meetupFeedbackMaxLength = 2000;
 
 export type MeetupType = 'inPerson' | 'virtual';
+
+export type WelcomePerson = { id: number; displayName: string };
+export type WelcomeGreeting = { id: number; status: 'pending' | 'accepted'; person: WelcomePerson };
+export type WelcomeState = {
+  proposalVersion: number;
+  phase: 'hidden' | 'upcoming' | 'started';
+  eligible: boolean;
+  volunteering: boolean;
+  volunteers: WelcomePerson[];
+  outgoing: WelcomeGreeting | { status: 'unavailable' } | null;
+  incoming: WelcomeGreeting[];
+};
 
 export function virtualMeetupWindow(start: number, durationMinutes: number) {
   return {
