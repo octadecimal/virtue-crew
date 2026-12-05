@@ -1,4 +1,4 @@
-import { CalendarDays, CalendarX, CircleCheck, Clock, Lightbulb, Megaphone, Sparkles, UserRoundPlus, UsersRound } from 'lucide-react';
+import { CalendarDays, CalendarPlus, CalendarX, CircleCheck, Clock, Lightbulb, Megaphone, MessageCircle, Sparkles, UserRoundPlus, UsersRound } from 'lucide-react';
 import { useEffect } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import type { HomeActivity, HomeDashboard, HomeMeetup } from '../../server/src/home-types';
@@ -17,6 +17,12 @@ const activityLabels = {
   idea: ['Activity idea', Lightbulb], 'idea-converted': ['Meetup from an idea', Lightbulb],
   announcement: ['Announcement', Megaphone], milestone: ['Crew celebration', Sparkles],
 } as const;
+
+const quickActions = [
+  { path: '/meetups/anyone-free/new', label: 'Anyone free?', Icon: UsersRound },
+  { path: '/meetups/new', label: 'Plan a meetup', Icon: CalendarPlus },
+  { path: '/chat', label: 'Open chat', Icon: MessageCircle },
+];
 
 function MeetupTime({ meetup }: { meetup: HomeMeetup }) {
   if (meetup.start === null) return <>{dateRange(meetup.startDate, meetup.endDate)} · Time to be decided</>;
@@ -72,10 +78,12 @@ export function Home() {
         <Link to={`/meetups/${next.id}`} className="button primary">View meetup</Link>
       </div> : <p className="hint mt-2">No upcoming meetups yet. You can make the next plan.</p>}
     </section>}
-    <div className="mb-8 flex flex-wrap gap-2">
-      <Link to="/meetups/anyone-free/new" className="button quiet">Anyone free?</Link>
-      <Link to="/meetups/new" className="button quiet">Plan a meetup</Link>
-      <Link to="/chat" className="button quiet">Open chat</Link>
+    <div className="mb-8 grid grid-cols-3 gap-2">
+      {quickActions.map(({ path, label, Icon }) => <Link key={path} to={path}
+        className="button quiet min-w-0 flex-col gap-1 px-1 min-[561px]:flex-row min-[561px]:gap-2 min-[561px]:px-4">
+        <Icon size={18} aria-hidden="true" />
+        <span>{label}</span>
+      </Link>)}
     </div>
     {!!data?.attention.length && <section className="mb-8" aria-labelledby="home-attention">
       <h2 id="home-attention" className="mb-3">Changes to your plans</h2>
@@ -94,16 +102,16 @@ export function Home() {
         </div>}
       </section>
       {(upcoming.length > 0 || reminders.length > 0 || unread > 0) && <aside className="grid min-w-0 gap-4" aria-label="Your plans and reminders">
-        {upcoming.length > 0 && <section className="panel" aria-labelledby="home-coming-up">
-          <h2 id="home-coming-up">Coming up</h2>
-          <ul className="mt-3 grid gap-3 break-words">{upcoming.map(meetup => <li key={meetup.id}>
+        {upcoming.length > 0 && <section aria-labelledby="home-coming-up">
+          <h2 id="home-coming-up" className="mb-3">Coming up</h2>
+          <ul className="panel grid gap-3 break-words">{upcoming.map(meetup => <li key={meetup.id}>
             <Link to={`/meetups/${meetup.id}`} className="text-link font-semibold">{meetup.title}</Link>
             <p className="hint"><MeetupTime meetup={meetup} /></p>
           </li>)}</ul>
         </section>}
-        {(reminders.length > 0 || unread > 0) && <section className="panel" aria-labelledby="home-for-you">
-          <h2 id="home-for-you">Just for you</h2>
-          <ul className="mt-3 grid gap-3 break-words">
+        {(reminders.length > 0 || unread > 0) && <section aria-labelledby="home-for-you">
+          <h2 id="home-for-you" className="mb-3">Just for you</h2>
+          <ul className="panel grid gap-3 break-words">
             {reminders.map(reminder => <li key={reminder.id}>
               <Link to={myRemindersPath} className="text-link font-semibold">Connect with {reminder.displayName}</Link>
               {reminder.note && <p className="hint">{reminder.note}</p>}

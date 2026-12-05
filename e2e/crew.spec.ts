@@ -524,22 +524,53 @@ async function createViewer(admin: Page | BrowserContext, viewer: Page | Browser
   await expect(await viewer.request.patch(`${origin}/api/me`, { data: { setupStep: 0 } })).toBeOK();
 }
 
-app('Home is the landing tab and meetup links retain the Meetups tab', async ({ page, app }) => {
+app('Home is the landing page and the brand link returns to it', async ({ page, app }) => {
   const { origin } = app;
   await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(origin);
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
-  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
-  await expect(nav.getByRole('link').first()).toHaveText('Home');
-  await expect(nav.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page');
+  const brand = page.getByRole('banner').getByRole('link', { name: 'Virtue Crew', exact: true });
+  const home = page.getByRole('heading', { name: 'Home', exact: true });
+  const actions = ['Anyone free?', 'Plan a meetup', 'Open chat'].map(name => page.getByRole('link', { name, exact: true }));
+  const next = page.getByRole('region', { name: 'Your next meetup' });
+
+  async function expectHomeNavigation() {
+    await expect(home).toBeVisible();
+    await expect(brand).toHaveAttribute('href', '/');
+    await expect(nav.getByRole('link').first()).toHaveText('Meetups');
+    await expect(nav.getByRole('link', { name: 'Home', exact: true })).toHaveCount(0);
+    await expect(nav.locator('[aria-current="page"]')).toHaveCount(0);
+  }
+
+  async function expectQuickActions(direction: 'row' | 'column') {
+    for (const action of actions) {
+      await expect(action.locator('svg[aria-hidden="true"]')).toBeVisible();
+      await expect(action).toHaveCSS('flex-direction', direction);
+    }
+    const [first, middle, last] = await Promise.all(actions.map(boundingBox));
+    const content = await boundingBox(next);
+    for (const box of [middle, last]) {
+      expect(box.width).toBeCloseTo(first.width, 1);
+      expect(box.height).toBeCloseTo(first.height);
+      expect(box.y).toBeCloseTo(first.y);
+    }
+    expect(first.height).toBeGreaterThanOrEqual(44);
+    expect(first.x).toBeCloseTo(content.x);
+    expect(last.x + last.width).toBeCloseTo(content.x + content.width);
+  }
+
+  await expectHomeNavigation();
   await expect(page.getByRole('heading', { name: 'Around the crew' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Browse meetups' })).toBeVisible();
+  await expectQuickActions('row');
   await page.getByRole('link', { name: 'Plan a meetup' }).click();
   await expect(page).toHaveURL(`${origin}/meetups/new`);
   await expect(nav.getByRole('link', { name: 'Meetups', exact: true })).toHaveAttribute('aria-current', 'page');
   await page.getByRole('link', { name: '← Meetups' }).click();
   await expect(page).toHaveURL(`${origin}/meetups`);
-  await nav.getByRole('link', { name: 'Home', exact: true }).click();
+  await brand.press('Enter');
+  await expect(page).toHaveURL(`${origin}/`);
+  await expectHomeNavigation();
   await expect(page.getByRole('link', { name: 'Anyone free?', exact: true })).toHaveAttribute('href', '/meetups/anyone-free/new');
   const date = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
   const response = await page.request.post(`${origin}/api/meetups`, { data: {
@@ -555,7 +586,6 @@ app('Home is the landing tab and meetup links retain the Meetups tab', async ({ 
   await expect(ideaResponse).toBeOK();
   const { id: ideaId } = await ideaResponse.json() as { id: number };
   await page.reload();
-  const next = page.getByRole('region', { name: 'Your next meetup' });
   const feed = page.getByRole('region', { name: 'Around the crew' });
   const comingUp = page.getByRole('region', { name: 'Coming up' });
   await expect(next).toContainText('Library lobby');
@@ -570,14 +600,19 @@ app('Home is the landing tab and meetup links retain the Meetups tab', async ({ 
   await expect(await page.request.delete(`${origin}/api/chat/announcements/messages/${posted.id}`)).toBeOK();
   await expect(feed).not.toContainText('A temporary crew announcement');
   expect((await boundingBox(comingUp)).x).toBeGreaterThan((await boundingBox(feed)).x);
+  expect((await boundingBox(comingUp.getByRole('heading'))).y).toBeCloseTo((await boundingBox(feed.getByRole('heading'))).y);
+  expect((await boundingBox(comingUp.getByRole('list'))).y).toBeCloseTo((await boundingBox(feed.getByRole('listitem').first())).y);
   await page.setViewportSize({ width: 320, height: 740 });
-  await expect(nav.getByRole('link').first()).toHaveText('Home');
+  await expectHomeNavigation();
+  await expectQuickActions('column');
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   expect((await boundingBox(comingUp)).y).toBeGreaterThan((await boundingBox(feed)).y);
   await feed.getByRole('link', { name: 'Crew game night' }).click();
   await expect(page).toHaveURL(`${origin}/meetups/ideas/${ideaId}`);
   await expect(page.getByRole('article', { name: 'Crew game night' })).toBeVisible();
-  await nav.getByRole('link', { name: 'Home', exact: true }).click();
+  await brand.press('Enter');
+  await expect(page).toHaveURL(`${origin}/`);
+  await expectHomeNavigation();
   await next.getByRole('link', { name: 'View meetup' }).click();
   await expect(page).toHaveURL(`${origin}/meetups/${id}`);
   await expect(nav.getByRole('link', { name: 'Meetups', exact: true })).toHaveAttribute('aria-current', 'page');
@@ -5502,7 +5537,7 @@ app('mobile Crew cards fit shared contact details and call availability without 
   }
 });
 
-app('signed-in header stays visible and its logo opens Meetups', async ({ app, page }) => {
+app('signed-in header stays visible and its logo opens Home', async ({ app, page }) => {
   await page.goto(`${app.origin}/profile`);
   await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: /Virtue Crew/ })).toHaveCount(0);

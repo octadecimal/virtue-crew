@@ -1,6 +1,6 @@
 import { useHookstate } from '@hookstate/core';
 import { App as AndroidApp } from '@capacitor/app';
-import { CalendarDays, Clock, House, MessageCircle, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
+import { CalendarDays, Clock, MessageCircle, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext, useParams } from 'react-router-dom';
@@ -40,7 +40,6 @@ import { Avatar, Brand, Button, Intro, Loading, RequestError, SaveToast, useSave
 import './styles.css';
 
 const navigation = [
-  { section: 'home', path: '/', label: 'Home', Icon: House },
   { section: 'meetups', path: '/meetups', label: 'Meetups', Icon: CalendarDays },
   { section: 'chat', path: '/chat', label: 'Chat', Icon: MessageCircle },
   { section: 'crew', path: '/crew', label: 'Crew', Icon: UsersRound },
