@@ -9,6 +9,9 @@ test('a tap requires an allowed route and live matching authenticated binding', 
   const tap = { ...binding, expiresAt: 3000, url: '/chat/dm/2' };
   assert.equal(matchesNotificationTap(tap, binding, 17, 2000), true);
   assert.equal(matchesNotificationTap({ ...tap, url: '/chat/announcements' }, binding, 17, 2000), true);
+  assert.equal(matchesNotificationTap({ ...tap, url: '/crew/my-reminders' }, binding, 17, 2000), true);
+  assert.equal(matchesNotificationTap({ ...tap, url: '/crew/my-reminders' }, binding, 18, 2000), false);
+  assert.equal(matchesNotificationTap({ ...tap, url: '/crew/my-reminders/1' }, binding, 17, 2000), false);
   assert.equal(matchesNotificationTap({ ...tap, url: '/chat/announcements' }, binding, 18, 2000), false);
   assert.equal(matchesNotificationTap({ ...tap, url: '/chat/announcements/extra' }, binding, 17, 2000), false);
   assert.equal(matchesNotificationTap(tap, binding, 18, 2000), false);

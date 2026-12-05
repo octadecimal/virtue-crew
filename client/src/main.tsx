@@ -12,8 +12,9 @@ import { LinkLanding, SignIn } from './auth';
 import { BetaNotice } from './beta-notice';
 import { HeaderChangelog, ReleaseUpdate } from './changelog';
 import { Chat, ChatConversation, unreadLabel, useChatConnection } from './chat';
+import { MyReminders, myRemindersPath } from './connection-reminders';
 import { crewCode, crewOpenSource, crewWelcome, StepContent } from './crew-information';
-import { CrewContact, CrewProfileDetails, PrivateMessage, useCrewProfile } from './crew-profile';
+import { CrewContact, CrewProfileActions, CrewProfileDetails, useCrewProfile } from './crew-profile';
 import { FreeTime } from './free-time';
 import { MemberReminder } from './member-reminder';
 import { Meetup, Meetups, NewMeetup } from './meetups';
@@ -123,6 +124,7 @@ function App() {
         <Route path="/meetups/:id" element={<Meetup />} />
         <Route path="/free-time" element={<FreeTime />} />
         <Route path="/crew" element={<Crew />} />
+        <Route path={myRemindersPath} element={<Crew section="reminders" />} />
         <Route path="/crew/about" element={<Crew section="about" />} />
         <Route path="/crew/code" element={<Crew section="code" />} />
         <Route path="/crew/open-source" element={<Crew section="open-source" />} />
@@ -374,8 +376,8 @@ const crewInformation = {
   'open-source': crewOpenSource,
 };
 
-function Crew({ section }: { section?: keyof typeof crewInformation }) {
-  const information = section && crewInformation[section];
+function Crew({ section }: { section?: keyof typeof crewInformation | 'reminders' }) {
+  const information = section && section !== 'reminders' && crewInformation[section];
   const tabs = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const activeTab = tabs.current?.querySelector<HTMLAnchorElement>('[aria-current="page"]');
@@ -388,6 +390,7 @@ function Crew({ section }: { section?: keyof typeof crewInformation }) {
       <nav className="subnav" aria-label="Crew sections" ref={tabs}
         onFocus={({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
         <NavLink to="/crew" end>The Crew</NavLink>
+        <NavLink to={myRemindersPath}>My Reminders</NavLink>
         <NavLink to="/crew/about">{crewInformation.about.title}</NavLink>
         <NavLink to="/crew/code">{crewCode.title}</NavLink>
         <NavLink to="/crew/open-source">{crewOpenSource.title}</NavLink>
@@ -397,7 +400,7 @@ function Crew({ section }: { section?: keyof typeof crewInformation }) {
           <h2 id="crew-information-heading" className="mb-3">{information.title}</h2>
           <StepContent data={information} nested />
         </section>
-      ) : <CrewDirectory />}
+      ) : section === 'reminders' ? <MyReminders /> : <CrewDirectory />}
     </>
   );
 }
@@ -471,7 +474,7 @@ function CrewMember() {
               <Avatar displayName={data.displayName} photoUrl={data.photoUrl} className="crew-profile-avatar" />
               <Intro eyebrow="Crew profile" title={data.displayName} />
             </div>
-            <PrivateMessage person={data} viewerId={member.id} />
+            <CrewProfileActions person={data} viewerId={member.id} api={api} showSaveSuccess={showSaveSuccess} />
           </header>
           <CrewProfileDetails person={data} api={api} viewerId={member.id} setMember={setMember}
             refresh={refresh} refreshing={refreshing} showSaveSuccess={showSaveSuccess} />

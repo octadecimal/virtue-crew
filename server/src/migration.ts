@@ -1,5 +1,34 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 
+export class ConnectionReminders1760000000036 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE connection_reminders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      owner_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      peer_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      due_at INTEGER NOT NULL,
+      note TEXT NOT NULL DEFAULT '' CHECK (length(note) <= 240),
+      processed INTEGER NOT NULL DEFAULT 0,
+      CHECK (owner_id <> peer_id),
+      UNIQUE (owner_id, peer_id)
+    )`);
+    await db.query('CREATE INDEX connection_reminders_by_peer ON connection_reminders(peer_id)');
+    await db.query('CREATE INDEX connection_reminders_due ON connection_reminders(due_at) WHERE processed = 0');
+    await db.query('ALTER TABLE push_jobs ADD COLUMN connection_reminder_id INTEGER REFERENCES connection_reminders(id) ON DELETE CASCADE');
+    await db.query('CREATE INDEX push_jobs_by_connection_reminder ON push_jobs(connection_reminder_id) WHERE connection_reminder_id IS NOT NULL');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query("DELETE FROM push_jobs WHERE category = 'connection-reminder'");
+    await db.query(`UPDATE push_subscriptions SET categories = (
+      SELECT json_group_array(value) FROM json_each(categories) WHERE value <> 'connection-reminder'
+    ) WHERE EXISTS (SELECT 1 FROM json_each(categories) WHERE value = 'connection-reminder')`);
+    await db.query('DROP INDEX push_jobs_by_connection_reminder');
+    await db.query('ALTER TABLE push_jobs DROP COLUMN connection_reminder_id');
+    await db.query('DROP TABLE connection_reminders');
+  }
+}
+
 export class ActivityIdeas1760000000034 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query(`
@@ -1126,6 +1155,59 @@ export class MeetupFeedback1760000000034 implements MigrationInterface {
 
 export { SpontaneousInvitations1760000000034 } from './migrations/spontaneous';
 
+export class MeetupSeries1760000000034 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE meetup_series (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      organizer_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      creation_key TEXT NOT NULL,
+      creation_hash TEXT NOT NULL,
+      creation_result TEXT,
+      revision INTEGER NOT NULL DEFAULT 0,
+      title TEXT NOT NULL,
+      description TEXT,
+      meetup_type TEXT NOT NULL CHECK (meetup_type IN ('inPerson', 'virtual')),
+      meeting_spot TEXT,
+      planning_time_zone TEXT NOT NULL,
+      duration_minutes INTEGER NOT NULL,
+      first_date TEXT NOT NULL,
+      anchor_wall INTEGER NOT NULL,
+      anchor_ordinal INTEGER NOT NULL DEFAULT 0,
+      end_date TEXT,
+      next_ordinal INTEGER NOT NULL DEFAULT 0,
+      stop_before_ordinal INTEGER,
+      UNIQUE (organizer_id, creation_key)
+    )`);
+    await db.query('ALTER TABLE meetups ADD COLUMN series_id INTEGER REFERENCES meetup_series(id)');
+    await db.query('ALTER TABLE meetups ADD COLUMN series_ordinal INTEGER');
+    await db.query('ALTER TABLE meetups ADD COLUMN series_adjusted INTEGER NOT NULL DEFAULT 0');
+    await db.query('CREATE UNIQUE INDEX meetup_series_ordinal ON meetups(series_id, series_ordinal)');
+    await db.query(`CREATE TRIGGER meetup_series_identity BEFORE UPDATE OF series_id, series_ordinal ON meetups
+      WHEN NEW.series_id IS NOT OLD.series_id OR NEW.series_ordinal IS NOT OLD.series_ordinal
+      BEGIN SELECT RAISE(ABORT, 'Meetup series identity is immutable'); END`);
+    for (const [event, row] of [['INSERT', 'NEW'], ['UPDATE', 'NEW'], ['DELETE', 'OLD']]) {
+      const trigger = event.toLowerCase();
+      await db.query(`CREATE TRIGGER meetup_series_${trigger} AFTER ${event} ON meetups
+        WHEN ${row}.series_id IS NOT NULL
+        BEGIN UPDATE meetup_series SET revision = revision + 1 WHERE id = ${row}.series_id; END`);
+      await db.query(`CREATE TRIGGER meetup_series_rsvp_${trigger} AFTER ${event} ON meetup_rsvps
+        BEGIN UPDATE meetup_series SET revision = revision + 1
+          WHERE id = (SELECT series_id FROM meetups WHERE id = ${row}.meetup_id); END`);
+    }
+  }
+
+  async down(db: QueryRunner) {
+    for (const name of ['identity', 'insert', 'update', 'delete', 'rsvp_insert', 'rsvp_update', 'rsvp_delete']) {
+      await db.query(`DROP TRIGGER meetup_series_${name}`);
+    }
+    await db.query('DROP INDEX meetup_series_ordinal');
+    for (const column of ['series_adjusted', 'series_ordinal', 'series_id']) {
+      await db.query(`ALTER TABLE meetups DROP COLUMN ${column}`);
+    }
+    await db.query('DROP TABLE meetup_series');
+  }
+}
+
 export class MeetupWelcome1760000000035 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query('ALTER TABLE meetups ADD COLUMN welcome_note TEXT');
@@ -1159,6 +1241,16 @@ export class MeetupWelcome1760000000035 implements MigrationInterface {
     await db.query('DROP TABLE meetup_welcome_requests');
     await db.query('DROP TABLE meetup_welcome_volunteers');
     await db.query('ALTER TABLE meetups DROP COLUMN welcome_note');
+  }
+}
+
+export class MeetupSeriesWelcomeNote1760000000036 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE meetup_series ADD COLUMN welcome_note TEXT');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE meetup_series DROP COLUMN welcome_note');
   }
 }
 

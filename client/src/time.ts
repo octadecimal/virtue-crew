@@ -110,9 +110,11 @@ export function meetupHours(start: string, end: string, timeZone = deviceTimeZon
   return lastZone && !range.endsWith(lastZone) ? `${range} ${lastZone}` : range;
 }
 
-export function localTimestamp(instant: string | number | Date, { showZone = true, showWeekday = false } = {}) {
+export function localTimestamp(instant: string | number | Date, { showZone = true, showWeekday = false, timeZone }: {
+  showZone?: boolean; showWeekday?: boolean; timeZone?: string;
+} = {}) {
   return new Intl.DateTimeFormat('en-US', {
-    ...timestampOptions, ...(showWeekday && { weekday: 'short' }), ...(showZone && { timeZoneName: 'short' }),
+    ...timestampOptions, timeZone, ...(showWeekday && { weekday: 'short' }), ...(showZone && { timeZoneName: 'short' }),
   }).format(new Date(instant));
 }
 

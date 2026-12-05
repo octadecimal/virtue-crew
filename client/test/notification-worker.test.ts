@@ -48,9 +48,11 @@ test('the notification worker displays and opens only the signed-in account’s 
   await deliver('push', { data: { json: () => payload } });
   await deliver('push', { data: { json: () => ({ ...payload, body: 'A meetup was canceled.', url: '/meetups' }) } });
   await deliver('push', { data: { json: () => ({ ...payload, body: 'A new announcement.', url: '/chat/announcements' }) } });
+  await deliver('push', { data: { json: () => ({ ...payload, body: 'Open Virtue Crew to check for updates.', url: '/crew/my-reminders' }) } });
+  await deliver('push', { data: { json: () => ({ ...payload, url: '/crew/my-reminders/1' }) } });
   await deliver('push', { data: { json: () => ({ ...payload, url: '//other.example/chat/dm/4' }) } });
   await deliver('push', { data: { json: () => ({ ...payload, memberId: 10 }) } });
-  assert.equal(displayed.length, 3);
+  assert.equal(displayed.length, 4);
   assert.deepEqual([displayed[0].title, displayed[0].body], [payload.title, payload.body]);
 
   let closed = 0;
@@ -58,23 +60,24 @@ test('the notification worker displays and opens only the signed-in account’s 
   await click(displayed[0].data);
   await click(displayed[1].data);
   await click(displayed[2].data);
+  await click(displayed[3].data);
   await click({ ...displayed[0].data, url: 'https://other.example/chat/dm/4' });
   session = 10;
-  await click(displayed[0].data);
-  assert.equal(closed, 5);
-  assert.deepEqual(opened, [`${origin}/chat/dm/4`, `${origin}/meetups`, `${origin}/chat/announcements`]);
+  await click(displayed[3].data);
+  assert.equal(closed, 6);
+  assert.deepEqual(opened, [`${origin}/chat/dm/4`, `${origin}/meetups`, `${origin}/chat/announcements`, `${origin}/crew/my-reminders`]);
 
   const privateUpdate = { title: 'Coffee Meetup', body: 'New details at 3 PM.', url: '/meetups/4', tag: 'meetup-4', memberId: 3 };
   status = 401;
   await deliver('push', { data: { json: () => privateUpdate } });
-  assert.equal(displayed.length, 3);
+  assert.equal(displayed.length, 4);
 
   status = 500;
   await deliver('push', { data: { json: () => privateUpdate } });
   offline = true;
   await deliver('push', { data: { json: () => privateUpdate } });
-  assert.equal(displayed.length, 5);
-  for (const notification of displayed.slice(3)) {
+  assert.equal(displayed.length, 6);
+  for (const notification of displayed.slice(4)) {
     assert.equal(notification.title, 'Virtue Crew');
     assert.equal(notification.body, 'Open Virtue Crew to check for updates.');
     assert.equal(notification.tag, undefined);
@@ -82,15 +85,15 @@ test('the notification worker displays and opens only the signed-in account’s 
     assert.equal(notification.data.memberId, undefined);
     await click(notification.data);
   }
-  assert.deepEqual(opened.slice(3), [`${origin}/`, `${origin}/`]);
+  assert.deepEqual(opened.slice(4), [`${origin}/`, `${origin}/`]);
   status = 200;
   offline = false;
   session = 3;
   const spontaneous = '/meetups/anyone-free/42';
   await deliver('push', { data: { json: () => ({ ...payload, url: spontaneous }) } });
   await deliver('push', { data: { json: () => ({ ...payload, url: '/meetups/anyone-free/new' }) } });
-  assert.equal(displayed.length, 6);
-  await click(displayed[5].data);
+  assert.equal(displayed.length, 7);
+  await click(displayed[6].data);
   assert.equal(opened.at(-1), `${origin}${spontaneous}`);
   for (const notification of displayed) {
     assert.equal(notification.icon, '/icons/virtue-crew-starburst-192.png');
