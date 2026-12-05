@@ -80,9 +80,9 @@ async function details(db: EntityManager, row: Invitation, member: Member, now: 
 }
 
 const alerts = {
-  invitation: ['Anyone free?', 'Open Meetups to see a new invitation.'],
-  rsvp: ['Anyone free interest updated', 'Open your invitation to see the latest interest.'],
-  confirmed: ['Anyone free invitation canceled', 'An invitation you were interested in was canceled.'],
+  invitation: ['New quick invite', 'Open Meetups to see a new invitation.'],
+  rsvp: ['Quick invite interest updated', 'Open your invitation to see the latest interest.'],
+  confirmed: ['Quick invite canceled', 'An invitation you were interested in was canceled.'],
 } satisfies Partial<Record<NotificationCategory, [string, string]>>;
 
 function notify(db: EntityManager, memberId: number, category: keyof typeof alerts, invitationId: number, actorId: number, expiresAt?: number) {

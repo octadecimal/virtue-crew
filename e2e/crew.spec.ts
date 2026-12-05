@@ -4247,10 +4247,10 @@ async function expectNotificationDescriptions(page: Page, settings: Locator) {
     ['Chat mentions', /mentions you or uses @all/i],
     ['Announcements', /admin posts an announcement/i],
     ['Chat reactions', /reacts to your message in Crew Chat, Announcements, or a direct conversation/i],
-    ['Meetup invitations', /new meetup or Anyone free invitation.*posted for the crew/i],
+    ['Meetup invitations', /new meetup or quick invite.*posted for the crew/i],
     ['Meetup times to vote on', /vote on a new or changed meetup time/i],
-    ['Confirmed meetup updates', /confirmed or canceled.*time or meeting spot changes.*Anyone free invitation.*canceled/i],
-    ['RSVPs for meetups I organize', /adds, changes, or removes an RSVP.*adds or withdraws interest.*Anyone free invitation/i],
+    ['Confirmed meetup updates', /confirmed or canceled.*time or meeting spot changes.*quick invite.*canceled/i],
+    ['RSVPs for meetups I organize', /adds, changes, or removes an RSVP.*adds or withdraws interest.*quick invite/i],
     ['Starting-soon reminders (1 hour)', /one hour before confirmed meetups you organize.*yes.*maybe/i],
     ['Daily check-in reminders', /two reminders to check in with your crew each day/i],
   ] as const) {
@@ -9097,16 +9097,52 @@ app('chat form dialog follows the visible viewport while the keyboard is open', 
   await expect(note).toHaveValue('');
 });
 
-app('Anyone free invites the crew, supports private interest and manual DMs, and closes on cancellation', async ({ app, page, appBrowser }) => {
+app('Meetups keeps both action links at content width on mobile and desktop', async ({ app, page }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${app.origin}/meetups`);
+  const actions = page.getByRole('region', { name: 'Meetup actions' });
+  const organize = actions.getByRole('link', { name: 'Organize a Meetup', exact: true });
+  const quickInvite = actions.getByRole('link', { name: 'Quick invite', exact: true });
+
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(actions).toBeVisible();
+    const panel = await boundingBox(actions);
+    const left = await boundingBox(organize);
+    const right = await boundingBox(quickInvite);
+    expect(right.y).toBeCloseTo(left.y);
+    expect(left.x + left.width).toBeLessThan(right.x);
+    expect(left.x).toBeGreaterThan(panel.x);
+    expect(right.x + right.width).toBeLessThan(panel.x + panel.width);
+    expect(panel.x + panel.width).toBeLessThanOrEqual(width);
+    expect(await actions.evaluate(node => node.scrollWidth)).toBe(await actions.evaluate(node => node.clientWidth));
+
+    for (const link of [organize, quickInvite]) {
+      const { actual, intrinsic } = await link.evaluate(node => {
+        const actual = node.getBoundingClientRect().width;
+        const style = node.style.cssText;
+        node.style.width = 'max-content';
+        node.style.minWidth = '0';
+        node.style.maxWidth = 'none';
+        const intrinsic = node.getBoundingClientRect().width;
+        node.style.cssText = style;
+        return { actual, intrinsic };
+      });
+      expect(actual).toBeCloseTo(intrinsic);
+    }
+  }
+});
+
+app('Quick invite invites the crew, supports private interest and manual DMs, and closes on cancellation', async ({ app, page, appBrowser }) => {
   const api = `${app.origin}/api`;
   await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
   const viewer = await appBrowser.newPage({ viewport: { width: 390, height: 844 } });
   await createViewer(page, viewer, app.origin, 'anyone-free-viewer', 'Private Responder');
   await expect(await viewer.request.patch(`${api}/me`, { data: { showMeetupAttendance: false } })).toBeOK();
   await page.goto(`${app.origin}/meetups`);
-  const section = page.getByRole('region', { name: 'Anyone free?' });
-  await expect(section).toBeVisible();
-  await section.getByRole('link', { name: 'Ask the crew' }).click();
+  await expect(page.getByRole('region', { name: 'Quick invites' })).toBeVisible();
+  await page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Quick invite' }).click();
+  await expect(page.getByRole('heading', { name: 'Quick invite', exact: true })).toBeVisible();
   await page.getByLabel('Invitation').fill('Coffee in an hour?');
   const start = await page.evaluate(() => {
     const local = new Date(Date.now() + 3_600_000);
@@ -9119,7 +9155,7 @@ app('Anyone free invites the crew, supports private interest and manual DMs, and
   const invitation = page.url();
 
   await viewer.goto(`${app.origin}/meetups`);
-  await viewer.getByRole('region', { name: 'Anyone free?' }).getByRole('link', { name: /Coffee in an hour/ }).click();
+  await viewer.getByRole('region', { name: 'Quick invites' }).getByRole('link', { name: /Coffee in an hour/ }).click();
   await expect(viewer.getByRole('link', { name: 'Message organizer' })).toHaveCount(0);
   await viewer.getByRole('button', { name: 'I’m interested' }).click();
   await expect(viewer.getByText('1 interested', { exact: true })).toBeVisible();
@@ -9167,7 +9203,7 @@ app('Anyone free invites the crew, supports private interest and manual DMs, and
   await expect(interest).toHaveCount(0);
 });
 
-app('Anyone free refreshes open rosters after privacy and account changes', async ({ app, page, appBrowser }) => {
+app('Quick invites refresh open rosters after privacy and account changes', async ({ app, page, appBrowser }) => {
   const api = `${app.origin}/api`;
   await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
   const viewer = await appBrowser.newPage();

@@ -1,6 +1,6 @@
 import { useDialogViewport } from './dialog-viewport';
 import { useHookstate, type State } from '@hookstate/core';
-import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, Check, ChevronRight, HelpCircle, Clock, Copy, Pencil, Plus, Share2, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, Check, ChevronRight, HelpCircle, Clock, Copy, Pencil, Plus, Share2, Trash2, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MutableRefObject } from 'react';
 import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import { meetupDescriptionMaxLength, virtualMeetupWindow, type MeetupType } from '../../server/src/meetup-limits.ts';
@@ -218,12 +218,28 @@ function MeetupList() {
 
   return (
     <>
-      <div className="flex items-center justify-between gap-2">
-        <Intro eyebrow="Find time together" title="Meetups"
-          summary="See what’s coming up and find a time that works for the crew." />
-        {!empty && <Link to="/meetups/new" className="button primary shrink-0"
-          aria-label="Organize a Meetup"><Plus size={16} aria-hidden="true" />Organize</Link>}
-      </div>
+      <Intro eyebrow="Find time together" title="Meetups"
+        summary="See what’s coming up and find a time that works for the crew." />
+      <section className="panel mb-5 grid grid-cols-2 gap-2 sm:gap-6" aria-label="Meetup actions">
+        <div>
+          <Link to="/meetups/new" className="button quiet whitespace-nowrap" aria-label="Organize a Meetup">
+            <Plus size={16} aria-hidden="true" />Organize
+          </Link>
+          <p className="mt-2 text-sm">
+            Schedule a meetup.
+            <span className="block text-muted">Collect RSVPs and confirm.</span>
+          </p>
+        </div>
+        <div>
+          <Link to="/meetups/anyone-free/new" className="button quiet whitespace-nowrap">
+            <Zap size={16} aria-hidden="true" />Quick invite
+          </Link>
+          <p className="mt-2 text-sm">
+            See who’s free soon.
+            <span className="block text-muted">For the next 24 hours.</span>
+          </p>
+        </div>
+      </section>
       {proposedId !== undefined && <p className="panel best-suggestion mb-4" role="status">
         Meetup proposed. Give everyone a day or two to reply before confirming.
       </p>}
@@ -233,10 +249,7 @@ function MeetupList() {
       {empty && <section className="panel detail-panel mb-5" aria-labelledby="empty-meetups-title">
         <h2 id="empty-meetups-title">Start With Hello</h2>
         <p className="subtitle mt-1">No meetups yet. Say hello in Crew Chat or make the first plan.</p>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <Link to="/chat" className="button primary">Say Hello in Crew Chat</Link>
-          <Link to="/meetups/new" className="button quiet">Organize a Meetup</Link>
-        </div>
+        <Link to="/chat" className="button primary mt-4">Say Hello in Crew Chat</Link>
       </section>}
       {next?.confirmedStart && <NextConfirmedMeetup meetup={next} start={next.confirmedStart} />}
       <MeetupGroup title="Unanswered Proposals" meetups={unanswered} {...groupProps} />

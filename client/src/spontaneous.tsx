@@ -1,4 +1,4 @@
-import { ChevronRight, Plus, Zap } from 'lucide-react';
+import { ChevronRight, Zap } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { newClientId, requestError, requireJson, useAction, useResource } from './api';
@@ -55,14 +55,11 @@ export function AnyoneFree() {
   const { data, refresh, refreshing, error } = useResource<ActiveInvitation[]>(endpoint, api);
   const active = (data ?? []).filter(row => row.startsAt > Date.now());
   useInvitationRefresh(refresh, active[0]?.startsAt);
-  return <section className="mb-6" aria-labelledby="anyone-free-title">
-    <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      <h2 id="anyone-free-title" className="flex items-center gap-2">
-        <Zap size={18} className="text-primary" aria-hidden="true" />Anyone free?
-        {refreshing && <Spinner />}
-      </h2>
-      <Link className="button quiet shrink-0" to={`${path}/new`}><Plus size={16} aria-hidden="true" />Ask the crew</Link>
-    </div>
+  return <section className="mb-6" aria-labelledby="quick-invites-title">
+    <h2 id="quick-invites-title" className="mb-2 flex items-center gap-2">
+      <Zap size={18} className="text-primary" aria-hidden="true" />Quick invites
+      {refreshing && <Spinner />}
+    </h2>
     {error ? <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>
       : data && (active.length ? <ul className="grid gap-2">
         {active.map(row => <li className="panel meetup-row" key={row.id}>
@@ -107,7 +104,7 @@ export function NewSpontaneous() {
 
   return <>
     {back}
-    <Intro eyebrow="Anyone free?" title="Ask the crew" summary="Invite the crew to get together in the next 24 hours." />
+    <Intro title="Quick invite" summary="Invite the crew to get together in the next 24 hours." />
     <form className="panel detail-panel grid gap-4" onSubmit={submit} onChange={() => setEditing(true)}
       data-release-editing={editing || action.pending || undefined}>
       <Field name="title" label="Invitation" placeholder="Coffee in an hour?" required maxLength={120} disabled={action.pending} />
@@ -161,12 +158,12 @@ function InvitationDetail({ id }: { id: string }) {
 
   return <>
     {back}
-    {errorStatus === 404 ? <Intro eyebrow="Anyone free?" title="Invitation unavailable" />
+    {errorStatus === 404 ? <Intro eyebrow="Quick invite" title="Invitation unavailable" />
       : error ? <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>
       : !data ? <Loading />
-      : !active ? <Intro eyebrow="Anyone free?" title={data.status === 'canceled' ? 'Invitation canceled' : 'Invitation closed'} />
+      : !active ? <Intro eyebrow="Quick invite" title={data.status === 'canceled' ? 'Invitation canceled' : 'Invitation closed'} />
       : <>
-        <Intro eyebrow="Anyone free?" title={active.title} />
+        <Intro eyebrow="Quick invite" title={active.title} />
         <section className="panel detail-panel grid gap-3" aria-label="Invitation details">
           <div className="relative pr-6">
             <p className="font-semibold"><InvitationTime startsAt={active.startsAt} /></p>
