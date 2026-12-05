@@ -8935,8 +8935,14 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await member.route('**/api/meetups', async route => {
       await refreshGate;
       await route.continue();
-    }, { times: 1 });
+    });
     const refreshRequested = member.waitForRequest(`${app.origin}/api/meetups`);
+    // Let the SSE refresh start before the POST response triggers a competing refresh.
+    await member.route(`${app.origin}/api${path}/rsvp`, async route => {
+      const response = await route.fetch();
+      await refreshRequested;
+      await route.fulfill({ response });
+    }, { times: 1 });
     try {
       await replies[0].click();
       await refreshRequested;
@@ -10102,6 +10108,35 @@ app('Free Time overview follows draft edits across the weekly boundary', async (
   await expect(overnightRow.getByRole('cell')).toHaveText(['9:00 PM', '3:00 AM (next day)']);
   await row.getByLabel('Until', { exact: true }).fill('21:00');
   await expect(bars).toHaveCount(0);
+});
+
+app('expenses are limited to signed-in members and fit narrow screens', async ({ app, page }) => {
+  const { origin } = app;
+  await page.goto(`${origin}/expenses`);
+  await expect(page).toHaveURL(`${origin}/login?next=%2Fexpenses`);
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await expect(await page.request.patch(`${origin}/api/me`, { data: { setupStep: 0 } })).toBeOK();
+  await page.goto(`${origin}/privacy`);
+  await expect(page.getByRole('navigation', { name: 'Virtue Crew information' }).getByRole('link', { name: 'Virtue Crew expenses' })).toHaveCount(0);
+  await page.goto(`${origin}/crew/about`);
+  await expect(page.getByRole('link', { name: 'Virtue Crew expenses', exact: true })).toHaveCount(0);
+  await page.goto(`${origin}/crew/open-source`);
+  const commitment = page.getByRole('region', { name: 'Our Commitment', exact: true });
+  await commitment.getByRole('paragraph').filter({ hasText: 'We also share a breakdown of' })
+    .getByRole('link', { name: 'Virtue Crew expenses', exact: true }).click();
+  await expect(page).toHaveURL(`${origin}/expenses`);
+  await expect(page.getByRole('heading', { name: 'Virtue Crew expenses' })).toBeVisible();
+  const table = page.getByRole('table', { name: /Recurring expenses/ });
+  await expect(table.getByRole('columnheader')).toHaveText(['Item', 'Monthly equivalent', 'Annual estimate', 'Basis']);
+  await expect(table.getByRole('row', { name: /Total recurring/ })).toContainText('$22.09');
+  await expect(table.getByRole('row', { name: /Total recurring/ })).toContainText('$265.09');
+  await expect(page.getByText(/Cloudflare Workers/i)).toHaveCount(0);
+  await expect(page.getByText(/GitHub Pro/i)).toHaveCount(0);
+  await expect(page.getByText('First-year projection including registration: $290.09.')).toBeVisible();
+  await expect(page.getByText(/GitHub Actions usage is account-wide and not yet attributed specifically to Virtue Crew/i)).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 812 });
+  expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  expect(await page.locator('table').locator('..').evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
 });
 
 app('conversation drafts survive navigation and clear only after a successful send or sign-out', async ({ app, page, appBrowser }) => {
