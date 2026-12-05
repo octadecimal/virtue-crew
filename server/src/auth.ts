@@ -285,7 +285,7 @@ export class Accounts {
         SELECT daily_room_name FROM spontaneous_invitations WHERE daily_room_name IS NOT NULL AND expires_at > ?
       `, [Date.now()]);
       for (const table of ['push_jobs', 'member_blocks', 'chat_mutes', 'announcement_mutes', 'message_reports',
-        'member_availability', 'member_availability_exceptions', 'activity_ideas', 'meetups', 'meetup_series', 'spontaneous_invitations',
+        'member_availability', 'member_availability_exceptions', 'activity_ideas', 'home_meetup_changes', 'meetups', 'meetup_series', 'spontaneous_invitations',
         'chat_messages', 'chat_read_cursors', 'announcement_read_cursors',
         'access_links', 'sessions', 'admin_activity', 'member_reminders']) {
         await db.query(`DELETE FROM ${table}`);

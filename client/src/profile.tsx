@@ -170,7 +170,7 @@ export function Profile() {
 
   return (
     <div className={changes ? 'profile-page' : undefined} data-release-editing={photoBusy || dirty || undefined}>
-      <Intro eyebrow="A little about you" title="Your profile">
+      <Intro title="Your profile">
         <p className="subtitle max-w-none">Help the crew recognize you. Choose how you’d like to stay in touch.</p>
         <p className="mt-4 flex items-center gap-2 rounded-xl border border-primary/25 bg-primary/10 px-4 py-3 text-xs">
           <Lock aria-hidden="true" className="size-4 shrink-0 text-primary" />
