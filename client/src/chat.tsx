@@ -97,6 +97,7 @@ type ChatServerEvents = {
   'chat:history-revision': (revision: string, serverTime?: number) => void;
   'chat:attendance-changed': () => void;
   'chat:quick-invites-changed': () => void;
+  'chat:activity-ideas-changed': () => void;
 };
 type ChatClientEvents = { 'chat:focused-dm': (peerId: number | null) => void };
 type ConversationSettings = BlockState & { muted: boolean };
@@ -303,6 +304,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
     });
     socket.on('chat:history-revision', reviseHistory);
     socket.on('chat:attendance-changed', () => updates.dispatchEvent(new Event('attendance')));
+    socket.on('chat:activity-ideas-changed', () => updates.dispatchEvent(new Event('activity-ideas')));
     socket.on('chat:quick-invites-changed', () => {
       if (identityVerified) updates.dispatchEvent(new Event('quick-invites'));
     });

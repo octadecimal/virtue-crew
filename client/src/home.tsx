@@ -1,13 +1,15 @@
-import { CalendarDays, CalendarPlus, CalendarX, CircleCheck, Clock, Lightbulb, Megaphone, MessageCircle, Sparkles, UserRoundPlus, UsersRound } from 'lucide-react';
-import { useEffect } from 'react';
+import { CalendarDays, CalendarPlus, CalendarX, ChevronDown, ChevronRight, CircleCheck, Clock, Lightbulb, Megaphone, MessageCircle, Sparkles, UserRoundPlus, UsersRound } from 'lucide-react';
+import { useEffect, useSyncExternalStore, type ReactNode } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import type { HomeActivity, HomeDashboard, HomeMeetup } from '../../server/src/home-types';
+import { activityIdeasPath } from './activity-ideas';
 import { useResource } from './api';
 import type { AppContext } from './app-types';
 import { unreadLabel } from './chat';
 import { myRemindersPath } from './connection-reminders';
 import { useMeetupEvents } from './meetups';
 import { LegalFooter } from './legal-footer';
+import { isAndroid, nativeResume } from './native';
 import { dateRange, localTimestamp } from './time';
 import { Intro, Loading, RequestError } from './ui';
 
@@ -26,6 +28,13 @@ const quickActions = [
 ];
 
 const itemLink = 'text-link font-semibold decoration-transparent hover:decoration-current focus-visible:decoration-current';
+const cardLink = `${itemLink} block min-h-[44px] py-2 [overflow-wrap:anywhere]`;
+const desktopLayout = window.matchMedia('(min-width: 760px)');
+
+function subscribeToLayout(update: () => void) {
+  desktopLayout.addEventListener('change', update);
+  return () => desktopLayout.removeEventListener('change', update);
+}
 
 function MeetupTime({ meetup }: { meetup: HomeMeetup }) {
   if (meetup.start === null) return <>{dateRange(meetup.startDate, meetup.endDate)} · Time to be decided</>;
@@ -53,24 +62,94 @@ function ActivityRow({ item }: { item: HomeActivity }) {
   </li>;
 }
 
+function MeetupRows({ meetups }: { meetups: HomeMeetup[] }) {
+  return <ul className="divide-y divide-border/60">{meetups.map(meetup => <li key={meetup.id}>
+    <Link to={`/meetups/${meetup.id}`} className={`${cardLink} flex items-center justify-between gap-2`}>
+      <span>{meetup.title}<span className="hint mt-0.5 block font-normal"><MeetupTime meetup={meetup} /></span></span>
+      <ChevronRight size={16} className="shrink-0 text-muted" aria-hidden="true" />
+    </Link>
+  </li>)}</ul>;
+}
+
+function HomeDisclosure({ id, title, desktop, children }: { id: string; title: string; desktop: boolean; children: ReactNode }) {
+  return <section aria-labelledby={id}>
+    <details open={desktop} className="group">
+      <summary className="flex min-h-[44px] cursor-pointer list-none items-center [&::-webkit-details-marker]:hidden">
+        <h3 id={id} className="flex w-full items-center justify-between gap-2">
+          {title}<ChevronDown size={16} className="shrink-0 text-muted group-open:rotate-180" aria-hidden="true" />
+        </h3>
+      </summary>
+      {children}
+    </details>
+  </section>;
+}
+
 export function Home() {
   const { chat, member } = useOutletContext<AppContext>();
   const { data, error, refresh, refreshing } = useResource<HomeDashboard>('/home', chat.chatApi);
+  const desktop = useSyncExternalStore(subscribeToLayout, () => desktopLayout.matches);
   useMeetupEvents(refresh, member.id);
   useEffect(refresh, [chat.historyRevision, refresh]);
   useEffect(() => {
-    const events = ['attendance', 'boundaries', 'announcements', 'quick-invites', 'change', 'message', 'reconnect'];
+    const events = ['activity-ideas', 'attendance', 'boundaries', 'announcements', 'quick-invites', 'change', 'message', 'reconnect'];
     for (const event of events) chat.updates.addEventListener(event, refresh);
     window.addEventListener('focus', refresh);
+    if (isAndroid) window.addEventListener(nativeResume, refresh);
     return () => {
       for (const event of events) chat.updates.removeEventListener(event, refresh);
       window.removeEventListener('focus', refresh);
+      if (isAndroid) window.removeEventListener(nativeResume, refresh);
     };
   }, [chat.updates, refresh]);
   const next = data?.upcoming[0] ?? data?.invitation;
+  const awaitingReply = data?.awaitingReply ?? [];
   const comingUp = data?.comingUp ?? [];
+  const ideas = data?.ideasGainingInterest ?? [];
   const unread = chat.unreadCount ?? 0;
   const reminders = data?.reminders ?? [];
+  const feed = data?.feed ?? [];
+  const splitFeed = !desktop && ideas.length > 0 && feed.length > 3;
+  const forYou = (awaitingReply.length > 0 || comingUp.length > 0 || reminders.length > 0 || unread > 0) &&
+    <section className="panel" aria-labelledby="home-for-you">
+      <h2 id="home-for-you" className="mb-2">For you</h2>
+      <div className="divide-y divide-border [&>section+section]:mt-1">
+        {awaitingReply.length > 0 && <section className="rounded-lg bg-primary/[0.06] px-3 pt-3" aria-labelledby="home-replies">
+          <h3 id="home-replies" className="flex items-center gap-2 text-primary">
+            <CircleCheck size={16} className="shrink-0" aria-hidden="true" /> Awaiting your reply
+          </h3>
+          <MeetupRows meetups={awaitingReply} />
+        </section>}
+        {comingUp.length > 0 && <HomeDisclosure id="home-coming-up" title="Coming up" desktop={desktop}>
+          <MeetupRows meetups={comingUp} />
+        </HomeDisclosure>}
+        {(reminders.length > 0 || unread > 0) && <HomeDisclosure id="home-reminders" title="Reminders & chat" desktop={desktop}>
+          <ul className="divide-y divide-border/60">
+            {reminders.map(reminder => <li key={reminder.id}>
+              <Link to={myRemindersPath} className={cardLink}>
+                Connect with {reminder.displayName}
+                {reminder.note && <span className="hint mt-0.5 block font-normal">{reminder.note}</span>}
+              </Link>
+            </li>)}
+            {unread > 0 && <li><Link to="/chat" className={`${cardLink} flex items-center`}>{unreadLabel(unread)}</Link></li>}
+          </ul>
+        </HomeDisclosure>}
+      </div>
+    </section>;
+  const ideasCard = ideas.length > 0 && <section className="panel" aria-labelledby="home-ideas">
+    <h2 id="home-ideas" className="flex items-center gap-2">
+      <Lightbulb size={18} className="shrink-0 text-primary" aria-hidden="true" /> Ideas gaining interest
+    </h2>
+    <ul className="mt-2 divide-y divide-border/60">
+      {ideas.map(idea => <li key={idea.id}>
+        <Link to={`${activityIdeasPath}/${idea.id}`} className={cardLink}>
+          {idea.title}<span className="hint mt-0.5 block font-normal">{idea.interestCount} interested</span>
+        </Link>
+      </li>)}
+    </ul>
+    <Link to={activityIdeasPath} className={`${cardLink} flex items-center gap-1 border-t border-border text-sm`}>
+      Browse activity ideas <ChevronRight size={16} className="shrink-0" aria-hidden="true" />
+    </Link>
+  </section>;
   return <>
     <Intro title="Home" summary="Good to see you. Here’s what’s happening around the crew." />
     {error && <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>}
@@ -102,28 +181,10 @@ export function Home() {
       <ul className="grid gap-2">{data.attention.map(item => <ActivityRow key={item.key} item={item} />)}</ul>
     </section>}
     <div className="grid items-start gap-6 min-[760px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-      {(comingUp.length > 0 || reminders.length > 0 || unread > 0) && <aside className="grid min-w-0 gap-6 min-[760px]:order-2" aria-label="Your plans and reminders">
-        {comingUp.length > 0 && <section aria-labelledby="home-coming-up">
-          <h2 id="home-coming-up" className="mb-3">Coming up</h2>
-          <ul className="panel grid gap-3 break-words">{comingUp.map(meetup => <li key={meetup.id}>
-            <Link to={`/meetups/${meetup.id}`} className={itemLink}>{meetup.title}</Link>
-            <p className="hint mt-1"><MeetupTime meetup={meetup} /></p>
-          </li>)}</ul>
-        </section>}
-        {(reminders.length > 0 || unread > 0) && <section aria-labelledby="home-for-you">
-          <h2 id="home-for-you" className="mb-3">Just for you</h2>
-          <ul className="panel grid gap-3 break-words">
-            {reminders.map(reminder => <li key={reminder.id}>
-              <Link to={myRemindersPath} className={itemLink}>Connect with {reminder.displayName}</Link>
-              {reminder.note && <p className="hint">{reminder.note}</p>}
-            </li>)}
-            {unread > 0 && <li><Link to="/chat" className={itemLink}>{unreadLabel(unread)}</Link></li>}
-          </ul>
-        </section>}
-      </aside>}
-      <section aria-labelledby="home-feed">
+      {!desktop && forYou}
+      <section className="min-w-0" aria-labelledby="home-feed">
         <h2 id="home-feed" className="mb-3">Around the crew</h2>
-        {!!data?.feed.length && <ul className="grid gap-3">{data.feed.map(item => <ActivityRow key={item.key} item={item} />)}</ul>}
+        {feed.length > 0 && <ul className="grid gap-3">{(splitFeed ? feed.slice(0, 3) : feed).map(item => <ActivityRow key={item.key} item={item} />)}</ul>}
         {data?.feed.length === 0 && <div className="panel">
           <p>It’s quiet around the crew right now.</p>
           <p className="mt-2 flex flex-wrap gap-x-4">
@@ -131,7 +192,12 @@ export function Home() {
             <Link to="/crew" className="text-link">Meet the crew</Link>
           </p>
         </div>}
+        {!desktop && ideasCard && <div className="mt-6">{ideasCard}</div>}
+        {splitFeed && <ul className="mt-6 grid gap-3">{feed.slice(3).map(item => <ActivityRow key={item.key} item={item} />)}</ul>}
       </section>
+      {desktop && (forYou || ideasCard) && <aside className="grid min-w-0 gap-4" aria-label="Your plans and reminders">
+        {forYou}{ideasCard}
+      </aside>}
     </div>
     <LegalFooter />
   </>;
