@@ -34,26 +34,28 @@ export function useCrewProfile(id: string | number | undefined, api: ApiRequest,
 }
 
 export function CrewContact({ person, directory }: { person: CrewMember; directory?: boolean }) {
-  const iconClass = directory ? 'crew-contact-icon' : 'shrink-0 text-muted';
+  const linkClass = directory ? 'crew-contact-link' : 'crew-profile-contact-link';
+  const availability = person.availableToChat && (
+    <div className={directory ? 'crew-member-availability' : 'mt-2 text-xs text-success/85'}>
+      <span className="dot" aria-hidden="true" />Available to call
+    </div>
+  );
   return (
     <>
+      {directory && availability}
       {person.phone && (
-        <a className={directory ? 'phone-link text-link' : 'crew-profile-contact-link'} href={`tel:+1${person.phone.replace(/-/g, '')}`}>
-          <Phone className={iconClass} size={14} aria-hidden="true" />
+        <a className={linkClass} href={`tel:+1${person.phone.replace(/-/g, '')}`}>
+          <Phone className="shrink-0 text-muted" size={14} aria-hidden="true" />
           <span>{!directory && <span className="crew-profile-contact-label">Phone</span>}{person.phone}</span>
         </a>
       )}
       {person.email && (
-        <a className={directory ? 'email-link text-link' : 'crew-profile-contact-link'} href={`mailto:${encodeURIComponent(person.email).replace('%40', '@')}`} title={directory ? person.email : undefined}>
-          <Mail className={iconClass} size={14} aria-hidden="true" />
+        <a className={linkClass} href={`mailto:${encodeURIComponent(person.email).replace('%40', '@')}`}>
+          <Mail className="shrink-0 text-muted" size={14} aria-hidden="true" />
           <span>{!directory && <span className="crew-profile-contact-label">Email</span>}{person.email}</span>
         </a>
       )}
-      {person.availableToChat && (
-        <div className={directory ? 'chat-status' : 'mt-2 text-xs text-success/85'}>
-          <span className={directory ? 'font-semibold text-success' : undefined}><span className="dot" aria-hidden="true" />Available to call</span>
-        </div>
-      )}
+      {!directory && availability}
     </>
   );
 }
