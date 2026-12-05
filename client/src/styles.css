@@ -1199,6 +1199,10 @@
     overflow-wrap: anywhere;
   }
 
+  .button.crew-profile-block {
+    @apply min-h-9 min-w-11 px-2 py-1 font-medium text-error enabled:hover:bg-error/10;
+  }
+
   .text-link {
     @apply underline decoration-input underline-offset-4 hover:text-primary;
   }
