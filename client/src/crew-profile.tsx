@@ -4,6 +4,7 @@ import { Link, type LinkProps } from 'react-router-dom';
 import { requireJson, useAction, useResource } from './api';
 import type { ApiRequest } from './api';
 import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
+import { RemindToConnect } from './connection-reminders';
 import { sobrietyDuration } from './time';
 import { Avatar, Button, ConfirmAction, Feedback, Loading, RequestError, SaveToast, Setting, type useSaveToast } from './ui';
 
@@ -114,7 +115,7 @@ export function BlockMember({ peerId, state, viewerId, api, refresh, showSaveSuc
     <ConfirmAction title={unblocking ? 'Unblock Member?' : 'Block Member?'} action={action} confirmLabel={label}
       description={unblocking
         ? 'Any contact details shared with Everyone become visible again when neither person has a block in place. Selected sharing removed by the block must be set up again.'
-        : 'Neither of you will be able to send or edit private messages, add private reactions, or see each other’s contact details and call availability. Selected contact sharing is removed in both directions. You can still see your message history and each other’s posts in Crew Chat and Announcements.'}
+        : 'Neither of you will be able to send or edit private messages, add private reactions, or see each other’s contact details and call availability. Blocking removes selected contact sharing and any personal connection reminders between you, including their notes. You can still see your message history and each other’s posts in Crew Chat and Announcements.'}
       onConfirm={() => action.run(async () => {
         await api(`/me/blocks/${peerId}`, { method: unblocking ? 'DELETE' : 'PUT', body: { ownerId: viewerId } });
         refresh();
@@ -152,11 +153,16 @@ function ContactSharing({ person, contactSharing, heading: Heading, api, viewerI
   );
 }
 
-export function PrivateMessage({ person, viewerId, onClick }: { person: Pick<CrewMember, 'id' | 'blocked'>; viewerId: number; onClick?: LinkProps['onClick'] }) {
+export function CrewProfileActions({ person, viewerId, api, showSaveSuccess, onMessage }: Pick<AppContext, 'showSaveSuccess'> & {
+  person: Pick<CrewMember, 'id' | 'displayName' | 'blocked'>; viewerId: number; api: ApiRequest; onMessage?: LinkProps['onClick'];
+}) {
   if (person.id === viewerId || person.blocked) return null;
-  return <Link to={`/chat/dm/${person.id}`} className="button primary mt-4 w-full" onClick={onClick}>
-    <MessageCircle size={16} aria-hidden="true" />Send Private Message
-  </Link>;
+  return <div className="crew-profile-actions">
+    <Link to={`/chat/dm/${person.id}`} className="button primary" onClick={onMessage}>
+      <MessageCircle size={16} aria-hidden="true" />Send Private Message
+    </Link>
+    <RemindToConnect person={person} viewerId={viewerId} api={api} showSaveSuccess={showSaveSuccess} />
+  </div>;
 }
 
 export function CrewProfileDialog({ author, api, viewerId, peerId, setMember, updates, saveToast, onClose }: {
@@ -198,7 +204,7 @@ export function CrewProfileDialog({ author, api, viewerId, peerId, setMember, up
             View Full Profile
             <ArrowRight size={16} aria-hidden="true" />
           </Link>
-          <PrivateMessage person={profile} viewerId={viewerId} onClick={event => {
+          <CrewProfileActions person={profile} viewerId={viewerId} api={api} showSaveSuccess={showSaveSuccess} onMessage={event => {
             if (String(profile.id) === peerId) event.preventDefault();
             dialog.current?.close();
           }} />
