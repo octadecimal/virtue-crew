@@ -355,7 +355,7 @@ function Navigation({ className, isAdmin, mobile, section, unreadCount }: { clas
         <Link key={path} to={path} aria-current={section === itemSection ? 'page' : undefined}
           aria-description={itemSection === 'chat' && unreadCount > 0 ? unreadLabel(unreadCount) : undefined}>
           {mobile && <Icon size={23} strokeWidth={1.8} aria-hidden="true" />}
-          <span>{label}</span>
+          <span>{mobile && itemSection === 'free-time' ? 'Free Time' : label}</span>
           {itemSection === 'chat' && unreadCount > 0 && <span className="chat-unread-badge nav-unread-badge" aria-hidden="true">
             {unreadCount > 99 ? '99+' : unreadCount}
           </span>}
