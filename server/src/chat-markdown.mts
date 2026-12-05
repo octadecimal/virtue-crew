@@ -1,4 +1,4 @@
-import type { Literal, Parent, PhrasingContent, Root } from 'mdast';
+import type { Literal, Nodes, Parent, PhrasingContent, Root } from 'mdast';
 import type { Extension as MdastExtension } from 'mdast-util-from-markdown';
 import { gfmAutolinkLiteralFromMarkdown } from 'mdast-util-gfm-autolink-literal';
 import { gfmAutolinkLiteral } from 'micromark-extension-gfm-autolink-literal';
@@ -83,4 +83,31 @@ export function markdownMentionTokens(body: string): MentionToken[] {
   });
   parser.runSync(parser.parse(body), body);
   return tokens;
+}
+
+const plainTextParser = unified().use(remarkParse);
+
+function plainText(node: Nodes): string {
+  switch (node.type) {
+    case 'text':
+    case 'inlineCode':
+    case 'code':
+      return node.value;
+    case 'image':
+    case 'imageReference':
+      return node.alt ?? '';
+    case 'break':
+      return ' ';
+    case 'root':
+    case 'blockquote':
+    case 'list':
+    case 'listItem':
+      return node.children.map(plainText).join(' ');
+    default:
+      return 'children' in node ? node.children.map(plainText).join('') : '';
+  }
+}
+
+export function markdownPlainText(body: string) {
+  return plainText(plainTextParser.parse(body)).replace(/\s+/gu, ' ').trim();
 }

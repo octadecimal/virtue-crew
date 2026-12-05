@@ -67,7 +67,7 @@ export function Home() {
     };
   }, [chat.updates, refresh]);
   const next = data?.upcoming[0] ?? data?.invitation;
-  const upcoming = data?.upcoming.slice(1) ?? [];
+  const comingUp = data?.comingUp ?? [];
   const unread = chat.unreadCount ?? 0;
   const reminders = data?.reminders ?? [];
   return <>
@@ -101,21 +101,10 @@ export function Home() {
       <ul className="grid gap-2">{data.attention.map(item => <ActivityRow key={item.key} item={item} />)}</ul>
     </section>}
     <div className="grid items-start gap-6 min-[760px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-      <section aria-labelledby="home-feed">
-        <h2 id="home-feed" className="mb-3">Around the crew</h2>
-        {!!data?.feed.length && <ul className="grid gap-3">{data.feed.map(item => <ActivityRow key={item.key} item={item} />)}</ul>}
-        {data?.feed.length === 0 && <div className="panel">
-          <p>It’s quiet around the crew right now.</p>
-          <p className="mt-2 flex flex-wrap gap-x-4">
-            <Link to="/meetups" className="text-link">Browse meetups</Link>
-            <Link to="/crew" className="text-link">Meet the crew</Link>
-          </p>
-        </div>}
-      </section>
-      {(upcoming.length > 0 || reminders.length > 0 || unread > 0) && <aside className="grid min-w-0 gap-6" aria-label="Your plans and reminders">
-        {upcoming.length > 0 && <section aria-labelledby="home-coming-up">
+      {(comingUp.length > 0 || reminders.length > 0 || unread > 0) && <aside className="grid min-w-0 gap-6 min-[760px]:order-2" aria-label="Your plans and reminders">
+        {comingUp.length > 0 && <section aria-labelledby="home-coming-up">
           <h2 id="home-coming-up" className="mb-3">Coming up</h2>
-          <ul className="panel grid gap-3 break-words">{upcoming.map(meetup => <li key={meetup.id}>
+          <ul className="panel grid gap-3 break-words">{comingUp.map(meetup => <li key={meetup.id}>
             <Link to={`/meetups/${meetup.id}`} className={itemLink}>{meetup.title}</Link>
             <p className="hint mt-1"><MeetupTime meetup={meetup} /></p>
           </li>)}</ul>
@@ -131,6 +120,17 @@ export function Home() {
           </ul>
         </section>}
       </aside>}
+      <section aria-labelledby="home-feed">
+        <h2 id="home-feed" className="mb-3">Around the crew</h2>
+        {!!data?.feed.length && <ul className="grid gap-3">{data.feed.map(item => <ActivityRow key={item.key} item={item} />)}</ul>}
+        {data?.feed.length === 0 && <div className="panel">
+          <p>It’s quiet around the crew right now.</p>
+          <p className="mt-2 flex flex-wrap gap-x-4">
+            <Link to="/meetups" className="text-link">Browse meetups</Link>
+            <Link to="/crew" className="text-link">Meet the crew</Link>
+          </p>
+        </div>}
+      </section>
     </div>
   </>;
 }

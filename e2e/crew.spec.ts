@@ -562,6 +562,7 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
   await expectHomeNavigation();
   await expect(page.getByRole('heading', { name: 'Around the crew' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Browse meetups' })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Your plans and reminders' })).toHaveCount(0);
   await expectQuickActions('row');
   await page.getByRole('link', { name: 'Plan a meetup' }).click();
   await expect(page).toHaveURL(`${origin}/meetups/new`);
@@ -606,7 +607,11 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
   await expectHomeNavigation();
   await expectQuickActions('column');
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
-  expect((await boundingBox(comingUp)).y).toBeGreaterThan((await boundingBox(feed)).y);
+  expect((await boundingBox(comingUp)).y).toBeLessThan((await boundingBox(feed)).y);
+  await expect(page.getByRole('heading', { name: /^(Coming up|Around the crew)$/ })).toHaveText(['Coming up', 'Around the crew']);
+  await expect(comingUp.getByRole('link', { name: 'Coffee at the library' })).toHaveAttribute('href', `/meetups/${id}`);
+  await expect(comingUp).toContainText('Proposed');
+  await expect(comingUp).toContainText('Time to be decided');
   await feed.getByRole('link', { name: 'Crew game night' }).click();
   await expect(page).toHaveURL(`${origin}/meetups/ideas/${ideaId}`);
   await expect(page.getByRole('article', { name: 'Crew game night' })).toBeVisible();
