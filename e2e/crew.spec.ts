@@ -4256,9 +4256,12 @@ app('Free Time adds editable presets without replacing same-day windows', async 
   await preset.getByLabel('Until', { exact: true }).fill('01:00');
 
   await expect(first.getByLabel('From', { exact: true })).toHaveValue('09:00');
-  await expect(summary.getByText('9:00 AM – 11:00 AM', { exact: true })).toBeVisible();
-  await expect(summary.getByText('6:00 PM – 8:00 PM', { exact: true })).toBeVisible();
-  await expect(summary).toContainText(/Saturday.*11:00 PM.*1:00 AM.*\(next day\)/);
+  const tuesdayRows = summary.locator('tbody').filter({ hasText: 'Tuesday' }).getByRole('row');
+  await expect(tuesdayRows).toHaveCount(2);
+  await expect(tuesdayRows.nth(0).getByRole('cell')).toHaveText(['9:00 AM', '11:00 AM']);
+  await expect(tuesdayRows.nth(1).getByRole('cell')).toHaveText(['6:00 PM', '8:00 PM']);
+  const saturdayRow = summary.locator('tbody').filter({ hasText: 'Saturday' }).getByRole('row');
+  await expect(saturdayRow.getByRole('cell')).toHaveText(['11:00 PM', '1:00 AM (next day)']);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await summary.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   const addDate = page.getByRole('button', { name: 'Add a Date and Time', exact: true });
@@ -4269,8 +4272,10 @@ app('Free Time adds editable presets without replacing same-day windows', async 
   await save.click();
   await expect(page.getByText('Free time saved.', { exact: true })).toBeVisible();
   await page.reload();
-  await expect(summary).toContainText(/Tuesday.*9:00 AM.*11:00 AM.*6:00 PM.*8:00 PM/);
-  await expect(summary).toContainText(/Saturday.*11:00 PM.*1:00 AM.*\(next day\)/);
+  await expect(tuesdayRows).toHaveCount(2);
+  await expect(tuesdayRows.nth(0).getByRole('cell')).toHaveText(['9:00 AM', '11:00 AM']);
+  await expect(tuesdayRows.nth(1).getByRole('cell')).toHaveText(['6:00 PM', '8:00 PM']);
+  await expect(saturdayRow.getByRole('cell')).toHaveText(['11:00 PM', '1:00 AM (next day)']);
   const availability = await (await page.request.get(origin + '/api/me/availability')).json();
   expect(availability.weekly).toEqual([
     { days: [2], start: '09:00', end: '11:00', exceptions: [] },
@@ -9148,7 +9153,8 @@ app('Free Time overview follows draft edits across the weekly boundary', async (
     (slot as HTMLElement).style.top, (slot as HTMLElement).style.height]))).toEqual([
     ['Mon', '0%', '12.5%'], ['Sun', '87.5%', '12.5%'],
   ]);
-  await expect(overview).toContainText('9:00 PM – 3:00 AM (next day)');
+  const overnightRow = overview.locator('tbody').filter({ hasText: 'Sunday' }).getByRole('row');
+  await expect(overnightRow.getByRole('cell')).toHaveText(['9:00 PM', '3:00 AM (next day)']);
   await row.getByLabel('Until', { exact: true }).fill('21:00');
   await expect(bars).toHaveCount(0);
 });

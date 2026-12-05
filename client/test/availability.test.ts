@@ -36,8 +36,8 @@ test('weekly summary groups draft ranges by starting day and flags overnight hou
     { days: [4], start: '09:00', end: '09:00' },
     { days: [], start: '09:00', end: '11:00' },
   ]), [
-    { day: 'Monday', times: [{ range: '9:00 AM – 11:00 AM', overnight: false }] },
-    { day: 'Tuesday', times: [{ range: '9:00 AM – 11:00 AM', overnight: false }, { range: '6:00 PM – 8:00 PM', overnight: false }] },
-    { day: 'Sunday', times: [{ range: '10:30 PM – 1:00 AM', overnight: true }] },
+    { day: 'Monday', times: [{ start: '9:00 AM', end: '11:00 AM', overnight: false }] },
+    { day: 'Tuesday', times: [{ start: '9:00 AM', end: '11:00 AM', overnight: false }, { start: '6:00 PM', end: '8:00 PM', overnight: false }] },
+    { day: 'Sunday', times: [{ start: '10:30 PM', end: '1:00 AM', overnight: true }] },
   ]);
 });
