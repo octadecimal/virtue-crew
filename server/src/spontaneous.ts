@@ -5,6 +5,7 @@ import {
 import type { Request } from 'express';
 import type { EntityManager } from 'typeorm';
 import { Accounts, type Member } from './auth';
+import { ChatNotices, requireCurrentMember } from './chat';
 import { id, object, trimmed } from './input';
 import { blockedPair } from './member-boundaries';
 import { queueNotification, type NotificationCategory } from './notifications';
@@ -94,19 +95,20 @@ function notify(db: EntityManager, memberId: number, category: keyof typeof aler
 
 @Controller('spontaneous')
 export class SpontaneousController {
-  constructor(private readonly accounts: Accounts) {}
+  constructor(private readonly accounts: Accounts, private readonly chatNotices: ChatNotices) {}
 
   @Get()
   list(@Req() request: Request) {
     return this.accounts.asMember(request, async (db, member) => {
+      requireCurrentMember(request, member.id);
       const rows = await db.query<Invitation[]>(invitations(true, false), [member.id, Date.now()]);
       return rows.map(row => activeDetails(row, member));
     });
   }
 
   @Post()
-  create(@Req() request: Request, @Body() raw: unknown) {
-    return this.accounts.asMember(request, async (db, member) => {
+  async create(@Req() request: Request, @Body() raw: unknown) {
+    const { data, changed } = await this.accounts.asMember(request, async (db, member) => {
       const input = object(raw);
       if (Object.keys(input).some(key => !['clientId', 'title', 'startsAt', 'location'].includes(key))) {
         throw new BadRequestException('Unknown invitation field.');
@@ -119,7 +121,7 @@ export class SpontaneousController {
       const [existing] = await db.query<{ id: number }[]>(
         'SELECT id FROM spontaneous_invitations WHERE organizer_id = ? AND client_id = ?', [member.id, clientId],
       );
-      if (existing) return details(db, await invitation(db, member, existing.id), member, now);
+      if (existing) return { data: await details(db, await invitation(db, member, existing.id), member, now), changed: false };
       const title = trimmed(input.title, 'Invitation', 120);
       const location = input.location == null ? null : trimmed(input.location, 'Location', 120, 0) || null;
       if (typeof startsAt !== 'number' || !Number.isSafeInteger(startsAt) || startsAt <= now || startsAt > now + day) {
@@ -138,8 +140,10 @@ export class SpontaneousController {
         WHERE p.member_id <> ? AND EXISTS (SELECT 1 FROM json_each(p.categories) WHERE value = 'invitation')
       `, [member.id]);
       for (const recipient of recipients) await notify(db, recipient.id, 'invitation', created.id, member.id, startsAt);
-      return details(db, await invitation(db, member, created.id), member, now);
+      return { data: await details(db, await invitation(db, member, created.id), member, now), changed: true };
     }, { transaction: true });
+    if (changed) await this.chatNotices.publishQuickInvitesChange();
+    return data;
   }
 
   @Get(':id')
@@ -160,6 +164,7 @@ export class SpontaneousController {
 
   private changeInterest(request: Request, value: string, interested: boolean) {
     return this.accounts.asMember(request, async (db, member) => {
+      requireCurrentMember(request, member.id);
       const row = await invitation(db, member, id(value));
       const now = Date.now();
       if (status(row, now) !== 'active') throw new ConflictException('This invitation is closed.');
@@ -175,14 +180,15 @@ export class SpontaneousController {
 
   @Post(':id/cancel')
   @HttpCode(200)
-  cancel(@Req() request: Request, @Param('id') value: string) {
-    return this.accounts.asMember(request, async (db, member) => {
+  async cancel(@Req() request: Request, @Param('id') value: string) {
+    const { data, changed } = await this.accounts.asMember(request, async (db, member) => {
       const row = await invitation(db, member, id(value));
       if (row.organizer_id !== member.id && !member.is_admin) {
         throw new ForbiddenException('Only the organizer or an administrator can cancel this invitation.');
       }
       const now = Date.now();
-      if (status(row, now) === 'active') {
+      const changed = status(row, now) === 'active';
+      if (changed) {
         await db.query('UPDATE spontaneous_invitations SET canceled_at = ? WHERE id = ?', [now, row.id]);
         await db.query('DELETE FROM push_jobs WHERE spontaneous_id = ?', [row.id]);
         const recipients = await db.query<{ member_id: number }[]>(
@@ -191,7 +197,9 @@ export class SpontaneousController {
         for (const recipient of recipients) await notify(db, recipient.member_id, 'confirmed', row.id, row.organizer_id);
         row.canceled_at = now;
       }
-      return details(db, row, member, now);
+      return { data: await details(db, row, member, now), changed };
     }, { transaction: true });
+    if (changed) await this.chatNotices.publishQuickInvitesChange();
+    return data;
   }
 }

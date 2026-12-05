@@ -1,18 +1,19 @@
-import { ChevronRight, Zap } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { ChevronRight, Share2, Zap } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
-import { newClientId, requestError, requireJson, useAction, useResource } from './api';
+import { newClientId, requestError, requireJson, useAction, useResource, type ApiRequest } from './api';
 import type { AppContext } from './app-types';
 import { nativeResume } from './native';
+import { ShareToChatDialog } from './share-to-chat';
 import { deviceTimeZone, localTimestamp, zonedInstants } from './time';
 import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError, Spinner } from './ui';
 
-const path = '/meetups/anyone-free';
-const endpoint = '/spontaneous';
+export const quickInvitePath = '/meetups/anyone-free';
+export const quickInviteEndpoint = '/spontaneous';
 const back = <Link to="/meetups" className="back-link">← Meetups</Link>;
 
 type Person = { id: number; displayName: string };
-type ActiveInvitation = {
+export type ActiveInvitation = {
   id: number;
   status: 'active';
   title: string;
@@ -27,35 +28,61 @@ type ActiveInvitation = {
 };
 type Invitation = ActiveInvitation | { id: number; status: 'canceled' | 'expired' };
 
-function useInvitationRefresh(refresh: () => void, startsAt: number | undefined) {
-  const { chat: { updates, historyRevision } } = useOutletContext<AppContext>();
-  useEffect(() => { refresh(); }, [refresh, historyRevision]);
+type InvitationUpdates = Pick<AppContext['chat'], 'updates' | 'historyRevision'>;
+
+function useInvitationRefresh(refresh: () => void, startsAt: number | undefined, { updates, historyRevision }: InvitationUpdates,
+  enabled = true, invalidate = refresh) {
+  const previousRevision = useRef(historyRevision);
   useEffect(() => {
+    const changed = previousRevision.current !== historyRevision;
+    previousRevision.current = historyRevision;
+    if (enabled && changed) invalidate();
+  }, [enabled, historyRevision, invalidate]);
+  useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     const { signal } = controller;
     const visible = () => { if (document.visibilityState === 'visible') refresh(); };
     document.addEventListener('visibilitychange', visible, { signal });
     for (const event of ['focus', 'pageshow', nativeResume]) window.addEventListener(event, refresh, { signal });
-    for (const event of ['boundaries', 'attendance', 'reconnect']) updates.addEventListener(event, refresh, { signal });
+    for (const event of ['boundaries', 'attendance', 'reconnect', 'quick-invites']) updates.addEventListener(event, invalidate, { signal });
     return () => controller.abort();
-  }, [refresh, updates]);
+  }, [enabled, invalidate, refresh, updates]);
   useEffect(() => {
-    if (startsAt === undefined) return;
+    if (!enabled || startsAt === undefined) return;
     const timeout = window.setTimeout(refresh, Math.max(0, startsAt - Date.now()));
     return () => window.clearTimeout(timeout);
-  }, [refresh, startsAt]);
+  }, [enabled, refresh, startsAt]);
 }
 
-function InvitationTime({ startsAt }: { startsAt: number }) {
+export function useActiveQuickInvites(api: ApiRequest, notifications: InvitationUpdates, enabled = true) {
+  const resource = useResource<ActiveInvitation[]>(enabled ? quickInviteEndpoint : null, api);
+  const { data, error, refresh } = resource;
+  const [stale, setStale] = useState<ActiveInvitation[] | null>(null);
+  const lastBatch = useRef<ActiveInvitation[] | null>(null);
+  useLayoutEffect(() => {
+    // A disabled resource can return its cached batch when re-enabled.
+    if (!enabled) setStale(lastBatch.current);
+    else if (data !== null) lastBatch.current = data;
+  }, [data, enabled]);
+  const invalidate = useCallback(() => {
+    setStale(data);
+    refresh();
+  }, [data, refresh]);
+  const invalidated = data !== null && data === stale;
+  const active = error || invalidated ? [] : (data ?? []).filter(row => row.startsAt > Date.now());
+  useInvitationRefresh(refresh, active[0]?.startsAt, notifications, enabled, invalidate);
+  return { ...resource, active, invalidated };
+}
+
+export function InvitationTime({ startsAt }: { startsAt: number }) {
   return <time dateTime={new Date(startsAt).toISOString()}>{localTimestamp(startsAt, { showWeekday: true })}</time>;
 }
 
 export function AnyoneFree() {
-  const { api } = useOutletContext<AppContext>();
-  const { data, refresh, refreshing, error } = useResource<ActiveInvitation[]>(endpoint, api);
-  const active = (data ?? []).filter(row => row.startsAt > Date.now());
-  useInvitationRefresh(refresh, active[0]?.startsAt);
-  if (!data && !error) return <Loading />;
+  const { api, chat } = useOutletContext<AppContext>();
+  const { data, refresh, refreshing, error, active, invalidated } = useActiveQuickInvites(api, chat);
+  if ((!data || invalidated) && !error) return <Loading />;
   if (!error && !active.length) return null;
 
   return <section className={error ? 'mb-6' : 'panel mb-6'} aria-labelledby="quick-invites-title">
@@ -66,7 +93,7 @@ export function AnyoneFree() {
     {error ? <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>
       : <ul className="divide-y divide-border">
         {active.map(row => <li className="py-2 first:pt-0 last:pb-0" key={row.id}>
-          <Link className="meetup-link" to={`${path}/${row.id}`}>
+          <Link className="meetup-link" to={`${quickInvitePath}/${row.id}`}>
             <span className="min-w-0 break-words">
               <strong className="block">{row.title}</strong>
               <span className="hint block"><InvitationTime startsAt={row.startsAt} />{row.location && ` · ${row.location}`}</span>
@@ -96,12 +123,12 @@ export function NewSpontaneous() {
       const startsAt = zonedInstants(date, time, zone).map(instant => Date.parse(instant))
         .find(instant => instant > now && instant <= now + 86_400_000);
       if (startsAt === undefined) throw new Error('Choose a start time in the next 24 hours.');
-      const result = requireJson(await api<Invitation>(endpoint, {
+      const result = requireJson(await api<Invitation>(quickInviteEndpoint, {
         method: 'POST',
         body: { clientId, title: form.get('title'), location: form.get('location'), startsAt },
       }));
       showSaveSuccess('Invitation posted.');
-      navigate(`${path}/${result.id}`, { replace: true });
+      navigate(`${quickInvitePath}/${result.id}`, { replace: true });
     });
   }
 
@@ -136,13 +163,15 @@ export function Spontaneous() {
 }
 
 function InvitationDetail({ id }: { id: string }) {
-  const { api, showSaveSuccess } = useOutletContext<AppContext>();
-  const detailPath = `${endpoint}/${encodeURIComponent(id)}`;
+  const { api, chat, crew, showSaveSuccess } = useOutletContext<AppContext>();
+  const detailPath = `${quickInviteEndpoint}/${encodeURIComponent(id)}`;
   const { data, error, errorStatus, refreshing, refresh } = useResource<Invitation>(detailPath, api);
   const interest = useAction();
   const cancel = useAction();
+  const [sharing, setSharing] = useState(false);
+  const shareButton = useRef<HTMLButtonElement>(null);
   const active = data?.status === 'active' && data.startsAt > Date.now() ? data : null;
-  useInvitationRefresh(refresh, active?.startsAt);
+  useInvitationRefresh(refresh, active?.startsAt, chat);
   const busy = refreshing || interest.pending || cancel.pending;
 
   function change(action: typeof interest, route: string, method: string, confirmation: string) {
@@ -191,6 +220,18 @@ function InvitationDetail({ id }: { id: string }) {
             <Feedback action={interest} />
           </>}
         </section>
+        <div className="mt-3">
+          <Button ref={shareButton} variant="quiet" aria-haspopup="dialog" disabled={busy} onClick={() => {
+            crew.refresh();
+            setSharing(true);
+          }}>
+            <Share2 size={14} aria-hidden="true" />Share to Chat
+          </Button>
+        </div>
+        {sharing && <ShareToChatDialog attachment={{ quickInviteId: active.id }} onClose={() => {
+          setSharing(false);
+          shareButton.current?.focus({ preventScroll: true });
+        }} />}
         {active.roster && <section className="panel detail-panel mt-4" aria-labelledby="interested-crew">
           <h2 id="interested-crew">Interested crew</h2>
           {active.roster.length > 0 ? <ul className="mt-2 grid gap-2">

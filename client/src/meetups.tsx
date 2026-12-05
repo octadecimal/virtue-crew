@@ -8,7 +8,7 @@ import {
 } from '../../server/src/meetup-limits.ts';
 import { AddToCalendar } from './add-to-calendar';
 import { activityIdeasPath, MeetupSections, useActivityIdea } from './activity-ideas';
-import { newClientId, requestError, requireJson, useAction, useResource, type ActionStatus, type ApiRequest } from './api';
+import { requestError, requireJson, useAction, useResource, type ActionStatus, type ApiRequest } from './api';
 import type { AppContext, Member } from './app-types';
 import { CrewProfileDialog } from './crew-profile';
 import { BioReminder } from './bio-reminder';
@@ -19,6 +19,7 @@ import { ConfirmModeration } from './moderation';
 import { MeetupWelcome, welcomeNoteLabel } from './meetup-welcome';
 import { isAndroid, nativeResume, openExternal, urls } from './native';
 import { useRandomReminder, useReminderDismissal } from './reminders';
+import { ShareToChatDialog } from './share-to-chat';
 import { AnyoneFree } from './spontaneous';
 import { canonicalTimeZone, dateRange, durationLabel, localTimestamp, meetupDate, meetupHours, zonedInput, zonedInstants } from './time.ts';
 import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError, Spinner, useSaveToast } from './ui';
@@ -632,7 +633,7 @@ function MeetupPage({ id }: { id?: string }) {
         </div>
         {!confirmed && meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
       </Intro>
-      {sharing && <ShareMeetupDialog meetupId={meetup.id} onClose={() => {
+      {sharing && <ShareToChatDialog attachment={{ meetupId: meetup.id }} onClose={() => {
         setSharing(false);
         shareButton.current?.focus({ preventScroll: true });
       }} />}
@@ -722,63 +723,6 @@ function MeetupPage({ id }: { id?: string }) {
       </footer>
     </>}
   </>;
-}
-
-function ShareMeetupDialog({ meetupId, onClose }: { meetupId: number; onClose: () => void }) {
-  const { api, member, crew } = useOutletContext<AppContext>();
-  const navigate = useNavigate();
-  const dialog = useRef<HTMLDialogElement | null>(null);
-  const viewportRef = useDialogViewport();
-  const heading = useId();
-  const action = useAction();
-  const [destination, setDestination] = useState('crew');
-  const attempts = useRef(new Map<string, string>());
-  const recipients = crew.error ? [] : (crew.data ?? []).filter(person => person.id !== member.id);
-  const peer = recipients.find(person => String(person.id) === destination);
-  const conversation = destination === 'crew' || (destination === 'announcements' && member.isAdmin)
-    ? destination : peer ? `dm/${peer.id}` : null;
-
-  useLayoutEffect(() => {
-    if (!dialog.current?.open) dialog.current?.showModal();
-  }, []);
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!conversation) return;
-    action.run(async () => {
-      const clientId = attempts.current.get(conversation) ?? newClientId();
-      attempts.current.set(conversation, clientId);
-      await api(`/chat/${conversation}/messages`, {
-        method: 'POST', body: { meetupId, clientId }, headers: { 'X-Chat-Member-Id': String(member.id) },
-      });
-      if (!dialog.current?.open) return;
-      dialog.current.close();
-      navigate(conversation === 'crew' ? '/chat' : `/chat/${conversation}`);
-    });
-  }
-
-  return <dialog className="dialog form-dialog" ref={element => { dialog.current = element; viewportRef(element); }} aria-labelledby={heading} onClose={onClose}
-    onCancel={event => { if (action.pending) event.preventDefault(); }}>
-    <h2 id={heading}>Share to Chat</h2>
-    <form className="mt-4 grid gap-4" onSubmit={submit}>
-      <Field as="select" label="Conversation" autoFocus value={destination} disabled={action.pending} onChange={event => {
-        setDestination(event.target.value);
-        action.clear();
-      }}>
-        <option value="crew">Crew Chat</option>
-        {member.isAdmin && <option value="announcements">Announcements</option>}
-        {recipients.map(person => <option key={person.id} value={person.id}>{person.displayName}</option>)}
-        {!conversation && <option value={destination} disabled>Conversation unavailable</option>}
-      </Field>
-      {!crew.data && !crew.error && <Loading />}
-      {crew.error && <RequestError onRetry={crew.refresh}>{crew.error}</RequestError>}
-      {action.error && <p className="text-error" role="alert">{action.error}</p>}
-      <div className="dialog-actions mt-0">
-        <Button variant="quiet" disabled={action.pending} onClick={() => dialog.current?.close()}>Cancel</Button>
-        <Button type="submit" disabled={!conversation || action.pending} pending={action.pending}>Share</Button>
-      </div>
-    </form>
-  </dialog>;
 }
 
 function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, error }, isOrganizer, completed }: {

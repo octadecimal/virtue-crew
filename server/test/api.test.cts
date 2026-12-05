@@ -341,6 +341,8 @@ test('chat attendance migration preserves existing system events and never sched
   }
   const upgraded = await new DataSource({ type: 'better-sqlite3', database: path, migrations }).initialize();
   try {
+    await upgraded.undoLastMigration(); // Chat quick invites
+    assert.deepEqual(await upgraded.query("SELECT name FROM pragma_table_info('chat_messages') WHERE name = 'shared_spontaneous_id'"), []);
     await upgraded.undoLastMigration(); // Meetup welcome
     assert.deepEqual(await upgraded.query("SELECT name FROM pragma_table_info('meetups') WHERE name = 'welcome_note'"), []);
     await upgraded.undoLastMigration(); // Spontaneous invitations
@@ -1962,7 +1964,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
       const expectedMessages = legacyMessages.map(message => ({
         ...message, edited_at: null, deleted_at: null, deleted_by_name: null, original_body_hash: null, kind: 'message',
         mentions_json: '[]', photo_hash: null, reaction_revision: 0, reply_to_id: null, shared_meetup_id: null, announcement: 0,
-        sobriety_milestone_day: null,
+        sobriety_milestone_day: null, shared_spontaneous_id: null,
       }));
       const expectedMeetups = meetups.map(meetup => ({
         ...meetup, planning_time_zone: legacyTimeZone, meetup_type: 'inPerson', daily_room_name: null, daily_room_url: null,
@@ -2058,7 +2060,8 @@ test('upgrading chat and released databases applies only their missing migration
   const feedbackRelease = [...attendanceRelease, activityIdeas, meetupFeedback];
   const quickInviteRelease = [...feedbackRelease, spontaneousInvitations];
   const welcomeRelease = [...feedbackRelease, meetupWelcome];
-  const current = [...quickInviteRelease, meetupWelcome];
+  const combinedReleaseWithWelcome = [...quickInviteRelease, meetupWelcome];
+  const current = [...combinedReleaseWithWelcome, 'ChatQuickInvites1760000000036'];
   const migrations = Object.values(migrationTypes);
   for (const applied of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -2069,7 +2072,7 @@ test('upgrading chat and released databases applies only their missing migration
     pollsRelease, pollVisibilityRelease, pollsAndAnnouncementsRelease, combinedRelease, sobrietyRelease,
     privacyRelease, availabilityRelease, attendanceRelease,
     [...attendanceRelease, activityIdeas], [...attendanceRelease, meetupFeedback], [...attendanceRelease, spontaneousInvitations],
-    feedbackRelease, quickInviteRelease, welcomeRelease, current,
+    feedbackRelease, quickInviteRelease, welcomeRelease, combinedReleaseWithWelcome, current,
     [...activityRelease, legacyReminders]]) {
     const missing = current.filter(name => !applied.includes(name));
     const hasLegacyReminders = applied.includes(legacyReminders);
@@ -2153,8 +2156,8 @@ test('upgrading chat and released databases applies only their missing migration
         assert.deepEqual(await db.query('SELECT body, deleted_at, deleted_by_name, kind FROM chat_messages'), [applied.includes(chat)
           ? { body: '', deleted_at: 2, deleted_by_name: 'Member', kind: 'message' }
           : { body: 'Message', deleted_at: null, deleted_by_name: null, kind: 'message' }]);
-        assert.deepEqual(await db.query('SELECT mentions_json, photo_hash, reaction_revision, reply_to_id, shared_meetup_id FROM chat_messages'), [
-          { mentions_json: '[]', photo_hash: null, reaction_revision: 0, reply_to_id: null, shared_meetup_id: null },
+        assert.deepEqual(await db.query('SELECT mentions_json, photo_hash, reaction_revision, reply_to_id, shared_meetup_id, shared_spontaneous_id FROM chat_messages'), [
+          { mentions_json: '[]', photo_hash: null, reaction_revision: 0, reply_to_id: null, shared_meetup_id: null, shared_spontaneous_id: null },
         ]);
         assert.deepEqual(await db.query('SELECT chat_read_baseline FROM members'), [{ chat_read_baseline: applied.includes(chatDetails) ? 0 : 1 }]);
         assert.deepEqual(await db.query('SELECT last_active_at FROM members'),
@@ -5274,6 +5277,7 @@ test('a pre-attendance server sees only normal messages and can insert after a p
     const migrated = await new DataSource({ type: 'better-sqlite3', database: path,
       migrations: Object.values(migrationTypes) }).initialize();
     try {
+      await migrated.undoLastMigration(); // Chat quick invites
       await migrated.undoLastMigration(); // Meetup welcome
       await migrated.undoLastMigration(); // Spontaneous invitations
       await migrated.undoLastMigration(); // Private meetup feedback
@@ -6064,6 +6068,87 @@ test('chat shares a meetup by reference and preserves attachment identity across
   assert.deepEqual((await call(target, { cookie: admin })).data, [removed.data, {
     ...reply.data, replyTo: { id: sent.data.id, deleted: true },
   }]);
+});
+
+test('chat shares active quick invites by reference and preserves access and retry identity', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const host = (await register(call, await invite(call, admin), 'quick-share-host')).cookie;
+  const peer = (await register(call, await invite(call, admin), 'quick-share-peer')).cookie;
+  const outbox = await pushOutbox(path, [peer], ['direct']);
+  const socket = chatSocket(t, call, peer, { Origin: call.origin }, 'websocket', { memberId: 3 });
+  const receive = (event: string) => socketOnce(socket, event, { signal: AbortSignal.timeout(3000) });
+  const connected = receive('connect');
+  socket.connect();
+  await connected;
+  const createdNotice = receive('chat:quick-invites-changed');
+  const startsAt = Date.now() + minute;
+  const created = await call('/spontaneous', { method: 'POST', cookie: host, body: {
+    clientId: 'invite', title: 'Quiet Coffee', location: 'Corner Cafe', startsAt,
+  } });
+  assert.equal(created.status, 201);
+  assert.deepEqual(await createdNotice, []);
+  const quickInviteId = created.data.id;
+  const thread = '/chat/dm/3/messages';
+  const share = (body: unknown, path: ChatPath = thread, cookie = admin) => call(path, { method: 'POST', cookie, body });
+  const draft = { quickInviteId, clientId: 'share', body: 'See you there' };
+  assert.equal((await call('/spontaneous', { cookie: peer, headers: { 'X-Chat-Member-Id': '1' } })).status, 409);
+  assert.equal((await call(`/spontaneous/${quickInviteId}/interest`, {
+    method: 'PUT', cookie: peer, headers: { 'X-Chat-Member-Id': '1' },
+  })).status, 409);
+  const [sent, retry] = await Promise.all([share(draft), share(draft)]);
+  assert.equal(sent.status, 201);
+  assert.deepEqual(retry.data, sent.data);
+  assert.ok('quickInviteId' in sent.data && sent.data.quickInviteId === quickInviteId);
+  assert.doesNotMatch(JSON.stringify(sent.data), /Quiet Coffee|Corner Cafe|roster|interestCount|organizer/);
+  const jobs = await outbox();
+  assert.equal(jobs.length, 1);
+  assert.doesNotMatch(JSON.stringify(jobs[0].payload), /Quiet Coffee|Corner Cafe|quickInviteId|roster/);
+  assert.deepEqual((await call('/chat/dm/1/messages', { cookie: peer })).data, [sent.data]);
+  for (const changed of [{ quickInviteId: quickInviteId + 1 }, { body: 'Different note' }]) {
+    assert.equal((await share({ ...draft, ...changed })).status, 409);
+  }
+  for (const invalid of [{ meetupId: 1 }, { pollOptions: ['Yes', 'No'] }, { photo: 'invalid' }, { quickInviteId: 'invalid' }]) {
+    assert.equal((await share({ ...draft, clientId: 'invalid', ...invalid })).status, 400);
+  }
+  assert.equal((await share({ ...draft, clientId: 'announcement' }, '/chat/announcements/messages', peer)).status, 403);
+  assert.equal((await share({ ...draft, clientId: 'announcement' }, '/chat/announcements/messages')).status, 201);
+  const edited = await call(`${thread}/${sent.data.id}`, { method: 'PATCH', cookie: admin, body: { body: '' } });
+  assert.equal(edited.status, 200);
+  assert.deepEqual((await share(draft)).data, edited.data);
+  const conversations = await call('/chat/conversations', { cookie: peer });
+  assert.equal(conversations.data.direct.find(row => row.memberId === 1)?.lastMessage, 'Shared a quick invite');
+  const reply = await share({ body: 'Thanks', clientId: 'reply', replyToId: sent.data.id }, '/chat/dm/1/messages', peer);
+  assert.ok(reply.data.replyTo && !reply.data.replyTo.deleted);
+  assert.equal(reply.data.replyTo.excerpt, 'Shared a quick invite');
+
+  const block = (method: string, owner: Session, ownerId: number) => call('/me/blocks/2', { method, cookie: owner, body: { ownerId } });
+  assert.equal((await block('PUT', peer, 3)).status, 204);
+  assert.equal((await share({ ...draft, clientId: 'blocked-recipient' })).status, 400);
+  assert.equal((await call(`/spontaneous/${quickInviteId}`, { cookie: peer })).status, 404);
+  assert.deepEqual((await share(draft)).data, edited.data);
+  assert.equal((await block('DELETE', peer, 3)).status, 204);
+  assert.equal((await block('PUT', admin, 1)).status, 204);
+  assert.equal((await share({ ...draft, clientId: 'blocked-sender' }, '/chat/crew/messages')).status, 400);
+  assert.equal((await block('DELETE', admin, 1)).status, 204);
+  t.mock.timers.setTime(startsAt);
+  assert.equal((await share({ ...draft, clientId: 'expired' })).status, 400);
+  assert.deepEqual((await share(draft)).data, edited.data);
+  const removed = await call(`${thread}/${sent.data.id}`, { method: 'DELETE', cookie: admin });
+  assert.ok(!('quickInviteId' in removed.data));
+  assert.deepEqual((await share(draft)).data, removed.data);
+
+  const postAgain = async (clientId: string) => (await call('/spontaneous', { method: 'POST', cookie: host, body: {
+    clientId, title: 'Another coffee', startsAt: Date.now() + minute,
+  } })).data.id;
+  const canceledId = await postAgain('cancel');
+  const canceledNotice = receive('chat:quick-invites-changed');
+  assert.equal((await call(`/spontaneous/${canceledId}/cancel`, { method: 'POST', cookie: host })).status, 200);
+  assert.deepEqual(await canceledNotice, []);
+  assert.equal((await share({ quickInviteId: canceledId, clientId: 'canceled' })).status, 400);
+  const inactiveHostId = await postAgain('inactive');
+  assert.equal((await call('/admin/members/2', { method: 'PATCH', cookie: admin, body: { active: false, reason: 'other' } })).status, 200);
+  assert.equal((await share({ quickInviteId: inactiveHostId, clientId: 'inactive' })).status, 400);
 });
 
 test('chat sockets authorize origin and sessions and only notify the conversation participants', async t => {
