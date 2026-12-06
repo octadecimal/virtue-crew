@@ -462,7 +462,7 @@
     @apply size-[18px] bg-card text-[9px];
   }
 
-  .chat-message time {
+  .chat-message time, .chat-message .chat-meetup-date {
     @apply mt-2 block text-muted/80;
     font-size: 0.7rem;
     line-height: 1.2;
@@ -1802,7 +1802,7 @@
     @apply size-[16px] text-[8px];
   }
 
-  .chat-message time {
+  .chat-message time, .chat-message .chat-meetup-date {
     @apply mt-1;
     font-size: 8.5px;
   }

@@ -2568,14 +2568,15 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   await expect(await context.request.post(`${origin}/api/meetups/${id}/proposal`, { data: {
     start: proposed, proposalVersion: 0,
   } })).toBeOK();
-  const date = updatedCard.getByText('Sat, Jan 3, 2099, 10:00 AM', { exact: true });
+  const date = updatedCard.locator('time');
   const proposedStatus = updatedCard.getByText('Proposed', { exact: true });
-  await expect(date).toBeVisible();
+  await expect(date).toHaveText('Sat, Jan 3, 2099, 10:00 AM PST');
+  await expect(date).toHaveAttribute('datetime', proposed);
   await expect(proposedStatus).toBeVisible();
   await expect(updatedCard).not.toContainText('View Meetup');
   expect((await boundingBox(proposedStatus)).y).toBeGreaterThan((await boundingBox(date)).y);
   const fontSize = (element: Element) => parseFloat(getComputedStyle(element).fontSize);
-  expect(await proposedStatus.evaluate(fontSize)).toBeLessThan(await date.evaluate(fontSize));
+  expect(await date.evaluate(fontSize)).toBeLessThan(await proposedStatus.evaluate(fontSize));
   await source.goto(meetupUrl);
   await shareToCrew();
   await expect(updatedCard).toHaveCount(2);

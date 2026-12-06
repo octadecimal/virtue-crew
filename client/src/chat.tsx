@@ -674,7 +674,7 @@ function ChatMeetupPicker({ api, share, onClose }: { api: ApiRequest; share: Sha
                   onChange={() => setSelected(`meetup-${meetup.id}`)} />
                 <span className="min-w-0 break-words">
                   <strong className="block text-foreground">{meetup.title}</strong>
-                  <span className="block">{chatMeetupStatus(meetup)} · {chatMeetupTime(meetup)}</span>
+                  <span className="block">{chatMeetupStatus(meetup)} · <ChatMeetupTime meetup={meetup} /></span>
                   {meetup.meetingSpot && <span className="block">{meetup.meetingSpot}</span>}
                 </span>
               </label>
@@ -1715,9 +1715,10 @@ function chatMeetupStatus(meetup: MeetupSummary) {
   return meetup.proposedStart ? 'Proposed' : 'Finding a Time';
 }
 
-function chatMeetupTime(meetup: MeetupSummary, { showZone = true } = {}) {
+function ChatMeetupTime({ meetup }: { meetup: MeetupSummary }) {
   const start = meetup.confirmedStart ?? meetup.proposedStart;
-  return start ? localTimestamp(start, { showWeekday: true, showZone }) : dateRange(meetup.startDate, meetup.endDate, { showWeekday: true });
+  return start ? <InvitationTime startsAt={start} />
+    : <span className="chat-meetup-date">{dateRange(meetup.startDate, meetup.endDate, { showWeekday: true })}</span>;
 }
 
 const chatRsvpMessages = { yes: 'You’re going.', maybe: 'You might go.', no: 'You’re not going.' };
@@ -1738,7 +1739,7 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
         <div className="min-w-0">
           <strong className="text-foreground group-hover:underline">{meetup.title}</strong>
           <div id={details}>
-            <div>{chatMeetupTime(meetup, { showZone: false })}</div>
+            <div><ChatMeetupTime meetup={meetup} /></div>
             <div className="text-xs">{chatMeetupStatus(meetup)}</div>
           </div>
           {meetup.meetingSpot && <div>{meetup.meetingSpot}</div>}
