@@ -183,7 +183,7 @@ test('daily tips publish only at 08:30 Pacific, stay quiet and Crew-only, and su
   const reply = await call(crew, { method: 'POST', cookie: admin, body: { body: 'Trying this today', clientId: 'tip-reply', replyToId: tip.id } });
   assert.equal(reply.status, 201);
   assert.ok(reply.data.id > tip.id);
-  assert.deepEqual(reply.data.replyTo, { id: tip.id, deleted: false, displayName: 'Virtue Crew tip', excerpt: 'Daily tip', editedAt: null });
+  assert.deepEqual(reply.data.replyTo, { id: tip.id, deleted: false, displayName: 'Daily Tip', excerpt: 'Daily tip', editedAt: null });
   assert.deepEqual((await call(`${crew}?before=${reply.data.id}`, { cookie: peer, headers })).data, [tip]);
   assert.deepEqual((await call(`${crew}?from=${tip.id}`, { cookie: peer, headers })).data.map(row => row.id), [tip.id, reply.data.id]);
   assert.deepEqual((await call(`${crew}?after=${tip.id}`, { cookie: peer, headers })).data, [reply.data]);

@@ -83,7 +83,7 @@ const messageFields = `c.id, c.sender_id AS senderId, c.body, c.created_at AS cr
   CASE WHEN c.sobriety_milestone_day IS NOT NULL THEN 'Crew celebration' ELSE m.display_name END AS displayName,
   c.edited_at AS editedAt, c.deleted_at AS deletedAt, c.deleted_by_name AS deletedByName, c.shared_meetup_id, c.shared_spontaneous_id,
   c.reaction_revision AS reactionRevision, c.reply_to_id AS replyToId,
-  CASE WHEN tip.id IS NOT NULL THEN 'Virtue Crew tip'
+  CASE WHEN tip.id IS NOT NULL THEN 'Daily Tip'
     WHEN q.sobriety_milestone_day IS NOT NULL THEN 'Crew celebration' ELSE qm.display_name END AS quoteName,
   q.edited_at AS quoteEditedAt,
   CASE WHEN tip.id IS NOT NULL THEN 'Daily tip'

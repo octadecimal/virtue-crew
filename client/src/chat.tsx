@@ -1068,7 +1068,6 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const dividerId = liveDividerId ?? resumeId;
   const original = replyToId !== null && messages?.find(message => message.id === replyToId);
   const replyDraft: ReplyQuote | null = replyToId === null ? null
-    : original && original.kind === 'daily-tip' ? { id: original.id, deleted: false, displayName: 'Virtue Crew tip', excerpt: 'Daily tip', editedAt: null }
     : original && isChatMessage(original) ? quoteOf(original) : { id: replyToId, deleted: true };
   const { history, messageList, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, jumpTo, pause } =
     useChatScroll(visibleMessages, hasOlder, verified, resumeId, dividerId, () => {
@@ -1650,13 +1649,10 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                   ) : message.kind === 'daily-tip' ? (
                     <li ref={index === 0 ? oldest : undefined} data-message-id={message.id} tabIndex={-1}
                       className={`chat-message chat-daily-tip${linkOutcome === 'highlighted' && message.id === linkedId ? ' chat-message-highlighted' : ''}`}>
-                      <strong className="flex items-center gap-2 text-xs font-semibold text-primary"><Lightbulb size={15} aria-hidden="true" /> Virtue Crew tip</strong>
+                      <strong className="flex items-center gap-2 text-xs font-semibold text-primary"><Lightbulb size={15} aria-hidden="true" /> Daily Tip</strong>
                       <TipContent tip={dailyTip(message.tipDate)} showHelpLink={false} />
                       <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2">
-                        <div className="flex flex-wrap items-center gap-x-2">
-                          <time className="!mt-0" dateTime={new Date(message.createdAt).toISOString()}>{localTimestamp(message.createdAt, { showZone: false })}</time>
-                          {canPost && !blocked && <Button variant="quiet" disabled={sending} onClick={() => startReply(message.id)}><Reply size={16} aria-hidden="true" /> Reply</Button>}
-                        </div>
+                        <time className="!mt-0" dateTime={new Date(message.createdAt).toISOString()}>{localTimestamp(message.createdAt, { showZone: false })}</time>
                         <Link to="/help" className="ml-auto inline-flex min-h-[44px] items-center rounded text-xs text-muted hover:underline focus-visible:underline">Show all</Link>
                       </div>
                     </li>
