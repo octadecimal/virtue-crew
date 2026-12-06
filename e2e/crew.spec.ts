@@ -121,6 +121,7 @@ interface AppFixture {
   restart(): Promise<string>;
   configureRoot(): Promise<string>;
   completeMeetup(id: number): void;
+  setMeetupStart(id: number, start: number): void;
   setLegacyDisplayName(id: number, name: string): void;
 }
 
@@ -216,7 +217,15 @@ const withApp = test.extend<{
         if (container) docker(['exec', container, 'node', ...args]);
         else execFileSync(process.execPath, args, { cwd: appDir, env, timeout: 10_000 });
       }
-      await use({ origin, restart: async () => { await stop(); return start(); }, completeMeetup: id => {
+      function setMeetupStart(id: number, start: number) {
+        updateTestDatabase(`const db = require('better-sqlite3')(process.env.DB_PATH, { fileMustExist: true });
+          const start = Number(process.argv[2]);
+          const date = new Date(start).toISOString().slice(0, 10);
+          const result = db.prepare('UPDATE meetups SET confirmed_start = ?, proposed_start = ?, start_date = ?, end_date = ? WHERE id = ?')
+            .run(start, start, date, date, Number(process.argv[1]));
+          if (result.changes !== 1) throw new Error('Expected one meetup');`, String(id), String(start));
+      }
+      await use({ origin, setMeetupStart, restart: async () => { await stop(); return start(); }, completeMeetup: id => {
         // Move a confirmed meetup into the past in this test's disposable database.
         const script = `const db = require('better-sqlite3')(process.env.DB_PATH, { fileMustExist: true });
           const start = Date.now() - 86400000;
@@ -10435,6 +10444,35 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
   }
 });
 
+app('meetup photos appear on an open detail page when the confirmed start arrives', async ({ app, page }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const created = await page.request.post(`${app.origin}/api/meetups`, {
+    data: { title: 'Photo start', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60 },
+  });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  const detail = `${app.origin}/meetups/${id}`;
+  const gallery = page.getByRole('region', { name: 'Meetup photos' });
+  await page.goto(detail);
+  await expect(page.getByRole('heading', { name: 'Photo start' })).toBeVisible();
+  await expect(gallery).toHaveCount(0);
+  const start = Date.now() - 60_000;
+  app.setMeetupStart(id, start);
+  await page.clock.install({ time: new Date(start - 3000) });
+  await page.clock.pauseAt(new Date(start - 2000));
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Photo start' })).toBeVisible();
+  const api = `${app.origin}/api/meetups/${id}/photos`;
+  await expect(gallery).toHaveCount(0);
+  await page.clock.runFor(1999);
+  await expect(gallery).toHaveCount(0);
+  const fetched = page.waitForResponse(response => response.url() === api && response.request().method() === 'GET');
+  await page.clock.runFor(1);
+  expect((await fetched).status()).toBe(200);
+  await expect(gallery.getByRole('button', { name: 'Enable photo sharing' })).toBeEnabled();
+  await expect(page.getByRole('heading', { name: /private feedback/i })).toHaveCount(0);
+});
+
 app('shared meetup photos require consent and support crew viewing, retries, reporting and removal', async ({ app, page, appBrowser }) => {
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await using organizer = await appBrowser.newPage();
@@ -10446,6 +10484,7 @@ app('shared meetup photos require consent and support crew viewing, retries, rep
   });
   await expect(created).toBeOK();
   const { id } = await created.json();
+  app.setMeetupStart(id, Date.now() - 60_000);
   const detail = `${app.origin}/meetups/${id}`;
   const endpoint = `${app.origin}/api/meetups/${id}/photos`;
   await uploader.setViewportSize({ width: 390, height: 700 });
@@ -10571,6 +10610,7 @@ app('meetup photo uploads bound the queue and retry only failed files', async ({
   });
   await expect(created).toBeOK();
   const { id } = await created.json();
+  app.setMeetupStart(id, Date.now() - 60_000);
   const path = `${app.origin}/meetups/${id}`;
   const endpoint = `${app.origin}/api/meetups/${id}/photos`;
   await expect(await page.request.patch(`${app.origin}/api/meetups/${id}`, { data: { photosOpen: true } })).toBeOK();
@@ -10635,12 +10675,72 @@ app('meetup photo uploads bound the queue and retry only failed files', async ({
   await expect(gallery.getByRole('button', { name: 'Add photo' })).toBeDisabled();
 });
 
+app('rescheduling during a meetup photo batch keeps failed files available to retry', async ({ app, page }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const created = await page.request.post(`${app.origin}/api/meetups`, {
+    data: { title: 'Rescheduled album', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60 },
+  });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  const meetup = `${app.origin}/api/meetups/${id}`;
+  const photos = `${meetup}/photos`;
+  app.setMeetupStart(id, Date.now() - 60_000);
+  await expect(await page.request.patch(meetup, { data: { photosOpen: true } })).toBeOK();
+  await page.goto(`${app.origin}/meetups/${id}`);
+  const gallery = page.getByRole('region', { name: 'Meetup photos' });
+  await gallery.getByRole('button', { name: 'Add photo' }).click();
+  const upload = page.getByRole('dialog', { name: 'Add photos' });
+  const bytes = await readFile(join(__dirname, '../client/public/icons/virtue-crew-starburst-32.png'));
+  await upload.locator('input[type=file]').setInputFiles(['one.png', 'two.png'].map(name => ({ name, mimeType: 'image/png', buffer: bytes })));
+  const consent = upload.getByRole('checkbox');
+  const share = upload.getByRole('button', { name: 'Share photos' });
+  await consent.check();
+  const attempts: string[] = [];
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let committed = false;
+  await page.route(photos, async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    attempts.push(route.request().postDataJSON().clientId);
+    if (attempts.length !== 1) return route.continue();
+    const response = await route.fetch();
+    await expect(response).toBeOK();
+    committed = true;
+    await held;
+    await route.fulfill({ response });
+  });
+  await share.click();
+  try {
+    await expect.poll(() => committed).toBe(true);
+    app.setMeetupStart(id, Date.now() + 60_000);
+    await expect(await page.request.patch(meetup, { data: { title: 'Moved album' } })).toBeOK();
+    await expect(gallery).toHaveCount(0);
+    await expect(upload.getByRole('alert')).toHaveText('Photo sharing is available once the confirmed meetup starts.');
+  } finally {
+    release();
+  }
+  await expect(upload.getByRole('status')).toHaveText('1 photo shared.');
+  await expect(upload.getByRole('listitem').filter({ hasText: 'two.png' }).getByRole('alert'))
+    .toHaveText('Photo sharing is available once the confirmed meetup starts.');
+  await expect(share).toBeDisabled();
+
+  app.setMeetupStart(id, Date.now() - 60_000);
+  await expect(await page.request.patch(meetup, { data: { title: 'Album started' } })).toBeOK();
+  await consent.check();
+  await share.click();
+  await expect(upload).toHaveCount(0);
+  expect(attempts).toHaveLength(3);
+  expect(attempts[2]).toBe(attempts[1]);
+  await expect(gallery.getByRole('button', { name: /View photo/ })).toHaveCount(2);
+});
+
 app('leaving a meetup stops the remaining photo uploads', async ({ app, page }) => {
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   const created = await page.request.post(`${app.origin}/api/meetups`, {
     data: { title: 'Leave upload', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60 },
   });
   const { id } = await created.json();
+  app.setMeetupStart(id, Date.now() - 60_000);
   const endpoint = `${app.origin}/api/meetups/${id}/photos`;
   await expect(await page.request.patch(`${app.origin}/api/meetups/${id}`, { data: { photosOpen: true } })).toBeOK();
   await page.goto(`${app.origin}/meetups/${id}`);
@@ -10682,6 +10782,7 @@ app('a meetup photo shares to Crew and direct chat and follows source removal', 
   } });
   await expect(created).toBeOK();
   const { id: meetupId } = await created.json();
+  app.setMeetupStart(meetupId, Date.now() - 60_000);
   const path = '/meetups/' + meetupId;
   await expect(await page.request.patch(app.origin + '/api' + path, { data: { photosOpen: true } })).toBeOK();
   const bytes = await readFile(join(__dirname, '../client/public/icons/virtue-crew-starburst-32.png'));
@@ -10722,6 +10823,15 @@ app('a meetup photo shares to Crew and direct chat and follows source removal', 
   await expect(card(page).getByRole('button', { name: 'Retry photo' })).toBeVisible();
   await card(page).getByRole('button', { name: 'Retry photo' }).click();
   await expect.poll(() => card(page).getByRole('img').evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  const now = Date.now();
+  await page.clock.install({ time: new Date(now) });
+  app.setMeetupStart(meetupId, now + 60_000);
+  await expect(await page.request.patch(app.origin + '/api' + path, { data: { title: 'Rescheduled trail album' } })).toBeOK();
+  await expect(card(page).getByText('Photo unavailable')).toBeVisible();
+  await expect(card(page).getByRole('img')).toHaveCount(0);
+  app.setMeetupStart(meetupId, now - 60_000);
+  await page.clock.fastForward(60_000);
+  await expect(card(page).getByRole('img')).toBeVisible();
   const galleryLink = card(page).getByRole('link', { name: 'View meetup photos' });
   await expect(galleryLink).toHaveAttribute('href', path + '#meetup-photo-' + photoId);
   await galleryLink.click();
@@ -10791,6 +10901,7 @@ app('removing the final closed-collection photo restores focus outside the hidde
   });
   await expect(created).toBeOK();
   const { id } = await created.json();
+  app.setMeetupStart(id, Date.now() - 60_000);
   const endpoint = `${app.origin}/api/meetups/${id}`;
   await expect(await page.request.patch(endpoint, { data: { photosOpen: true } })).toBeOK();
   const photo = await uploader.evaluate(() => {
@@ -10815,6 +10926,7 @@ app('full meetup photo collections preserve the gallery and disable adding', asy
   });
   await expect(created).toBeOK();
   const { id } = await created.json();
+  app.setMeetupStart(id, Date.now() - 60_000);
   await page.route(`**/api/meetups/${id}/photos`, route => route.fulfill({ json: {
     photosOpen: true, ownCount: 10, items: Array.from({ length: 100 }, (_, index) => ({
       id: index + 1, uploaderId: 1, displayName: 'Crew member', createdAt: Date.now(), photoUrl: `/api/meetups/${id}/photos/${index + 1}/image`, canRemove: true,

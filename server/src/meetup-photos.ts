@@ -7,7 +7,15 @@ import { chatPhoto, chatPhotoContentType } from './chat-photo';
 import { object } from './input';
 
 type PhotoDescriptor = { id: number; uploaderId: number; displayName: string; createdAt: number };
-type PhotoMeetup = { id: number; photos_open: number };
+type PhotoMeetup = { id: number; photos_open: number; confirmed_start: number | null };
+export function meetupPhotosStarted(start: number | null, now = Date.now()) {
+  return start !== null && start <= now;
+}
+
+export function requireMeetupPhotosStarted(start: number | null) {
+  if (!meetupPhotosStarted(start)) throw new ConflictException('Photo sharing is available once the confirmed meetup starts.');
+}
+
 export const meetupPhotoUrl = (meetupId: number, photoId: number) => `/api/meetups/${meetupId}/photos/${photoId}/image`;
 
 function describePhoto(meetupId: number, photo: PhotoDescriptor, member: Member) {
@@ -15,6 +23,7 @@ function describePhoto(meetupId: number, photo: PhotoDescriptor, member: Member)
 }
 
 export async function listMeetupPhotos(db: EntityManager, meetup: PhotoMeetup, member: Member) {
+  if (!meetupPhotosStarted(meetup.confirmed_start)) return { photosOpen: false, ownCount: 0, items: [] };
   const photos = await db.query<PhotoDescriptor[]>(`
     SELECT p.id, p.uploader_id AS uploaderId, m.display_name AS displayName, p.created_at AS createdAt
     FROM meetup_photos p JOIN members m ON m.id = p.uploader_id
@@ -28,6 +37,7 @@ export async function listMeetupPhotos(db: EntityManager, meetup: PhotoMeetup, m
 }
 
 export async function saveMeetupPhoto(db: EntityManager, meetup: PhotoMeetup, member: Member, raw: unknown) {
+  requireMeetupPhotosStarted(meetup.confirmed_start);
   const { clientId, consent, photo, ...extra } = object(raw);
   if (Object.keys(extra).length) throw new BadRequestException('Unknown photo field.');
   if (consent !== true) throw new BadRequestException('Confirm permission to share this photo.');
@@ -64,10 +74,11 @@ export async function saveMeetupPhoto(db: EntityManager, meetup: PhotoMeetup, me
 }
 
 export async function meetupPhotoImage(db: EntityManager, meetupId: number, photoId: number) {
-  const [photo] = await db.query<{ bytes: Buffer }[]>(`
-    SELECT bytes FROM meetup_photos WHERE meetup_id = ? AND id = ? AND removed_at IS NULL
+  const [photo] = await db.query<{ bytes: Buffer; confirmed_start: number | null }[]>(`
+    SELECT p.bytes, m.confirmed_start FROM meetup_photos p JOIN meetups m ON m.id = p.meetup_id
+    WHERE p.meetup_id = ? AND p.id = ? AND p.removed_at IS NULL
   `, [meetupId, photoId]);
-  if (!photo) throw new NotFoundException('Photo not found.');
+  if (!photo || !meetupPhotosStarted(photo.confirmed_start)) throw new NotFoundException('Photo not found.');
   return new StreamableFile(photo.bytes, { type: chatPhotoContentType(photo.bytes) });
 }
 

@@ -1088,6 +1088,19 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   sharedPhotoMeetups.current = new Set(messages?.flatMap(row =>
     !row.kind && row.meetupPhoto?.meetupId != null ? [String(row.meetupPhoto.meetupId)] : []));
   const showMeetupPhotos = verified && sharedPhotoMeetups.current.size > 0;
+  const nextPhotoStart = messages?.reduce((next, row) =>
+    Math.min(next, !row.kind ? row.meetupPhoto?.availableAt ?? Infinity : Infinity), Infinity) ?? Infinity;
+  useEffect(() => {
+    if (!showMeetupPhotos || !Number.isFinite(nextPhotoStart)) return;
+    let timer: number;
+    function refreshAtStart() {
+      const delay = nextPhotoStart - Date.now();
+      if (delay <= 0) updates.dispatchEvent(new Event('meetup-photo-change'));
+      else timer = window.setTimeout(refreshAtStart, Math.min(delay, 2_147_483_647));
+    }
+    refreshAtStart();
+    return () => window.clearTimeout(timer);
+  }, [nextPhotoStart, showMeetupPhotos, updates]);
   const refreshMeetupAttachments = useCallback((meetupId?: string) => {
     if (showMeetups) refreshMeetups();
     if (showMeetupPhotos && (meetupId === undefined || sharedPhotoMeetups.current.has(meetupId))) {
@@ -1788,6 +1801,7 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
 
 function ChatMeetupPhotoCard({ photo }: { photo: MeetupPhotoAttachment }) {
   const [failedPhoto, setFailedPhoto] = useState<string>();
+  useEffect(() => { setFailedPhoto(undefined); }, [photo.photoUrl]);
   const photoUrl = photo.photoUrl === failedPhoto ? null : photo.photoUrl;
   return <div className="chat-meetup-card grid gap-1">
     {photoUrl ? <img className="max-h-48 w-full min-w-0 rounded bg-background object-contain"

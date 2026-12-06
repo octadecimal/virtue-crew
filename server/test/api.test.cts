@@ -26,6 +26,95 @@ const { day, legacyTimeZone, minute, zonedTime }: typeof import('../src/schedule
 
 const migrationTypes: typeof import('../src/migration.js') = require('../dist/migration.js');
 
+test('meetup photos use the confirmed start of each occurrence on the server', async t => {
+  const now = Date.parse('2027-03-01T18:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const create = (body: object) => call('/meetups', { method: 'POST', cookie: admin, body: {
+    title: 'Photo timing', startDate: '2027-03-07', endDate: '2027-03-07', durationMinutes: 60, ...body,
+  } });
+  const unscheduled = await create({});
+  assert.equal(unscheduled.status, 201);
+  const weekly = await create({
+    start: '2027-03-07T17:00:00Z', acknowledgeAvailability: true,
+    recurrence: { key: 'photo-timing-weekly', endDate: null, acknowledgeDst: true },
+  });
+  assert.equal(weekly.status, 201);
+  const [first, second] = (await call('/meetups', { cookie: admin })).data.filter(row => row.seriesId != null);
+  const db = await openDatabase(path);
+  try {
+    await db.run(sql => sql.query('UPDATE meetups SET photos_open = 1, confirmed_start = proposed_start WHERE id IN (?, ?, ?)',
+      [unscheduled.data.id, first.id, second.id]));
+    const setting = (id: number) => call(`/meetups/${id}`, { method: 'PATCH', cookie: admin, body: { photosOpen: true } });
+    const photos = (id: number) => call(`/meetups/${id}/photos`, { cookie: admin });
+    const photo = (await sharp({ create: { width: 2, height: 2, channels: 3, background: 'blue' } }).png().toBuffer()).toString('base64');
+    const upload = (id: number, clientId: string) => call(`/meetups/${id}/photos`, {
+      method: 'POST', cookie: admin, body: { photo, clientId, consent: true },
+    });
+    assert.equal((await setting(unscheduled.data.id)).status, 409);
+    assert.equal((await upload(unscheduled.data.id, 'unscheduled')).status, 409);
+
+    const firstStart = Date.parse(required(first.proposedStart));
+    const secondStart = Date.parse(required(second.proposedStart));
+    t.mock.timers.setTime(firstStart - 1);
+    assert.equal((await setting(first.id)).status, 409);
+    assert.equal((await upload(first.id, 'first')).status, 409);
+    assert.deepEqual((await photos(first.id)).data, { photosOpen: false, ownCount: 0, items: [] });
+    t.mock.timers.setTime(firstStart);
+    assert.equal((await call(`/meetups/${first.id}`, { method: 'PATCH', cookie: admin, body: { photosOpen: false } })).status, 204);
+    assert.equal((await setting(first.id)).status, 204);
+    const saved = await upload(first.id, 'first');
+    assert.equal(saved.status, 201);
+    const { id: photoId } = saved.data as { id: number };
+    assert.equal((await setting(second.id)).status, 409);
+    assert.equal((await upload(second.id, 'second')).status, 409);
+    t.mock.timers.setTime(secondStart + 1);
+    await db.run(sql => sql.query('UPDATE meetups SET confirmed_start = NULL WHERE id = ?', [second.id]));
+    assert.equal((await setting(second.id)).status, 409);
+    assert.equal((await upload(second.id, 'second')).status, 409);
+    await db.run(sql => sql.query('UPDATE meetups SET confirmed_start = proposed_start WHERE id = ?', [second.id]));
+    assert.equal((await setting(second.id)).status, 204);
+    assert.equal((await upload(second.id, 'second')).status, 201);
+
+    const crew = '/chat/crew/messages';
+    const share = (clientId: string) => call(crew, { method: 'POST', cookie: admin, body: { clientId, meetupPhotoId: photoId } });
+    const sent = await share('before-reschedule');
+    assert.equal(sent.status, 201);
+    const image = `/meetups/${first.id}/photos/${photoId}/image`;
+    const rescheduled = secondStart + day;
+    await db.run(sql => sql.query('UPDATE meetups SET confirmed_start = NULL, proposed_start = ? WHERE id = ?', [rescheduled, first.id]));
+    assert.equal((await setting(first.id)).status, 409);
+    assert.equal((await upload(first.id, 'first')).status, 409);
+    assert.deepEqual((await photos(first.id)).data, { photosOpen: false, ownCount: 0, items: [] });
+    assert.equal((await call(image, { cookie: admin })).status, 404);
+    assert.equal((await share('during-reschedule')).status, 400);
+    const card = (await call(crew, { cookie: admin })).data.find(row => row.id === sent.data.id);
+    assert.ok(card && 'meetupPhoto' in card);
+    assert.equal(card.meetupPhoto?.photoUrl, null);
+    await db.run(sql => sql.query('UPDATE meetups SET confirmed_start = proposed_start WHERE id = ?', [first.id]));
+    t.mock.timers.setTime(rescheduled - 1);
+    assert.equal((await call(image, { cookie: admin })).status, 404);
+    assert.deepEqual((await share('before-reschedule')).data.meetupPhoto, {
+      photoId, meetupId: first.id, title: 'Photo timing', photoUrl: null, availableAt: rescheduled,
+    });
+    t.mock.timers.setTime(rescheduled);
+    assert.equal((await call(image, { cookie: admin })).status, 200);
+    assert.deepEqual((await upload(first.id, 'first')).data, saved.data);
+    assert.equal((await share('before-reschedule')).data.meetupPhoto?.photoUrl, '/api' + image);
+  } finally {
+    await db.onApplicationShutdown();
+  }
+});
+
+async function setPhotoFixtureStart(path: string, id: number, start: number | null = Date.now()) {
+  const db = await openDatabase(path);
+  try {
+    await db.run(sql => sql.query('UPDATE meetups SET confirmed_start = ? WHERE id = ?', [start, id]));
+  } finally {
+    await db.onApplicationShutdown();
+  }
+}
+
 test('shared meetup photos enforce crew access, consent, correct image encoding and removal', async t => {
   const { call, admin, path } = await fixture(t);
   const { cookie: host } = await register(call, await invite(call, admin), 'photo-host');
@@ -35,6 +124,7 @@ test('shared meetup photos enforce crew access, consent, correct image encoding 
     title: 'Photo walk', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60,
   } });
   assert.equal(meetup.status, 201);
+  await setPhotoFixtureStart(path, meetup.data.id);
   const route = `/meetups/${meetup.data.id}` as const;
   const photos = `${route}/photos`;
   const photo = (await sharp({ create: { width: 4, height: 2, channels: 3, background: 'red' } })
@@ -115,6 +205,7 @@ test('shared meetup photos serialize retries and quota races, and cascade with a
   const created = await call('/meetups', { method: 'POST', cookie: admin, body: {
     title: 'Photo limits', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60,
   } });
+  await setPhotoFixtureStart(path, created.data.id);
   const route = `/meetups/${created.data.id}` as const;
   const photos = `${route}/photos`;
   assert.equal((await call(route, { method: 'PATCH', cookie: admin, body: { photosOpen: true } })).status, 204);
@@ -1614,6 +1705,10 @@ test('weekly API replays creation, preserves exceptions and replies, and stops t
   assert.equal((await setPhotos(second, peer)).status, 403);
   assert.equal((await scoped(second, { scope: 'future', photosOpen: true })).status, 400);
   assert.deepEqual((await photos(second)).data, { photosOpen: false, ownCount: 0, items: [] });
+  assert.equal((await setPhotos(second, admin)).status, 409);
+  // Give these two occurrences started galleries, then restore their proposed slots for the series edit.
+  await setPhotoFixtureStart(database, second.id);
+  await setPhotoFixtureStart(database, third.id);
   assert.equal((await setPhotos(second, admin)).status, 204);
   assert.equal((await scoped(third, { scope: 'one', photosOpen: true, description: 'Keep this exception' })).status, 204);
   const photo = (await sharp({ create: { width: 2, height: 2, channels: 3, background: 'blue' } }).png().toBuffer()).toString('base64');
@@ -1626,10 +1721,14 @@ test('weekly API replays creation, preserves exceptions and replies, and stops t
   const thirdPhoto = await upload(third, admin);
   const evidence = await call(`${thirdPhoto}/report`, { method: 'POST', cookie: peer, body: {} });
   assert.equal(evidence.status, 201);
-  assert.equal((await scoped(second, { scope: 'future', title: 'Weekly tea' })).status, 204);
-  assert.deepEqual((await photos(first)).data, { photosOpen: false, ownCount: 0, items: [] });
   assert.equal((await call(`${secondPhoto}/image`, { cookie: peer })).status, 200);
   assert.equal((await call(`${thirdPhoto}/image`, { cookie: peer })).status, 200);
+  await setPhotoFixtureStart(database, second.id, null);
+  await setPhotoFixtureStart(database, third.id, null);
+  assert.equal((await scoped(second, { scope: 'future', title: 'Weekly tea' })).status, 204);
+  assert.deepEqual((await photos(first)).data, { photosOpen: false, ownCount: 0, items: [] });
+  assert.equal((await call(`${secondPhoto}/image`, { cookie: peer })).status, 404);
+  assert.equal((await call(`${thirdPhoto}/image`, { cookie: peer })).status, 404);
   assert.equal((await call(`${meetupPath(first)}/photos/${secondPhoto.split('/').at(-1)}/image`, { cookie: peer })).status, 404);
   assert.equal((await call(meetupPath(third), { cookie: admin })).data.description, 'Keep this exception');
   assert.equal((await call(meetupPath(second), { cookie: peer })).data.rsvp, 'yes');
@@ -1705,7 +1804,9 @@ test('weekly reschedule protects ungenerated slots, preserves date-specific repl
   assert.equal((await confirm(first)).status, 204);
   assert.equal((await confirm(second)).status, 204);
   assert.equal((await detail(third)).confirmedStart, null);
+  await setPhotoFixtureStart(database, second.id);
   assert.equal((await call(path(second), { method: 'PATCH', cookie: admin, body: { photosOpen: true } })).status, 204);
+  await setPhotoFixtureStart(database, second.id, Date.parse('2027-03-15T17:00:00Z'));
   const window = { start: '2027-03-15T16:00:00Z', end: '2027-03-15T20:00:00Z' };
   assert.equal((await call('/me/availability', { method: 'PUT', cookie: peer, body: { weekly: [], windows: [window] } })).status, 204);
   const change = { scope: 'future', startDate: '2027-03-15', endDate: '2027-03-15', start: '2027-03-15T18:00:00Z',
@@ -2019,10 +2120,11 @@ test('meetup welcome preserves attendance privacy and resolves competing request
   assert.equal((await edit({ welcomeNote: 'x'.repeat(1001) })).status, 400);
   assert.equal((await edit({ welcomeNote: 123, photosOpen: true })).status, 400);
   assert.equal((await call(meetup, { cookie: observer })).data.photosOpen, false);
-  assert.equal((await edit({ welcomeNote: '   ', photosOpen: true })).status, 204);
+  assert.equal((await edit({ welcomeNote: '   ', photosOpen: true })).status, 409);
+  assert.equal((await edit({ welcomeNote: '   ' })).status, 204);
   const editedMeetup = (await call(meetup, { cookie: observer })).data;
   assert.equal(editedMeetup.welcomeNote, null);
-  assert.equal(editedMeetup.photosOpen, true);
+  assert.equal(editedMeetup.photosOpen, false);
 
   const post = (suffix: string, cookie: Session, body: object, proposalVersion = 1) =>
     call(meetup + suffix, { method: 'POST', cookie, body: { ...body, proposalVersion } });
@@ -6925,7 +7027,7 @@ test('configured Android origin receives credentialed HTTP, SSE, photo and chat 
     if (previousTrust === undefined) delete process.env.TRUST_PROXY;
     else process.env.TRUST_PROXY = previousTrust;
   });
-  const { call } = await fixture(t);
+  const { call, path } = await fixture(t);
   const headers = { Origin: native, 'Sec-Fetch-Site': 'same-site', 'X-Forwarded-Proto': 'https' };
   const preflight = { ...headers, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type,x-activity-member-id' };
   const checkCors = (response: { headers: Headers }) => {
@@ -6968,6 +7070,7 @@ test('configured Android origin receives credentialed HTTP, SSE, photo and chat 
     title: 'Native photo meetup', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60,
   } });
   assert.equal(meetup.status, 201);
+  await setPhotoFixtureStart(path, meetup.data.id);
   const meetupPath = `/meetups/${meetup.data.id}` as const;
   assert.equal((await call(meetupPath, { method: 'PATCH', headers, cookie, body: { photosOpen: true } })).status, 204);
   const meetupPhoto = await call(`${meetupPath}/photos`, {
@@ -7537,6 +7640,7 @@ test('chat shares meetup photos by reference and retains report evidence after s
   } });
   assert.equal(meetup.status, 201);
   const meetupId = meetup.data.id;
+  await setPhotoFixtureStart(path, meetup.data.id);
   const meetupPath: MeetupPath = `/meetups/${meetupId}`;
   const photo = (await sharp({ create: { width: 80, height: 40, channels: 3, background: 'green' } }).png().toBuffer()).toString('base64');
   assert.equal((await call(meetupPath, { method: 'PATCH', cookie: admin, body: { photosOpen: true } })).status, 204);
@@ -7605,6 +7709,9 @@ test('chat shares meetup photos by reference and retains report evidence after s
   assert.equal(reply.data.replyTo && 'excerpt' in reply.data.replyTo && reply.data.replyTo.excerpt, 'Shared a meetup photo');
   assert.equal((await call(dm + '/' + direct.data.id, { method: 'PATCH', cookie: admin, body: { body: 'Trail' } })).status, 200);
   assert.equal((await call(dm + '/' + direct.data.id, { method: 'PATCH', cookie: admin, body: { body: '' } })).status, 200);
+  await setPhotoFixtureStart(path, meetupId, Date.now() + day);
+  assert.equal((await call(photoPath + '/image', { cookie: admin })).status, 404);
+  assert.equal((await call('/admin/reports/' + reportId + '/photo', { cookie: admin })).status, 200);
   assert.equal((await call(photoPath, { method: 'DELETE', cookie: admin })).status, 204);
   const replay = await call(crew, { method: 'POST', cookie: admin, body: payload });
   assert.equal(replay.status, 201);
@@ -7619,6 +7726,7 @@ test('chat shares meetup photos by reference and retains report evidence after s
   assert.equal((await call('/admin/reports/' + reportId + '/photo', { cookie: peer })).status, 403);
   const deletedChat = await call(`${dm}/${direct.data.id}`, { method: 'DELETE', cookie: admin });
   assert.ok(!('meetupPhoto' in deletedChat.data));
+  await setPhotoFixtureStart(path, meetupId);
   const secondPhoto = await upload('uploader-deletion', peer);
   const secondShare = await call(crew, { method: 'POST', cookie: admin, body: { clientId: 'second', meetupPhotoId: secondPhoto } });
   assert.equal(secondShare.status, 201);
@@ -8795,6 +8903,7 @@ test('meetup photo reports share the chat budget, preserve evidence, and allow i
   const created = await call('/meetups', { method: 'POST', cookie: host, body: {
     title: 'Reported meetup', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60,
   } });
+  await setPhotoFixtureStart(path, created.data.id);
   const route = `/meetups/${created.data.id}` as const;
   const photos = `${route}/photos`;
   assert.equal((await call(route, { method: 'PATCH', cookie: host, body: { photosOpen: true } })).status, 204);
@@ -8883,6 +8992,7 @@ test('demo cleanup retains meetups and seeded members with meetup photos, and fu
   const created = await call('/meetups', { method: 'POST', cookie: admin, body: {
     title: 'Seeded photo collection', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60,
   } });
+  await setPhotoFixtureStart(path, created.data.id);
   const route = `/meetups/${created.data.id}` as const;
   const db = await openDatabase(path);
   try {

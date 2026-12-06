@@ -18,7 +18,7 @@ import { recordHomeMeetupChange } from './home-meetup-changes';
 import { flag, id, meetupType, object, optionalDescription, trimmed } from './input';
 import { isBlocked, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
 import { meetupFeedbackMaxLength, meetupWelcomeNoteMaxLength, virtualMeetupWindow, type MeetupType } from './meetup-limits';
-import { listMeetupPhotos, meetupPhotoImage, removeMeetupPhoto, saveMeetupPhoto } from './meetup-photos';
+import { listMeetupPhotos, meetupPhotoImage, removeMeetupPhoto, requireMeetupPhotosStarted, saveMeetupPhoto } from './meetup-photos';
 import { isUngeneratedSlot, materializeSeries, seriesDate, seriesSlot, seriesWallTime, upcomingSlots, type MeetupSeries } from './meetup-series';
 import { submitMeetupPhotoReport } from './message-reports';
 import { changeWelcome, invalidateWelcome, notifyWelcomeDetails, pruneWelcome, readWelcome, welcomeDetailRecipients } from './meetup-welcome';
@@ -996,6 +996,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       const titleChanged = title !== meetup.title;
       const noteChanged = welcomeNote !== meetup.welcome_note;
       const detailsChanged = typeChanged || spotChanged || titleChanged || description !== meetup.description;
+      if (body.photosOpen === true) requireMeetupPhotosStarted(meetup.confirmed_start);
       if (!datesChanged && !durationChanged && !detailsChanged && !noteChanged) {
         if (!photosChanged) return;
         await db.query('UPDATE meetups SET photos_open = ? WHERE id = ?', [photosOpen, meetup.id]);

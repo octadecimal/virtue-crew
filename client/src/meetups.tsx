@@ -56,28 +56,13 @@ type SeriesDate = {
   impact?: ScheduleImpact | null; canceled?: boolean;
 };
 type SeriesPreview = { dates: SeriesDate[]; customized?: boolean; duplicate?: boolean };
-export type MeetupResource = Pick<ReturnType<typeof useMeetupResource>, 'refresh' | 'refreshing' | 'error'>;
+export type MeetupResource = Pick<ReturnType<typeof useResource>, 'refresh' | 'refreshing' | 'error'>;
 type MeetupAction = ReturnType<typeof useAction>;
 type ReplyFocus = MutableRefObject<{ meetupId: number; answer: string } | null>;
 type InlineReply = { state: State<ActionStatus | undefined>; focus: ReplyFocus };
 type MeetupForm = {
   title: string; description: string; welcomeNote: string; meetingSpot: string; meetupType: MeetupType; date: string; durationMinutes: string;
 };
-
-function useMeetupResource<T extends MeetupSummary | MeetupSummary[]>(id?: string, seriesId?: string, refreshWelcome?: () => void, refreshPhotos?: () => void) {
-  const { api, member } = useOutletContext<AppContext>();
-  const path = id !== undefined ? `/meetups/${encodeURIComponent(id)}`
-    : seriesId ? `/meetups?series=${encodeURIComponent(seriesId)}` : '/meetups';
-  const resource = useResource<T>(path, api);
-  const watchingSeries = resource.data && !Array.isArray(resource.data) && resource.data.seriesId;
-  const refresh = useCallback(() => {
-    resource.refresh();
-    refreshWelcome?.();
-    refreshPhotos?.();
-  }, [resource.refresh, refreshWelcome, refreshPhotos]);
-  useMeetupEvents(refresh, member.id, watchingSeries ? undefined : id);
-  return { path, ...resource, refresh };
-}
 
 export function useMeetupEvents(refresh: (meetupId?: string) => void, memberId: number, id?: string, enabled = true) {
   useEffect(() => {
@@ -226,12 +211,13 @@ export function useMeetupNow(meetups: MeetupSummary | MeetupSummary[] | null) {
 }
 
 function MeetupList() {
-  const { member, chat: { unreadCount } } = useOutletContext<AppContext>();
+  const { api, member, chat: { unreadCount } } = useOutletContext<AppContext>();
   const { state } = useLocation();
   const [params] = useSearchParams();
   const seriesId = params.get('series') ?? undefined;
   const proposedId = typeof state?.proposedId === 'number' ? state.proposedId : undefined;
-  const resource = useMeetupResource<MeetupSummary[]>(undefined, seriesId);
+  const resource = useResource<MeetupSummary[]>(seriesId ? `/meetups?series=${encodeURIComponent(seriesId)}` : '/meetups', api);
+  useMeetupEvents(resource.refresh, member.id);
   const { data, error, refresh } = resource;
   const now = useMeetupNow(data);
   const empty = data?.length === 0 && !error;
@@ -742,11 +728,11 @@ function MeetupPage({ id }: { id?: string }) {
   const [profile, setProfile] = useState<{ person: { id: number; displayName: string }; trigger: HTMLButtonElement } | null>(null);
   const profileToast = useSaveToast();
   const photoFocusFallback = useRef<HTMLAnchorElement>(null);
-  const photos = useResource<MeetupPhotoCollection>(id ? `/meetups/${encodeURIComponent(id)}/photos` : null, api);
-  const welcomePath = id ? `/meetups/${encodeURIComponent(id)}/welcome` : null;
+  const path = id === undefined ? '/meetups' : `/meetups/${encodeURIComponent(id)}`;
+  const detail = useResource<MeetupDetails>(path, api);
+  const { data, error, errorStatus } = detail;
+  const welcomePath = id ? `${path}/welcome` : null;
   const welcome = useResource<WelcomeState>(welcomePath, api);
-  const resource = useMeetupResource<MeetupDetails>(id, undefined, welcome.refresh, photos.refresh);
-  const { path, data, error, errorStatus, refresh } = resource;
   const meetup = errorStatus === 404 ? null : data;
   const [sharing, setSharing] = useState(false);
   const shareButton = useRef<HTMLButtonElement>(null);
@@ -762,6 +748,14 @@ function MeetupPage({ id }: { id?: string }) {
   const completed = !!meetup && meetupHistoryStatus(meetup, now) === 'completed';
   const seriesStarted = Boolean(meetup?.seriesId && Date.parse(confirmed ?? meetup.proposedStart ?? '') <= now);
   const started = Boolean(confirmed && Date.parse(confirmed) <= now);
+  const photos = useResource<MeetupPhotoCollection>(started ? `${path}/photos` : null, api);
+  const refresh = useCallback(() => {
+    detail.refresh();
+    welcome.refresh();
+    photos.refresh();
+  }, [detail.refresh, welcome.refresh, photos.refresh]);
+  useMeetupEvents(refresh, member.id, meetup?.seriesId ? undefined : id);
+  const resource = { ...detail, path, refresh };
   const replyResource = meetup && canReplyToMeetup(meetup, member.id, now) ? resource : undefined;
 
   useEffect(() => {
@@ -884,7 +878,7 @@ function MeetupPage({ id }: { id?: string }) {
         path={welcomePath} resource={welcome} started={started} proposalVersion={meetup.proposalVersion}
         meetupRefreshing={resource.refreshing || Boolean(resource.error)} hasNote={Boolean(meetup.welcomeNote)}
         onProfile={openProfile} />}
-      <MeetupPhotos path={path} meetup={meetup} resource={photos} focusFallback={photoFocusFallback} />
+      <MeetupPhotos path={path} meetup={meetup} started={started} resource={photos} focusFallback={photoFocusFallback} />
       {completed && <MeetupFeedback key={meetup.proposalVersion} path={path} organizer={meetup.organizerName} proposalVersion={meetup.proposalVersion}
         expected={isOrganizer || meetup.rsvp === 'yes' || meetup.rsvp === 'maybe'} />}
       {attendees && <section className="mt-6" aria-labelledby="meetup-responses-title">

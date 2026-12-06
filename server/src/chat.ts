@@ -16,7 +16,7 @@ import { Database } from './database';
 import { flag, id, object, trimmed } from './input';
 import { activePeer, blockedPair, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
 import type { MeetupPhotoAttachment } from './meetup-limits';
-import { meetupPhotoUrl } from './meetup-photos';
+import { meetupPhotosStarted, meetupPhotoUrl } from './meetup-photos';
 import { submitMessageReport } from './message-reports';
 import { cancelMutedNotifications, invalidateNotifications, Notifications, queueGlobalChatNotification, queueNotification } from './notifications';
 import { legacyTimeZone, localClockMinute, minute, zonedDate } from './schedule';
@@ -78,6 +78,7 @@ type MessageRow = Omit<Message, 'kind' | 'mentions' | 'photoUrl' | 'meetupId' | 
   mentions_json: string; photoUrl?: string | null; shared_meetup_id: number | null; reactionRevision: number;
   shared_spontaneous_id: number | null;
   shared_meetup_photo_id: number | null; shared_photo_meetup_id: number | null;
+  photoMeetupStart?: number | null;
   photoMeetupId?: number | null; photoMeetupTitle?: string | null; liveMeetupPhoto?: number | null;
   replyToId: number | null;
   quoteName?: string | null; quoteExcerpt?: string; quoteEditedAt?: number | null; quotePhotoUrl?: string | null;
@@ -88,6 +89,7 @@ const messageFields = `c.id, c.sender_id AS senderId, c.body, c.created_at AS cr
   CASE WHEN c.sobriety_milestone_day IS NOT NULL THEN 'Crew celebration' ELSE m.display_name END AS displayName,
   c.edited_at AS editedAt, c.deleted_at AS deletedAt, c.deleted_by_name AS deletedByName, c.shared_meetup_id, c.shared_spontaneous_id,
   c.shared_meetup_photo_id, c.shared_photo_meetup_id, shared_meetup.id AS photoMeetupId, shared_meetup.title AS photoMeetupTitle, shared_photo.id AS liveMeetupPhoto,
+  shared_meetup.confirmed_start AS photoMeetupStart,
   c.reaction_revision AS reactionRevision, c.reply_to_id AS replyToId,
   CASE WHEN tip.id IS NOT NULL THEN 'Daily Tip'
     WHEN q.sobriety_milestone_day IS NOT NULL THEN 'Crew celebration' ELSE qm.display_name END AS quoteName,
@@ -201,15 +203,17 @@ async function findMessage(db: EntityManager, messageId: number, thread: Partici
 }
 
 function toMessage({ mentions_json, photoUrl, shared_meetup_id, shared_spontaneous_id, reactionRevision, replyToId, quoteName, quoteExcerpt, quoteEditedAt, celebration,
-  quotePhotoUrl, shared_meetup_photo_id, shared_photo_meetup_id: _sourceMeetupId, photoMeetupId, photoMeetupTitle, liveMeetupPhoto,
+  quotePhotoUrl, shared_meetup_photo_id, shared_photo_meetup_id: _sourceMeetupId, photoMeetupId, photoMeetupTitle, liveMeetupPhoto, photoMeetupStart = null,
   ...rest }: MessageRow, thread: Participants): Message {
+  const photoStarted = meetupPhotosStarted(photoMeetupStart);
   const message: Message = { ...rest, ...(photoUrl ? { photoUrl } : {}),
     ...(celebration ? rest.deletedAt === null ? { kind: 'sobriety-celebration' as const }
       : { kind: 'system' as const, senderId: 0, displayName: 'Crew message' } : {}),
     ...(shared_meetup_id !== null && rest.deletedAt === null ? { meetupId: shared_meetup_id } : {}),
     ...(shared_meetup_photo_id !== null && rest.deletedAt === null ? { meetupPhoto: {
       photoId: shared_meetup_photo_id, meetupId: photoMeetupId ?? null, title: photoMeetupTitle ?? null,
-      photoUrl: liveMeetupPhoto != null && photoMeetupId != null ? meetupPhotoUrl(photoMeetupId, liveMeetupPhoto) : null,
+      photoUrl: photoStarted && liveMeetupPhoto != null && photoMeetupId != null ? meetupPhotoUrl(photoMeetupId, liveMeetupPhoto) : null,
+      ...(!photoStarted && liveMeetupPhoto != null && photoMeetupStart !== null && { availableAt: photoMeetupStart }),
     } } : {}),
     ...(shared_spontaneous_id !== null && rest.deletedAt === null ? { quickInviteId: shared_spontaneous_id } : {}) };
   if (replyToId && message.deletedAt === null) {
@@ -769,10 +773,13 @@ export class ChatController {
         return { message: (await withMessageDetails(db, [row], thread, member.id))[0], thread, post: undefined };
       }
       if (attachmentCount > 1) throw new BadRequestException('Share one attachment per message.');
-      const [meetupPhoto] = meetupPhotoId === null ? [] : await db.query<{ meetup_id: number }[]>(`
-        SELECT meetup_id FROM meetup_photos WHERE id = ? AND removed_at IS NULL
+      const [meetupPhoto] = meetupPhotoId === null ? [] : await db.query<{ meetup_id: number; confirmed_start: number | null }[]>(`
+        SELECT p.meetup_id, m.confirmed_start FROM meetup_photos p JOIN meetups m ON m.id = p.meetup_id
+        WHERE p.id = ? AND p.removed_at IS NULL
       `, [meetupPhotoId]);
-      if (meetupPhotoId !== null && !meetupPhoto) throw new BadRequestException('That meetup photo is no longer available.');
+      if (meetupPhotoId !== null && (!meetupPhoto || !meetupPhotosStarted(meetupPhoto.confirmed_start))) {
+        throw new BadRequestException('That meetup photo is unavailable.');
+      }
       if (meetupId !== null) {
         const [meetup] = await db.query<{ id: number }[]>('SELECT id FROM meetups WHERE id = ?', [meetupId]);
         if (!meetup) throw new BadRequestException('That meetup is no longer available.');

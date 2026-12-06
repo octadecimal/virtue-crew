@@ -16,8 +16,9 @@ type MeetupPhoto = { id: number; uploaderId: number; displayName: string; create
 export type MeetupPhotoCollection = { photosOpen: boolean; ownCount: number; items: MeetupPhoto[] };
 type PhotoSelection = { id: number; mode: 'view' | 'report'; trigger: HTMLButtonElement };
 
-export function MeetupPhotos({ path, meetup, resource, focusFallback }: {
+export function MeetupPhotos({ path, meetup, started, resource, focusFallback }: {
   path: string;
+  started: boolean;
   meetup: { title: string; canManage: boolean; photosOpen: boolean };
   resource: ReturnType<typeof useResource<MeetupPhotoCollection>>;
   focusFallback: RefObject<HTMLElement>;
@@ -45,13 +46,14 @@ export function MeetupPhotos({ path, meetup, resource, focusFallback }: {
   const canAdd = !closed && remaining > 0;
 
   useEffect(() => {
+    if (!started) return;
     window.addEventListener('focus', refresh);
     if (isAndroid) window.addEventListener(nativeResume, refresh);
     return () => {
       window.removeEventListener('focus', refresh);
       if (isAndroid) window.removeEventListener(nativeResume, refresh);
     };
-  }, [refresh]);
+  }, [refresh, started]);
 
   const restoreFocus = useCallback((trigger?: HTMLButtonElement | null) => {
     requestAnimationFrame(() => {
@@ -59,6 +61,13 @@ export function MeetupPhotos({ path, meetup, resource, focusFallback }: {
       target?.focus({ preventScroll: true });
     });
   }, [focusFallback]);
+
+  useEffect(() => {
+    if (!started) {
+      setSelection(null);
+      setSharing(null);
+    }
+  }, [started]);
 
   useEffect(() => {
     if (selection && data && !selected) {
@@ -79,7 +88,7 @@ export function MeetupPhotos({ path, meetup, resource, focusFallback }: {
     return () => cancelAnimationFrame(frame);
   }, [data, linkedGallery, linkedPhoto, locationKey]);
 
-  if (errorStatus === 404 || (closed && !meetup.canManage && !items?.length && !error && !uploading && !linkedGallery)) return null;
+  const showSection = started && errorStatus !== 404 && (meetup.canManage || !closed || Boolean(items?.length) || error || uploading || linkedGallery);
 
   function closeUpload() {
     setUploading(false);
@@ -134,7 +143,7 @@ export function MeetupPhotos({ path, meetup, resource, focusFallback }: {
     </>;
   }
 
-  return <section id="meetup-photos" className="panel mt-6" aria-labelledby="meetup-photos-heading">
+  return <>{showSection && <section id="meetup-photos" className="panel mt-6" aria-labelledby="meetup-photos-heading">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex items-baseline gap-2.5">
         <h2 id="meetup-photos-heading" ref={heading} tabIndex={-1}>Meetup photos</h2>
@@ -183,8 +192,6 @@ export function MeetupPhotos({ path, meetup, resource, focusFallback }: {
       {setting.error && <p className="mt-2 text-error" role="alert">{setting.error}</p>}
     </div>}
     {deletion.error && selection?.mode !== 'view' && <p className="mt-2 text-error" role="alert">{deletion.error}</p>}
-    {uploading && <UploadPhoto path={path} meetupTitle={meetup.title} remaining={closed || error ? 0 : remaining} refreshing={refreshing} onClose={closeUpload}
-      onSaved={count => { closeUpload(); showSaveSuccess(count === 1 ? 'Photo shared.' : `${count} photos shared.`); }} refresh={refresh} />}
     {selected && selection?.mode === 'view' && <PhotoViewer src={selected.photoUrl} alt="Meetup photo enlarged" onClose={closeSelection}>
       <div className="flex flex-wrap items-center justify-between gap-x-2">
         <p className="min-w-0 break-words text-sm font-medium">{selected.displayName}
@@ -200,7 +207,11 @@ export function MeetupPhotos({ path, meetup, resource, focusFallback }: {
       restoreFocus(sharing.trigger);
     }} />}
     {selected && selection?.mode === 'report' && <ReportPhoto path={`${path}/photos/${selected.id}/report`} onClose={closeSelection} />}
-  </section>;
+  </section>}
+    {uploading && <UploadPhoto path={path} meetupTitle={meetup.title} started={started} closed={closed}
+      remaining={!started || closed || error ? 0 : remaining} refreshing={refreshing} onClose={closeUpload}
+      onSaved={count => { closeUpload(); showSaveSuccess(count === 1 ? 'Photo shared.' : `${count} photos shared.`); }} refresh={refresh} />}
+  </>;
 }
 
 function PhotoForm({ title, pending, onClose, children }: {
@@ -223,8 +234,8 @@ function PhotoForm({ title, pending, onClose, children }: {
 
 type QueuedPhoto = { name: string; clientId: string; url?: string; attempted?: boolean; error?: string };
 
-function UploadPhoto({ path, meetupTitle, remaining, refreshing, onClose, onSaved, refresh }: {
-  path: string; meetupTitle: string; remaining: number; refreshing: boolean; onClose: () => void; onSaved: (count: number) => void; refresh: () => void;
+function UploadPhoto({ path, meetupTitle, started, closed, remaining, refreshing, onClose, onSaved, refresh }: {
+  path: string; meetupTitle: string; started: boolean; closed: boolean; remaining: number; refreshing: boolean; onClose: () => void; onSaved: (count: number) => void; refresh: () => void;
 }) {
   const { api } = useOutletContext<AppContext>();
   const [queue, setQueue] = useState<QueuedPhoto[]>([]);
@@ -242,7 +253,9 @@ function UploadPhoto({ path, meetupTitle, remaining, refreshing, onClose, onSave
   const save = useAction();
   const pending = prepare.pending || save.pending;
   const slots = Math.max(0, remaining - queue.length);
-  const canShare = !refreshing && queue.some(photo => photo.url && (remaining > 0 || photo.attempted));
+  const canShare = started && !refreshing && queue.some(photo => photo.url && (remaining > 0 || photo.attempted));
+  const availabilityError = !started ? 'Photo sharing is available once the confirmed meetup starts.'
+    : closed ? 'Uploads are closed for this meetup.' : '';
 
   function selectPhotos(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.currentTarget.files ?? []);
@@ -338,7 +351,10 @@ function UploadPhoto({ path, meetupTitle, remaining, refreshing, onClose, onSave
         {(selectionError || prepare.error || save.error) && <p className="mt-1 text-sm text-error" role="alert">
           {selectionError || prepare.error || save.error}
         </p>}
-        {!remaining && !selectionError && <p className="mt-1 text-xs text-muted">No upload slots available for more photos.</p>}
+        {availabilityError && !queue.some(photo => photo.error === availabilityError) &&
+          <p className="mt-1 text-sm text-error" role="alert">{availabilityError}</p>}
+        {!availabilityError && !remaining && !selectionError &&
+          <p className="mt-1 text-xs text-muted">No upload slots available for more photos.</p>}
         {!!uploaded && <p className="mt-1 text-xs text-muted" role="status">{uploaded} {uploaded === 1 ? 'photo' : 'photos'} shared.</p>}
       </div>
       <div className="space-y-1 text-sm text-muted">
