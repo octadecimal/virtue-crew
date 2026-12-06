@@ -467,7 +467,8 @@ function Crew({ section }: { section?: 'about' | 'reminders' | 'help' }) {
     <>
       <Intro title={section === 'help' ? helpTitle : section === 'about' ? 'About' : 'Crew'} summary={section === 'help'
         ? 'Find answers about your account, making plans, and staying in touch with the crew.'
-        : section === 'about' ? undefined : 'A familiar name when you feel like calling someone.'} />
+        : section === 'about' ? 'Get to know Virtue Crew, the Crew Code, and our commitment to a free, private space for recovery.'
+        : 'A familiar name when you feel like calling someone.'} />
       <nav className="subnav" aria-label="Crew sections" ref={tabs}
         onFocus={({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
         <NavLink to="/crew" end>The Crew</NavLink>
