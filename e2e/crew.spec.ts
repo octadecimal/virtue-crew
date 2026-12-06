@@ -2614,8 +2614,9 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   await expect(updatedCard).not.toContainText('View Meetup');
   expect((await boundingBox(proposedStatus)).y).toBeGreaterThan((await boundingBox(date)).y);
   const fontSize = (element: Element) => parseFloat(getComputedStyle(element).fontSize);
-  expect(await date.evaluate(fontSize)).toBe(13);
-  expect(await proposedStatus.evaluate(fontSize)).toBe(12);
+  const messageFontSize = await date.evaluate(node => parseFloat(getComputedStyle(node.closest('.chat-message')!).fontSize));
+  expect(await date.evaluate(fontSize)).toBeCloseTo(messageFontSize * 0.9, 2);
+  expect(await proposedStatus.evaluate(fontSize)).toBeCloseTo(messageFontSize * 0.8, 2);
   await source.goto(meetupUrl);
   await shareToCrew();
   await expect(updatedCard).toHaveCount(2);
@@ -12198,7 +12199,11 @@ app('quick invites share from chat and invite details and respect live access an
   const organizerInterest = interestLine(organizerCard);
   const expectInterestLine = async (target: Locator, line: Locator, text: string) => {
     await expect(line).toHaveText(text);
-    expect(parseFloat(await line.evaluate(node => getComputedStyle(node).fontSize))).toBe(12);
+    const sizes = await line.evaluate(node => ({
+      line: parseFloat(getComputedStyle(node).fontSize),
+      message: parseFloat(getComputedStyle(node.closest('.chat-message')!).fontSize),
+    }));
+    expect(sizes.line).toBeCloseTo(sizes.message * 0.8, 2);
     const [lineBox, detailsBox] = await Promise.all([boundingBox(line), boundingBox(line.locator('..'))]);
     expect(lineBox.x).toBeGreaterThanOrEqual(detailsBox.x);
     expect(lineBox.x + lineBox.width).toBeLessThanOrEqual(detailsBox.x + detailsBox.width);

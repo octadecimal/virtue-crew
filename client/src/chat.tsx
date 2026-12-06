@@ -1780,16 +1780,16 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
     ...meetup.rsvpTally, canMakeIt: meetup.rsvpTally.canMakeIt + 1,
   } : undefined;
   return (
-    <div className="chat-meetup-card p-[16px]">
+    <div className="chat-meetup-card p-[16px] [font-size:inherit]">
       <Link to={`/meetups/${meetup.id}`} className="group flex items-start gap-[12px]" aria-label={meetup.title} aria-describedby={details}>
         <CalendarDays size={18} className="shrink-0" aria-hidden="true" />
         <div className="min-w-0">
-          <strong className="block text-[16px] font-semibold leading-[1.4] tracking-[-0.2px] text-foreground group-hover:underline">{meetup.title}</strong>
+          <strong className="block text-[1em] font-semibold leading-[1.4] tracking-[-0.2px] text-foreground group-hover:underline">{meetup.title}</strong>
           <div id={details}>
-            <div className="chat-card-date mt-[5px] text-[13px] leading-normal text-foreground"><ChatMeetupTime meetup={meetup} /></div>
-            <div className="mt-[2px] text-[12px] leading-normal">{chatMeetupStatus(meetup)}</div>
-            {meetup.meetingSpot && <div className="mt-[12px] text-[14px] leading-normal text-foreground">{meetup.meetingSpot}</div>}
-            {meetup.meetingAddress && <div className={`${meetup.meetingSpot ? 'mt-[2px]' : 'mt-[12px]'} text-[12px] leading-[1.6] [overflow-wrap:anywhere]`}>{meetup.meetingAddress}</div>}
+            <div className="chat-card-date mt-[5px] text-[0.9em] leading-normal text-foreground"><ChatMeetupTime meetup={meetup} /></div>
+            <div className="mt-[2px] text-[0.8em] leading-normal">{chatMeetupStatus(meetup)}</div>
+            {meetup.meetingSpot && <div className="mt-[12px] text-[0.95em] leading-normal text-foreground">{meetup.meetingSpot}</div>}
+            {meetup.meetingAddress && <div className={`${meetup.meetingSpot ? 'mt-[2px]' : 'mt-[12px]'} text-[0.8em] leading-[1.6] [overflow-wrap:anywhere]`}>{meetup.meetingAddress}</div>}
           </div>
         </div>
       </Link>
@@ -1833,17 +1833,17 @@ function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
   const details = useId();
   if (!invite) return <div className="chat-meetup-card">{loading ? 'Loading quick invite…' : 'Quick invite unavailable'}</div>;
   const interestCount = invite.interestCount + 1;
-  return <div className="chat-meetup-card p-[16px]">
+  return <div className="chat-meetup-card p-[16px] [font-size:inherit]">
     <Link to={`${quickInvitePath}/${invite.id}`} className="group flex items-start gap-[12px]" aria-label={invite.title} aria-describedby={details}>
       <Zap size={18} className="shrink-0" aria-hidden="true" />
       <div className="min-w-0">
-        <strong className="block text-[16px] font-semibold leading-[1.4] tracking-[-0.2px] text-foreground group-hover:underline">{invite.title}</strong>
+        <strong className="block text-[1em] font-semibold leading-[1.4] tracking-[-0.2px] text-foreground group-hover:underline">{invite.title}</strong>
         <div id={details}>
-          <div className="chat-card-date mt-[5px] text-[13px] leading-normal text-foreground"><InvitationTime startsAt={invite.startsAt} /></div>
-          <div className="mt-[2px] text-[12px] leading-normal">Quick invite{invite.meetupType === 'virtual' && ' · Virtual'} · {interestCount} interested</div>
+          <div className="chat-card-date mt-[5px] text-[0.9em] leading-normal text-foreground"><InvitationTime startsAt={invite.startsAt} /></div>
+          <div className="mt-[2px] text-[0.8em] leading-normal">Quick invite{invite.meetupType === 'virtual' && ' · Virtual'} · {interestCount} interested</div>
           {invite.meetupType === 'inPerson' && <>
-            {invite.location && <div className="mt-[12px] text-[14px] leading-normal text-foreground">{invite.location}</div>}
-            {invite.locationAddress && <div className={`${invite.location ? 'mt-[2px]' : 'mt-[12px]'} text-[12px] leading-[1.6] [overflow-wrap:anywhere]`}>{invite.locationAddress}</div>}
+            {invite.location && <div className="mt-[12px] text-[0.95em] leading-normal text-foreground">{invite.location}</div>}
+            {invite.locationAddress && <div className={`${invite.location ? 'mt-[2px]' : 'mt-[12px]'} text-[0.8em] leading-[1.6] [overflow-wrap:anywhere]`}>{invite.locationAddress}</div>}
           </>}
         </div>
       </div>
