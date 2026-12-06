@@ -12,6 +12,7 @@ import { myRemindersPath } from './connection-reminders';
 import { useMeetupEvents } from './meetups';
 import { LegalFooter } from './legal-footer';
 import { isAndroid, nativeResume } from './native';
+import { AnyoneFree } from './spontaneous';
 import { dateRange, localTimestamp } from './time';
 import { Intro, Loading, RequestError } from './ui';
 
@@ -203,6 +204,7 @@ export function Home() {
         <span>{label}</span>
       </Link>)}
     </div>
+    <AnyoneFree />
     {!!data?.attention.length && <section className="mb-8" aria-labelledby="home-attention">
       <h2 id="home-attention" className="mb-1">Updates to your meetups</h2>
       <p className="hint mb-3">See recent confirmations, changes, and cancellations for meetups you organized or said yes to.</p>
