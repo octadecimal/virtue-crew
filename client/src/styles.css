@@ -1808,6 +1808,29 @@
   }
 }
 
+@media (min-width: 1201px) {
+  .header-brand, .header-brand .brand {
+    align-items: baseline;
+  }
+
+  .header-brand .brand-mark {
+    align-self: center;
+  }
+
+  .header-version {
+    /* Keep the larger hit area from shifting the baseline-aligned brand row. */
+    margin-block: -.5rem;
+  }
+
+  .primary-nav a {
+    border-bottom-width: 0;
+  }
+
+  .primary-nav a[aria-current] {
+    @apply shadow-[inset_0_-2px_0] shadow-primary;
+  }
+}
+
 @media (min-width: 760px) {
   body {
     --shell-zoom: 1.5;
