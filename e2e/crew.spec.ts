@@ -121,6 +121,7 @@ interface AppFixture {
   restart(): Promise<string>;
   configureRoot(): Promise<string>;
   completeMeetup(id: number): void;
+  setLegacyDisplayName(id: number, name: string): void;
 }
 
 function docker(args: string[], options?: Omit<ExecFileSyncOptionsWithStringEncoding, 'encoding'>) {
@@ -210,6 +211,11 @@ const withApp = test.extend<{
         const acceptance = await fetch(`${origin}/api/auth/terms`, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', Cookie: cookie }, body: JSON.stringify({ version: '2026-12-04', memberId }) });
         assert.equal(acceptance.status, 204);
       }
+      function updateTestDatabase(script: string, ...values: string[]) {
+        const args = ['-e', script, ...values];
+        if (container) docker(['exec', container, 'node', ...args]);
+        else execFileSync(process.execPath, args, { cwd: appDir, env, timeout: 10_000 });
+      }
       await use({ origin, restart: async () => { await stop(); return start(); }, completeMeetup: id => {
         // Move a confirmed meetup into the past in this test's disposable database.
         const script = `const db = require('better-sqlite3')(process.env.DB_PATH, { fileMustExist: true });
@@ -218,9 +224,12 @@ const withApp = test.extend<{
           const result = db.prepare('UPDATE meetups SET confirmed_start = ?, proposed_start = ?, start_date = ?, end_date = ? WHERE id = ? AND confirmed_start IS NOT NULL')
             .run(start, start, date, date, Number(process.argv[1]));
           if (result.changes !== 1) throw new Error('Expected one confirmed meetup');`;
-        const args = ['-e', script, String(id)];
-        if (container) docker(['exec', container, 'node', ...args]);
-        else execFileSync(process.execPath, args, { cwd: appDir, env, timeout: 10_000 });
+        updateTestDatabase(script, String(id));
+      }, setLegacyDisplayName: (id, name) => {
+        updateTestDatabase(`const db = require('better-sqlite3')(process.env.DB_PATH, { fileMustExist: true });
+          const result = db.prepare('UPDATE members SET display_name = ? WHERE id = ?')
+            .run(process.argv[2], Number(process.argv[1]));
+          if (result.changes !== 1) throw new Error('Expected one member');`, String(id), name);
       }, configureRoot: async () => {
         if (container) {
           docker(['exec', '-i', container, 'sh', '-c', 'node server/dist/admin.js --root-verifier > /data/root.verifier'], { input });
@@ -7565,11 +7574,13 @@ app('profile contact selections stay private until saved and apply independently
 
     const sameName = 'Alex Chen';
     const mayaProfile = await maya.request.patch(`${app.origin}/api/me`, { data: { displayName: sameName } });
-    const jordanProfile = await jordan.request.patch(`${app.origin}/api/me`, { data: { displayName: sameName } });
+    const jordanProfile = await jordan.request.get(`${app.origin}/api/me`);
     await expect(mayaProfile).toBeOK();
     await expect(jordanProfile).toBeOK();
     const { id: mayaId } = await mayaProfile.json();
     const { id: jordanId } = await jordanProfile.json();
+    expect((await jordan.request.patch(`${app.origin}/api/me`, { data: { displayName: sameName } })).status()).toBe(409);
+    app.setLegacyDisplayName(jordanId, sameName);
     await page.reload();
     await page.getByRole('button', { name: 'Edit members for phone number' }).click();
     for (const id of [mayaId, jordanId]) {

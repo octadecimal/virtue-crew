@@ -3589,11 +3589,40 @@ test('registration ignores a legacy display name', async t => {
   assert.equal((await save({ setupStep: 7 })).data.setupStep, 8);
   assert.equal((await save({ setupStep: 0 })).status, 200);
 
-  assert.equal((await call('/admin/members', { method: 'POST', cookie: admin, body: {
+  const duplicate = await call('/admin/members', { method: 'POST', cookie: admin, body: {
     username: 'admin-named', password: peerPassword, displayName: 'Crew member',
+  } });
+  assert.equal(duplicate.status, 409);
+  assert.equal(errorMessage(duplicate.data), 'That display name is already in use.');
+  assert.equal((await call('/admin/members', { method: 'POST', cookie: admin, body: {
+    username: 'admin-named', password: peerPassword, displayName: 'Admin named',
   } })).status, 201);
   const created = await call('/auth/login', { method: 'POST', body: { username: 'admin-named', password: peerPassword } });
   assert.equal((await call('/me', { cookie: created.cookie })).data.setupNamePending, false);
+});
+
+test('display name claims are unique across case and Unicode spelling', async t => {
+  const { call, admin } = await fixture(t);
+  const first = required((await register(call, await invite(call, admin), 'first-name-claim')).cookie);
+  const second = required((await register(call, await invite(call, admin), 'second-name-claim')).cookie);
+  const save = (cookie: string, displayName: string) => call('/me', {
+    method: 'PATCH', cookie, body: { displayName, setupStep: 3 },
+  });
+  const claims = await Promise.all([
+    save(first, '  Élodie  '),
+    save(second, 'E\u0301LODIE'),
+  ]);
+  assert.deepEqual(claims.map(claim => claim.status).sort(), [200, 409]);
+  const [winner, other] = claims[0].status === 200 ? [first, second] : [second, first];
+  assert.equal(errorMessage(claims.find(claim => claim.status === 409)?.data), 'That display name is already in use.');
+  assert.equal((await call('/me', { cookie: other })).data.setupNamePending, true);
+  const updated = await save(winner, 'élodie');
+  assert.equal(updated.data.displayName, 'élodie');
+  assert.equal((await call(`/admin/members/${updated.data.id}`, {
+    method: 'PATCH', cookie: admin, body: { active: false },
+  })).status, 200);
+  assert.equal((await save(other, 'Élodie')).status, 409);
+  assert.equal((await save(other, 'Other name')).status, 200);
 });
 
 test('invite claims are atomic and directory responses respect profile sharing', async t => {

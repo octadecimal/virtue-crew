@@ -11,6 +11,7 @@ import { hashPassword, newToken, tokenHash, tokenPattern, verifyPassword } from 
 import { deleteDailyRooms } from './daily';
 import { Database } from './database';
 import { databaseScenarios, removeSeededData } from './database-scenarios';
+import { requireAvailableDisplayName } from './display-names';
 import { displayName, object, password, username } from './input';
 import { assignMentionHandle } from './mention-handles';
 import { isRootUsername, provisionRootAdmin, rootUsername } from './root-admin';
@@ -101,7 +102,10 @@ async function insertMember(db: EntityManager, login: string, hash: string, disp
     VALUES (?, ?, ?, 1, 1, ?, 'onlyMe', 0, 'onlyMe', 0, 0, ?) ON CONFLICT(username) DO NOTHING RETURNING id
   `, [login, hash, display, Number(setupNamePending), homeTimeZone]);
   if (!member) throw new ConflictException('That username is already in use.');
-  if (!setupNamePending) await assignMentionHandle(db, member.id, display);
+  if (!setupNamePending) {
+    await requireAvailableDisplayName(db, display, member.id);
+    await assignMentionHandle(db, member.id, display);
+  }
   await recordActivity(db, { type: 'registered', accountId: member.id, actorId, displayName: display });
   return member.id;
 }
