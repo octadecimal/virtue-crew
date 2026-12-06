@@ -851,7 +851,10 @@ function MeetupPage({ id }: { id?: string }) {
         </div>
         {meetup.seriesAdjusted && <p className="hint mt-2">Time adjusted for a clock change in {meetup.planningTimeZone}.</p>}
         {!confirmed && meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
-        {!confirmed && meetup.meetingAddress && <p className="mt-1 break-words">{meetup.meetingAddress}</p>}
+        {!confirmed && meetup.meetingAddress && <p className="mt-1 break-words">
+          <a className="underline" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(meetup.meetingAddress)}`}
+            target="_blank" rel="noopener noreferrer">{meetup.meetingAddress}</a>
+        </p>}
       </Intro>
       {sharing && <ShareToChatDialog attachment={{ meetupId: meetup.id }} onClose={() => {
         setSharing(false);
@@ -1677,7 +1680,10 @@ function ConfirmedMeetup({ path, meetup, start, api, replyResource, isOrganizer,
       <p className="eyebrow">Confirmed time</p>
       <MeetupTime start={start} end={end} id={isOrganizer ? undefined : 'confirmed-time-title'} />
       {meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
-      {meetup.meetingAddress && <p className="mt-1 break-words">{meetup.meetingAddress}</p>}
+      {meetup.meetingAddress && <p className="mt-1 break-words">
+        <a className="underline" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(meetup.meetingAddress)}`}
+          target="_blank" rel="noopener noreferrer">{meetup.meetingAddress}</a>
+      </p>}
       {virtual && <JoinVideoCall api={api} path={path} start={Date.parse(start)} durationMinutes={meetup.durationMinutes} />}
       {replyResource && <DetailRsvp meetup={meetup} resource={replyResource} />}
       <MeetupTools {...shareTools} calendar={calendar} calendarNote={calendarNote} />

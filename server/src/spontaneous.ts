@@ -8,7 +8,7 @@ import type { EntityManager } from 'typeorm';
 import { Accounts, type Member } from './auth';
 import { ChatNotices, requireCurrentMember } from './chat';
 import { createDailyRoom, dailyJoinUrl, deleteDailyRooms } from './daily';
-import { id, meetupType, object, trimmed } from './input';
+import { id, meetupType, object, optionalLocation, trimmed } from './input';
 import { blockedPair } from './member-boundaries';
 import { quickInviteCallDurationMinutes, virtualMeetupWindow, type MeetupType } from './meetup-limits';
 import { queueNotification, quickInviteUpdateTag, type NotificationCategory } from './notifications';
@@ -20,6 +20,7 @@ interface Invitation {
   organizer_name: string;
   title: string;
   location: string | null;
+  location_address: string | null;
   meetup_type: MeetupType;
   starts_at: number;
   expires_at: number;
@@ -56,15 +57,17 @@ function status(row: Invitation, now: number): 'active' | 'canceled' | 'expired'
   return row.canceled_at !== null ? 'canceled' : row.expires_at <= now ? 'expired' : 'active';
 }
 
-function invitationFields(input: Record<string, unknown>, currentType: MeetupType = 'inPerson') {
+function invitationFields(input: Record<string, unknown>, current?: Invitation) {
   const title = trimmed(input.title, 'Invitation', 120);
-  const type = input.meetupType === undefined ? currentType : meetupType(input.meetupType);
-  const location = type === 'virtual' || input.location == null ? null : trimmed(input.location, 'Location', 120, 0) || null;
+  const type = input.meetupType === undefined ? current?.meetup_type ?? 'inPerson' : meetupType(input.meetupType);
+  const location = type === 'virtual' ? null : optionalLocation(input.location, 'Location name');
+  const locationAddress = type === 'virtual' ? null : input.locationAddress === undefined
+    ? current?.location_address ?? null : optionalLocation(input.locationAddress, 'Location address');
   const { startsAt } = input;
   if (typeof startsAt !== 'number' || !Number.isSafeInteger(startsAt)) {
     throw new BadRequestException('Choose a start time in the next 24 hours.');
   }
-  return { title, location, startsAt, meetupType: type };
+  return { title, location, locationAddress, startsAt, meetupType: type };
 }
 
 function requireInvitationWindow(startsAt: number, now: number) {
@@ -73,6 +76,7 @@ function requireInvitationWindow(startsAt: number, now: number) {
 
 function matchesInvitation(input: Record<string, unknown>, row: Invitation) {
   return input.title === row.title && input.location === row.location && input.startsAt === row.starts_at
+    && (input.locationAddress === undefined || input.locationAddress === row.location_address)
     && (input.meetupType === undefined ? 'inPerson' : input.meetupType) === row.meetup_type;
 }
 
@@ -83,6 +87,7 @@ function activeDetails(row: Invitation, member: Member) {
     status: 'active' as const,
     title: row.title,
     location: row.location,
+    locationAddress: row.location_address,
     meetupType: row.meetup_type,
     startsAt: row.starts_at,
     expiresAt: row.expires_at,
@@ -159,7 +164,7 @@ export class SpontaneousController {
   async create(@Req() request: Request, @Body() raw: unknown) {
     const { data, changed } = await this.saveWithRoom(request, async (db, member, provision) => {
       const input = object(raw);
-      if (Object.keys(input).some(key => !['clientId', 'title', 'startsAt', 'location', 'meetupType'].includes(key))) {
+      if (Object.keys(input).some(key => !['clientId', 'title', 'startsAt', 'location', 'locationAddress', 'meetupType'].includes(key))) {
         throw new BadRequestException('Unknown invitation field.');
       }
       const { clientId } = input;
@@ -171,14 +176,14 @@ export class SpontaneousController {
         'SELECT id FROM spontaneous_invitations WHERE organizer_id = ? AND client_id = ?', [member.id, clientId],
       );
       if (existing) return { data: await details(db, await invitation(db, member, existing.id), member, now), changed: false };
-      const { title, location, startsAt, meetupType: type } = invitationFields(input);
+      const { title, location, locationAddress, startsAt, meetupType: type } = invitationFields(input);
       requireInvitationWindow(startsAt, now);
       const [created] = await db.query<{ id: number }[]>(`
-        INSERT INTO spontaneous_invitations(organizer_id, client_id, title, location, starts_at, created_at, meetup_type)
-        SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
+        INSERT INTO spontaneous_invitations(organizer_id, client_id, title, location, location_address, starts_at, created_at, meetup_type)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
           SELECT 1 FROM spontaneous_invitations WHERE organizer_id = ? AND canceled_at IS NULL AND expires_at > ?
         ) RETURNING id
-      `, [member.id, clientId, title, location, startsAt, now, type, member.id, now]);
+      `, [member.id, clientId, title, location, locationAddress, startsAt, now, type, member.id, now]);
       if (!created) throw new ConflictException('Cancel your active invitation before posting another.');
       if (type === 'virtual') {
         const { name, url } = await provision(startsAt);
@@ -215,27 +220,28 @@ export class SpontaneousController {
       if (status(row, now) !== 'active') throw new ConflictException('This invitation is closed.');
       const input = object(raw);
       const fields = ['title', 'startsAt', 'location'];
-      const allowed = [...fields, 'meetupType'];
+      const allowed = [...fields, 'locationAddress', 'meetupType'];
       if (Object.keys(input).some(key => key !== 'original' && !allowed.includes(key))) {
         throw new BadRequestException('Unknown invitation field.');
       }
       if (fields.some(field => !(field in input))) throw new BadRequestException('Include the updated invitation details.');
       const original = object(input.original);
-      if (Object.keys(original).some(field => !allowed.includes(field)) || fields.some(field => !(field in original))) {
+      if (Object.keys(original).some(field => !allowed.includes(field)) || fields.some(field => !(field in original)) ||
+        ('locationAddress' in input && !('locationAddress' in original))) {
         throw new BadRequestException('Include the original invitation details.');
       }
-      const next = invitationFields(input, row.meetup_type);
+      const next = invitationFields(input, row);
       if (matchesInvitation(next, row)) return { data: await details(db, row, member, now), changed: false };
       if (!matchesInvitation(original, row)) throw new ConflictException('This invitation changed. Close and reopen the editor to use the latest details.');
 
-      const { title, startsAt, location, meetupType: type } = next;
+      const { title, startsAt, location, locationAddress, meetupType: type } = next;
       const callChanged = startsAt !== row.starts_at || type !== row.meetup_type;
       if (callChanged) requireInvitationWindow(startsAt, now);
       const room = callChanged && type === 'virtual' ? await provision(startsAt) : null;
       await db.query(`
-        UPDATE spontaneous_invitations SET title = ?, starts_at = ?, location = ?, meetup_type = ?,
+        UPDATE spontaneous_invitations SET title = ?, starts_at = ?, location = ?, location_address = ?, meetup_type = ?,
           daily_room_name = ?, daily_room_url = ? WHERE id = ?
-      `, [title, startsAt, location, type, callChanged ? room?.name ?? null : row.daily_room_name,
+      `, [title, startsAt, location, locationAddress, type, callChanged ? room?.name ?? null : row.daily_room_name,
         callChanged ? room?.url ?? null : row.daily_room_url, row.id]);
       const updated = await invitation(db, member, row.id);
       await db.query("DELETE FROM push_jobs WHERE spontaneous_id = ? AND category = 'confirmed' AND tag = ?",

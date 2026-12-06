@@ -22,6 +22,7 @@ export type ActiveInvitation = {
   status: 'active';
   title: string;
   location: string | null;
+  locationAddress: string | null;
   meetupType: MeetupType;
   startsAt: number;
   expiresAt: number;
@@ -33,7 +34,7 @@ export type ActiveInvitation = {
   roster?: Person[];
 };
 type Invitation = ActiveInvitation | { id: number; status: 'canceled' | 'expired' };
-type InvitationFields = Pick<ActiveInvitation, 'title' | 'startsAt' | 'location' | 'meetupType'>;
+type InvitationFields = Pick<ActiveInvitation, 'title' | 'startsAt' | 'location' | 'locationAddress' | 'meetupType'>;
 
 type InvitationUpdates = Pick<AppContext['chat'], 'updates' | 'historyRevision'>;
 
@@ -106,7 +107,10 @@ export function AnyoneFree() {
             <span className="min-w-0 break-words">
               <strong className="block">{row.title}</strong>
               <span className="hint block"><InvitationTime startsAt={row.startsAt} />
-                {row.meetupType === 'virtual' ? ' · Virtual' : row.location && ` · ${row.location}`}
+                {row.meetupType === 'virtual' ? ' · Virtual' : <>
+                  {row.location && ` · ${row.location}`}
+                  {row.locationAddress && ` · ${row.locationAddress}`}
+                </>}
               </span>
               <span className="hint block">{row.organizer.displayName} · {row.interestCount} interested</span>
             </span>
@@ -131,6 +135,7 @@ function QuickInviteFields({ zone, disabled, initial }: {
 }) {
   const [type, setType] = useState<MeetupType>(initial?.meetupType ?? 'inPerson');
   const [location, setLocation] = useState(initial?.location ?? '');
+  const [locationAddress, setLocationAddress] = useState(initial?.locationAddress ?? '');
   const [start] = useState(() => {
     if (initial) return initial.start;
     const { date, time } = zonedInput(Date.now(), zone);
@@ -141,13 +146,18 @@ function QuickInviteFields({ zone, disabled, initial }: {
       autoFocus={Boolean(initial)} defaultValue={initial?.title} />
     <MeetupTypeSelector value={type} disabled={disabled} onChange={next => {
       setType(next);
-      if (next === 'virtual') setLocation('');
+      if (next === 'virtual') {
+        setLocation('');
+        setLocationAddress('');
+      }
     }} />
     <Field name="start" label="Start time" type="datetime-local" required hint={zone} disabled={disabled} defaultValue={start} />
     {type === 'virtual' ? <p className="hint">Crew members can join a private video call. {quickInviteCallHint}</p>
       : <>
-        <Field name="location" label="Location" optional maxLength={120} disabled={disabled} value={location}
+        <Field name="location" label="Location name" optional maxLength={200} disabled={disabled} value={location}
           onChange={event => setLocation(event.target.value)} />
+        <Field name="locationAddress" label="Location address" optional maxLength={200} disabled={disabled} value={locationAddress}
+          onChange={event => setLocationAddress(event.target.value)} />
         {!initial && <p className="hint">Choose a public place, or arrange the spot in a message.
           This invitation closes automatically at its start time.</p>}
       </>}
@@ -169,7 +179,8 @@ export function NewSpontaneous() {
       const startsAt = invitationStart(String(form.get('start')), zone);
       const result = requireJson(await api<Invitation>(quickInviteEndpoint, {
         method: 'POST',
-        body: { clientId, title: form.get('title'), location: form.get('location'), meetupType: form.get('meetupType'), startsAt },
+        body: { clientId, title: form.get('title'), location: form.get('location'), locationAddress: form.get('locationAddress'),
+          meetupType: form.get('meetupType'), startsAt },
       }));
       showSaveSuccess('Invitation posted.');
       navigate(`${quickInvitePath}/${result.id}`, { replace: true });
@@ -242,7 +253,8 @@ function InvitationDetail({ id }: { id: string }) {
         <Button ref={editButton} variant="quiet icon" aria-label="Edit quick invite" title="Edit quick invite" aria-haspopup="dialog"
           aria-disabled={busy} onClick={() => {
             if (!busy) setEditing({
-              title: active.title, startsAt: active.startsAt, location: active.location, meetupType: active.meetupType,
+              title: active.title, startsAt: active.startsAt, location: active.location, locationAddress: active.locationAddress ?? null,
+              meetupType: active.meetupType,
             });
           }}>
           <Pencil size={16} aria-hidden="true" />
@@ -277,7 +289,13 @@ function InvitationDetail({ id }: { id: string }) {
           <p className="eyebrow pr-6">Start time</p>
           <p className="text-xl font-semibold"><InvitationTime startsAt={active.startsAt} /></p>
           {refreshing && <Spinner className="absolute right-4 top-4" />}
-          {active.location && <p className="mt-3 break-words">{active.location}</p>}
+          {!virtual && <>
+            {active.location && <p className="mt-3 break-words">{active.location}</p>}
+            {active.locationAddress && <p className={active.location ? 'mt-1 break-words' : 'mt-3 break-words'}>
+              <a className="underline" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(active.locationAddress)}`}
+                target="_blank" rel="noopener noreferrer">{active.locationAddress}</a>
+            </p>}
+          </>}
           {virtual
             ? <JoinVideoCall key={active.startsAt} api={api} path={detailPath} start={active.startsAt}
                 durationMinutes={quickInviteCallDurationMinutes} hint={quickInviteCallHint} disabled={busy} />
@@ -295,7 +313,7 @@ function InvitationDetail({ id }: { id: string }) {
           </section>}
           <MeetupTools calendar={{
             title: active.title, start: active.startsAt, end: active.startsAt + calendarDurationMinutes * 60_000,
-            meetingSpot: virtual ? 'Virtual' : active.location, url: inviteUrl,
+            meetingSpot: virtual ? 'Virtual' : [active.location, active.locationAddress].filter(Boolean).join(', '), url: inviteUrl,
           }} calendarNote={!virtual && <p className="hint mt-2">Your calendar reserves one hour. Confirm the duration with the organizer.</p>}
           shareActions={<>
             <Button ref={shareButton} variant="quiet" aria-haspopup="dialog" disabled={busy} onClick={() => {
@@ -349,7 +367,7 @@ function EditQuickInvite({ path, original, refresh, unavailable, onClose }: {
   const [conflict, setConflict] = useState(false);
   const [zone] = useState(deviceTimeZone);
   const { date, time } = zonedInput(original.startsAt, zone);
-  const initial = { title: original.title, location: original.location, meetupType: original.meetupType, start: `${date}T${time}` };
+  const initial = { ...original, start: `${date}T${time}` };
   const disabled = unavailable || conflict || action.pending;
 
   useLayoutEffect(() => {
@@ -366,7 +384,8 @@ function EditQuickInvite({ path, original, refresh, unavailable, onClose }: {
       try {
         await api(path, {
           method: 'PATCH',
-          body: { title: form.get('title'), location: form.get('location'), meetupType: form.get('meetupType'), startsAt, original },
+          body: { title: form.get('title'), location: form.get('location'), locationAddress: form.get('locationAddress'),
+            meetupType: form.get('meetupType'), startsAt, original },
         });
       } catch (problem) {
         const { status } = requestError(problem);

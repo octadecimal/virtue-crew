@@ -52,3 +52,13 @@ export class VirtualQuickInvites1760000000037 implements MigrationInterface {
     await db.query('ALTER TABLE spontaneous_invitations DROP COLUMN meetup_type');
   }
 }
+
+export class QuickInviteLocationAddress1760000000043 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE spontaneous_invitations ADD COLUMN location_address TEXT');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE spontaneous_invitations DROP COLUMN location_address');
+  }
+}

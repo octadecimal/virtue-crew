@@ -777,6 +777,13 @@
     @apply my-1 rounded-lg border border-border bg-card p-2 text-sm text-muted;
   }
 
+  .chat-message .chat-card-date :is(time, .chat-meetup-date) {
+    margin-top: 0;
+    font-size: inherit;
+    line-height: inherit;
+    color: inherit;
+  }
+
   .chat-reply-draft {
     @apply col-span-full flex items-center gap-1;
   }
