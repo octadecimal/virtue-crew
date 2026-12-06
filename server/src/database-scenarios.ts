@@ -115,8 +115,8 @@ async function prepareCrewDemo(password: string) {
     for (const { title, organizer, weekday, duration, confirmed } of meetups) {
       const meetupDate = date(weekday);
       await db.query(`
-        INSERT INTO meetups(title, start_date, end_date, duration_minutes, organizer_id, confirmed_start, is_seeded)
-        VALUES (?, ?, ?, ?, ?, ?, 1)
+        INSERT INTO meetups(title, start_date, end_date, duration_minutes, organizer_id, confirmed_start, is_seeded, photos_open)
+        VALUES (?, ?, ?, ?, ?, ?, 1, 1)
       `, [title, meetupDate, meetupDate, duration, ids[organizer - 1], confirmed ? time(weekday, confirmed) : null]);
     }
   };
