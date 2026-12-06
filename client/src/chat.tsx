@@ -10,6 +10,7 @@ import { isAndroid, nativeResume, urls } from './native';
 import { chatMessageId } from './native-urls';
 import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
 import { BioReminder } from './bio-reminder';
+import { SobrietyReminder } from './sobriety-reminder';
 import { ChatMessageBody, ChatMessagePreview, type ChatProfileTrigger } from './chat-message-body';
 import { listenForChatSoundGestures } from './chat-sounds';
 import { CrewProfileDialog } from './crew-profile';
@@ -707,13 +708,15 @@ function ChatReminder({ api, member, onDismiss, showActionsHint, dismissActionsH
   const [permission, setPermission] = useState(chatNotificationPermission);
   const [notificationDismissed, dismissNotification] = useReminderDismissal('chat-notifications', member, 7);
   const [bioDismissed, dismissBio] = useReminderDismissal('bio', member, 7);
+  const [sobrietyDismissed, dismissSobriety] = useReminderDismissal('sobriety', member, 7);
   const [installDismissed, dismissInstall] = useReminderDismissal('install', member, 1);
   const installEligible = useInstallReminder(api, member.id);
-  const eligible: ('notification' | 'bio' | 'actions' | 'install')[] = [];
+  const eligible: ('notification' | 'bio' | 'actions' | 'install' | 'sobriety')[] = [];
   if (!notificationDismissed && (permission === 'default' || permission === 'denied')) eligible.push('notification');
   if (!bioDismissed && !member.aboutMe.trim()) eligible.push('bio');
   if (showActionsHint && window.matchMedia('(hover: none), (pointer: coarse)').matches) eligible.push('actions');
   if (installEligible && !installDismissed) eligible.push('install');
+  if (!member.sobrietyDate && !sobrietyDismissed) eligible.push('sobriety');
   const selection = useRef<{ reminder: typeof eligible[number] | undefined } | null>(null);
   if (installEligible !== null && !selection.current?.reminder && eligible.length) selection.current = { reminder: eligible[Math.floor(Math.random() * eligible.length)] };
   const reminder = selection.current?.reminder;
@@ -730,6 +733,7 @@ function ChatReminder({ api, member, onDismiss, showActionsHint, dismissActionsH
 
   if (!reminder || !eligible.includes(reminder)) return null;
   if (reminder === 'install') return <InstallReminder onDismiss={() => { dismissInstall(); onDismiss(); }} />;
+  if (reminder === 'sobriety') return <SobrietyReminder onDismiss={() => { dismissSobriety(); onDismiss(); }} />;
   if (reminder === 'bio') {
     return <BioReminder onDismiss={() => { dismissBio(); onDismiss(); }} />;
   }

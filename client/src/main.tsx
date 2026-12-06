@@ -17,6 +17,7 @@ import { MyReminders, myRemindersPath } from './connection-reminders';
 import { crewCode, crewOpenSource, crewWelcome, StepContent } from './crew-information';
 import { CrewContact, CrewProfileActions, CrewProfileDetails, useCrewProfile } from './crew-profile';
 import { FreeTime } from './free-time';
+import { Help } from './help';
 import { Home } from './home';
 import { Expenses } from './expenses';
 import { MemberReminder } from './member-reminder';
@@ -141,6 +142,7 @@ function App() {
           <Route path="dm/:memberId" element={<ChatConversation />} />
         </Route>
         <Route path="/profile" element={<Profile />} />
+        <Route path="/help" element={<Crew section="help" />} />
         <Route path="/setup" element={<SetupWizard />} />
         <Route path="/admin" element={<Navigate to="/admin/invites" replace />} />
         <Route path="/admin/invites" element={<Admin section="invites" />} />
@@ -270,7 +272,8 @@ function TermsPrompt({ member, setMember }: Pick<AppContext, 'member' | 'setMemb
 function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMember' | 'api'>) {
   const { pathname, hash, key } = useLocation();
   const setup = Boolean(useMatch('/setup'));
-  const section = pathname.split('/')[1].toLowerCase() || 'home';
+  const help = Boolean(useMatch('/help'));
+  const section = help ? 'crew' : pathname.split('/')[1].toLowerCase() || 'home';
   const crew = useResource<CrewPerson[]>('/crew', api);
   const chat = useChatConnection({ member, setMember, api, crew }, !setup);
   const [betaDismissed, setBetaDismissed] = useState(true); // Keep the notice available for a future beta launch.
@@ -365,12 +368,15 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
   }, [pathname]);
 
   useEffect(() => {
-    if (pathname === '/profile' && hash === '#notifications') {
-      const heading = document.getElementById('notifications');
-      heading?.focus({ preventScroll: true });
-      heading?.scrollIntoView({ block: 'center' });
+    const target = pathname === '/profile' && hash === '#notifications' ? document.getElementById('notifications')
+      : help && hash ? document.getElementById(hash.slice(1)) : undefined;
+    if (!target || !main.current?.contains(target)) return;
+    if (help && target.tagName === 'SUMMARY' && target.parentElement instanceof HTMLDetailsElement) {
+      target.parentElement.open = true;
     }
-  }, [pathname, hash, key]);
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: help ? 'start' : 'center' });
+  }, [pathname, hash, key, help]);
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -413,7 +419,8 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
         setBetaDismissed(true);
         focusContent();
       }} />}
-      {!member.setupRequired && !member.setupOnNextOpen && <MemberReminder api={api} memberId={member.id} focusContent={focusContent} />}
+      {!member.setupRequired && !member.setupOnNextOpen && <MemberReminder api={api} memberId={member.id}
+        hasSobrietyDate={Boolean(member.sobrietyDate)} focusContent={focusContent} />}
       <TimeZonePrompt member={member} api={api} setMember={setMember} crew={crew} showSaveSuccess={showSaveSuccess}
         paused={member.setupRequired || member.setupOnNextOpen || Boolean(member.setupStep) || member.setupNamePending} />
       <NotificationPrompt api={api} memberId={member.id} paused={member.setupRequired || member.setupOnNextOpen ||
@@ -447,9 +454,10 @@ const crewInformation = {
   code: crewCode,
   'open-source': crewOpenSource,
 };
+const helpTitle = 'Help & FAQ';
 
-function Crew({ section }: { section?: keyof typeof crewInformation | 'reminders' }) {
-  const information = section && section !== 'reminders' && crewInformation[section];
+function Crew({ section }: { section?: keyof typeof crewInformation | 'reminders' | 'help' }) {
+  const information = section && section !== 'reminders' && section !== 'help' && crewInformation[section];
   const tabs = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const activeTab = tabs.current?.querySelector<HTMLAnchorElement>('[aria-current="page"]');
@@ -458,12 +466,15 @@ function Crew({ section }: { section?: keyof typeof crewInformation | 'reminders
 
   return (
     <>
-      <Intro title="Crew" summary="A familiar name when you feel like calling someone." />
+      <Intro title={section === 'help' ? helpTitle : 'Crew'} summary={section === 'help'
+        ? 'Find answers about your account, making plans, and staying in touch with the crew.'
+        : 'A familiar name when you feel like calling someone.'} />
       <nav className="subnav" aria-label="Crew sections" ref={tabs}
         onFocus={({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
         <NavLink to="/crew" end>The Crew</NavLink>
         <NavLink to={myRemindersPath}>My Reminders</NavLink>
         <NavLink to="/crew/about">{crewInformation.about.title}</NavLink>
+        <NavLink to="/help">{helpTitle}</NavLink>
         <NavLink to="/crew/code">{crewCode.title}</NavLink>
         <NavLink to="/crew/open-source">{crewOpenSource.title}</NavLink>
       </nav>
@@ -472,7 +483,7 @@ function Crew({ section }: { section?: keyof typeof crewInformation | 'reminders
           <h2 id="crew-information-heading" className="mb-3">{information.title}</h2>
           <StepContent data={information} nested cards={section === 'code' || section === 'open-source'} />
         </section>
-      ) : section === 'reminders' ? <MyReminders /> : <CrewDirectory />}
+      ) : section === 'reminders' ? <MyReminders /> : section === 'help' ? <Help /> : <CrewDirectory />}
     </>
   );
 }

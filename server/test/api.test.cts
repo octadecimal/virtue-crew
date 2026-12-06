@@ -419,6 +419,7 @@ test('chat attendance migration preserves existing system events and never sched
   }
   const upgraded = await new DataSource({ type: 'better-sqlite3', database: path, migrations }).initialize();
   try {
+    await upgraded.undoLastMigration(); // Sober date reminders
     await upgraded.undoLastMigration(); // Terms
     await upgraded.undoLastMigration(); // Home activity
     await upgraded.undoLastMigration(); // Virtual quick invites
@@ -1212,6 +1213,68 @@ test('admin reminders are validated, deduplicated, and acknowledged only by the 
   assert.equal((await call(`/admin/members/${id}`, { cookie: admin, method: 'PATCH', body: { active: false } })).status, 200);
   assert.deepEqual((await queue(id, 'notifications')).data, { queued: true });
   assert.equal((await read()).status, 401);
+});
+
+test('sober date reminder migration preserves queued reminders and recipient ownership', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-sober-reminders-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'crew.sqlite');
+  const legacy = await new DataSource({
+    type: 'better-sqlite3', database: path, migrationsRun: true,
+    migrations: Object.values(migrationTypes).filter(migration => Number(migration.name.slice(-13)) < 1760000000040),
+  }).initialize();
+  try {
+    await legacy.query("INSERT INTO members(username, display_name, password_hash) VALUES ('legacy', 'Legacy', '')");
+    await legacy.query("INSERT INTO member_reminders(id, member_id, kind) VALUES (7, 1, 'schedule'), (8, 1, 'notifications')");
+    await legacy.query("DELETE FROM member_reminders WHERE kind = 'schedule'");
+    await legacy.query("INSERT INTO member_reminders(id, member_id, kind) VALUES (21, 1, 'schedule')");
+    await legacy.query('DELETE FROM member_reminders WHERE id = 21');
+    await legacy.query("INSERT INTO member_reminders(id, member_id, kind) VALUES (7, 1, 'schedule')");
+  } finally {
+    await legacy.destroy();
+  }
+  const upgraded = await openDatabase(path);
+  try {
+    await upgraded.run(async db => {
+      assert.deepEqual(await db.query('SELECT * FROM member_reminders ORDER BY id'), [
+        { id: 7, member_id: 1, kind: 'schedule' }, { id: 8, member_id: 1, kind: 'notifications' },
+      ]);
+      const [added] = await db.query("INSERT INTO member_reminders(member_id, kind) VALUES (1, 'sobriety') RETURNING id");
+      assert.equal(added.id, 22);
+      await assert.rejects(db.query("INSERT INTO member_reminders(member_id, kind) VALUES (1, 'sobriety')"), /UNIQUE/);
+      await db.query('DELETE FROM members WHERE id = 1');
+      assert.deepEqual(await db.query('SELECT * FROM member_reminders'), []);
+    });
+  } finally {
+    await upgraded.onApplicationShutdown();
+  }
+});
+
+test('sober date reminders are private, deduplicated, and stop when a date is saved', async t => {
+  const { call, admin } = await fixture(t, { pausePush: true });
+  const peer = required((await register(call, await invite(call, admin), 'sober-reminder')).cookie);
+  const { id } = (await call('/me', { cookie: peer })).data;
+  const queue = (cookie: Session = admin) => call(`/admin/members/${id}/reminders`, {
+    method: 'POST', body: { kind: 'sobriety' }, cookie,
+  });
+  assert.equal((await queue(null)).status, 401);
+  assert.equal((await queue(peer)).status, 403);
+  assert.equal((await queue()).status, 200);
+  assert.deepEqual((await queue()).data, { queued: false });
+  const reminder = required((await call('/me/reminders', { cookie: peer })).data.reminder);
+  assert.equal(reminder.kind, 'sobriety');
+  assert.equal((await call(`/me/reminders/${reminder.id}`, { method: 'DELETE', cookie: admin })).status, 204);
+  assert.equal((await call('/me/reminders', { cookie: peer })).data.reminder?.id, reminder.id);
+  assert.equal((await call('/me', { method: 'PATCH', cookie: peer,
+    body: { sobrietyDate: '2020-01-01', showSobrietyDate: false } })).status, 200);
+  assert.deepEqual((await call('/me/reminders', { cookie: peer })).data, { reminder: null });
+  assert.deepEqual((await queue()).data, { queued: false });
+  const status = required((await call('/admin/members', { cookie: admin })).data.find(member => member.id === id));
+  assert.equal(status.hasSobrietyDate, true);
+  assert.equal('sobrietyDate' in status, false);
+  assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { sobrietyDate: null } })).status, 200);
+  assert.deepEqual((await call('/me/reminders', { cookie: peer })).data, { reminder: null });
+  assert.deepEqual((await queue()).data, { queued: true });
 });
 
 test('chat push addresses the DM recipient, groups a crew burst, and omits message text', async t => {
@@ -2963,7 +3026,7 @@ test('upgrading chat and released databases applies only their missing migration
   const seriesRelease = [...feedbackRelease, meetupSeries, meetupWelcome, seriesWelcomeNote];
   const seriesAndConnectionRelease = [...feedbackRelease, meetupSeries, meetupWelcome, connectionReminders, seriesWelcomeNote];
   const preVirtualQuickInvites = [...quickInviteRelease, meetupSeries, meetupWelcome, connectionReminders, seriesWelcomeNote, chatQuickInvites];
-  const current = [...preVirtualQuickInvites, 'VirtualQuickInvites1760000000037', 'HomeActivity1760000000038', 'MemberTerms1760000000039'];
+  const current = [...preVirtualQuickInvites, 'VirtualQuickInvites1760000000037', 'HomeActivity1760000000038', 'MemberTerms1760000000039', 'SoberDateReminders1760000000040'];
   const migrations = Object.values(migrationTypes);
   for (const [caseIndex, applied] of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -6222,6 +6285,7 @@ test('a pre-attendance server sees only normal messages and can insert after a p
     const migrated = await new DataSource({ type: 'better-sqlite3', database: path,
       migrations: Object.values(migrationTypes) }).initialize();
     try {
+      await migrated.undoLastMigration(); // Sober date reminders
       await migrated.undoLastMigration(); // Terms
       await migrated.undoLastMigration(); // Home activity
       await migrated.undoLastMigration(); // Virtual quick invites

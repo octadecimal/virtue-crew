@@ -141,7 +141,7 @@ export function SetupWizard() {
     if (body.homeTimeZone !== undefined) rememberTimeZoneChoice(updated);
     setMember(updated);
     if (nextStep) setStepIndex(stepIndex + 1);
-    else navigate('/chat', { replace: true });
+    else navigate('/', { replace: true });
   }
 
   return (
@@ -206,6 +206,10 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
       <main className="setup-wizard" aria-labelledby="setup-title" tabIndex={0}>
         <StepContent data={data} cards />
         {followUp && <p className="subtitle mt-4">{followUp}</p>}
+        {finished && <p className="mb-4 text-sm text-muted">
+          Questions? {pending ? 'Help & FAQ' : <Link to="/help" className="text-link">Help & FAQ</Link>} is always in Profile → Account.
+          If you open it now, use your browser or device’s Back button to return.
+        </p>}
         {step === 4 ? (
           <>
             {availability.error && <RequestError onRetry={availability.refresh}>{availability.error}</RequestError>}
