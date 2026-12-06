@@ -12,6 +12,7 @@ import { ChatNotices } from './chat';
 import { connectionReminders, reminderDueAt, reminderNote, requireReminderMember } from './connection-reminders';
 import { newToken, tokenHash } from './credentials';
 import { deleteDailyRooms } from './daily';
+import { displayNameKey, requireAvailableDisplayName } from './display-names';
 import { displayName, flag, id, object, trimmed } from './input';
 import { MeetupChanges, removeOrganizedMeetups } from './meetups';
 import { invalidateWelcome } from './meetup-welcome';
@@ -423,6 +424,9 @@ export class MemberController {
       const homeTimeZone = 'homeTimeZone' in body ? await saveAvailabilitySettings(db, member, body)
         : member.home_time_zone ?? legacyTimeZone;
       const display = 'displayName' in body ? displayName(body.displayName) : member.display_name;
+      if ('displayName' in body && (member.setup_name_pending || displayNameKey(display) !== displayNameKey(member.display_name))) {
+        await requireAvailableDisplayName(db, display, member.id);
+      }
       let setupStep = member.setup_step;
       if ('setupStep' in body) {
         const value = body.setupStep;
