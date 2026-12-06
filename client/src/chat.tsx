@@ -1776,7 +1776,8 @@ function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
       </div>
     </Link>
     {!invite.isOrganizer && <div className="mt-2 border-t border-border pt-1">
-      <Button variant={invite.interested ? 'quiet' : 'primary'} disabled={refreshing || action.pending} pending={action.pending}
+      <Button variant="rsvp-option" className="rsvp-yes quick-invite-interest" aria-pressed={invite.interested}
+        disabled={refreshing || action.pending} pending={action.pending}
         onClick={() => void action.run(async () => {
           try {
             await api(`${quickInviteEndpoint}/${invite.id}/interest`, { method: invite.interested ? 'DELETE' : 'PUT' });
@@ -1788,9 +1789,10 @@ function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
             throw error;
           }
         })}>
-        {invite.interested ? 'Withdraw' : 'I’m interested'}
+        <span className="size-3.5 shrink-0" aria-hidden="true">{invite.interested && <Check size={14} />}</span>
+        I’m interested
       </Button>
-      <Feedback action={action} />
+      <Feedback action={action} className={`mt-0 ${action.error ? '' : 'sr-only'}`} />
     </div>}
   </div>;
 }
