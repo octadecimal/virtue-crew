@@ -1,9 +1,10 @@
 import { useHookstate } from '@hookstate/core';
 import { currentTermsVersion } from '../../server/src/terms-version';
-import type { FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { request, requireJson, useAction, useResource } from './api';
 import { LegalFooter, PolicyLink } from './legal-footer';
+import { GoogleButton, googleHeaders, googleUnavailable, useGoogleConfig } from './google-auth';
 import type { Member, SetMember } from './app-types';
 import { signInDestination } from './navigation.ts';
 import { deviceTimeZone } from './time.ts';
@@ -37,14 +38,14 @@ export function LinkLanding({ kind, setMember }: { kind: LinkKind; setMember: Se
 const copy = {
   login: {
     title: 'Sign in',
-    summary: 'Use your Virtue Crew username and password.',
+    summary: 'Sign in to your Virtue Crew account.',
     button: 'Sign in',
     action: 'login',
     passwordHint: undefined,
   },
   invite: {
     title: 'Create your account',
-    summary: 'Welcome to the crew! Choose a username and password to sign in.',
+    summary: 'Welcome to the crew! Choose how you’ll sign in.',
     button: 'Agree and create account',
     action: 'register',
     passwordHint: 'Use at least 8 characters. Forget it later? No sweat. Ask a crew admin for a reset link.',
@@ -61,30 +62,58 @@ const copy = {
 function Credentials({ kind, token, setMember, params }: { kind: LinkKind | 'login'; token?: string; setMember: SetMember; params?: URLSearchParams }) {
   const form = useHookstate({ username: '', password: '' });
   const action = useAction();
+  const googleAction = useAction();
   const navigate = useNavigate();
   const { title, summary, button, action: actionPath, passwordHint } = copy[kind];
   const login = kind === 'login';
+  const config = useGoogleConfig(kind !== 'reset');
+  const clientId = config.data?.clientId;
+  const [acceptGoogleTerms, setAcceptGoogleTerms] = useState(false);
+
+  async function signIn(path: string, body: object, headers?: Record<string, string>) {
+    await request(path, { method: 'POST', body, headers });
+    const member = requireJson(await request<Member>('/me'));
+    setMember(member, { signedIn: true });
+    navigate(signInDestination(params, member), { replace: true });
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    action.run(async () => {
-      const body = {
-        password: form.password.get(),
-        ...(kind === 'invite' ? { homeTimeZone: deviceTimeZone(), termsVersion: currentTermsVersion } : { deviceTimeZone: deviceTimeZone() }),
-        ...(kind !== 'reset' && { username: form.username.get().trim() }),
-        ...(!login && { token }),
-      };
-      await request(`/auth/${actionPath}`, { method: 'POST', body });
-      const member = requireJson(await request<Member>('/me'));
-      setMember(member, { signedIn: true });
-      navigate(signInDestination(params, member), { replace: true });
-    });
+    if (googleAction.pending) return;
+    googleAction.clear();
+    void action.run(() => signIn(`/auth/${actionPath}`, {
+      password: form.password.get(),
+      ...(kind === 'invite' ? { homeTimeZone: deviceTimeZone(), termsVersion: currentTermsVersion } : { deviceTimeZone: deviceTimeZone() }),
+      ...(kind !== 'reset' && { username: form.username.get().trim() }),
+      ...(!login && { token }),
+    }));
   }
 
   return (
     <main className="auth-page">
       <Brand />
       <Intro title={title} summary={summary} />
+      {kind !== 'reset' && <div className="mb-4 grid gap-3">
+        {clientId ? <>
+          {!login && <label className="flex items-start gap-2 text-sm text-muted">
+            <input type="checkbox" className="mt-1" checked={acceptGoogleTerms} disabled={action.pending || googleAction.pending}
+              onChange={event => setAcceptGoogleTerms(event.target.checked)} />
+            <span>I accept the <PolicyLink path="/terms" separate>Terms of service</PolicyLink> and want to create an account with Google.</span>
+          </label>}
+          <GoogleButton clientId={clientId} intent={login ? { action: 'login' } : { action: 'register', token: token! }}
+            enabled={login || acceptGoogleTerms} disabled={action.pending}
+            onCredential={credential => {
+              action.clear();
+              return googleAction.run(() => signIn(login ? '/auth/google/login' : '/auth/google/register', {
+                credential,
+                ...(login ? { deviceTimeZone: deviceTimeZone() } : { token, termsVersion: currentTermsVersion, homeTimeZone: deviceTimeZone() }),
+              }, googleHeaders));
+            }} />
+          <Feedback action={googleAction} className="empty:mt-0 empty:min-h-0" />
+          <div className="flex items-center gap-3 text-sm text-muted before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">or</div>
+        </> : config.error ? <RequestError onRetry={config.refresh}>{config.error}</RequestError>
+          : config.data && <p className="hint">{googleUnavailable}</p>}
+      </div>}
       <form className="grid gap-4" onSubmit={submit}>
         {kind !== 'reset' && <Field label="Username" name="username" autoComplete="username"
           autoCapitalize="none" spellCheck={false} required minLength={3} maxLength={32}
@@ -96,7 +125,7 @@ function Credentials({ kind, token, setMember, params }: { kind: LinkKind | 'log
           hint={passwordHint}
           value={form.password.get()} onChange={(event) => form.password.set(event.target.value)} />
         {kind === 'invite' && <p className="text-sm text-muted">By selecting Agree and create account, you accept the <PolicyLink path="/terms" separate>Terms of service</PolicyLink>. Read our <PolicyLink path="/privacy" separate>Privacy policy</PolicyLink>.</p>}
-        <Button type="submit" disabled={action.pending} pending={action.pending}>{button}</Button>
+        <Button type="submit" disabled={action.pending || googleAction.pending} pending={action.pending}>{button}</Button>
       </form>
       <Feedback action={action} />
       {login

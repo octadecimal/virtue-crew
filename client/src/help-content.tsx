@@ -153,8 +153,12 @@ export const topics: { id: string; title: string; questions: [id: string, questi
         On iPhone or iPad, open Virtue Crew from its Home Screen icon. If you’ve signed out, sign back in and check your settings on that device.
       </>],
       ['sign-in-and-invitations', 'What if I can’t sign in or my invitation doesn’t work?', <>
-        Ask a crew admin for a password reset link or a new invitation. An invitation can be used once and expires after seven days.
-        Sign in with the username you chose when you registered.
+        Sign in with your username and password or the Google account you connected. If you lose access, ask a crew admin for a password reset link to recover your existing account.
+        New members need an invitation. An invitation can be used once and expires after seven days.
+      </>],
+      ['connect-google', 'How do I connect Google to my existing account?', <>
+        Sign in to Virtue Crew and open <HelpLink to="/profile#account">Profile → Account</HelpLink>. Enter your current password, choose your Google account,
+        then select <strong>Connect Google</strong>. Your profile, crew history, and password sign-in stay with the same account.
       </>],
       ['more-help', 'Where can I get more help?', <>
         You can find this page under <strong>Crew → Help</strong> or <HelpLink to="/profile#account">Profile → Account</HelpLink>.

@@ -9,6 +9,7 @@ import type { AppContext, ContactAudience, CrewMember, Member } from './app-type
 import { isAndroid } from './native';
 import { LegalFooter } from './legal-footer';
 import { DeleteAccount } from './delete-account';
+import { GoogleAccount } from './google-account';
 import { revealNavigationLink } from './navigation';
 import { clearDeviceNotifications, NotificationSettings, useNotifications } from './notifications';
 import { photoPrefix, photoTypes, preparePhoto } from './profile-photo.ts';
@@ -249,6 +250,7 @@ export function Profile() {
             </h2>
             <p className="mt-2">Find answers about meetups, free time, chat, and your settings.</p>
           </section>
+          <GoogleAccount key={member.id} member={member} setMember={setMember} showSaveSuccess={showSaveSuccess} />
           <section className="panel">
             <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-foreground"><LogOut aria-hidden="true" className="size-4 text-primary" />Sign out</h2>
             <div className="grid gap-3">
@@ -278,10 +280,10 @@ export function Profile() {
           <section className="panel grid gap-3">
             <h2 className="flex items-center gap-2 text-base font-semibold text-foreground"><Trash2 aria-hidden="true" className="size-4 text-error" />Delete account</h2>
             <div>
-              <p id="profile-delete-description">Your account and associated data will be deleted. You’ll review the details and confirm with your password.</p>
+              <p id="profile-delete-description">Your account and associated data will be deleted. You’ll review the details and confirm {member.googleLinked && !member.hasPassword ? 'with your connected Google account' : 'with your password'}.</p>
               <p id="profile-delete-warning" className="mt-1 text-[11px] font-semibold text-error">WARNING: Deleting your account is permanent and cannot be undone.</p>
             </div>
-            <DeleteAccount memberId={member.id} action={deletion} trigger={<Button variant="danger-quiet" disabled={photoBusy || notifications.action.pending}
+            <DeleteAccount member={member} action={deletion} trigger={<Button variant="danger-quiet" disabled={photoBusy || notifications.action.pending}
               aria-describedby="profile-delete-description profile-delete-warning">Delete my account</Button>} />
           </section>
         </footer>}

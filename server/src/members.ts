@@ -8,6 +8,7 @@ import { moderationReason, recordActivity, removalReason, searchActivity } from 
 import { currentTermsVersion } from './terms-version';
 import { activeAvailability, availableMembers, parseWeekly, parseWindows, partitionWeeklyRules, pruneAvailabilityExceptions } from './availability';
 import { Accounts, cookieName, cookieOptions, type ContactAudience, type LinkKind, type Member } from './auth';
+import { invalidGoogleProof } from './google-auth';
 import { ChatNotices } from './chat';
 import { connectionReminders, reminderDueAt, reminderNote, requireReminderMember } from './connection-reminders';
 import { newToken, tokenHash } from './credentials';
@@ -138,6 +139,9 @@ async function profile(db: EntityManager, member: Member) {
   return {
     id: member.id,
     username: member.username,
+    hasPassword: Boolean(member.password_hash) || isOperatorManaged(member),
+    googleLinked: Boolean(member.google_sub),
+    operatorManaged: isOperatorManaged(member),
     displayName: member.display_name,
     photoUrl: photoUrl(member.id, photo?.version ?? null),
     phone: displayPhone(member.phone),
@@ -284,14 +288,21 @@ export class MemberController {
   @HttpCode(204)
   async deleteSelf(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() raw: unknown) {
     const body = object(raw);
-    if (Object.keys(body).some(field => field !== 'currentPassword' && field !== 'memberId')) throw new BadRequestException('Unknown deletion field.');
+    if (Object.keys(body).some(field => !['currentPassword', 'memberId', 'credential'].includes(field))) throw new BadRequestException('Unknown deletion field.');
     if (body.memberId !== undefined && (typeof body.memberId !== 'number' || !Number.isSafeInteger(body.memberId) || body.memberId < 1)) throw new BadRequestException('Invalid ID.');
     const candidate = await this.accounts.asMember(request, async (_db, member) => member, { allowUnaccepted: true });
     if (body.memberId !== undefined && body.memberId !== candidate.id) throw new ConflictException('Your signed-in account changed. Reload and try again.');
     if (isOperatorManaged(candidate)) throw new ForbiddenException('Operator-managed accounts cannot be deleted here.');
-    await this.accounts.verifyDatabasePassword(request, body.currentPassword, candidate.password_hash);
+    const googleOnly = !candidate.password_hash && candidate.google_sub !== null;
+    if (googleOnly) {
+      const sub = await this.accounts.memberGoogleProof(request, 'delete', candidate, body);
+      if (sub !== candidate.google_sub) throw invalidGoogleProof();
+    } else {
+      await this.accounts.verifyDatabasePassword(request, body.currentPassword, candidate.password_hash);
+    }
     const { removedMeetups, inviteRooms, changedMeetups } = await this.accounts.asMember(request, async (db, member) => {
-      if (member.id !== candidate.id || (body.memberId !== undefined && body.memberId !== member.id) || member.password_hash !== candidate.password_hash || isOperatorManaged(member)) {
+      if (member.id !== candidate.id || member.password_hash !== candidate.password_hash ||
+          (googleOnly && member.google_sub !== candidate.google_sub) || isOperatorManaged(member)) {
         throw new ForbiddenException('Your account changed. Try again.');
       }
       return deleteAccount(db, member.id, member.id, 'account_request');

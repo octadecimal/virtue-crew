@@ -1,6 +1,6 @@
 import { useHookstate, type State } from '@hookstate/core';
 import { useEffect, useReducer, useState } from 'react';
-import { isAndroid, NativeSession, urls } from './native';
+import { isAndroid, NativeGoogle, NativeSession, urls } from './native';
 import { clearNativeNotifications } from './native-notifications';
 
 export type RequestOptions = Omit<RequestInit, 'body' | 'headers'> & {
@@ -39,7 +39,8 @@ export function requestError(error: unknown) {
 }
 
 export const sessionChangeKey = 'virtue-crew:session-change';
-const sessionWrites = new Set(['/auth/login', '/auth/register', '/auth/reset', '/auth/logout', '/admin/database/reset']);
+const sessionWrites = new Set(['/auth/login', '/auth/register', '/auth/reset', '/auth/logout',
+  '/auth/google/login', '/auth/google/register', '/admin/database/reset']);
 
 export async function request<T = unknown>(path: string, options: RequestOptions = {}): Promise<T | null> {
   const changesSession = (options.method === 'POST' && sessionWrites.has(path)) || (options.method === 'DELETE' && path === '/me');
@@ -63,6 +64,9 @@ async function sendRequest<T>(path: string, { body, headers, ...options }: Reque
     throw Object.assign(new Error(message || 'Something went wrong. Try again.'), { status: response.status, code: failure?.code });
   }
   if (changesSession) {
+    if (isAndroid && (path === '/auth/logout' || path === '/me')) {
+      void NativeGoogle.clearState().catch(() => {});
+    }
     if (isAndroid) await NativeSession.flush().catch(() => {
       // Authentication still works in the current WebView if its cookie store cannot be flushed.
     });
