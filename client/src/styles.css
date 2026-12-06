@@ -1808,6 +1808,34 @@
   }
 }
 
+@media (min-width: 1201px) {
+  .header-brand, .header-brand .brand {
+    align-items: baseline;
+  }
+
+  .header-brand .brand-mark {
+    align-self: center;
+  }
+
+  .header-version {
+    /* Keep the larger hit area from shifting the baseline-aligned brand row. */
+    margin-block: -.5rem;
+  }
+
+  .primary-nav a {
+    border-bottom-width: 0;
+  }
+
+  .primary-nav a > span:first-child, .tagline {
+    /* Align the smaller text optically with the brand's baseline. */
+    transform: translateY(3px);
+  }
+
+  .primary-nav a[aria-current] {
+    @apply shadow-[inset_0_-2px_0] shadow-primary;
+  }
+}
+
 @media (min-width: 760px) {
   body {
     --shell-zoom: 1.5;
@@ -2107,3 +2135,12 @@
 .chat-photo-viewer::backdrop { background: rgba(0, 0, 0, .85); }
 .chat-photo-viewer img { max-width: 90vw; max-height: 90dvh; width: auto; height: auto; object-fit: contain; }
 .chat-photo-close { position: fixed; top: .5rem; right: .5rem; color: white; padding: .5rem; }
+.has-photo-details[open] { flex-direction: column; gap: .75rem; padding: 3rem 1rem 1rem; }
+.has-photo-details img { max-height: 68dvh; min-height: 0; }
+.photo-viewer-details { @apply overflow-auto rounded-xl bg-card p-3; max-width: min(100%, 40rem); }
+.meetup-photo-tile { @apply min-w-0 overflow-hidden rounded-xl border border-border bg-background; }
+.meetup-photo-action { @apply size-[44px] enabled:hover:bg-transparent focus-visible:text-foreground; }
+.meetup-photo-remove { @apply enabled:hover:text-error focus-visible:text-error; }
+.meetup-photo-thumbnail { @apply block w-full bg-card; }
+.meetup-photo-thumbnail:focus-visible { outline-offset: -3px; }
+.meetup-photo-thumbnail img { display: block; width: 100%; aspect-ratio: 2 / 1; object-fit: contain; }

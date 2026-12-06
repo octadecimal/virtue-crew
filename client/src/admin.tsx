@@ -78,8 +78,17 @@ export function Admin({ section }: { section: AdminSectionName }) {
 type ReportSummary = {
   id: number; reporterName: string; senderName: string; isDirect: number; announcement: number;
   sentAt: number; submittedAt: number; resolvedAt: number | null;
+  sourceType: 'message' | 'meetup_photo'; meetupTitle: string | null;
 };
-type ReportDetail = ReportSummary & { body: string; reason: string; hasPhoto: number };
+type ReportDetail = ReportSummary & {
+  body: string; reason: string; hasPhoto: number; sourceId: number; meetupId: number | null; sourceRemoved: number;
+  sharedMeetupPhoto?: { photoId: number; meetupId: number | null };
+};
+
+function reportSource(item: ReportSummary) {
+  return item.sourceType === 'meetup_photo' ? 'Meetup photo'
+    : item.isDirect ? 'Private Message' : item.announcement ? 'Announcement' : 'Crew Chat Message';
+}
 
 function Reports() {
   const { api, showSaveSuccess } = useOutletContext<AppContext>();
@@ -90,13 +99,19 @@ function Reports() {
   const reports = useResource<ReportSummary[]>(`/admin/reports?status=${status}${before ? `&before=${before}` : ''}`, api);
   const report = useResource<ReportDetail>(selected === null ? null : `/admin/reports/${selected}`, api);
   const action = useAction();
+  const removal = useAction();
+  const pending = action.pending || removal.pending;
   const lastReport = reports.data?.length === 50 ? reports.data.at(-1) : undefined;
   const current = report.error ? null : report.data;
+  const meetupPhoto = current?.sourceType === 'meetup_photo';
+  const reportPhoto = meetupPhoto ? {
+    meetupId: current.meetupId, photoId: current.sourceId, removed: Boolean(current.sourceRemoved),
+  } : current?.sharedMeetupPhoto && { ...current.sharedMeetupPhoto, removed: current.sharedMeetupPhoto.meetupId === null };
   return <section className="panel mt-4" aria-labelledby="reports-heading">
-    <h2 id="reports-heading">Message Reports</h2>
+    <h2 id="reports-heading">Reports</h2>
     <div className="mt-2 flex gap-2" aria-label="Report status" role="group">
-      {(['open', 'resolved'] as const).map(option => <Button key={option} variant="quiet" aria-pressed={status === option}
-        onClick={() => { setStatus(option); setCursors([]); setSelected(null); action.clear(); }}>
+      {(['open', 'resolved'] as const).map(option => <Button key={option} variant="quiet" aria-pressed={status === option} disabled={pending}
+        onClick={() => { setStatus(option); setCursors([]); setSelected(null); action.clear(); removal.clear(); }}>
         {option === 'open' ? 'Open' : 'Resolved'}
       </Button>)}
     </div>
@@ -104,33 +119,50 @@ function Reports() {
       : !reports.data ? <Loading />
       : reports.data.length ? <ul className="mt-2 space-y-1">
         {reports.data.map(item => <li key={item.id}>
-          <Button variant="quiet" aria-pressed={selected === item.id} onClick={() => { setSelected(item.id); action.clear(); }}>
-            {item.senderName} · {localTimestamp(new Date(item.submittedAt))}
+          <Button variant="quiet" aria-pressed={selected === item.id} disabled={pending}
+            onClick={() => { setSelected(item.id); action.clear(); removal.clear(); }}>
+            {reportSource(item)} · {item.senderName} · {localTimestamp(new Date(item.submittedAt))}
           </Button>
         </li>)}
       </ul> : <p className="hint">No {status} reports on this page.</p>}
     <div className="flex gap-2">
-      {before && <Button variant="quiet" onClick={() => { setCursors(cursors.slice(0, -1)); setSelected(null); }}>Newer Reports</Button>}
-      {lastReport && <Button variant="quiet" onClick={() => { setCursors([...cursors, lastReport.id]); setSelected(null); }}>Older Reports</Button>}
+      {before && <Button variant="quiet" disabled={pending} onClick={() => { setCursors(cursors.slice(0, -1)); setSelected(null); removal.clear(); }}>Newer Reports</Button>}
+      {lastReport && <Button variant="quiet" disabled={pending} onClick={() => { setCursors([...cursors, lastReport.id]); setSelected(null); removal.clear(); }}>Older Reports</Button>}
     </div>
     {report.error && <RequestError onRetry={report.refresh}>{report.error}</RequestError>}
     {selected !== null && !current && !report.error && <Loading />}
     {current && <article className="mt-4 space-y-2 border-t border-border pt-4">
-      <h3>{current.isDirect ? 'Private Message' : current.announcement ? 'Announcement' : 'Crew Chat Message'}</h3>
-      <p>Sent by {current.senderName} · {localTimestamp(new Date(current.sentAt))}</p>
+      {meetupPhoto && <p className="eyebrow">Meetup photo</p>}
+      <h3>{meetupPhoto ? current.meetupTitle : reportSource(current)}</h3>
+      <p>{meetupPhoto ? 'Uploaded' : 'Sent'} by {current.senderName} · {localTimestamp(new Date(current.sentAt))}</p>
       <p>Reported by {current.reporterName} · {localTimestamp(new Date(current.submittedAt))}</p>
       {current.body && <blockquote className="chat-message-excerpt" dir="auto">{current.body}</blockquote>}
       {current.hasPhoto ? <img className="max-h-80 max-w-full rounded" crossOrigin={isAndroid ? 'use-credentials' : undefined}
         src={urls.photo(`/api/admin/reports/${current.id}/photo`)}
-        alt="Photo attached to the reported message" /> : null}
+        alt={reportPhoto ? 'Reported meetup photo' : 'Photo attached to the reported message'} /> : null}
       {current.reason && <div><h4>Reason</h4><p className="whitespace-pre-wrap break-words" dir="auto">{current.reason}</p></div>}
-      {current.resolvedAt === null ? <Button variant="quiet" disabled={action.pending} pending={action.pending}
-        onClick={() => action.run(async () => {
-          await api(`/admin/reports/${current.id}`, { method: 'PATCH' });
-          setSelected(value => value === current.id ? null : value);
-          reports.refresh();
-          showSaveSuccess('Report resolved.');
-        })}>Resolve</Button> : <p>Resolved · {localTimestamp(new Date(current.resolvedAt))}</p>}
+      {reportPhoto?.removed && <p>Photo removed</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        {current.resolvedAt === null ? <Button variant="quiet" disabled={pending || report.refreshing} pending={action.pending}
+          onClick={() => action.run(async () => {
+            await api(`/admin/reports/${current.id}`, { method: 'PATCH' });
+            setSelected(value => value === current.id ? null : value);
+            reports.refresh();
+            showSaveSuccess('Report resolved.');
+          })}>{meetupPhoto ? 'Resolve report' : 'Resolve'}</Button> : <p>Resolved · {localTimestamp(new Date(current.resolvedAt))}</p>}
+        {reportPhoto && !reportPhoto.removed && <ConfirmModeration title="Remove photo?" reasonLabel="Removal reason"
+          action={removal} disabled={action.pending || report.refreshing} variant="danger-quiet" confirmVariant="danger" confirmLabel="Remove photo"
+          description="Remove this photo from the meetup for everyone? The report and its evidence stay available until the original expiry."
+          onConfirm={reason => removal.run(async () => {
+            try {
+              await api(`/meetups/${reportPhoto.meetupId}/photos/${reportPhoto.photoId}`, { method: 'DELETE', body: { reason } });
+              showSaveSuccess('Photo removed.');
+            } finally {
+              report.refresh();
+            }
+          })}>Remove photo…</ConfirmModeration>}
+      </div>
+      {removal.error && <p className="text-error" role="alert">{removal.error}</p>}
     </article>}
     <Feedback action={action} />
   </section>;
@@ -212,7 +244,7 @@ function DatabaseAction({ disabled, scenario, onCleanup }: { disabled?: boolean;
   const description = onCleanup
     ? 'This removes tracked Crew demo data and keeps other crew data. You’ll stay signed in. For older demos, use Reset database only if all crew data can be deleted.'
     : scenario
-      ? `This permanently deletes all members except dylanh, clears all availability, meetups, chat history, message reports, links and sessions, and loads ${scenario.title}. Sign back in as dylanh or as a demo member.`
+      ? `This permanently deletes all members except dylanh, clears all availability, meetups and shared photos, chat history, reports, links and sessions, and loads ${scenario.title}. Sign back in as dylanh or as a demo member.`
       : 'This permanently deletes all crew data and sessions. Sign back in as dylanh with your current password.';
 
   function changeOpen(next: boolean) {
@@ -725,7 +757,7 @@ function MemberActions({ generate, generating, pendingLink, onDeleted }: {
                           <ConfirmModeration title={`Permanently delete @${person.username}?`} action={action}
                             pending={action.pending && pendingMemberAction === `${person.id}:delete`}
                             variant="danger-quiet" confirmVariant="danger" confirmLabel="Permanently delete account" disabled={generating}
-                            description={`This removes ${person.displayName}’s account, profile, group messages, direct conversations, availability, RSVPs, and access links. Meetups ${person.displayName} organized will also be deleted, including everyone’s responses. This cannot be undone.`}
+                            description={`This removes ${person.displayName}’s account, profile, group messages, direct conversations, availability, RSVPs, access links, and uploaded meetup photos. Meetups ${person.displayName} organized will also be deleted, including everyone’s responses and photos. Report evidence stays available for 90 days after submission. This cannot be undone.`}
                             onConfirm={reason => remove(person.id, reason)}>
                             <Trash2 size={16} aria-hidden="true" /> Delete account…
                           </ConfirmModeration>

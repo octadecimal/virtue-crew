@@ -42,9 +42,9 @@ export function AccountDeletion() {
         </section>
         <section className="space-y-2">
           <h2>What happens to your data</h2>
-          <p>Deletion removes your profile, availability, RSVPs, sign-in sessions, notification registrations, account access links, and your Crew Chat messages and announcements from the live database. It also removes direct conversations you participated in for both people and removes meetups you organized along with their RSVPs.</p>
+          <p>Deletion removes your profile, availability, RSVPs, sign-in sessions, notification registrations, account access links, and your Crew Chat messages, announcements, and meetup photo uploads from the live database. It also removes direct conversations you participated in for both people and removes meetups you organized, including everyone’s RSVPs and photos.</p>
           <p>Existing activity log entries, including recorded display names and the deletion itself, remain until each entry’s 90-day retention period ends. Earlier backups may still contain copies of deleted data.</p>
-          <p>Submitted message reports and their evidence remain available to crew administrators for 90 days after submission.</p>
+          <p>Submitted reports and their evidence remain available to crew administrators for 90 days after submission.</p>
         </section>
       </div>
     </article>

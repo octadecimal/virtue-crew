@@ -197,9 +197,11 @@ async function deleteAccount(db: EntityManager, targetId: number, actorId: numbe
     WHERE organizer_id = ? AND canceled_at IS NULL AND expires_at > ? AND daily_room_name IS NOT NULL
   `, [targetId, Date.now()]);
   const welcomeChanges = await invalidateWelcome(db, { memberId: targetId, deleting: true }, { actorId: targetId });
+  const photoChanges = await db.query<{ id: number }[]>(
+    'SELECT DISTINCT meetup_id AS id FROM meetup_photos WHERE uploader_id = ? AND removed_at IS NULL', [targetId]);
   await db.query('DELETE FROM members WHERE id = ?', [targetId]);
   await recordActivity(db, { type: 'deleted', accountId: targetId, actorId, reason });
-  return { removedMeetups, inviteRooms, welcomeChanges };
+  return { removedMeetups, inviteRooms, changedMeetups: [...new Set([...welcomeChanges, ...photoChanges.map(photo => photo.id)])] };
 }
 
 function displayPhone(phone: string) {
@@ -288,13 +290,13 @@ export class MemberController {
     if (body.memberId !== undefined && body.memberId !== candidate.id) throw new ConflictException('Your signed-in account changed. Reload and try again.');
     if (isOperatorManaged(candidate)) throw new ForbiddenException('Operator-managed accounts cannot be deleted here.');
     await this.accounts.verifyDatabasePassword(request, body.currentPassword, candidate.password_hash);
-    const { removedMeetups, inviteRooms, welcomeChanges } = await this.accounts.asMember(request, async (db, member) => {
+    const { removedMeetups, inviteRooms, changedMeetups } = await this.accounts.asMember(request, async (db, member) => {
       if (member.id !== candidate.id || (body.memberId !== undefined && body.memberId !== member.id) || member.password_hash !== candidate.password_hash || isOperatorManaged(member)) {
         throw new ForbiddenException('Your account changed. Try again.');
       }
       return deleteAccount(db, member.id, member.id, 'account_request');
     }, { transaction: true, allowUnaccepted: true });
-    for (const meetupId of [...welcomeChanges, ...removedMeetups.map(meetup => meetup.id)]) this.meetupChanges.emit('change', meetupId);
+    for (const meetupId of [...changedMeetups, ...removedMeetups.map(meetup => meetup.id)]) this.meetupChanges.emit('change', meetupId);
     response.clearCookie(cookieName, cookieOptions(request));
     await Promise.all([this.chatNotices.publishMemberDeletion(), deleteDailyRooms([...removedMeetups, ...inviteRooms])]);
   }
@@ -920,7 +922,7 @@ export class AdminController {
   @Delete('members/:id')
   @HttpCode(204)
   async deleteMember(@Req() request: Request, @Param('id') memberId: string, @Body() raw: unknown) {
-    const { removedMeetups, inviteRooms, welcomeChanges } = await this.accounts.asMember(request, async (db, actor) => {
+    const { removedMeetups, inviteRooms, changedMeetups } = await this.accounts.asMember(request, async (db, actor) => {
       const targetId = id(memberId);
       const [member] = await db.query<Member[]>('SELECT * FROM members WHERE id = ?', [targetId]);
       if (!member) throw new NotFoundException('Member not found.');
@@ -931,7 +933,7 @@ export class AdminController {
 
       return deleteAccount(db, targetId, actor.id, reason);
     }, { root: true, transaction: true });
-    for (const meetupId of [...welcomeChanges, ...removedMeetups.map(meetup => meetup.id)]) this.meetupChanges.emit('change', meetupId);
+    for (const meetupId of [...changedMeetups, ...removedMeetups.map(meetup => meetup.id)]) this.meetupChanges.emit('change', meetupId);
     await Promise.all([this.chatNotices.publishMemberDeletion(), deleteDailyRooms([...removedMeetups, ...inviteRooms])]);
   }
 

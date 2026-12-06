@@ -19,7 +19,7 @@ export function DeleteAccount({ action, trigger, memberId }: { action: ReturnTyp
       <AlertDialog.Overlay className="dialog-overlay" />
       <AlertDialog.Content ref={viewportRef} className="dialog form-dialog" onEscapeKeyDown={(event) => { if (action.pending) event.preventDefault(); }}>
         <AlertDialog.Title asChild><h2>Delete my account?</h2></AlertDialog.Title>
-        <AlertDialog.Description className="subtitle">This cannot be undone. Your profile, availability, RSVPs, access links, sessions, notifications, Crew Chat messages, and announcements will be deleted. Meetups you organized and their RSVPs will be deleted. Your entire direct conversations, including the other person's messages, will be deleted for both people. Recent activity log entries remain for up to 90 days, and earlier backups may retain copies.</AlertDialog.Description>
+        <AlertDialog.Description className="subtitle">This cannot be undone. Your profile, availability, RSVPs, access links, sessions, notifications, Crew Chat messages, announcements, and meetup photo uploads will be deleted. Meetups you organized will be deleted, including everyone’s RSVPs and photos. Your entire direct conversations, including the other person's messages, will be deleted for both people. Recent activity log entries and report evidence can remain for up to 90 days, and earlier backups may retain copies.</AlertDialog.Description>
         <form onSubmit={(event) => {
           event.preventDefault();
           void action.run(async () => {
