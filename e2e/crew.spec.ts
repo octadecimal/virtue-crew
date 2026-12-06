@@ -2718,6 +2718,19 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   await expect(page.getByRole('group', { name: `Reply to ${title}` })).toHaveCount(0);
   const tallyName = `RSVP totals for ${title}`;
   const totals = page.getByRole('group', { name: tallyName });
+  const expectBalancedFooter = async (group: Locator) => {
+    const gapDifference = await group.evaluate(row => {
+      const footer = row.parentElement!;
+      const card = footer.parentElement!;
+      const bounds = row.getBoundingClientRect();
+      const topBorder = parseFloat(getComputedStyle(footer).borderTopWidth) * footer.currentCSSZoom;
+      const bottomBorder = parseFloat(getComputedStyle(card).borderBottomWidth) * card.currentCSSZoom;
+      const above = bounds.top - footer.getBoundingClientRect().top - topBorder;
+      const below = card.getBoundingClientRect().bottom - bottomBorder - bounds.bottom;
+      return Math.abs(above - below);
+    });
+    expect(gapDifference).toBeLessThan(1);
+  };
   const expectTotals = async (yes: number, maybe: number, no: number) => {
     await expect(totals).toHaveCount(2);
     for (const group of [totals.first(), totals.last()]) {
@@ -2738,6 +2751,7 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   expect(maybeTotal.y).toBeCloseTo(yesTotal.y, 0);
   expect(noTotal.y).toBeCloseTo(yesTotal.y, 0);
   await expect(totalCells.first()).toHaveCSS('height', '28px');
+  await expectBalancedFooter(totals.last());
 
   const member = await peer.newPage();
   await member.goto(`${origin}/chat`);
@@ -2769,11 +2783,7 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   expect(maybe.y).toBeCloseTo(yes.y, 0);
   expect(no.y).toBeCloseTo(yes.y, 0);
   expect(yes.height).toBe(28);
-  const replyPadding = await replies.last().locator('..').evaluate(node => ({
-    padding: parseFloat(getComputedStyle(node).paddingTop),
-    rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
-  }));
-  expect(replyPadding.padding).toBe(replyPadding.rem / 4);
+  await expectBalancedFooter(replies.last());
   const expectMemberTotals = async (yes: number, maybe: number, no: number) => {
     for (const share of [0, 1]) {
       for (const [index, count] of [yes, maybe, no].entries()) {
