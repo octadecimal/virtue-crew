@@ -1183,7 +1183,8 @@ test('Anyone free requires membership and creates an active invitation', async t
   const now = Date.now();
   const body = { clientId: 'first', title: ' Coffee? ', startsAt: now + minute, location: ' Cafe ' };
   for (const invalid of [
-    { title: ' ' }, { title: 'x'.repeat(121) }, { location: 42 }, { location: 'x'.repeat(121) },
+    { title: ' ' }, { title: 'x'.repeat(121) }, { location: 42 }, { location: 'x'.repeat(201) },
+    { locationAddress: 42 }, { locationAddress: 'x'.repeat(201) },
     { startsAt: now }, { startsAt: now + day + 1 }, { startsAt: 'soon' }, { clientId: 'invalid id' },
   ]) assert.equal((await post({ ...body, ...invalid })).status, 400);
   const race = await Promise.all([post(body), post({ ...body, clientId: 'other' })]);
@@ -1226,7 +1227,7 @@ test('Anyone free requires membership and creates an active invitation', async t
   };
   assert.deepEqual(await roster(), {
     id: created.data.id, status: 'active', title: 'Coffee?', location: 'Cafe', startsAt: body.startsAt,
-    meetupType: 'inPerson', expiresAt: body.startsAt,
+    locationAddress: null, meetupType: 'inPerson', expiresAt: body.startsAt,
     organizer: { id: 2, displayName: 'Coffee Host' }, isOrganizer: true, canManage: true,
     interested: false, interestCount: 2, roster: [{ id: 4, displayName: 'Visible Member' }],
   });
@@ -1326,17 +1327,19 @@ test('virtual quick invites stay shareable and issue private join links through 
     return new Response(null, { status: 204 });
   });
 
-  const first = { title: 'Crew call', meetupType: 'virtual', startsAt: now + 20 * minute, location: null as string | null };
+  const first = { title: 'Crew call', meetupType: 'virtual', startsAt: now + 20 * minute,
+    location: null as string | null, locationAddress: null as string | null };
   const create = (clientId: string, fields = first) => call('/spontaneous', {
     method: 'POST', cookie: host, body: { ...fields, clientId },
   });
   assert.equal((await create('invalid', { ...first, meetupType: 'elsewhere' })).status, 400);
-  const created = await create('call', { ...first, location: 'Do not publish' });
+  const created = await create('call', { ...first, location: 'Do not publish', locationAddress: '10 Park Avenue' });
   assert.equal(created.status, 201);
   assert.deepEqual(await create('call').then(result => result.data), created.data);
   assert.equal(created.data.status, 'active');
   assert.equal(created.data.meetupType, 'virtual');
   assert.equal(created.data.location, null);
+  assert.equal(created.data.locationAddress, null);
   const room = required([...rooms.values()][0]);
   assert.equal(rooms.size, 1);
   assert.equal(room.privacy, 'private');
@@ -1389,11 +1392,13 @@ test('virtual quick invites stay shareable and issue private join links through 
   assert.equal((await edit(renamed, moved)).status, 200);
   assert.equal(rooms.has(room.name), false);
   const replacement = required([...rooms.values()][0]);
-  const inPerson = { ...moved, meetupType: 'inPerson', location: 'Cafe' };
+  const inPerson = { ...moved, meetupType: 'inPerson', location: 'Cafe', locationAddress: '10 Park Avenue' };
   assert.equal((await edit(moved, inPerson)).status, 200);
   assert.equal(rooms.has(replacement.name), false);
   assert.equal((await joinCall(peer)).status, 409);
-  assert.equal((await edit(inPerson, moved)).status, 200);
+  const madeVirtual = await edit(inPerson, { ...inPerson, meetupType: 'virtual' });
+  assert.equal(madeVirtual.status, 200);
+  assert.partialDeepStrictEqual(madeVirtual.data, { meetupType: 'virtual', location: null, locationAddress: null });
   t.mock.timers.setTime(moved.startsAt + 120 * minute - 1);
   assert.equal((await joinCall(peer)).status, 200);
   assert.equal(tokens.at(-1)?.exp, (moved.startsAt + 120 * minute) / 1000);
@@ -1418,6 +1423,36 @@ test('virtual quick invites stay shareable and issue private join links through 
   assert.equal((await call(`/spontaneous/${final.data.id}/join`, { method: 'POST', cookie: peer })).status, 404);
   assert.equal((await call('/admin/members/2', { method: 'PATCH', cookie: admin, body: { active: true } })).status, 200);
   assert.equal((await call(`/spontaneous/${final.data.id}`, { cookie: peer })).data.status, 'canceled');
+});
+
+test('quick invite locations round-trip and legacy edits preserve the address', async t => {
+  const { call, admin } = await fixture(t);
+  const legacy = { title: 'Coffee', startsAt: Date.now() + 30 * minute, location: null };
+  const created = await call('/spontaneous', { method: 'POST', cookie: admin, body: {
+    clientId: 'invite-address', ...legacy, locationAddress: '  10 Park Avenue  ',
+  } });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const location = { location: null, locationAddress: '10 Park Avenue' };
+  assert.partialDeepStrictEqual(created.data, location);
+  const endpoint = `/spontaneous/${created.data.id}` as const;
+  assert.partialDeepStrictEqual((await call(endpoint, { cookie: admin })).data, location);
+  assert.partialDeepStrictEqual((await call('/spontaneous', { cookie: admin })).data[0], location);
+
+  const patch = (body: object) => call(endpoint, { method: 'PATCH', cookie: admin, body });
+  const renamed = { ...legacy, title: 'Afternoon coffee' };
+  const legacyEdit = await patch({ ...renamed, original: legacy });
+  assert.equal(legacyEdit.status, 200);
+  assert.partialDeepStrictEqual(legacyEdit.data, { ...renamed, ...location });
+
+  const original = { ...renamed, ...location };
+  const moved = { ...original, locationAddress: '12 Park Avenue' };
+  assert.equal((await patch({ ...moved, original })).status, 200);
+  assert.equal((await patch({ ...moved, original })).status, 200);
+  assert.equal((await patch({ ...original, locationAddress: null, original })).status, 409);
+  assert.equal((await patch({ ...moved, locationAddress: null, original: renamed })).status, 400);
+  const cleared = await patch({ ...moved, location: 'x'.repeat(200), locationAddress: '  ', original: moved });
+  assert.equal(cleared.status, 200);
+  assert.partialDeepStrictEqual(cleared.data, { location: 'x'.repeat(200), locationAddress: null });
 });
 
 test('quick invite edits preserve interest, enforce current details, and cap alerts at the new start', async t => {
@@ -3447,7 +3482,9 @@ test('upgrading chat and released databases applies only their missing migration
   const photoCards = 'ChatMeetupPhotos1760000000041';
   const photoHead = [...mergedBeforePhotoCards, photoCards];
   const beforeLocationAddress = [...photoHead, dailyTips];
-  const current = [...beforeLocationAddress, 'MeetupLocationAddress1760000000042'];
+  const beforeQuickInviteAddress = [...beforeLocationAddress, 'MeetupLocationAddress1760000000042'];
+  const quickInviteAddress = 'QuickInviteLocationAddress1760000000043';
+  const current = [...beforeQuickInviteAddress, quickInviteAddress];
   const migrations = Object.values(migrationTypes);
   for (const [caseIndex, applied] of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -3463,7 +3500,7 @@ test('upgrading chat and released databases applies only their missing migration
     [...attendanceRelease, spontaneousInvitations], quickInviteRelease, quickInviteWelcomeRelease,
     [...quickInviteWelcomeRelease, chatQuickInvites], preVirtualQuickInvites, masterBeforeDailyTips, masterHead,
     photoPreview, photoReportsPreview, integratedPreview, welcomePhotoPreview, featureRelease, featureHead, mergedBeforePhotoCards, photoHead,
-    beforeLocationAddress, current, [...activityRelease, legacyReminders]].entries()) {
+    beforeLocationAddress, beforeQuickInviteAddress, current, [...activityRelease, legacyReminders]].entries()) {
     const missing = current.filter(name => !applied.includes(name));
     const hasDailyTips = applied.includes(dailyTips);
     const hasLegacyReminders = applied.includes(legacyReminders);
@@ -3548,8 +3585,11 @@ test('upgrading chat and released databases applies only their missing migration
         await branch.query("INSERT INTO members(id, username, password_hash, display_name) VALUES (2, 'guest', '', 'Guest')");
       }
       if (applied.includes(spontaneousInvitations)) {
-        await branch.query(`INSERT INTO spontaneous_invitations(organizer_id, client_id, title, starts_at, created_at)
-          VALUES (1, 'saved-invite', 'Saved quick invite', 2, 1)`);
+        await branch.query(`INSERT INTO spontaneous_invitations(organizer_id, client_id, title, location, starts_at, created_at)
+          VALUES (1, 'saved-invite', 'Saved quick invite', 'Cafe', 2, 1)`);
+        if (applied.includes(quickInviteAddress)) {
+          await branch.query("UPDATE spontaneous_invitations SET location_address = '10 Park Avenue' WHERE id = 1");
+        }
       }
       if (applied.includes(photoCards)) {
         await branch.query('UPDATE chat_messages SET shared_meetup_photo_id = 1, shared_photo_meetup_id = 1 WHERE id = 1');
@@ -3659,8 +3699,9 @@ test('upgrading chat and released databases applies only their missing migration
           { id: 1, owner_id: 1, peer_id: 2, due_at: 123, note: 'Saved reminder', processed: 0 },
           { id: 2, owner_id: 2, peer_id: 1, due_at: 1234, note: 'Processed reminder', processed: 1 },
         ] : []);
-        assert.deepEqual(await db.query('SELECT title, meetup_type, expires_at FROM spontaneous_invitations'),
-          applied.includes(spontaneousInvitations) ? [{ title: 'Saved quick invite', meetup_type: 'inPerson', expires_at: 2 }] : []);
+        assert.deepEqual(await db.query('SELECT title, location, location_address, meetup_type, expires_at FROM spontaneous_invitations'),
+          applied.includes(spontaneousInvitations) ? [{ title: 'Saved quick invite', location: 'Cafe',
+            location_address: applied.includes(quickInviteAddress) ? '10 Park Avenue' : null, meetup_type: 'inPerson', expires_at: 2 }] : []);
         assert.deepEqual(await db.query('SELECT id, title, welcome_note FROM meetup_series'), hasMeetupSeries ? [{
           id: 1, title: 'Saved weekly meetup', welcome_note: applied.includes(seriesWelcomeNote) ? 'Saved series note' : null,
         }] : []);
