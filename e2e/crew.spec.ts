@@ -1232,6 +1232,7 @@ app('member reminders stay available after configuration and are acknowledged on
   await page.goto(`${app.origin}/admin/actions`);
   const card = page.getByRole('listitem').filter({ hasText: '@reminder-viewer' });
   const schedule = card.getByRole('button', { name: 'Schedule reminder' });
+  const sobriety = card.getByRole('button', { name: 'Sober date reminder' });
   await card.locator('summary').click();
   const notifications = card.getByRole('button', { name: 'Notification reminder' });
   const feedback = page.locator('.save-toast').getByRole('status');
@@ -1298,6 +1299,22 @@ app('member reminders stay available after configuration and are acknowledged on
   expect(availability.windows).toHaveLength(1);
   await visit();
   await expect(dialog).toHaveCount(0);
+
+  await sobriety.click();
+  await expect(feedback).toHaveText('Sober date reminder queued.');
+  await sobriety.click();
+  await expect(feedback).toHaveText('Sober date reminder already queued.');
+  await visit();
+  const soberDialog = member.getByRole('dialog', { name: 'Add your sober date' });
+  await expect(soberDialog).toBeVisible();
+  await soberDialog.getByRole('button', { name: 'Add Sober Date' }).click();
+  await expect(member).toHaveURL(/\/profile#privacy$/);
+  await member.getByLabel('Sobriety date', { exact: true }).fill('2020-01-01');
+  await member.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(member.locator('.save-toast').getByRole('status')).toBeVisible();
+  await page.reload();
+  await card.locator('summary').click();
+  await expect(sobriety).toHaveCount(0);
 
   for (const dismiss of [
     async () => {
@@ -3290,6 +3307,7 @@ app('touch swipes leave DMs alone and a long press opens the message action shee
   try {
     await expect(await moderator.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
     await createViewer(moderator, mobile, origin, 'touch-chat-actions', 'Morgan');
+    await expect(await mobile.request.patch(`${origin}/api/me`, { data: { sobrietyDate: '2020-01-01' } })).toBeOK();
     const admin = await (await moderator.request.get(`${origin}/api/me`)).json();
     const member = await (await mobile.request.get(`${origin}/api/me`)).json();
     const path = `${origin}/api/chat/dm/${admin.id}/messages`;
@@ -5253,10 +5271,61 @@ app('the Meetups free-time reminder returns after 24 hours and leaves the setup 
   await expect(reminder).toBeVisible();
 });
 
+app('sober date reminders share a seven-day dismissal and link to the privacy editor', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await expect(await page.request.patch(`${origin}/api/me`, { data: { aboutMe: 'A bio', sobrietyDate: null } })).toBeOK();
+  const member = await (await page.request.get(`${origin}/api/me`)).json();
+  const start = Date.now();
+  await page.clock.setFixedTime(start);
+  await page.addInitScript(() => { Math.random = () => .99; });
+  await page.goto(`${origin}/meetups`);
+  const reminder = page.getByRole('region', { name: 'Add a sober date' });
+  await expect(reminder).toBeVisible();
+  await checkMeetupReminder(reminder, reminder.getByRole('button', { name: 'Dismiss sober date reminder' }), reminder.locator('p'));
+  await page.goto(`${origin}/chat`);
+  await expect(reminder).toBeVisible();
+  await reminder.getByRole('button', { name: 'Dismiss sober date reminder' }).click();
+  await expect(reminder).toHaveCount(0);
+  const expiry = await page.evaluate(key => Number(localStorage.getItem(key)),
+    `virtue-crew:reminder:sobriety:${member.id}:${member.username}`);
+  expect(expiry).toBe(start + 7 * 24 * 60 * 60 * 1000);
+  await page.goto(`${origin}/meetups`);
+  await expect(reminder).toHaveCount(0);
+  await page.clock.setFixedTime(expiry);
+  await page.reload();
+  await expect(reminder).toBeVisible();
+  await reminder.getByRole('link', { name: 'Add a sober date in Profile' }).click();
+  await expect(page).toHaveURL(/\/profile#privacy$/);
+  await page.getByLabel('Sobriety date', { exact: true }).fill('2020-01-01');
+  await expect(await page.request.post(`${origin}/api/admin/members/${member.id}/reminders`, { data: { kind: 'sobriety' } })).toBeOK();
+  const checked = page.waitForResponse('**/api/me/reminders');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  expect(await (await checked).json()).toMatchObject({ reminder: { kind: 'sobriety' } });
+  const popup = page.getByRole('dialog', { name: 'Add your sober date' });
+  await expect(popup).toHaveCount(0);
+  const saved = page.waitForResponse(response => response.url().endsWith('/api/me') && response.request().method() === 'PATCH');
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  expect((await saved).ok()).toBe(true);
+  await expect(popup).toHaveCount(0);
+  await expect(page.locator('.save-toast').getByRole('status')).toBeVisible();
+  await page.getByLabel('Sobriety date', { exact: true }).fill('');
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(page.getByLabel('Sobriety date', { exact: true })).toHaveValue('');
+  await expect(popup).toHaveCount(0);
+  await page.getByLabel('Sobriety date', { exact: true }).fill('2020-01-01');
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(page.locator('.save-toast').getByRole('status')).toBeVisible();
+  for (const path of ['/meetups', '/chat']) {
+    await page.goto(origin + path);
+    await expect(reminder).toHaveCount(0);
+  }
+});
+
 app('the empty-bio reminder is shared between Meetups and Chat and returns after seven days', async ({ app, page }) => {
   const { origin } = app;
   await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
-  await expect(await page.request.patch(`${origin}/api/me`, { data: { aboutMe: '' } })).toBeOK();
+  await expect(await page.request.patch(`${origin}/api/me`, { data: { aboutMe: '', sobrietyDate: '2020-01-01' } })).toBeOK();
   const member: { id: number; username: string } = await (await page.request.get(`${origin}/api/me`)).json();
   const start = Date.now();
   await page.clock.setFixedTime(start);
@@ -6307,7 +6376,7 @@ app('a Chat visit shows only one randomly selected reminder on touch devices', a
       Object.defineProperty(Notification, 'permission', { value: 'default' });
     });
     await expect(await mobile.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
-    await expect(await mobile.request.patch(`${origin}/api/me`, { data: { aboutMe: '' } })).toBeOK();
+    await expect(await mobile.request.patch(`${origin}/api/me`, { data: { aboutMe: '', sobrietyDate: '2020-01-01' } })).toBeOK();
     await createViewer(mobile, context, origin, 'chat-reminder-peer');
     const { id, displayName } = await (await context.request.get(`${origin}/api/me`)).json();
     await expect(await mobile.request.post(`${origin}/api/chat/crew/messages`, {
@@ -8657,7 +8726,7 @@ app('admin Actions opens from legacy links and lets admins search and filter col
         icon: Boolean(button.querySelector('svg[aria-hidden="true"]')),
       })),
     })));
-    expect(layout.map(group => group.controls.length)).toEqual([3, 3, 2]);
+    expect(layout.map(group => group.controls.length)).toEqual([3, 4, 2]);
     for (const { controls, left, right, overflow } of layout) {
       expect(controls[0].left).toBeCloseTo(left);
       expect(controls[controls.length - 1].right).toBeCloseTo(right);
@@ -10723,6 +10792,7 @@ app('installation reminder offers Android steps on Meetups', async ({ app, page 
     Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 Android Chrome' });
   });
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await expect(await page.request.patch(`${app.origin}/api/me`, { data: { sobrietyDate: '2020-01-01' } })).toBeOK();
   await page.goto(`${app.origin}/meetups`);
   const tip = page.getByRole('region', { name: 'Install Virtue Crew' });
   await expect(tip.getByText('You can install Virtue Crew on your device.')).toBeVisible();
@@ -10758,6 +10828,7 @@ app('installation reminder offers Android steps on Meetups', async ({ app, page 
 
 app('installation tip is shared across pages, expires, and detects iPad desktop mode', async ({ app, page }) => {
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await expect(await page.request.patch(`${app.origin}/api/me`, { data: { sobrietyDate: '2020-01-01' } })).toBeOK();
   const start = Date.now();
   await page.clock.setFixedTime(start);
   await page.addInitScript(() => {
@@ -10788,6 +10859,7 @@ app('installation tip is shared across pages, expires, and detects iPad desktop 
 
 app('installation tip checks this device without requesting permission', async ({ app, page }) => {
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await expect(await page.request.patch(`${app.origin}/api/me`, { data: { sobrietyDate: '2020-01-01' } })).toBeOK();
   await page.addInitScript(() => {
     Math.random = () => .99;
     Object.defineProperty(Notification, 'permission', { value: 'granted' });
@@ -10810,6 +10882,7 @@ app('installation tip checks this device without requesting permission', async (
 
 app('installation tip hides for standalone and unknown status, and shows without a subscription', async ({ app, page }) => {
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await expect(await page.request.patch(`${app.origin}/api/me`, { data: { sobrietyDate: '2020-01-01' } })).toBeOK();
   await page.addInitScript(() => {
     Math.random = () => .99;
     Object.defineProperty(navigator, 'standalone', { get: () => localStorage.getItem('standalone') === 'yes' });

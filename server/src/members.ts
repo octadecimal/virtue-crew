@@ -36,7 +36,7 @@ const resetLifetime = 24 * 60 * 60 * 1000;
 const readChangelog = async () => require('./changelog.json');
 
 type ContactField = 'phone' | 'email';
-type ReminderKind = 'schedule' | 'notifications';
+type ReminderKind = 'schedule' | 'notifications' | 'sobriety';
 const contactFields = ['phone', 'email'] as const;
 
 async function saveAvailabilitySettings(db: EntityManager, member: Member, body: Record<string, unknown>,
@@ -307,7 +307,8 @@ export class MemberController {
   reminders(@Req() request: Request) {
     return this.accounts.asMember(request, async (db, member) => {
       const [reminder] = await db.query<{ id: number; kind: ReminderKind; memberId: number }[]>(
-        'SELECT id, kind, member_id AS memberId FROM member_reminders WHERE member_id = ? ORDER BY id LIMIT 1', [member.id],
+        `SELECT id, kind, member_id AS memberId FROM member_reminders
+          WHERE member_id = ? AND (kind != 'sobriety' OR ? IS NULL) ORDER BY id LIMIT 1`, [member.id, member.sobriety_date],
       );
       return { reminder: reminder ?? null };
     });
@@ -486,6 +487,7 @@ export class MemberController {
         setupStep, Number(setupAtCrewCode), body.setupStep === 0 ? 0 : member.setup_required, skippedFreeTime, setupNamePending,
         Number(changed.length > 0 || phoneSharing.grantsChanged || emailSharing.grantsChanged || 'photo' in body),
         JSON.stringify(untouched.filter(field => !changed.includes(field))), member.id]);
+      if (sobrietyDate) await db.query("DELETE FROM member_reminders WHERE member_id = ? AND kind = 'sobriety'", [member.id]);
       if (display !== member.display_name) {
         await recordActivity(db, { type: 'name_changed', accountId: member.id,
           previousName: member.display_name, displayName: display });
@@ -814,9 +816,10 @@ export class AdminController {
   queueReminder(@Req() request: Request, @Param('id') memberId: string, @Body() raw: unknown) {
     return this.accounts.asMember(request, async db => {
       const { kind } = object(raw);
-      if (kind !== 'schedule' && kind !== 'notifications') throw new BadRequestException('Choose a valid reminder kind.');
-      const [member] = await db.query<{ id: number }[]>('SELECT id FROM members WHERE id = ?', [id(memberId)]);
+      if (kind !== 'schedule' && kind !== 'notifications' && kind !== 'sobriety') throw new BadRequestException('Choose a valid reminder kind.');
+      const [member] = await db.query<{ id: number; sobriety_date: string | null }[]>('SELECT id, sobriety_date FROM members WHERE id = ?', [id(memberId)]);
       if (!member) throw new NotFoundException('Member not found.');
+      if (kind === 'sobriety' && member.sobriety_date) return { queued: false };
       const [reminder] = await db.query<{ id: number }[]>(`
         INSERT INTO member_reminders(member_id, kind) VALUES (?, ?)
         ON CONFLICT(member_id, kind) DO NOTHING RETURNING id

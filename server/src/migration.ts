@@ -1,4 +1,40 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
+
+export class SoberDateReminders1760000000040 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    const [sequence]: { seq: number }[] = await db.query("SELECT seq FROM sqlite_sequence WHERE name = 'member_reminders'");
+    await db.query(`CREATE TABLE member_reminders_new (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('schedule', 'notifications', 'sobriety')),
+      UNIQUE (member_id, kind)
+    )`);
+    await db.query('INSERT INTO member_reminders_new SELECT * FROM member_reminders');
+    await db.query('DROP TABLE member_reminders');
+    await db.query('ALTER TABLE member_reminders_new RENAME TO member_reminders');
+    if (sequence) {
+      await db.query("DELETE FROM sqlite_sequence WHERE name = 'member_reminders'");
+      await db.query("INSERT INTO sqlite_sequence(name, seq) VALUES ('member_reminders', ?)", [sequence.seq]);
+    }
+  }
+
+  async down(db: QueryRunner) {
+    const [sequence]: { seq: number }[] = await db.query("SELECT seq FROM sqlite_sequence WHERE name = 'member_reminders'");
+    await db.query(`CREATE TABLE member_reminders_old (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('schedule', 'notifications')),
+      UNIQUE (member_id, kind)
+    )`);
+    await db.query("INSERT INTO member_reminders_old SELECT * FROM member_reminders WHERE kind != 'sobriety'");
+    await db.query('DROP TABLE member_reminders');
+    await db.query('ALTER TABLE member_reminders_old RENAME TO member_reminders');
+    if (sequence) {
+      await db.query("DELETE FROM sqlite_sequence WHERE name = 'member_reminders'");
+      await db.query("INSERT INTO sqlite_sequence(name, seq) VALUES ('member_reminders', ?)", [sequence.seq]);
+    }
+  }
+}
 export { HomeActivity1760000000038 } from './migrations/home';
 
 export class ConnectionReminders1760000000036 implements MigrationInterface {
