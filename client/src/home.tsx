@@ -118,6 +118,11 @@ export function Home() {
   const unread = chat.unreadCount ?? 0;
   const reminders = data?.reminders ?? [];
   const feed = data?.feed ?? [];
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  const todayLabel = today.toDateString();
+  const yesterdayLabel = yesterday.toDateString();
   const forYou = (awaitingReply.length > 0 || comingUp.length > 0 || reminders.length > 0 || unread > 0) &&
     <section className="min-w-0" aria-labelledby="home-for-you">
       <h2 id="home-for-you" className="mb-3">For you</h2>
@@ -196,11 +201,20 @@ export function Home() {
       {!desktop && forYou}
       <section className="min-w-0" aria-labelledby="home-feed">
         <h2 id="home-feed" className="mb-3">Around the crew</h2>
-        {feed.length > 0 && <ul className="grid gap-3">{feed.flatMap((item, index) => [
-          <ActivityRow key={item.key} item={item} />,
-          ...(!desktop && ideasCard && index === Math.min(2, feed.length - 1)
-            ? [<li key="home-ideas" className="my-3">{ideasCard}</li>] : []),
-        ])}</ul>}
+        {feed.length > 0 && <ul className="grid gap-3">{feed.flatMap((item, index) => {
+          const date = new Date(item.createdAt);
+          const day = date.toDateString();
+          const previous = feed[index - 1];
+          const label = !previous || day === new Date(previous.createdAt).toDateString() ? ''
+            : day === todayLabel ? 'Today' : day === yesterdayLabel ? 'Yesterday'
+              : date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+          return [
+            label && <li key={`date-${item.key}`} className="home-date-divider" role="separator" aria-label={label}>{label}</li>,
+            <ActivityRow key={item.key} item={item} />,
+            ...(!desktop && ideasCard && index === Math.min(2, feed.length - 1)
+              ? [<li key="home-ideas" className="my-3">{ideasCard}</li>] : []),
+          ];
+        })}</ul>}
         {data?.feed.length === 0 && <div className="panel">
           <p>It’s quiet around the crew right now.</p>
           <p className="mt-2 flex flex-wrap gap-x-4">
