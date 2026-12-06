@@ -967,7 +967,7 @@
   }
 
   .meetup-tool-actions .button {
-    @apply min-w-0 justify-start gap-1.5 border-border bg-secondary/50 px-2 text-left font-medium;
+    @apply min-w-0 gap-1.5 border-border bg-secondary/50 px-2 font-medium;
   }
 
   .meetup-tool-actions .button:not(:disabled):hover {
@@ -982,8 +982,12 @@
     @apply text-foreground;
   }
 
+  .meetup-tool-actions .button[data-pending] > svg:not(.pending-spinner) {
+    @apply hidden;
+  }
+
   .meetup-tool-actions .pending-spinner {
-    @apply left-2 right-auto;
+    @apply static order-first m-0;
   }
 
   .button:disabled {

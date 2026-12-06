@@ -9315,6 +9315,14 @@ async function expectMeetupToolsLayout(card: Locator, stacked: boolean) {
     await expect(action).toBeVisible();
     await expect(action.locator('svg[aria-hidden="true"]')).toBeVisible();
     expect(await action.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    const centerOffset = await action.evaluate(element => {
+      const content = document.createRange();
+      content.selectNodeContents(element);
+      const { left, right } = content.getBoundingClientRect();
+      const button = element.getBoundingClientRect();
+      return (left + right - button.left - button.right) / 2;
+    });
+    expect(Math.abs(centerOffset), 'The icon and label are centered together').toBeLessThan(1);
   }
   const [google, apple, chat, copy] = await Promise.all(actions.map(boundingBox));
   for (const box of [google, apple, chat, copy]) expect(box.height).toBeGreaterThanOrEqual(44);
@@ -11913,7 +11921,7 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
   const details = page.getByRole('region', { name: 'Invitation details' });
   const shareToChat = details.getByRole('button', { name: 'Share to Chat' });
   const copy = details.getByRole('button', { name: 'Copy link' });
-  for (const width of [320, 1280]) {
+  for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     const backBounds = await boundingBox(back);
     const editBounds = await boundingBox(edit);
@@ -11927,7 +11935,7 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
     expect(cancelBounds.height).toBeGreaterThanOrEqual(44);
     expect(editBounds.width).toBeCloseTo(cancelBounds.width);
     expect(editBounds.height).toBeCloseTo(cancelBounds.height);
-    await expectMeetupToolsLayout(details, width === 320);
+    await expectMeetupToolsLayout(details, width < 640);
   }
   await expect(details.getByText('Start time', { exact: true })).toBeVisible();
   await expect(details.getByText('Corner Cafe')).toBeVisible();
