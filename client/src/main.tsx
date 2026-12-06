@@ -39,7 +39,7 @@ import { Profile } from './profile';
 import { AccountDeletion, PublicInformation } from './public-information';
 import { SetupWizard } from './setup';
 import { TimeZonePrompt } from './time-zone-prompt';
-import { Avatar, Brand, Button, Feedback, Intro, Loading, RequestError, SaveToast, useSaveToast } from './ui';
+import { Avatar, Brand, Button, Feedback, Intro, Loading, RequestError, SaveToast, TopicNavigation, useSaveToast } from './ui';
 import './styles.css';
 
 const navigation = [
@@ -477,9 +477,7 @@ function Crew({ section }: { section?: 'about' | 'reminders' | 'help' }) {
         <NavLink to="/crew/about">About</NavLink>
       </nav>
       {section === 'about' ? <>
-        <nav aria-label="About topics" className="mb-6 flex flex-wrap gap-x-5 gap-y-2 text-sm">
-          {aboutSections.map(([id, title]) => <Link key={id} className="text-link" to={`#${id}`}>{title}</Link>)}
-        </nav>
+        <TopicNavigation label="About topics" topics={aboutSections.map(([id, title]) => ({ id, title }))} />
         {aboutSections.map(([id, title, data], index) =>
           <section key={id} className="mb-8 [&_.subtitle]:max-w-none" aria-labelledby={id}>
             <h2 id={id} tabIndex={-1} className="mb-3 scroll-mt-4">{title}</h2>

@@ -3786,6 +3786,7 @@ app('Crew sections link to the directory, help, and information pages', async ({
   await expect(about).toHaveAttribute('aria-current', 'page');
   await expect(directory).not.toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { name: 'About Virtue Crew' })).toBeVisible();
+  expect((await boundingBox(code)).height).toBeGreaterThanOrEqual(44);
   const features = page.getByRole('heading', { name: 'What you can do with Virtue Crew' });
   await expect(features).toBeVisible();
   await expect(features.locator('svg')).toHaveCount(0);
