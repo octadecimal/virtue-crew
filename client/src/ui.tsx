@@ -235,12 +235,13 @@ export type ConfirmActionProps = {
   variant?: string;
   confirmLabel?: string;
   confirmVariant?: string;
+  cancelLabel?: string;
   pending?: boolean;
 };
 
 export function ConfirmAction({
   children, title, description, fields, onConfirm, action, disabled, triggerLabel, variant = 'quiet',
-  confirmLabel = title, confirmVariant, pending = action.pending,
+  confirmLabel = title, confirmVariant, cancelLabel = 'Cancel', pending = action.pending,
 }: ConfirmActionProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [container, setContainer] = useState<HTMLDialogElement | undefined>();
@@ -261,7 +262,7 @@ export function ConfirmAction({
           <AlertDialog.Description className="subtitle">{description}</AlertDialog.Description>
           {fields && <div className="mt-4">{fields}</div>}
           <div className="dialog-actions">
-            <AlertDialog.Cancel asChild><Button variant="quiet">Cancel</Button></AlertDialog.Cancel>
+            <AlertDialog.Cancel asChild><Button variant="quiet">{cancelLabel}</Button></AlertDialog.Cancel>
             <AlertDialog.Action asChild><Button variant={confirmVariant} onClick={onConfirm}>{confirmLabel}</Button></AlertDialog.Action>
           </div>
         </AlertDialog.Content>

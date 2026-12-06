@@ -1,3 +1,4 @@
+import type { MeetupPhotoAttachment } from '../../server/src/meetup-limits';
 import { useDialogViewport } from './dialog-viewport';
 import { useHookstate, type State } from '@hookstate/core';
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -21,6 +22,7 @@ import { ModerationReason, reportEvidence } from './moderation';
 import { pushUnavailable } from './notifications';
 import { useReminderDismissal } from './reminders';
 import { InstallReminder, useInstallReminder } from './install-reminder';
+import { PhotoViewer, prepareSharedPhoto } from './shared-photo';
 import { photoTypes } from './profile-photo';
 import type { ChatAttachment } from './share-to-chat';
 import { InvitationTime, quickInviteEndpoint, quickInvitePath, useActiveQuickInvites, type ActiveInvitation } from './spontaneous';
@@ -55,6 +57,7 @@ type Message = {
   photoUrl?: string;
   meetupId?: number;
   quickInviteId?: number;
+  meetupPhoto?: MeetupPhotoAttachment;
   displayName: string;
   body: string;
   createdAt: number;
@@ -780,11 +783,12 @@ export function ChatConversation() {
 }
 
 function quoteOf(message: Message): ReplyQuote {
-  const { id, displayName, body, deletedAt, editedAt, photoUrl, meetupId, quickInviteId } = message;
+  const { id, displayName, body, deletedAt, editedAt, photoUrl, meetupId, quickInviteId, meetupPhoto } = message;
   if (deletedAt !== null) return { id, deleted: true };
   const characters = Array.from(body);
   const excerpt = characters.length > 160 ? `${characters.slice(0, 160).join('').trimEnd()}…`
-    : body || (meetupId !== undefined ? 'Shared a meetup' : quickInviteId !== undefined ? 'Shared a quick invite' : '');
+    : body || (meetupPhoto ? 'Shared a meetup photo' : meetupId !== undefined ? 'Shared a meetup'
+      : quickInviteId !== undefined ? 'Shared a quick invite' : '');
   return { id, deleted: false, displayName, excerpt: celebrationExcerpt(message, excerpt), editedAt, photoUrl };
 }
 
@@ -1080,7 +1084,30 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const meetupNow = useMeetupNow(meetups.data);
   const meetupReplyPending = useHookstate<Record<number, boolean | undefined>>({});
   const refreshMeetups = meetups.refresh;
-  useMeetupEvents(refreshMeetups, viewerId, undefined, showMeetups);
+  const sharedPhotoMeetups = useRef(new Set<string>());
+  sharedPhotoMeetups.current = new Set(messages?.flatMap(row =>
+    !row.kind && row.meetupPhoto?.meetupId != null ? [String(row.meetupPhoto.meetupId)] : []));
+  const showMeetupPhotos = verified && sharedPhotoMeetups.current.size > 0;
+  const nextPhotoStart = messages?.reduce((next, row) =>
+    Math.min(next, !row.kind ? row.meetupPhoto?.availableAt ?? Infinity : Infinity), Infinity) ?? Infinity;
+  useEffect(() => {
+    if (!showMeetupPhotos || !Number.isFinite(nextPhotoStart)) return;
+    let timer: number;
+    function refreshAtStart() {
+      const delay = nextPhotoStart - Date.now();
+      if (delay <= 0) updates.dispatchEvent(new Event('meetup-photo-change'));
+      else timer = window.setTimeout(refreshAtStart, Math.min(delay, 2_147_483_647));
+    }
+    refreshAtStart();
+    return () => window.clearTimeout(timer);
+  }, [nextPhotoStart, showMeetupPhotos, updates]);
+  const refreshMeetupAttachments = useCallback((meetupId?: string) => {
+    if (showMeetups) refreshMeetups();
+    if (showMeetupPhotos && (meetupId === undefined || sharedPhotoMeetups.current.has(meetupId))) {
+      updates.dispatchEvent(new Event('meetup-photo-change'));
+    }
+  }, [refreshMeetups, showMeetupPhotos, showMeetups, updates]);
+  useMeetupEvents(refreshMeetupAttachments, viewerId, undefined, showMeetups || showMeetupPhotos);
   const meetupCards = useMemo(() => new Map(meetups.data?.map(meetup => [meetup.id, meetup])), [meetups.data]);
   const showQuickInvites = verified && Boolean(messages?.some(row => !row.kind && row.quickInviteId !== undefined));
   const quickInvites = useActiveQuickInvites(api, { updates, historyRevision }, showQuickInvites);
@@ -1392,6 +1419,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
 
     updates.addEventListener(changeEvent, sync);
     updates.addEventListener('reconnect', reconnect);
+    updates.addEventListener('meetup-photo-change', reconnect);
     if (!peerId && !announcement) updates.addEventListener('attendance', reconnect);
     updates.addEventListener('message', onMessage);
     updates.addEventListener('poll', onPoll);
@@ -1401,6 +1429,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       linkedPage.current?.abort();
       updates.removeEventListener(changeEvent, sync);
       updates.removeEventListener('reconnect', reconnect);
+      updates.removeEventListener('meetup-photo-change', reconnect);
       updates.removeEventListener('attendance', reconnect);
       updates.removeEventListener('message', onMessage);
       updates.removeEventListener('poll', onPoll);
@@ -1595,7 +1624,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     if (!file) return;
     setPreparingPhoto(true);
     try {
-      setPhoto({ url: await prepareChatPhoto(file), key: Symbol() });
+      setPhoto({ url: await prepareSharedPhoto(file), key: Symbol() });
       setPhotoError('');
     } catch (error) {
       setPhotoError(requestError(error).message);
@@ -1668,7 +1697,8 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                   ) : (
                     <ChatMessage rowRef={index === 0 ? oldest : undefined} highlighted={linkOutcome === 'highlighted' && message.id === linkedId}
                       message={message} photo={photos.get(message.senderId)} viewerId={viewerId} isAdmin={isAdmin}
-                      attachmentCard={message.quickInviteId !== undefined ? <ChatQuickInviteCard
+                      attachmentCard={message.meetupPhoto ? <ChatMeetupPhotoCard photo={message.meetupPhoto} />
+                        : message.quickInviteId !== undefined ? <ChatQuickInviteCard
                         invite={quickInviteCards.get(message.quickInviteId)}
                         loading={!quickInvites.error && (!quickInvites.data || quickInvites.invalidated)}
                         refreshing={quickInvites.refreshing} refresh={quickInvites.refresh}
@@ -1767,6 +1797,27 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
       </div>}
     </div>
   );
+}
+
+function ChatMeetupPhotoCard({ photo }: { photo: MeetupPhotoAttachment }) {
+  const [failedPhoto, setFailedPhoto] = useState<string>();
+  useEffect(() => { setFailedPhoto(undefined); }, [photo.photoUrl]);
+  const photoUrl = photo.photoUrl === failedPhoto ? null : photo.photoUrl;
+  return <div className="chat-meetup-card grid gap-1">
+    {photoUrl ? <img className="max-h-48 w-full min-w-0 rounded bg-background object-contain"
+      crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(photoUrl)}
+      alt="Shared meetup photo" loading="lazy" onError={() => setFailedPhoto(photoUrl)} />
+      : photo.photoUrl ? <div className="grid justify-items-start gap-1">
+        <p>Couldn’t load photo.</p>
+        <Button variant="plain" onClick={() => setFailedPhoto(undefined)}>Retry photo</Button>
+      </div> : <p>Photo unavailable</p>}
+    <span className="text-xs">Meetup photo</span>
+    {photo.meetupId !== null && <>
+      <strong className="break-words text-foreground">{photo.title}</strong>
+      <Link className="justify-self-start rounded font-medium underline"
+        to={`/meetups/${photo.meetupId}#meetup-photo-${photo.photoId}`}>View meetup photos</Link>
+    </>}
+  </div>;
 }
 
 function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
@@ -2258,53 +2309,6 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
       )}
     </li>
   );
-}
-
-function PhotoViewer({ src, onClose }: { src: string; onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement | null>(null);
-  useLayoutEffect(() => {
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    dialog.current?.showModal();
-    return () => { document.body.style.overflow = overflow; };
-  }, []);
-  return <dialog ref={dialog} className="chat-photo-viewer" aria-label="Photo viewer" onClose={onClose}
-    onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
-    <img crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(src)} alt="Chat attachment enlarged" />
-    <button type="button" className="chat-photo-close" aria-label="Close photo" title="Close photo" onClick={() => dialog.current?.close()}><X aria-hidden="true" /></button>
-  </dialog>;
-}
-
-async function prepareChatPhoto(file: File) {
-  if (!file.size || file.size > 15 * 1024 * 1024 || !photoTypes.split(',').includes(file.type)) throw new Error('Choose a JPEG, PNG, WebP, or AVIF photo under 15 MB.');
-  const bitmap = await createImageBitmap(file).catch(() => { throw new Error('This photo could not be opened.'); });
-  try {
-    if (bitmap.width * bitmap.height > 48_000_000) throw new Error('Choose a photo with 48 megapixels or less.');
-    const canvas = document.createElement('canvas');
-    const context = canvas.getContext('2d', { alpha: true });
-    if (!context) throw new Error('This photo could not be resized.');
-    let type = 'image/webp';
-    for (const max of [1200, 900, 675, 500, 250, 125, 100]) {
-      if (max < 500 && type !== 'image/png') break;
-      const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      for (const quality of [0.82, 0.6, 0.4]) {
-        let result = canvas.toDataURL(type, quality);
-        if (type === 'image/webp' && result.startsWith('data:image/png;')) {
-          // Safari falls back to PNG; opaque photos can still use JPEG compression.
-          const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-          type = pixels.some((value, index) => index % 4 === 3 && value < 255) ? 'image/png' : 'image/jpeg';
-          result = canvas.toDataURL(type, quality);
-        }
-        const prefix = `data:${type};base64,`;
-        if (result.startsWith(prefix) && result.length - prefix.length <= 65536) return result;
-        if (type === 'image/png') break;
-      }
-    }
-    throw new Error('This photo could not be compressed. Choose another file.');
-  } finally { bitmap.close(); }
 }
 
 function ChatLoading() {

@@ -5,10 +5,12 @@ import type { AppContext } from './app-types';
 import { useDialogViewport } from './dialog-viewport';
 import { Button, Field, Loading, RequestError } from './ui';
 
-export type ChatAttachment = { meetupId: number; quickInviteId?: never } | { quickInviteId: number; meetupId?: never };
+export type ChatAttachment = { meetupId: number; quickInviteId?: never; meetupPhotoId?: never }
+  | { quickInviteId: number; meetupId?: never; meetupPhotoId?: never }
+  | { meetupPhotoId: number; meetupId?: never; quickInviteId?: never };
 
 export function ShareToChatDialog({ attachment, onClose }: { attachment: ChatAttachment; onClose: () => void }) {
-  const { api, member, crew } = useOutletContext<AppContext>();
+  const { api, member, crew, showSaveSuccess } = useOutletContext<AppContext>();
   const navigate = useNavigate();
   const dialog = useRef<HTMLDialogElement | null>(null);
   const viewportRef = useDialogViewport();
@@ -16,7 +18,7 @@ export function ShareToChatDialog({ attachment, onClose }: { attachment: ChatAtt
   const action = useAction();
   const [destination, setDestination] = useState('crew');
   const attempts = useRef(new Map<string, string>());
-  const recipients = crew.error ? [] : (crew.data ?? []).filter(person => person.id !== member.id);
+  const recipients = crew.error ? [] : (crew.data ?? []).filter(person => person.id !== member.id && !person.blocked);
   const peer = recipients.find(person => String(person.id) === destination);
   const conversation = destination === 'crew' || (destination === 'announcements' && member.isAdmin)
     ? destination : peer ? `dm/${peer.id}` : null;
@@ -35,6 +37,7 @@ export function ShareToChatDialog({ attachment, onClose }: { attachment: ChatAtt
         method: 'POST', body: { ...attachment, clientId }, headers: { 'X-Chat-Member-Id': String(member.id) },
       });
       if (!dialog.current?.open) return;
+      if (attachment.meetupPhotoId !== undefined) showSaveSuccess('Meetup photo shared.');
       dialog.current.close();
       navigate(conversation === 'crew' ? '/chat' : `/chat/${conversation}`);
     });
