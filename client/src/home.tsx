@@ -1,8 +1,10 @@
 import { CalendarDays, CalendarPlus, CalendarX, ChevronDown, ChevronRight, CircleCheck, Clock, Lightbulb, Megaphone, MessageCircle, Sparkles, UserRoundPlus, UsersRound } from 'lucide-react';
-import { useEffect, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import type { HomeActivity, HomeDashboard, HomeMeetup } from '../../server/src/home-types';
 import { activityIdeasPath } from './activity-ideas';
+import { dailyTip, homeTipDate } from './daily-tips';
+import { TipContent } from './daily-tip-content';
 import { useResource } from './api';
 import type { AppContext } from './app-types';
 import { unreadLabel } from './chat';
@@ -86,6 +88,14 @@ function HomeDisclosure({ id, title, desktop, children }: { id: string; title: s
 
 export function Home() {
   const { chat, member } = useOutletContext<AppContext>();
+  const [tipDate, setTipDate] = useState(() => homeTipDate(new Date()));
+  useEffect(() => {
+    const update = () => setTipDate(homeTipDate(new Date()));
+    const timer = window.setInterval(update, 60_000);
+    window.addEventListener('focus', update);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', update); };
+  }, []);
+  const tip = dailyTip(tipDate);
   const { data, error, refresh, refreshing } = useResource<HomeDashboard>('/home', chat.chatApi);
   const desktop = useSyncExternalStore(subscribeToLayout, () => desktopLayout.matches);
   useMeetupEvents(refresh, member.id);
@@ -197,6 +207,11 @@ export function Home() {
       <h2 id="home-attention" className="mb-3">Changes to your plans</h2>
       <ul className="grid gap-2">{data.attention.map(item => <ActivityRow key={item.key} item={item} />)}</ul>
     </section>}
+    <section className="panel mb-8 border-primary/25 bg-primary/[0.04]" aria-labelledby="home-tip">
+      <h2 id="home-tip" className="flex items-center gap-2 text-sm text-primary"><Lightbulb size={17} aria-hidden="true" /> Today’s crew tip</h2>
+      <h3 className="mt-2">{tip.title}</h3>
+      <TipContent tip={tip} />
+    </section>
     <div className={`grid items-start gap-6 ${forYou || ideasCard ? 'min-[760px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : ''}`}>
       {!desktop && forYou}
       <section className="min-w-0" aria-labelledby="home-feed">

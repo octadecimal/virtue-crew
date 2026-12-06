@@ -3775,7 +3775,7 @@ app('Crew sections link to the directory, help, and information pages', async ({
   const openSource = sections.getByRole('link', { name: 'Our Commitment' });
   const member = page.getByRole('main').getByRole('link', { name: username, exact: true });
   await expect(sections.getByRole('link')).toHaveText([
-    'The Crew', 'My Reminders', 'About Virtue Crew', 'Help & FAQ', 'The Crew Code', 'Our Commitment',
+    'The Crew', 'My Reminders', 'About Virtue Crew', 'Help', 'The Crew Code', 'Our Commitment',
   ]);
   await expect(directory).toHaveAttribute('aria-current', 'page');
   await expect(member).toBeVisible();
@@ -5795,11 +5795,18 @@ app('Help is protected and discoverable from Profile Account and Crew on mobile'
   const mainNav = page.getByRole('navigation', { name: 'Main navigation' });
   const crew = mainNav.getByRole('link', { name: 'Crew', exact: true });
   const sections = page.getByRole('navigation', { name: 'Crew sections' });
-  const helpTab = sections.getByRole('link', { name: 'Help & FAQ', exact: true });
+  const helpTab = sections.getByRole('link', { name: 'Help', exact: true });
   await expect(crew).toHaveAttribute('aria-current', 'page');
   await expect(helpTab).toHaveAttribute('aria-current', 'page');
   const topics = page.getByRole('navigation', { name: 'Help topics' });
-  await expect(topics.getByRole('link')).toHaveCount(6);
+  await expect(topics.getByRole('link')).toHaveCount(7);
+  const tips = page.getByRole('region', { name: 'Virtue Crew tips' });
+  await expect(tips.locator(':scope > div > div > details > summary')).toHaveCount(20);
+  await topics.getByRole('link', { name: 'Virtue Crew tips' }).click();
+  const installTip = tips.locator('summary').filter({ hasText: 'Put Virtue Crew on your Home Screen' });
+  await installTip.click();
+  await expect(tips.getByRole('link', { name: 'See install options' })).toBeVisible();
+  await page.goto(origin + '/help#meetups');
   const [firstTopic, secondTopic, thirdTopic] = await topics.getByRole('link').all();
   const [firstBounds, secondBounds, thirdBounds] = await Promise.all([firstTopic, secondTopic, thirdTopic].map(boundingBox));
   expect(firstBounds.height).toBeGreaterThanOrEqual(44);

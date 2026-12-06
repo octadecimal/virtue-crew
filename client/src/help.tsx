@@ -2,6 +2,8 @@ import { ChevronRight, Link as LinkIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link, useNavigate, useOutletContext } from 'react-router-dom';
 import { activityIdeasPath } from './activity-ideas';
+import { dailyTips } from './daily-tips';
+import { TipContent } from './daily-tip-content';
 import { useAction } from './api';
 import type { AppContext } from './app-types';
 import { myRemindersPath } from './connection-reminders';
@@ -144,11 +146,13 @@ const topics: { id: string; title: string; questions: [id: string, question: str
         Sign in with the username you chose when you registered.
       </>],
       ['more-help', 'Where can I get more help?', <>
-        You can find this page under <strong>Crew → Help & FAQ</strong> or <HelpLink to="/profile#account">Profile → Account</HelpLink>.
+        You can find this page under <strong>Crew → Help</strong> or <HelpLink to="/profile#account">Profile → Account</HelpLink>.
         For a question about your account or crew access, contact a crew admin.
       </>],
     ],
   },
+  { id: 'virtue-crew-tips', title: 'Virtue Crew tips', questions: dailyTips.map((tip, index) =>
+    [`crew-tip-${index + 1}`, tip.title, <TipContent tip={tip} />]) },
 ];
 
 export function Help() {

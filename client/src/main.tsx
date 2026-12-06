@@ -474,7 +474,7 @@ function Crew({ section }: { section?: keyof typeof crewInformation | 'reminders
         <NavLink to="/crew" end>The Crew</NavLink>
         <NavLink to={myRemindersPath}>My Reminders</NavLink>
         <NavLink to="/crew/about">{crewInformation.about.title}</NavLink>
-        <NavLink to="/help">{helpTitle}</NavLink>
+        <NavLink to="/help">Help</NavLink>
         <NavLink to="/crew/code">{crewCode.title}</NavLink>
         <NavLink to="/crew/open-source">{crewOpenSource.title}</NavLink>
       </nav>

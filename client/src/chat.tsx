@@ -3,13 +3,15 @@ import { useHookstate, type State } from '@hookstate/core';
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, RefObject, SetStateAction, UIEvent, WheelEvent } from 'react';
 import { Link, Navigate, NavLink, Outlet, useLocation, useMatch, useOutletContext, useParams } from 'react-router-dom';
-import { CalendarDays, ChartNoAxesColumn, Check, Ellipsis, ImagePlus, Link2, Pencil, Plus, Reply, Send, Flag, SmilePlus, Trash2, X, Zap } from 'lucide-react';
+import { CalendarDays, ChartNoAxesColumn, Check, Ellipsis, ImagePlus, Link2, Pencil, Plus, Reply, Send, Flag, Lightbulb, SmilePlus, Trash2, X, Zap } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
 import { newClientId, requestError, requireJson, sessionChangeKey, useAction, useResource, type ActionStatus, type ApiRequest, type RequestOptions } from './api';
 import { isAndroid, nativeResume, urls } from './native';
 import { chatMessageId } from './native-urls';
 import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
 import { BioReminder } from './bio-reminder';
+import { dailyTip } from './daily-tips';
+import { TipContent } from './daily-tip-content';
 import { SobrietyReminder } from './sobriety-reminder';
 import { ChatMessageBody, ChatMessagePreview, type ChatProfileTrigger } from './chat-message-body';
 import { listenForChatSoundGestures } from './chat-sounds';
@@ -75,10 +77,11 @@ type JoinNotice = SystemNotice & { kind: 'member-joined' };
 type AttendanceNotice = SystemNotice & {
   kind: 'meetup-attendance'; memberId?: number; meetupId: number; meetupTitle: string;
 };
-type ChatRow = Message | JoinNotice | AttendanceNotice;
-const attendanceHeaders = { 'X-Chat-Attendance': '1' };
+type DailyTipNotice = { kind: 'daily-tip'; id: number; createdAt: number; tipDate: string };
+type ChatRow = Message | JoinNotice | AttendanceNotice | DailyTipNotice;
+const attendanceHeaders = { 'X-Chat-Attendance': '1', 'X-Chat-Daily-Tips': '1' };
 function isChatMessage(row: ChatRow): row is Message {
-  return row.kind !== 'member-joined' && row.kind !== 'meetup-attendance';
+  return row.kind !== 'member-joined' && row.kind !== 'meetup-attendance' && row.kind !== 'daily-tip';
 }
 type ChatSummary = {
   unreadCount: number; firstUnreadId: number | null; lastMessage: string | null; lastMessageAt: number | null;
@@ -1065,6 +1068,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const dividerId = liveDividerId ?? resumeId;
   const original = replyToId !== null && messages?.find(message => message.id === replyToId);
   const replyDraft: ReplyQuote | null = replyToId === null ? null
+    : original && original.kind === 'daily-tip' ? { id: original.id, deleted: false, displayName: 'Virtue Crew tip', excerpt: 'Daily tip', editedAt: null }
     : original && isChatMessage(original) ? quoteOf(original) : { id: replyToId, deleted: true };
   const { history, messageList, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, jumpTo, pause } =
     useChatScroll(visibleMessages, hasOlder, verified, resumeId, dividerId, () => {
@@ -1643,6 +1647,17 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                   {dividerId === message.id && <li className="chat-unread-divider" role="separator" aria-label="New Messages">New Messages</li>}
                   {message.kind === 'member-joined' ? (
                     <li ref={index === 0 ? oldest : null} className="chat-join-notice">{message.displayName} joined the crew.</li>
+                  ) : message.kind === 'daily-tip' ? (
+                    <li ref={index === 0 ? oldest : undefined} data-message-id={message.id} tabIndex={-1}
+                      className={`chat-message border border-primary/20 bg-primary/[0.06]${linkOutcome === 'highlighted' && message.id === linkedId ? ' chat-message-highlighted' : ''}`}>
+                      <div className="chat-meetup-card">
+                        <strong className="flex items-center gap-2 text-primary"><Lightbulb size={16} aria-hidden="true" /> Virtue Crew tip</strong>
+                        <h3 className="mt-2 text-foreground">{dailyTip(message.tipDate).title}</h3>
+                        <TipContent tip={dailyTip(message.tipDate)} />
+                        <time dateTime={new Date(message.createdAt).toISOString()}>{localTimestamp(message.createdAt, { showZone: false })}</time>
+                        {canPost && !blocked && <Button variant="quiet" disabled={sending} onClick={() => startReply(message.id)}><Reply size={16} aria-hidden="true" /> Reply</Button>}
+                      </div>
+                    </li>
                   ) : message.kind === 'meetup-attendance' ? (
                     <li ref={index === 0 ? oldest : null} className="chat-join-notice">
                       {attendingMemberId === undefined ? message.displayName : (
