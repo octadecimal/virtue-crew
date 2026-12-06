@@ -79,6 +79,7 @@ type SystemNotice = Pick<Message, 'id' | 'displayName' | 'createdAt'> & {
 type JoinNotice = SystemNotice & { kind: 'member-joined' };
 type AttendanceNotice = SystemNotice & {
   kind: 'meetup-attendance'; memberId?: number; meetupId: number; meetupTitle: string;
+  meetingSpot?: string; meetingAddress?: string;
 };
 type DailyTipNotice = { kind: 'daily-tip'; id: number; createdAt: number; tipDate: string };
 type ChatRow = Message | JoinNotice | AttendanceNotice | DailyTipNotice;
@@ -623,10 +624,9 @@ function ChatMeetupPicker({ api, share, onClose }: { api: ApiRequest; share: Sha
   const now = Date.now();
   const upcoming = error ? [] : data?.filter(meetup => !meetupHistoryStatus(meetup, now)) ?? [];
   const needle = query.trim().toLocaleLowerCase();
-  const matches = (title: string, location: string | null) =>
-    title.toLocaleLowerCase().includes(needle) || location?.toLocaleLowerCase().includes(needle);
+  const matches = (...fields: (string | null)[]) => fields.some(field => field?.toLocaleLowerCase().includes(needle));
   const inviteMatches = invitations.active.filter(invite => matches(invite.title, invite.location));
-  const meetupMatches = upcoming.filter(meetup => matches(meetup.title, meetup.meetingSpot));
+  const meetupMatches = upcoming.filter(meetup => matches(meetup.title, meetup.meetingSpot, meetup.meetingAddress));
   const invite = inviteMatches.find(invite => `invite-${invite.id}` === selected);
   const meetup = meetupMatches.find(meetup => `meetup-${meetup.id}` === selected);
   const attachment = invite ? { quickInviteId: invite.id } : meetup ? { meetupId: meetup.id } : undefined;
@@ -682,6 +682,7 @@ function ChatMeetupPicker({ api, share, onClose }: { api: ApiRequest; share: Sha
                   <strong className="block text-foreground">{meetup.title}</strong>
                   <span className="block">{chatMeetupStatus(meetup)} · <ChatMeetupTime meetup={meetup} /></span>
                   {meetup.meetingSpot && <span className="block">{meetup.meetingSpot}</span>}
+                  {meetup.meetingAddress && <span className="block [overflow-wrap:anywhere]">{meetup.meetingAddress}</span>}
                 </span>
               </label>
             ))}
@@ -1693,6 +1694,8 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                         })}>{message.displayName}</button>
                       )}
                       {' is attending '}<Link className="rounded underline" to={`/meetups/${message.meetupId}`}>{message.meetupTitle}</Link>!
+                      {message.meetingSpot && <span className="block">{message.meetingSpot}</span>}
+                      {message.meetingAddress && <span className="block">{message.meetingAddress}</span>}
                     </li>
                   ) : (
                     <ChatMessage rowRef={index === 0 ? oldest : undefined} highlighted={linkOutcome === 'highlighted' && message.id === linkedId}
@@ -1784,8 +1787,9 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
           <div id={details}>
             <div><ChatMeetupTime meetup={meetup} /></div>
             <div className="text-xs">{chatMeetupStatus(meetup)}</div>
+            {meetup.meetingSpot && <div>{meetup.meetingSpot}</div>}
+            {meetup.meetingAddress && <div className="[overflow-wrap:anywhere]">{meetup.meetingAddress}</div>}
           </div>
-          {meetup.meetingSpot && <div>{meetup.meetingSpot}</div>}
         </div>
       </Link>
       {canReply && <div className="mt-2 border-t border-border pt-1">

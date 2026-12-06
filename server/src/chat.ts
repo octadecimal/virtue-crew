@@ -685,9 +685,11 @@ export class ChatController {
         id: number; kind: 'message' | 'member-joined' | 'meetup-attendance' | 'daily-tip'; createdAt: number;
         tipDate: string;
         displayName: string; meetupId: number; meetupTitle: string; memberId: number | null;
+        meetingSpot: string | null; meetingAddress: string | null;
       }[]>(`
         SELECT c.id AS id, c.kind, c.created_at AS createdAt, m.display_name AS displayName,
-          NULL AS meetupId, NULL AS meetupTitle, NULL AS memberId, NULL AS tipDate
+          NULL AS meetupId, NULL AS meetupTitle, NULL AS memberId, NULL AS tipDate,
+          NULL AS meetingSpot, NULL AS meetingAddress
         FROM chat_messages c JOIN members m ON m.id = c.sender_id
         WHERE c.member_low IS ? AND c.member_high IS ? AND c.announcement = ?
           ${bounds.length ? `AND c.id ${comparison} ?` : ''}
@@ -695,12 +697,13 @@ export class ChatController {
           UNION ALL
           SELECT n.id, 'meetup-attendance', n.created_at,
             CASE WHEN attendee.show_meetup_attendance = 1 THEN attendee.display_name ELSE 'Crew member' END,
-            n.meetup_id, e.title, CASE WHEN attendee.show_meetup_attendance = 1 THEN n.member_id END, NULL
+            n.meetup_id, e.title, CASE WHEN attendee.show_meetup_attendance = 1 THEN n.member_id END, NULL,
+            e.meeting_spot, e.meeting_address
           ${visibleAttendance}
           ${bounds.length ? `WHERE n.id ${comparison} ?` : ''}
         ` : ''}
         ${includeDailyTips ? `UNION ALL
-          SELECT id, 'daily-tip', created_at, NULL, NULL, NULL, NULL, tip_date FROM chat_daily_tips
+          SELECT id, 'daily-tip', created_at, NULL, NULL, NULL, NULL, tip_date, NULL, NULL FROM chat_daily_tips
           ${bounds.length ? `WHERE id ${comparison} ?` : ''}` : ''}
         ORDER BY id ${forward ? 'ASC' : 'DESC'} LIMIT 50
       `, [...thread, ...bounds, ...(includeAttendance ? bounds : []), ...(includeDailyTips ? bounds : [])]);
@@ -710,11 +713,12 @@ export class ChatController {
         SELECT ${messageFields} ${messageFrom} WHERE c.id IN (${messageIds.map(() => '?').join(', ')})
       `, messageIds) : [];
       const snapshots = new Map((await withMessageDetails(db, messages, thread, member.id)).map(row => [row.id, row]));
-      return timeline.map(({ kind, id, displayName, createdAt, memberId, meetupId, meetupTitle, tipDate }) => {
+      return timeline.map(({ kind, id, displayName, createdAt, memberId, meetupId, meetupTitle, tipDate, meetingSpot, meetingAddress }) => {
         if (kind === 'daily-tip') return { kind, id, createdAt, tipDate };
         if (kind === 'member-joined') return { kind, id, displayName, createdAt };
         if (kind === 'meetup-attendance') return {
           kind, id, createdAt, meetupId, meetupTitle, displayName, ...(memberId === null ? {} : { memberId }),
+          ...(meetingSpot && { meetingSpot }), ...(meetingAddress && { meetingAddress }),
         };
         return snapshots.get(id);
       }).filter(row => row !== undefined);

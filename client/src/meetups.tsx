@@ -32,6 +32,7 @@ type RsvpCounts = { canMakeIt: number; maybe: number; cantMakeIt: number };
 export type MeetupSummary = {
   id: number; title: string; startDate: string; endDate: string; durationMinutes: number; planningTimeZone: string;
   organizerId: number; organizerName: string; confirmedStart: string | null; meetingSpot: string | null;
+  meetingAddress: string | null;
   meetupType: MeetupType;
   proposedStart: string | null; proposalVersion: number; rsvp: Rsvp | null; proposalFitsSchedule: boolean | null;
   rsvpTally?: RsvpCounts;
@@ -61,7 +62,8 @@ type MeetupAction = ReturnType<typeof useAction>;
 type ReplyFocus = MutableRefObject<{ meetupId: number; answer: string } | null>;
 type InlineReply = { state: State<ActionStatus | undefined>; focus: ReplyFocus };
 type MeetupForm = {
-  title: string; description: string; welcomeNote: string; meetingSpot: string; meetupType: MeetupType; date: string; durationMinutes: string;
+  title: string; description: string; welcomeNote: string; meetingSpot: string; meetingAddress: string;
+  meetupType: MeetupType; date: string; durationMinutes: string;
 };
 
 export function useMeetupEvents(refresh: (meetupId?: string) => void, memberId: number, id?: string, enabled = true) {
@@ -292,7 +294,7 @@ function NextConfirmedMeetup({ meetup, start }: { meetup: MeetupSummary; start: 
     <h3 id="next-confirmed-meetup" className="eyebrow">Next Confirmed Meetup</h3>
     <h4 className="mt-2 break-words text-xl font-semibold">{meetup.title}</h4>
     <p className="mt-2 font-semibold">{meetupDate(start)} · {meetupHours(start, end)}</p>
-    <p className="subtitle mt-1 break-words">{meetupTypeLabels[meetup.meetupType]}{meetup.meetingSpot && ` · ${meetup.meetingSpot}`}</p>
+    <p className="subtitle mt-1 break-words">{[meetupTypeLabels[meetup.meetupType], meetup.meetingSpot, meetup.meetingAddress].filter(Boolean).join(' · ')}</p>
     {meetup.seriesId && <Link className="fact mt-2" to={seriesPath(meetup.seriesId)}>Weekly series</Link>}
     {meetup.seriesAdjusted && <p className="hint mt-1">Time adjusted for a clock change.</p>}
     <Link to={`/meetups/${meetup.id}`} className="button primary mt-4 w-fit"
@@ -520,7 +522,7 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
   const [planningTimeZone] = useState(member.homeTimeZone);
   const [initial] = useState<MeetupForm>(() => ({
     title: idea?.title ?? source?.title ?? '', description: idea?.description ?? source?.description ?? '', welcomeNote: '',
-    meetingSpot: source?.meetingSpot ?? '', meetupType: source?.meetupType ?? 'inPerson',
+    meetingSpot: source?.meetingSpot ?? '', meetingAddress: source?.meetingAddress ?? '', meetupType: source?.meetupType ?? 'inPerson',
     date: source || idea ? '' : zonedInput(Date.now(), planningTimeZone).date,
     durationMinutes: String(source?.durationMinutes ?? 60),
   }));
@@ -547,6 +549,7 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
     title: values.title.trim(), description: values.description.trim() || null, meetupType: values.meetupType,
     welcomeNote: values.welcomeNote.trim() || null,
     meetingSpot: values.meetupType === 'inPerson' ? values.meetingSpot.trim() || null : null,
+    meetingAddress: values.meetupType === 'inPerson' ? values.meetingAddress.trim() || null : null,
     ...settings,
   };
   const preview = useTimeOptions<SeriesPreview>('/meetups/series-preview', api,
@@ -687,9 +690,13 @@ function MeetupFields({ form, disabled, scheduled, future }: {
       className="resize-y" disabled={disabled} value={form.description.get()}
       onChange={(event) => form.description.set(event.target.value)} />
     {future || form.meetupType.get() === 'inPerson'
-      ? <Field label="Location" name="meetingSpot" optional maxLength={200} disabled={disabled} value={form.meetingSpot.get()}
-          hint={future ? 'Applies to in-person dates.' : undefined}
+      ? <>
+        <Field label="Location name" name="meetingSpot" optional maxLength={200} disabled={disabled} value={form.meetingSpot.get()}
           onChange={(event) => form.meetingSpot.set(event.target.value)} />
+        <Field label="Location address" name="meetingAddress" optional maxLength={200} disabled={disabled} value={form.meetingAddress.get()}
+          hint={future ? 'Location details apply to in-person dates.' : undefined}
+          onChange={(event) => form.meetingAddress.set(event.target.value)} />
+      </>
       : <p className="hint">A private video link is created when you confirm a time.</p>}
     <Field as="textarea" label={welcomeNoteLabel} name="welcomeNote" optional rows={4} maxLength={meetupWelcomeNoteMaxLength}
       hint="Visible to everyone who can open this meetup, including before they RSVP. Keep personal details out of this note."
@@ -785,12 +792,12 @@ function MeetupPage({ id }: { id?: string }) {
     });
   }
 
-  function confirmTime(meetingSpot?: string | null) {
+  function confirmTime(location: { meetingSpot?: string | null; meetingAddress?: string | null }) {
     if (!meetup) return;
     update.run(async () => {
       setConfirming(true);
       await api(`${path}/confirm`, {
-        method: 'POST', body: { proposalVersion: meetup.proposalVersion, meetingSpot },
+        method: 'POST', body: { proposalVersion: meetup.proposalVersion, ...location },
       });
       choosingReplacement.set(false);
       refresh();
@@ -841,6 +848,7 @@ function MeetupPage({ id }: { id?: string }) {
         </div>
         {meetup.seriesAdjusted && <p className="hint mt-2">Time adjusted for a clock change in {meetup.planningTimeZone}.</p>}
         {!confirmed && meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
+        {!confirmed && meetup.meetingAddress && <p className="mt-1 break-words">{meetup.meetingAddress}</p>}
       </Intro>
       {sharing && <ShareToChatDialog attachment={{ meetupId: meetup.id }} onClose={() => {
         setSharing(false);
@@ -859,7 +867,7 @@ function MeetupPage({ id }: { id?: string }) {
         </div>}
       </>
         : isOrganizer
-          ? <OrganizerMeetup key={JSON.stringify([meetup.startDate, meetup.endDate, meetup.durationMinutes, meetup.meetingSpot, meetup.meetupType])}
+          ? <OrganizerMeetup key={JSON.stringify([meetup.startDate, meetup.endDate, meetup.durationMinutes, meetup.meetupType])}
               path={path} meetup={meetup} action={update} confirming={update.pending && confirming} choosingReplacement={choosingReplacement}
               api={api} refresh={refresh} seriesStarted={seriesStarted} onPropose={proposeTime} onConfirm={confirmTime} />
           : <InviteeMeetup meetup={meetup} replyResource={replyResource} shareActions={attendeeShare} />}
@@ -1034,7 +1042,8 @@ function EditMeetup({ api, meetup, path, refresh, completed, onClose }: {
   const { showSaveSuccess } = useOutletContext<AppContext>();
   const navigate = useNavigate();
   const [original] = useState(() => ({
-    title: meetup.title, description: meetup.description, meetingSpot: meetup.meetingSpot, welcomeNote: meetup.welcomeNote ?? null,
+    title: meetup.title, description: meetup.description, meetingSpot: meetup.meetingSpot, meetingAddress: meetup.meetingAddress ?? null,
+    welcomeNote: meetup.welcomeNote ?? null,
     meetupType: meetup.meetupType, date: meetup.startDate, durationMinutes: meetup.durationMinutes,
   }));
   const [originalVersion] = useState(meetup.proposalVersion);
@@ -1044,6 +1053,7 @@ function EditMeetup({ api, meetup, path, refresh, completed, onClose }: {
   const [seriesEnd, setSeriesEnd] = useState<{ mode: 'never' | 'date'; date: string }>();
   const form = useHookstate({
     ...original, description: original.description ?? '', meetingSpot: original.meetingSpot ?? '', welcomeNote: original.welcomeNote ?? '',
+    meetingAddress: original.meetingAddress ?? '',
     durationMinutes: String(original.durationMinutes),
   });
   const action = useAction();
@@ -1073,12 +1083,15 @@ function EditMeetup({ api, meetup, path, refresh, completed, onClose }: {
       const title = values.title.trim();
       const description = values.description.trim() || null;
       const welcomeNote = values.welcomeNote.trim() || null;
-      const meetingSpot = future || values.meetupType === 'inPerson' ? values.meetingSpot.trim() || null : null;
+      const canEditLocation = future || values.meetupType === 'inPerson';
+      const meetingSpot = canEditLocation ? values.meetingSpot.trim() || null : null;
+      const meetingAddress = canEditLocation ? values.meetingAddress.trim() || null : null;
       const body = {
         ...(title !== original.title && { title }),
         ...(description !== original.description && { description }),
         ...(welcomeNote !== original.welcomeNote && { welcomeNote }),
         ...(meetingSpot !== original.meetingSpot && { meetingSpot }),
+        ...(meetingAddress !== original.meetingAddress && { meetingAddress }),
         ...(!future && typeChanged && { meetupType: values.meetupType }),
         ...(!scheduled && dateChanged && { startDate: values.date, endDate: values.date }),
         ...(!scheduled && durationChanged && { durationMinutes: Number(values.durationMinutes) }),
@@ -1143,10 +1156,14 @@ function EditMeetup({ api, meetup, path, refresh, completed, onClose }: {
 function OrganizerMeetup({ path, meetup, action, confirming, choosingReplacement, api, refresh, seriesStarted, onPropose, onConfirm }: {
   path: string; meetup: MeetupDetails; action: MeetupAction; confirming: boolean; choosingReplacement: State<boolean>; api: ApiRequest;
   refresh: () => void; seriesStarted: boolean;
-  onPropose: (choice: ScheduleChoice, settings: ScheduleSettings) => void; onConfirm: (meetingSpot?: string | null) => void;
+  onPropose: (choice: ScheduleChoice, settings: ScheduleSettings) => void;
+  onConfirm: (location: { meetingSpot?: string | null; meetingAddress?: string | null }) => void;
 }) {
-  const meetingSpot = useHookstate(meetup.meetingSpot ?? '');
-  const editing = action.pending || meetingSpot.get() !== (meetup.meetingSpot ?? '');
+  const [spotDraft, setSpotDraft] = useState<string>();
+  const [addressDraft, setAddressDraft] = useState<string>();
+  const meetingSpot = spotDraft ?? meetup.meetingSpot ?? '';
+  const meetingAddress = addressDraft ?? meetup.meetingAddress ?? '';
+  const editing = action.pending || meetingSpot !== (meetup.meetingSpot ?? '') || meetingAddress !== (meetup.meetingAddress ?? '');
   const showChooser = !seriesStarted && (!meetup.proposedStart || choosingReplacement.get());
   return <>
     {meetup.proposedStart && meetup.rsvpTally && <section className="panel detail-panel best-suggestion mb-5" aria-labelledby="proposal-title"
@@ -1167,12 +1184,19 @@ function OrganizerMeetup({ path, meetup, action, confirming, choosingReplacement
         {!showChooser && <Button variant="quiet" onClick={() => choosingReplacement.set(true)}>Propose another time</Button>}
         <ConfirmAction title="Confirm this time" variant="primary" action={action} pending={confirming}
         onConfirm={() => {
-          const spot = meetingSpot.get().trim() || null;
-          const originalSpot = meetup.meetingSpot?.trim() || null;
-          onConfirm(spot === originalSpot ? undefined : spot);
+          const spot = meetingSpot.trim() || null;
+          const address = meetingAddress.trim() || null;
+          onConfirm({
+            meetingSpot: spot === (meetup.meetingSpot?.trim() || null) ? undefined : spot,
+            meetingAddress: address === (meetup.meetingAddress?.trim() || null) ? undefined : address,
+          });
         }}
-        fields={meetup.meetupType === 'inPerson' && <Field label="Location" name="meetingSpot" optional maxLength={200} value={meetingSpot.get()}
-          onChange={(event) => meetingSpot.set(event.target.value)} />}
+        fields={meetup.meetupType === 'inPerson' && <div className="grid gap-4">
+          <Field label="Location name" name="meetingSpot" optional maxLength={200} value={meetingSpot}
+            onChange={(event) => setSpotDraft(event.target.value)} />
+          <Field label="Location address" name="meetingAddress" optional maxLength={200} value={meetingAddress}
+            onChange={(event) => setAddressDraft(event.target.value)} />
+        </div>}
         description={meetup.meetupType === 'virtual'
           ? 'Confirm the proposed time and create a private video call for the crew? You can confirm with any reply tally.'
           : 'Confirm the proposed time for the crew? You can confirm with any reply tally.'}>
@@ -1642,7 +1666,7 @@ function ConfirmedMeetup({ path, meetup, start, api, replyResource, attendeeShar
   const url = urls.share(path);
   const virtual = meetup.meetupType === 'virtual';
   const calendar = <AddToCalendar title={meetup.title} start={start} end={end}
-    meetingSpot={virtual ? 'Virtual' : meetup.meetingSpot} url={url} />;
+    meetingSpot={virtual ? 'Virtual' : [meetup.meetingSpot, meetup.meetingAddress].filter(Boolean).join(', ')} url={url} />;
   const calendarNote = meetup.seriesId && <p className="hint mt-2">
     This adds one meetup. Update or remove it manually in your calendar if the meetup changes.
   </p>;
@@ -1652,6 +1676,7 @@ function ConfirmedMeetup({ path, meetup, start, api, replyResource, attendeeShar
       <p className="eyebrow">Confirmed time</p>
       <MeetupTime start={start} end={end} id={attendeeShare ? 'confirmed-time-title' : undefined} />
       {meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
+      {meetup.meetingAddress && <p className="mt-1 break-words">{meetup.meetingAddress}</p>}
       {virtual && <JoinVideoCall api={api} path={path} start={Date.parse(start)} durationMinutes={meetup.durationMinutes} />}
       {replyResource && <DetailRsvp meetup={meetup} resource={replyResource} />}
       {attendeeShare ? <MeetupTools calendar={<>{calendar}{calendarNote}</>} shareActions={attendeeShare} /> : <>

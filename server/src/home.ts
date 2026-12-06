@@ -97,7 +97,7 @@ function homeMeetups(db: EntityManager, bounds: number[], today: string,
   return db.query<HomeMeetup[]>(`${visibleMembers}
     SELECT m.id, m.title, COALESCE(m.confirmed_start, m.proposed_start) AS start,
       m.confirmed_start IS NOT NULL AS confirmed, m.start_date AS startDate, m.end_date AS endDate,
-      m.meeting_spot AS meetingSpot, m.meetup_type AS meetupType
+      m.meeting_spot AS meetingSpot, m.meeting_address AS meetingAddress, m.meetup_type AS meetupType
     FROM meetups m JOIN visible organizer ON organizer.id = m.organizer_id CROSS JOIN bounds b
     ${scope === 'all' ? '' : `LEFT JOIN meetup_rsvps r ON r.meetup_id = m.id AND r.member_id = b.viewer
       AND r.proposal_version = m.proposal_version AND COALESCE(m.confirmed_start, m.proposed_start) IS NOT NULL`}
