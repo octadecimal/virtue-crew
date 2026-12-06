@@ -85,7 +85,7 @@ export function useActiveQuickInvites(api: ApiRequest, notifications: Invitation
   return { ...resource, active, invalidated };
 }
 
-export function InvitationTime({ startsAt }: { startsAt: number }) {
+export function InvitationTime({ startsAt }: { startsAt: number | string }) {
   return <time dateTime={new Date(startsAt).toISOString()}>{localTimestamp(startsAt, { showWeekday: true })}</time>;
 }
 

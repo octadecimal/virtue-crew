@@ -2568,14 +2568,15 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   await expect(await context.request.post(`${origin}/api/meetups/${id}/proposal`, { data: {
     start: proposed, proposalVersion: 0,
   } })).toBeOK();
-  const date = updatedCard.getByText('Sat, Jan 3, 2099, 10:00 AM', { exact: true });
+  const date = updatedCard.locator('time');
   const proposedStatus = updatedCard.getByText('Proposed', { exact: true });
-  await expect(date).toBeVisible();
+  await expect(date).toHaveText('Sat, Jan 3, 2099, 10:00 AM PST');
+  await expect(date).toHaveAttribute('datetime', proposed);
   await expect(proposedStatus).toBeVisible();
   await expect(updatedCard).not.toContainText('View Meetup');
   expect((await boundingBox(proposedStatus)).y).toBeGreaterThan((await boundingBox(date)).y);
   const fontSize = (element: Element) => parseFloat(getComputedStyle(element).fontSize);
-  expect(await proposedStatus.evaluate(fontSize)).toBeLessThan(await date.evaluate(fontSize));
+  expect(await date.evaluate(fontSize)).toBeLessThan(await proposedStatus.evaluate(fontSize));
   await source.goto(meetupUrl);
   await shareToCrew();
   await expect(updatedCard).toHaveCount(2);
@@ -11448,7 +11449,7 @@ app('editing a quick invite updates a shared card and retains interest', async (
   await viewer.goto(`${origin}/chat`);
   const card = viewer.locator('.chat-meetup-card');
   await expect(card.getByRole('link', { name: original.title, exact: true })).toBeVisible();
-  await expect(card.getByRole('button', { name: 'Withdraw' })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'I’m interested', pressed: true })).toBeVisible();
 
   await page.setViewportSize({ width: 320, height: 844 });
   await page.goto(`${origin}/meetups/anyone-free/${id}`);
@@ -11482,7 +11483,7 @@ app('editing a quick invite updates a shared card and retains interest', async (
   await expect(card.getByRole('link', { name: 'Coffee at the library' })).toBeVisible();
   await expect(card.getByText('Main Library')).toBeVisible();
   await expect(card.locator('time')).toHaveAttribute('datetime', new Date(updated.startsAt).toISOString());
-  await expect(card.getByRole('button', { name: 'Withdraw' })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'I’m interested', pressed: true })).toBeVisible();
 
   await edit.click();
   await title.fill('Unsaved change');
@@ -11563,10 +11564,20 @@ app('quick invites share from chat and invite details and respect live access an
   await expect(cardLink).toHaveAttribute('href', invitePath);
   await expect(card).toContainText('Quick invite');
   await expect(card).not.toContainText(/interested crew|\d interested/i);
-  await card.getByRole('button', { name: 'I’m interested' }).click();
-  await expect(card.getByRole('button', { name: 'Withdraw' })).toBeEnabled();
-  await card.getByRole('button', { name: 'Withdraw' }).click();
-  await expect(card.getByRole('button', { name: 'I’m interested' })).toBeEnabled();
+  const interest = card.getByRole('button', { name: 'I’m interested' });
+  await expect(interest).toHaveAttribute('aria-pressed', 'false');
+  await expect(interest.locator('svg')).toHaveCount(0);
+  const unselected = await boundingBox(interest);
+  expect(unselected.width).toBe((await boundingBox(cardLink)).width);
+  await interest.click();
+  await expect(interest).toHaveAttribute('aria-pressed', 'true');
+  await expect(interest).toBeEnabled();
+  await expect(interest.locator('svg')).toBeVisible();
+  const selected = await boundingBox(interest);
+  expect(selected.width).toBe(unselected.width);
+  expect(selected.height).toBe(unselected.height);
+  await interest.click();
+  await expect(interest).toHaveAttribute('aria-pressed', 'false');
   const block = (method: string) => viewer.request.fetch(`${api}/me/blocks/1`, { method, data: { ownerId: viewerId } });
   await expect(await block('PUT')).toBeOK();
   await expect(card).toHaveText('Quick invite unavailable');

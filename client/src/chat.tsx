@@ -674,7 +674,7 @@ function ChatMeetupPicker({ api, share, onClose }: { api: ApiRequest; share: Sha
                   onChange={() => setSelected(`meetup-${meetup.id}`)} />
                 <span className="min-w-0 break-words">
                   <strong className="block text-foreground">{meetup.title}</strong>
-                  <span className="block">{chatMeetupStatus(meetup)} · {chatMeetupTime(meetup)}</span>
+                  <span className="block">{chatMeetupStatus(meetup)} · <ChatMeetupTime meetup={meetup} /></span>
                   {meetup.meetingSpot && <span className="block">{meetup.meetingSpot}</span>}
                 </span>
               </label>
@@ -1715,9 +1715,10 @@ function chatMeetupStatus(meetup: MeetupSummary) {
   return meetup.proposedStart ? 'Proposed' : 'Finding a Time';
 }
 
-function chatMeetupTime(meetup: MeetupSummary, { showZone = true } = {}) {
+function ChatMeetupTime({ meetup }: { meetup: MeetupSummary }) {
   const start = meetup.confirmedStart ?? meetup.proposedStart;
-  return start ? localTimestamp(start, { showWeekday: true, showZone }) : dateRange(meetup.startDate, meetup.endDate, { showWeekday: true });
+  return start ? <InvitationTime startsAt={start} />
+    : <span className="chat-meetup-date">{dateRange(meetup.startDate, meetup.endDate, { showWeekday: true })}</span>;
 }
 
 const chatRsvpMessages = { yes: 'You’re going.', maybe: 'You might go.', no: 'You’re not going.' };
@@ -1738,7 +1739,7 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
         <div className="min-w-0">
           <strong className="text-foreground group-hover:underline">{meetup.title}</strong>
           <div id={details}>
-            <div>{chatMeetupTime(meetup, { showZone: false })}</div>
+            <div><ChatMeetupTime meetup={meetup} /></div>
             <div className="text-xs">{chatMeetupStatus(meetup)}</div>
           </div>
           {meetup.meetingSpot && <div>{meetup.meetingSpot}</div>}
@@ -1775,7 +1776,8 @@ function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
       </div>
     </Link>
     {!invite.isOrganizer && <div className="mt-2 border-t border-border pt-1">
-      <Button variant={invite.interested ? 'quiet' : 'primary'} disabled={refreshing || action.pending} pending={action.pending}
+      <Button variant="rsvp-option" className="rsvp-yes quick-invite-interest" aria-pressed={invite.interested}
+        disabled={refreshing || action.pending} pending={action.pending}
         onClick={() => void action.run(async () => {
           try {
             await api(`${quickInviteEndpoint}/${invite.id}/interest`, { method: invite.interested ? 'DELETE' : 'PUT' });
@@ -1787,9 +1789,10 @@ function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
             throw error;
           }
         })}>
-        {invite.interested ? 'Withdraw' : 'I’m interested'}
+        <span className="size-3.5 shrink-0" aria-hidden="true">{invite.interested && <Check size={14} />}</span>
+        I’m interested
       </Button>
-      <Feedback action={action} />
+      <Feedback action={action} className={`mt-0 ${action.error ? '' : 'sr-only'}`} />
     </div>}
   </div>;
 }
