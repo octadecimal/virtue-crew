@@ -1793,11 +1793,11 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
           </div>
         </div>
       </Link>
-      {canReply && <div className="mt-2 border-t border-border pt-2">
+      {canReply && <div className="mt-2 border-t border-border pt-[16px]">
         <RsvpControls meetup={meetup} resource={resource} compact pending={replyPending} tally={tally}
           onSaved={answer => showSaveSuccess(answer === null ? 'Reply cleared.' : chatRsvpMessages[answer])} />
       </div>}
-      {tally && meetup.organizerId === viewerId && <div className="mt-2 border-t border-border pt-2">
+      {tally && meetup.organizerId === viewerId && <div className="mt-2 border-t border-border pt-[16px]">
         <RsvpTotals title={meetup.title} tally={tally} />
       </div>}
     </div>
@@ -1848,7 +1848,7 @@ function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
         </div>
       </div>
     </Link>
-    {!invite.isOrganizer && <div className="mt-2 border-t border-border pt-2">
+    {!invite.isOrganizer && <div className="mt-2 border-t border-border pt-[16px]">
       <Button variant="rsvp-option" className="rsvp-yes quick-invite-interest" aria-pressed={invite.interested}
         disabled={refreshing || action.pending} pending={action.pending}
         onClick={() => void action.run(async () => {

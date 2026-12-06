@@ -32,6 +32,20 @@ declare global {
   }
 }
 
+async function expectBalancedFooter(control: Locator) {
+  const gapDifference = await control.evaluate(row => {
+    const footer = row.parentElement!;
+    const card = footer.parentElement!;
+    const bounds = row.getBoundingClientRect();
+    const topBorder = parseFloat(getComputedStyle(footer).borderTopWidth) * footer.currentCSSZoom;
+    const bottomBorder = parseFloat(getComputedStyle(card).borderBottomWidth) * card.currentCSSZoom;
+    const above = bounds.top - footer.getBoundingClientRect().top - topBorder;
+    const below = card.getBoundingClientRect().bottom - bottomBorder - bounds.bottom;
+    return Math.abs(above - below);
+  });
+  expect(gapDifference).toBeLessThan(1);
+}
+
 async function boundingBox(locator: Locator) {
   const bounds = await locator.boundingBox();
   assert.ok(bounds, 'Expected a visible element with a bounding box');
@@ -2727,19 +2741,6 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   await expect(page.getByRole('group', { name: `Reply to ${title}` })).toHaveCount(0);
   const tallyName = `RSVP totals for ${title}`;
   const totals = page.getByRole('group', { name: tallyName });
-  const expectBalancedFooter = async (group: Locator) => {
-    const gapDifference = await group.evaluate(row => {
-      const footer = row.parentElement!;
-      const card = footer.parentElement!;
-      const bounds = row.getBoundingClientRect();
-      const topBorder = parseFloat(getComputedStyle(footer).borderTopWidth) * footer.currentCSSZoom;
-      const bottomBorder = parseFloat(getComputedStyle(card).borderBottomWidth) * card.currentCSSZoom;
-      const above = bounds.top - footer.getBoundingClientRect().top - topBorder;
-      const below = card.getBoundingClientRect().bottom - bottomBorder - bounds.bottom;
-      return Math.abs(above - below);
-    });
-    expect(gapDifference).toBeLessThan(1);
-  };
   const expectTotals = async (yes: number, maybe: number, no: number) => {
     await expect(totals).toHaveCount(2);
     for (const group of [totals.first(), totals.last()]) {
@@ -12266,6 +12267,7 @@ app('quick invites share from chat and invite details and respect live access an
   await viewer.setViewportSize({ width: 390, height: 844 });
   await expect(interest).toHaveAttribute('aria-pressed', 'false');
   await expect(interest.locator('svg')).toHaveCount(0);
+  await expectBalancedFooter(interest);
   const unselected = await boundingBox(interest);
   expect(unselected.width).toBe((await boundingBox(cardLink)).width);
   await expect(interest).toHaveText('I’m interested');
