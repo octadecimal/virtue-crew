@@ -5807,6 +5807,10 @@ app('Help is protected and discoverable from Profile Account and Crew on mobile'
   }
   await page.goto(origin + '/');
   const tip = page.getByRole('region', { name: 'Today’s crew tip' });
+  await expect.poll(() => tip.evaluate(node => {
+    const feed = document.querySelector('#home-feed');
+    return feed !== null && Boolean(feed.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
+  })).toBe(true);
   const questionText = await tip.locator('h3').innerText();
   const faqLink = tip.getByRole('link', { name: 'Read in Help' });
   const faqHref = await faqLink.getAttribute('href');

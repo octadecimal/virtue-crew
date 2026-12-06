@@ -207,10 +207,6 @@ export function Home() {
       <h2 id="home-attention" className="mb-3">Changes to your plans</h2>
       <ul className="grid gap-2">{data.attention.map(item => <ActivityRow key={item.key} item={item} />)}</ul>
     </section>}
-    <section className="panel mb-8 border-primary/25 bg-primary/[0.04]" aria-labelledby="home-tip">
-      <h2 id="home-tip" className="flex items-center gap-2 text-sm text-primary"><Lightbulb size={17} aria-hidden="true" /> Today’s crew tip</h2>
-      <TipContent tip={tip} />
-    </section>
     <div className={`grid items-start gap-6 ${forYou || ideasCard ? 'min-[760px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : ''}`}>
       {!desktop && forYou}
       <section className="min-w-0" aria-labelledby="home-feed">
@@ -242,6 +238,10 @@ export function Home() {
         {forYou}{ideasCard}
       </aside>}
     </div>
+    <section className="panel mt-8" aria-labelledby="home-tip">
+      <h2 id="home-tip" className="flex items-center gap-2 text-sm text-primary"><Lightbulb size={17} aria-hidden="true" /> Today’s crew tip</h2>
+      <TipContent tip={tip} />
+    </section>
     <LegalFooter />
   </>;
 }
