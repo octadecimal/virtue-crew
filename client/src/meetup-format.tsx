@@ -1,32 +1,31 @@
-import { CalendarDays, ChevronRight, Share2 } from 'lucide-react';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { virtualMeetupWindow, type MeetupType } from '../../server/src/meetup-limits.ts';
+import { AddToCalendar } from './add-to-calendar';
 import { requireJson, useAction, type ApiRequest } from './api';
 import type { AppContext } from './app-types';
+import type { CalendarEvent } from './calendar';
 import { openExternal } from './native';
 import { Button, Feedback } from './ui';
 
 export const meetupTypeLabels: Record<MeetupType, string> = { inPerson: 'In Person', virtual: 'Virtual' };
 
-export function MeetupTools({ calendar, shareActions }: { calendar?: ReactNode; shareActions: ReactNode }) {
+export function MeetupTools({ calendar, calendarNote, shareActions, shareFeedback }: {
+  calendar?: CalendarEvent; calendarNote?: ReactNode; shareActions: ReactNode; shareFeedback?: ReactNode;
+}) {
+  const calendarLabel = useId();
+  const shareLabel = useId();
   return <footer className="meetup-tools">
-    {calendar && <details className="group min-w-0">
-      <summary>
-        <CalendarDays size={14} aria-hidden="true" className="shrink-0" />
-        Add to calendar
-        <ChevronRight size={14} aria-hidden="true" className="ml-auto shrink-0 group-open:rotate-90" />
-      </summary>
-      {calendar}
-    </details>}
-    <details className="group min-w-0">
-      <summary>
-        <Share2 size={14} aria-hidden="true" className="shrink-0" />
-        Share
-        <ChevronRight size={14} aria-hidden="true" className="ml-auto shrink-0 group-open:rotate-90" />
-      </summary>
-      {shareActions}
-    </details>
+    {calendar && <div role="group" aria-labelledby={calendarLabel} className="min-w-0">
+      <p id={calendarLabel} className="meetup-tools-label">Calendar</p>
+      <div className="meetup-tool-actions"><AddToCalendar {...calendar} /></div>
+      {calendarNote}
+    </div>}
+    <div role="group" aria-labelledby={shareLabel} className="min-w-0">
+      <p id={shareLabel} className="meetup-tools-label">Share</p>
+      <div className="meetup-tool-actions">{shareActions}</div>
+      {shareFeedback}
+    </div>
   </footer>;
 }
 
