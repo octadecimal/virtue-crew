@@ -624,7 +624,7 @@ function ChatMeetupPicker({ api, share, onClose }: { api: ApiRequest; share: Sha
   const upcoming = error ? [] : data?.filter(meetup => !meetupHistoryStatus(meetup, now)) ?? [];
   const needle = query.trim().toLocaleLowerCase();
   const matches = (...fields: (string | null)[]) => fields.some(field => field?.toLocaleLowerCase().includes(needle));
-  const inviteMatches = invitations.active.filter(invite => matches(invite.title, invite.location));
+  const inviteMatches = invitations.active.filter(invite => matches(invite.title, invite.location, invite.locationAddress));
   const meetupMatches = upcoming.filter(meetup => matches(meetup.title, meetup.meetingSpot, meetup.meetingAddress));
   const invite = inviteMatches.find(invite => `invite-${invite.id}` === selected);
   const meetup = meetupMatches.find(meetup => `meetup-${meetup.id}` === selected);
@@ -665,8 +665,10 @@ function ChatMeetupPicker({ api, share, onClose }: { api: ApiRequest; share: Sha
                 <span className="min-w-0 break-words">
                   <strong className="block text-foreground">{invite.title}</strong>
                   <span className="block"><InvitationTime startsAt={invite.startsAt} /></span>
-                  {invite.meetupType === 'virtual' ? <span className="block">Virtual</span>
-                    : invite.location && <span className="block">{invite.location}</span>}
+                  {invite.meetupType === 'virtual' ? <span className="block">Virtual</span> : <>
+                    {invite.location && <span className="block">{invite.location}</span>}
+                    {invite.locationAddress && <span className="block [overflow-wrap:anywhere]">{invite.locationAddress}</span>}
+                  </>}
                 </span>
               </label>
             ))}
@@ -1778,24 +1780,24 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
     ...meetup.rsvpTally, canMakeIt: meetup.rsvpTally.canMakeIt + 1,
   } : undefined;
   return (
-    <div className="chat-meetup-card">
-      <Link to={`/meetups/${meetup.id}`} className="group flex items-start gap-2" aria-label={meetup.title} aria-describedby={details}>
+    <div className="chat-meetup-card p-[16px] [font-size:inherit]">
+      <Link to={`/meetups/${meetup.id}`} className="group flex items-start gap-[12px]" aria-label={meetup.title} aria-describedby={details}>
         <CalendarDays size={18} className="shrink-0" aria-hidden="true" />
         <div className="min-w-0">
-          <strong className="text-foreground group-hover:underline">{meetup.title}</strong>
+          <strong className="block text-[1em] font-semibold leading-[1.4] tracking-[-0.2px] text-foreground group-hover:underline">{meetup.title}</strong>
           <div id={details}>
-            <div><ChatMeetupTime meetup={meetup} /></div>
-            <div className="text-xs">{chatMeetupStatus(meetup)}</div>
-            {meetup.meetingSpot && <div>{meetup.meetingSpot}</div>}
-            {meetup.meetingAddress && <div className="[overflow-wrap:anywhere]">{meetup.meetingAddress}</div>}
+            <div className="chat-card-date mt-[5px] text-[0.9em] leading-normal text-foreground"><ChatMeetupTime meetup={meetup} /></div>
+            <div className="mt-[2px] text-[0.8em] leading-normal">{chatMeetupStatus(meetup)}</div>
+            {meetup.meetingSpot && <div className="mt-[12px] text-[0.95em] leading-normal text-foreground">{meetup.meetingSpot}</div>}
+            {meetup.meetingAddress && <div className={`${meetup.meetingSpot ? 'mt-[2px]' : 'mt-[12px]'} text-[0.8em] leading-[1.6] [overflow-wrap:anywhere]`}>{meetup.meetingAddress}</div>}
           </div>
         </div>
       </Link>
-      {canReply && <div className="mt-2 border-t border-border pt-1">
+      {canReply && <div className="mt-2 border-t border-border pt-[16px]">
         <RsvpControls meetup={meetup} resource={resource} compact pending={replyPending} tally={tally}
           onSaved={answer => showSaveSuccess(answer === null ? 'Reply cleared.' : chatRsvpMessages[answer])} />
       </div>}
-      {tally && meetup.organizerId === viewerId && <div className="mt-2 border-t border-border">
+      {tally && meetup.organizerId === viewerId && <div className="mt-2 border-t border-border pt-[16px]">
         <RsvpTotals title={meetup.title} tally={tally} />
       </div>}
     </div>
@@ -1831,19 +1833,22 @@ function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
   const details = useId();
   if (!invite) return <div className="chat-meetup-card">{loading ? 'Loading quick invite…' : 'Quick invite unavailable'}</div>;
   const interestCount = invite.interestCount + 1;
-  return <div className="chat-meetup-card">
-    <Link to={`${quickInvitePath}/${invite.id}`} className="group flex items-start gap-2" aria-label={invite.title} aria-describedby={details}>
+  return <div className="chat-meetup-card p-[16px] [font-size:inherit]">
+    <Link to={`${quickInvitePath}/${invite.id}`} className="group flex items-start gap-[12px]" aria-label={invite.title} aria-describedby={details}>
       <Zap size={18} className="shrink-0" aria-hidden="true" />
       <div className="min-w-0">
-        <strong className="text-foreground group-hover:underline">{invite.title}</strong>
+        <strong className="block text-[1em] font-semibold leading-[1.4] tracking-[-0.2px] text-foreground group-hover:underline">{invite.title}</strong>
         <div id={details}>
-          <div><InvitationTime startsAt={invite.startsAt} /></div>
-          <div className="text-xs">{invite.meetupType === 'virtual' ? 'Quick invite · Virtual' : 'Quick invite'} ({interestCount} interested)</div>
-          {invite.location && <div>{invite.location}</div>}
+          <div className="chat-card-date mt-[5px] text-[0.9em] leading-normal text-foreground"><InvitationTime startsAt={invite.startsAt} /></div>
+          <div className="mt-[2px] text-[0.8em] leading-normal">Quick invite{invite.meetupType === 'virtual' && ' · Virtual'} · {interestCount} interested</div>
+          {invite.meetupType === 'inPerson' && <>
+            {invite.location && <div className="mt-[12px] text-[0.95em] leading-normal text-foreground">{invite.location}</div>}
+            {invite.locationAddress && <div className={`${invite.location ? 'mt-[2px]' : 'mt-[12px]'} text-[0.8em] leading-[1.6] [overflow-wrap:anywhere]`}>{invite.locationAddress}</div>}
+          </>}
         </div>
       </div>
     </Link>
-    {!invite.isOrganizer && <div className="mt-2 border-t border-border pt-1">
+    {!invite.isOrganizer && <div className="mt-2 border-t border-border pt-[16px]">
       <Button variant="rsvp-option" className="rsvp-yes quick-invite-interest" aria-pressed={invite.interested}
         disabled={refreshing || action.pending} pending={action.pending}
         onClick={() => void action.run(async () => {

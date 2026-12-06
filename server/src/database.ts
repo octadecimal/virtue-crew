@@ -28,7 +28,7 @@ import {
   MeetupPhotoReports1760000000035, MeetupWelcome1760000000035,
   ConnectionReminders1760000000036, MeetupSeriesWelcomeNote1760000000036, ChatQuickInvites1760000000036,
   VirtualQuickInvites1760000000037, HomeActivity1760000000038, MemberTerms1760000000039, SoberDateReminders1760000000040, ChatMeetupPhotos1760000000041,
-  ChatDailyTips1760000000041, MeetupLocationAddress1760000000042, MemberGoogleIdentity1760000000043,
+  ChatDailyTips1760000000041, MeetupLocationAddress1760000000042, QuickInviteLocationAddress1760000000043, MemberGoogleIdentity1760000000043,
 } from './migration';
 import { pruneHomeMeetupChanges } from './home-meetup-changes';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
@@ -110,7 +110,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       MeetupPhotoReports1760000000035, MeetupWelcome1760000000035,
       ConnectionReminders1760000000036, MeetupSeriesWelcomeNote1760000000036, ChatQuickInvites1760000000036,
       VirtualQuickInvites1760000000037, HomeActivity1760000000038, MemberTerms1760000000039, SoberDateReminders1760000000040, ChatMeetupPhotos1760000000041,
-      ChatDailyTips1760000000041, MeetupLocationAddress1760000000042, MemberGoogleIdentity1760000000043,
+      ChatDailyTips1760000000041, MeetupLocationAddress1760000000042, QuickInviteLocationAddress1760000000043, MemberGoogleIdentity1760000000043,
     ],
     migrationsRun: true,
   });

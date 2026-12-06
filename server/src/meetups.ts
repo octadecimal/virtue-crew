@@ -15,7 +15,7 @@ import { ChatNotices, hasAttendanceNotice } from './chat';
 import { createDailyRoom, dailyJoinUrl, deleteDailyRooms } from './daily';
 import { Database } from './database';
 import { recordHomeMeetupChange } from './home-meetup-changes';
-import { flag, id, meetupType, object, optionalDescription, trimmed } from './input';
+import { flag, id, meetupType, object, optionalDescription, optionalLocation, trimmed } from './input';
 import { isBlocked, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
 import { meetupFeedbackMaxLength, meetupWelcomeNoteMaxLength, virtualMeetupWindow, type MeetupType } from './meetup-limits';
 import { listMeetupPhotos, meetupPhotoImage, removeMeetupPhoto, requireMeetupPhotosStarted, saveMeetupPhoto } from './meetup-photos';
@@ -272,10 +272,6 @@ function meetupDuration(value: unknown) {
     throw new BadRequestException('Duration must be 1–1440 whole minutes.');
   }
   return value;
-}
-
-function optionalLocation(value: unknown, label: 'Location name' | 'Location address') {
-  return value == null ? null : trimmed(value, label, 200, 0) || null;
 }
 
 function optionalWelcomeNote(value: unknown) {

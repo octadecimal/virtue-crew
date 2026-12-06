@@ -32,6 +32,20 @@ declare global {
   }
 }
 
+async function expectBalancedFooter(control: Locator) {
+  const gapDifference = await control.evaluate(row => {
+    const footer = row.parentElement!;
+    const card = footer.parentElement!;
+    const bounds = row.getBoundingClientRect();
+    const topBorder = parseFloat(getComputedStyle(footer).borderTopWidth) * footer.currentCSSZoom;
+    const bottomBorder = parseFloat(getComputedStyle(card).borderBottomWidth) * card.currentCSSZoom;
+    const above = bounds.top - footer.getBoundingClientRect().top - topBorder;
+    const below = card.getBoundingClientRect().bottom - bottomBorder - bounds.bottom;
+    return Math.abs(above - below);
+  });
+  expect(gapDifference).toBeLessThan(1);
+}
+
 async function boundingBox(locator: Locator) {
   const bounds = await locator.boundingBox();
   assert.ok(bounds, 'Expected a visible element with a bounding box');
@@ -2199,7 +2213,6 @@ app('meetup welcome shares arrival directions and arranges a private greeting on
   await attendee.goto(meetup);
   await expect(attendee.getByRole('heading', { name: noteHeading })).toBeVisible();
   await expect(attendee.getByText(directions)).toBeVisible();
-  await attendee.getByText('Add to calendar', { exact: true }).click();
   const calendar = await attendee.getByRole('link', { name: 'Download for Apple Calendar' }).getAttribute('href');
   expect(decodeURIComponent(calendar ?? '')).not.toContain(directions);
   await expect(attendee.getByText('Reply Yes to ask for a greeting or volunteer.')).toBeVisible();
@@ -2270,9 +2283,28 @@ app('copies the canonical meetup link and reports clipboard rejection', async ({
   const meetupUrl = `${origin}/meetups/${id}`;
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
   await page.goto(`${meetupUrl}?from=chat#details`);
-  const copy = page.getByRole('button', { name: 'Copy link', exact: true });
+  const share = page.getByRole('group', { name: 'Share', exact: true });
+  const copy = share.getByRole('button', { name: 'Copy link', exact: true });
   await expect(copy).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Calendar', exact: true })).toHaveCount(0);
+  const size = await controlSize(copy);
+  const color = await copy.evaluate(element => getComputedStyle(element).color);
+  await page.evaluate(() => {
+    const write = navigator.clipboard.writeText.bind(navigator.clipboard);
+    navigator.clipboard.writeText = async text => {
+      await new Promise<void>(resolve => document.addEventListener('finish-copy', () => resolve(), { once: true }));
+      await write(text);
+    };
+  });
   await copy.click();
+  try {
+    await expect(copy).toBeDisabled();
+    await expect(copy.locator('.pending-spinner')).toBeVisible();
+    await expect(copy).toHaveCSS('color', color);
+    expect(await controlSize(copy)).toEqual(size);
+  } finally {
+    await page.evaluate(() => document.dispatchEvent(new Event('finish-copy')));
+  }
   const toast = page.locator('.save-toast');
   await expect(toast).toContainText('Meetup link copied.');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(meetupUrl);
@@ -2596,6 +2628,9 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   })).toBeOK();
   await expect(updatedCard.getByText(addressOnly, { exact: true })).toBeVisible();
   await expect(updatedCard.getByText('South Cafe', { exact: true })).toHaveCount(0);
+  await source.goto(meetupUrl);
+  const meetupAddress = source.getByRole('link', { name: addressOnly, exact: true });
+  await expect(meetupAddress).toHaveAttribute('href', `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addressOnly)}`);
   const proposed = '2099-01-03T18:00:00.000Z';
   await expect(await context.request.put(`${origin}/api/me/availability`, { data: {
     windows: [{ start: proposed, end: '2099-01-03T19:00:00.000Z' }], weekly: [],
@@ -2611,7 +2646,9 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   await expect(updatedCard).not.toContainText('View Meetup');
   expect((await boundingBox(proposedStatus)).y).toBeGreaterThan((await boundingBox(date)).y);
   const fontSize = (element: Element) => parseFloat(getComputedStyle(element).fontSize);
-  expect(await date.evaluate(fontSize)).toBeLessThan(await proposedStatus.evaluate(fontSize));
+  const messageFontSize = await date.evaluate(node => parseFloat(getComputedStyle(node.closest('.chat-message')!).fontSize));
+  expect(await date.evaluate(fontSize)).toBeCloseTo(messageFontSize * 0.9, 2);
+  expect(await proposedStatus.evaluate(fontSize)).toBeCloseTo(messageFontSize * 0.8, 2);
   await source.goto(meetupUrl);
   await shareToCrew();
   await expect(updatedCard).toHaveCount(2);
@@ -2620,11 +2657,14 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   await expect(await context.request.post(`${origin}/api/meetups/${id}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
   await expect(updatedCard.first().getByText('Confirmed', { exact: true })).toBeVisible();
   await expect(updatedCard.last().getByText('Confirmed', { exact: true })).toBeVisible();
+  await source.goto(meetupUrl);
+  await expect(meetupAddress).toHaveAttribute('href', `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addressOnly)}`);
+  await expect(meetupAddress).toHaveAttribute('target', '_blank');
+  await expect(meetupAddress).toHaveAttribute('rel', 'noopener noreferrer');
   const admin: { id: number } = await (await context.request.get(`${origin}/api/me`)).json();
   await using phone = await appBrowser.newPage({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 700 },
     storageState: await peer.storageState() });
   await phone.goto(meetupUrl);
-  await phone.getByText('Share', { exact: true }).tap();
   const shareBounds = await boundingBox(shareButton(phone));
   expect(shareBounds.x).toBeGreaterThanOrEqual(0);
   expect(shareBounds.x + shareBounds.width).toBeLessThanOrEqual(320);
@@ -2738,6 +2778,7 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   expect(maybeTotal.y).toBeCloseTo(yesTotal.y, 0);
   expect(noTotal.y).toBeCloseTo(yesTotal.y, 0);
   await expect(totalCells.first()).toHaveCSS('height', '28px');
+  await expectBalancedFooter(totals.last());
 
   const member = await peer.newPage();
   await member.goto(`${origin}/chat`);
@@ -2769,11 +2810,7 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   expect(maybe.y).toBeCloseTo(yes.y, 0);
   expect(no.y).toBeCloseTo(yes.y, 0);
   expect(yes.height).toBe(28);
-  const replyPadding = await replies.last().locator('..').evaluate(node => ({
-    padding: parseFloat(getComputedStyle(node).paddingTop),
-    rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
-  }));
-  expect(replyPadding.padding).toBe(replyPadding.rem / 4);
+  await expectBalancedFooter(replies.last());
   const expectMemberTotals = async (yes: number, maybe: number, no: number) => {
     for (const share of [0, 1]) {
       for (const [index, count] of [yes, maybe, no].entries()) {
@@ -9276,6 +9313,44 @@ app('an admin can name an invite recipient and copy an invitation with or withou
   await expect(historyEntry.getByText(recipient, { exact: true })).toBeVisible();
 });
 
+async function expectMeetupToolsLayout(card: Locator, stacked: boolean) {
+  const calendar = card.getByRole('group', { name: 'Calendar', exact: true });
+  const share = card.getByRole('group', { name: 'Share', exact: true });
+  const actions = [
+    calendar.getByRole('link', { name: 'Add to Google Calendar' }),
+    calendar.getByRole('link', { name: 'Download for Apple Calendar' }),
+    share.getByRole('button', { name: 'Share to Chat' }),
+    share.getByRole('button', { name: 'Copy link' }),
+  ];
+  for (const action of actions) {
+    await expect(action).toBeVisible();
+    await expect(action.locator('svg[aria-hidden="true"]')).toBeVisible();
+    expect(await action.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    const centerOffset = await action.evaluate(element => {
+      const content = document.createRange();
+      content.selectNodeContents(element);
+      const { left, right } = content.getBoundingClientRect();
+      const button = element.getBoundingClientRect();
+      return (left + right - button.left - button.right) / 2;
+    });
+    expect(Math.abs(centerOffset), 'The icon and label are centered together').toBeLessThan(1);
+  }
+  const [google, apple, chat, copy] = await Promise.all(actions.map(boundingBox));
+  for (const box of [google, apple, chat, copy]) expect(box.height).toBeGreaterThanOrEqual(44);
+  expect(chat.y).toBeCloseTo(google.y, 0);
+  expect(chat.x).toBeGreaterThan(google.x + google.width);
+  for (const [first, second] of [[google, apple], [chat, copy]]) {
+    if (stacked) {
+      expect(second.x).toBeCloseTo(first.x, 0);
+      expect(second.y).toBeGreaterThan(first.y + first.height);
+    } else {
+      expect(second.y).toBeCloseTo(first.y, 0);
+      expect(second.x).toBeGreaterThan(first.x + first.width);
+    }
+  }
+  expect(await card.page().evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+}
+
 app('mobile meetup rows show the saved RSVP and open details to reply', async ({ app, page, appBrowser }) => {
   const viewer = await appBrowser.newPage({ viewport: { width: 320, height: 844 }, isMobile: true, hasTouch: true });
   try {
@@ -9320,21 +9395,20 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
     expect(freeTimeBox.y).toBeGreaterThanOrEqual(cardBox.y + cardBox.height);
     expect(freeTimeBox.y + freeTimeBox.height).toBeLessThanOrEqual(responsesBox.y);
     expect(freeTimeBox.height).toBeGreaterThanOrEqual(44);
-    const share = card.getByText('Share', { exact: true });
-    const shareBox = await boundingBox(share);
+    const share = card.getByRole('group', { name: 'Share', exact: true });
+    const shareToChat = share.getByRole('button', { name: 'Share to Chat' });
+    await expect(shareToChat).toBeVisible();
+    const shareBox = await boundingBox(shareToChat);
     expect(shareBox.height).toBeGreaterThanOrEqual(44);
     expect(shareBox.y).toBeGreaterThanOrEqual((await boundingBox(card.getByRole('status').filter({ hasText: 'Awaiting your reply' }))).y);
-    await expect(card.getByText('Add to calendar', { exact: true })).toHaveCount(0);
-    const shareToChat = card.getByRole('button', { name: 'Share to Chat' });
-    await expect(shareToChat).toBeHidden();
-    await share.press('Enter');
+    await expect(card.getByRole('group', { name: 'Calendar', exact: true })).toHaveCount(0);
     await expect(shareToChat.locator('svg[aria-hidden="true"]')).toBeVisible();
     await shareToChat.click();
     const dialog = viewer.getByRole('dialog', { name: 'Share to Chat' });
     await expect(dialog.getByRole('combobox', { name: 'Conversation' })).toBeFocused();
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(shareToChat).toBeFocused();
-    const copy = card.getByRole('button', { name: 'Copy link' });
+    const copy = share.getByRole('button', { name: 'Copy link' });
     await expect(copy.locator('svg[aria-hidden="true"]')).toBeVisible();
     await viewer.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: app.origin });
     await copy.click();
@@ -9347,7 +9421,6 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
     });
     await copy.click();
     await expect(card.getByText(/Copy the URL from your browser’s address bar/)).toBeVisible();
-    await share.press('Space');
     const groupBox = await boundingBox(replyGroup);
     let previousRight = groupBox.x;
     let buttonWidth: number | undefined;
@@ -9434,24 +9507,16 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
 
     await expect(await page.request.post(`${api}/meetups/${id}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
     await viewer.goto(`${app.origin}/meetups/${id}`);
-    const calendar = card.getByText('Add to calendar', { exact: true });
+    const calendar = card.getByRole('group', { name: 'Calendar', exact: true });
     const dateHeading = await boundingBox(card.getByRole('heading', { level: 2 }));
     expect(dateHeading.y).toBeLessThan((await boundingBox(replyGroup)).y);
     expect((await boundingBox(replyGroup)).y).toBeLessThan((await boundingBox(calendar)).y);
     const google = card.getByRole('link', { name: 'Add to Google Calendar' });
     const apple = card.getByRole('link', { name: 'Download for Apple Calendar' });
-    await expect(google).toBeHidden();
-    await expect(apple).toBeHidden();
-    await calendar.click();
+    await expectMeetupToolsLayout(card, true);
+    await expect(google).toHaveText('Google');
+    await expect(apple).toHaveText('Apple / .ics');
     await expect(google).toHaveAttribute('href', /^https:\/\/calendar\.google\.com\/calendar\/render\?/);
-    await expect(google.locator('svg[aria-hidden="true"]')).toBeVisible();
-    await expect(apple.locator('svg[aria-hidden="true"]')).toBeVisible();
-    await share.click();
-    const actionIcons = await Promise.all([
-      calendar.locator('svg').first(), share.locator('svg').first(), google.locator('svg'),
-      apple.locator('svg'), shareToChat.locator('svg'), copy.locator('svg'),
-    ].map(icon => icon.innerHTML()));
-    expect(new Set(actionIcons).size).toBe(actionIcons.length);
     const file = viewer.waitForEvent('download');
     await apple.click();
     const download = await file;
@@ -9459,16 +9524,18 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
     expect(await readFile(await download.path(), 'utf8')).toContain(`SUMMARY:${title}`);
     const organizerUrl = `${app.origin}/meetups/${id}`;
     await page.goto(organizerUrl);
-    await expect(page.getByRole('link', { name: 'Add to Google Calendar' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Share to Chat' })).toBeVisible();
+    const organizer = page.getByRole('main');
+    await expectMeetupToolsLayout(organizer, false);
+    await expect(organizer.getByRole('button', { name: 'Share to Chat' })).toHaveCount(1);
+    await expect(organizer.getByRole('button', { name: 'Copy link' })).toHaveCount(1);
+    await expect(organizer.getByRole('group', { name: 'Can you make it?' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Reschedule meetup' })).toBeVisible();
 
     app.completeMeetup(id);
     await viewer.reload();
     await expect(viewer.getByRole('heading', { name: title })).toBeVisible();
     await expect(replyGroup).toHaveCount(0);
-    await expect(viewer.getByText('Add to calendar', { exact: true })).toHaveCount(1);
-    await expect(viewer.getByText('Share', { exact: true })).toHaveCount(1);
+    await expectMeetupToolsLayout(viewer.getByRole('main'), true);
   } finally {
     await viewer.close();
   }
@@ -9978,18 +10045,8 @@ app('virtual meetup fields, confirmation errors, and join retry', async ({ app, 
   await expect(join).toBeEnabled();
   const googleLink = page.getByRole('link', { name: 'Add to Google Calendar' });
   const appleLink = page.getByRole('link', { name: 'Download for Apple Calendar' });
-  for (const width of [1280, 390]) {
-    await page.setViewportSize({ width, height: 844 });
-    const [googleBox, appleBox, row] = await Promise.all([
-      boundingBox(googleLink), boundingBox(appleLink), boundingBox(page.locator('.calendar-actions')),
-    ]);
-    expect(googleBox.y).toBeCloseTo(appleBox.y, 0);
-    expect(googleBox.width).toBeCloseTo(appleBox.width, 0);
-    expect(googleBox.height).toBeCloseTo(appleBox.height, 0);
-    expect(googleBox.x).toBeCloseTo(row.x, 0);
-    expect(appleBox.x + appleBox.width).toBeCloseTo(row.x + row.width, 0);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectMeetupToolsLayout(page.getByRole('main'), true);
   const google = new URL((await googleLink.getAttribute('href'))!);
   expect(google.searchParams.get('location')).toBe('Virtual');
   expect(google.searchParams.get('details')).toBe(meetupUrl);
@@ -10429,7 +10486,6 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await confirmation.getByRole('button', { name: 'Confirm this time', exact: true }).click();
     await expect(member.getByText('Coffee shop patio', { exact: true })).toBeVisible();
     await expect(meetupDescription).toBeVisible();
-    await member.getByText('Add to calendar', { exact: true }).click();
     await expect(member.getByRole('link', { name: 'Add to Google Calendar', exact: true })).toBeVisible();
     await expect(memberList.getByRole('heading', { name: 'Next Confirmed Meetup', exact: true })).toBeVisible();
     await expect(memberList.getByRole('heading', { name: 'Upcoming Meetups', exact: true })).toHaveCount(0);
@@ -10448,7 +10504,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     expect(googleCalendar.searchParams.get('location')).toBe('Coffee shop patio');
     expect(googleCalendar.searchParams.get('details')).toBe(`${app.origin}${path}`);
     const calendarFile = admin.waitForEvent('download');
-    await admin.getByRole('link', { name: 'Download for Apple Calendar', exact: true }).click();
+    await admin.getByRole('link', { name: /download for apple calendar/i }).click();
     const download = await calendarFile;
     expect(download.suggestedFilename()).toBe('meetup.ics');
     const calendar = await readFile(await download.path(), 'utf8');
@@ -11119,7 +11175,6 @@ app('creators can reschedule confirmed meetups and admins can edit their details
     await expect(adminEdit.getByLabel('Date', { exact: true })).toHaveCount(0);
     await adminEdit.getByRole('button', { name: 'Cancel' }).click();
     await expect(adminEdit).toBeHidden();
-    await page.getByText('Add to calendar', { exact: true }).click();
     await expect(page.getByRole('link', { name: 'Add to Google Calendar' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Reschedule meetup' })).toHaveCount(0);
     await creator.getByRole('button', { name: 'Reschedule meetup' }).click();
@@ -11823,11 +11878,6 @@ async function expectQuickInviteCalendar(card: Locator, { title, location, url, 
 }) {
   const google = card.getByRole('link', { name: 'Add to Google Calendar' });
   const apple = card.getByRole('link', { name: 'Download for Apple Calendar' });
-  const calendar = card.getByText('Add to calendar', { exact: true });
-  await expect(calendar).toBeVisible();
-  await expect(google).toBeHidden();
-  await expect(apple).toBeHidden();
-  await calendar.press('Enter');
   await expect(google).toBeVisible();
   const event = new URL((await google.getAttribute('href'))!);
   const start = new Date(startsAt).toISOString().replace(/[-:]|\.\d{3}/g, '');
@@ -11840,7 +11890,7 @@ async function expectQuickInviteCalendar(card: Locator, { title, location, url, 
   expect(file.suggestedFilename()).toBe('meetup.ics');
   const ics = (await readFile(await file.path(), 'utf8')).replace(/\r\n /g, '').split('\r\n');
   expect(ics).toEqual(expect.arrayContaining([
-    `SUMMARY:${title}`, `LOCATION:${location}`, `URL:${url}`, `DESCRIPTION:${url}`, `DTSTART:${start}`, `DTEND:${end}`,
+    `SUMMARY:${title}`, `LOCATION:${location.replaceAll(',', '\\,')}`, `URL:${url}`, `DESCRIPTION:${url}`, `DTSTART:${start}`, `DTEND:${end}`,
   ]));
 }
 
@@ -11870,7 +11920,8 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
     return new Date(local.getTime() - local.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
   });
   await page.getByLabel('Start time').fill(start);
-  await page.getByLabel('Location').fill('Corner Cafe');
+  await page.getByLabel('Location name', { exact: true }).fill('Corner Cafe');
+  await page.getByLabel('Location address', { exact: true }).fill('10 Park Avenue');
   await page.getByRole('button', { name: 'Post invitation' }).click();
   const title = page.getByRole('heading', { name: 'Coffee in an hour?' });
   await expect(title).toBeVisible();
@@ -11879,14 +11930,9 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
   const edit = page.getByRole('button', { name: 'Edit quick invite' });
   const cancel = page.getByRole('button', { name: 'Cancel invitation' });
   const details = page.getByRole('region', { name: 'Invitation details' });
-  const share = details.getByText('Share', { exact: true });
-  const calendar = details.getByText('Add to calendar', { exact: true });
   const shareToChat = details.getByRole('button', { name: 'Share to Chat' });
   const copy = details.getByRole('button', { name: 'Copy link' });
-  await expect(share).toBeVisible();
-  await expect(shareToChat).toBeHidden();
-  await expect(copy).toBeHidden();
-  for (const width of [320, 1280]) {
+  for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     const backBounds = await boundingBox(back);
     const editBounds = await boundingBox(edit);
@@ -11900,30 +11946,26 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
     expect(cancelBounds.height).toBeGreaterThanOrEqual(44);
     expect(editBounds.width).toBeCloseTo(cancelBounds.width);
     expect(editBounds.height).toBeCloseTo(cancelBounds.height);
-    expect((await boundingBox(share)).y).toBeCloseTo((await boundingBox(calendar)).y);
-    expect((await boundingBox(share)).height).toBeGreaterThanOrEqual(44);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await expectMeetupToolsLayout(details, width < 640);
   }
   await expect(details.getByText('Start time', { exact: true })).toBeVisible();
   await expect(details.getByText('Corner Cafe')).toBeVisible();
+  await expect(details.getByRole('link', { name: '10 Park Avenue' })).toHaveAttribute('href',
+    'https://www.google.com/maps/search/?api=1&query=10%20Park%20Avenue');
   await page.setViewportSize({ width: 320, height: 844 });
   await expectQuickInviteCalendar(details, {
-    title: 'Coffee in an hour?', location: 'Corner Cafe', url: invitation,
+    title: 'Coffee in an hour?', location: 'Corner Cafe, 10 Park Avenue', url: invitation,
     startsAt: Date.parse((await details.locator('time').getAttribute('datetime'))!),
   });
   await expect(details.getByText(/reserves one hour/i)).toBeVisible();
-  await share.press('Enter');
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await shareToChat.click();
   const shareDialog = page.getByRole('dialog', { name: 'Share to Chat' });
   await expect(shareDialog.getByRole('combobox', { name: 'Conversation' })).toBeFocused();
   await shareDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(shareToChat).toBeFocused();
   await shareToChat.click();
-  await share.evaluate(summary => { summary.closest('details')!.open = false; });
   await page.keyboard.press('Escape');
-  await expect(share).toBeFocused();
-  await share.press('Space');
+  await expect(shareToChat).toBeFocused();
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: app.origin });
   await copy.click();
   const toast = page.locator('.save-toast');
@@ -11938,7 +11980,11 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
   await expect(plannedMeetups.locator(plannedTitle)).toBeVisible();
   await quickInvites.getByRole('link', { name: /Coffee in an hour/ }).click();
   await expect(viewer.getByRole('button', { name: 'Cancel invitation' })).toHaveCount(0);
-  const response = viewer.getByRole('region', { name: 'Invitation details' }).getByRole('region', { name: 'Your response' });
+  const viewerDetails = viewer.getByRole('region', { name: 'Invitation details' });
+  const response = viewerDetails.getByRole('region', { name: 'Your response' });
+  await expectMeetupToolsLayout(viewerDetails, true);
+  expect((await boundingBox(response)).y + (await boundingBox(response)).height)
+    .toBeLessThan((await boundingBox(viewerDetails.getByRole('group', { name: 'Calendar', exact: true }))).y);
   await expect(response.getByRole('link', { name: 'Message organizer' })).toHaveCount(0);
   await response.getByRole('button', { name: 'I’m interested' }).click();
   await expect(viewer.getByText('1 interested', { exact: true })).toBeVisible();
@@ -12000,15 +12046,19 @@ app('quick invites offer the shared virtual call controls', async ({ app, page }
   const options = page.getByRole('group', { name: 'Meetup Type' });
   const inPerson = options.getByRole('radio', { name: 'In Person' });
   const virtual = options.getByRole('radio', { name: 'Virtual' });
-  const location = page.getByLabel('Location');
+  const location = page.getByLabel('Location name', { exact: true });
+  const address = page.getByLabel('Location address', { exact: true });
   await expect(inPerson).toBeChecked();
   await location.fill('Cafe');
+  await address.fill('10 Park Avenue');
   await inPerson.focus();
   await inPerson.press('ArrowRight');
   await expect(virtual).toBeChecked();
   await expect(location).toHaveCount(0);
+  await expect(address).toHaveCount(0);
   await virtual.press('ArrowLeft');
   await expect(location).toHaveValue('');
+  await expect(address).toHaveValue('');
   await inPerson.press('ArrowRight');
   await expect(page.getByText(/15 minutes before/)).toBeVisible();
   await page.getByLabel('Invitation').fill('Quick video call');
@@ -12027,7 +12077,7 @@ app('quick invites offer the shared virtual call controls', async ({ app, page }
   } }));
   await page.getByRole('button', { name: 'Post invitation' }).click();
   await expect(page.getByRole('heading', { name: 'Quick video call' })).toBeVisible();
-  expect(posted).toMatchObject({ meetupType: 'virtual', location: null });
+  expect(posted).toMatchObject({ meetupType: 'virtual', location: null, locationAddress: null });
   await expectQuickInviteCalendar(page.getByRole('region', { name: 'Invitation details' }), {
     title: 'Quick video call', location: 'Virtual', url: `${app.origin}/meetups/anyone-free/25`,
     startsAt: Date.parse('2026-12-06T07:35:00Z'),
@@ -12036,7 +12086,8 @@ app('quick invites offer the shared virtual call controls', async ({ app, page }
   const dialog = page.getByRole('dialog', { name: 'Edit quick invite' });
   await expect(dialog.getByLabel('Start time')).toHaveValue('2026-12-05T23:35');
   await expect(dialog.getByRole('radio', { name: 'Virtual' })).toBeChecked();
-  await expect(dialog.getByLabel('Location')).toHaveCount(0);
+  await expect(dialog.getByLabel('Location name', { exact: true })).toHaveCount(0);
+  await expect(dialog.getByLabel('Location address', { exact: true })).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   const join = page.getByRole('button', { name: 'Join video call' });
   await expect(join).toBeEnabled();
@@ -12057,7 +12108,7 @@ app('editing a quick invite updates a shared card and retains interest', async (
   await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
   const viewer = await appBrowser.newPage();
   await createViewer(page, viewer, origin, 'edit-quick-guest', 'Edit Quick Guest');
-  const original = { title: 'Coffee in the park', startsAt: Date.now() + 3_600_000, location: 'The park' };
+  const original = { title: 'Coffee in the park', startsAt: Date.now() + 3_600_000, location: 'The park', locationAddress: '10 Park Avenue' };
   const created = await page.request.post(`${api}/spontaneous`, { data: { clientId: 'edit-quick', ...original } });
   await expect(created).toBeOK();
   const { id } = await created.json();
@@ -12075,9 +12126,11 @@ app('editing a quick invite updates a shared card and retains interest', async (
   const dialog = page.getByRole('dialog', { name: 'Edit quick invite' });
   const title = dialog.getByLabel('Invitation', { exact: true });
   const start = dialog.getByLabel('Start time', { exact: true });
-  const location = dialog.getByLabel('Location');
+  const location = dialog.getByLabel('Location name', { exact: true });
+  const address = dialog.getByLabel('Location address', { exact: true });
   await expect(title).toHaveValue(original.title);
   await expect(location).toHaveValue(original.location);
+  await expect(address).toHaveValue(original.locationAddress);
   await expectKeyboardDialog(page, dialog, location);
   const movedTo = await page.evaluate(() => {
     const local = new Date(Date.now() + 7_200_000);
@@ -12086,6 +12139,7 @@ app('editing a quick invite updates a shared card and retains interest', async (
   await title.fill('Coffee at the library');
   await start.fill(movedTo);
   await location.fill('Main Library');
+  await address.fill('12 Park Avenue');
   const saved = page.waitForResponse(response => response.url() === `${api}/spontaneous/${id}` && response.request().method() === 'PATCH');
   await dialog.getByRole('button', { name: 'Save changes' }).click();
   const response = await saved;
@@ -12099,21 +12153,22 @@ app('editing a quick invite updates a shared card and retains interest', async (
   await expect(page.getByText('1 interested', { exact: true })).toBeVisible();
   await expect(card.getByRole('link', { name: 'Coffee at the library' })).toBeVisible();
   await expect(card.getByText('Main Library')).toBeVisible();
+  await expect(card.getByText('12 Park Avenue')).toBeVisible();
   await expect(card.locator('time')).toHaveAttribute('datetime', new Date(updated.startsAt).toISOString());
   await expect(card.getByRole('button', { name: 'I’m interested', pressed: true })).toBeVisible();
 
   await edit.click();
   await title.fill('Unsaved change');
   await expect(await page.request.patch(`${api}/spontaneous/${id}`, { data: {
-    title: updated.title, startsAt: updated.startsAt, location: 'South Library',
-    original: { title: updated.title, startsAt: updated.startsAt, location: updated.location },
+    title: updated.title, startsAt: updated.startsAt, location: updated.location, locationAddress: '14 Park Avenue',
+    original: { title: updated.title, startsAt: updated.startsAt, location: updated.location, locationAddress: updated.locationAddress },
   } })).toBeOK();
   await dialog.getByRole('button', { name: 'Save changes' }).click();
   await expect(dialog.getByText('This invitation changed. Close and reopen the editor to use the latest details.')).toBeVisible();
   await expect(title).toHaveValue('Unsaved change');
   await expect(dialog.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(page.getByText('South Library', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: '14 Park Avenue' })).toBeVisible();
 });
 
 app('quick invites share from chat and invite details and respect live access and expiry', async ({ app, page, appBrowser }) => {
@@ -12131,7 +12186,9 @@ app('quick invites share from chat and invite details and respect live access an
   } });
   await expect(planned).toBeOK();
   const postInvite = async (clientId: string, title: string, startsAt: number) => {
-    const response = await page.request.post(`${api}/spontaneous`, { data: { clientId, title, startsAt, location: 'Corner Cafe' } });
+    const response = await page.request.post(`${api}/spontaneous`, {
+      data: { clientId, title, startsAt, location: 'Corner Cafe', locationAddress: '10 Park Avenue' },
+    });
     await expect(response).toBeOK();
     return (await response.json()).id as number;
   };
@@ -12151,7 +12208,7 @@ app('quick invites share from chat and invite details and respect live access an
   await plannedChoice.check();
   await quickChoice.check();
   await expect(plannedChoice).not.toBeChecked();
-  await search.fill('corner');
+  await search.fill('10 Park Avenue');
   await expect(quickChoice).toBeChecked();
   await expect(plannedChoice).toHaveCount(0);
   await picker.getByRole('textbox', { name: 'Message (optional)' }).fill('Want to join?');
@@ -12172,22 +12229,41 @@ app('quick invites share from chat and invite details and respect live access an
     has: page.getByRole('link', { name: 'Coffee now', exact: true }),
   });
   const interestLine = (target: Locator) =>
-    target.getByRole('link', { name: 'Coffee now', exact: true }).locator('div[id] > div.text-xs');
+    target.getByRole('link', { name: 'Coffee now', exact: true }).locator('div[id] > div').filter({ hasText: /^Quick invite/ });
   const organizerInterest = interestLine(organizerCard);
   const expectInterestLine = async (target: Locator, line: Locator, text: string) => {
     await expect(line).toHaveText(text);
-    expect(parseFloat(await line.evaluate(node => getComputedStyle(node).fontSize))).toBeLessThan(12);
+    const sizes = await line.evaluate(node => ({
+      line: parseFloat(getComputedStyle(node).fontSize),
+      lineHeight: parseFloat(getComputedStyle(node).lineHeight),
+      message: parseFloat(getComputedStyle(node.closest('.chat-message')!).fontSize),
+    }));
+    expect(sizes.line).toBeCloseTo(sizes.message * 0.8, 2);
+    expect(sizes.lineHeight).toBeCloseTo(sizes.line * 1.5, 2);
     const [lineBox, detailsBox] = await Promise.all([boundingBox(line), boundingBox(line.locator('..'))]);
     expect(lineBox.x).toBeGreaterThanOrEqual(detailsBox.x);
     expect(lineBox.x + lineBox.width).toBeLessThanOrEqual(detailsBox.x + detailsBox.width);
-    expect(lineBox.height).toBeLessThan(20);
+    expect(lineBox.y).toBeGreaterThanOrEqual(detailsBox.y);
+    expect(lineBox.y + lineBox.height).toBeLessThanOrEqual(detailsBox.y + detailsBox.height);
+    const content = await line.evaluate(node => ({
+      clientWidth: node.clientWidth, scrollWidth: node.scrollWidth,
+      clientHeight: node.clientHeight, scrollHeight: node.scrollHeight,
+    }));
+    expect(content.scrollWidth).toBeLessThanOrEqual(content.clientWidth);
+    expect(content.scrollHeight).toBeLessThanOrEqual(content.clientHeight);
     expect(await line.evaluate(node => node.closest('a'))).toBeTruthy();
     await expect(target.locator(':scope > div.flex.items-start.gap-2 > span')).toHaveCount(0);
   };
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
-    await expectInterestLine(organizerCard, organizerInterest, 'Quick invite (1 interested)');
+    await expectInterestLine(organizerCard, organizerInterest, 'Quick invite · 1 interested');
   }
+  await organizerInterest.evaluate(node => { node.style.maxWidth = '100px'; });
+  expect((await boundingBox(organizerInterest)).height).toBeGreaterThan(
+    await organizerInterest.evaluate(node => parseFloat(getComputedStyle(node).lineHeight)),
+  );
+  await expectInterestLine(organizerCard, organizerInterest, 'Quick invite · 1 interested');
+  await organizerInterest.evaluate(node => { node.style.maxWidth = ''; });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(organizerCard.getByRole('button')).toHaveCount(0);
   await expect(organizerCard.locator('.mt-2.border-t')).toHaveCount(0);
@@ -12209,29 +12285,30 @@ app('quick invites share from chat and invite details and respect live access an
   const interestCount = interestLine(card);
   for (const width of [390, 320]) {
     await viewer.setViewportSize({ width, height: 844 });
-    await expectInterestLine(card, interestCount, 'Quick invite (1 interested)');
+    await expectInterestLine(card, interestCount, 'Quick invite · 1 interested');
   }
   await viewer.setViewportSize({ width: 390, height: 844 });
   await expect(interest).toHaveAttribute('aria-pressed', 'false');
   await expect(interest.locator('svg')).toHaveCount(0);
+  await expectBalancedFooter(interest);
   const unselected = await boundingBox(interest);
   expect(unselected.width).toBe((await boundingBox(cardLink)).width);
   await expect(interest).toHaveText('I’m interested');
   await interest.click();
   await expect(interest).toHaveAttribute('aria-pressed', 'true');
-  await expectInterestLine(card, interestCount, 'Quick invite (2 interested)');
+  await expectInterestLine(card, interestCount, 'Quick invite · 2 interested');
   await expect(interest).toBeEnabled();
   await expect(interest.locator('svg')).toBeVisible();
   await page.reload();
-  await expect(organizerInterest).toHaveText('Quick invite (2 interested)');
+  await expect(organizerInterest).toHaveText('Quick invite · 2 interested');
   const selected = await boundingBox(interest);
   expect(selected.width).toBe(unselected.width);
   expect(selected.height).toBe(unselected.height);
   await interest.click();
   await expect(interest).toHaveAttribute('aria-pressed', 'false');
-  await expectInterestLine(card, interestCount, 'Quick invite (1 interested)');
+  await expectInterestLine(card, interestCount, 'Quick invite · 1 interested');
   await page.reload();
-  await expect(organizerInterest).toHaveText('Quick invite (1 interested)');
+  await expect(organizerInterest).toHaveText('Quick invite · 1 interested');
   const block = (method: string) => viewer.request.fetch(`${api}/me/blocks/1`, { method, data: { ownerId: viewerId } });
   await expect(await block('PUT')).toBeOK();
   await expect(card).toHaveText('Quick invite unavailable');
@@ -12240,7 +12317,6 @@ app('quick invites share from chat and invite details and respect live access an
   await expect(cardLink).toBeVisible();
 
   await page.goto(origin + invitePath);
-  await page.getByRole('region', { name: 'Invitation details' }).getByText('Share', { exact: true }).click();
   await page.getByRole('button', { name: 'Share to Chat' }).click();
   const dialog = page.getByRole('dialog', { name: 'Share to Chat' });
   await dialog.getByLabel('Conversation').selectOption(String(viewerId));

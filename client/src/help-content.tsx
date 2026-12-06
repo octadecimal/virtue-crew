@@ -74,7 +74,8 @@ export const topics: { id: string; title: string; questions: [id: string, questi
       </>],
       ['anyone-free', 'What is Anyone Free?', <>
         Choose <strong>Anyone free?</strong> on <HelpLink to="/">Home</HelpLink> or <HelpLink to="/meetups/anyone-free/new">Quick invite</HelpLink> in Meetups
-        to invite the crew to get together in the next 24 hours. Choose a time and select <strong>Post invitation</strong>. See <HelpLink to="/help#interested-invite">how to respond to a quick invite</HelpLink>.
+        to invite the crew to get together in the next 24 hours. In-person invites can include a location name, an address, or both.
+        Choose a time and select <strong>Post invitation</strong>. See <HelpLink to="/help#interested-invite">how to respond to a quick invite</HelpLink>.
       </>],
       ['idea-interest', 'How do I show interest in an activity idea?', <>
         Browse <HelpLink to={activityIdeasPath}>Activity Ideas</HelpLink> and select <strong>I’m Interested</strong>. The count shows the crew’s interest;
