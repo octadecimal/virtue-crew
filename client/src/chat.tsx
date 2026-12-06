@@ -1779,8 +1779,9 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
   const tally = upcoming ? meetup.rsvpTally && {
     ...meetup.rsvpTally, canMakeIt: meetup.rsvpTally.canMakeIt + 1,
   } : undefined;
+  const organizerTally = meetup.organizerId === viewerId ? tally : undefined;
   return (
-    <div className="chat-meetup-card p-[16px] [font-size:inherit]">
+    <div className={`chat-meetup-card px-[16px] pt-[16px] ${canReply || organizerTally ? 'pb-[8px]' : 'pb-[16px]'} [font-size:inherit]`}>
       <Link to={`/meetups/${meetup.id}`} className="group flex items-start gap-[12px]" aria-label={meetup.title} aria-describedby={details}>
         <CalendarDays size={18} className="shrink-0" aria-hidden="true" />
         <div className="min-w-0">
@@ -1793,12 +1794,12 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
           </div>
         </div>
       </Link>
-      {canReply && <div className="mt-2 border-t border-border pt-[16px]">
+      {canReply && <div className="mt-2 border-t border-border pt-[8px]">
         <RsvpControls meetup={meetup} resource={resource} compact pending={replyPending} tally={tally}
           onSaved={answer => showSaveSuccess(answer === null ? 'Reply cleared.' : chatRsvpMessages[answer])} />
       </div>}
-      {tally && meetup.organizerId === viewerId && <div className="mt-2 border-t border-border pt-[16px]">
-        <RsvpTotals title={meetup.title} tally={tally} />
+      {organizerTally && <div className="mt-2 border-t border-border pt-[8px]">
+        <RsvpTotals title={meetup.title} tally={organizerTally} />
       </div>}
     </div>
   );
@@ -1833,7 +1834,7 @@ function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
   const details = useId();
   if (!invite) return <div className="chat-meetup-card">{loading ? 'Loading quick invite…' : 'Quick invite unavailable'}</div>;
   const interestCount = invite.interestCount + 1;
-  return <div className="chat-meetup-card p-[16px] [font-size:inherit]">
+  return <div className={`chat-meetup-card px-[16px] pt-[16px] ${invite.isOrganizer ? 'pb-[16px]' : 'pb-[8px]'} [font-size:inherit]`}>
     <Link to={`${quickInvitePath}/${invite.id}`} className="group flex items-start gap-[12px]" aria-label={invite.title} aria-describedby={details}>
       <Zap size={18} className="shrink-0" aria-hidden="true" />
       <div className="min-w-0">
@@ -1848,7 +1849,7 @@ function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
         </div>
       </div>
     </Link>
-    {!invite.isOrganizer && <div className="mt-2 border-t border-border pt-[16px]">
+    {!invite.isOrganizer && <div className="mt-2 border-t border-border pt-[8px]">
       <Button variant="rsvp-option" className="rsvp-yes quick-invite-interest" aria-pressed={invite.interested}
         disabled={refreshing || action.pending} pending={action.pending}
         onClick={() => void action.run(async () => {
