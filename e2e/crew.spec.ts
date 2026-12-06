@@ -1918,7 +1918,7 @@ app('Meetups prioritizes unanswered proposals and separates history at the meetu
     confirmedStart: null, proposedStart: null, proposalVersion: 1, rsvp: null,
     proposalFitsSchedule: null, durationMinutes: 60, meetingSpot: null,
   };
-  await page.route('**/api/meetups', route => route.fulfill({ json: [
+  await page.route(/\/api\/meetups(?:\?series=\d+)?$/, route => route.fulfill({ json: [
     { ...defaults, id: 1, title: 'Later meetup', confirmedStart: '2026-12-06T20:00:00Z' },
     { ...defaults, id: 2, title: 'Next meetup', confirmedStart: '2026-12-05T20:00:00Z' },
     { ...defaults, id: 3, title: 'In progress', confirmedStart: '2026-12-05T07:00:00Z' },
@@ -1929,6 +1929,7 @@ app('Meetups prioritizes unanswered proposals and separates history at the meetu
     { ...defaults, id: 8, title: 'Still Friday in Pacific' },
     { ...defaults, id: 9, title: 'Over in Tokyo', planningTimeZone: 'Asia/Tokyo' },
     { ...defaults, id: 10, title: 'Proposal time passed', proposedStart: '2026-12-05T04:00:00Z' },
+    { ...defaults, id: 11, title: 'Earlier completed', startDate: '2026-12-05', confirmedStart: '2026-12-05T02:00:00Z' },
   ] }));
   await page.goto(origin + '/meetups');
   const region = (name: string) => page.getByRole('region', { name, exact: true });
@@ -1948,12 +1949,18 @@ app('Meetups prioritizes unanswered proposals and separates history at the meetu
   }
   await expect(region('Upcoming Meetups').getByRole('group', { name: 'Reply to Later meetup' })).toBeVisible();
   await expect(region('Upcoming Meetups').getByRole('group', { name: 'Reply to In progress' })).toHaveCount(0);
-  await expect(region('Meetup History').getByRole('link')).toHaveCount(3);
+  await expect(region('Meetup History').getByRole('link')).toHaveText([
+    /Just finished/, /Proposal time passed/, /Earlier completed/, /Over in Tokyo/,
+  ]);
   await expect(region('Meetup History').getByRole('link', { name: /Just finished.*Completed/ })).toBeVisible();
   await expect(region('Meetup History').getByRole('link', { name: /Over in Tokyo.*Expired/ })).toBeVisible();
   await expect(region('Meetup History').getByRole('link', { name: /Proposal time passed.*Proposal Time Passed/i })).toBeVisible();
-  await expect(page.getByRole('main').locator('.meetup-row')).toHaveCount(9);
+  await expect(page.getByRole('main').locator('.meetup-row')).toHaveCount(10);
   await expect(page.getByRole('link', { name: 'Say Hello in Crew Chat' })).toHaveCount(0);
+  await page.goto(origin + '/meetups?series=1');
+  await expect(region('Meetup History').getByRole('link')).toHaveText([
+    /Just finished/, /Proposal time passed/, /Earlier completed/, /Over in Tokyo/,
+  ]);
 });
 
 app('Meetups has no Unanswered Proposals when every proposal has an answered RSVP', async ({ app, page }) => {
