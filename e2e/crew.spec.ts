@@ -11601,13 +11601,29 @@ app('quick invites share from chat and invite details and respect live access an
   const organizerCard = page.locator('.chat-meetup-card').filter({
     has: page.getByRole('link', { name: 'Coffee now', exact: true }),
   });
-  const organizerInterest = organizerCard.locator('.rsvp-options .rsvp-count');
-  await expect(organizerInterest).toHaveText('Interested: 1');
-  await expect(organizerInterest).toHaveAccessibleName('Interested');
-  await expect(organizerInterest.locator('svg')).toHaveCSS('width', '18px');
-  await expect(organizerInterest.locator('svg')).toHaveCSS('color', 'rgb(143, 215, 163)');
-  await expect(organizerInterest).toHaveCSS('gap', '3.5px');
+  const headerCount = (target: Locator) => target.locator(':scope > div.flex.items-start.gap-2 > span');
+  const organizerInterest = headerCount(organizerCard);
+  const expectHeader = async (target: Locator, count: Locator, text: string) => {
+    await expect(count).toHaveText(text);
+    expect(parseFloat(await count.evaluate(node => getComputedStyle(node).fontSize))).toBeLessThan(12);
+    await expect(count).toHaveCSS('font-weight', '400');
+    await expect(count).toHaveCSS('white-space', 'nowrap');
+    const link = target.getByRole('link', { name: 'Coffee now', exact: true });
+    const [labelBox, linkBox, headerBox] = await Promise.all([
+      boundingBox(count), boundingBox(link), boundingBox(count.locator('..')),
+    ]);
+    expect(labelBox.x).toBeGreaterThanOrEqual(linkBox.x + linkBox.width);
+    expect(labelBox.y).toBeCloseTo(linkBox.y, 0);
+    expect(labelBox.x + labelBox.width).toBeCloseTo(headerBox.x + headerBox.width, 0);
+    expect(await count.evaluate(node => node.closest('a'))).toBeNull();
+  };
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expectHeader(organizerCard, organizerInterest, '1 interested');
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
   await expect(organizerCard.getByRole('button')).toHaveCount(0);
+  await expect(organizerCard.locator('.mt-2.border-t')).toHaveCount(0);
 
   const inviteFeed = `${api}/spontaneous`;
   const failInviteFeed = (route: Route) => route.fulfill({ status: 503, json: { message: 'Could not load quick invites.' } });
@@ -11621,29 +11637,34 @@ app('quick invites share from chat and invite details and respect live access an
   await viewer.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(cardLink).toHaveAttribute('href', invitePath);
   await expect(card).toContainText('Quick invite');
-  await expect(card).not.toContainText(/interested crew|\d interested/i);
+  await expect(card).not.toContainText(/interested crew/i);
   const interest = card.getByRole('button', { name: 'I’m interested' });
-  const interestCount = interest.locator('.text-xs.tabular-nums');
-  await expect(interestCount).toHaveText('1');
+  const interestCount = headerCount(card);
+  for (const width of [390, 320]) {
+    await viewer.setViewportSize({ width, height: 844 });
+    await expectHeader(card, interestCount, '1 interested');
+  }
+  await viewer.setViewportSize({ width: 390, height: 844 });
   await expect(interest).toHaveAttribute('aria-pressed', 'false');
   await expect(interest.locator('svg')).toHaveCount(0);
   const unselected = await boundingBox(interest);
-  expect(unselected.width).toBe((await boundingBox(cardLink)).width);
+  expect(unselected.width).toBe((await boundingBox(interest.locator('..'))).width);
+  await expect(interest).toHaveText('I’m interested');
   await interest.click();
   await expect(interest).toHaveAttribute('aria-pressed', 'true');
-  await expect(interestCount).toHaveText('2');
+  await expectHeader(card, interestCount, '2 interested');
   await expect(interest).toBeEnabled();
   await expect(interest.locator('svg')).toBeVisible();
   await page.reload();
-  await expect(organizerInterest).toHaveText('Interested: 2');
+  await expect(organizerInterest).toHaveText('2 interested');
   const selected = await boundingBox(interest);
   expect(selected.width).toBe(unselected.width);
   expect(selected.height).toBe(unselected.height);
   await interest.click();
   await expect(interest).toHaveAttribute('aria-pressed', 'false');
-  await expect(interestCount).toHaveText('1');
+  await expectHeader(card, interestCount, '1 interested');
   await page.reload();
-  await expect(organizerInterest).toHaveText('Interested: 1');
+  await expect(organizerInterest).toHaveText('1 interested');
   const block = (method: string) => viewer.request.fetch(`${api}/me/blocks/1`, { method, data: { ownerId: viewerId } });
   await expect(await block('PUT')).toBeOK();
   await expect(card).toHaveText('Quick invite unavailable');

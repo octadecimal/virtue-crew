@@ -1780,43 +1780,42 @@ function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
   if (!invite) return <div className="chat-meetup-card">{loading ? 'Loading quick invite…' : 'Quick invite unavailable'}</div>;
   const interestCount = invite.interestCount + 1;
   return <div className="chat-meetup-card">
-    <Link to={`${quickInvitePath}/${invite.id}`} className="group flex items-start gap-2" aria-label={invite.title} aria-describedby={details}>
-      <Zap size={18} className="shrink-0" aria-hidden="true" />
-      <div className="min-w-0">
-        <strong className="text-foreground group-hover:underline">{invite.title}</strong>
-        <div id={details}>
-          <div><InvitationTime startsAt={invite.startsAt} /></div>
-          <div className="text-xs">{invite.meetupType === 'virtual' ? 'Quick invite · Virtual' : 'Quick invite'}</div>
-          {invite.location && <div>{invite.location}</div>}
+    <div className="flex items-start gap-2">
+      <Link to={`${quickInvitePath}/${invite.id}`} className="group flex min-w-0 flex-1 items-start gap-2"
+        aria-label={invite.title} aria-describedby={details}>
+        <Zap size={18} className="shrink-0" aria-hidden="true" />
+        <div className="min-w-0">
+          <strong className="text-foreground group-hover:underline">{invite.title}</strong>
+          <div id={details}>
+            <div><InvitationTime startsAt={invite.startsAt} /></div>
+            <div className="text-xs">{invite.meetupType === 'virtual' ? 'Quick invite · Virtual' : 'Quick invite'}</div>
+            {invite.location && <div>{invite.location}</div>}
+          </div>
         </div>
-      </div>
-    </Link>
-    <div className="mt-2 border-t border-border pt-1">
-      {invite.isOrganizer ? <ul className="rsvp-options" role="list">
-        <li className="rsvp-count rsvp-yes" title="Interested">
-          <Check size={18} aria-hidden="true" /><span className="sr-only">Interested: </span>{interestCount}
-        </li>
-      </ul> : <>
-        <Button variant="rsvp-option" className="rsvp-yes quick-invite-interest" aria-pressed={invite.interested}
-          disabled={refreshing || action.pending} pending={action.pending}
-          onClick={() => void action.run(async () => {
-            try {
-              await api(`${quickInviteEndpoint}/${invite.id}/interest`, { method: invite.interested ? 'DELETE' : 'PUT' });
-              refresh();
-              showSaveSuccess(invite.interested ? 'Interest withdrawn.' : 'Interest saved.');
-            } catch (error) {
-              const { status } = requestError(error);
-              if (status === 404 || status === 409) refresh();
-              throw error;
-            }
-          })}>
-          <span className="size-3.5 shrink-0" aria-hidden="true">{invite.interested && <Check size={14} />}</span>
-          I’m interested
-          <span className="text-xs tabular-nums">{interestCount}</span>
-        </Button>
-        <Feedback action={action} className={`mt-0 ${action.error ? '' : 'sr-only'}`} />
-      </>}
+      </Link>
+      <span className="shrink-0 whitespace-nowrap text-xs font-normal text-muted tabular-nums">
+        {interestCount} interested
+      </span>
     </div>
+    {!invite.isOrganizer && <div className="mt-2 border-t border-border pt-1">
+      <Button variant="rsvp-option" className="rsvp-yes quick-invite-interest" aria-pressed={invite.interested}
+        disabled={refreshing || action.pending} pending={action.pending}
+        onClick={() => void action.run(async () => {
+          try {
+            await api(`${quickInviteEndpoint}/${invite.id}/interest`, { method: invite.interested ? 'DELETE' : 'PUT' });
+            refresh();
+            showSaveSuccess(invite.interested ? 'Interest withdrawn.' : 'Interest saved.');
+          } catch (error) {
+            const { status } = requestError(error);
+            if (status === 404 || status === 409) refresh();
+            throw error;
+          }
+        })}>
+        <span className="size-3.5 shrink-0" aria-hidden="true">{invite.interested && <Check size={14} />}</span>
+        I’m interested
+      </Button>
+      <Feedback action={action} className={`mt-0 ${action.error ? '' : 'sr-only'}`} />
+    </div>}
   </div>;
 }
 
