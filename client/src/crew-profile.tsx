@@ -1,4 +1,4 @@
-import { ArrowRight, Mail, MessageCircle, Phone, UserRound } from 'lucide-react';
+import { ArrowRight, Mail, MessageCircle, Phone, UserRound, X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link, type LinkProps } from 'react-router-dom';
 import { requireJson, useAction, useResource } from './api';
@@ -34,26 +34,28 @@ export function useCrewProfile(id: string | number | undefined, api: ApiRequest,
 }
 
 export function CrewContact({ person, directory }: { person: CrewMember; directory?: boolean }) {
-  const iconClass = directory ? 'crew-contact-icon' : 'shrink-0 text-muted';
+  const linkClass = directory ? 'crew-contact-link' : 'crew-profile-contact-link';
+  const availability = person.availableToChat && (
+    <div className={directory ? 'crew-member-availability' : 'mt-2 text-xs text-success/85'}>
+      <span className="dot" aria-hidden="true" />Available to call
+    </div>
+  );
   return (
     <>
+      {directory && availability}
       {person.phone && (
-        <a className={directory ? 'phone-link text-link' : 'crew-profile-contact-link'} href={`tel:+1${person.phone.replace(/-/g, '')}`}>
-          <Phone className={iconClass} size={14} aria-hidden="true" />
+        <a className={linkClass} href={`tel:+1${person.phone.replace(/-/g, '')}`}>
+          <Phone className="shrink-0 text-muted" size={14} aria-hidden="true" />
           <span>{!directory && <span className="crew-profile-contact-label">Phone</span>}{person.phone}</span>
         </a>
       )}
       {person.email && (
-        <a className={directory ? 'email-link text-link' : 'crew-profile-contact-link'} href={`mailto:${encodeURIComponent(person.email).replace('%40', '@')}`} title={directory ? person.email : undefined}>
-          <Mail className={iconClass} size={14} aria-hidden="true" />
+        <a className={linkClass} href={`mailto:${encodeURIComponent(person.email).replace('%40', '@')}`}>
+          <Mail className="shrink-0 text-muted" size={14} aria-hidden="true" />
           <span>{!directory && <span className="crew-profile-contact-label">Email</span>}{person.email}</span>
         </a>
       )}
-      {person.availableToChat && (
-        <div className={directory ? 'chat-status' : 'mt-2 text-xs text-success/85'}>
-          <span className={directory ? 'font-semibold text-success' : undefined}><span className="dot" aria-hidden="true" />Available to call</span>
-        </div>
-      )}
+      {!directory && availability}
     </>
   );
 }
@@ -78,7 +80,7 @@ export function CrewProfileDetails({ person, heading: Heading = 'h2', api, viewe
         <ContactSharing key={person.id} person={person} contactSharing={person.contactSharing} heading={Heading} api={api} viewerId={viewerId}
           setMember={setMember} refresh={refresh} refreshing={refreshing} showSaveSuccess={showSaveSuccess} />
       )}
-      {person.id !== viewerId && <div className="border-t border-border pt-4">
+      {person.id !== viewerId && <div className="flex flex-col items-start border-t border-border pt-4">
         <BlockMember peerId={person.id} state={person} viewerId={viewerId} api={api} refresh={refresh} showSaveSuccess={showSaveSuccess} />
       </div>}
     </div>
@@ -112,7 +114,7 @@ export function BlockMember({ peerId, state, viewerId, api, refresh, showSaveSuc
   const unblocking = state.blockedByYou;
   const label = unblocking ? 'Unblock' : 'Block';
   return <>
-    <ConfirmAction title={unblocking ? 'Unblock Member?' : 'Block Member?'} action={action} confirmLabel={label}
+    <ConfirmAction title={unblocking ? 'Unblock Member?' : 'Block Member?'} action={action} confirmLabel={label} variant="crew-profile-block"
       description={unblocking
         ? 'Any contact details shared with Everyone become visible again when neither person has a block in place. Selected sharing removed by the block must be set up again.'
         : 'Neither of you will be able to send or edit private messages, add private reactions, or see each other’s contact details and call availability. Blocking removes selected contact sharing and any personal connection reminders between you, including their notes. You can still see your message history and each other’s posts in Crew Chat and Announcements.'}
@@ -121,7 +123,7 @@ export function BlockMember({ peerId, state, viewerId, api, refresh, showSaveSuc
         refresh();
         showSaveSuccess(unblocking ? 'Member unblocked.' : 'Member blocked.');
       })}>{label}</ConfirmAction>
-    <Feedback action={action} />
+    <Feedback action={action} className="empty:sr-only" />
   </>;
 }
 
@@ -193,7 +195,9 @@ export function CrewProfileDialog({ author, api, viewerId, peerId, setMember, up
           <Avatar displayName={profile?.displayName ?? author.displayName} photoUrl={profile?.photoUrl} className="profile-avatar" />
           <h2 id={title} className="min-w-0 break-words text-lg">{profile?.displayName ?? author.displayName}</h2>
         </div>
-        <Button variant="quiet" className="shrink-0" onClick={() => dialog.current?.close()}>Close</Button>
+        <Button variant="danger" className="size-[44px] shrink-0 p-0" aria-label="Close" onClick={() => dialog.current?.close()}>
+          <X size={20} aria-hidden="true" />
+        </Button>
       </div>
       {error && <RequestError onRetry={errorStatus === 404 ? undefined : refresh} pending={refreshing}>{error}</RequestError>}
       {!data && !error && <Loading />}

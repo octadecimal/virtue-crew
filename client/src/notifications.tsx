@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import { CalendarCheck, CalendarDays, Clock, MessageCircle, Users } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { requestError, requireJson, useAction, type ApiRequest } from './api';
+import { chatSoundsEnabled, chatSoundsKey, previewChatSound } from './chat-sounds';
 import { isAndroid, nativeResume } from './native';
 import { loadAndroidPreferences, loadNativeNotificationStatus, saveAndroidPreference, saveAndroidTiming } from './native-notifications';
 import { automaticDialogBlockers, Button, Feedback, Field, Setting, Spinner } from './ui';
@@ -19,11 +21,11 @@ const groups = [
     ['reaction', 'Chat reactions', 'When someone reacts to your message in Crew Chat, Announcements, or a direct conversation.'],
   ]],
   ['Meetups', [
-    ['invitation', 'Meetup invitations', 'When a new meetup is posted for the crew.'],
+    ['invitation', 'Meetup invitations', 'When a new meetup or quick invite is posted for the crew.'],
     ['proposal', 'Meetup times to vote on', 'When you can vote on a new or changed meetup time.'],
-    ['confirmed', 'Confirmed meetup updates', 'When a meetup is confirmed or canceled, its time or meeting spot changes, or you have a welcome update.'],
+    ['confirmed', 'Confirmed meetup updates', 'When a meetup is confirmed or canceled, its time or meeting spot changes, you have a welcome update, or a quick invite you’re interested in changes or is canceled.'],
     ['reminder', 'Starting-soon reminders (1 hour)', 'One hour before confirmed meetups you organize or mark as “Yes” or “Maybe”.'],
-    ['rsvp', 'RSVPs for meetups I organize', 'When someone adds, changes, or removes an RSVP for a meetup you organize.'],
+    ['rsvp', 'RSVPs for meetups I organize', 'When someone adds, changes, or removes an RSVP for a meetup you organize, or adds or withdraws interest in your quick invite.'],
   ]],
   ['Daily Check-in', [
     ['checkin', 'Daily check-in reminders', 'Two reminders to check in with your crew each day.'],
@@ -349,7 +351,46 @@ export function useNotifications(api: ApiRequest, memberId: number, showSaveSucc
   };
 }
 
-export function NotificationSettings({ notifications, title, disabled }: { notifications: ReturnType<typeof useNotifications>; title?: boolean; disabled?: boolean }) {
+function ChatSoundsSetting({ disabled, showSaveSuccess }: { disabled?: boolean; showSaveSuccess: (message: string) => void }) {
+  const [checked, setChecked] = useState(chatSoundsEnabled);
+  const [previewError, setPreviewError] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === chatSoundsKey || event.key === null) setChecked(chatSoundsEnabled());
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
+
+  return <>
+    <Setting title="Chat sounds"
+      description={isAndroid
+        ? 'Hear new messages while the app is open. Android handles sound for enabled chat notifications. Allow notifications and sound in Android settings.'
+        : 'Play a sound while the site is open, including in a background tab. When the site is closed or suspended, allow chat notifications on this device and check your system sound settings.'}
+      checked={checked} disabled={disabled} onCheckedChange={enabled => {
+        try {
+          localStorage.setItem(chatSoundsKey, enabled ? 'on' : 'off');
+          setChecked(enabled);
+          setError('');
+          showSaveSuccess(enabled ? 'Chat sounds turned on.' : 'Chat sounds turned off.');
+        } catch {
+          setError('Could not save chat sounds on this device. Try again.');
+        }
+      }} />
+    <Button variant="quiet" disabled={disabled} onClick={() => {
+      setPreviewError('');
+      void previewChatSound().catch(() => setPreviewError('Could not play the sound. Check your browser audio settings and try again.'));
+    }}>Play sound</Button>
+    {previewError && <p className="text-sm text-error" role="alert">{previewError}</p>}
+    {error && <p className="text-sm text-error" role="alert">{error}</p>}
+  </>;
+}
+
+export function NotificationSettings({ notifications, title, disabled, showSaveSuccess }: {
+  notifications: ReturnType<typeof useNotifications>; title?: boolean; disabled?: boolean;
+  showSaveSuccess?: (message: string) => void;
+}) {
   const { categories, setCategory, changedPreference, feedbackCategory, action, unavailable, loadError, loading, retry, retrying,
     permissionWarning, canDisableUnavailable, timing, timingAction, pendingTiming, saveTiming, quiet, times, quietError, timesError,
     checkinEnabled, scheduleFailed, saveSchedule, timingDirty, editTiming } = notifications;
@@ -359,6 +400,7 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
   const controlsDisabled = busy || timingAction.pending;
   const timingDisabled = busy || Boolean(unavailable) || !categories.length;
   const GroupHeading = title ? 'h3' : 'h2';
+  const groupIcons = { Chat: MessageCircle, Meetups: CalendarDays, 'Daily Check-in': CalendarCheck, Personal: Users } as const;
   const resetDescription = useId();
   const checkinErrorId = useId();
   const quietErrorId = useId();
@@ -410,14 +452,19 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
             disabled={controlsDisabled || Boolean(unavailable)} onClick={() => setCategory('all', true)}>Enable all notifications</Button>
         </div>
         {feedbackCategory === 'all' && <Feedback action={action} className="empty:mt-0 empty:min-h-0" />}
-        {groups.map(([name, settings]) => <div key={name} role="group" aria-label={name} className="mt-4">
-          <GroupHeading className="mb-2 text-primary">{name}</GroupHeading>
+        {groups.map(([name, settings]) => {
+          const Icon = groupIcons[name];
+          return <div key={name} role="group" aria-label={name} className="panel mt-6">
+          <GroupHeading className="mb-4 flex items-center gap-2 text-base font-semibold">
+            <Icon aria-hidden="true" className="size-4 shrink-0 text-primary" />{name}
+          </GroupHeading>
           {settings.map(([category, label, description]) => <Fragment key={category}>
             <Setting title={label} description={description} pending={action.pending && category === changedCategory}
               checked={categories.includes(category)} onCheckedChange={enabled => setCategory(category, enabled)}
               disabled={controlsDisabled || Boolean(unavailable)} />
             {title && category === feedbackCategory && <Feedback action={action} className="empty:mt-0 empty:min-h-0" />}
           </Fragment>)}
+          {name === 'Chat' && showSaveSuccess && <ChatSoundsSetting disabled={disabled} showSaveSuccess={showSaveSuccess} />}
           {name === 'Daily Check-in' && <div role="group" aria-label="Check-in Times" aria-busy={Boolean(pendingTiming?.checkinTimes && !scheduleFailed) || undefined} className="space-y-2">
             <p className="relative pr-6 text-[13px] font-semibold">Check-in Times
               {pendingTiming?.checkinTimes && !scheduleFailed && <Spinner className="absolute inset-y-0 right-0 my-auto" />}
@@ -435,10 +482,13 @@ export function NotificationSettings({ notifications, title, disabled }: { notif
             </div>
             {timesError && <p id={checkinErrorId} className="text-sm text-error" role="alert">{timesError}</p>}
           </div>}
-        </div>)}
-        <div role="group" aria-label="Notification Timing" className="mt-8"
+        </div>;
+        })}
+        <div role="group" aria-label="Notification Timing" className="panel mt-6"
           data-release-editing={timingDirty || timingAction.pending || undefined}>
-          <GroupHeading className="mb-2 text-primary">Notification Timing</GroupHeading>
+          <GroupHeading className="mb-4 flex items-center gap-2 text-base font-semibold">
+            <Clock aria-hidden="true" className="size-4 shrink-0 text-primary" />Notification Timing
+          </GroupHeading>
           <div className="space-y-3 border-t border-border [&>.setting]:border-t-0">
             {!categories.length && <p className="pt-4 text-sm">Turn on a notification to set the timing for this device.</p>}
             <Setting title="Quiet Hours" description="Skip alerts during these hours each day." pending={pendingTiming?.quietHours !== undefined && !scheduleFailed}

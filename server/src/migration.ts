@@ -1,5 +1,87 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 
+export class ChatMeetupPhotos1760000000041 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_messages ADD COLUMN shared_meetup_photo_id INTEGER');
+    await db.query('ALTER TABLE chat_messages ADD COLUMN shared_photo_meetup_id INTEGER');
+    await db.query('ALTER TABLE message_reports ADD COLUMN shared_meetup_photo_id INTEGER');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE message_reports DROP COLUMN shared_meetup_photo_id');
+    await db.query('ALTER TABLE chat_messages DROP COLUMN shared_photo_meetup_id');
+    await db.query('ALTER TABLE chat_messages DROP COLUMN shared_meetup_photo_id');
+  }
+}
+
+export class SoberDateReminders1760000000040 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    const [sequence]: { seq: number }[] = await db.query("SELECT seq FROM sqlite_sequence WHERE name = 'member_reminders'");
+    await db.query(`CREATE TABLE member_reminders_new (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('schedule', 'notifications', 'sobriety')),
+      UNIQUE (member_id, kind)
+    )`);
+    await db.query('INSERT INTO member_reminders_new SELECT * FROM member_reminders');
+    await db.query('DROP TABLE member_reminders');
+    await db.query('ALTER TABLE member_reminders_new RENAME TO member_reminders');
+    if (sequence) {
+      await db.query("DELETE FROM sqlite_sequence WHERE name = 'member_reminders'");
+      await db.query("INSERT INTO sqlite_sequence(name, seq) VALUES ('member_reminders', ?)", [sequence.seq]);
+    }
+  }
+
+  async down(db: QueryRunner) {
+    const [sequence]: { seq: number }[] = await db.query("SELECT seq FROM sqlite_sequence WHERE name = 'member_reminders'");
+    await db.query(`CREATE TABLE member_reminders_old (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('schedule', 'notifications')),
+      UNIQUE (member_id, kind)
+    )`);
+    await db.query("INSERT INTO member_reminders_old SELECT * FROM member_reminders WHERE kind != 'sobriety'");
+    await db.query('DROP TABLE member_reminders');
+    await db.query('ALTER TABLE member_reminders_old RENAME TO member_reminders');
+    if (sequence) {
+      await db.query("DELETE FROM sqlite_sequence WHERE name = 'member_reminders'");
+      await db.query("INSERT INTO sqlite_sequence(name, seq) VALUES ('member_reminders', ?)", [sequence.seq]);
+    }
+  }
+}
+export { HomeActivity1760000000038 } from './migrations/home';
+
+export class ActivityIdeas1760000000034 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`
+      CREATE TABLE activity_ideas (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        author_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+        title TEXT NOT NULL,
+        description TEXT,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        volunteer_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+        closed_at INTEGER,
+        closed_reason TEXT CHECK (closed_reason IN ('closed', 'converted')),
+        meetup_id INTEGER UNIQUE REFERENCES meetups(id) ON DELETE SET NULL
+      )
+    `);
+    await db.query(`
+      CREATE TABLE activity_idea_interests (
+        idea_id INTEGER NOT NULL REFERENCES activity_ideas(id) ON DELETE CASCADE,
+        member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        PRIMARY KEY (idea_id, member_id)
+      )
+    `);
+    await db.query('CREATE INDEX activity_idea_interests_member ON activity_idea_interests(member_id)');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE activity_idea_interests');
+    await db.query('DROP TABLE activity_ideas');
+  }
+}
 import { backfillMentionHandles } from './mention-handles';
 import { rootUsername } from './root-admin';
 import { formatMeetupTime, legacyTimeZone, minute, wallMinute } from './schedule';
@@ -1074,35 +1156,15 @@ export class ChatAttendanceNotices1760000000033 implements MigrationInterface {
   }
 }
 
-export class ActivityIdeas1760000000034 implements MigrationInterface {
+export class MemberTerms1760000000039 implements MigrationInterface {
   async up(db: QueryRunner) {
-    await db.query(`
-      CREATE TABLE activity_ideas (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        author_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
-        title TEXT NOT NULL,
-        description TEXT,
-        created_at INTEGER NOT NULL,
-        expires_at INTEGER NOT NULL,
-        volunteer_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
-        closed_at INTEGER,
-        closed_reason TEXT CHECK (closed_reason IN ('closed', 'converted')),
-        meetup_id INTEGER UNIQUE REFERENCES meetups(id) ON DELETE SET NULL
-      )
-    `);
-    await db.query(`
-      CREATE TABLE activity_idea_interests (
-        idea_id INTEGER NOT NULL REFERENCES activity_ideas(id) ON DELETE CASCADE,
-        member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
-        PRIMARY KEY (idea_id, member_id)
-      )
-    `);
-    await db.query('CREATE INDEX activity_idea_interests_member ON activity_idea_interests(member_id)');
+    await db.query('ALTER TABLE members ADD COLUMN accepted_terms_version TEXT');
+    await db.query('ALTER TABLE members ADD COLUMN terms_accepted_at INTEGER');
   }
 
   async down(db: QueryRunner) {
-    await db.query('DROP TABLE activity_idea_interests');
-    await db.query('DROP TABLE activity_ideas');
+    await db.query('ALTER TABLE members DROP COLUMN terms_accepted_at');
+    await db.query('ALTER TABLE members DROP COLUMN accepted_terms_version');
   }
 }
 
@@ -1124,6 +1186,8 @@ export class MeetupFeedback1760000000034 implements MigrationInterface {
     await db.query('DROP TABLE meetup_feedback');
   }
 }
+
+export { SpontaneousInvitations1760000000034, VirtualQuickInvites1760000000037 } from './migrations/spontaneous';
 
 export class MeetupPhotos1760000000034 implements MigrationInterface {
   async up(db: QueryRunner) {
@@ -1320,5 +1384,15 @@ export class MeetupSeriesWelcomeNote1760000000036 implements MigrationInterface 
 
   async down(db: QueryRunner) {
     await db.query('ALTER TABLE meetup_series DROP COLUMN welcome_note');
+  }
+}
+
+export class ChatQuickInvites1760000000036 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_messages ADD COLUMN shared_spontaneous_id INTEGER');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_messages DROP COLUMN shared_spontaneous_id');
   }
 }

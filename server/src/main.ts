@@ -10,10 +10,12 @@ import { Accounts, AuthController } from './auth';
 import { ActivityIdeaController } from './activity-ideas';
 import { ChatController, ChatNotices } from './chat';
 import { Database, openDatabase } from './database';
+import { HomeController } from './home';
 import { AdminController, MemberController } from './members';
 import { MeetupChanges, MeetupController } from './meetups';
 import { NotificationController, Notifications } from './notifications';
 import { loadRootCredential } from './root-admin';
+import { SpontaneousController } from './spontaneous';
 
 @Controller('health')
 class HealthController {
@@ -28,7 +30,7 @@ class HealthController {
 
 @Module({
   controllers: [HealthController, AuthController, AdminController, MemberController, MeetupController, ChatController,
-    NotificationController, ActivityIdeaController],
+    NotificationController, SpontaneousController, ActivityIdeaController, HomeController],
   providers: [Accounts, ChatNotices, MeetupChanges, Notifications],
 })
 class AppModule {}

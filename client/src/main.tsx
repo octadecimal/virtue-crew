@@ -1,11 +1,12 @@
 import { useHookstate } from '@hookstate/core';
+import { currentTermsVersion } from '../../server/src/terms-version';
 import { App as AndroidApp } from '@capacitor/app';
-import { CalendarDays, Clock, MessageCircle, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
+import { CalendarDays, ChevronRight, Clock, MessageCircle, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { Admin } from './admin';
-import { request, requestError, useResource } from './api';
+import { request, requestError, useAction, useResource } from './api';
 import type { RequestOptions } from './api';
 import type { AppContext, CrewMember as CrewPerson, Member } from './app-types';
 import { LinkLanding, SignIn } from './auth';
@@ -16,9 +17,13 @@ import { MyReminders, myRemindersPath } from './connection-reminders';
 import { crewCode, crewOpenSource, crewWelcome, StepContent } from './crew-information';
 import { CrewContact, CrewProfileActions, CrewProfileDetails, useCrewProfile } from './crew-profile';
 import { FreeTime } from './free-time';
+import { Help } from './help';
+import { Home } from './home';
+import { Expenses } from './expenses';
 import { MemberReminder } from './member-reminder';
 import { Meetup, Meetups, NewMeetup } from './meetups';
-import { ActivityIdeas, SuggestActivity } from './activity-ideas';
+import { NewSpontaneous, Spontaneous } from './spontaneous';
+import { ActivityIdeaDetail, ActivityIdeas, SuggestActivity } from './activity-ideas';
 import { isAndroid, nativeResume, openExternalAnchor } from './native';
 import {
   clearNativeNotifications, consumeNativeNotificationTap, listenForNotificationTap, nativeNotificationSession,
@@ -26,18 +31,19 @@ import {
 } from './native-notifications';
 import { androidAppLink, androidBackAction } from './native-urls';
 import { revealNavigationLink, setupRedirect } from './navigation.ts';
-import { NotificationPrompt } from './notifications';
+import { clearDeviceNotifications, NotificationPrompt } from './notifications';
+import { DeleteAccount } from './delete-account';
 import { PrivacyPolicy } from './privacy-policy';
 import { TermsOfService } from './terms-of-service';
 import { Profile } from './profile';
 import { AccountDeletion, PublicInformation } from './public-information';
 import { SetupWizard } from './setup';
 import { TimeZonePrompt } from './time-zone-prompt';
-import { Avatar, Brand, Button, Intro, Loading, RequestError, SaveToast, useSaveToast } from './ui';
+import { Avatar, Brand, Button, Feedback, Intro, Loading, RequestError, SaveToast, useSaveToast } from './ui';
 import './styles.css';
 
 const navigation = [
-  { section: 'meetups', path: '/', label: 'Meetups', Icon: CalendarDays },
+  { section: 'meetups', path: '/meetups', label: 'Meetups', Icon: CalendarDays },
   { section: 'chat', path: '/chat', label: 'Chat', Icon: MessageCircle },
   { section: 'crew', path: '/crew', label: 'Crew', Icon: UsersRound },
   { section: 'free-time', path: '/free-time', label: 'My Free Time', Icon: Clock },
@@ -113,13 +119,17 @@ function App() {
       <Route path="/join/:token" element={<LinkLanding kind="invite" setMember={setMember} />} />
       <Route path="/reset/:token" element={<LinkLanding kind="reset" setMember={setMember} />} />
       <Route element={<Protected member={member} setMember={setMember} api={api} />}>
-        <Route index element={<Meetups />} />
+        <Route index element={<Home key={member?.id} />} />
         <Route path="/meetups" element={<Meetups />} />
         <Route path="/meetups/ideas" element={<ActivityIdeas />} />
         <Route path="/meetups/ideas/new" element={<SuggestActivity />} />
+        <Route path="/meetups/ideas/:id" element={<ActivityIdeaDetail />} />
         <Route path="/meetups/new" element={<NewMeetup />} />
+        <Route path="/meetups/anyone-free/new" element={<NewSpontaneous />} />
+        <Route path="/meetups/anyone-free/:id" element={<Spontaneous />} />
         <Route path="/meetups/:id" element={<Meetup />} />
         <Route path="/free-time" element={<FreeTime />} />
+        <Route path="/expenses" element={<Expenses />} />
         <Route path="/crew" element={<Crew />} />
         <Route path={myRemindersPath} element={<Crew section="reminders" />} />
         <Route path="/crew/about" element={<Crew section="about" />} />
@@ -132,6 +142,7 @@ function App() {
           <Route path="dm/:memberId" element={<ChatConversation />} />
         </Route>
         <Route path="/profile" element={<Profile />} />
+        <Route path="/help" element={<Crew section="help" />} />
         <Route path="/setup" element={<SetupWizard />} />
         <Route path="/admin" element={<Navigate to="/admin/invites" replace />} />
         <Route path="/admin/invites" element={<Admin section="invites" />} />
@@ -144,7 +155,7 @@ function App() {
         <Route path="/admin/members" element={<Navigate to={{ pathname: '/admin/actions', search, hash }} replace />} />
         <Route path="*" element={<>
           <Intro title="Page unavailable" summary="Check the address or return to your meetups." />
-          <Link to="/" className="text-link">Back to Meetups</Link>
+          <Link to="/meetups" className="text-link">Back to Meetups</Link>
         </>} />
       </Route>
     </Routes>
@@ -184,6 +195,7 @@ function Protected({ member, ...props }: Pick<AppContext, 'api' | 'setMember'> &
   if (!member) {
     return <Navigate to={`/login?${new URLSearchParams({ next: pathname + search + hash })}`} replace />;
   }
+  if (member.acceptedTermsVersion !== currentTermsVersion) return <TermsPrompt key={member.id} member={member} setMember={props.setMember} />;
   if (member.setupOnNextOpen) {
     const setup = setupRedirect(pathname + search + hash);
     if (setup) return <Navigate to={setup} replace />;
@@ -192,10 +204,76 @@ function Protected({ member, ...props }: Pick<AppContext, 'api' | 'setMember'> &
   return <Shell key={`${member.id}:${member.username}`} member={member} {...props} />;
 }
 
+function TermsPrompt({ member, setMember }: Pick<AppContext, 'member' | 'setMember'>) {
+  const action = useAction();
+  const logout = useAction();
+  const deletion = useAction();
+  const pending = action.pending || logout.pending || deletion.pending;
+  const currentMember = useRef(member);
+  const acceptanceRequest = useRef<AbortController | undefined>(undefined);
+  currentMember.current = member;
+  useEffect(() => {
+    let controller: AbortController | undefined;
+    function refresh() {
+      if (document.visibilityState === 'hidden') return;
+      controller?.abort();
+      controller = new AbortController();
+      const signal = controller.signal;
+      void request<Member>('/me', { signal }).then(updated => {
+        if (signal.aborted || !updated) return;
+        const previous = currentMember.current;
+        setMember(updated.id === previous.id ? { ...updated, setupOnNextOpen: previous.setupOnNextOpen } : updated, { signedIn: true });
+      }).catch(error => {
+        if (!signal.aborted && requestError(error).status === 401) setMember(null);
+      });
+    }
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    if (isAndroid) window.addEventListener(nativeResume, refresh);
+    return () => {
+      controller?.abort();
+      acceptanceRequest.current?.abort();
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+      if (isAndroid) window.removeEventListener(nativeResume, refresh);
+    };
+  }, [member.id, setMember]);
+  const { pathname, search, hash } = useLocation();
+  const state = { termsReturn: pathname + search + hash };
+  return <main className="auth-page">
+    <Brand />
+    <Intro title="Terms of service" summary="To help meet app-store requirements, please accept our Terms of Service before continuing." />
+    <p className="text-sm text-muted">Read the <Link className="text-link" to="/terms" state={state}>Terms of service</Link> and <Link className="text-link" to="/privacy" state={state}>Privacy policy</Link>.</p>
+    <div className="mt-4 grid gap-3">
+      <Button pending={action.pending} disabled={pending} onClick={() => action.run(async () => {
+        const controller = new AbortController();
+        acceptanceRequest.current = controller;
+        await request('/auth/terms', { method: 'POST', body: { version: currentTermsVersion, memberId: member.id }, signal: controller.signal });
+        const updated = await request<Member>('/me', { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (!updated || updated.id !== member.id) throw new Error('Your signed-in account changed. Reload and try again.');
+        setMember({ ...updated, setupOnNextOpen: member.setupOnNextOpen }, { signedIn: true });
+      })}>Agree and continue</Button>
+      <Button variant="quiet" pending={logout.pending} disabled={pending} onClick={() => logout.run(async () => {
+        await request('/auth/logout', { method: 'POST' }).catch((error) => {
+          if (error.status !== 401) throw error;
+        });
+        await clearDeviceNotifications().catch(() => {});
+        setMember(null);
+      })}>Sign out</Button>
+      <DeleteAccount memberId={member.id} action={deletion} trigger={<Button variant="danger-quiet" disabled={pending}>Delete my account</Button>} />
+      <Link className="text-link" to="/account-deletion">Account deletion</Link>
+    </div>
+    <Feedback action={action} />
+    <Feedback action={logout} />
+  </main>;
+}
+
 function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMember' | 'api'>) {
   const { pathname, hash, key } = useLocation();
   const setup = Boolean(useMatch('/setup'));
-  const section = pathname.split('/')[1].toLowerCase() || 'meetups';
+  const help = Boolean(useMatch('/help'));
+  const section = help ? 'crew' : pathname.split('/')[1].toLowerCase() || 'home';
   const crew = useResource<CrewPerson[]>('/crew', api);
   const chat = useChatConnection({ member, setMember, api, crew }, !setup);
   const [betaDismissed, setBetaDismissed] = useState(true); // Keep the notice available for a future beta launch.
@@ -290,12 +368,15 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
   }, [pathname]);
 
   useEffect(() => {
-    if (pathname === '/profile' && hash === '#notifications') {
-      const heading = document.getElementById('notifications');
-      heading?.focus({ preventScroll: true });
-      heading?.scrollIntoView({ block: 'center' });
+    const target = pathname === '/profile' && hash === '#notifications' ? document.getElementById('notifications')
+      : help && hash ? document.getElementById(hash.slice(1)) : undefined;
+    if (!target || !main.current?.contains(target)) return;
+    if (help && target.tagName === 'SUMMARY' && target.parentElement instanceof HTMLDetailsElement) {
+      target.parentElement.open = true;
     }
-  }, [pathname, hash, key]);
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: help ? 'start' : 'center' });
+  }, [pathname, hash, key, help]);
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -338,7 +419,8 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
         setBetaDismissed(true);
         focusContent();
       }} />}
-      {!member.setupRequired && !member.setupOnNextOpen && <MemberReminder api={api} memberId={member.id} focusContent={focusContent} />}
+      {!member.setupRequired && !member.setupOnNextOpen && <MemberReminder api={api} memberId={member.id}
+        hasSobrietyDate={Boolean(member.sobrietyDate)} focusContent={focusContent} />}
       <TimeZonePrompt member={member} api={api} setMember={setMember} crew={crew} showSaveSuccess={showSaveSuccess}
         paused={member.setupRequired || member.setupOnNextOpen || Boolean(member.setupStep) || member.setupNamePending} />
       <NotificationPrompt api={api} memberId={member.id} paused={member.setupRequired || member.setupOnNextOpen ||
@@ -355,7 +437,7 @@ function Navigation({ className, isAdmin, mobile, section, unreadCount }: { clas
         <Link key={path} to={path} aria-current={section === itemSection ? 'page' : undefined}
           aria-description={itemSection === 'chat' && unreadCount > 0 ? unreadLabel(unreadCount) : undefined}>
           {mobile && <Icon size={23} strokeWidth={1.8} aria-hidden="true" />}
-          <span>{label}</span>
+          <span>{mobile && itemSection === 'free-time' ? 'Free Time' : label}</span>
           {itemSection === 'chat' && unreadCount > 0 && <span className="chat-unread-badge nav-unread-badge" aria-hidden="true">
             {unreadCount > 99 ? '99+' : unreadCount}
           </span>}
@@ -372,9 +454,10 @@ const crewInformation = {
   code: crewCode,
   'open-source': crewOpenSource,
 };
+const helpTitle = 'Help & FAQ';
 
-function Crew({ section }: { section?: keyof typeof crewInformation | 'reminders' }) {
-  const information = section && section !== 'reminders' && crewInformation[section];
+function Crew({ section }: { section?: keyof typeof crewInformation | 'reminders' | 'help' }) {
+  const information = section && section !== 'reminders' && section !== 'help' && crewInformation[section];
   const tabs = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const activeTab = tabs.current?.querySelector<HTMLAnchorElement>('[aria-current="page"]');
@@ -383,21 +466,24 @@ function Crew({ section }: { section?: keyof typeof crewInformation | 'reminders
 
   return (
     <>
-      <Intro eyebrow="Your people, within reach" title="Crew" summary="A familiar name when you feel like calling someone." />
+      <Intro title={section === 'help' ? helpTitle : 'Crew'} summary={section === 'help'
+        ? 'Find answers about your account, making plans, and staying in touch with the crew.'
+        : 'A familiar name when you feel like calling someone.'} />
       <nav className="subnav" aria-label="Crew sections" ref={tabs}
         onFocus={({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
         <NavLink to="/crew" end>The Crew</NavLink>
         <NavLink to={myRemindersPath}>My Reminders</NavLink>
         <NavLink to="/crew/about">{crewInformation.about.title}</NavLink>
+        <NavLink to="/help">{helpTitle}</NavLink>
         <NavLink to="/crew/code">{crewCode.title}</NavLink>
         <NavLink to="/crew/open-source">{crewOpenSource.title}</NavLink>
       </nav>
       {information ? (
         <section className="[&_.subtitle]:max-w-none" aria-labelledby="crew-information-heading">
           <h2 id="crew-information-heading" className="mb-3">{information.title}</h2>
-          <StepContent data={information} nested />
+          <StepContent data={information} nested cards={section === 'code' || section === 'open-source'} />
         </section>
-      ) : section === 'reminders' ? <MyReminders /> : <CrewDirectory />}
+      ) : section === 'reminders' ? <MyReminders /> : section === 'help' ? <Help /> : <CrewDirectory />}
     </>
   );
 }
@@ -420,10 +506,7 @@ function CrewDirectory() {
         : (
         <>
           <div className="crew-summary">
-            <div>
-              <strong>{data.filter((person) => person.availableToChat).length} available to call</strong>
-              <p className="hint mt-1">Based on shared availability</p>
-            </div>
+            <strong><span className="dot" aria-hidden="true" />{data.filter((person) => person.availableToChat).length} available to call</strong>
             <span className="hint whitespace-nowrap">{memberCount(data.length)}</span>
           </div>
           <ul className="crew-directory">
@@ -431,11 +514,12 @@ function CrewDirectory() {
               <li className="panel crew-member" key={person.id}>
                 <div className="member-heading">
                   <Avatar displayName={person.displayName} photoUrl={person.photoUrl} lazy />
-                  <h2 className="break-words text-sm">
-                    <Link className="text-link" to={`/crew/${person.id}`} title={person.displayName}>{person.displayName}</Link>
+                  <h2>
+                    <Link className="crew-member-link" to={`/crew/${person.id}`}>{person.displayName}</Link>
                     {person.id === member.id && <span className="hint ml-1.5 font-normal">You</span>}
                   </h2>
                 </div>
+                <ChevronRight className="crew-member-chevron" size={18} aria-hidden="true" />
                 <CrewContact person={person} directory />
               </li>
             ))}
@@ -469,7 +553,7 @@ function CrewMember() {
           <header className="crew-profile-hero">
             <div className="crew-profile-identity">
               <Avatar displayName={data.displayName} photoUrl={data.photoUrl} className="crew-profile-avatar" />
-              <Intro eyebrow="Crew profile" title={data.displayName} />
+              <Intro title={data.displayName} />
             </div>
             <CrewProfileActions person={data} viewerId={member.id} api={api} showSaveSuccess={showSaveSuccess} />
           </header>

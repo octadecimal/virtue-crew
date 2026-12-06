@@ -52,15 +52,14 @@ export function Avatar({ displayName, photoUrl, className = '', lazy = false }: 
   );
 }
 
-type IntroProps = { eyebrow?: ReactNode; title: string; children?: ReactNode; summary?: ReactNode };
+type IntroProps = { title: string; children?: ReactNode; summary?: ReactNode };
 
-export function Intro({ eyebrow, title, children, summary }: IntroProps) {
+export function Intro({ title, children, summary }: IntroProps) {
   useEffect(() => {
     document.title = `${title} · Virtue Crew`;
   }, [title]);
   return (
     <section className="intro">
-      {eyebrow && <p className="eyebrow">{eyebrow}</p>}
       <h1>{title}</h1>
       {summary && <p className="subtitle">{summary}</p>}
       {children}
@@ -244,7 +243,8 @@ export function ConfirmAction({
       if (open) setContainer(trigger.current?.closest('dialog') ?? undefined);
     }}>
       <AlertDialog.Trigger asChild>
-        <Button ref={trigger} variant={variant} disabled={disabled || action.pending} pending={pending} aria-label={triggerLabel}>{children}</Button>
+        <Button ref={trigger} variant={variant} disabled={disabled || action.pending} pending={pending}
+          aria-label={triggerLabel} title={triggerLabel}>{children}</Button>
       </AlertDialog.Trigger>
       <AlertDialog.Portal container={container}>
         <AlertDialog.Overlay className="dialog-overlay" />

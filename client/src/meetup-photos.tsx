@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { useLocation, useOutletContext } from 'react-router-dom';
 import { newClientId, useAction, useResource } from './api';
 import type { AppContext } from './app-types';
 import { useDialogViewport } from './dialog-viewport';
@@ -7,6 +7,7 @@ import { ConfirmModeration, meetupPhotoReportEvidence } from './moderation';
 import { isAndroid, nativeResume, urls } from './native';
 import { photoTypes } from './profile-photo';
 import { PhotoViewer, prepareSharedPhoto } from './shared-photo';
+import { ShareToChatDialog } from './share-to-chat';
 import { localTimestamp } from './time.ts';
 import { Button, Loading, RequestError } from './ui';
 
@@ -22,6 +23,11 @@ export function MeetupPhotos({ path, meetup, resource, focusFallback }: {
 }) {
   const { api, member, showSaveSuccess } = useOutletContext<AppContext>();
   const { data, error, errorStatus, refresh, refreshing } = resource;
+  const { hash, key: locationKey } = useLocation();
+  const linkedPhoto = /^#meetup-photo-([1-9]\d*)$/.exec(hash)?.[1];
+  const linkedGallery = Boolean(linkedPhoto) || hash === '#meetup-photos';
+  const focusedLink = useRef<string>();
+  const [sharing, setSharing] = useState<{ id: number; trigger: HTMLButtonElement } | null>(null);
   const [uploading, setUploading] = useState(false);
   const [selection, setSelection] = useState<PhotoSelection | null>(null);
   const [removedId, setRemovedId] = useState<number>();
@@ -60,7 +66,19 @@ export function MeetupPhotos({ path, meetup, resource, focusFallback }: {
     }
   }, [selection, selected, data, restoreFocus]);
 
-  if (errorStatus === 404 || (closed && !meetup.canManage && !items?.length && !error && !uploading)) return null;
+  useEffect(() => {
+    if (!linkedGallery || !data || focusedLink.current === locationKey) return;
+    const frame = requestAnimationFrame(() => {
+      const target = (linkedPhoto ? document.getElementById(`meetup-photo-${linkedPhoto}`) : null) ?? heading.current;
+      if (!target) return;
+      focusedLink.current = locationKey;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'center' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [data, linkedGallery, linkedPhoto, locationKey]);
+
+  if (errorStatus === 404 || (closed && !meetup.canManage && !items?.length && !error && !uploading && !linkedGallery)) return null;
 
   function closeUpload() {
     setUploading(false);
@@ -86,11 +104,13 @@ export function MeetupPhotos({ path, meetup, resource, focusFallback }: {
   function photoActions(photo: MeetupPhoto, report: (trigger: HTMLButtonElement) => void) {
     const own = photo.uploaderId === member.id;
     return <>
+      <Button variant="quiet" aria-haspopup="dialog" disabled={Boolean(error)}
+        onClick={event => setSharing({ id: photo.id, trigger: event.currentTarget })}>Share to Chat</Button>
       {!own && <Button variant="plain" className="text-muted font-normal" onClick={event => report(event.currentTarget)}>Report</Button>}
       {photo.canRemove && <ConfirmModeration title={own ? 'Remove your photo?' : 'Remove photo?'}
         action={deletion} disabled={refreshing} recordReason={!own} reasonLabel="Removal reason"
         variant="danger-quiet" confirmVariant="danger" confirmLabel="Remove photo" cancelLabel="Keep photo"
-        description={<>This removes the photo from {meetup.title} for everyone. This cannot be undone.
+        description={<>This removes the photo from {meetup.title} and its chat previews for everyone. This cannot be undone.
           <span className="mt-3 block">If reported, a copy stays with crew administrators until 90 days after the report.
             Existing downloads and backups can still contain copies.</span></>}
         onConfirm={reason => deletion.run(async () => {
@@ -107,7 +127,7 @@ export function MeetupPhotos({ path, meetup, resource, focusFallback }: {
     </>;
   }
 
-  return <section className="panel mt-6" aria-labelledby="meetup-photos-heading">
+  return <section id="meetup-photos" className="panel mt-6" aria-labelledby="meetup-photos-heading">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 id="meetup-photos-heading" ref={heading} tabIndex={-1}>Meetup photos</h2>
       {data && !closed && <Button ref={addButton} disabled={!canAdd || refreshing || Boolean(error) || setting.pending}
@@ -115,6 +135,7 @@ export function MeetupPhotos({ path, meetup, resource, focusFallback }: {
     </div>
     {error && <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>}
     {!data && !error && <Loading />}
+    {data && linkedGallery && closed && !items?.length && <p className="hint mt-2">No photos available.</p>}
     {data && items && (!closed || items.length > 0) && <>
       <p className="hint mt-1">{items.length} / 100</p>
       <div className="meetup-photo-audience">
@@ -128,7 +149,7 @@ export function MeetupPhotos({ path, meetup, resource, focusFallback }: {
       {items.length === 0 && <p className="hint">No photos yet.</p>}
       <ul className="grid gap-3 min-[461px]:grid-cols-2">
         {items.map((photo, index) => <li key={photo.id} className="meetup-photo-tile">
-          <button type="button" className="meetup-photo-thumbnail" aria-label={`View photo ${index + 1} by ${photo.displayName}`}
+          <button id={`meetup-photo-${photo.id}`} type="button" className="meetup-photo-thumbnail" aria-label={`View photo ${index + 1} by ${photo.displayName}`}
             onClick={event => setSelection({ id: photo.id, mode: 'view', trigger: event.currentTarget })}>
             <img crossOrigin={isAndroid ? 'use-credentials' : undefined}
               src={urls.photo(photo.photoUrl)} loading="lazy" decoding="async" alt="" />
@@ -164,6 +185,10 @@ export function MeetupPhotos({ path, meetup, resource, focusFallback }: {
       </div>
       {deletion.error && <p className="mt-2 text-error" role="alert">{deletion.error}</p>}
     </PhotoViewer>}
+    {sharing && <ShareToChatDialog attachment={{ meetupPhotoId: sharing.id }} onClose={() => {
+      setSharing(null);
+      restoreFocus(sharing.trigger);
+    }} />}
     {selected && selection?.mode === 'report' && <ReportPhoto path={`${path}/photos/${selected.id}/report`} onClose={closeSelection} />}
   </section>;
 }

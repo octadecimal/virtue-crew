@@ -1,15 +1,19 @@
+import type { MeetupPhotoAttachment } from '../../server/src/meetup-limits';
 import { useDialogViewport } from './dialog-viewport';
 import { useHookstate, type State } from '@hookstate/core';
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, RefObject, SetStateAction, UIEvent, WheelEvent } from 'react';
-import { Link, NavLink, Outlet, useMatch, useOutletContext, useParams } from 'react-router-dom';
-import { CalendarDays, ChartNoAxesColumn, Check, Ellipsis, ImagePlus, Pencil, Plus, Reply, Send, Flag, SmilePlus, Trash2, X } from 'lucide-react';
+import { Link, Navigate, NavLink, Outlet, useLocation, useMatch, useOutletContext, useParams } from 'react-router-dom';
+import { CalendarDays, ChartNoAxesColumn, Check, Ellipsis, ImagePlus, Link2, Pencil, Plus, Reply, Send, Flag, SmilePlus, Trash2, X, Zap } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
-import { newClientId, requestError, requireJson, sessionChangeKey, useAction, useResource, type ApiRequest, type RequestOptions } from './api';
+import { newClientId, requestError, requireJson, sessionChangeKey, useAction, useResource, type ActionStatus, type ApiRequest, type RequestOptions } from './api';
 import { isAndroid, nativeResume, urls } from './native';
+import { chatMessageId } from './native-urls';
 import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
 import { BioReminder } from './bio-reminder';
-import { ChatMessageBody, ChatMessagePreview } from './chat-message-body';
+import { SobrietyReminder } from './sobriety-reminder';
+import { ChatMessageBody, ChatMessagePreview, type ChatProfileTrigger } from './chat-message-body';
+import { listenForChatSoundGestures } from './chat-sounds';
 import { CrewProfileDialog } from './crew-profile';
 import { canReplyToMeetup, meetupHistoryStatus, RsvpControls, RsvpTotals, useMeetupEvents, useMeetupNow, type MeetupResource, type MeetupSummary } from './meetups';
 import { ModerationReason, reportEvidence } from './moderation';
@@ -18,12 +22,15 @@ import { useReminderDismissal } from './reminders';
 import { InstallReminder, useInstallReminder } from './install-reminder';
 import { PhotoViewer, prepareSharedPhoto } from './shared-photo';
 import { photoTypes } from './profile-photo';
+import type { ChatAttachment } from './share-to-chat';
+import { InvitationTime, quickInviteEndpoint, quickInvitePath, useActiveQuickInvites, type ActiveInvitation } from './spontaneous';
 import { dateRange, localTimestamp } from './time.ts';
 import { Avatar, Button, ConfirmAction, Feedback, Loading, openDialogs, RequestError, Spinner, useSaveToast } from './ui';
 
 const pageSize = 50;
 const maxMessageLength = 2000;
 const actionsHintKey = 'virtue-crew:chat-actions-hint';
+const linkedMessageUnavailable = 'Linked message is unavailable.';
 const reactionOptions = [
   ['👍', 'Thumbs up'], ['❤️', 'Heart'], ['😂', 'Laugh'], ['🎉', 'Celebrate'], ['😮', 'Surprised'], ['🙏', 'Folded hands'],
 ] as const;
@@ -47,6 +54,8 @@ type Message = {
   senderId: number;
   photoUrl?: string;
   meetupId?: number;
+  quickInviteId?: number;
+  meetupPhoto?: MeetupPhotoAttachment;
   displayName: string;
   body: string;
   createdAt: number;
@@ -88,10 +97,13 @@ type ChatServerEvents = {
   'chat:changed': (change?: 'block' | 'mute' | 'announcements', channel?: 'announcements') => void;
   'chat:read': () => void;
   'chat:role': () => void;
+  'chat:incoming': (soundId: string, createdAt: number, nativePush: boolean) => void;
   'chat:updated': (detail: ChatUpdate) => void;
   'chat:poll-changed': (detail: PollUpdate) => void;
-  'chat:history-revision': (revision: string) => void;
+  'chat:history-revision': (revision: string, serverTime?: number) => void;
   'chat:attendance-changed': () => void;
+  'chat:quick-invites-changed': () => void;
+  'chat:activity-ideas-changed': () => void;
 };
 type ChatClientEvents = { 'chat:focused-dm': (peerId: number | null) => void };
 type ConversationSettings = BlockState & { muted: boolean };
@@ -116,12 +128,12 @@ type ChatContext = {
   draftSession: Pick<ReturnType<typeof useChatConnection>, 'drafts' | 'setDrafts' | 'sendLifetime' | 'sendAttempts' | 'pendingSends' | 'setPendingSends'>;
 };
 type Edit = { id: number; text: string };
-type Author = Pick<Message, 'id' | 'displayName'> & { trigger: HTMLButtonElement; fromAttendance?: true };
+type Author = ChatProfileTrigger & { fromAttendance?: true };
 type Mutate = (id: number, method: 'PATCH' | 'DELETE', body?: { body?: string; reason?: string }) => Promise<void>;
 type ReactToMessage = (id: number, emoji: Emoji, selected: boolean) => Promise<void>;
 type ChangePoll = (id: number, optionId?: number | null) => Promise<void>;
 type CreatePoll = (draft: { body: string; pollOptions: string[]; showResultsWhileOpen: boolean; clientId: string }) => Promise<void>;
-type ShareMeetup = (draft: { meetupId: number; body: string; clientId: string }) => Promise<void>;
+type ShareAttachment = (draft: ChatAttachment & { body: string; clientId: string }) => Promise<void>;
 
 class ChatMessageEvent extends CustomEvent<ChatUpdate> {
   constructor(detail: ChatUpdate) { super('message', { detail }); }
@@ -133,7 +145,8 @@ class ChatPollEvent extends CustomEvent<PollUpdate> {
 
 export function useChatConnection({ api, crew, member, setMember }: Pick<AppContext, 'api' | 'crew' | 'member' | 'setMember'>, enabled: boolean) {
   const { id: memberId, username } = member;
-  const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
+  const directMemberId = useMatch('/chat/dm/:memberId')?.params.memberId;
+  const peerId = directMemberId !== String(memberId) ? directMemberId : undefined;
   const { refresh: refreshCrew } = crew;
   const [updates] = useState(() => new EventTarget());
   const [drafts, setDrafts] = useState<ChatDrafts>(() => new Map());
@@ -177,6 +190,8 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
 
   useEffect(() => {
     if (!enabled) return;
+    const sound = listenForChatSoundGestures();
+    let serverClockOffset: number | undefined;
     const socket: Socket<ChatServerEvents, ChatClientEvents> = io(urls.apiOrigin, {
       path: '/api/chat/socket.io', autoConnect: false, auth: { memberId }, withCredentials: isAndroid,
     });
@@ -219,7 +234,8 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
       }
     };
     const updateRead = () => { if (identityVerified) refresh(); };
-    const reviseHistory = (revision: string) => {
+    const reviseHistory: ChatServerEvents['chat:history-revision'] = (revision, serverTime) => {
+      if (serverTime !== undefined) serverClockOffset = serverTime - performance.now();
       setHistoryRevision(revision);
       refresh();
       refreshCrew();
@@ -283,11 +299,22 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
       void verify();
     });
     socket.on('chat:updated', updateMessage);
+    socket.on('chat:incoming', (soundId, createdAt, nativePush) => {
+      if (!identityVerified || serverClockOffset === undefined || (isAndroid && nativePush)) return;
+      const offset = serverClockOffset;
+      sound.play(memberId, soundId, () => identityVerified && socket.connected &&
+        (!isAndroid || (document.visibilityState === 'visible' && document.hasFocus())) &&
+        performance.now() + offset - createdAt < 2000);
+    });
     socket.on('chat:poll-changed', detail => {
       if (identityVerified) updates.dispatchEvent(new ChatPollEvent(detail));
     });
     socket.on('chat:history-revision', reviseHistory);
     socket.on('chat:attendance-changed', () => updates.dispatchEvent(new Event('attendance')));
+    socket.on('chat:activity-ideas-changed', () => updates.dispatchEvent(new Event('activity-ideas')));
+    socket.on('chat:quick-invites-changed', () => {
+      if (identityVerified) updates.dispatchEvent(new Event('quick-invites'));
+    });
     window.addEventListener('offline', suspend);
     window.addEventListener('online', online);
     if (isAndroid) window.addEventListener(nativeResume, online);
@@ -301,6 +328,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
     socket.connect();
     verify();
     return () => {
+      sound.close();
       recheck.current = null;
       updateFocus.current = null;
       check?.abort();
@@ -333,6 +361,12 @@ export function Chat() {
   const { chatApi, connected, verified, historyRevision, updates, overview, error, refresh, drafts } = chat;
   const { id: memberId, isAdmin } = member;
   const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
+  const { search } = useLocation();
+  const messageId = chatMessageId(search);
+  // A copied DM link names the peer from the copier's perspective.
+  const resolveDirectLink = peerId === String(memberId) && messageId !== null;
+  const directLink = useResource<{ peerId: number }>(verified && resolveDirectLink && messageId !== undefined
+    ? `/chat/dm/message-links/${messageId}` : null, chatApi);
   const announcement = Boolean(useMatch('/chat/announcements'));
   const { data: crewMembers, error: crewError, refresh: refreshCrew } = crew;
   const photos = useMemo(() => new Map(crewMembers?.map(({ id, photoUrl }) => [id, photoUrl])), [crewMembers]);
@@ -348,7 +382,7 @@ export function Chat() {
   const chooser = useRef<HTMLElement>(null);
   const settingsPath = peerId ? `/chat/dm/${encodeURIComponent(peerId)}/mute` : announcement ? '/chat/announcements/mute' : '/chat/crew/mute';
   const settingsEvent = announcement ? 'announcement-settings' : 'boundaries';
-  const settings = useResource<ConversationSettings>(verified ? settingsPath : null, chatApi);
+  const settings = useResource<ConversationSettings>(verified && !resolveDirectLink ? settingsPath : null, chatApi);
   const { refresh: refreshSettings } = settings;
 
   useEffect(() => {
@@ -387,8 +421,8 @@ export function Chat() {
   }, [announcement, peerId, hasPeerLink]);
 
   useEffect(() => {
-    if (verified && peerId && !existingThread && !peer) refreshCrew();
-  }, [verified, peerId, existingThread, peer, refreshCrew]);
+    if (verified && peerId && !existingThread && !peer && !resolveDirectLink) refreshCrew();
+  }, [verified, peerId, existingThread, peer, refreshCrew, resolveDirectLink]);
 
   return (
     <div className="chat-layout">
@@ -420,9 +454,15 @@ export function Chat() {
         </span>}
         {!announcement && <ChatReminder api={chatApi} member={member} onDismiss={focusContent} showActionsHint={showActionsHint}
           dismissActionsHint={dismissActionsHint} />}
+        {verified && resolveDirectLink ? directLink.data ?
+          <Navigate replace to={`/chat/dm/${directLink.data.peerId}?message=${messageId}`} /> :
+          directLink.error || messageId === undefined ? <RequestError
+            onRetry={directLink.error && directLink.errorStatus !== 404 ? directLink.refresh : undefined}
+            pending={directLink.refreshing && Boolean(directLink.error)}>{linkedMessageUnavailable}</RequestError> :
+            <p className="flex items-center gap-2 text-sm text-muted" role="status"><Spinner />Finding linked message…</p> :
         <Outlet context={{ api: chatApi, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId: memberId,
           isAdmin, setMember, showSaveSuccess, dismissActionsHint, announcement, draftSession: chat,
-          summary: announcement ? overview?.announcements : peerId ? existingThread : overview?.crew } satisfies ChatContext} />
+          summary: announcement ? overview?.announcements : peerId ? existingThread : overview?.crew } satisfies ChatContext} />}
       </div>
     </div>
   );
@@ -568,49 +608,81 @@ function ChatPollForm({ createPoll, onClose }: { createPoll: CreatePoll; onClose
   )}</ChatChoiceDialog>;
 }
 
-function ChatMeetupPicker({ api, shareMeetup, onClose }: { api: ApiRequest; shareMeetup: ShareMeetup; onClose: () => void }) {
+function ChatMeetupPicker({ api, share, onClose }: { api: ApiRequest; share: ShareAttachment; onClose: () => void }) {
+  const chat = useOutletContext<ChatContext>();
   const { data, error, refresh, refreshing } = useResource<MeetupSummary[]>('/meetups', api);
+  const invitations = useActiveQuickInvites(api, chat);
   const [query, setQuery] = useState('');
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selected, setSelected] = useState<string>();
   const [note, setNote] = useState('');
   const attempts = useRef(new Map<string, string>());
   const action = useAction();
   const now = Date.now();
-  const upcoming = data?.filter(meetup => !meetupHistoryStatus(meetup, now)) ?? [];
+  const upcoming = error ? [] : data?.filter(meetup => !meetupHistoryStatus(meetup, now)) ?? [];
   const needle = query.trim().toLocaleLowerCase();
-  const matches = upcoming.filter(({ title, meetingSpot }) => title.toLocaleLowerCase().includes(needle) ||
-    meetingSpot?.toLocaleLowerCase().includes(needle));
-  const meetupId = matches.find(meetup => meetup.id === selected)?.id;
+  const matches = (title: string, location: string | null) =>
+    title.toLocaleLowerCase().includes(needle) || location?.toLocaleLowerCase().includes(needle);
+  const inviteMatches = invitations.active.filter(invite => matches(invite.title, invite.location));
+  const meetupMatches = upcoming.filter(meetup => matches(meetup.title, meetup.meetingSpot));
+  const invite = inviteMatches.find(invite => `invite-${invite.id}` === selected);
+  const meetup = meetupMatches.find(meetup => `meetup-${meetup.id}` === selected);
+  const attachment = invite ? { quickInviteId: invite.id } : meetup ? { meetupId: meetup.id } : undefined;
+  const selectionRefreshing = invite ? invitations.refreshing : Boolean(meetup && refreshing);
+  const loading = (!data && !error) || (!invitations.data && !invitations.error) || invitations.invalidated;
 
-  return <ChatChoiceDialog title="Share a Meetup" onClose={onClose} busy={action.pending}>{close => (
+  return <ChatChoiceDialog title="Share a Meetup or Invite" onClose={onClose} busy={action.pending}>{close => (
     <form className="mt-4 grid gap-4" onSubmit={event => {
       event.preventDefault();
-      if (meetupId === undefined || refreshing || error) return;
+      if (!attachment || selectionRefreshing) return;
       void action.run(async () => {
         const body = note.trim();
-        const content = JSON.stringify([meetupId, body]);
+        const content = JSON.stringify([attachment, body]);
         const clientId = attempts.current.get(content) ?? newClientId();
         attempts.current.set(content, clientId);
-        await shareMeetup({ meetupId, body, clientId });
+        await share({ ...attachment, body, clientId });
         close();
       });
     }}>
-      <label className="field">Search Meetups
+      <label className="field">Search Meetups and Invites
         <input autoFocus className="control" type="search" value={query} readOnly={action.pending} onChange={event => setQuery(event.target.value)} />
       </label>
-      {error ? <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError> : !data ? <Loading />
-        : !matches.length ? <p className="empty-state" role="status">{upcoming.length ? 'No meetups found.' : 'No upcoming meetups.'}</p>
-        : <fieldset disabled={action.pending || refreshing} className="chat-choices my-0 p-1" aria-label="Upcoming meetups">
-          {matches.map(meetup => (
-            <label key={meetup.id} className="chat-meetup-choice">
-              <input type="radio" name="meetup" checked={selected === meetup.id} onChange={() => setSelected(meetup.id)} />
-              <span className="min-w-0 break-words">
-                <strong className="block text-foreground">{meetup.title}</strong>
-                <span className="block">{chatMeetupStatus(meetup)} · {chatMeetupTime(meetup)}</span>
-                {meetup.meetingSpot && <span className="block">{meetup.meetingSpot}</span>}
-              </span>
-            </label>
-          ))}
+      {error && <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>}
+      {invitations.error && <RequestError onRetry={invitations.refresh} pending={invitations.refreshing}>{invitations.error}</RequestError>}
+      {loading && <Loading />}
+      {!loading && !error && !invitations.error && !inviteMatches.length && !meetupMatches.length &&
+        <p className="empty-state" role="status">{upcoming.length || invitations.active.length
+          ? 'No meetups or quick invites found.' : 'No upcoming meetups or quick invites.'}</p>}
+      {(inviteMatches.length > 0 || meetupMatches.length > 0) &&
+        <fieldset disabled={action.pending} className="chat-choices my-0 p-1" aria-label="Available meetups and invites">
+          {inviteMatches.length > 0 && <div className="space-y-2" role="group" aria-label="Quick invites">
+            <h3>Quick invites</h3>
+            {inviteMatches.map(invite => (
+              <label key={invite.id} className="chat-meetup-choice">
+                <input type="radio" name="meetup" disabled={invitations.refreshing} checked={selected === `invite-${invite.id}`}
+                  onChange={() => setSelected(`invite-${invite.id}`)} />
+                <span className="min-w-0 break-words">
+                  <strong className="block text-foreground">{invite.title}</strong>
+                  <span className="block"><InvitationTime startsAt={invite.startsAt} /></span>
+                  {invite.meetupType === 'virtual' ? <span className="block">Virtual</span>
+                    : invite.location && <span className="block">{invite.location}</span>}
+                </span>
+              </label>
+            ))}
+          </div>}
+          {meetupMatches.length > 0 && <div className="space-y-2" role="group" aria-label="Planned meetups">
+            <h3>Planned meetups</h3>
+            {meetupMatches.map(meetup => (
+              <label key={meetup.id} className="chat-meetup-choice">
+                <input type="radio" name="meetup" disabled={refreshing} checked={selected === `meetup-${meetup.id}`}
+                  onChange={() => setSelected(`meetup-${meetup.id}`)} />
+                <span className="min-w-0 break-words">
+                  <strong className="block text-foreground">{meetup.title}</strong>
+                  <span className="block">{chatMeetupStatus(meetup)} · <ChatMeetupTime meetup={meetup} /></span>
+                  {meetup.meetingSpot && <span className="block">{meetup.meetingSpot}</span>}
+                </span>
+              </label>
+            ))}
+          </div>}
         </fieldset>}
       <label className="field">Message (optional)
         <textarea className="control" rows={2} maxLength={maxMessageLength} value={note} readOnly={action.pending}
@@ -619,7 +691,7 @@ function ChatMeetupPicker({ api, shareMeetup, onClose }: { api: ApiRequest; shar
       {action.error && <p className="text-error" role="alert">{action.error}</p>}
       <div className="dialog-actions mt-0">
         <Button variant="quiet" disabled={action.pending} onClick={close}>Cancel</Button>
-        <Button type="submit" pending={Boolean(data && refreshing) || action.pending} disabled={meetupId === undefined || refreshing || Boolean(error) || action.pending}>
+        <Button type="submit" pending={selectionRefreshing || action.pending} disabled={!attachment || selectionRefreshing || action.pending}>
           Share to Chat
         </Button>
       </div>
@@ -641,13 +713,15 @@ function ChatReminder({ api, member, onDismiss, showActionsHint, dismissActionsH
   const [permission, setPermission] = useState(chatNotificationPermission);
   const [notificationDismissed, dismissNotification] = useReminderDismissal('chat-notifications', member, 7);
   const [bioDismissed, dismissBio] = useReminderDismissal('bio', member, 7);
+  const [sobrietyDismissed, dismissSobriety] = useReminderDismissal('sobriety', member, 7);
   const [installDismissed, dismissInstall] = useReminderDismissal('install', member, 1);
   const installEligible = useInstallReminder(api, member.id);
-  const eligible: ('notification' | 'bio' | 'actions' | 'install')[] = [];
+  const eligible: ('notification' | 'bio' | 'actions' | 'install' | 'sobriety')[] = [];
   if (!notificationDismissed && (permission === 'default' || permission === 'denied')) eligible.push('notification');
   if (!bioDismissed && !member.aboutMe.trim()) eligible.push('bio');
   if (showActionsHint && window.matchMedia('(hover: none), (pointer: coarse)').matches) eligible.push('actions');
   if (installEligible && !installDismissed) eligible.push('install');
+  if (!member.sobrietyDate && !sobrietyDismissed) eligible.push('sobriety');
   const selection = useRef<{ reminder: typeof eligible[number] | undefined } | null>(null);
   if (installEligible !== null && !selection.current?.reminder && eligible.length) selection.current = { reminder: eligible[Math.floor(Math.random() * eligible.length)] };
   const reminder = selection.current?.reminder;
@@ -664,6 +738,7 @@ function ChatReminder({ api, member, onDismiss, showActionsHint, dismissActionsH
 
   if (!reminder || !eligible.includes(reminder)) return null;
   if (reminder === 'install') return <InstallReminder onDismiss={() => { dismissInstall(); onDismiss(); }} />;
+  if (reminder === 'sobriety') return <SobrietyReminder onDismiss={() => { dismissSobriety(); onDismiss(); }} />;
   if (reminder === 'bio') {
     return <BioReminder onDismiss={() => { dismissBio(); onDismiss(); }} />;
   }
@@ -705,11 +780,12 @@ export function ChatConversation() {
 }
 
 function quoteOf(message: Message): ReplyQuote {
-  const { id, displayName, body, deletedAt, editedAt, photoUrl, meetupId } = message;
+  const { id, displayName, body, deletedAt, editedAt, photoUrl, meetupId, quickInviteId, meetupPhoto } = message;
   if (deletedAt !== null) return { id, deleted: true };
   const characters = Array.from(body);
   const excerpt = characters.length > 160 ? `${characters.slice(0, 160).join('').trimEnd()}…`
-    : body || (meetupId === undefined ? '' : 'Shared a meetup');
+    : body || (meetupPhoto ? 'Shared a meetup photo' : meetupId !== undefined ? 'Shared a meetup'
+      : quickInviteId !== undefined ? 'Shared a quick invite' : '');
   return { id, deleted: false, displayName, excerpt: celebrationExcerpt(message, excerpt), editedAt, photoUrl };
 }
 
@@ -920,6 +996,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   }) {
   const [messages, setMessages] = useState<ChatRow[] | null>(null);
   const [resumeId, setResumeId] = useState<number | null>(null);
+  const [initialSyncDone, setInitialSyncDone] = useState(false);
   const [liveDividerId, setLiveDividerId] = useState<number | null>(null);
   const [hasOlder, setHasOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -943,6 +1020,13 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const photoInput = useRef<HTMLInputElement>(null);
   const [replyToId, setReplyToId] = useState<number | null>(null);
   const [jumpTarget, setJumpTarget] = useState<number | null>(null);
+  const { key: locationKey, search } = useLocation();
+  const linkedId = chatMessageId(search);
+  const [linkResult, setLinkResult] = useState<{ key: string; outcome: 'highlighted' | 'found' | 'unavailable' | 'retryable' } | null>(null);
+  const linkOutcome = linkResult?.key === locationKey ? linkResult.outcome : undefined;
+  const linkPending = linkedId != null && !linkOutcome;
+  const linkSyncError = linkPending && !initialSyncDone && Boolean(syncError);
+  const linkedPage = useRef<AbortController | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
   const sending = draftSession.pendingSends.has(conversation);
   const [unavailable, setUnavailable] = useState(false);
@@ -955,8 +1039,15 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     [attendanceRevision, loadedAttendanceRevision, messages]);
   // A profile save can briefly hide the thread while chat revalidates the session.
   const profileToast = useSaveToast();
+  const { setNotice: setProfileNotice } = profileToast;
+  const openProfile = useCallback((member: Author) => {
+    setProfileNotice(null);
+    setAuthor(member);
+  }, [setProfileNotice]);
   const controller = useRef<AbortController | null>(null);
   const composer = useRef<HTMLDivElement>(null);
+  const consideredComposerFocus = useRef(false);
+  const touchKeyboard = matchMedia('(hover: none), (pointer: coarse)').matches;
   const newestId = useRef<number | null>(null);
   // Zero includes earlier notices that may have been invisible when all history was loaded.
   const historyStart = useRef<number | null>(null);
@@ -971,6 +1062,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const { data: conversationSettings, error: settingsError, errorStatus: settingsErrorStatus, refresh: refreshSettings } = settings;
   const blocked = Boolean(conversationSettings?.blocked);
   const canPost = !announcement || isAdmin;
+  const composerReady = verified && messages !== null && canPost && !blocked && (!peerId || Boolean(conversationSettings));
   const changeEvent = announcement ? 'announcements' : 'change';
   const firstUnreadId = summary?.firstUnreadId;
   const unread = summary?.unreadCount ?? 0;
@@ -989,8 +1081,47 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const meetupNow = useMeetupNow(meetups.data);
   const meetupReplyPending = useHookstate<Record<number, boolean | undefined>>({});
   const refreshMeetups = meetups.refresh;
-  useMeetupEvents(refreshMeetups, viewerId, undefined, showMeetups);
+  const sharedPhotoMeetups = useRef(new Set<string>());
+  sharedPhotoMeetups.current = new Set(messages?.flatMap(row =>
+    !row.kind && row.meetupPhoto?.meetupId != null ? [String(row.meetupPhoto.meetupId)] : []));
+  const showMeetupPhotos = verified && sharedPhotoMeetups.current.size > 0;
+  const refreshMeetupAttachments = useCallback((meetupId?: string) => {
+    if (showMeetups) refreshMeetups();
+    if (showMeetupPhotos && (meetupId === undefined || sharedPhotoMeetups.current.has(meetupId))) {
+      updates.dispatchEvent(new Event('meetup-photo-change'));
+    }
+  }, [refreshMeetups, showMeetupPhotos, showMeetups, updates]);
+  useMeetupEvents(refreshMeetupAttachments, viewerId, undefined, showMeetups || showMeetupPhotos);
   const meetupCards = useMemo(() => new Map(meetups.data?.map(meetup => [meetup.id, meetup])), [meetups.data]);
+  const showQuickInvites = verified && Boolean(messages?.some(row => !row.kind && row.quickInviteId !== undefined));
+  const quickInvites = useActiveQuickInvites(api, { updates, historyRevision }, showQuickInvites);
+  const quickInviteCards = new Map(quickInvites.active.map(invite => [invite.id, invite]));
+  const quickInviteReplies = useHookstate<Record<number, ActionStatus | undefined>>({});
+
+  useLayoutEffect(() => {
+    if (consideredComposerFocus.current) return;
+    if (touchKeyboard || isAndroid || linkedId !== null) {
+      consideredComposerFocus.current = true;
+      return;
+    }
+    const pageFocus = (target: EventTarget | null) => target === document.body
+      || (target instanceof HTMLElement && target.matches('main.chat-page'));
+    if (!composerReady || sending) {
+      function leaveFocusAlone(event: Event) {
+        if (event.type === 'pointerdown' || !pageFocus(event.target)) consideredComposerFocus.current = true;
+      }
+      document.addEventListener('focusin', leaveFocusAlone);
+      document.addEventListener('pointerdown', leaveFocusAlone, true);
+      return () => {
+        document.removeEventListener('focusin', leaveFocusAlone);
+        document.removeEventListener('pointerdown', leaveFocusAlone, true);
+      };
+    }
+    consideredComposerFocus.current = true;
+    if (pageFocus(document.activeElement) && !document.querySelector(openDialogs)) {
+      composer.current?.focus({ preventScroll: true });
+    }
+  }, [composerReady, sending, touchKeyboard, linkedId]);
 
   useLayoutEffect(() => {
     if (firstUnreadId === null && previousUnread.current !== null) rearmDivider.current = true;
@@ -1002,9 +1133,9 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     setLiveDividerId(firstUnreadId);
   }, [dividerId, firstUnreadId, following, messages, rememberViewport]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = history.current;
-    if (!verified || !node || !messages?.length || firstUnreadId == null) return;
+    if (linkPending || !verified || !node || !messages?.length || firstUnreadId == null) return;
     const viewport = window.visualViewport;
     let timer: ReturnType<typeof setTimeout>;
     const report = () => {
@@ -1063,7 +1194,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       document.removeEventListener('close', report, true);
       document.removeEventListener('focusin', report);
     };
-  }, [api, firstUnreadId, history, messageList, messages, readPath, updates, verified]);
+  }, [api, firstUnreadId, history, linkPending, messageList, messages, readPath, updates, verified]);
 
   useEffect(() => {
     if (editingId === undefined || !messages) return;
@@ -1075,10 +1206,12 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
 
   const makeUnavailable = useCallback(() => {
     controller.current?.abort();
+    linkedPage.current?.abort();
     newestId.current = null;
     historyStart.current = null;
     sendAttempts.delete(conversation);
     setUnavailable(true);
+    setLoadingOlder(false);
     setMessages(null);
     setPhoto(null);
     setReplyToId(null);
@@ -1088,17 +1221,20 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     notify();
   }, [conversation, sendAttempts, refreshCrew, notify]);
 
-  const readPage = useCallback(async (query: string, signal: AbortSignal) => {
+  const readPages = useCallback(async (signal: AbortSignal, query: string, olderQuery?: string) => {
     const changes = new Map<number, ChatRow>();
     inFlightReads.current.add(changes);
     try {
-      const page = requireJson(await api<ChatRow[]>(`${path}${query}`, { signal, headers: historyHeaders }));
+      const fetchPage = async (search: string) =>
+        requireJson(await api<ChatRow[]>(`${path}${search}`, { signal, headers: historyHeaders }));
+      const [page, olderPage] = await Promise.all([fetchPage(query), olderQuery ? fetchPage(olderQuery) : []]);
       // A socket notice may arrive before a page containing that message.
-      return page.map(message => {
+      const applyChanges = (message: ChatRow) => {
         const change = changes.get(message.id);
         const row = change ? newerMessage(message, change) : message;
         return isChatMessage(row) && row.replyTo ? updateQuote(row, changes.get(row.replyTo.id)) : row;
-      });
+      };
+      return [page.map(applyChanges), olderPage.map(applyChanges)] as const;
     } finally {
       inFlightReads.current.delete(changes);
     }
@@ -1135,6 +1271,8 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       newestId.current = null;
       historyStart.current = null;
       setMessages(null);
+      setInitialSyncDone(false);
+      setLinkResult(null);
       setResumeId(null);
       setLiveDividerId(null);
       lastRead.current = 0;
@@ -1173,7 +1311,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
             let from = startAt;
             let query = from === 0 ? '?after=0' : `?from=${from}`;
             do {
-              const page = await readPage(query, signal);
+              const [page] = await readPages(signal, query);
               if (signal.aborted) break;
               const last = page.at(-1);
               if (last) newestId.current = Math.max(last.id, newestId.current ?? 0);
@@ -1192,18 +1330,22 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
             if (!signal.aborted) {
               setLoadedAttendanceRevision(readingAttendance);
               setSyncError('');
+              if (!requested) setInitialSyncDone(true);
             }
             continue;
           }
           const state = cursor === null ? requireJson(await api<ReadState>(readPath, { signal, headers: historyHeaders })) : null;
           if (signal.aborted) break;
           const firstUnread = state?.firstUnreadId;
-          const page = await readPage(cursor === null ? (firstUnread == null ? '' : `?from=${firstUnread}`) : `?after=${cursor}`, signal);
+          const query = cursor === null ? (firstUnread == null ? '' : `?from=${firstUnread}`) : `?after=${cursor}`;
+          const [page, olderPage] = await readPages(signal, query,
+            firstUnread != null && state?.hasOlder ? `?before=${firstUnread}` : undefined);
           if (signal.aborted) break;
           if (cursor === null) {
             setResumeId(firstUnread == null ? null : page[0]?.id ?? null);
-            setMessages(page);
-            const boundary = (firstUnread == null ? page.length === pageSize : state?.hasOlder) ? page[0]?.id : undefined;
+            setMessages(olderPage.length ? [...olderPage, ...page] : page);
+            const oldestPage = firstUnread == null ? page : olderPage;
+            const boundary = oldestPage.length === pageSize ? oldestPage[0].id : undefined;
             historyStart.current = boundary ?? 0;
             setHasOlder(boundary !== undefined);
             setUnavailable(false);
@@ -1212,9 +1354,10 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
             setMessages(previous => previous ? [...previous, ...page] : page);
             if (page.length === pageSize) requested = true;
           }
-          newestId.current = page.at(-1)?.id ?? cursor ?? 0;
+          newestId.current = page.at(-1)?.id ?? olderPage.at(-1)?.id ?? cursor ?? 0;
           setLoadedAttendanceRevision(readingAttendance);
           setSyncError('');
+          if (!requested) setInitialSyncDone(true);
         } catch (error) {
           if (signal.aborted) break;
           reconcileLoaded ||= startAt !== null;
@@ -1260,25 +1403,31 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
 
     updates.addEventListener(changeEvent, sync);
     updates.addEventListener('reconnect', reconnect);
+    updates.addEventListener('meetup-photo-change', reconnect);
     if (!peerId && !announcement) updates.addEventListener('attendance', reconnect);
     updates.addEventListener('message', onMessage);
     updates.addEventListener('poll', onPoll);
     sync();
     return () => {
       lifetime.abort();
+      linkedPage.current?.abort();
       updates.removeEventListener(changeEvent, sync);
       updates.removeEventListener('reconnect', reconnect);
+      updates.removeEventListener('meetup-photo-change', reconnect);
       updates.removeEventListener('attendance', reconnect);
       updates.removeEventListener('message', onMessage);
       updates.removeEventListener('poll', onPoll);
     };
-  }, [announcement, api, applyMessage, changeEvent, historyHeaders, historyRevision, makeUnavailable, peerId, readPage, readPath, refreshMeetups,
+  }, [announcement, api, applyMessage, changeEvent, historyHeaders, historyRevision, makeUnavailable, peerId, readPages, readPath, refreshMeetups,
     rememberViewport, updates, verified, viewerId]);
 
-  const loadOlder = useCallback(async () => {
-    const signal = controller.current?.signal;
+  const loadOlder = useCallback(async (onLinkError?: () => void) => {
+    const lifetime = controller.current?.signal;
     const cursor = historyStart.current;
-    if (!signal || !cursor) return;
+    if (!lifetime || lifetime.aborted || !cursor) return;
+    const pageRequest = onLinkError ? new AbortController() : null;
+    if (pageRequest) linkedPage.current = pageRequest;
+    const signal = pageRequest?.signal ?? lifetime;
     pause();
     setLoadingOlder(true);
     try {
@@ -1286,7 +1435,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       let readingAttendance: number;
       do {
         readingAttendance = attendanceGeneration.current;
-        page = await readPage(`?before=${cursor}`, signal);
+        [page] = await readPages(signal, `?before=${cursor}`);
       } while (!signal.aborted && readingAttendance !== attendanceGeneration.current);
       if (signal.aborted) return;
       setOlderError('');
@@ -1298,26 +1447,66 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       if (!signal.aborted) {
         const { status, message } = requestError(error);
         if (status === 404) makeUnavailable();
-        else setOlderError(message);
+        else {
+          setOlderError(message);
+          onLinkError?.();
+        }
       }
     } finally {
-      if (!signal.aborted) setLoadingOlder(false);
+      if (linkedPage.current === pageRequest) linkedPage.current = null;
+      if (!lifetime.aborted) setLoadingOlder(false);
     }
-  }, [pause, readPage, rememberOldest, makeUnavailable]);
+  }, [pause, readPages, rememberOldest, makeUnavailable]);
 
   useLayoutEffect(() => {
-    if (jumpTarget === null || loadingOlder || !messages?.length || !verified) return;
-    const row = messageList.current?.querySelector<HTMLLIElement>(`[data-message-id="${jumpTarget}"]`);
+    setLinkResult(null);
+    return () => linkedPage.current?.abort();
+  }, [locationKey]);
+
+  useEffect(() => {
+    if (linkResult?.outcome !== 'highlighted') return;
+    const timer = setTimeout(() => setLinkResult({ key: linkResult.key, outcome: 'found' }), 2000);
+    return () => clearTimeout(timer);
+  }, [linkResult]);
+
+  useLayoutEffect(() => {
+    if (!verified || loadingOlder || loadedRevision.current !== historyRevision) return;
+    const failLink = () => setLinkResult({ key: locationKey, outcome: 'unavailable' });
+    if (linkPending && unavailable) {
+      failLink();
+      return;
+    }
+    if (linkSyncError) return;
+    const target = linkPending ? linkedId : jumpTarget;
+    if (target == null || !messages) return;
+    const message = messages.find(message => message.id === target);
+    const row = message && isChatMessage(message) && (!linkPending || message.deletedAt === null)
+      ? messageList.current?.querySelector<HTMLLIElement>(`[data-message-id="${target}"]`) : null;
     if (row) {
       jumpTo(row);
       setJumpTarget(null);
-    } else if (hasOlder && messages[0].id > jumpTarget && !olderError) {
-      void loadOlder();
+      if (linkPending) setLinkResult({ key: locationKey, outcome: 'highlighted' });
+    } else if (hasOlder && messages.length && messages[0].id > target && (linkPending || !olderError)) {
+      void loadOlder(linkPending ? () => setLinkResult({ key: locationKey, outcome: 'retryable' }) : undefined);
+    } else if (linkPending) {
+      if (initialSyncDone || (messages.at(-1)?.id ?? 0) >= target) {
+        failLink();
+        setJumpTarget(null);
+      }
     } else {
       if (!olderError) setOlderError('Original message is unavailable.');
       setJumpTarget(null);
     }
-  }, [jumpTarget, loadingOlder, messages, verified, messageList, jumpTo, hasOlder, olderError, loadOlder]);
+  }, [jumpTarget, loadingOlder, messages, verified, messageList, jumpTo, hasOlder, olderError, loadOlder,
+    historyRevision, initialSyncDone, linkedId, linkPending, linkSyncError, locationKey, unavailable]);
+
+  function retryHistory() {
+    if (linkOutcome === 'retryable') {
+      setOlderError('');
+      setLinkResult(null);
+    }
+    if (syncError) notify();
+  }
 
   function startReply(messageId: number) {
     setReplyToId(messageId);
@@ -1354,7 +1543,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     if (!signal.aborted) applyMessage(message);
   };
 
-  const postComposerAction: CreatePoll & ShareMeetup = async body => {
+  const postComposerAction: CreatePoll & ShareAttachment = async body => {
     const signal = controller.current?.signal;
     if (!verified || blocked || !canPost || !signal) throw new Error('Conversation unavailable');
     await api(path, { method: 'POST', body, signal });
@@ -1367,6 +1556,12 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     const signal = controller.current?.signal;
     const sendSignal = sendLifetime.current?.signal;
     if (!verified || blocked || !canPost || (!body.trim() && !photo) || sending || !signal || !sendSignal) return;
+    const active = document.activeElement;
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    // Hand focus back before Send is disabled, while the submission still owns focus.
+    if (!touchKeyboard && !isAndroid && (active === submitter || active === document.body) && !document.querySelector(openDialogs)) {
+      composer.current?.focus({ preventScroll: true });
+    }
     const target = replyToId ?? undefined;
     let attempt = sendAttempts.get(conversation);
     if (attempt?.body !== body || attempt.photoKey !== photo?.key || attempt.replyToId !== target) {
@@ -1428,19 +1623,24 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   yesterday.setDate(today.getDate() - 1);
   const todayLabel = today.toDateString();
   const yesterdayLabel = yesterday.toDateString();
+  const retryLink = !unavailable && (linkSyncError || linkOutcome === 'retryable');
   return (
     <>
       {attachment}
       {settingsError && settingsErrorStatus !== 404 && <RequestError onRetry={refreshSettings}>{settingsError}</RequestError>}
+      {(linkedId === undefined || linkOutcome === 'unavailable' || retryLink) &&
+        <RequestError onRetry={retryLink ? retryHistory : undefined}>{linkedMessageUnavailable}</RequestError>}
+      {linkPending && !linkSyncError && <p className="flex items-center gap-2 text-sm text-muted" role="status"><Spinner />Finding linked message…</p>}
       <div className="chat-timeline">
         <div ref={history} className="chat-history" role={messages ? 'log' : undefined}
           aria-label={messages ? 'Message history' : undefined} tabIndex={0}
           onScroll={onScroll} onWheel={onWheel} onKeyDown={onHistoryKey}>
           {unavailable && <RequestError>This conversation is unavailable.</RequestError>}
-          {!unavailable && syncError && <RequestError onRetry={notify}>{syncError}</RequestError>}
+          {!unavailable && syncError && <RequestError onRetry={retryHistory}>{syncError}</RequestError>}
           {meetups.error && <RequestError onRetry={meetups.refresh}>{meetups.error}</RequestError>}
+          {quickInvites.error && <RequestError onRetry={quickInvites.refresh} pending={quickInvites.refreshing}>{quickInvites.error}</RequestError>}
           {!unavailable && !messages && !syncError && <ChatLoading />}
-          {messages && hasOlder && <Button variant="quiet" disabled={loadingOlder} pending={loadingOlder} onClick={loadOlder}>
+          {messages && hasOlder && <Button variant="quiet" disabled={loadingOlder || linkPending} pending={loadingOlder} onClick={() => void loadOlder()}>
             Load older messages
           </Button>}
           {messages && olderError && <p className="mt-2 text-error" role="alert">{olderError}</p>}
@@ -1462,23 +1662,34 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                   ) : message.kind === 'meetup-attendance' ? (
                     <li ref={index === 0 ? oldest : null} className="chat-join-notice">
                       {attendingMemberId === undefined ? message.displayName : (
-                        <button type="button" className="rounded underline" onClick={event => {
-                          profileToast.setNotice(null);
-                          setAuthor({ id: attendingMemberId, displayName: message.displayName, trigger: event.currentTarget, fromAttendance: true });
-                        }}>{message.displayName}</button>
+                        <button type="button" className="rounded underline" onClick={event => openProfile({
+                          id: attendingMemberId, displayName: message.displayName, trigger: event.currentTarget, fromAttendance: true,
+                        })}>{message.displayName}</button>
                       )}
                       {' is attending '}<Link className="rounded underline" to={`/meetups/${message.meetupId}`}>{message.meetupTitle}</Link>!
                     </li>
                   ) : (
-                    <ChatMessage rowRef={index === 0 ? oldest : undefined}
+                    <ChatMessage rowRef={index === 0 ? oldest : undefined} highlighted={linkOutcome === 'highlighted' && message.id === linkedId}
                       message={message} photo={photos.get(message.senderId)} viewerId={viewerId} isAdmin={isAdmin}
-                      meetupCard={message.meetupId === undefined ? undefined : <ChatMeetupCard viewerId={viewerId} resource={meetups} now={meetupNow}
-                        meetup={meetups.error ? undefined : meetupCards.get(message.meetupId)} loading={showMeetups && !meetups.data && !meetups.error}
-                        replyPending={meetupReplyPending.nested(message.meetupId)} />}
+                      attachmentCard={message.meetupPhoto ? <ChatMeetupPhotoCard photo={message.meetupPhoto} />
+                        : message.quickInviteId !== undefined ? <ChatQuickInviteCard
+                        invite={quickInviteCards.get(message.quickInviteId)}
+                        loading={!quickInvites.error && (!quickInvites.data || quickInvites.invalidated)}
+                        refreshing={quickInvites.refreshing} refresh={quickInvites.refresh}
+                        reply={quickInviteReplies.nested(message.quickInviteId)} />
+                        : message.meetupId === undefined ? undefined : <ChatMeetupCard viewerId={viewerId} resource={meetups} now={meetupNow}
+                          meetup={meetups.error ? undefined : meetupCards.get(message.meetupId)} loading={showMeetups && !meetups.data && !meetups.error}
+                          replyPending={meetupReplyPending.nested(message.meetupId)} />}
                       global={!peerId} canPost={canPost}
-                      onAuthor={author => { profileToast.setNotice(null); setAuthor(author); }}
+                      onAuthor={openProfile}
                       mutate={mutate} reactToMessage={reactToMessage} changePoll={changePoll} onSheetOpen={dismissActionsHint}
                       onReply={startReply} onJumpToReply={jumpToReply} sending={sending} blocked={blocked}
+                      copyLink={async () => {
+                        const destination = peerId ? `/chat/dm/${message.senderId === viewerId ? encodeURIComponent(peerId) : viewerId}`
+                          : announcement ? '/chat/announcements' : '/chat';
+                        await navigator.clipboard.writeText(urls.share(`${destination}?message=${message.id}`));
+                        showSaveSuccess('Link copied.');
+                      }}
                       report={async reason => {
                         await api(`${path}/${message.id}/report`, { method: 'POST', body: { reason } });
                         showSaveSuccess('Report submitted.');
@@ -1504,7 +1715,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
           setReplyToId(null);
           composer.current?.focus({ preventScroll: true });
         }}
-        crewChat={!peerId} crewMembers={crewMembers} refreshCrew={refreshCrew} isAdmin={isAdmin} />}
+        crewChat={!peerId} crewMembers={crewMembers} refreshCrew={refreshCrew} isAdmin={isAdmin} touchKeyboard={touchKeyboard} />}
       {author && <CrewProfileDialog author={author} api={api} viewerId={viewerId} peerId={peerId} setMember={setMember} updates={updates}
         saveToast={profileToast}
         onClose={() => {
@@ -1521,9 +1732,10 @@ function chatMeetupStatus(meetup: MeetupSummary) {
   return meetup.proposedStart ? 'Proposed' : 'Finding a Time';
 }
 
-function chatMeetupTime(meetup: MeetupSummary, { showZone = true } = {}) {
+function ChatMeetupTime({ meetup }: { meetup: MeetupSummary }) {
   const start = meetup.confirmedStart ?? meetup.proposedStart;
-  return start ? localTimestamp(start, { showWeekday: true, showZone }) : dateRange(meetup.startDate, meetup.endDate, { showWeekday: true });
+  return start ? <InvitationTime startsAt={start} />
+    : <span className="chat-meetup-date">{dateRange(meetup.startDate, meetup.endDate, { showWeekday: true })}</span>;
 }
 
 const chatRsvpMessages = { yes: 'You’re going.', maybe: 'You might go.', no: 'You’re not going.' };
@@ -1544,7 +1756,7 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
         <div className="min-w-0">
           <strong className="text-foreground group-hover:underline">{meetup.title}</strong>
           <div id={details}>
-            <div>{chatMeetupTime(meetup, { showZone: false })}</div>
+            <div><ChatMeetupTime meetup={meetup} /></div>
             <div className="text-xs">{chatMeetupStatus(meetup)}</div>
           </div>
           {meetup.meetingSpot && <div>{meetup.meetingSpot}</div>}
@@ -1559,6 +1771,67 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
       </div>}
     </div>
   );
+}
+
+function ChatMeetupPhotoCard({ photo }: { photo: MeetupPhotoAttachment }) {
+  const [failedPhoto, setFailedPhoto] = useState<string>();
+  const photoUrl = photo.photoUrl === failedPhoto ? null : photo.photoUrl;
+  return <div className="chat-meetup-card grid gap-1">
+    {photoUrl ? <img className="max-h-48 w-full min-w-0 rounded bg-background object-contain"
+      crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(photoUrl)}
+      alt="Shared meetup photo" loading="lazy" onError={() => setFailedPhoto(photoUrl)} />
+      : photo.photoUrl ? <div className="grid justify-items-start gap-1">
+        <p>Couldn’t load photo.</p>
+        <Button variant="plain" onClick={() => setFailedPhoto(undefined)}>Retry photo</Button>
+      </div> : <p>Photo unavailable</p>}
+    <span className="text-xs">Meetup photo</span>
+    {photo.meetupId !== null && <>
+      <strong className="break-words text-foreground">{photo.title}</strong>
+      <Link className="justify-self-start rounded font-medium underline"
+        to={`/meetups/${photo.meetupId}#meetup-photo-${photo.photoId}`}>View meetup photos</Link>
+    </>}
+  </div>;
+}
+
+function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
+  invite?: ActiveInvitation; loading: boolean; refreshing: boolean; refresh: () => void; reply: State<ActionStatus | undefined>;
+}) {
+  const { api, showSaveSuccess } = useOutletContext<ChatContext>();
+  const action = useAction(reply);
+  const details = useId();
+  if (!invite) return <div className="chat-meetup-card">{loading ? 'Loading quick invite…' : 'Quick invite unavailable'}</div>;
+  return <div className="chat-meetup-card">
+    <Link to={`${quickInvitePath}/${invite.id}`} className="group flex items-start gap-2" aria-label={invite.title} aria-describedby={details}>
+      <Zap size={18} className="shrink-0" aria-hidden="true" />
+      <div className="min-w-0">
+        <strong className="text-foreground group-hover:underline">{invite.title}</strong>
+        <div id={details}>
+          <div><InvitationTime startsAt={invite.startsAt} /></div>
+          <div className="text-xs">{invite.meetupType === 'virtual' ? 'Quick invite · Virtual' : 'Quick invite'}</div>
+          {invite.location && <div>{invite.location}</div>}
+        </div>
+      </div>
+    </Link>
+    {!invite.isOrganizer && <div className="mt-2 border-t border-border pt-1">
+      <Button variant="rsvp-option" className="rsvp-yes quick-invite-interest" aria-pressed={invite.interested}
+        disabled={refreshing || action.pending} pending={action.pending}
+        onClick={() => void action.run(async () => {
+          try {
+            await api(`${quickInviteEndpoint}/${invite.id}/interest`, { method: invite.interested ? 'DELETE' : 'PUT' });
+            refresh();
+            showSaveSuccess(invite.interested ? 'Interest withdrawn.' : 'Interest saved.');
+          } catch (error) {
+            const { status } = requestError(error);
+            if (status === 404 || status === 409) refresh();
+            throw error;
+          }
+        })}>
+        <span className="size-3.5 shrink-0" aria-hidden="true">{invite.interested && <Check size={14} />}</span>
+        I’m interested
+      </Button>
+      <Feedback action={action} className={`mt-0 ${action.error ? '' : 'sr-only'}`} />
+    </div>}
+  </div>;
 }
 
 function ChatQuoteText({ quote, composing = false, excerptId }: { quote: ReplyQuote; composing?: boolean; excerptId?: string }) {
@@ -1617,12 +1890,13 @@ function ChatPollCard({ poll, blocked, owned, onChange }: {
   </div>;
 }
 
-function ChatMessage({ message, rowRef, photo, meetupCard, viewerId, isAdmin, global, canPost, onAuthor, mutate, reactToMessage, changePoll, onSheetOpen,
-  onReply, onJumpToReply, sending, blocked, report, edit, setEdit }: {
+function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, viewerId, isAdmin, global, canPost, onAuthor, mutate, reactToMessage, changePoll, onSheetOpen,
+  onReply, onJumpToReply, sending, blocked, copyLink, report, edit, setEdit }: {
   message: Message;
   rowRef?: Ref<HTMLLIElement>;
+  highlighted: boolean;
   photo?: string | null;
-  meetupCard?: ReactNode;
+  attachmentCard?: ReactNode;
   viewerId: number;
   isAdmin: boolean;
   global: boolean;
@@ -1636,6 +1910,7 @@ function ChatMessage({ message, rowRef, photo, meetupCard, viewerId, isAdmin, gl
   onJumpToReply: (id: number) => void;
   sending: boolean;
   blocked: boolean;
+  copyLink: () => Promise<void>;
   report: (reason: string) => Promise<void>;
   edit: Edit | null;
   setEdit: Dispatch<SetStateAction<Edit | null>>;
@@ -1766,11 +2041,25 @@ function ChatMessage({ message, rowRef, photo, meetupCard, viewerId, isAdmin, gl
     onReply(id);
   }
 
+  async function copy() {
+    if (pending) return;
+    const started = interaction.current;
+    setPending(true);
+    try {
+      await copyLink();
+      if (interaction.current === started) close();
+    } catch {
+      if (interaction.current === started) setError('Could not copy the message link.');
+    } finally {
+      setPending(false);
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const editing = active === 'edit';
     const body = edit?.text ?? '';
-    if (pending || (editing && ((!body.trim() && !message.photoUrl && message.meetupId === undefined) || body.length > maxMessageLength))) return;
+    if (pending || (editing && ((!body.trim() && !attachmentCard && !message.photoUrl) || body.length > maxMessageLength))) return;
     setPending(true);
     try {
       if (active === 'report') {
@@ -1822,7 +2111,7 @@ function ChatMessage({ message, rowRef, photo, meetupCard, viewerId, isAdmin, gl
   );
   return (
     <li ref={rowRef} data-message-id={id} data-readable-id={!owned && actionable ? id : undefined} tabIndex={-1}
-      className={`chat-message${owned && !celebration ? ' own-message' : ''}${actionable ? ' chat-message-actionable' : ''}${sheet ? ' chat-message-selected' : ''}`}
+      className={`chat-message${owned && !celebration ? ' own-message' : ''}${actionable ? ' chat-message-actionable' : ''}${sheet ? ' chat-message-selected' : ''}${highlighted ? ' chat-message-highlighted' : ''}`}
       onPointerDown={startHold} onPointerMove={moveHold} onPointerUp={stopHold} onPointerCancel={stopHold}
       onContextMenu={event => { if (gesture.current || sheet) event.preventDefault(); }}>
       <div className="chat-message-heading">
@@ -1865,19 +2154,19 @@ function ChatMessage({ message, rowRef, photo, meetupCard, viewerId, isAdmin, gl
           {error && <div className="text-error" role="alert">{error}</div>}
           <div className="chat-message-form-actions">
             <Button variant="quiet" disabled={pending} onClick={close}>Cancel</Button>
-            <Button type="submit" pending={pending} disabled={pending || (!edit.text.trim() && !message.photoUrl && message.meetupId === undefined)}>Save</Button>
+            <Button type="submit" pending={pending} disabled={pending || (!edit.text.trim() && !message.photoUrl && !attachmentCard)}>Save</Button>
           </div>
         </form>
       ) : deletedAt ? <p className="chat-message-tombstone">Message Deleted</p>
         : celebration && !message.mentions?.length ? <p className="whitespace-pre-wrap">{body}</p>
-          : <ChatMessageBody body={body} mentions={global ? message.mentions : undefined} />}
+          : <ChatMessageBody body={body} mentions={global ? message.mentions : undefined} onMention={onAuthor} />}
       {!deletedAt && message.photoUrl && <>
         <button ref={photoTrigger} type="button" className="chat-photo-button" aria-label="View photo" onClick={() => setViewPhoto(true)}>
           <img crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(message.photoUrl)} alt="Chat attachment" />
         </button>
         {viewPhoto && <PhotoViewer src={message.photoUrl} onClose={() => { setViewPhoto(false); requestAnimationFrame(() => photoTrigger.current?.focus({ preventScroll: true })); }} />}
       </>}
-      {!deletedAt && meetupCard}
+      {!deletedAt && attachmentCard}
       {actionable && poll && <ChatPollCard poll={poll} blocked={blocked} owned={owned && canPost} onChange={optionId => changePoll(id, optionId)} />}
       <time dateTime={new Date(stamp).toISOString()}>
         {deletedAt && `Deleted by ${deletedByName} · `}
@@ -1978,6 +2267,7 @@ function ChatMessage({ message, rowRef, photo, meetupCard, viewerId, isAdmin, gl
                 {sheet && canEdit && <Button variant="quiet" onClick={() => open('edit')}>
                   <Pencil aria-hidden="true" />Edit
                 </Button>}
+                {sheet && <Button variant="quiet" disabled={pending} pending={pending} onClick={copy}><Link2 aria-hidden="true" />Copy link</Button>}
                 {sheet && !owned && <Button variant="quiet" onClick={() => open('report')}><Flag aria-hidden="true" />Report</Button>}
                 {sheet && canDelete && <Button variant="danger-quiet" onClick={event => {
                   // The confirmation can replace this button during the click.
@@ -2063,7 +2353,7 @@ type MentionPicker = {
 };
 
 function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, attachPhoto, preparingPhoto, error, crewChat, crewMembers, refreshCrew, isAdmin,
-  editor, replyDraft, cancelReply, api, postComposerAction }: {
+  editor, replyDraft, cancelReply, api, postComposerAction, touchKeyboard }: {
   draft: string;
   setDraft: (draft: string) => void;
   photo: string | null;
@@ -2077,14 +2367,14 @@ function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, atta
   crewMembers: CrewMember[] | null;
   refreshCrew: () => void;
   isAdmin: boolean;
+  touchKeyboard: boolean;
   editor: RefObject<HTMLDivElement>;
   replyDraft: ReplyQuote | null;
   cancelReply: () => void;
   api: ApiRequest;
-  postComposerAction: CreatePoll & ShareMeetup;
+  postComposerAction: CreatePoll & ShareAttachment;
 }) {
   const label = useId();
-  const touchKeyboard = matchMedia('(hover: none), (pointer: coarse)').matches;
   const composing = useRef(false);
   const popup = useRef<HTMLUListElement>(null);
   const [picker, setPicker] = useState<MentionPicker | null>(null);
@@ -2303,7 +2593,7 @@ function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, atta
             <ChartNoAxesColumn aria-hidden="true" />Create Poll
           </Button>
           <Button variant="quiet" aria-haspopup="dialog" onClick={() => { closeActions(); setChoice('meetup'); }}>
-            <CalendarDays aria-hidden="true" />Share a Meetup
+            <CalendarDays aria-hidden="true" />Share a Meetup or Invite
           </Button>
           <Button variant="quiet" onClick={() => { closeActions(); attachPhoto(); }}>
             <ImagePlus aria-hidden="true" />Upload Image
@@ -2371,6 +2661,6 @@ function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, atta
       {error && <p className="col-span-full text-error" role="alert">{error}</p>}
     </form>
     {choice === 'poll' && <ChatPollForm createPoll={postComposerAction} onClose={closeChoice} />}
-    {choice === 'meetup' && <ChatMeetupPicker api={api} shareMeetup={postComposerAction} onClose={closeChoice} />}
+    {choice === 'meetup' && <ChatMeetupPicker api={api} share={postComposerAction} onClose={closeChoice} />}
   </>);
 }

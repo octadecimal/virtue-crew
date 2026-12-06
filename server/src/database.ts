@@ -23,10 +23,13 @@ import {
   DeviceCheckinTimeZones1760000000025, MemberBoundaries1760000000026, NativePush1760000000026, DeviceNotificationTiming1760000000027,
   ChatPolls1760000000028, ChatAnnouncements1760000000028, ChatPollResultVisibility1760000000029, SobrietyMilestones1760000000030, MeetupAttendancePrivacy1760000000031,
   MemberAvailabilityExceptions1760000000032, ChatAttendanceNotices1760000000033,
-  ActivityIdeas1760000000034, MeetupFeedback1760000000034, MeetupPhotos1760000000034, MeetupSeries1760000000034,
+  ActivityIdeas1760000000034, MeetupFeedback1760000000034, SpontaneousInvitations1760000000034, MeetupPhotos1760000000034,
+  MeetupSeries1760000000034,
   MeetupPhotoReports1760000000035, MeetupWelcome1760000000035,
-  ConnectionReminders1760000000036, MeetupSeriesWelcomeNote1760000000036,
+  ConnectionReminders1760000000036, MeetupSeriesWelcomeNote1760000000036, ChatQuickInvites1760000000036,
+  VirtualQuickInvites1760000000037, HomeActivity1760000000038, MemberTerms1760000000039, SoberDateReminders1760000000040, ChatMeetupPhotos1760000000041,
 } from './migration';
+import { pruneHomeMeetupChanges } from './home-meetup-changes';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
 import { inQuietHours } from './schedule';
 
@@ -54,6 +57,7 @@ export class Database implements OnApplicationBootstrap, OnApplicationShutdown {
     this.activityCleanup = setInterval(() => {
       void this.run(pruneActivity).catch(() => console.error('Admin activity cleanup failed.'));
       void this.run(pruneMessageReports).catch(() => console.error('Message report cleanup failed.'));
+      void this.run(pruneHomeMeetupChanges).catch(() => console.error('Home activity cleanup failed.'));
     }, 60 * 60 * 1000);
     this.activityCleanup.unref();
     const refill = () => this.run(refillSeries).then(ids => this.onMeetupsGenerated?.(ids))
@@ -100,9 +104,11 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       DeviceCheckinTimeZones1760000000025, MemberBoundaries1760000000026, NativePush1760000000026, DeviceNotificationTiming1760000000027,
       ChatPolls1760000000028, ChatAnnouncements1760000000028, ChatPollResultVisibility1760000000029, SobrietyMilestones1760000000030, MeetupAttendancePrivacy1760000000031,
       MemberAvailabilityExceptions1760000000032, ChatAttendanceNotices1760000000033,
-      ActivityIdeas1760000000034, MeetupFeedback1760000000034, MeetupPhotos1760000000034, MeetupSeries1760000000034,
+      ActivityIdeas1760000000034, MeetupFeedback1760000000034, SpontaneousInvitations1760000000034, MeetupPhotos1760000000034,
+      MeetupSeries1760000000034,
       MeetupPhotoReports1760000000035, MeetupWelcome1760000000035,
-      ConnectionReminders1760000000036, MeetupSeriesWelcomeNote1760000000036,
+      ConnectionReminders1760000000036, MeetupSeriesWelcomeNote1760000000036, ChatQuickInvites1760000000036,
+      VirtualQuickInvites1760000000037, HomeActivity1760000000038, MemberTerms1760000000039, SoberDateReminders1760000000040, ChatMeetupPhotos1760000000041,
     ],
     migrationsRun: true,
   });
@@ -115,6 +121,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
     });
     await pruneActivity(source.manager);
     await pruneMessageReports(source.manager);
+    await pruneHomeMeetupChanges(source.manager);
     await pruneAvailabilityExceptions(source.manager);
     return new Database(source, rootCredential);
   } catch (error) {

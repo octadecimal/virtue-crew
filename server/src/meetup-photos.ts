@@ -8,10 +8,10 @@ import { object } from './input';
 
 type PhotoDescriptor = { id: number; uploaderId: number; displayName: string; createdAt: number };
 type PhotoMeetup = { id: number; photos_open: number };
-const photoUrl = (meetupId: number, photoId: number) => `/api/meetups/${meetupId}/photos/${photoId}/image`;
+export const meetupPhotoUrl = (meetupId: number, photoId: number) => `/api/meetups/${meetupId}/photos/${photoId}/image`;
 
 function describePhoto(meetupId: number, photo: PhotoDescriptor, member: Member) {
-  return { ...photo, photoUrl: photoUrl(meetupId, photo.id), canRemove: Boolean(member.is_admin || photo.uploaderId === member.id) };
+  return { ...photo, photoUrl: meetupPhotoUrl(meetupId, photo.id), canRemove: Boolean(member.is_admin || photo.uploaderId === member.id) };
 }
 
 export async function listMeetupPhotos(db: EntityManager, meetup: PhotoMeetup, member: Member) {

@@ -5,12 +5,14 @@ import {
 import type { Request, Response } from 'express';
 import type { EntityManager } from 'typeorm';
 import { moderationReason, recordActivity, removalReason, searchActivity } from './admin-activity';
+import { currentTermsVersion } from './terms-version';
 import { activeAvailability, availableMembers, parseWeekly, parseWindows, partitionWeeklyRules, pruneAvailabilityExceptions } from './availability';
 import { Accounts, cookieName, cookieOptions, type ContactAudience, type LinkKind, type Member } from './auth';
-import { ChatNotices, hasAttendanceNotice } from './chat';
+import { ChatNotices } from './chat';
 import { connectionReminders, reminderDueAt, reminderNote, requireReminderMember } from './connection-reminders';
 import { newToken, tokenHash } from './credentials';
 import { deleteDailyRooms } from './daily';
+import { displayNameKey, requireAvailableDisplayName } from './display-names';
 import { displayName, flag, id, object, trimmed } from './input';
 import { MeetupChanges, removeOrganizedMeetups } from './meetups';
 import { invalidateWelcome } from './meetup-welcome';
@@ -35,7 +37,7 @@ const resetLifetime = 24 * 60 * 60 * 1000;
 const readChangelog = async () => require('./changelog.json');
 
 type ContactField = 'phone' | 'email';
-type ReminderKind = 'schedule' | 'notifications';
+type ReminderKind = 'schedule' | 'notifications' | 'sobriety';
 const contactFields = ['phone', 'email'] as const;
 
 async function saveAvailabilitySettings(db: EntityManager, member: Member, body: Record<string, unknown>,
@@ -162,6 +164,7 @@ async function profile(db: EntityManager, member: Member) {
     setupOnNextOpen: Boolean(member.setup_on_next_open),
     setupNamePending: Boolean(member.setup_name_pending),
     setupSkippedFreeTime: Boolean(member.setup_skipped_free_time),
+    acceptedTermsVersion: member.accepted_terms_version,
   };
 }
 
@@ -189,10 +192,16 @@ async function deleteAccount(db: EntityManager, targetId: number, actorId: numbe
   await db.query('DELETE FROM member_availability WHERE member_id = ?', [targetId]);
   await db.query('DELETE FROM meetup_rsvps WHERE member_id = ?', [targetId]);
   const removedMeetups = await removeOrganizedMeetups(db, targetId, actorId);
+  const inviteRooms = await db.query<{ daily_room_name: string }[]>(`
+    SELECT daily_room_name FROM spontaneous_invitations
+    WHERE organizer_id = ? AND canceled_at IS NULL AND expires_at > ? AND daily_room_name IS NOT NULL
+  `, [targetId, Date.now()]);
   const welcomeChanges = await invalidateWelcome(db, { memberId: targetId, deleting: true }, { actorId: targetId });
+  const photoChanges = await db.query<{ id: number }[]>(
+    'SELECT DISTINCT meetup_id AS id FROM meetup_photos WHERE uploader_id = ? AND removed_at IS NULL', [targetId]);
   await db.query('DELETE FROM members WHERE id = ?', [targetId]);
   await recordActivity(db, { type: 'deleted', accountId: targetId, actorId, reason });
-  return { removedMeetups, welcomeChanges };
+  return { removedMeetups, inviteRooms, changedMeetups: [...new Set([...welcomeChanges, ...photoChanges.map(photo => photo.id)])] };
 }
 
 function displayPhone(phone: string) {
@@ -275,31 +284,34 @@ export class MemberController {
   @HttpCode(204)
   async deleteSelf(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() raw: unknown) {
     const body = object(raw);
-    if (Object.keys(body).some(field => field !== 'currentPassword')) throw new BadRequestException('Unknown deletion field.');
-    const candidate = await this.accounts.asMember(request, async (_db, member) => member);
+    if (Object.keys(body).some(field => field !== 'currentPassword' && field !== 'memberId')) throw new BadRequestException('Unknown deletion field.');
+    if (body.memberId !== undefined && (typeof body.memberId !== 'number' || !Number.isSafeInteger(body.memberId) || body.memberId < 1)) throw new BadRequestException('Invalid ID.');
+    const candidate = await this.accounts.asMember(request, async (_db, member) => member, { allowUnaccepted: true });
+    if (body.memberId !== undefined && body.memberId !== candidate.id) throw new ConflictException('Your signed-in account changed. Reload and try again.');
     if (isOperatorManaged(candidate)) throw new ForbiddenException('Operator-managed accounts cannot be deleted here.');
     await this.accounts.verifyDatabasePassword(request, body.currentPassword, candidate.password_hash);
-    const { removedMeetups, welcomeChanges } = await this.accounts.asMember(request, async (db, member) => {
-      if (member.id !== candidate.id || member.password_hash !== candidate.password_hash || isOperatorManaged(member)) {
+    const { removedMeetups, inviteRooms, changedMeetups } = await this.accounts.asMember(request, async (db, member) => {
+      if (member.id !== candidate.id || (body.memberId !== undefined && body.memberId !== member.id) || member.password_hash !== candidate.password_hash || isOperatorManaged(member)) {
         throw new ForbiddenException('Your account changed. Try again.');
       }
       return deleteAccount(db, member.id, member.id, 'account_request');
-    }, { transaction: true });
-    for (const meetupId of [...welcomeChanges, ...removedMeetups.map(meetup => meetup.id)]) this.meetupChanges.emit('change', meetupId);
+    }, { transaction: true, allowUnaccepted: true });
+    for (const meetupId of [...changedMeetups, ...removedMeetups.map(meetup => meetup.id)]) this.meetupChanges.emit('change', meetupId);
     response.clearCookie(cookieName, cookieOptions(request));
-    await Promise.all([this.chatNotices.publishMemberDeletion(), deleteDailyRooms(removedMeetups)]);
+    await Promise.all([this.chatNotices.publishMemberDeletion(), deleteDailyRooms([...removedMeetups, ...inviteRooms])]);
   }
 
   @Get('me')
   me(@Req() request: Request) {
-    return this.accounts.asMember(request, profile);
+    return this.accounts.asMember(request, profile, { allowUnaccepted: true });
   }
 
   @Get('me/reminders')
   reminders(@Req() request: Request) {
     return this.accounts.asMember(request, async (db, member) => {
       const [reminder] = await db.query<{ id: number; kind: ReminderKind; memberId: number }[]>(
-        'SELECT id, kind, member_id AS memberId FROM member_reminders WHERE member_id = ? ORDER BY id LIMIT 1', [member.id],
+        `SELECT id, kind, member_id AS memberId FROM member_reminders
+          WHERE member_id = ? AND (kind != 'sobriety' OR ? IS NULL) ORDER BY id LIMIT 1`, [member.id, member.sobriety_date],
       );
       return { reminder: reminder ?? null };
     });
@@ -406,7 +418,7 @@ export class MemberController {
 
   @Patch('me')
   async updateMe(@Req() request: Request, @Body() raw: unknown) {
-    const { updatedProfile, joined, attendanceChanged } = await this.accounts.asMember(request, async (db, member) => {
+    const { updatedProfile, joined, attendanceChanged, feedChanged } = await this.accounts.asMember(request, async (db, member) => {
       const body = object(raw);
       if (Object.keys(body).some(field => !profileFields.includes(field))) {
         throw new BadRequestException('Unknown profile field.');
@@ -414,6 +426,9 @@ export class MemberController {
       const homeTimeZone = 'homeTimeZone' in body ? await saveAvailabilitySettings(db, member, body)
         : member.home_time_zone ?? legacyTimeZone;
       const display = 'displayName' in body ? displayName(body.displayName) : member.display_name;
+      if ('displayName' in body && (member.setup_name_pending || displayNameKey(display) !== displayNameKey(member.display_name))) {
+        await requireAvailableDisplayName(db, display, member.id);
+      }
       let setupStep = member.setup_step;
       if ('setupStep' in body) {
         const value = body.setupStep;
@@ -478,6 +493,7 @@ export class MemberController {
         setupStep, Number(setupAtCrewCode), body.setupStep === 0 ? 0 : member.setup_required, skippedFreeTime, setupNamePending,
         Number(changed.length > 0 || phoneSharing.grantsChanged || emailSharing.grantsChanged || 'photo' in body),
         JSON.stringify(untouched.filter(field => !changed.includes(field))), member.id]);
+      if (sobrietyDate) await db.query("DELETE FROM member_reminders WHERE member_id = ? AND kind = 'sobriety'", [member.id]);
       if (display !== member.display_name) {
         await recordActivity(db, { type: 'name_changed', accountId: member.id,
           previousName: member.display_name, displayName: display });
@@ -492,11 +508,13 @@ export class MemberController {
         `, [member.id, Date.now()]);
         joined = Boolean(notice);
       }
-      const attendanceChanged = (showMeetupAttendance !== member.show_meetup_attendance ||
-        (showMeetupAttendance === 1 && display !== member.display_name)) && await hasAttendanceNotice(db, member.id);
-      return { updatedProfile: await profile(db, updated), joined, attendanceChanged };
+      const attendanceChanged = showMeetupAttendance !== member.show_meetup_attendance ||
+        (showMeetupAttendance === 1 && display !== member.display_name);
+      const feedChanged = display !== member.display_name || sobrietyDate !== member.sobriety_date ||
+        celebrateSobriety !== member.celebrate_sobriety_milestones;
+      return { updatedProfile: await profile(db, updated), joined, attendanceChanged, feedChanged };
     }, { transaction: true });
-    if (joined) await this.chatNotices.publish([null, null, 0]);
+    if (joined || feedChanged) await this.chatNotices.publish([null, null, 0]);
     if (attendanceChanged) await this.chatNotices.publishAttendanceChange();
     return updatedProfile;
   }
@@ -653,7 +671,7 @@ export class MemberController {
 
   @Get('changelog')
   changelog(@Req() request: Request) {
-    return this.accounts.asMember(request, readChangelog);
+    return this.accounts.asMember(request, readChangelog, { allowUnaccepted: true });
   }
 
   @Get('crew')
@@ -786,6 +804,7 @@ export class AdminController {
         const status = notifications.get(member.id);
         return {
           ...adminMember(member),
+          acceptedTerms: member.accepted_terms_version === currentTermsVersion,
           notificationsEnabled: Boolean(status),
           notificationCategories: status?.categories ?? [],
           pushDeviceCount: status?.deviceCount ?? 0,
@@ -803,9 +822,10 @@ export class AdminController {
   queueReminder(@Req() request: Request, @Param('id') memberId: string, @Body() raw: unknown) {
     return this.accounts.asMember(request, async db => {
       const { kind } = object(raw);
-      if (kind !== 'schedule' && kind !== 'notifications') throw new BadRequestException('Choose a valid reminder kind.');
-      const [member] = await db.query<{ id: number }[]>('SELECT id FROM members WHERE id = ?', [id(memberId)]);
+      if (kind !== 'schedule' && kind !== 'notifications' && kind !== 'sobriety') throw new BadRequestException('Choose a valid reminder kind.');
+      const [member] = await db.query<{ id: number; sobriety_date: string | null }[]>('SELECT id, sobriety_date FROM members WHERE id = ?', [id(memberId)]);
       if (!member) throw new NotFoundException('Member not found.');
+      if (kind === 'sobriety' && member.sobriety_date) return { queued: false };
       const [reminder] = await db.query<{ id: number }[]>(`
         INSERT INTO member_reminders(member_id, kind) VALUES (?, ?)
         ON CONFLICT(member_id, kind) DO NOTHING RETURNING id
@@ -837,7 +857,7 @@ export class AdminController {
 
   @Patch('members/:id')
   async updateMember(@Req() request: Request, @Param('id') memberId: string, @Body() raw: unknown) {
-    const { updated, roleChanged, attendanceChanged, welcomeChanges } = await this.accounts.asMember(request, async (db, actor) => {
+    const { updated, roleChanged, attendanceChanged, welcomeChanges, inviteRooms } = await this.accounts.asMember(request, async (db, actor) => {
       const body = object(raw);
       const [member] = await db.query<Member[]>('SELECT * FROM members WHERE id = ?', [id(memberId)]);
       if (!member) throw new NotFoundException('Member not found.');
@@ -863,13 +883,22 @@ export class AdminController {
           JSON.stringify(seedFields.filter(field => !roleChanged || field !== 'is_admin')), member.id],
       );
       const welcomeChanges = active ? [] : await invalidateWelcome(db, { memberId: member.id }, { actorId: member.id });
+      let inviteRooms: { daily_room_name: string | null }[] = [];
       if (!active) {
         await db.query('UPDATE activity_ideas SET volunteer_id = NULL WHERE volunteer_id = ?', [member.id]);
         await db.query('UPDATE meetup_rsvps SET chat_notice_due_at = NULL WHERE member_id = ? AND chat_notice_due_at IS NOT NULL', [member.id]);
-        await db.query("DELETE FROM push_jobs WHERE actor_id = ? AND category IN ('direct', 'mention', 'reaction')", [member.id]);
+        await db.query(`DELETE FROM push_jobs WHERE actor_id = ? AND
+          (category IN ('direct', 'mention', 'reaction') OR spontaneous_id IS NOT NULL)`, [member.id]);
+        const now = Date.now();
+        inviteRooms = await db.query<typeof inviteRooms>(`
+          UPDATE spontaneous_invitations SET canceled_at = ?
+          WHERE organizer_id = ? AND canceled_at IS NULL AND expires_at > ?
+          RETURNING daily_room_name
+        `, [now, member.id, now]);
+        await db.query('DELETE FROM push_jobs WHERE spontaneous_id IN (SELECT id FROM spontaneous_invitations WHERE organizer_id = ?)',
+          [member.id]);
         await db.query('DELETE FROM member_contact_grants WHERE member_id = ?', [member.id]);
         await db.query('DELETE FROM sessions WHERE member_id = ?', [member.id]);
-        const now = Date.now();
         await db.query(`
           UPDATE access_links SET revoked_at = ?
           WHERE target_id = ? AND expires_at > ? AND used_at IS NULL AND revoked_at IS NULL
@@ -881,19 +910,19 @@ export class AdminController {
       if (active !== member.active) {
         await recordActivity(db, { type: active ? 'reactivated' : 'deactivated', accountId: member.id, actorId: actor.id, reason });
       }
-      return { updated: adminMember(updated), roleChanged, welcomeChanges,
-        attendanceChanged: active !== member.active && await hasAttendanceNotice(db, member.id) };
+      return { updated: adminMember(updated), roleChanged, welcomeChanges, inviteRooms,
+        attendanceChanged: active !== member.active };
     }, { admin: true, transaction: true });
     for (const meetupId of welcomeChanges) this.meetupChanges.emit('change', meetupId);
     if (roleChanged) await this.chatNotices.publishRoleChange(updated.id);
-    if (attendanceChanged) await this.chatNotices.publishAttendanceChange();
+    await Promise.all([attendanceChanged && this.chatNotices.publishAttendanceChange(), deleteDailyRooms(inviteRooms)]);
     return updated;
   }
 
   @Delete('members/:id')
   @HttpCode(204)
   async deleteMember(@Req() request: Request, @Param('id') memberId: string, @Body() raw: unknown) {
-    const { removedMeetups, welcomeChanges } = await this.accounts.asMember(request, async (db, actor) => {
+    const { removedMeetups, inviteRooms, changedMeetups } = await this.accounts.asMember(request, async (db, actor) => {
       const targetId = id(memberId);
       const [member] = await db.query<Member[]>('SELECT * FROM members WHERE id = ?', [targetId]);
       if (!member) throw new NotFoundException('Member not found.');
@@ -904,8 +933,8 @@ export class AdminController {
 
       return deleteAccount(db, targetId, actor.id, reason);
     }, { root: true, transaction: true });
-    for (const meetupId of [...welcomeChanges, ...removedMeetups.map(meetup => meetup.id)]) this.meetupChanges.emit('change', meetupId);
-    await Promise.all([this.chatNotices.publishMemberDeletion(), deleteDailyRooms(removedMeetups)]);
+    for (const meetupId of [...changedMeetups, ...removedMeetups.map(meetup => meetup.id)]) this.meetupChanges.emit('change', meetupId);
+    await Promise.all([this.chatNotices.publishMemberDeletion(), deleteDailyRooms([...removedMeetups, ...inviteRooms])]);
   }
 
   @Get('links')

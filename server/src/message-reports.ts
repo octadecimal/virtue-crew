@@ -39,7 +39,8 @@ async function reportTime(db: EntityManager, reporter: Reporter) {
 }
 
 export async function submitMessageReport(db: EntityManager, reporter: Reporter,
-  message: { id: number; senderId: number; displayName: string; body: string; createdAt: number; deletedAt: number | null },
+  message: { id: number; senderId: number; displayName: string; body: string; createdAt: number; deletedAt: number | null;
+    shared_photo_meetup_id: number | null; shared_meetup_photo_id: number | null },
   direct: boolean, announcement: 0 | 1, raw: unknown) {
   if (message.senderId === reporter.id) throw new BadRequestException('You cannot report your own messages.');
   const reason = reportReason(raw);
@@ -48,14 +49,20 @@ export async function submitMessageReport(db: EntityManager, reporter: Reporter,
   if (message.deletedAt !== null) throw new NotFoundException('Message not found.');
   const now = await reportTime(db, reporter);
   const [poll] = await db.query<{ options_json: string }[]>('SELECT options_json FROM chat_polls WHERE message_id = ?', [message.id]);
-  const body = poll ? `${message.body}\n\nPoll options\n${(JSON.parse(poll.options_json) as string[])
+  const text = poll ? `${message.body}\n\nPoll options\n${(JSON.parse(poll.options_json) as string[])
     .map((label, index) => `${index + 1}. ${label}`).join('\n')}` : message.body;
+  const photoId = message.shared_meetup_photo_id;
+  const body = photoId === null ? text : text ? `${text}\n\nShared a meetup photo` : 'Shared a meetup photo';
   const [report] = await db.query<{ id: number }[]>(`
     INSERT INTO message_reports
-      (reporter_id, sender_id, source_type, source_id, reporter_name, sender_name, is_direct, announcement, body, jpeg, reason, sent_at, submitted_at)
-    VALUES (?, ?, 'message', ?, ?, ?, ?, ?, ?, (SELECT jpeg FROM chat_photos WHERE message_id = ?), ?, ?, ?) RETURNING id
+      (reporter_id, sender_id, source_type, source_id, reporter_name, sender_name, is_direct, announcement, body, jpeg, reason, sent_at, submitted_at,
+        shared_meetup_photo_id)
+    VALUES (?, ?, 'message', ?, ?, ?, ?, ?, ?, COALESCE(
+      (SELECT jpeg FROM chat_photos WHERE message_id = ?),
+      (SELECT bytes FROM meetup_photos WHERE id = ? AND meetup_id = ? AND removed_at IS NULL)
+    ), ?, ?, ?, ?) RETURNING id
   `, [reporter.id, message.senderId, message.id, reporter.display_name, message.displayName, Number(direct), announcement, body,
-    message.id, reason, message.createdAt, now]);
+    message.id, photoId, message.shared_photo_meetup_id, reason, message.createdAt, now, photoId]);
   return report;
 }
 
@@ -91,13 +98,17 @@ export function listMessageReports(db: EntityManager, status: unknown, before: n
 
 export async function getMessageReport(db: EntityManager, reportId: number) {
   const [report] = await db.query(`SELECT ${reportFields}, body, reason, jpeg IS NOT NULL AS hasPhoto,
-      source_id AS sourceId, meetup_id AS meetupId,
+      source_id AS sourceId, meetup_id AS meetupId, shared_meetup_photo_id AS sharedPhotoId,
+      (SELECT p.meetup_id FROM meetup_photos p WHERE p.id = message_reports.shared_meetup_photo_id AND p.removed_at IS NULL) AS sharedPhotoMeetupId,
       (source_type = 'meetup_photo' AND NOT EXISTS (
         SELECT 1 FROM meetup_photos p WHERE p.id = source_id AND p.meetup_id = message_reports.meetup_id AND p.removed_at IS NULL
       )) AS sourceRemoved
     FROM message_reports WHERE id = ? AND submitted_at > ?`, [reportId, Date.now() - retention]);
   if (!report) throw new NotFoundException('Report not found.');
-  return report;
+  const { sharedPhotoId, sharedPhotoMeetupId, ...detail } = report;
+  return { ...detail, ...(sharedPhotoId === null ? {} : {
+    sharedMeetupPhoto: { photoId: sharedPhotoId, meetupId: sharedPhotoMeetupId },
+  }) };
 }
 
 export async function getReportPhoto(db: EntityManager, reportId: number) {

@@ -14,6 +14,8 @@ The organizer or an administrator can choose **Duplicate meetup** to open a draf
 
 Choose **Virtual** when creating a video meetup. Confirming the time creates a private Daily call. Open the meetup in Virtue Crew and choose **Join video call** from 15 minutes before the start until one hour after the scheduled end. The organizer receives Daily’s host controls. Members sign in to Virtue Crew to join, and Daily uses their crew display name in the call. Calendar entries link to the meetup page.
 
+For a video call starting in the next 24 hours, choose **Quick invite → Virtual**. Posting the invite creates a private one-hour call with the same join window. The invite stays available until the call closes. An in-person quick invite closes at its start time.
+
 Open **Chat** for Crew Chat, Announcements, and your direct messages. Crew Chat stays first. Announcements and direct conversations follow in order of recent message activity. Active members can read and react to announcements. Only current admins can post announcements, reply to them, or edit announcements they wrote. Select a message author’s avatar or name to see their crew profile without leaving the conversation. Choose **Send Private Message** on a crew profile to open a private conversation. Chat history is stored in SQLite. Socket.IO uses the existing app server and public hostname.
 
 Chat formats Markdown in sent messages. Type `**bold**`, `*italic*`, `- item` for a list, `> quote`, or `[label](https://example.com)` for a link. Use backticks for inline code or three backticks on their own lines to enclose a code block. The editor shows the original text when you compose or edit a message. Use **Attach photo** for images.
@@ -41,6 +43,10 @@ Invited members register with a username and password. They appear as “Crew me
 Set `DAILY_API_KEY` in the server process environment using your installation’s secret store. Use a Daily domain with its standard `*.daily.co` room URLs and allow the server to reach `https://api.daily.co` over HTTPS. On the GCE installation, pass the key using a protected systemd environment file. Keep the key out of client builds, source control, and test configuration.
 
 Without a working key, the organizer sees a retryable error when confirming a virtual meetup or switching a confirmed in-person meetup to Virtual. The current time, meetup type, and replies are kept if provisioning fails. When a virtual meetup switches to In Person, is rescheduled or deleted (including through organizer account deletion), or is cleared by a full database reset or demo load, the app revokes access and tries to delete its old Daily room. If Daily cleanup fails, the server logs the room names for manual cleanup and the rooms expire one hour after their original scheduled end. Previously issued links can still be used to join until their token expires, for up to five minutes after issuance. Participants already in a call can remain until the room expires.
+
+Posting or rescheduling a virtual quick invite or switching an invite to Virtual also requires a working key. Canceling the invite, switching it to In Person, rescheduling it, deactivating or deleting the organizer, or clearing the database revokes access and attempts to delete the old room.
+
+Before rolling back to a server version without virtual quick invites, cancel active virtual invites while the current version is still running. Older versions cannot maintain their Daily rooms when editing or canceling invites on the retained database.
 
 ### Provision or rotate the local root admin
 

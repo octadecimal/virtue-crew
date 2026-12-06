@@ -1,13 +1,14 @@
-import { useDialogViewport } from './dialog-viewport';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useHookstate, type Immutable, type State } from '@hookstate/core';
-import { Lock, X } from 'lucide-react';
+import { CalendarDays, CircleHelp, Clock, Contact, Heart, ListChecks, Lock, LogOut, MapPin, Trash2, UserRound, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
 import { request, requireJson, useAction } from './api';
 import type { AppContext, ContactAudience, CrewMember, Member } from './app-types';
 import { isAndroid } from './native';
+import { LegalFooter } from './legal-footer';
+import { DeleteAccount } from './delete-account';
 import { revealNavigationLink } from './navigation';
 import { clearDeviceNotifications, NotificationSettings, useNotifications } from './notifications';
 import { photoPrefix, photoTypes, preparePhoto } from './profile-photo.ts';
@@ -89,9 +90,6 @@ export function Profile() {
   const save = useAction();
   const logout = useAction();
   const deletion = useAction();
-  const viewportRef = useDialogViewport();
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const [currentPassword, setCurrentPassword] = useState('');
   const notifications = useNotifications(api, member.id, showSaveSuccess);
   const photoAction = useAction();
   const [draftPhoto, setDraftPhoto] = useState<DraftPhoto>();
@@ -170,7 +168,7 @@ export function Profile() {
 
   return (
     <div className={changes ? 'profile-page' : undefined} data-release-editing={photoBusy || dirty || undefined}>
-      <Intro eyebrow="A little about you" title="Your profile">
+      <Intro title="Your profile">
         <p className="subtitle max-w-none">Help the crew recognize you. Choose how you’d like to stay in touch.</p>
         <p className="mt-4 flex items-center gap-2 rounded-xl border border-primary/25 bg-primary/10 px-4 py-3 text-xs">
           <Lock aria-hidden="true" className="size-4 shrink-0 text-primary" />
@@ -199,24 +197,31 @@ export function Profile() {
         {changes && (
           <form ref={formElement} onSubmit={(event) => { event.preventDefault(); saveProfile(); }}>
             {tab === 'about' ? (
-              <div className="profile-fields">
-                <ProfilePhotoPicker displayName={form.displayName.get()} savedPhoto={member.photoUrl}
-                  draftPhoto={draftPhoto} setDraftPhoto={setDraftPhoto} photoAction={photoAction} disabled={photoBusy} />
-                <div className="col-span-full">
-                  <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80}
-                    hint="A first name or familiar nickname is enough." disabled={save.pending}
-                    value={form.displayName.get()} onChange={(event) => {
-                      form.displayName.set(event.target.value);
-                      setNameEdited(true);
-                    }} />
-                </div>
-                <div className="col-span-full">
-                  <Field as="textarea" label="About Me" name="aboutMe" optional rows={4} maxLength={aboutMeMaxLength}
-                    hint="A short introduction is encouraged but optional. Only crew members can see it." disabled={save.pending}
-                    className="resize-y" value={form.aboutMe.get()} onChange={(event) => form.aboutMe.set(event.target.value)} />
-                </div>
-                <MeetupAreas form={form} disabled={save.pending} />
-                <div className="col-span-full"><ProfileTimeZone form={form} disabled={save.pending} /></div>
+              <div className="grid gap-6">
+                <section className="panel" aria-labelledby="profile-about-heading">
+                  <h2 id="profile-about-heading" className="mb-4 flex items-center gap-2 text-base font-semibold"><UserRound aria-hidden="true" className="size-4 text-primary" />Profile details</h2>
+                  <div className="profile-fields">
+                    <ProfilePhotoPicker displayName={form.displayName.get()} savedPhoto={member.photoUrl}
+                      draftPhoto={draftPhoto} setDraftPhoto={setDraftPhoto} photoAction={photoAction} disabled={photoBusy} />
+                    <div className="col-span-full">
+                      <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80}
+                        hint="A first name or familiar nickname is enough." disabled={save.pending}
+                        value={form.displayName.get()} onChange={(event) => {
+                          form.displayName.set(event.target.value);
+                          setNameEdited(true);
+                        }} />
+                    </div>
+                    <div className="col-span-full">
+                      <Field as="textarea" label="About Me" name="aboutMe" optional rows={4} maxLength={aboutMeMaxLength}
+                        hint="A short introduction is encouraged but optional. Only crew members can see it." disabled={save.pending}
+                        className="resize-y" value={form.aboutMe.get()} onChange={(event) => form.aboutMe.set(event.target.value)} />
+                    </div>
+                  </div>
+                </section>
+                <section className="panel" aria-labelledby="profile-preferences-heading">
+                  <h2 id="profile-preferences-heading" className="mb-4 flex items-center gap-2 text-base font-semibold"><MapPin aria-hidden="true" className="size-4 text-primary" />Meetup preferences</h2>
+                  <div className="grid gap-4"><MeetupAreas form={form} disabled={save.pending} /><ProfileTimeZone form={form} disabled={save.pending} /></div>
+                </section>
               </div>
             ) : (
               <>
@@ -234,9 +239,18 @@ export function Profile() {
             </div>
           </form>
         )}
-        {tab === 'notifications' && <NotificationSettings notifications={notifications} title disabled={logout.pending} />}
-        {tab === 'account' && <footer className="mt-5 divide-y divide-border border-t border-border text-sm text-muted">
-          <div className="py-6">
+        {tab === 'notifications' && <NotificationSettings notifications={notifications} title disabled={logout.pending}
+          showSaveSuccess={showSaveSuccess} />}
+        {tab === 'account' && <footer className="mt-6 grid gap-6 text-sm text-muted">
+          <section className="panel" aria-labelledby="profile-help-heading">
+            <h2 id="profile-help-heading" className="flex items-center gap-2 text-base font-semibold">
+              <CircleHelp aria-hidden="true" className="size-4 text-primary" />
+              <Link to="/help" className="text-link">Help & FAQ</Link>
+            </h2>
+            <p className="mt-2">Find answers about meetups, free time, chat, and your settings.</p>
+          </section>
+          <section className="panel">
+            <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-foreground"><LogOut aria-hidden="true" className="size-4 text-primary" />Sign out</h2>
             <div className="grid gap-3">
               <p id="profile-sign-out-description">Sign out on this device. You can sign back in whenever you’re ready.</p>
               <Button variant="quiet" disabled={photoBusy || notifications.action.pending} pending={logout.pending} aria-describedby="profile-sign-out-description"
@@ -249,56 +263,29 @@ export function Profile() {
                 })}>Sign out</Button>
             </div>
             <Feedback action={logout} className="empty:mt-0 empty:min-h-0" />
-          </div>
-          <div className="grid gap-3 py-6">
+          </section>
+          <section className="panel">
+            <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-foreground"><ListChecks aria-hidden="true" className="size-4 text-primary" />Setup</h2>
+            <div className="grid gap-3">
             <p id="profile-setup-description">
               {member.setupStep ? 'Continue the setup wizard from where you left off.' : 'Walk through your profile, sharing preferences, and availability again.'}
             </p>
             <Link to={{ pathname: '/setup', search: location.state?.setupSearch }} className="button quiet" aria-describedby="profile-setup-description">
               {member.setupStep ? 'Resume setup' : 'Rerun Setup Wizard'}
             </Link>
-          </div>
-          <AlertDialog.Root open={deleteOpen} onOpenChange={(open) => {
-            if (deletion.pending) return;
-            setDeleteOpen(open);
-            if (!open) { setCurrentPassword(''); deletion.clear(); }
-          }}>
-            <div className="grid gap-3 py-6">
-              <div>
-                <p id="profile-delete-description">Your account and associated data will be deleted. You’ll review the details and confirm with your password.</p>
-                <p id="profile-delete-warning" className="mt-1 text-[11px] font-semibold text-error">
-                  WARNING: Deleting your account is permanent and cannot be undone.
-                </p>
-              </div>
-              <AlertDialog.Trigger asChild>
-                <Button variant="danger-quiet" disabled={photoBusy || notifications.action.pending}
-                  aria-describedby="profile-delete-description profile-delete-warning">Delete my account</Button>
-              </AlertDialog.Trigger>
             </div>
-            <AlertDialog.Portal>
-              <AlertDialog.Overlay className="dialog-overlay" />
-              <AlertDialog.Content ref={viewportRef} className="dialog form-dialog" onEscapeKeyDown={(event) => { if (deletion.pending) event.preventDefault(); }}>
-                <AlertDialog.Title asChild><h2>Delete my account?</h2></AlertDialog.Title>
-                <AlertDialog.Description className="subtitle">This cannot be undone. Your profile, availability, RSVPs, access links, sessions, notifications, Crew Chat messages, announcements, and meetup photo uploads will be deleted. Meetups you organized will be deleted, including everyone’s RSVPs and photos. Your entire direct conversations, including the other person's messages, will be deleted for both people. Recent activity log entries and report evidence can remain for up to 90 days, and earlier backups may retain copies.</AlertDialog.Description>
-                <form onSubmit={(event) => {
-                  event.preventDefault();
-                  void deletion.run(async () => {
-                    await request('/me', { method: 'DELETE', body: { currentPassword } });
-                    await clearDeviceNotifications().catch(() => {});
-                    window.location.replace('/login');
-                  });
-                }}>
-                  <div className="mt-4"><Field label="Your current password" type="password" autoComplete="current-password" required maxLength={128} disabled={deletion.pending} value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></div>
-                  <Feedback action={deletion} />
-                  <div className="dialog-actions">
-                    <AlertDialog.Cancel asChild><Button variant="quiet" disabled={deletion.pending}>Cancel</Button></AlertDialog.Cancel>
-                    <Button type="submit" variant="danger" disabled={deletion.pending} pending={deletion.pending}>Delete my account</Button>
-                  </div>
-                </form>
-              </AlertDialog.Content>
-            </AlertDialog.Portal>
-          </AlertDialog.Root>
+          </section>
+          <section className="panel grid gap-3">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-foreground"><Trash2 aria-hidden="true" className="size-4 text-error" />Delete account</h2>
+            <div>
+              <p id="profile-delete-description">Your account and associated data will be deleted. You’ll review the details and confirm with your password.</p>
+              <p id="profile-delete-warning" className="mt-1 text-[11px] font-semibold text-error">WARNING: Deleting your account is permanent and cannot be undone.</p>
+            </div>
+            <DeleteAccount memberId={member.id} action={deletion} trigger={<Button variant="danger-quiet" disabled={photoBusy || notifications.action.pending}
+              aria-describedby="profile-delete-description profile-delete-warning">Delete my account</Button>} />
+          </section>
         </footer>}
+        {tab === 'account' && <LegalFooter />}
       </section>
       <AlertDialog.Root open={destination !== null} onOpenChange={(open) => {
         if (!open && !save.pending) setDestination(null);
@@ -454,9 +441,9 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
   useEffect(() => { refresh(); }, [refresh]);
 
   return (
-    <div className="grid gap-7">
-      <fieldset className="grid min-w-0 gap-4 [&>.setting]:min-h-[44px] [&>.setting]:border-0 [&>.setting]:p-0">
-        <legend className="mb-3 text-[13px] font-semibold text-primary">Sobriety</legend>
+    <div className="grid gap-6">
+      <fieldset className="panel grid min-w-0 gap-4 [&>.setting]:min-h-[44px] [&>.setting]:border-0 [&>.setting]:p-0">
+        <legend className="float-left mb-4 flex w-full items-center gap-2 text-base font-semibold [&>svg]:text-primary"><Heart aria-hidden="true" className="size-4" />Sobriety</legend>
         <Field label="Sobriety date" name="sobrietyDate" type="date" optional disabled={disabled}
           max={zonedInput(Date.now(), member.homeTimeZone).date} value={sobrietyDate ?? ''}
           onChange={event => form.sobrietyDate.set(event.target.value || null)} />
@@ -473,8 +460,8 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
               : 'Future milestone celebrations are off.'} Past posts stay in chat.`}
           checked={celebrate} onCheckedChange={(checked) => form.celebrateSobrietyMilestones.set(checked)} />
       </fieldset>
-      <fieldset className="grid min-w-0 gap-5">
-        <legend className="mb-3 text-[13px] font-semibold text-primary">Contact details</legend>
+      <fieldset className="panel grid min-w-0 gap-5">
+        <legend className="float-left mb-4 flex w-full items-center gap-2 text-base font-semibold [&>svg]:text-primary"><Contact aria-hidden="true" className="size-4" />Contact details</legend>
         {contactFields.map((field) => {
           const audience = form[`${field}Audience`];
           const memberIds = form[`${field}MemberIds`];
@@ -493,14 +480,14 @@ export function SharingFields({ form, crew, member, disabled, withContactFields 
           );
         })}
       </fieldset>
-      <fieldset className="min-w-0 [&>.setting]:min-h-[44px] [&>.setting]:border-0 [&>.setting]:p-0">
-        <legend className="mb-3 text-[13px] font-semibold text-primary">Availability</legend>
+      <fieldset className="panel grid min-w-0 [&>.setting]:min-h-[44px] [&>.setting]:border-0 [&>.setting]:p-0">
+        <legend className="float-left mb-4 flex w-full items-center gap-2 text-base font-semibold [&>svg]:text-primary"><Clock aria-hidden="true" className="size-4" />Availability</legend>
         <Setting title="Show when I’m available to call"
           description="Let the crew know when you’re available to listen and offer support. Your badge follows your saved availability."
           checked={form.shareChat.get()} onCheckedChange={(checked) => form.shareChat.set(checked)} disabled={disabled} />
       </fieldset>
-      {typeof form.showMeetupAttendance.get() === 'boolean' && <fieldset className="min-w-0 [&>.setting]:min-h-[44px] [&>.setting]:border-0 [&>.setting]:p-0">
-        <legend className="mb-3 text-[13px] font-semibold text-primary">Meetups</legend>
+      {typeof form.showMeetupAttendance.get() === 'boolean' && <fieldset className="panel grid min-w-0 [&>.setting]:min-h-[44px] [&>.setting]:border-0 [&>.setting]:p-0">
+        <legend className="float-left mb-4 flex w-full items-center gap-2 text-base font-semibold [&>svg]:text-primary"><CalendarDays aria-hidden="true" className="size-4" />Meetups</legend>
         <Setting title="Show my name in meetup response lists"
           description="When turned off, you appear as “Crew member” in meetup response lists."
           checked={Boolean(form.showMeetupAttendance.get())} onCheckedChange={(checked) => form.showMeetupAttendance.set(checked)} disabled={disabled} />

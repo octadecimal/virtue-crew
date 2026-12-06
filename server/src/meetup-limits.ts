@@ -1,8 +1,10 @@
 export const meetupDescriptionMaxLength = 2000;
 export const meetupWelcomeNoteMaxLength = 1000;
 export const meetupFeedbackMaxLength = 2000;
+export const quickInviteCallDurationMinutes = 60;
 
 export type MeetupType = 'inPerson' | 'virtual';
+export type MeetupPhotoAttachment = { photoId: number; meetupId: number | null; title: string | null; photoUrl: string | null };
 
 export type WelcomePerson = { id: number; displayName: string };
 export type WelcomeGreeting = { id: number; status: 'pending' | 'accepted'; person: WelcomePerson };

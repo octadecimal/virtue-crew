@@ -54,7 +54,7 @@ export function Admin({ section }: { section: AdminSectionName }) {
   }
   return (
     <>
-      <Intro eyebrow="Crew management" title="Admin" summary="Manage access to your private crew." />
+      <Intro title="Admin" summary="Manage access to your private crew." />
       <nav className="subnav" aria-label="Admin sections" ref={tabs}
         onFocus={({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
         <NavLink to="/admin/invites">Invites</NavLink>
@@ -82,6 +82,7 @@ type ReportSummary = {
 };
 type ReportDetail = ReportSummary & {
   body: string; reason: string; hasPhoto: number; sourceId: number; meetupId: number | null; sourceRemoved: number;
+  sharedMeetupPhoto?: { photoId: number; meetupId: number | null };
 };
 
 function reportSource(item: ReportSummary) {
@@ -103,6 +104,9 @@ function Reports() {
   const lastReport = reports.data?.length === 50 ? reports.data.at(-1) : undefined;
   const current = report.error ? null : report.data;
   const meetupPhoto = current?.sourceType === 'meetup_photo';
+  const reportPhoto = meetupPhoto ? {
+    meetupId: current.meetupId, photoId: current.sourceId, removed: Boolean(current.sourceRemoved),
+  } : current?.sharedMeetupPhoto && { ...current.sharedMeetupPhoto, removed: current.sharedMeetupPhoto.meetupId === null };
   return <section className="panel mt-4" aria-labelledby="reports-heading">
     <h2 id="reports-heading">Reports</h2>
     <div className="mt-2 flex gap-2" aria-label="Report status" role="group">
@@ -135,9 +139,9 @@ function Reports() {
       {current.body && <blockquote className="chat-message-excerpt" dir="auto">{current.body}</blockquote>}
       {current.hasPhoto ? <img className="max-h-80 max-w-full rounded" crossOrigin={isAndroid ? 'use-credentials' : undefined}
         src={urls.photo(`/api/admin/reports/${current.id}/photo`)}
-        alt={meetupPhoto ? 'Reported meetup photo' : 'Photo attached to the reported message'} /> : null}
+        alt={reportPhoto ? 'Reported meetup photo' : 'Photo attached to the reported message'} /> : null}
       {current.reason && <div><h4>Reason</h4><p className="whitespace-pre-wrap break-words" dir="auto">{current.reason}</p></div>}
-      {meetupPhoto && Boolean(current.sourceRemoved) && <p>Photo removed</p>}
+      {reportPhoto?.removed && <p>Photo removed</p>}
       <div className="flex flex-wrap items-center gap-2">
         {current.resolvedAt === null ? <Button variant="quiet" disabled={pending || report.refreshing} pending={action.pending}
           onClick={() => action.run(async () => {
@@ -146,12 +150,12 @@ function Reports() {
             reports.refresh();
             showSaveSuccess('Report resolved.');
           })}>{meetupPhoto ? 'Resolve report' : 'Resolve'}</Button> : <p>Resolved · {localTimestamp(new Date(current.resolvedAt))}</p>}
-        {meetupPhoto && !current.sourceRemoved && <ConfirmModeration title="Remove photo?" reasonLabel="Removal reason"
+        {reportPhoto && !reportPhoto.removed && <ConfirmModeration title="Remove photo?" reasonLabel="Removal reason"
           action={removal} disabled={action.pending || report.refreshing} variant="danger-quiet" confirmVariant="danger" confirmLabel="Remove photo"
           description="Remove this photo from the meetup for everyone? The report and its evidence stay available until the original expiry."
           onConfirm={reason => removal.run(async () => {
             try {
-              await api(`/meetups/${current.meetupId}/photos/${current.sourceId}`, { method: 'DELETE', body: { reason } });
+              await api(`/meetups/${reportPhoto.meetupId}/photos/${reportPhoto.photoId}`, { method: 'DELETE', body: { reason } });
               showSaveSuccess('Photo removed.');
             } finally {
               report.refresh();
@@ -387,6 +391,7 @@ function Users() {
               <td>{user.lastActiveAt ? localTimestamp(user.lastActiveAt) : 'No activity recorded'}</td>
               <td>{adminUserRole(user)}</td>
               <UserStatusCell enabled={!user.active} />
+              <UserStatusCell enabled={user.acceptedTerms} />
               <td>{user.pushDeviceCount}</td>
               <UserStatusCell enabled={user.scheduleSet} />
               <UserStatusCell enabled={user.hasSobrietyDate} />
@@ -590,6 +595,10 @@ function MemberReminderActions({ person, disabled, refresh }: { person: AdminMem
   return (
     <div className="mt-2">
       <div className="member-actions">
+        {!person.hasSobrietyDate && <Button variant="quiet" disabled={disabled || reminders.pending} pending={reminders.pending && pendingReminder === 'sobriety'}
+          onClick={() => queue('sobriety', 'Sober date')}>
+          <CalendarClock size={16} aria-hidden="true" /> Sober date reminder
+        </Button>}
         <Button variant="quiet" disabled={disabled || reminders.pending} pending={reminders.pending && pendingReminder === 'notifications'}
           onClick={() => queue('notifications', 'Notifications')}>
           <Bell size={16} aria-hidden="true" /> Notification reminder

@@ -1,5 +1,5 @@
 import { useHookstate } from '@hookstate/core';
-import { Calendar, Repeat } from 'lucide-react';
+import { Calendar, CalendarDays, Clock, MapPin, Repeat, UserRound } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
@@ -30,6 +30,7 @@ const steps: Step[] = [
     summary: 'Your exact hours stay private. We use them to suggest meetup times, and you choose whether to go.',
     followUp: 'On the next screen, you can add your free time or skip it for now. You can add or change your hours anytime in My Free Time.',
     featuresTitle: 'Two ways to add free time',
+    featuresTitleIcon: CalendarDays,
     features: [
       {
         title: 'Every week',
@@ -140,7 +141,7 @@ export function SetupWizard() {
     if (body.homeTimeZone !== undefined) rememberTimeZoneChoice(updated);
     setMember(updated);
     if (nextStep) setStepIndex(stepIndex + 1);
-    else navigate('/chat', { replace: true });
+    else navigate('/', { replace: true });
   }
 
   return (
@@ -203,8 +204,12 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
   return (
     <>
       <main className="setup-wizard" aria-labelledby="setup-title" tabIndex={0}>
-        <StepContent data={data} />
+        <StepContent data={data} cards />
         {followUp && <p className="subtitle mt-4">{followUp}</p>}
+        {finished && <p className="mb-4 text-sm text-muted">
+          Questions? {pending ? 'Help & FAQ' : <Link to="/help" className="text-link">Help & FAQ</Link>} is always in Profile → Account.
+          If you open it now, use your browser or device’s Back button to return.
+        </p>}
         {step === 4 ? (
           <>
             {availability.error && <RequestError onRetry={availability.refresh}>{availability.error}</RequestError>}
@@ -216,24 +221,38 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
           </>
         ) : (
           <form id={setupFormId} className="grid gap-4" onSubmit={submit}>
-            {step === 2 && <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80}
-              hint="This is the name the crew will see. A first name or nickname is fine."
-              value={form.displayName.get()} disabled={pending} onChange={(event) => form.displayName.set(event.target.value)} />}
-            {step === 5 && <MeetupAreas form={form} disabled={pending} />}
+            {step === 2 && <section className="panel">
+              <h2 className="mb-4 flex items-center gap-2 text-base font-semibold [&>svg]:text-primary"><UserRound aria-hidden="true" className="size-4" />Your name</h2>
+              <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80}
+                hint="This is the name the crew will see. A first name or nickname is fine."
+                value={form.displayName.get()} disabled={pending} onChange={(event) => form.displayName.set(event.target.value)} />
+            </section>}
+            {step === 5 && <section className="panel">
+              <h2 className="mb-4 flex items-center gap-2 text-base font-semibold [&>svg]:text-primary"><MapPin aria-hidden="true" className="size-4" />Meetup preferences</h2>
+              <MeetupAreas form={form} disabled={pending} />
+            </section>}
             {step === 6 && <SharingFields form={form} crew={crew} member={member} disabled={pending} withContactFields />}
             {step === 7 && (
               <>
-                <Field as="textarea" label="About Me" name="aboutMe" optional rows={4} maxLength={aboutMeMaxLength}
-                  hint="For example, “I like morning walks and I’m always up for coffee.”" className="resize-y"
-                  value={form.aboutMe.get()} disabled={pending} onChange={(event) => form.aboutMe.set(event.target.value)} />
-                <ProfilePhotoPicker displayName={member.displayName} savedPhoto={member.photoUrl}
-                  draftPhoto={draftPhoto} setDraftPhoto={setDraftPhoto} photoAction={photoAction} disabled={pending}>
-                  <p className="mt-2 text-xs text-muted">
-                    A photo helps the crew put a face to your name and makes introductions feel more personal. It’s encouraged and completely optional.
-                    If you don’t have a photo, we’ll show your initials. You can add or change your photo anytime in your Profile Settings.
-                  </p>
-                </ProfilePhotoPicker>
-                <ProfileTimeZone form={form} disabled={pending} />
+                <section className="panel">
+                  <h2 className="mb-4 flex items-center gap-2 text-base font-semibold [&>svg]:text-primary"><UserRound aria-hidden="true" className="size-4" />About you</h2>
+                  <div className="grid gap-4">
+                    <Field as="textarea" label="About Me" name="aboutMe" optional rows={4} maxLength={aboutMeMaxLength}
+                      hint="For example, “I like morning walks and I’m always up for coffee.”" className="resize-y"
+                      value={form.aboutMe.get()} disabled={pending} onChange={(event) => form.aboutMe.set(event.target.value)} />
+                    <ProfilePhotoPicker displayName={member.displayName} savedPhoto={member.photoUrl}
+                      draftPhoto={draftPhoto} setDraftPhoto={setDraftPhoto} photoAction={photoAction} disabled={pending}>
+                      <p className="mt-2 text-xs text-muted">
+                        A photo helps the crew put a face to your name and makes introductions feel more personal. It’s encouraged and completely optional.
+                        If you don’t have a photo, we’ll show your initials. You can add or change your photo anytime in your Profile Settings.
+                      </p>
+                    </ProfilePhotoPicker>
+                  </div>
+                </section>
+                <section className="panel">
+                  <h2 className="mb-4 flex items-center gap-2 text-base font-semibold [&>svg]:text-primary"><Clock aria-hidden="true" className="size-4" />Time zone</h2>
+                  <ProfileTimeZone form={form} disabled={pending} />
+                </section>
               </>
             )}
             {step === notificationsStepId && <NotificationSettings notifications={notifications} disabled={save.pending || photoAction.pending} />}

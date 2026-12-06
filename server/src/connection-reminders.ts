@@ -15,13 +15,15 @@ const openPair = `NOT ${blockedPair('r.owner_id', 'r.peer_id')}`;
 const activePair = `owner.active = 1 AND peer.active = 1 AND ${openPair}`;
 const reminderPair = 'JOIN members owner ON owner.id = r.owner_id JOIN members peer ON peer.id = r.peer_id';
 
-export function connectionReminders(db: EntityManager, ownerId: number, peerId?: number) {
+export function connectionReminders(db: EntityManager, ownerId: number, peerId?: number, dueBy?: number) {
   return db.query<Reminder[]>(`
     SELECT r.id, r.peer_id AS peerId, peer.display_name AS displayName, r.due_at AS dueAt, r.note
     FROM connection_reminders r JOIN members peer ON peer.id = r.peer_id
     WHERE r.owner_id = ? AND ${openPair} ${peerId === undefined ? '' : 'AND r.peer_id = ?'}
+    ${dueBy === undefined ? '' : 'AND peer.active = 1 AND r.due_at <= ?'}
     ORDER BY r.due_at, r.id
-  `, peerId === undefined ? [ownerId] : [ownerId, peerId]);
+    ${dueBy === undefined ? '' : 'LIMIT 3'}
+  `, [ownerId, ...(peerId === undefined ? [] : [peerId]), ...(dueBy === undefined ? [] : [dueBy])]);
 }
 
 export function requireReminderMember(request: Request, ownerId: number) {
