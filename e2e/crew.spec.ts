@@ -33,7 +33,7 @@ declare global {
 }
 
 async function expectBalancedFooter(control: Locator) {
-  const gapDifference = await control.evaluate(row => {
+  const { above, below } = await control.evaluate(row => {
     const footer = row.parentElement!;
     const card = footer.parentElement!;
     const bounds = row.getBoundingClientRect();
@@ -41,9 +41,11 @@ async function expectBalancedFooter(control: Locator) {
     const bottomBorder = parseFloat(getComputedStyle(card).borderBottomWidth) * card.currentCSSZoom;
     const above = bounds.top - footer.getBoundingClientRect().top - topBorder;
     const below = card.getBoundingClientRect().bottom - bottomBorder - bounds.bottom;
-    return Math.abs(above - below);
+    return { above: above / footer.currentCSSZoom, below: below / card.currentCSSZoom };
   });
-  expect(gapDifference).toBeLessThan(1);
+  expect(Math.abs(above - 8), 'gap above footer controls').toBeLessThan(1);
+  expect(Math.abs(below - 8), 'gap below footer controls').toBeLessThan(1);
+  expect(Math.abs(above - below)).toBeLessThan(1);
 }
 
 async function boundingBox(locator: Locator) {
@@ -2823,6 +2825,7 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   }
   await option(0, 'Yes').click();
   await expectReply('Yes');
+  await expectBalancedFooter(replies.first());
   await expectTotals(2, 0, 0);
   await expectMemberTotals(2, 0, 0);
   const toast = member.locator('.save-toast');
@@ -2918,6 +2921,8 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   await member.clock.runFor(1);
   await expect(confirmedReply).toHaveCount(0);
   await expect(confirmedChatReply).toHaveCount(0);
+  const pastCard = details.getByRole('log').getByRole('link', { name: title, exact: true }).last().locator('..');
+  await expect(pastCard).toHaveCSS('padding-bottom', '16px');
 });
 
 withApp('chat keeps messages unread while a modal covers the timeline', async ({ app, page, context, appBrowser: browser }) => {
@@ -12244,6 +12249,7 @@ app('quick invites share from chat and invite details and respect live access an
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(organizerCard.getByRole('button')).toHaveCount(0);
   await expect(organizerCard.locator('.mt-2.border-t')).toHaveCount(0);
+  await expect(organizerCard).toHaveCSS('padding-bottom', '16px');
 
   const inviteFeed = `${api}/spontaneous`;
   const failInviteFeed = (route: Route) => route.fulfill({ status: 503, json: { message: 'Could not load quick invites.' } });
@@ -12260,19 +12266,20 @@ app('quick invites share from chat and invite details and respect live access an
   await expect(card).not.toContainText(/interested crew/i);
   const interest = card.getByRole('button', { name: 'I’m interested' });
   const interestCount = interestLine(card);
-  for (const width of [390, 320]) {
+  for (const width of [1280, 390, 320]) {
     await viewer.setViewportSize({ width, height: 844 });
     await expectInterestLine(card, interestCount, 'Quick invite · 1 interested');
+    await expectBalancedFooter(interest);
   }
   await viewer.setViewportSize({ width: 390, height: 844 });
   await expect(interest).toHaveAttribute('aria-pressed', 'false');
   await expect(interest.locator('svg')).toHaveCount(0);
-  await expectBalancedFooter(interest);
   const unselected = await boundingBox(interest);
   expect(unselected.width).toBe((await boundingBox(cardLink)).width);
   await expect(interest).toHaveText('I’m interested');
   await interest.click();
   await expect(interest).toHaveAttribute('aria-pressed', 'true');
+  await expectBalancedFooter(interest);
   await expectInterestLine(card, interestCount, 'Quick invite · 2 interested');
   await expect(interest).toBeEnabled();
   await expect(interest.locator('svg')).toBeVisible();
