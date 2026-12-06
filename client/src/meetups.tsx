@@ -279,11 +279,17 @@ function MeetupList() {
           <Link to="/chat" className="text-link">{unreadCount} unread message{unreadCount === 1 ? '' : 's'}</Link>
         </section>}
         <MeetupGroup title="Upcoming Meetups" meetups={remaining} {...groupProps} />
-        <MeetupGroup title="Meetup History" meetups={(data ?? []).filter(meetup => history.has(meetup.id))}
-          history={history} {...groupProps} />
+        <MeetupGroup title="Meetup History" meetups={(data ?? []).filter(meetup => history.has(meetup.id))
+          .sort((a, b) => historyTime(b) - historyTime(a))}
+          {...groupProps} proposedId={undefined} history={history} />
       </section>
     </>
   );
+}
+
+function historyTime(meetup: MeetupSummary) {
+  return Date.parse(meetup.confirmedStart ?? meetup.proposedStart
+    ?? zonedInstants(meetup.endDate, '23:59', meetup.planningTimeZone).at(-1) ?? `${meetup.endDate}T23:59:00Z`);
 }
 
 function NextConfirmedMeetup({ meetup, start }: { meetup: MeetupSummary; start: string }) {
