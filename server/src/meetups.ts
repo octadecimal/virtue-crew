@@ -1093,7 +1093,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       }
       if (detailsChanged || scheduleChanged) await refreshSeriesSummary(db, meetup.series_id);
       return { ids: [meetup.id], rooms: rePropose || typeChanged ? [meetup] : [],
-        attendanceChanged: rePropose || titleChanged || locationChanged };
+        attendanceChanged: rePropose || titleChanged };
     }, { transaction: true }).catch(async error => {
       if (provisionedRoom && process.env.DAILY_API_KEY?.trim()) {
         await deleteDailyRooms([{ daily_room_name: provisionedRoom }]);
@@ -1402,10 +1402,9 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
         category: 'reminder', audience: 'attending', deliverAt: meetup.proposed_start - 60 * minute,
         title: 'Meetup reminder', body: `${meetup.title} starts at ${time}.`,
       });
-      return { ...confirmed, locationChanged: spot !== meetup.meeting_spot || address !== meetup.meeting_address };
+      return confirmed;
     }, { transaction: true });
     this.publishChange(confirmed.id);
-    if (confirmed.locationChanged) await this.chatNotices.publishAttendanceChange();
   }
 
   @Post(':id/join')

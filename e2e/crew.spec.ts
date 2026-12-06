@@ -3935,8 +3935,9 @@ app('Crew Chat updates attendance notices in already loaded older history', asyn
   await expect(await context.request.patch(`${api}/meetups/${id}`, {
     data: { meetingSpot: 'The patio', meetingAddress: '10 Park Avenue' },
   })).toBeOK();
-  await expect(notice.getByText('The patio', { exact: true })).toBeVisible();
-  await expect(notice.getByText('10 Park Avenue', { exact: true })).toBeVisible();
+  await expect(notice).toHaveText(`Dylan is attending ${title}!`);
+  await page.reload();
+  await expect(notice).toHaveText(`Dylan is attending ${title}!`);
   await expect(notice.getByRole('link', { name: title })).toHaveAttribute('href', `/meetups/${id}`);
 
   for (let i = 0; i < 51; i++) {
@@ -3967,7 +3968,7 @@ app('Crew Chat updates attendance notices in already loaded older history', asyn
   } finally {
     releaseOlder.resolve();
   }
-  await expect(notice).toContainText(`Crew member is attending ${title}!`);
+  await expect(notice).toHaveText(`Crew member is attending ${title}!`);
   await expect(notice.getByRole('button')).toHaveCount(0);
   await expect(chat.getByText('Crew message 0', { exact: true })).toHaveCount(1);
   await expect(await attendee.request.patch(`${api}/me`, { data: { showMeetupAttendance: true } })).toBeOK();
@@ -3979,7 +3980,7 @@ app('Crew Chat updates attendance notices in already loaded older history', asyn
 
   await expect(await attendee.request.patch(`${api}/me`, { data: { showMeetupAttendance: false } })).toBeOK();
   await expect(popup).toHaveCount(0);
-  await expect(notice).toContainText(`Crew member is attending ${title}!`);
+  await expect(notice).toHaveText(`Crew member is attending ${title}!`);
   await expect(notice.getByRole('button')).toHaveCount(0);
   await expect(chat.getByText('Crew message 0', { exact: true })).toBeAttached();
   await expect(draft).toHaveText('Keep this draft');

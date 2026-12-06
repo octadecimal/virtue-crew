@@ -79,7 +79,6 @@ type SystemNotice = Pick<Message, 'id' | 'displayName' | 'createdAt'> & {
 type JoinNotice = SystemNotice & { kind: 'member-joined' };
 type AttendanceNotice = SystemNotice & {
   kind: 'meetup-attendance'; memberId?: number; meetupId: number; meetupTitle: string;
-  meetingSpot?: string; meetingAddress?: string;
 };
 type DailyTipNotice = { kind: 'daily-tip'; id: number; createdAt: number; tipDate: string };
 type ChatRow = Message | JoinNotice | AttendanceNotice | DailyTipNotice;
@@ -1694,8 +1693,6 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                         })}>{message.displayName}</button>
                       )}
                       {' is attending '}<Link className="rounded underline" to={`/meetups/${message.meetupId}`}>{message.meetupTitle}</Link>!
-                      {message.meetingSpot && <span className="block">{message.meetingSpot}</span>}
-                      {message.meetingAddress && <span className="block">{message.meetingAddress}</span>}
                     </li>
                   ) : (
                     <ChatMessage rowRef={index === 0 ? oldest : undefined} highlighted={linkOutcome === 'highlighted' && message.id === linkedId}

@@ -6984,13 +6984,10 @@ test('Crew Chat attendance notices follow current Yes replies and profile visibi
   await publishAfter(30_000);
   const [returned] = await history();
   assert.ok(returned.id > id);
-  await expectRefresh(async () => assert.equal((await call(meetup, {
-    method: 'PATCH', cookie: admin, body: { meetingAddress: '  10 Park Avenue  ' },
-  })).status, 204));
-  assert.deepEqual(await history(), [{ ...returned, meetingAddress: '10 Park Avenue' }]);
-  await expectRefresh(async () => assert.equal((await call(meetup, {
-    method: 'PATCH', cookie: admin, body: { meetingAddress: '  ' },
-  })).status, 204));
+  assert.equal((await call(meetup, {
+    method: 'PATCH', cookie: admin, body: { meetingSpot: 'The patio', meetingAddress: '  10 Park Avenue  ' },
+  })).status, 204);
+  assert.deepEqual(await history(), [returned]);
   await expectRefresh(async () => assert.equal((await call(meetup, {
     method: 'PATCH', cookie: admin, body: { title: 'Coffee outside' },
   })).status, 204));
