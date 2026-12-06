@@ -2614,7 +2614,8 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   await expect(updatedCard).not.toContainText('View Meetup');
   expect((await boundingBox(proposedStatus)).y).toBeGreaterThan((await boundingBox(date)).y);
   const fontSize = (element: Element) => parseFloat(getComputedStyle(element).fontSize);
-  expect(await date.evaluate(fontSize)).toBeLessThan(await proposedStatus.evaluate(fontSize));
+  expect(await date.evaluate(fontSize)).toBe(13);
+  expect(await proposedStatus.evaluate(fontSize)).toBe(12);
   await source.goto(meetupUrl);
   await shareToCrew();
   await expect(updatedCard).toHaveCount(2);
@@ -12193,11 +12194,11 @@ app('quick invites share from chat and invite details and respect live access an
     has: page.getByRole('link', { name: 'Coffee now', exact: true }),
   });
   const interestLine = (target: Locator) =>
-    target.getByRole('link', { name: 'Coffee now', exact: true }).locator('div[id] > div.text-xs');
+    target.getByRole('link', { name: 'Coffee now', exact: true }).locator('div[id] > div').filter({ hasText: /^Quick invite/ });
   const organizerInterest = interestLine(organizerCard);
   const expectInterestLine = async (target: Locator, line: Locator, text: string) => {
     await expect(line).toHaveText(text);
-    expect(parseFloat(await line.evaluate(node => getComputedStyle(node).fontSize))).toBeLessThan(12);
+    expect(parseFloat(await line.evaluate(node => getComputedStyle(node).fontSize))).toBe(12);
     const [lineBox, detailsBox] = await Promise.all([boundingBox(line), boundingBox(line.locator('..'))]);
     expect(lineBox.x).toBeGreaterThanOrEqual(detailsBox.x);
     expect(lineBox.x + lineBox.width).toBeLessThanOrEqual(detailsBox.x + detailsBox.width);
@@ -12207,7 +12208,7 @@ app('quick invites share from chat and invite details and respect live access an
   };
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
-    await expectInterestLine(organizerCard, organizerInterest, 'Quick invite (1 interested)');
+    await expectInterestLine(organizerCard, organizerInterest, 'Quick invite · 1 interested');
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(organizerCard.getByRole('button')).toHaveCount(0);
@@ -12230,7 +12231,7 @@ app('quick invites share from chat and invite details and respect live access an
   const interestCount = interestLine(card);
   for (const width of [390, 320]) {
     await viewer.setViewportSize({ width, height: 844 });
-    await expectInterestLine(card, interestCount, 'Quick invite (1 interested)');
+    await expectInterestLine(card, interestCount, 'Quick invite · 1 interested');
   }
   await viewer.setViewportSize({ width: 390, height: 844 });
   await expect(interest).toHaveAttribute('aria-pressed', 'false');
@@ -12240,19 +12241,19 @@ app('quick invites share from chat and invite details and respect live access an
   await expect(interest).toHaveText('I’m interested');
   await interest.click();
   await expect(interest).toHaveAttribute('aria-pressed', 'true');
-  await expectInterestLine(card, interestCount, 'Quick invite (2 interested)');
+  await expectInterestLine(card, interestCount, 'Quick invite · 2 interested');
   await expect(interest).toBeEnabled();
   await expect(interest.locator('svg')).toBeVisible();
   await page.reload();
-  await expect(organizerInterest).toHaveText('Quick invite (2 interested)');
+  await expect(organizerInterest).toHaveText('Quick invite · 2 interested');
   const selected = await boundingBox(interest);
   expect(selected.width).toBe(unselected.width);
   expect(selected.height).toBe(unselected.height);
   await interest.click();
   await expect(interest).toHaveAttribute('aria-pressed', 'false');
-  await expectInterestLine(card, interestCount, 'Quick invite (1 interested)');
+  await expectInterestLine(card, interestCount, 'Quick invite · 1 interested');
   await page.reload();
-  await expect(organizerInterest).toHaveText('Quick invite (1 interested)');
+  await expect(organizerInterest).toHaveText('Quick invite · 1 interested');
   const block = (method: string) => viewer.request.fetch(`${api}/me/blocks/1`, { method, data: { ownerId: viewerId } });
   await expect(await block('PUT')).toBeOK();
   await expect(card).toHaveText('Quick invite unavailable');
