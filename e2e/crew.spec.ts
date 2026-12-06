@@ -11952,7 +11952,8 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
   expect(await (await viewer.request.get(thread)).json()).toEqual([]);
   await viewer.getByRole('textbox', { name: 'Message', exact: true }).fill('See you at the cafe.');
   await viewer.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(viewer.getByText('See you at the cafe.', { exact: true })).toBeVisible();
+  const history = viewer.getByRole('log', { name: 'Message history' });
+  await expect(history.getByText('See you at the cafe.', { exact: true })).toBeVisible();
 
   await page.reload();
   await expect(page.getByText('1 interested', { exact: true })).toBeVisible();
