@@ -1093,7 +1093,7 @@ test('Home lists all visible upcoming meetups alongside the personal hero', asyn
   assert.deepEqual(data.comingUp.map(row => row.confirmed), [0, 0, 1, 0, 0, 0]);
   assert.deepEqual(data.comingUp.find(row => row.id === undated), {
     id: undated, title: 'Time TBD', start: null, confirmed: 0, startDate: tomorrow, endDate: tomorrow,
-    meetingSpot: null, meetupType: 'inPerson',
+    meetingSpot: null, meetingAddress: null, meetupType: 'inPerson',
   });
   assert.deepEqual(data.awaitingReply?.map(row => row.id), [noAnswer]);
 
@@ -1767,6 +1767,7 @@ test('weekly reschedule protects ungenerated slots, preserves date-specific repl
   const create = (body: unknown) => call('/meetups', { method: 'POST', cookie: admin, body });
   const draft = {
     title: 'Repeating run', startDate: '2027-03-07', endDate: '2027-03-07', durationMinutes: 60,
+    meetingAddress: '  10 Park Avenue  ',
     start: '2027-03-07T17:00:00Z', acknowledgeAvailability: true,
     recurrence: { key: 'weekly-reschedule-key', endDate: null, acknowledgeDst: true },
   };
@@ -1774,6 +1775,9 @@ test('weekly reschedule protects ungenerated slots, preserves date-specific repl
   assert.equal((await create({ ...draft, recurrence: { ...draft.recurrence, acknowledgeDst: false } })).status, 400);
   assert.equal((await create(draft)).status, 201);
   const [first, second, third, fourth] = (await call('/meetups', { cookie: admin })).data;
+  assert.equal(first.meetingAddress, '10 Park Avenue');
+  assert.equal(second.meetingAddress, '10 Park Avenue');
+  assert.equal((await create({ ...draft, meetingAddress: '12 Park Avenue' })).status, 409);
   const path = (row: typeof first) => `/meetups/${row.id}` as const;
   const detail = async (row: typeof first, cookie: Session = admin) => (await call(path(row), { cookie })).data;
   const revision = async (row: typeof first) => {
@@ -1832,7 +1836,9 @@ test('weekly reschedule protects ungenerated slots, preserves date-specific repl
   assert.equal((await call(path(second), { method: 'PATCH', cookie: admin, body: { ...beforeNoop, scope: 'future' } })).status, 204);
   assert.deepEqual(await revision(second), beforeNoop);
   assert.equal((await call(path(second), { method: 'PATCH', cookie: admin,
-    body: { ...beforeNoop, scope: 'future', title: 'Later run', seriesEndDate: '2027-05-10' } })).status, 204);
+    body: { ...beforeNoop, scope: 'future', title: 'Later run', meetingAddress: '12 Park Avenue', seriesEndDate: '2027-05-10' } })).status, 204);
+  assert.equal((await detail(first)).meetingAddress, '10 Park Avenue');
+  assert.equal((await detail(second)).meetingAddress, '12 Park Avenue');
   await call.close();
   t.mock.timers.setTime(Date.parse('2027-04-02T18:00:00Z'));
   const restarted = await start(t, database, undefined, undefined, true);
@@ -1845,6 +1851,7 @@ test('weekly reschedule protects ungenerated slots, preserves date-specific repl
       ['2027-05-03T18:00:00.000Z', 'Later run', 90], ['2027-05-10T18:00:00.000Z', 'Later run', 90],
     ]);
     for (const row of newRows) {
+      assert.equal(row.meetingAddress, '12 Park Avenue');
       assert.equal((await restarted(path(row), { cookie: login.cookie })).data.photosOpen, true);
       assert.deepEqual((await restarted(`${path(row)}/photos`, { cookie: login.cookie })).data,
         { photosOpen: false, ownCount: 0, items: [] });
@@ -2417,8 +2424,9 @@ test('meetup push follows the invitation, votes, confirmation, and reminder life
   t.mock.timers.setTime(beforeReminder);
 
   assert.equal((await write(meetup, admin, { meetingSpot: 'West entrance' }, 'PATCH')).status, 204);
+  assert.equal((await write(meetup, admin, { meetingAddress: '10 Park Avenue' }, 'PATCH')).status, 204);
   assert.deepEqual(await recipients('confirmed'), [2, 4]);
-  assert.ok((await inCategory('confirmed')).every(row => /spot/i.test(row.payload.title) && /West entrance/.test(row.payload.body)));
+  assert.ok((await inCategory('confirmed')).every(row => /location/i.test(row.payload.title) && /West entrance, 10 Park Avenue/.test(row.payload.body)));
   assert.deepEqual(await recipients('reminder'), [1, 2]);
 
   assert.equal((await write(meetup, admin, { durationMinutes: 30, proposalVersion: 2 }, 'PATCH')).status, 204);
@@ -3321,7 +3329,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
       const expectedMeetups = meetups.map(meetup => ({
         ...meetup, planning_time_zone: legacyTimeZone, meetup_type: 'inPerson', daily_room_name: null, daily_room_url: null,
         series_id: null, series_ordinal: null, series_adjusted: 0,
-        photos_open: 0, welcome_note: null, created_at: null,
+        photos_open: 0, welcome_note: null, created_at: null, meeting_address: null,
       }));
       assert.deepEqual(await snapshot(db),
         [expectedMembers, sessions, links, availability, photos, expectedMeetups,
@@ -3438,7 +3446,8 @@ test('upgrading chat and released databases applies only their missing migration
     meetupWelcome, connectionReminders, seriesWelcomeNote, chatQuickInvites, ...masterFinalMigrations];
   const photoCards = 'ChatMeetupPhotos1760000000041';
   const photoHead = [...mergedBeforePhotoCards, photoCards];
-  const current = [...photoHead, dailyTips];
+  const beforeLocationAddress = [...photoHead, dailyTips];
+  const current = [...beforeLocationAddress, 'MeetupLocationAddress1760000000042'];
   const migrations = Object.values(migrationTypes);
   for (const [caseIndex, applied] of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -3453,7 +3462,8 @@ test('upgrading chat and released databases applies only their missing migration
     [...feedbackRelease, meetupSeries, meetupWelcome], [...welcomeRelease, connectionReminders], seriesRelease, seriesAndConnectionRelease,
     [...attendanceRelease, spontaneousInvitations], quickInviteRelease, quickInviteWelcomeRelease,
     [...quickInviteWelcomeRelease, chatQuickInvites], preVirtualQuickInvites, masterBeforeDailyTips, masterHead,
-    photoPreview, photoReportsPreview, integratedPreview, welcomePhotoPreview, featureRelease, featureHead, mergedBeforePhotoCards, photoHead, current, [...activityRelease, legacyReminders]].entries()) {
+    photoPreview, photoReportsPreview, integratedPreview, welcomePhotoPreview, featureRelease, featureHead, mergedBeforePhotoCards, photoHead,
+    beforeLocationAddress, current, [...activityRelease, legacyReminders]].entries()) {
     const missing = current.filter(name => !applied.includes(name));
     const hasDailyTips = applied.includes(dailyTips);
     const hasLegacyReminders = applied.includes(legacyReminders);
@@ -3488,13 +3498,13 @@ test('upgrading chat and released databases applies only their missing migration
       if (applied.includes(lastActive)) await branch.query('UPDATE members SET last_active_at = 123');
       if (applied.includes(scheduleTimeZones)) await branch.query("UPDATE members SET home_time_zone = 'America/Chicago'");
       if (hasMeetupSeries) {
-        await branch.query(`INSERT INTO meetup_series(organizer_id, creation_key, creation_hash, title,
+        await branch.query(`INSERT INTO meetup_series(organizer_id, creation_key, creation_hash, title, meeting_spot,
           meetup_type, planning_time_zone, duration_minutes, first_date, anchor_wall)
-          VALUES (1, 'saved-key', 'saved-hash', 'Saved weekly meetup', 'inPerson', 'Asia/Tokyo', 30, '2026-11-02', 900)`);
+          VALUES (1, 'saved-key', 'saved-hash', 'Saved weekly meetup', 'Café, 123 Old Road', 'inPerson', 'Asia/Tokyo', 30, '2026-11-02', 900)`);
       }
       await branch.query(`
-        INSERT INTO meetups(id, title, start_date, end_date, duration_minutes, organizer_id${hasMeetupSeries ? ', series_id, series_ordinal' : ''})
-        VALUES (1, 'Existing meetup', '2026-11-02', '2026-11-02', 30, 1${hasMeetupSeries ? ', 1, 0' : ''})
+        INSERT INTO meetups(id, title, start_date, end_date, duration_minutes, organizer_id, meeting_spot${hasMeetupSeries ? ', series_id, series_ordinal' : ''})
+        VALUES (1, 'Existing meetup', '2026-11-02', '2026-11-02', 30, 1, 'Café, 123 Old Road'${hasMeetupSeries ? ', 1, 0' : ''})
       `);
       if (applied.includes(virtualMeetups)) {
         await branch.query(`
@@ -3656,6 +3666,9 @@ test('upgrading chat and released databases applies only their missing migration
         }] : []);
         assert.deepEqual(await db.query('SELECT series_id, series_ordinal FROM meetups'),
           [hasMeetupSeries ? { series_id: 1, series_ordinal: 0 } : { series_id: null, series_ordinal: null }]);
+        const location = { meeting_spot: 'Café, 123 Old Road', meeting_address: null };
+        assert.deepEqual(await db.query('SELECT meeting_spot, meeting_address FROM meetups'), [location]);
+        assert.deepEqual(await db.query('SELECT meeting_spot, meeting_address FROM meetup_series'), hasMeetupSeries ? [location] : []);
         assert.deepEqual(await db.query('PRAGMA foreign_key_check'), []);
       });
     } finally {
@@ -4827,7 +4840,7 @@ test('virtual meetup confirmation and join use one private room per proposal', a
   assert.equal((await write('/meetups', host, { ...form, meetupType: 'other' })).status, 400);
   // The proposed UTC instant falls on November 2 in the meetup's planning zone.
   const created = await write('/meetups', host, { ...form, startDate: '2026-11-02', endDate: '2026-11-02',
-    planningTimeZone: 'Asia/Tokyo', meetupType: 'virtual', meetingSpot: 'Old physical location' });
+    planningTimeZone: 'Asia/Tokyo', meetupType: 'virtual', meetingSpot: 'Old physical location', meetingAddress: '10 Park Avenue' });
   assert.equal(created.status, 201);
   const meetup = `/meetups/${created.data.id}` as const;
   const read = (cookie: Session = host) => call(meetup, { cookie });
@@ -4837,6 +4850,7 @@ test('virtual meetup confirmation and join use one private room per proposal', a
     write(`${meetup}/confirm`, cookie, { proposalVersion });
   const joinCall = (cookie?: Session, body?: unknown) => write(`${meetup}/join`, cookie, body);
   assert.equal((await read()).data.meetingSpot, null);
+  assert.equal((await read()).data.meetingAddress, null);
   assert.equal((await read()).data.planningTimeZone, 'Asia/Tokyo');
   assert.equal((await call('/meetups', { cookie: host })).data.length, 2);
   assert.equal((await joinCall()).status, 401);
@@ -4876,6 +4890,7 @@ test('virtual meetup confirmation and join use one private room per proposal', a
   assert.equal((await joinCall(host)).status, 409);
   assert.equal(tokens.length, 0);
   const editLegacy = (body: unknown) => call(legacyPath, { method: 'PATCH', cookie: host, body });
+  assert.equal((await editLegacy({ meetingAddress: '10 Park Avenue' })).status, 204);
   assert.equal((await write(`${legacyPath}/proposal`, host, { start: new Date(startTime).toISOString(), proposalVersion: 0 })).status, 204);
   assert.equal((await write(`${legacyPath}/rsvp`, peer, { answer: 'yes', proposalVersion: 1 })).status, 204);
   assert.equal((await write(`${legacyPath}/confirm`, host, { proposalVersion: 1 })).status, 204);
@@ -4888,6 +4903,7 @@ test('virtual meetup confirmation and join use one private room per proposal', a
   loseCreateResponse = false;
   assert.equal((await editLegacy({ meetupType: 'virtual', title: 'Updated title' })).status, 204);
   const converted = await legacyRead();
+  assert.equal(converted.meetingAddress, null);
   assert.deepEqual([converted.meetupType, converted.title, converted.confirmedStart, converted.rsvp, converted.proposalVersion],
     ['virtual', 'Updated title', beforeConversion.confirmedStart, 'yes', 1]);
   assert.equal((await editLegacy({ meetupType: 'inPerson', meetingSpot: 'Coffee shop' })).status, 204);
@@ -5887,7 +5903,7 @@ test('nearby suggestions follow a draft schedule and can be used to create and r
   assert.deepEqual((await call('/me/availability', { cookie: admin })).data.windows, windows);
 });
 
-test('nearby confirmation checks full Pacific date bounds and saves a trimmed optional meeting spot', async t => {
+test('nearby confirmation checks full Pacific date bounds and saves a trimmed optional location', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-29T05:00:00.000Z') });
   const { call, admin } = await fixture(t);
   const peer = (await register(call, await invite(call, admin), 'confirmation-peer')).cookie;
@@ -5916,6 +5932,7 @@ test('nearby confirmation checks full Pacific date bounds and saves a trimmed op
   assert.equal((await propose({ start, nearby: true, proposalVersion: 0 })).status, 204);
   for (const meetingSpot of [15, 'x'.repeat(201)]) {
     assert.equal((await confirm({ proposalVersion: 1, meetingSpot })).status, 400);
+    assert.equal((await confirm({ proposalVersion: 1, meetingAddress: meetingSpot })).status, 400);
   }
   const savedCoverage = async (route: MeetupPath | "/meetups") => {
     const { data } = await call(route, { cookie: peer });
@@ -5932,7 +5949,7 @@ test('nearby confirmation checks full Pacific date bounds and saves a trimmed op
   const before = (await call(path, { cookie: peer })).data;
   assert.equal(before.confirmedStart, null);
   assert.equal(before.meetingSpot, null);
-  assert.equal((await confirm({ proposalVersion: 1, meetingSpot: '  Library lobby  ' })).status, 204);
+  assert.equal((await confirm({ proposalVersion: 1, meetingSpot: '  Library lobby  ', meetingAddress: '  10 Main Street  ' })).status, 204);
   const nearbyAfterConfirmation = await call(`${path}/nearby` as const, { cookie: admin });
   assert.equal(nearbyAfterConfirmation.status, 200);
   assert.ok(nearbyAfterConfirmation.data.suggestions.some(row => row.start === start && row.impact?.replyAgain === 1));
@@ -5942,6 +5959,7 @@ test('nearby confirmation checks full Pacific date bounds and saves a trimmed op
   assert.equal(after.startDate, '2026-10-31');
   assert.equal(after.endDate, '2026-11-01');
   assert.equal(after.meetingSpot, 'Library lobby');
+  assert.equal(after.meetingAddress, '10 Main Street');
   assert.equal((await call('/meetups', { cookie: peer })).data[0].meetingSpot, 'Library lobby');
 });
 
@@ -6971,6 +6989,10 @@ test('Crew Chat attendance notices follow current Yes replies and profile visibi
   await publishAfter(30_000);
   const [returned] = await history();
   assert.ok(returned.id > id);
+  assert.equal((await call(meetup, {
+    method: 'PATCH', cookie: admin, body: { meetingSpot: 'The patio', meetingAddress: '  10 Park Avenue  ' },
+  })).status, 204);
+  assert.deepEqual(await history(), [returned]);
   await expectRefresh(async () => assert.equal((await call(meetup, {
     method: 'PATCH', cookie: admin, body: { title: 'Coffee outside' },
   })).status, 204));
@@ -7600,7 +7622,7 @@ test('chat shares a meetup by reference and preserves attachment identity across
   const { cookie: peer } = await register(call, await invite(call, admin), 'meetup-share-peer');
   const { cookie: outsider } = await register(call, await invite(call, admin), 'meetup-share-outsider');
   const meetup = await call('/meetups', { method: 'POST', cookie: admin, body: {
-    title: 'Coffee', startDate: '2099-01-01', endDate: '2099-01-01', durationMinutes: 60, meetingSpot: 'Cafe',
+    title: 'Coffee', startDate: '2099-01-01', endDate: '2099-01-01', durationMinutes: 60, meetingAddress: '  10 Park Avenue  ',
     welcomeNote: 'Look for the turquoise umbrella.',
   } });
   assert.equal(meetup.status, 201);
@@ -7616,6 +7638,9 @@ test('chat shares a meetup by reference and preserves attachment identity across
   assert.equal((await share(meetup.data.id + 1, 'missing')).status, 400);
   assert.equal((await share('invalid', 'invalid')).status, 400);
   assert.deepEqual((await call('/chat/dm/1/messages', { cookie: peer })).data, [sent.data]);
+  const shared = required((await call('/meetups', { cookie: peer })).data.find(row => row.id === sent.data.meetupId));
+  assert.equal(shared.meetingSpot, null);
+  assert.equal(shared.meetingAddress, '10 Park Avenue');
   assert.deepEqual((await call('/chat/dm/1/messages', { cookie: outsider })).data, []);
   const reply = await call('/chat/dm/1/messages', { method: 'POST', cookie: peer, body: {
     body: 'See you there', replyToId: sent.data.id, clientId: 'meetup-reply',

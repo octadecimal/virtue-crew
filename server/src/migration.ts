@@ -1410,3 +1410,15 @@ export class ChatQuickInvites1760000000036 implements MigrationInterface {
     await db.query('ALTER TABLE chat_messages DROP COLUMN shared_spontaneous_id');
   }
 }
+
+export class MeetupLocationAddress1760000000042 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE meetups ADD COLUMN meeting_address TEXT');
+    await db.query('ALTER TABLE meetup_series ADD COLUMN meeting_address TEXT');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE meetup_series DROP COLUMN meeting_address');
+    await db.query('ALTER TABLE meetups DROP COLUMN meeting_address');
+  }
+}
