@@ -2698,7 +2698,7 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
       }
     }
   };
-  await expectTotals(0, 0, 0);
+  await expectTotals(1, 0, 0);
   const totalCells = totals.last().getByRole('listitem');
   const [yesTotal, maybeTotal, noTotal] = await Promise.all([0, 1, 2].map(index => boundingBox(totalCells.nth(index))));
   const organizerCardBounds = await boundingBox(organizerCards.last());
@@ -2727,7 +2727,7 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   const buttonBounds = [];
   for (const label of choices) {
     const button = option(1, label);
-    await expect(button).toHaveText('0');
+    await expect(button).toHaveText(label === 'Yes' ? '1' : '0');
     const bounds = await boundingBox(button);
     expect(bounds.y).toBeGreaterThanOrEqual(cardLinkBounds.y + cardLinkBounds.height);
     buttonBounds.push(bounds);
@@ -2762,20 +2762,20 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
     await expect(member).toHaveURL(`${origin}/chat`);
   };
   await expectReply(null);
-  await expectMemberTotals(0, 0, 0);
+  await expectMemberTotals(1, 0, 0);
   await using otherMember = await appBrowser.newContext();
   await createViewer(context, otherMember, origin, 'chat-rsvp-other');
   for (const answer of ['no', null]) {
     await expect(await otherMember.request.post(`${api}/meetups/${id}/rsvp`, {
       data: { answer, proposalVersion: 1 },
     })).toBeOK();
-    await expectMemberTotals(0, 0, answer === 'no' ? 1 : 0);
+    await expectMemberTotals(1, 0, answer === 'no' ? 1 : 0);
     await expectReply(null);
   }
   await option(0, 'Yes').click();
   await expectReply('Yes');
-  await expectTotals(1, 0, 0);
-  await expectMemberTotals(1, 0, 0);
+  await expectTotals(2, 0, 0);
+  await expectMemberTotals(2, 0, 0);
   const toast = member.locator('.save-toast');
   await expect(toast.getByRole('status')).toHaveText('You’re going.');
   await toast.getByRole('button', { name: 'Dismiss notification' }).click();
@@ -2817,34 +2817,34 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
 
   await option(1, 'Maybe').click();
   await expectReply('Maybe');
-  await expectTotals(0, 1, 0);
-  await expectMemberTotals(0, 1, 0);
+  await expectTotals(1, 1, 0);
+  await expectMemberTotals(1, 1, 0);
   await expect(toast.getByRole('status')).toHaveText('You might go.');
   await option(0, 'No').click();
   await expectReply('No');
-  await expectTotals(0, 0, 1);
-  await expectMemberTotals(0, 0, 1);
+  await expectTotals(1, 0, 1);
+  await expectMemberTotals(1, 0, 1);
   await expect(toast.getByRole('status')).toHaveText('You’re not going.');
   await option(1, 'No').click();
   await expectReply(null);
-  await expectTotals(0, 0, 0);
-  await expectMemberTotals(0, 0, 0);
+  await expectTotals(1, 0, 0);
+  await expectMemberTotals(1, 0, 0);
   await expect(toast.getByRole('status')).toHaveText('Reply cleared.');
   await expect(history.getByText('Reply cleared.', { exact: true })).toHaveCount(0);
 
   await expect(await context.request.post(`${api}/meetups/${id}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
   await expect(cards.last()).toContainText('Confirmed');
   await expectReply(null);
-  await expectTotals(0, 0, 0);
+  await expectTotals(1, 0, 0);
   await option(0, 'Maybe').click();
   await expectReply('Maybe');
-  await expectTotals(0, 1, 0);
-  await expectMemberTotals(0, 1, 0);
+  await expectTotals(1, 1, 0);
+  await expectMemberTotals(1, 1, 0);
   await details.getByRole('button', { name: 'No', exact: true }).click();
-  await expectMemberTotals(0, 0, 1);
+  await expectMemberTotals(1, 0, 1);
   await expectReply('No');
   await details.getByRole('button', { name: 'Maybe', exact: true }).click();
-  await expectMemberTotals(0, 1, 0);
+  await expectMemberTotals(1, 1, 0);
   await expectReply('Maybe');
   await cards.last().click();
   await expect(member).toHaveURL(`${origin}/meetups/${id}`);
@@ -2853,7 +2853,7 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   await expect(maybeReply).toHaveAttribute('aria-pressed', 'true');
   await maybeReply.click();
   await expect(maybeReply).toHaveAttribute('aria-pressed', 'false');
-  await expectTotals(0, 0, 0);
+  await expectTotals(1, 0, 0);
 
   const startTime = Date.parse(start);
   await member.clock.install({ time: new Date(startTime - 60_000) });
@@ -11597,6 +11597,17 @@ app('quick invites share from chat and invite details and respect live access an
   await expect(picker).toBeHidden();
   const shared = await (await sharer.request.get(crewMessages)).json();
   expect(shared.filter((message: { quickInviteId?: number }) => message.quickInviteId === quickInviteId)).toHaveLength(1);
+  await page.goto(`${origin}/chat`);
+  const organizerCard = page.locator('.chat-meetup-card').filter({
+    has: page.getByRole('link', { name: 'Coffee now', exact: true }),
+  });
+  const organizerInterest = organizerCard.locator('.rsvp-options .rsvp-count');
+  await expect(organizerInterest).toHaveText('Interested: 1');
+  await expect(organizerInterest).toHaveAccessibleName('Interested');
+  await expect(organizerInterest.locator('svg')).toHaveCSS('width', '18px');
+  await expect(organizerInterest.locator('svg')).toHaveCSS('color', 'rgb(143, 215, 163)');
+  await expect(organizerInterest).toHaveCSS('gap', '3.5px');
+  await expect(organizerCard.getByRole('button')).toHaveCount(0);
 
   const inviteFeed = `${api}/spontaneous`;
   const failInviteFeed = (route: Route) => route.fulfill({ status: 503, json: { message: 'Could not load quick invites.' } });
@@ -11612,19 +11623,27 @@ app('quick invites share from chat and invite details and respect live access an
   await expect(card).toContainText('Quick invite');
   await expect(card).not.toContainText(/interested crew|\d interested/i);
   const interest = card.getByRole('button', { name: 'I’m interested' });
+  const interestCount = interest.locator('.text-xs.tabular-nums');
+  await expect(interestCount).toHaveText('1');
   await expect(interest).toHaveAttribute('aria-pressed', 'false');
   await expect(interest.locator('svg')).toHaveCount(0);
   const unselected = await boundingBox(interest);
   expect(unselected.width).toBe((await boundingBox(cardLink)).width);
   await interest.click();
   await expect(interest).toHaveAttribute('aria-pressed', 'true');
+  await expect(interestCount).toHaveText('2');
   await expect(interest).toBeEnabled();
   await expect(interest.locator('svg')).toBeVisible();
+  await page.reload();
+  await expect(organizerInterest).toHaveText('Interested: 2');
   const selected = await boundingBox(interest);
   expect(selected.width).toBe(unselected.width);
   expect(selected.height).toBe(unselected.height);
   await interest.click();
   await expect(interest).toHaveAttribute('aria-pressed', 'false');
+  await expect(interestCount).toHaveText('1');
+  await page.reload();
+  await expect(organizerInterest).toHaveText('Interested: 1');
   const block = (method: string) => viewer.request.fetch(`${api}/me/blocks/1`, { method, data: { ownerId: viewerId } });
   await expect(await block('PUT')).toBeOK();
   await expect(card).toHaveText('Quick invite unavailable');

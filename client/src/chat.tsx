@@ -1744,7 +1744,9 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
   if (!meetup) return <div className="chat-meetup-card">{loading ? 'Loading meetup…' : 'Meetup unavailable'}</div>;
   const upcoming = !meetupHistoryStatus(meetup, now);
   const canReply = canReplyToMeetup(meetup, viewerId, now);
-  const tally = upcoming && meetup.organizerId === viewerId && meetup.rsvpTally;
+  const tally = upcoming ? meetup.rsvpTally && {
+    ...meetup.rsvpTally, canMakeIt: meetup.rsvpTally.canMakeIt + 1,
+  } : undefined;
   return (
     <div className="chat-meetup-card">
       <Link to={`/meetups/${meetup.id}`} className="group flex items-start gap-2" aria-label={meetup.title} aria-describedby={details}>
@@ -1759,10 +1761,10 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
         </div>
       </Link>
       {canReply && <div className="mt-2 border-t border-border pt-1">
-        <RsvpControls meetup={meetup} resource={resource} compact pending={replyPending} tally={meetup.rsvpTally}
+        <RsvpControls meetup={meetup} resource={resource} compact pending={replyPending} tally={tally}
           onSaved={answer => showSaveSuccess(answer === null ? 'Reply cleared.' : chatRsvpMessages[answer])} />
       </div>}
-      {tally && <div className="mt-2 border-t border-border">
+      {tally && meetup.organizerId === viewerId && <div className="mt-2 border-t border-border">
         <RsvpTotals title={meetup.title} tally={tally} />
       </div>}
     </div>
@@ -1776,6 +1778,7 @@ function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
   const action = useAction(reply);
   const details = useId();
   if (!invite) return <div className="chat-meetup-card">{loading ? 'Loading quick invite…' : 'Quick invite unavailable'}</div>;
+  const interestCount = invite.interestCount + 1;
   return <div className="chat-meetup-card">
     <Link to={`${quickInvitePath}/${invite.id}`} className="group flex items-start gap-2" aria-label={invite.title} aria-describedby={details}>
       <Zap size={18} className="shrink-0" aria-hidden="true" />
@@ -1788,25 +1791,32 @@ function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
         </div>
       </div>
     </Link>
-    {!invite.isOrganizer && <div className="mt-2 border-t border-border pt-1">
-      <Button variant="rsvp-option" className="rsvp-yes quick-invite-interest" aria-pressed={invite.interested}
-        disabled={refreshing || action.pending} pending={action.pending}
-        onClick={() => void action.run(async () => {
-          try {
-            await api(`${quickInviteEndpoint}/${invite.id}/interest`, { method: invite.interested ? 'DELETE' : 'PUT' });
-            refresh();
-            showSaveSuccess(invite.interested ? 'Interest withdrawn.' : 'Interest saved.');
-          } catch (error) {
-            const { status } = requestError(error);
-            if (status === 404 || status === 409) refresh();
-            throw error;
-          }
-        })}>
-        <span className="size-3.5 shrink-0" aria-hidden="true">{invite.interested && <Check size={14} />}</span>
-        I’m interested
-      </Button>
-      <Feedback action={action} className={`mt-0 ${action.error ? '' : 'sr-only'}`} />
-    </div>}
+    <div className="mt-2 border-t border-border pt-1">
+      {invite.isOrganizer ? <ul className="rsvp-options" role="list">
+        <li className="rsvp-count rsvp-yes" title="Interested">
+          <Check size={18} aria-hidden="true" /><span className="sr-only">Interested: </span>{interestCount}
+        </li>
+      </ul> : <>
+        <Button variant="rsvp-option" className="rsvp-yes quick-invite-interest" aria-pressed={invite.interested}
+          disabled={refreshing || action.pending} pending={action.pending}
+          onClick={() => void action.run(async () => {
+            try {
+              await api(`${quickInviteEndpoint}/${invite.id}/interest`, { method: invite.interested ? 'DELETE' : 'PUT' });
+              refresh();
+              showSaveSuccess(invite.interested ? 'Interest withdrawn.' : 'Interest saved.');
+            } catch (error) {
+              const { status } = requestError(error);
+              if (status === 404 || status === 409) refresh();
+              throw error;
+            }
+          })}>
+          <span className="size-3.5 shrink-0" aria-hidden="true">{invite.interested && <Check size={14} />}</span>
+          I’m interested
+          <span className="text-xs tabular-nums">{interestCount}</span>
+        </Button>
+        <Feedback action={action} className={`mt-0 ${action.error ? '' : 'sr-only'}`} />
+      </>}
+    </div>
   </div>;
 }
 
