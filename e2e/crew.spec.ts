@@ -11568,6 +11568,7 @@ app('quick invites share from chat and invite details and respect live access an
   await expect(interest).toHaveAttribute('aria-pressed', 'false');
   await expect(interest.locator('svg')).toHaveCount(0);
   const unselected = await boundingBox(interest);
+  expect(unselected.width).toBe((await boundingBox(cardLink)).width);
   await interest.click();
   await expect(interest).toHaveAttribute('aria-pressed', 'true');
   await expect(interest).toBeEnabled();

@@ -1423,10 +1423,6 @@
     @apply h-[28px] min-h-[28px] w-full min-w-0 gap-1;
   }
 
-  .chat-meetup-card .quick-invite-interest {
-    @apply w-fit max-w-full px-2;
-  }
-
   .quick-invite-interest[aria-pressed="true"] > .pending-spinner {
     @apply text-background;
   }
