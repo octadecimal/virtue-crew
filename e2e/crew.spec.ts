@@ -779,6 +779,8 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
   await expect(page.getByRole('link', { name: 'Browse meetups' })).toBeVisible();
   await expect(page.getByRole('complementary', { name: 'Your plans and reminders' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Ideas gaining interest' })).toHaveCount(0);
+  expect((await boundingBox(page.getByRole('region', { name: 'Around the crew' }))).width)
+    .toBeCloseTo((await boundingBox(next)).width, 0);
   await expectQuickActions('row');
   await page.getByRole('link', { name: 'Plan a meetup' }).click();
   await expect(page).toHaveURL(`${origin}/meetups/new`);
@@ -838,6 +840,43 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
   await next.getByRole('link', { name: 'View meetup' }).click();
   await expect(page).toHaveURL(`${origin}/meetups/${id}`);
   await expect(nav.getByRole('link', { name: 'Meetups', exact: true })).toHaveAttribute('aria-current', 'page');
+});
+
+app('Home summarizes coming plans and wraps the hero on narrow screens', async ({ page, app }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const now = Date.now();
+  const title = 'A long meetup title ' + 'forTheWholeCrew'.repeat(5);
+  const plans = Array.from({ length: 4 }, (_, index) => ({
+    id: index + 1, title: index === 0 ? title : `Upcoming plan ${index + 1}`,
+    start: now + (index + 1) * 86_400_000, confirmed: 1,
+    startDate: '2026-12-06', endDate: '2026-12-06',
+    meetingSpot: 'A long meeting location ' + 'nearTheLibrary'.repeat(5), meetupType: 'inPerson',
+  }));
+  await page.route('**/api/home', route => route.fulfill({ json: {
+    feed: [], upcoming: plans, invitation: null, comingUp: plans,
+    attention: [], reminders: [], awaitingReply: [], ideasGainingInterest: [],
+  } }));
+  await page.goto(app.origin);
+  const comingUp = page.getByRole('region', { name: 'Coming up' });
+  await expect(comingUp.getByRole('listitem')).toHaveCount(3);
+  await expect(comingUp.getByRole('listitem').getByRole('link')).toHaveText([
+    new RegExp(`^${title}`), /^Upcoming plan 2/, /^Upcoming plan 3/,
+  ]);
+  const all = comingUp.getByRole('link', { name: 'View all meetups' });
+  await expect(all).toHaveAttribute('href', '/meetups');
+  expect((await boundingBox(all)).height).toBeGreaterThanOrEqual(44);
+  await page.setViewportSize({ width: 320, height: 740 });
+  const hero = page.getByRole('region', { name: 'Your next meetup' });
+  const action = await boundingBox(hero.getByRole('link', { name: 'View meetup' }));
+  const titleBox = await boundingBox(hero.getByRole('heading', { name: title }));
+  expect(action.y).toBeGreaterThan(titleBox.y + titleBox.height);
+  expect(action.width).toBeCloseTo(titleBox.width, 0);
+  expect(action.height).toBeGreaterThanOrEqual(44);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await expect(all).toHaveCount(0);
+  await comingUp.locator('summary').press('Enter');
+  await expect(all).toBeVisible();
+  expect((await boundingBox(all)).height).toBeGreaterThanOrEqual(44);
 });
 
 app('Home refreshes time-limited cards without leaving the page', async ({ page, app }) => {
@@ -915,6 +954,18 @@ app('Home surfaces replies and ranked ideas around the full responsive feed', as
   expect((await boundingBox(ideas)).y).toBeGreaterThan((await boundingBox(forYou)).y);
   const desktopFeed = await feedItems.getByRole('link').allTextContents();
   expect(desktopFeed.length).toBeGreaterThanOrEqual(4);
+  for (const width of [1024, 760]) {
+    await viewer.setViewportSize({ width, height: 800 });
+    const feedHeading = await boundingBox(feed.getByRole('heading', { name: 'Around the crew' }));
+    const sidebarHeading = await boundingBox(forYou.getByRole('heading', { name: 'For you' }));
+    expect(Math.abs(sidebarHeading.y - feedHeading.y)).toBeLessThanOrEqual(1);
+    const firstFeedPanel = await boundingBox(feed.locator('.panel').first());
+    const sidebarPanel = await boundingBox(forYou.locator('.panel'));
+    expect(Math.abs(sidebarPanel.y - firstFeedPanel.y)).toBeLessThanOrEqual(1);
+    const feedLink = await boundingBox(feedItems.first().getByRole('link'));
+    expect(feedLink.height).toBeCloseTo(firstFeedPanel.height, 0);
+    expect(feedLink.width).toBeCloseTo(firstFeedPanel.width, 0);
+  }
 
   await viewer.setViewportSize({ width: 320, height: 740 });
   await viewer.reload();

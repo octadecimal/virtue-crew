@@ -28,7 +28,7 @@ const quickActions = [
 ];
 
 const itemLink = 'text-link font-semibold decoration-transparent hover:decoration-current focus-visible:decoration-current';
-const cardLink = `${itemLink} block min-h-[44px] py-2 [overflow-wrap:anywhere]`;
+const cardLink = `${itemLink} block min-h-[44px] py-2.5 text-sm leading-snug [overflow-wrap:anywhere]`;
 const desktopLayout = window.matchMedia('(min-width: 760px)');
 
 function subscribeToLayout(update: () => void) {
@@ -45,7 +45,7 @@ function MeetupTime({ meetup }: { meetup: HomeMeetup }) {
 
 function ActivityRow({ item }: { item: HomeActivity }) {
   const [label, Icon] = activityLabels[item.kind];
-  return <li className="panel flex min-w-0 items-start gap-3 break-words">
+  return <li className="min-w-0"><Link to={item.href} className="panel flex min-w-0 items-start gap-3 break-words hover:border-primary/30">
     <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
       <Icon size={18} aria-hidden="true" />
     </span>
@@ -56,16 +56,16 @@ function ActivityRow({ item }: { item: HomeActivity }) {
           {localTimestamp(item.createdAt, { showZone: false })}
         </time>
       </p>
-      <Link to={item.href} className={`${itemLink} mt-1 block text-sm leading-snug`}>{item.title}</Link>
+      <p className={`${itemLink} mt-1 block text-sm leading-snug`}>{item.title}</p>
       {item.detail && <p className="hint mt-1 leading-relaxed">{item.kind === 'attendance' ? `${item.detail} said yes` : item.detail}</p>}
     </div>
-  </li>;
+  </Link></li>;
 }
 
 function MeetupRows({ meetups }: { meetups: HomeMeetup[] }) {
   return <ul className="divide-y divide-border/60">{meetups.map(meetup => <li key={meetup.id}>
     <Link to={`/meetups/${meetup.id}`} className={`${cardLink} flex items-center justify-between gap-2`}>
-      <span>{meetup.title}<span className="hint mt-0.5 block font-normal"><MeetupTime meetup={meetup} /></span></span>
+      <span className="min-w-0">{meetup.title}<span className="hint mt-0.5 block font-normal"><MeetupTime meetup={meetup} /></span></span>
       <ChevronRight size={16} className="shrink-0 text-muted" aria-hidden="true" />
     </Link>
   </li>)}</ul>;
@@ -119,17 +119,20 @@ export function Home() {
   const reminders = data?.reminders ?? [];
   const feed = data?.feed ?? [];
   const forYou = (awaitingReply.length > 0 || comingUp.length > 0 || reminders.length > 0 || unread > 0) &&
-    <section className="panel" aria-labelledby="home-for-you">
-      <h2 id="home-for-you" className="mb-2">For you</h2>
-      <div className="divide-y divide-border [&>section+section]:mt-1">
-        {awaitingReply.length > 0 && <section className="rounded-lg bg-primary/[0.06] px-3 pt-3" aria-labelledby="home-replies">
-          <h3 id="home-replies" className="flex items-center gap-2 text-primary">
+    <section className="min-w-0" aria-labelledby="home-for-you">
+      <h2 id="home-for-you" className="mb-3">For you</h2>
+      <div className="panel divide-y divide-border/60 [&>section+section]:pt-3 [&>section:not(:last-child)]:pb-3">
+        {awaitingReply.length > 0 && <section aria-labelledby="home-replies">
+          <h3 id="home-replies" className="mb-1 flex items-center gap-2 text-primary">
             <CircleCheck size={16} className="shrink-0" aria-hidden="true" /> Awaiting your reply
           </h3>
           <MeetupRows meetups={awaitingReply} />
         </section>}
         {comingUp.length > 0 && <HomeDisclosure id="home-coming-up" title="Coming up" desktop={desktop}>
-          <MeetupRows meetups={comingUp} />
+          <MeetupRows meetups={comingUp.slice(0, 3)} />
+          {comingUp.length > 3 && <Link to="/meetups" className={`${cardLink} flex items-center gap-1 border-t border-border/60`}>
+            View all meetups <ChevronRight size={16} className="shrink-0" aria-hidden="true" />
+          </Link>}
         </HomeDisclosure>}
         {(reminders.length > 0 || unread > 0) && <HomeDisclosure id="home-reminders" title="Reminders & chat" desktop={desktop}>
           <ul className="divide-y divide-border/60">
@@ -144,20 +147,20 @@ export function Home() {
         </HomeDisclosure>}
       </div>
     </section>;
-  const ideasCard = ideas.length > 0 && <section className="panel" aria-labelledby="home-ideas">
-    <h2 id="home-ideas" className="flex items-center gap-2">
-      <Lightbulb size={18} className="shrink-0 text-primary" aria-hidden="true" /> Ideas gaining interest
-    </h2>
-    <ul className="mt-2 divide-y divide-border/60">
-      {ideas.map(idea => <li key={idea.id}>
-        <Link to={`${activityIdeasPath}/${idea.id}`} className={cardLink}>
-          {idea.title}<span className="hint mt-0.5 block font-normal">{idea.interestCount} interested</span>
-        </Link>
-      </li>)}
-    </ul>
-    <Link to={activityIdeasPath} className={`${cardLink} flex items-center gap-1 border-t border-border text-sm`}>
-      Browse activity ideas <ChevronRight size={16} className="shrink-0" aria-hidden="true" />
-    </Link>
+  const ideasCard = ideas.length > 0 && <section className="min-w-0" aria-labelledby="home-ideas">
+    <h2 id="home-ideas" className="mb-3">Ideas gaining interest</h2>
+    <div className="panel">
+      <ul className="divide-y divide-border/60">
+        {ideas.map(idea => <li key={idea.id}>
+          <Link to={`${activityIdeasPath}/${idea.id}`} className={cardLink}>
+            {idea.title}<span className="hint mt-0.5 block font-normal">{idea.interestCount} interested</span>
+          </Link>
+        </li>)}
+      </ul>
+      <Link to={activityIdeasPath} className={`${cardLink} flex items-center gap-1 border-t border-border/60`}>
+        Browse activity ideas <ChevronRight size={16} className="shrink-0" aria-hidden="true" />
+      </Link>
+    </div>
   </section>;
   return <>
     <Intro title="Home" summary="Good to see you. Here’s what’s happening around the crew." />
@@ -169,13 +172,13 @@ export function Home() {
         <CalendarDays size={16} aria-hidden="true" />
         {data.upcoming.length || !next ? 'Your next meetup' : 'You’re invited'}
       </h2>
-      {next ? <div className="mt-3 flex flex-wrap items-center justify-between gap-4">
-        <div className="min-w-0 break-words">
+      {next ? <div className="mt-3 flex flex-col gap-4 min-[561px]:flex-row min-[561px]:items-center min-[561px]:justify-between">
+        <div className="min-w-0 [overflow-wrap:anywhere]">
           <h3 className="text-lg font-semibold leading-snug tracking-tight">{next.title}</h3>
           <p className="mt-1 text-sm"><MeetupTime meetup={next} /></p>
           <p className="hint mt-1">{next.meetupType === 'virtual' ? 'Online' : next.meetingSpot ?? 'Meeting spot to be decided'}</p>
         </div>
-        <Link to={`/meetups/${next.id}`} className="button primary">View meetup</Link>
+        <Link to={`/meetups/${next.id}`} className="button primary shrink-0 min-[561px]:w-auto">View meetup</Link>
       </div> : <p className="hint mt-2">No upcoming meetups yet. You can make the next plan.</p>}
     </section>}
     <div className="mb-8 grid grid-cols-3 gap-3">
@@ -189,7 +192,7 @@ export function Home() {
       <h2 id="home-attention" className="mb-3">Changes to your plans</h2>
       <ul className="grid gap-2">{data.attention.map(item => <ActivityRow key={item.key} item={item} />)}</ul>
     </section>}
-    <div className="grid items-start gap-6 min-[760px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+    <div className={`grid items-start gap-6 ${forYou || ideasCard ? 'min-[760px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : ''}`}>
       {!desktop && forYou}
       <section className="min-w-0" aria-labelledby="home-feed">
         <h2 id="home-feed" className="mb-3">Around the crew</h2>
@@ -207,7 +210,7 @@ export function Home() {
         </div>}
         {!desktop && feed.length === 0 && ideasCard && <div className="mt-6">{ideasCard}</div>}
       </section>
-      {desktop && (forYou || ideasCard) && <aside className="grid min-w-0 gap-4" aria-label="Your plans and reminders">
+      {desktop && (forYou || ideasCard) && <aside className="grid min-w-0 gap-6" aria-label="Your plans and reminders">
         {forYou}{ideasCard}
       </aside>}
     </div>
