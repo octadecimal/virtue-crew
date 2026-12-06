@@ -8325,7 +8325,31 @@ app('signed-in members can read and dismiss the header changelog on desktop and 
     expect(versionBox.x - brandBox.x - brandBox.width).toBeGreaterThanOrEqual(0);
     expect(versionBox.x - brandBox.x - brandBox.width).toBeLessThan(12);
     expect(versionBox.x + versionBox.width).toBeLessThan(taglineBox.x);
-    expect(Math.abs(versionBox.y + versionBox.height / 2 - brandBox.y - brandBox.height / 2)).toBeLessThan(2);
+    if (width > 1200) {
+      const baselines = await page.locator('.topbar').evaluate(header => {
+        const brand = header.querySelector('.brand')!;
+        const text = Array.from(brand.childNodes).find(node => node.nodeType === Node.TEXT_NODE)!;
+        const label = document.createElement('span');
+        text.replaceWith(label);
+        label.append(text);
+        const elements = [label, header.querySelector('.header-version')!,
+          header.querySelector('.primary-nav a > span')!, header.querySelector('.tagline')!];
+        const positions = elements.map(element => {
+          const marker = document.createElement('span');
+          marker.style.cssText = 'display: inline-block; width: 0; height: 0';
+          element.append(marker);
+          const baseline = marker.getBoundingClientRect().top;
+          marker.remove();
+          return baseline;
+        });
+        label.replaceWith(text);
+        return positions;
+      });
+      expect(Math.max(...baselines) - Math.min(...baselines)).toBeLessThan(2);
+      expect(versionBox.height).toBeGreaterThanOrEqual(42);
+    } else {
+      expect(Math.abs(versionBox.y + versionBox.height / 2 - brandBox.y - brandBox.height / 2)).toBeLessThan(2);
+    }
     expect(taglineBox.x + taglineBox.width).toBeLessThanOrEqual(width);
   }
 
