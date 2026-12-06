@@ -10685,6 +10685,9 @@ app('shared meetup photos require consent and support crew viewing, retries, rep
   await expect(gallery.getByText('Uploads closed')).toBeVisible();
   await expect(add).toHaveCount(0);
   await expect(trigger).toBeVisible();
+  const organizerGallery = organizer.getByRole('region', { name: 'Meetup photos' });
+  const organizerPhotos = organizerGallery.getByRole('button', { name: /View photo/ });
+  await expect(organizerPhotos).toHaveCount(2);
   await secondPhoto.click();
   await viewer.getByRole('button', { name: 'Remove photo' }).click();
   const ownRemoval = uploader.getByRole('alertdialog', { name: 'Remove your photo?' });
@@ -10696,7 +10699,7 @@ app('shared meetup photos require consent and support crew viewing, retries, rep
   await expect(viewer).toHaveCount(0);
   await expect(secondPhoto).toHaveCount(0);
 
-  const organizerGallery = organizer.getByRole('region', { name: 'Meetup photos' });
+  await expect(organizerPhotos).toHaveCount(1);
   await expect(organizerGallery.getByRole('button', { name: 'Remove photo' })).toHaveCount(0);
   await organizerGallery.getByRole('button', { name: 'Report', exact: true }).click();
   const report = organizer.getByRole('dialog', { name: 'Report photo' });
