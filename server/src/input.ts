@@ -29,6 +29,10 @@ export function optionalDescription(value: unknown) {
   return value == null ? null : trimmed(value, 'Description', meetupDescriptionMaxLength, 0) || null;
 }
 
+export function optionalLocation(value: unknown, label: 'Location name' | 'Location address') {
+  return value == null ? null : trimmed(value, label, 200, 0) || null;
+}
+
 export function username(value: unknown) {
   const name = trimmed(value, 'Username', 32, 3);
   if (!/^[a-zA-Z0-9_-]+$/.test(name)) {

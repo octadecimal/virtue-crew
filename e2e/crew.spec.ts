@@ -11840,7 +11840,7 @@ async function expectQuickInviteCalendar(card: Locator, { title, location, url, 
   expect(file.suggestedFilename()).toBe('meetup.ics');
   const ics = (await readFile(await file.path(), 'utf8')).replace(/\r\n /g, '').split('\r\n');
   expect(ics).toEqual(expect.arrayContaining([
-    `SUMMARY:${title}`, `LOCATION:${location}`, `URL:${url}`, `DESCRIPTION:${url}`, `DTSTART:${start}`, `DTEND:${end}`,
+    `SUMMARY:${title}`, `LOCATION:${location.replaceAll(',', '\\,')}`, `URL:${url}`, `DESCRIPTION:${url}`, `DTSTART:${start}`, `DTEND:${end}`,
   ]));
 }
 
@@ -11870,7 +11870,8 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
     return new Date(local.getTime() - local.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
   });
   await page.getByLabel('Start time').fill(start);
-  await page.getByLabel('Location').fill('Corner Cafe');
+  await page.getByLabel('Location name', { exact: true }).fill('Corner Cafe');
+  await page.getByLabel('Location address', { exact: true }).fill('10 Park Avenue');
   await page.getByRole('button', { name: 'Post invitation' }).click();
   const title = page.getByRole('heading', { name: 'Coffee in an hour?' });
   await expect(title).toBeVisible();
@@ -11906,9 +11907,11 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
   }
   await expect(details.getByText('Start time', { exact: true })).toBeVisible();
   await expect(details.getByText('Corner Cafe')).toBeVisible();
+  await expect(details.getByRole('link', { name: '10 Park Avenue' })).toHaveAttribute('href',
+    'https://www.google.com/maps/search/?api=1&query=10%20Park%20Avenue');
   await page.setViewportSize({ width: 320, height: 844 });
   await expectQuickInviteCalendar(details, {
-    title: 'Coffee in an hour?', location: 'Corner Cafe', url: invitation,
+    title: 'Coffee in an hour?', location: 'Corner Cafe, 10 Park Avenue', url: invitation,
     startsAt: Date.parse((await details.locator('time').getAttribute('datetime'))!),
   });
   await expect(details.getByText(/reserves one hour/i)).toBeVisible();
@@ -12000,15 +12003,19 @@ app('quick invites offer the shared virtual call controls', async ({ app, page }
   const options = page.getByRole('group', { name: 'Meetup Type' });
   const inPerson = options.getByRole('radio', { name: 'In Person' });
   const virtual = options.getByRole('radio', { name: 'Virtual' });
-  const location = page.getByLabel('Location');
+  const location = page.getByLabel('Location name', { exact: true });
+  const address = page.getByLabel('Location address', { exact: true });
   await expect(inPerson).toBeChecked();
   await location.fill('Cafe');
+  await address.fill('10 Park Avenue');
   await inPerson.focus();
   await inPerson.press('ArrowRight');
   await expect(virtual).toBeChecked();
   await expect(location).toHaveCount(0);
+  await expect(address).toHaveCount(0);
   await virtual.press('ArrowLeft');
   await expect(location).toHaveValue('');
+  await expect(address).toHaveValue('');
   await inPerson.press('ArrowRight');
   await expect(page.getByText(/15 minutes before/)).toBeVisible();
   await page.getByLabel('Invitation').fill('Quick video call');
@@ -12027,7 +12034,7 @@ app('quick invites offer the shared virtual call controls', async ({ app, page }
   } }));
   await page.getByRole('button', { name: 'Post invitation' }).click();
   await expect(page.getByRole('heading', { name: 'Quick video call' })).toBeVisible();
-  expect(posted).toMatchObject({ meetupType: 'virtual', location: null });
+  expect(posted).toMatchObject({ meetupType: 'virtual', location: null, locationAddress: null });
   await expectQuickInviteCalendar(page.getByRole('region', { name: 'Invitation details' }), {
     title: 'Quick video call', location: 'Virtual', url: `${app.origin}/meetups/anyone-free/25`,
     startsAt: Date.parse('2026-12-06T07:35:00Z'),
@@ -12036,7 +12043,8 @@ app('quick invites offer the shared virtual call controls', async ({ app, page }
   const dialog = page.getByRole('dialog', { name: 'Edit quick invite' });
   await expect(dialog.getByLabel('Start time')).toHaveValue('2026-12-05T23:35');
   await expect(dialog.getByRole('radio', { name: 'Virtual' })).toBeChecked();
-  await expect(dialog.getByLabel('Location')).toHaveCount(0);
+  await expect(dialog.getByLabel('Location name', { exact: true })).toHaveCount(0);
+  await expect(dialog.getByLabel('Location address', { exact: true })).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   const join = page.getByRole('button', { name: 'Join video call' });
   await expect(join).toBeEnabled();
@@ -12057,7 +12065,7 @@ app('editing a quick invite updates a shared card and retains interest', async (
   await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
   const viewer = await appBrowser.newPage();
   await createViewer(page, viewer, origin, 'edit-quick-guest', 'Edit Quick Guest');
-  const original = { title: 'Coffee in the park', startsAt: Date.now() + 3_600_000, location: 'The park' };
+  const original = { title: 'Coffee in the park', startsAt: Date.now() + 3_600_000, location: 'The park', locationAddress: '10 Park Avenue' };
   const created = await page.request.post(`${api}/spontaneous`, { data: { clientId: 'edit-quick', ...original } });
   await expect(created).toBeOK();
   const { id } = await created.json();
@@ -12075,9 +12083,11 @@ app('editing a quick invite updates a shared card and retains interest', async (
   const dialog = page.getByRole('dialog', { name: 'Edit quick invite' });
   const title = dialog.getByLabel('Invitation', { exact: true });
   const start = dialog.getByLabel('Start time', { exact: true });
-  const location = dialog.getByLabel('Location');
+  const location = dialog.getByLabel('Location name', { exact: true });
+  const address = dialog.getByLabel('Location address', { exact: true });
   await expect(title).toHaveValue(original.title);
   await expect(location).toHaveValue(original.location);
+  await expect(address).toHaveValue(original.locationAddress);
   await expectKeyboardDialog(page, dialog, location);
   const movedTo = await page.evaluate(() => {
     const local = new Date(Date.now() + 7_200_000);
@@ -12086,6 +12096,7 @@ app('editing a quick invite updates a shared card and retains interest', async (
   await title.fill('Coffee at the library');
   await start.fill(movedTo);
   await location.fill('Main Library');
+  await address.fill('12 Park Avenue');
   const saved = page.waitForResponse(response => response.url() === `${api}/spontaneous/${id}` && response.request().method() === 'PATCH');
   await dialog.getByRole('button', { name: 'Save changes' }).click();
   const response = await saved;
@@ -12099,21 +12110,22 @@ app('editing a quick invite updates a shared card and retains interest', async (
   await expect(page.getByText('1 interested', { exact: true })).toBeVisible();
   await expect(card.getByRole('link', { name: 'Coffee at the library' })).toBeVisible();
   await expect(card.getByText('Main Library')).toBeVisible();
+  await expect(card.getByText('12 Park Avenue')).toBeVisible();
   await expect(card.locator('time')).toHaveAttribute('datetime', new Date(updated.startsAt).toISOString());
   await expect(card.getByRole('button', { name: 'I’m interested', pressed: true })).toBeVisible();
 
   await edit.click();
   await title.fill('Unsaved change');
   await expect(await page.request.patch(`${api}/spontaneous/${id}`, { data: {
-    title: updated.title, startsAt: updated.startsAt, location: 'South Library',
-    original: { title: updated.title, startsAt: updated.startsAt, location: updated.location },
+    title: updated.title, startsAt: updated.startsAt, location: updated.location, locationAddress: '14 Park Avenue',
+    original: { title: updated.title, startsAt: updated.startsAt, location: updated.location, locationAddress: updated.locationAddress },
   } })).toBeOK();
   await dialog.getByRole('button', { name: 'Save changes' }).click();
   await expect(dialog.getByText('This invitation changed. Close and reopen the editor to use the latest details.')).toBeVisible();
   await expect(title).toHaveValue('Unsaved change');
   await expect(dialog.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(page.getByText('South Library', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: '14 Park Avenue' })).toBeVisible();
 });
 
 app('quick invites share from chat and invite details and respect live access and expiry', async ({ app, page, appBrowser }) => {
@@ -12131,7 +12143,9 @@ app('quick invites share from chat and invite details and respect live access an
   } });
   await expect(planned).toBeOK();
   const postInvite = async (clientId: string, title: string, startsAt: number) => {
-    const response = await page.request.post(`${api}/spontaneous`, { data: { clientId, title, startsAt, location: 'Corner Cafe' } });
+    const response = await page.request.post(`${api}/spontaneous`, {
+      data: { clientId, title, startsAt, location: 'Corner Cafe', locationAddress: '10 Park Avenue' },
+    });
     await expect(response).toBeOK();
     return (await response.json()).id as number;
   };
@@ -12151,7 +12165,7 @@ app('quick invites share from chat and invite details and respect live access an
   await plannedChoice.check();
   await quickChoice.check();
   await expect(plannedChoice).not.toBeChecked();
-  await search.fill('corner');
+  await search.fill('10 Park Avenue');
   await expect(quickChoice).toBeChecked();
   await expect(plannedChoice).toHaveCount(0);
   await picker.getByRole('textbox', { name: 'Message (optional)' }).fill('Want to join?');

@@ -624,7 +624,7 @@ function ChatMeetupPicker({ api, share, onClose }: { api: ApiRequest; share: Sha
   const upcoming = error ? [] : data?.filter(meetup => !meetupHistoryStatus(meetup, now)) ?? [];
   const needle = query.trim().toLocaleLowerCase();
   const matches = (...fields: (string | null)[]) => fields.some(field => field?.toLocaleLowerCase().includes(needle));
-  const inviteMatches = invitations.active.filter(invite => matches(invite.title, invite.location));
+  const inviteMatches = invitations.active.filter(invite => matches(invite.title, invite.location, invite.locationAddress));
   const meetupMatches = upcoming.filter(meetup => matches(meetup.title, meetup.meetingSpot, meetup.meetingAddress));
   const invite = inviteMatches.find(invite => `invite-${invite.id}` === selected);
   const meetup = meetupMatches.find(meetup => `meetup-${meetup.id}` === selected);
@@ -665,8 +665,10 @@ function ChatMeetupPicker({ api, share, onClose }: { api: ApiRequest; share: Sha
                 <span className="min-w-0 break-words">
                   <strong className="block text-foreground">{invite.title}</strong>
                   <span className="block"><InvitationTime startsAt={invite.startsAt} /></span>
-                  {invite.meetupType === 'virtual' ? <span className="block">Virtual</span>
-                    : invite.location && <span className="block">{invite.location}</span>}
+                  {invite.meetupType === 'virtual' ? <span className="block">Virtual</span> : <>
+                    {invite.location && <span className="block">{invite.location}</span>}
+                    {invite.locationAddress && <span className="block [overflow-wrap:anywhere]">{invite.locationAddress}</span>}
+                  </>}
                 </span>
               </label>
             ))}
@@ -1839,7 +1841,10 @@ function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
         <div id={details}>
           <div><InvitationTime startsAt={invite.startsAt} /></div>
           <div className="text-xs">{invite.meetupType === 'virtual' ? 'Quick invite · Virtual' : 'Quick invite'} ({interestCount} interested)</div>
-          {invite.location && <div>{invite.location}</div>}
+          {invite.meetupType === 'inPerson' && <>
+            {invite.location && <div>{invite.location}</div>}
+            {invite.locationAddress && <div className="[overflow-wrap:anywhere]">{invite.locationAddress}</div>}
+          </>}
         </div>
       </div>
     </Link>
