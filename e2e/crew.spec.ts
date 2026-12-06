@@ -2614,7 +2614,9 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   await expect(updatedCard).not.toContainText('View Meetup');
   expect((await boundingBox(proposedStatus)).y).toBeGreaterThan((await boundingBox(date)).y);
   const fontSize = (element: Element) => parseFloat(getComputedStyle(element).fontSize);
-  expect(await date.evaluate(fontSize)).toBeLessThan(await proposedStatus.evaluate(fontSize));
+  const messageFontSize = await date.evaluate(node => parseFloat(getComputedStyle(node.closest('.chat-message')!).fontSize));
+  expect(await date.evaluate(fontSize)).toBeCloseTo(messageFontSize * 0.9, 2);
+  expect(await proposedStatus.evaluate(fontSize)).toBeCloseTo(messageFontSize * 0.8, 2);
   await source.goto(meetupUrl);
   await shareToCrew();
   await expect(updatedCard).toHaveCount(2);
@@ -12193,22 +12195,41 @@ app('quick invites share from chat and invite details and respect live access an
     has: page.getByRole('link', { name: 'Coffee now', exact: true }),
   });
   const interestLine = (target: Locator) =>
-    target.getByRole('link', { name: 'Coffee now', exact: true }).locator('div[id] > div.text-xs');
+    target.getByRole('link', { name: 'Coffee now', exact: true }).locator('div[id] > div').filter({ hasText: /^Quick invite/ });
   const organizerInterest = interestLine(organizerCard);
   const expectInterestLine = async (target: Locator, line: Locator, text: string) => {
     await expect(line).toHaveText(text);
-    expect(parseFloat(await line.evaluate(node => getComputedStyle(node).fontSize))).toBeLessThan(12);
+    const sizes = await line.evaluate(node => ({
+      line: parseFloat(getComputedStyle(node).fontSize),
+      lineHeight: parseFloat(getComputedStyle(node).lineHeight),
+      message: parseFloat(getComputedStyle(node.closest('.chat-message')!).fontSize),
+    }));
+    expect(sizes.line).toBeCloseTo(sizes.message * 0.8, 2);
+    expect(sizes.lineHeight).toBeCloseTo(sizes.line * 1.5, 2);
     const [lineBox, detailsBox] = await Promise.all([boundingBox(line), boundingBox(line.locator('..'))]);
     expect(lineBox.x).toBeGreaterThanOrEqual(detailsBox.x);
     expect(lineBox.x + lineBox.width).toBeLessThanOrEqual(detailsBox.x + detailsBox.width);
-    expect(lineBox.height).toBeLessThan(20);
+    expect(lineBox.y).toBeGreaterThanOrEqual(detailsBox.y);
+    expect(lineBox.y + lineBox.height).toBeLessThanOrEqual(detailsBox.y + detailsBox.height);
+    const content = await line.evaluate(node => ({
+      clientWidth: node.clientWidth, scrollWidth: node.scrollWidth,
+      clientHeight: node.clientHeight, scrollHeight: node.scrollHeight,
+    }));
+    expect(content.scrollWidth).toBeLessThanOrEqual(content.clientWidth);
+    expect(content.scrollHeight).toBeLessThanOrEqual(content.clientHeight);
     expect(await line.evaluate(node => node.closest('a'))).toBeTruthy();
     await expect(target.locator(':scope > div.flex.items-start.gap-2 > span')).toHaveCount(0);
   };
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
-    await expectInterestLine(organizerCard, organizerInterest, 'Quick invite (1 interested)');
+    await expectInterestLine(organizerCard, organizerInterest, 'Quick invite · 1 interested');
   }
+  await organizerInterest.evaluate(node => { node.style.maxWidth = '100px'; });
+  expect((await boundingBox(organizerInterest)).height).toBeGreaterThan(
+    await organizerInterest.evaluate(node => parseFloat(getComputedStyle(node).lineHeight)),
+  );
+  await expectInterestLine(organizerCard, organizerInterest, 'Quick invite · 1 interested');
+  await organizerInterest.evaluate(node => { node.style.maxWidth = ''; });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(organizerCard.getByRole('button')).toHaveCount(0);
   await expect(organizerCard.locator('.mt-2.border-t')).toHaveCount(0);
@@ -12230,7 +12251,7 @@ app('quick invites share from chat and invite details and respect live access an
   const interestCount = interestLine(card);
   for (const width of [390, 320]) {
     await viewer.setViewportSize({ width, height: 844 });
-    await expectInterestLine(card, interestCount, 'Quick invite (1 interested)');
+    await expectInterestLine(card, interestCount, 'Quick invite · 1 interested');
   }
   await viewer.setViewportSize({ width: 390, height: 844 });
   await expect(interest).toHaveAttribute('aria-pressed', 'false');
@@ -12240,19 +12261,19 @@ app('quick invites share from chat and invite details and respect live access an
   await expect(interest).toHaveText('I’m interested');
   await interest.click();
   await expect(interest).toHaveAttribute('aria-pressed', 'true');
-  await expectInterestLine(card, interestCount, 'Quick invite (2 interested)');
+  await expectInterestLine(card, interestCount, 'Quick invite · 2 interested');
   await expect(interest).toBeEnabled();
   await expect(interest.locator('svg')).toBeVisible();
   await page.reload();
-  await expect(organizerInterest).toHaveText('Quick invite (2 interested)');
+  await expect(organizerInterest).toHaveText('Quick invite · 2 interested');
   const selected = await boundingBox(interest);
   expect(selected.width).toBe(unselected.width);
   expect(selected.height).toBe(unselected.height);
   await interest.click();
   await expect(interest).toHaveAttribute('aria-pressed', 'false');
-  await expectInterestLine(card, interestCount, 'Quick invite (1 interested)');
+  await expectInterestLine(card, interestCount, 'Quick invite · 1 interested');
   await page.reload();
-  await expect(organizerInterest).toHaveText('Quick invite (1 interested)');
+  await expect(organizerInterest).toHaveText('Quick invite · 1 interested');
   const block = (method: string) => viewer.request.fetch(`${api}/me/blocks/1`, { method, data: { ownerId: viewerId } });
   await expect(await block('PUT')).toBeOK();
   await expect(card).toHaveText('Quick invite unavailable');
