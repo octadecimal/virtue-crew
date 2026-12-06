@@ -80,7 +80,7 @@ export function PrivacyPolicy() {
           </div>
           <div className="space-y-1">
             <h3>Backups</h3>
-            <p>We store nightly backups in private Google Cloud storage with restricted access. We use them to recover the app after a failure and to test that recovery works.</p>
+            <p>We back up the app hourly and store the backups in private Google Cloud storage with restricted access. We use them to recover the app after a failure and to test that recovery works.</p>
             <p>Backups may still contain data deleted from the app. We schedule each backup for deletion after 30 days. Google Cloud keeps deleted backups recoverable for another seven days. Processing delays can extend how long the data remains in backup storage.</p>
           </div>
         </section>
