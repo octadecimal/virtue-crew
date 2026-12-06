@@ -3,6 +3,7 @@ import type { Request } from 'express';
 import type { EntityManager } from 'typeorm';
 import { Accounts, type Member } from './auth';
 import type { ActivityIdea } from './activity-idea-types';
+import { ChatNotices } from './chat';
 import { flag, id, object, optionalDescription, trimmed } from './input';
 
 const lifetime = 30 * 24 * 60 * 60 * 1000;
@@ -80,7 +81,7 @@ export async function linkIdeaMeetup(db: EntityManager, idea: IdeaRow, meetupId:
 
 @Controller('activity-ideas')
 export class ActivityIdeaController {
-  constructor(private readonly accounts: Accounts) {}
+  constructor(private readonly accounts: Accounts, private readonly notices: ChatNotices) {}
 
   @Get()
   list(@Req() request: Request) {
@@ -97,8 +98,8 @@ export class ActivityIdeaController {
   }
 
   @Post()
-  create(@Req() request: Request, @Body() raw: unknown) {
-    return this.accounts.asMember(request, async (db, member) => {
+  async create(@Req() request: Request, @Body() raw: unknown) {
+    const idea = await this.accounts.asMember(request, async (db, member) => {
       const body = object(raw);
       const now = Date.now();
       const [idea] = await db.query<{ id: number }[]>(`
@@ -107,19 +108,23 @@ export class ActivityIdeaController {
       `, [member.id, trimmed(body.title, 'Title', 120), optionalDescription(body.description), now, now + lifetime]);
       return ideaView(await findIdea(db, member, idea.id), member, now);
     }, { transaction: true });
+    await this.notices.publishActivityIdeasChange();
+    return idea;
   }
 
   @Put(':id/interest')
   @HttpCode(204)
-  interest(@Req() request: Request, @Param('id') ideaId: string, @Body() raw: unknown) {
-    return this.accounts.asMember(request, async (db, member) => {
+  async interest(@Req() request: Request, @Param('id') ideaId: string, @Body() raw: unknown) {
+    const changed = await this.accounts.asMember(request, async (db, member) => {
       const interested = flag(object(raw).interested, 'Interest');
       const idea = await findIdea(db, member, ideaId);
       requireOpen(idea, Date.now());
-      await db.query(interested
-        ? 'INSERT INTO activity_idea_interests(idea_id, member_id) VALUES (?, ?) ON CONFLICT DO NOTHING'
-        : 'DELETE FROM activity_idea_interests WHERE idea_id = ? AND member_id = ?', [idea.id, member.id]);
+      const [change] = await db.query<{ idea_id: number }[]>(interested
+        ? 'INSERT INTO activity_idea_interests(idea_id, member_id) VALUES (?, ?) ON CONFLICT DO NOTHING RETURNING idea_id'
+        : 'DELETE FROM activity_idea_interests WHERE idea_id = ? AND member_id = ? RETURNING idea_id', [idea.id, member.id]);
+      return change;
     }, { transaction: true });
+    if (changed) await this.notices.publishActivityIdeasChange();
   }
 
   @Put(':id/volunteer')
@@ -139,8 +144,8 @@ export class ActivityIdeaController {
 
   @Post(':id/close')
   @HttpCode(204)
-  close(@Req() request: Request, @Param('id') ideaId: string) {
-    return this.accounts.asMember(request, async (db, member) => {
+  async close(@Req() request: Request, @Param('id') ideaId: string) {
+    await this.accounts.asMember(request, async (db, member) => {
       const idea = await findIdea(db, member, ideaId);
       const now = Date.now();
       requireOpen(idea, now);
@@ -149,5 +154,6 @@ export class ActivityIdeaController {
       }
       await db.query("UPDATE activity_ideas SET closed_at = ?, closed_reason = 'closed' WHERE id = ?", [now, idea.id]);
     }, { transaction: true });
+    await this.notices.publishActivityIdeasChange();
   }
 }

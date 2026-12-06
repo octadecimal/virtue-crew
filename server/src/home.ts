@@ -87,9 +87,12 @@ async function homeFeed(db: EntityManager, bounds: number[]) {
   return feed;
 }
 
-function homeMeetups(db: EntityManager, bounds: number[], today: string, scope: 'attending' | 'invited' | 'all') {
+function homeMeetups(db: EntityManager, bounds: number[], today: string,
+  scope: 'attending' | 'invited' | 'unanswered' | 'all', invitationId: number | null = null) {
   const filter = scope === 'attending' ? "AND (m.organizer_id = b.viewer OR r.answer = 'yes')" :
-    scope === 'invited' ? "AND (m.organizer_id <> b.viewer AND r.answer IS NOT 'no')" : '';
+    scope === 'invited' ? "AND (m.organizer_id <> b.viewer AND r.answer IS NOT 'no')" :
+    scope === 'unanswered' ? 'AND start > b.now AND m.organizer_id <> b.viewer AND r.member_id IS NULL AND m.id IS NOT ?' : '';
+  const limit = { attending: 4, invited: 1, unanswered: 3 };
   return db.query<HomeMeetup[]>(`${visibleMembers}
     SELECT m.id, m.title, COALESCE(m.confirmed_start, m.proposed_start) AS start,
       m.confirmed_start IS NOT NULL AS confirmed, m.start_date AS startDate, m.end_date AS endDate,
@@ -99,8 +102,8 @@ function homeMeetups(db: EntityManager, bounds: number[], today: string, scope: 
       AND r.proposal_version = m.proposal_version AND COALESCE(m.confirmed_start, m.proposed_start) IS NOT NULL`}
     WHERE (start > b.now OR (start IS NULL AND m.end_date >= ?))
     ${filter}
-    ${scope === 'all' ? '' : `ORDER BY start IS NULL, start, m.start_date, m.id LIMIT ${scope === 'attending' ? 4 : 1}`}`,
-  [...bounds, today]);
+    ${scope === 'all' ? '' : `ORDER BY start IS NULL, start, m.start_date, m.id LIMIT ${limit[scope]}`}`,
+  scope === 'unanswered' ? [...bounds, today, invitationId] : [...bounds, today]);
 }
 
 @Controller('home')
@@ -118,15 +121,23 @@ export class HomeController {
       const feed = await homeFeed(db, bounds);
       const upcoming = await homeMeetups(db, bounds, today, 'attending');
       const invitation = upcoming.length ? null : (await homeMeetups(db, bounds, today, 'invited'))[0] ?? null;
+      const awaitingReply = await homeMeetups(db, bounds, today, 'unanswered', invitation?.id);
       const comingUp = (await homeMeetups(db, bounds, today, 'all'))
         .map(meetup => ({ meetup, start: meetup.start ?? zonedTime(utcDate(meetup.startDate), timeZone) }))
         .sort((a, b) => a.start - b.start || a.meetup.id - b.meetup.id)
         .map(({ meetup }) => meetup);
+      const ideasGainingInterest = await db.query<HomeDashboard['ideasGainingInterest']>(`${visibleMembers}
+        SELECT i.id, i.title, COUNT(*) AS interestCount, i.expires_at AS expiresAt
+        FROM activity_ideas i JOIN visible author ON author.id = i.author_id
+        JOIN activity_idea_interests r ON r.idea_id = i.id JOIN visible interested ON interested.id = r.member_id
+        CROSS JOIN bounds b
+        WHERE i.closed_reason IS NULL AND i.meetup_id IS NULL AND i.expires_at > b.now
+        GROUP BY i.id ORDER BY interestCount DESC, i.created_at DESC, i.id DESC LIMIT 3`, bounds);
       const attention = await db.query<HomeActivity[]>(`${visibleMembers} ${meetupChanges}
         AND EXISTS (SELECT 1 FROM home_meetup_change_recipients r WHERE r.change_id = c.id AND r.member_id = b.viewer)
         ORDER BY createdAt DESC, c.id DESC LIMIT 3`, bounds);
       const reminders = await connectionReminders(db, member.id, undefined, now);
-      return { feed, upcoming, invitation, comingUp, attention, reminders };
+      return { feed, upcoming, invitation, awaitingReply, comingUp, ideasGainingInterest, attention, reminders };
     });
   }
 }

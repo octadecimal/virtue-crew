@@ -14,7 +14,7 @@ const { proposalScheduleFits }: typeof import('../src/availability.js') = requir
 const { ChatNotices }: typeof import('../src/chat.js') = require('../dist/chat.js');
 const { hashPassword, newToken, tokenHash, verifyPassword }: typeof import('../src/credentials.js') = require('../dist/credentials.js');
 const { Database, openDatabase }: typeof import('../src/database.js') = require('../dist/database.js');
-const { removeSeededData }: typeof import('../src/database-scenarios.js') = require('../dist/database-scenarios.js');
+const { databaseScenarios, removeSeededData }: typeof import('../src/database-scenarios.js') = require('../dist/database-scenarios.js');
 const { createApp }: typeof import('../src/main.js') = require('../dist/main.js');
 const { Notifications }: typeof import('../src/notifications.js') = require('../dist/notifications.js');
 const {
@@ -783,10 +783,10 @@ test('Home lists all visible upcoming meetups alongside the personal hero', asyn
   const undated = await meetup(admin, 'Time TBD', tomorrow);
   const own = await meetup(viewer, 'My meetup', later, `${later}T20:00:00Z`);
   const noAnswer = await meetup(admin, 'No answer', later, `${later}T21:00:00Z`);
-  const canceled = await meetup(admin, 'Canceled', later);
-  await meetup(blocker, 'Organized by blocker', later);
-  await meetup(blocked, 'Organized by blocked member', later);
-  await meetup(inactive, 'Organized by inactive member', later);
+  const canceled = await meetup(admin, 'Canceled', today, `${today}T20:15:00Z`);
+  await meetup(blocker, 'Organized by blocker', today, `${today}T20:15:00Z`);
+  await meetup(blocked, 'Organized by blocked member', today, `${today}T20:15:00Z`);
+  await meetup(inactive, 'Organized by inactive member', today, `${today}T20:15:00Z`);
 
   assert.equal((await call(`/meetups/${canceled}`, { method: 'DELETE', cookie: admin })).status, 204);
   assert.equal((await call('/me/blocks/2', { method: 'PUT', cookie: blocker, body: { ownerId: 3 } })).status, 204);
@@ -815,6 +815,77 @@ test('Home lists all visible upcoming meetups alongside the personal hero', asyn
     id: undated, title: 'Time TBD', start: null, confirmed: 0, startDate: tomorrow, endDate: tomorrow,
     meetingSpot: null, meetupType: 'inPerson',
   });
+  assert.deepEqual(data.awaitingReply?.map(row => row.id), [noAnswer]);
+
+  const revisedDb = await openDatabase(path);
+  try {
+    // Keep the old reply row to exercise version matching. Reproposing through the API prunes old replies.
+    await revisedDb.run(sql => sql.query('UPDATE meetups SET proposed_start = ?, proposal_version = 2 WHERE id = ?',
+      [Date.parse(`${today}T22:30:00Z`), declined]));
+  } finally {
+    await revisedDb.onApplicationShutdown();
+  }
+  const soonest = await meetup(admin, 'Soonest', today, `${today}T20:30:00Z`);
+  const next = await meetup(admin, 'Next', today, `${today}T20:30:00Z`);
+  assert.deepEqual((await call('/home', { cookie: viewer })).data.awaitingReply.map(row => row.id), [soonest, next, declined]);
+  assert.equal((await call(`/meetups/${declined}/rsvp`, { method: 'POST', cookie: viewer, body: {
+    proposalVersion: 2, answer: 'maybe',
+  } })).status, 204);
+  assert.deepEqual((await call('/home', { cookie: viewer })).data.awaitingReply.map(row => row.id), [soonest, next, noAnswer]);
+});
+
+test('Home ranks eligible ideas by visible interest and limits the list to three', async t => {
+  const now = Date.parse('2027-01-01T18:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const { call, path } = await fixture(t);
+  const previous = process.env.DEMO_SCENARIOS;
+  process.env.DEMO_SCENARIOS = '1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.DEMO_SCENARIOS;
+    else process.env.DEMO_SCENARIOS = previous;
+  });
+  const db = await openDatabase(path);
+  try {
+    await db.run(await databaseScenarios()[0].prepare('test'));
+    await db.run(async sql => {
+      const members = await sql.query<{ id: number }[]>("SELECT id FROM members WHERE username LIKE 'demo%' ORDER BY username");
+      const [viewer, author, peer, blocked] = members.map(row => row.id);
+      const inactive = members[19].id;
+      const [meetup] = await sql.query<{ id: number }[]>('SELECT id FROM meetups ORDER BY id LIMIT 1');
+      for (const [title, owner, interested, expires, closed] of [
+        ['Third', author, [peer], now + day, null],
+        ['Second', author, [viewer], now + day, null],
+        ['First', author, [viewer, peer, blocked, inactive], now + day, null],
+        ['Fourth', author, [peer], now + day, null],
+        ['No visible interest', author, [blocked, inactive], now + day, null],
+        ['Blocked author', blocked, [viewer, peer, author], now + day, null],
+        ['Inactive author', inactive, [viewer, peer, author], now + day, null],
+        ['Expired', author, [viewer, peer, author], now, null],
+        ['Closed', author, [viewer, peer, author], now + day, 'closed'],
+        ['Converted', author, [viewer, peer, author], now + day, 'converted'],
+      ] as const) {
+        const [idea] = await sql.query<{ id: number }[]>(`INSERT INTO activity_ideas
+          (title, author_id, created_at, expires_at, closed_at, closed_reason, meetup_id) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+        [title, owner, now - (title === 'Fourth' ? 1 : 0), expires, closed ? now : null, closed, closed === 'converted' ? meetup.id : null]);
+        for (const memberId of interested) {
+          await sql.query('INSERT INTO activity_idea_interests(idea_id, member_id) VALUES (?, ?)', [idea.id, memberId]);
+        }
+      }
+    });
+  } finally {
+    await db.onApplicationShutdown();
+  }
+  const login = (username: string) => call('/auth/login', { method: 'POST', body: { username, password: 'test' } });
+  const viewer = required((await login('demo01')).cookie);
+  const blocker = required((await login('demo04')).cookie);
+  const viewerId = (await call('/me', { cookie: viewer })).data.id;
+  const blockerId = (await call('/me', { cookie: blocker })).data.id;
+  assert.equal((await call(`/me/blocks/${viewerId}`, { method: 'PUT', cookie: blocker, body: { ownerId: blockerId } })).status, 204);
+  const { status, data } = await call('/home', { cookie: viewer });
+  assert.equal(status, 200);
+  assert.deepEqual(data.ideasGainingInterest?.map(idea => [idea.title, idea.interestCount]), [
+    ['First', 2], ['Second', 1], ['Third', 1],
+  ]);
 });
 
 test('Anyone free requires membership and creates an active invitation', async t => {

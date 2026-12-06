@@ -39,7 +39,7 @@ export function requireCurrentMember(request: Request, memberId: number) {
 type Participants = [low: number, high: number, announcement: 0] | [low: null, high: null, announcement: 0 | 1];
 type ChatScope = { memberIds: [number, number] | null; announcement?: true };
 type ChatNotice = ['chat:changed', ('block' | 'mute' | 'announcements')?, 'announcements'?] | ['chat:read'] | ['chat:history-revision', string]
-  | ['chat:attendance-changed'] | ['chat:quick-invites-changed']
+  | ['chat:attendance-changed'] | ['chat:quick-invites-changed'] | ['chat:activity-ideas-changed']
   | ['chat:role']
   | ['chat:poll-changed', ChatScope & { messageId: number }]
   | ['chat:updated', ChatScope & { message: MessageSnapshot }];
@@ -424,6 +424,10 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
 
   publishQuickInvitesChange() {
     return this.notify([null, null, 0], ['chat:quick-invites-changed']);
+  }
+
+  publishActivityIdeasChange() {
+    return this.notify([null, null, 0], ['chat:activity-ideas-changed']);
   }
 }
 
