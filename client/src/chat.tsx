@@ -1040,6 +1040,8 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   }, [setProfileNotice]);
   const controller = useRef<AbortController | null>(null);
   const composer = useRef<HTMLDivElement>(null);
+  const consideredComposerFocus = useRef(false);
+  const touchKeyboard = matchMedia('(hover: none), (pointer: coarse)').matches;
   const newestId = useRef<number | null>(null);
   // Zero includes earlier notices that may have been invisible when all history was loaded.
   const historyStart = useRef<number | null>(null);
@@ -1054,6 +1056,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const { data: conversationSettings, error: settingsError, errorStatus: settingsErrorStatus, refresh: refreshSettings } = settings;
   const blocked = Boolean(conversationSettings?.blocked);
   const canPost = !announcement || isAdmin;
+  const composerReady = verified && messages !== null && canPost && !blocked && (!peerId || Boolean(conversationSettings));
   const changeEvent = announcement ? 'announcements' : 'change';
   const firstUnreadId = summary?.firstUnreadId;
   const unread = summary?.unreadCount ?? 0;
@@ -1078,6 +1081,31 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const quickInvites = useActiveQuickInvites(api, { updates, historyRevision }, showQuickInvites);
   const quickInviteCards = new Map(quickInvites.active.map(invite => [invite.id, invite]));
   const quickInviteReplies = useHookstate<Record<number, ActionStatus | undefined>>({});
+
+  useLayoutEffect(() => {
+    if (consideredComposerFocus.current) return;
+    if (touchKeyboard || isAndroid || linkedId !== null) {
+      consideredComposerFocus.current = true;
+      return;
+    }
+    const pageFocus = (target: EventTarget | null) => target === document.body
+      || (target instanceof HTMLElement && target.matches('main.chat-page'));
+    if (!composerReady || sending) {
+      function leaveFocusAlone(event: Event) {
+        if (event.type === 'pointerdown' || !pageFocus(event.target)) consideredComposerFocus.current = true;
+      }
+      document.addEventListener('focusin', leaveFocusAlone);
+      document.addEventListener('pointerdown', leaveFocusAlone, true);
+      return () => {
+        document.removeEventListener('focusin', leaveFocusAlone);
+        document.removeEventListener('pointerdown', leaveFocusAlone, true);
+      };
+    }
+    consideredComposerFocus.current = true;
+    if (pageFocus(document.activeElement) && !document.querySelector(openDialogs)) {
+      composer.current?.focus({ preventScroll: true });
+    }
+  }, [composerReady, sending, touchKeyboard, linkedId]);
 
   useLayoutEffect(() => {
     if (firstUnreadId === null && previousUnread.current !== null) rearmDivider.current = true;
@@ -1510,6 +1538,12 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     const signal = controller.current?.signal;
     const sendSignal = sendLifetime.current?.signal;
     if (!verified || blocked || !canPost || (!body.trim() && !photo) || sending || !signal || !sendSignal) return;
+    const active = document.activeElement;
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    // Hand focus back before Send is disabled, while the submission still owns focus.
+    if (!touchKeyboard && !isAndroid && (active === submitter || active === document.body) && !document.querySelector(openDialogs)) {
+      composer.current?.focus({ preventScroll: true });
+    }
     const target = replyToId ?? undefined;
     let attempt = sendAttempts.get(conversation);
     if (attempt?.body !== body || attempt.photoKey !== photo?.key || attempt.replyToId !== target) {
@@ -1662,7 +1696,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
           setReplyToId(null);
           composer.current?.focus({ preventScroll: true });
         }}
-        crewChat={!peerId} crewMembers={crewMembers} refreshCrew={refreshCrew} isAdmin={isAdmin} />}
+        crewChat={!peerId} crewMembers={crewMembers} refreshCrew={refreshCrew} isAdmin={isAdmin} touchKeyboard={touchKeyboard} />}
       {author && <CrewProfileDialog author={author} api={api} viewerId={viewerId} peerId={peerId} setMember={setMember} updates={updates}
         saveToast={profileToast}
         onClose={() => {
@@ -2324,7 +2358,7 @@ type MentionPicker = {
 };
 
 function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, attachPhoto, preparingPhoto, error, crewChat, crewMembers, refreshCrew, isAdmin,
-  editor, replyDraft, cancelReply, api, postComposerAction }: {
+  editor, replyDraft, cancelReply, api, postComposerAction, touchKeyboard }: {
   draft: string;
   setDraft: (draft: string) => void;
   photo: string | null;
@@ -2338,6 +2372,7 @@ function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, atta
   crewMembers: CrewMember[] | null;
   refreshCrew: () => void;
   isAdmin: boolean;
+  touchKeyboard: boolean;
   editor: RefObject<HTMLDivElement>;
   replyDraft: ReplyQuote | null;
   cancelReply: () => void;
@@ -2345,7 +2380,6 @@ function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, atta
   postComposerAction: CreatePoll & ShareAttachment;
 }) {
   const label = useId();
-  const touchKeyboard = matchMedia('(hover: none), (pointer: coarse)').matches;
   const composing = useRef(false);
   const popup = useRef<HTMLUListElement>(null);
   const [picker, setPicker] = useState<MentionPicker | null>(null);

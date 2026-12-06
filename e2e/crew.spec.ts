@@ -2060,6 +2060,102 @@ app('copies the canonical meetup link and reports clipboard rejection', async ({
   await expect(page.getByText('Meetup link copied.')).toHaveCount(0);
 });
 
+app('chat gives the composer desktop focus when opening, switching, and sending', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${origin}/`);
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Chat', exact: true }).click();
+  const editor = page.getByRole('textbox', { name: 'Message', exact: true });
+  await expect(editor).toBeFocused();
+
+  const conversations = page.getByRole('navigation', { name: 'Conversations' });
+  await conversations.getByRole('link', { name: 'Announcements', exact: true }).click();
+  await expect(page).toHaveURL(`${origin}/chat/announcements`);
+  await expect(editor).toBeFocused();
+  const send = page.getByRole('button', { name: 'Send', exact: true });
+  await page.keyboard.insertText('Composer focus after send');
+  await send.click();
+  await expect(page.getByRole('log').getByText('Composer focus after send')).toBeVisible();
+  await expect(editor).toBeFocused();
+
+  const finishSend = Promise.withResolvers<void>();
+  const announcementMessages = `${origin}/api/chat/announcements/messages`;
+  await page.route(announcementMessages, async route => {
+    if (route.request().method() === 'POST') await finishSend.promise;
+    await route.continue();
+  });
+  try {
+    await page.keyboard.insertText('Keep the selected control focused');
+    await send.click();
+    await expect(editor).toHaveAttribute('aria-readonly', 'true');
+    const history = page.getByRole('log');
+    await history.focus();
+    finishSend.resolve();
+    await expect(history.getByText('Keep the selected control focused')).toBeVisible();
+    await expect(history).toBeFocused();
+  } finally {
+    finishSend.resolve();
+  }
+
+  const release = Promise.withResolvers<void>();
+  await page.route(url => url.pathname === '/api/chat/crew/messages', async route => {
+    await release.promise;
+    await route.continue();
+  });
+  try {
+    await conversations.getByRole('link', { name: 'Crew Chat', exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    await page.getByRole('button', { name: 'New Message', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'New Message' });
+    const search = dialog.getByRole('searchbox');
+    await expect(search).toBeFocused();
+    release.resolve();
+    await expect(page.getByRole('log')).toBeAttached();
+    await expect(search).toBeFocused();
+  } finally {
+    release.resolve();
+  }
+});
+
+for (const touch of [false, true]) {
+  app(`chat aligns the composer controls and expands the editor on ${touch ? 'mobile' : 'desktop'}`, async ({ app, context, appBrowser, page }) => {
+    const { origin } = app;
+    await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    const chat = touch ? await appBrowser.newPage({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 700 },
+      storageState: await context.storageState() }) : page;
+    await chat.goto(`${origin}/chat`);
+    const actions = chat.getByRole('button', { name: 'Chat actions', exact: true });
+    const editor = chat.getByRole('textbox', { name: 'Message', exact: true });
+    const send = chat.getByRole('button', { name: 'Send', exact: true });
+    await expect(editor).toBeVisible();
+    if (touch) await expect(editor).not.toBeFocused();
+    const [actionBox, rest, sendBox] = await Promise.all([actions, editor, send].map(boundingBox));
+    expect(actionBox.height).toBeCloseTo(rest.height);
+    expect(sendBox.height).toBeCloseTo(rest.height);
+
+    await editor.fill('First line');
+    expect((await boundingBox(editor)).height).toBeCloseTo(rest.height);
+    await editor.press('End');
+    await editor.press(touch ? 'Enter' : 'Shift+Enter');
+    await chat.keyboard.insertText('Second line');
+    const [actionAfter, expanded, sendAfter] = await Promise.all([actions, editor, send].map(boundingBox));
+    expect(expanded.height).toBeGreaterThan(rest.height);
+    expect(actionAfter.height).toBeCloseTo(actionBox.height);
+    expect(sendAfter.height).toBeCloseTo(sendBox.height);
+    expect(actionAfter.y + actionAfter.height).toBeCloseTo(expanded.y + expanded.height);
+    expect(sendAfter.y + sendAfter.height).toBeCloseTo(expanded.y + expanded.height);
+    if (touch) {
+      await send.click();
+      await expect(chat.getByRole('log').getByText('First line Second line')).toBeVisible();
+      await expect(editor).not.toBeFocused();
+      await chat.getByRole('navigation', { name: 'Conversations' }).getByRole('link', { name: 'Announcements', exact: true }).click();
+      await expect(chat).toHaveURL(`${origin}/chat/announcements`);
+      await expect(editor).toBeVisible();
+      await expect(editor).not.toBeFocused();
+    }
+  });
+}
+
 app('chat renders Markdown after sending and preserves the source when editing', async ({ app, page, context, appBrowser }) => {
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
@@ -6342,10 +6438,21 @@ app('the Chat notification tip follows permission and keeps dismissals per membe
   await expect(heading).toBeInViewport();
   expect(await page.evaluate(() => window.permissionRequested)).toBeUndefined();
 
-  await page.goBack();
-  await dismiss.press('Enter');
-  await expect(dismiss).toHaveCount(0);
-  await expect(page.getByRole('main')).toBeFocused();
+  const releaseHistory = Promise.withResolvers<void>();
+  await page.route(url => url.pathname === '/api/chat/crew/messages', async route => {
+    await releaseHistory.promise;
+    await route.continue();
+  });
+  try {
+    await page.goBack();
+    await dismiss.press('Enter');
+    await expect(dismiss).toHaveCount(0);
+    releaseHistory.resolve();
+    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
+    await expect(page.getByRole('main')).toBeFocused();
+  } finally {
+    releaseHistory.resolve();
+  }
   await page.goto(`${origin}/chat/dm/${peer.id}`);
   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
   await expect(dismiss).toHaveCount(0);
