@@ -1780,23 +1780,17 @@ function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
   if (!invite) return <div className="chat-meetup-card">{loading ? 'Loading quick invite…' : 'Quick invite unavailable'}</div>;
   const interestCount = invite.interestCount + 1;
   return <div className="chat-meetup-card">
-    <div className="flex items-start gap-2">
-      <Link to={`${quickInvitePath}/${invite.id}`} className="group flex min-w-0 flex-1 items-start gap-2"
-        aria-label={invite.title} aria-describedby={details}>
-        <Zap size={18} className="shrink-0" aria-hidden="true" />
-        <div className="min-w-0">
-          <strong className="text-foreground group-hover:underline">{invite.title}</strong>
-          <div id={details}>
-            <div><InvitationTime startsAt={invite.startsAt} /></div>
-            <div className="text-xs">{invite.meetupType === 'virtual' ? 'Quick invite · Virtual' : 'Quick invite'}</div>
-            {invite.location && <div>{invite.location}</div>}
-          </div>
+    <Link to={`${quickInvitePath}/${invite.id}`} className="group flex items-start gap-2" aria-label={invite.title} aria-describedby={details}>
+      <Zap size={18} className="shrink-0" aria-hidden="true" />
+      <div className="min-w-0">
+        <strong className="text-foreground group-hover:underline">{invite.title}</strong>
+        <div id={details}>
+          <div><InvitationTime startsAt={invite.startsAt} /></div>
+          <div className="text-xs">{invite.meetupType === 'virtual' ? 'Quick invite · Virtual' : 'Quick invite'} ({interestCount} interested)</div>
+          {invite.location && <div>{invite.location}</div>}
         </div>
-      </Link>
-      <span className="shrink-0 whitespace-nowrap text-xs font-normal text-muted tabular-nums">
-        {interestCount} interested
-      </span>
-    </div>
+      </div>
+    </Link>
     {!invite.isOrganizer && <div className="mt-2 border-t border-border pt-1">
       <Button variant="rsvp-option" className="rsvp-yes quick-invite-interest" aria-pressed={invite.interested}
         disabled={refreshing || action.pending} pending={action.pending}
