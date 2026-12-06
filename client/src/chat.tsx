@@ -1652,7 +1652,6 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                       className={`chat-message border border-primary/20 bg-primary/[0.06]${linkOutcome === 'highlighted' && message.id === linkedId ? ' chat-message-highlighted' : ''}`}>
                       <div className="chat-meetup-card">
                         <strong className="flex items-center gap-2 text-primary"><Lightbulb size={16} aria-hidden="true" /> Virtue Crew tip</strong>
-                        <h3 className="mt-2 text-foreground">{dailyTip(message.tipDate).title}</h3>
                         <TipContent tip={dailyTip(message.tipDate)} />
                         <time dateTime={new Date(message.createdAt).toISOString()}>{localTimestamp(message.createdAt, { showZone: false })}</time>
                         {canPost && !blocked && <Button variant="quiet" disabled={sending} onClick={() => startReply(message.id)}><Reply size={16} aria-hidden="true" /> Reply</Button>}

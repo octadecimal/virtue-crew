@@ -5799,13 +5799,22 @@ app('Help is protected and discoverable from Profile Account and Crew on mobile'
   await expect(crew).toHaveAttribute('aria-current', 'page');
   await expect(helpTab).toHaveAttribute('aria-current', 'page');
   const topics = page.getByRole('navigation', { name: 'Help topics' });
-  await expect(topics.getByRole('link')).toHaveCount(7);
-  const tips = page.getByRole('region', { name: 'Virtue Crew tips' });
-  await expect(tips.locator(':scope > div > div > details > summary')).toHaveCount(20);
-  await topics.getByRole('link', { name: 'Virtue Crew tips' }).click();
-  const installTip = tips.locator('summary').filter({ hasText: 'Put Virtue Crew on your Home Screen' });
-  await installTip.click();
-  await expect(tips.getByRole('link', { name: 'See install options' })).toBeVisible();
+  await expect(topics.getByRole('link')).toHaveCount(6);
+  await expect(page.locator('#install-app')).toHaveText('How do I install Virtue Crew from my browser?');
+  await expect(page.locator('#create-meetup')).toHaveText('How do I create a meetup?');
+  for (const id of ['idea-interest', 'organize-idea', 'interested-invite', 'greet-chat', 'private-message', 'quiet-hours']) {
+    await expect(page.locator(`#${id}`)).toHaveCount(1);
+  }
+  await page.goto(origin + '/');
+  const tip = page.getByRole('region', { name: 'Today’s crew tip' });
+  const questionText = await tip.locator('h3').innerText();
+  const faqLink = tip.getByRole('link', { name: 'Read in Help' });
+  const faqHref = await faqLink.getAttribute('href');
+  await faqLink.click();
+  await expect(page).toHaveURL(origin + faqHref);
+  const faq = page.locator(faqHref!.replace('/help', ''));
+  await expect(faq).toHaveText(questionText);
+  await expect(faq.locator('..')).toHaveAttribute('open', '');
   await page.goto(origin + '/help#meetups');
   const [firstTopic, secondTopic, thirdTopic] = await topics.getByRole('link').all();
   const [firstBounds, secondBounds, thirdBounds] = await Promise.all([firstTopic, secondTopic, thirdTopic].map(boundingBox));

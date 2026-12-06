@@ -11,8 +11,8 @@ test('daily tips rotate by Pacific calendar date, including across daylight savi
 
 test('the catalog cycles in order and repeats after twenty Pacific dates', () => {
   assert.equal(dailyTips.length, 20);
-  assert.equal(dailyTip('1970-01-01').title, 'Put Virtue Crew on your Home Screen');
-  assert.equal(dailyTip('1970-01-02').title, 'Give an activity idea a little momentum');
+  assert.equal(dailyTip('1970-01-01'), 'install-app');
+  assert.equal(dailyTip('1970-01-02'), 'idea-interest');
   assert.equal(dailyTip('1970-01-21'), dailyTip('1970-01-01'));
   assert.equal(dailyTip('1969-12-31'), dailyTips[19]);
 });

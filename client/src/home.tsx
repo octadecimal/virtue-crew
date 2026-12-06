@@ -209,7 +209,6 @@ export function Home() {
     </section>}
     <section className="panel mb-8 border-primary/25 bg-primary/[0.04]" aria-labelledby="home-tip">
       <h2 id="home-tip" className="flex items-center gap-2 text-sm text-primary"><Lightbulb size={17} aria-hidden="true" /> Today’s crew tip</h2>
-      <h3 className="mt-2">{tip.title}</h3>
       <TipContent tip={tip} />
     </section>
     <div className={`grid items-start gap-6 ${forYou || ideasCard ? 'min-[760px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : ''}`}>
