@@ -489,7 +489,7 @@
     @apply size-[18px] bg-card text-[9px];
   }
 
-  .chat-message time, .chat-message .chat-tip-more {
+  .chat-message time, .chat-message :is(.chat-tip-more, .chat-meetup-date) {
     @apply mt-2 block text-muted/80;
     font-size: 0.7rem;
     line-height: 1.2;
@@ -1450,6 +1450,10 @@
     @apply h-[28px] min-h-[28px] w-full min-w-0 gap-1;
   }
 
+  .quick-invite-interest[aria-pressed="true"] > .pending-spinner {
+    @apply text-background;
+  }
+
   .rsvp-count {
     @apply flex items-center justify-center gap-1 text-xs font-semibold tabular-nums text-foreground;
   }
@@ -1829,7 +1833,7 @@
     @apply size-[16px] text-[8px];
   }
 
-  .chat-message time, .chat-message .chat-tip-more {
+  .chat-message time, .chat-message :is(.chat-tip-more, .chat-meetup-date) {
     @apply mt-1;
     font-size: 8.5px;
   }

@@ -204,7 +204,8 @@ export function Home() {
       </Link>)}
     </div>
     {!!data?.attention.length && <section className="mb-8" aria-labelledby="home-attention">
-      <h2 id="home-attention" className="mb-3">Changes to your plans</h2>
+      <h2 id="home-attention" className="mb-1">Updates to your meetups</h2>
+      <p className="hint mb-3">See recent confirmations, changes, and cancellations for meetups you organized or said yes to.</p>
       <ul className="grid gap-2">{data.attention.map(item => <ActivityRow key={item.key} item={item} />)}</ul>
     </section>}
     <div className={`grid items-start gap-6 ${forYou || ideasCard ? 'min-[760px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : ''}`}>
