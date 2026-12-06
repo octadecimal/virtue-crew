@@ -205,7 +205,7 @@ export function Home() {
           const date = new Date(item.createdAt);
           const day = date.toDateString();
           const previous = feed[index - 1];
-          const label = previous && day === new Date(previous.createdAt).toDateString() ? ''
+          const label = !previous || day === new Date(previous.createdAt).toDateString() ? ''
             : day === todayLabel ? 'Today' : day === yesterdayLabel ? 'Yesterday'
               : date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
           return [

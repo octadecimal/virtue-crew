@@ -861,7 +861,7 @@ app('Home groups activity at device-local midnight without moving the mobile ide
   const activity = page.getByRole('region', { name: 'Around the crew' });
   const ideas = activity.getByRole('heading', { name: 'Ideas gaining interest' });
   await expect(activity.getByRole('separator').or(activity.locator('time')).or(ideas)).toHaveText([
-    'Today', 'Dec 5, 2026, 12:30 AM', 'Dec 5, 2026, 12:00 AM',
+    'Dec 5, 2026, 12:30 AM', 'Dec 5, 2026, 12:00 AM',
     'Yesterday', 'Dec 4, 2026, 11:59 PM', 'Ideas gaining interest', 'Dec 4, 2026, 3:59 PM',
     'December 3, 2026', 'Dec 3, 2026, 4:01 PM',
   ]);
@@ -984,10 +984,9 @@ app('Home surfaces replies and ranked ideas around the full responsive feed', as
     const feedHeading = await boundingBox(feed.getByRole('heading', { name: 'Around the crew' }));
     const sidebarHeading = await boundingBox(forYou.getByRole('heading', { name: 'For you' }));
     expect(Math.abs(sidebarHeading.y - feedHeading.y)).toBeLessThanOrEqual(1);
-    const firstDivider = await boundingBox(feed.getByRole('separator').first());
     const firstFeedPanel = await boundingBox(feed.locator('.panel').first());
     const sidebarPanel = await boundingBox(forYou.locator('.panel'));
-    expect(Math.abs(sidebarPanel.y - firstDivider.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(sidebarPanel.y - firstFeedPanel.y)).toBeLessThanOrEqual(1);
     const feedLink = await boundingBox(feedItems.first().getByRole('link'));
     expect(feedLink.height).toBeCloseTo(firstFeedPanel.height, 0);
     expect(feedLink.width).toBeCloseTo(firstFeedPanel.width, 0);
