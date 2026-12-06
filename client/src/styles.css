@@ -948,31 +948,35 @@
   }
 
   .meetup-tools {
-    @apply mt-4 grid grid-cols-2 items-start gap-2 border-t border-border pt-1;
+    @apply mt-4 grid grid-cols-2 items-start gap-2 border-t border-border pt-3 sm:gap-3;
   }
 
-  .meetup-tools summary {
-    @apply flex min-h-[44px] cursor-pointer list-none items-center gap-1.5 rounded-lg px-1 text-xs font-medium text-muted hover:bg-secondary hover:text-foreground;
+  .meetup-tools-label {
+    @apply mb-2 text-xs font-semibold text-muted;
   }
 
-  .meetup-tools summary::-webkit-details-marker {
-    display: none;
+  .meetup-tool-actions {
+    @apply grid grid-cols-1 gap-2 sm:grid-cols-2;
   }
 
-  .meetup-tools .calendar-actions {
-    @apply grid-cols-1 gap-1;
+  .meetup-tool-actions .button {
+    @apply min-w-0 justify-start gap-1.5 border-border bg-secondary/50 px-2 text-left font-medium;
   }
 
-  .meetup-tools .button {
-    @apply min-h-[44px] w-full justify-start gap-1.5 rounded-lg border-0 bg-transparent px-1 text-left text-xs font-medium text-muted;
+  .meetup-tool-actions .button:not(:disabled):hover {
+    @apply border-input bg-secondary;
   }
 
-  .meetup-tools .button:not(:disabled):hover {
-    @apply bg-secondary text-foreground;
+  .meetup-tool-actions .button > svg {
+    @apply size-3.5;
   }
 
-  .meetup-tools .button svg {
-    @apply size-3.5 shrink-0;
+  .meetup-tool-actions .button[data-pending] {
+    @apply text-foreground;
+  }
+
+  .meetup-tool-actions .pending-spinner {
+    @apply left-2 right-auto;
   }
 
   .button:disabled {
@@ -2031,7 +2035,7 @@
     @apply flex-col items-start gap-2;
   }
 
-  .form-actions .button, .invite-create .button, .calendar-actions .button {
+  .form-actions .button, .invite-create .button {
     @apply w-full;
   }
 
