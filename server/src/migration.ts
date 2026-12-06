@@ -14,6 +14,20 @@ export class ChatMeetupPhotos1760000000041 implements MigrationInterface {
   }
 }
 
+export class ChatDailyTips1760000000041 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE chat_daily_tips (
+      id INTEGER PRIMARY KEY,
+      tip_date TEXT NOT NULL UNIQUE,
+      created_at INTEGER NOT NULL
+    )`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE chat_daily_tips');
+  }
+}
+
 export class SoberDateReminders1760000000040 implements MigrationInterface {
   async up(db: QueryRunner) {
     const [sequence]: { seq: number }[] = await db.query("SELECT seq FROM sqlite_sequence WHERE name = 'member_reminders'");

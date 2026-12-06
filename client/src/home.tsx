@@ -1,8 +1,10 @@
 import { CalendarDays, CalendarPlus, CalendarX, ChevronDown, ChevronRight, CircleCheck, Clock, Lightbulb, Megaphone, MessageCircle, Sparkles, UserRoundPlus, UsersRound } from 'lucide-react';
-import { useEffect, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import type { HomeActivity, HomeDashboard, HomeMeetup } from '../../server/src/home-types';
 import { activityIdeasPath } from './activity-ideas';
+import { dailyTip, homeTipDate } from './daily-tips';
+import { TipContent } from './daily-tip-content';
 import { useResource } from './api';
 import type { AppContext } from './app-types';
 import { unreadLabel } from './chat';
@@ -86,6 +88,14 @@ function HomeDisclosure({ id, title, desktop, children }: { id: string; title: s
 
 export function Home() {
   const { chat, member } = useOutletContext<AppContext>();
+  const [tipDate, setTipDate] = useState(() => homeTipDate(new Date()));
+  useEffect(() => {
+    const update = () => setTipDate(homeTipDate(new Date()));
+    const timer = window.setInterval(update, 60_000);
+    window.addEventListener('focus', update);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', update); };
+  }, []);
+  const tip = dailyTip(tipDate);
   const { data, error, refresh, refreshing } = useResource<HomeDashboard>('/home', chat.chatApi);
   const desktop = useSyncExternalStore(subscribeToLayout, () => desktopLayout.matches);
   useMeetupEvents(refresh, member.id);
@@ -229,6 +239,10 @@ export function Home() {
         {forYou}{ideasCard}
       </aside>}
     </div>
+    <section className="panel mt-8" aria-labelledby="home-tip">
+      <h2 id="home-tip" className="flex items-center gap-2 text-sm text-primary"><Lightbulb size={17} aria-hidden="true" /> Today’s crew tip</h2>
+      <TipContent tip={tip} />
+    </section>
     <LegalFooter />
   </>;
 }

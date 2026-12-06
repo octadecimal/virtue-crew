@@ -4,13 +4,15 @@ import { useHookstate, type State } from '@hookstate/core';
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, RefObject, SetStateAction, UIEvent, WheelEvent } from 'react';
 import { Link, Navigate, NavLink, Outlet, useLocation, useMatch, useOutletContext, useParams } from 'react-router-dom';
-import { CalendarDays, ChartNoAxesColumn, Check, Ellipsis, ImagePlus, Link2, Pencil, Plus, Reply, Send, Flag, SmilePlus, Trash2, X, Zap } from 'lucide-react';
+import { CalendarDays, ChartNoAxesColumn, Check, Ellipsis, ImagePlus, Link2, Pencil, Plus, Reply, Send, Flag, Lightbulb, SmilePlus, Trash2, X, Zap } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
 import { newClientId, requestError, requireJson, sessionChangeKey, useAction, useResource, type ActionStatus, type ApiRequest, type RequestOptions } from './api';
 import { isAndroid, nativeResume, urls } from './native';
 import { chatMessageId } from './native-urls';
 import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
 import { BioReminder } from './bio-reminder';
+import { dailyTip } from './daily-tips';
+import { TipContent } from './daily-tip-content';
 import { SobrietyReminder } from './sobriety-reminder';
 import { ChatMessageBody, ChatMessagePreview, type ChatProfileTrigger } from './chat-message-body';
 import { listenForChatSoundGestures } from './chat-sounds';
@@ -78,10 +80,11 @@ type JoinNotice = SystemNotice & { kind: 'member-joined' };
 type AttendanceNotice = SystemNotice & {
   kind: 'meetup-attendance'; memberId?: number; meetupId: number; meetupTitle: string;
 };
-type ChatRow = Message | JoinNotice | AttendanceNotice;
-const attendanceHeaders = { 'X-Chat-Attendance': '1' };
+type DailyTipNotice = { kind: 'daily-tip'; id: number; createdAt: number; tipDate: string };
+type ChatRow = Message | JoinNotice | AttendanceNotice | DailyTipNotice;
+const attendanceHeaders = { 'X-Chat-Attendance': '1', 'X-Chat-Daily-Tips': '1' };
 function isChatMessage(row: ChatRow): row is Message {
-  return row.kind !== 'member-joined' && row.kind !== 'meetup-attendance';
+  return row.kind !== 'member-joined' && row.kind !== 'meetup-attendance' && row.kind !== 'daily-tip';
 }
 type ChatSummary = {
   unreadCount: number; firstUnreadId: number | null; lastMessage: string | null; lastMessageAt: number | null;
@@ -1659,6 +1662,16 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                   {dividerId === message.id && <li className="chat-unread-divider" role="separator" aria-label="New Messages">New Messages</li>}
                   {message.kind === 'member-joined' ? (
                     <li ref={index === 0 ? oldest : null} className="chat-join-notice">{message.displayName} joined the crew.</li>
+                  ) : message.kind === 'daily-tip' ? (
+                    <li ref={index === 0 ? oldest : undefined} data-message-id={message.id} tabIndex={-1}
+                      className={`chat-message chat-daily-tip${linkOutcome === 'highlighted' && message.id === linkedId ? ' chat-message-highlighted' : ''}`}>
+                      <strong className="chat-tip-label font-semibold text-primary"><Lightbulb size={15} aria-hidden="true" /> Daily Tip</strong>
+                      <TipContent tip={dailyTip(message.tipDate)} showHelpLink={false} />
+                      <div className="chat-tip-footer">
+                        <time dateTime={new Date(message.createdAt).toISOString()}>{localTimestamp(message.createdAt, { showZone: false })}</time>
+                        <Link to="/help" className="chat-tip-more">Show all</Link>
+                      </div>
+                    </li>
                   ) : message.kind === 'meetup-attendance' ? (
                     <li ref={index === 0 ? oldest : null} className="chat-join-notice">
                       {attendingMemberId === undefined ? message.displayName : (

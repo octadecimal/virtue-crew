@@ -1,0 +1,16 @@
+import { Link } from 'react-router-dom';
+import { topics } from './help-content';
+
+export function TipContent({ tip, showHelpLink = true }: { tip: string; showHelpLink?: boolean }) {
+  const entry = topics.flatMap(topic => topic.questions).find(([id]) => id === tip);
+  if (!entry) return null;
+  const [id, question, answer] = entry;
+  return <>
+    <h3 className={`mt-2${showHelpLink ? "" : " text-sm font-semibold"}`}>{question}</h3>
+    {id === 'install-app' ? <details className="mt-2 text-sm">
+      <summary className="cursor-pointer font-semibold">Install instructions</summary>
+      <div className="tip-answer mt-1 space-y-2 leading-relaxed">{answer}</div>
+    </details> : <div className="tip-answer mt-1 space-y-2 text-sm leading-relaxed">{answer}</div>}
+    {showHelpLink && <Link className="text-link mt-2 inline-block text-sm font-semibold" to={`/help#${id}`}>Read in Help</Link>}
+  </>;
+}

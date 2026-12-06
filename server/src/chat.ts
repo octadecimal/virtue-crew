@@ -19,7 +19,7 @@ import type { MeetupPhotoAttachment } from './meetup-limits';
 import { meetupPhotoUrl } from './meetup-photos';
 import { submitMessageReport } from './message-reports';
 import { cancelMutedNotifications, invalidateNotifications, Notifications, queueGlobalChatNotification, queueNotification } from './notifications';
-import { minute } from './schedule';
+import { legacyTimeZone, localClockMinute, minute, zonedDate } from './schedule';
 import { recordSobrietyCelebrations } from './sobriety';
 
 const accountChanged = { code: 'CHAT_ACCOUNT_CHANGED', message: 'Your signed-in account changed.' };
@@ -89,9 +89,11 @@ const messageFields = `c.id, c.sender_id AS senderId, c.body, c.created_at AS cr
   c.edited_at AS editedAt, c.deleted_at AS deletedAt, c.deleted_by_name AS deletedByName, c.shared_meetup_id, c.shared_spontaneous_id,
   c.shared_meetup_photo_id, c.shared_photo_meetup_id, shared_meetup.id AS photoMeetupId, shared_meetup.title AS photoMeetupTitle, shared_photo.id AS liveMeetupPhoto,
   c.reaction_revision AS reactionRevision, c.reply_to_id AS replyToId,
-  CASE WHEN q.sobriety_milestone_day IS NOT NULL THEN 'Crew celebration' ELSE qm.display_name END AS quoteName,
+  CASE WHEN tip.id IS NOT NULL THEN 'Daily Tip'
+    WHEN q.sobriety_milestone_day IS NOT NULL THEN 'Crew celebration' ELSE qm.display_name END AS quoteName,
   q.edited_at AS quoteEditedAt,
-  CASE WHEN q.sobriety_milestone_day IS NOT NULL AND q.mentions_json <> '[]'
+  CASE WHEN tip.id IS NOT NULL THEN 'Daily tip'
+    WHEN q.sobriety_milestone_day IS NOT NULL AND q.mentions_json <> '[]'
     THEN replace(CASE WHEN length(q.body) > 160 THEN rtrim(substr(q.body, 1, 160)) || '…' ELSE q.body END, '**', '')
     WHEN length(q.body) > 160 THEN rtrim(substr(q.body, 1, 160)) || '…'
     WHEN q.body = '' AND q.shared_meetup_photo_id IS NOT NULL THEN 'Shared a meetup photo'
@@ -106,7 +108,8 @@ const messageFrom = `FROM chat_messages c JOIN members m ON m.id = c.sender_id
   LEFT JOIN members qm ON qm.id = q.sender_id
   LEFT JOIN meetups shared_meetup ON shared_meetup.id = c.shared_photo_meetup_id
   LEFT JOIN meetup_photos shared_photo ON shared_photo.id = c.shared_meetup_photo_id AND shared_photo.meetup_id = shared_meetup.id
-    AND shared_photo.removed_at IS NULL`;
+    AND shared_photo.removed_at IS NULL
+  LEFT JOIN chat_daily_tips tip ON tip.id = c.reply_to_id AND c.member_low IS NULL AND c.announcement = 0 AND c.deleted_at IS NULL`;
 const chatRoutes = (suffix: string) => ['crew', 'announcements', 'dm/:memberId'].map(prefix => `${prefix}/${suffix}`);
 const pollRoutes = chatRoutes('messages/:messageId/poll');
 const reactionRoutes = chatRoutes('messages/:messageId/reactions/:emoji');
@@ -124,6 +127,10 @@ const visibleAttendance = `FROM chat_attendance_notices n JOIN members attendee 
 
 function includesAttendance(request: Request, thread: Participants) {
   return thread[0] === null && thread[2] === 0 && request.get('x-chat-attendance') === '1';
+}
+
+function includesDailyTips(request: Request, thread: Participants) {
+  return thread[0] === null && thread[2] === 0 && request.get('x-chat-daily-tips') === '1';
 }
 
 export async function hasAttendanceNotice(db: EntityManager, memberId: number, meetupId?: number) {
@@ -257,11 +264,19 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
   private sobrietyTimer?: NodeJS.Timeout;
   private attendanceTimer?: NodeJS.Timeout;
   private attendanceCheck?: Promise<void>;
+  private dailyTipTimer?: NodeJS.Timeout;
   private historyRevision = randomUUID();
 
   constructor(private readonly accounts: Accounts, private readonly database: Database) {}
 
   onApplicationBootstrap() {
+    const dailyTip = () => {
+      const now = Date.now();
+      // Align every check to the wall minute; delayed callbacks never backfill a missed 08:30.
+      this.dailyTipTimer = setTimeout(dailyTip, minute - now % minute);
+      this.dailyTipTimer.unref();
+      return this.postDailyTip(now).catch(() => console.error('Daily tip check failed.'));
+    };
     const tick = () => this.celebrateSobriety().catch(() => console.error('Sobriety milestone check failed.'));
     this.sobrietyTimer = setInterval(() => void tick(), minute);
     this.sobrietyTimer.unref();
@@ -270,7 +285,22 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
       .finally(() => { this.attendanceCheck = undefined; });
     this.attendanceTimer = setInterval(() => void attendance(), 1000);
     this.attendanceTimer.unref();
-    return Promise.all([tick(), attendance()]);
+    return Promise.all([tick(), attendance(), dailyTip()]);
+  }
+
+  async postDailyTip(now = Date.now()) {
+    if (localClockMinute(now, legacyTimeZone) !== 8 * 60 + 30) return;
+    const tipDate = new Date(zonedDate(now, legacyTimeZone)).toISOString().slice(0, 10);
+    const posted = await this.database.run(db => db.transaction(async tx => {
+      await tx.query(`INSERT INTO sqlite_sequence(name, seq) SELECT 'chat_messages', 0
+        WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'chat_messages')`);
+      const rows = await tx.query<{ id: number }[]>(`INSERT INTO chat_daily_tips(id, tip_date, created_at)
+        SELECT seq + 1, ?, ? FROM sqlite_sequence WHERE name = 'chat_messages'
+        ON CONFLICT(tip_date) DO NOTHING RETURNING id`, [tipDate, now]);
+      if (rows.length) await tx.query("UPDATE sqlite_sequence SET seq = seq + 1 WHERE name = 'chat_messages'");
+      return rows.length > 0;
+    }));
+    if (posted) await this.publish([null, null, 0]);
   }
 
   async celebrateSobriety(now?: number) {
@@ -348,6 +378,7 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   onModuleDestroy() {
+    clearTimeout(this.dailyTipTimer);
     clearInterval(this.heartbeat);
     clearInterval(this.sobrietyTimer);
     clearInterval(this.attendanceTimer);
@@ -593,6 +624,7 @@ export class ChatController {
         SELECT c.id, (EXISTS (SELECT 1 FROM chat_messages older WHERE older.member_low IS c.member_low
           AND older.member_high IS c.member_high AND older.announcement = c.announcement AND older.id < c.id)
           ${includesAttendance(request, thread) ? `OR EXISTS (SELECT 1 ${visibleAttendance} WHERE n.id < c.id)` : ''}
+          ${includesDailyTips(request, thread) ? 'OR EXISTS (SELECT 1 FROM chat_daily_tips tip WHERE tip.id < c.id)' : ''}
         ) AS hasOlder
         FROM chat_messages c WHERE c.member_low IS ? AND c.member_high IS ? AND c.announcement = ? AND ${liveMessage('c')}
           AND c.sender_id <> ? AND c.id > COALESCE((SELECT last_read_id FROM ${cursor}), ?)
@@ -643,13 +675,15 @@ export class ChatController {
       const comparison = from !== undefined ? '>=' : forward ? '>' : '<';
       const thread = await participants(db, request, member.id, memberId);
       const includeAttendance = includesAttendance(request, thread);
+      const includeDailyTips = includesDailyTips(request, thread);
       const bounds = cursor === undefined ? [] : [after === '0' ? 0 : id(cursor)];
       const timeline = await db.query<{
-        id: number; kind: 'message' | 'member-joined' | 'meetup-attendance'; createdAt: number;
+        id: number; kind: 'message' | 'member-joined' | 'meetup-attendance' | 'daily-tip'; createdAt: number;
+        tipDate: string;
         displayName: string; meetupId: number; meetupTitle: string; memberId: number | null;
       }[]>(`
         SELECT c.id AS id, c.kind, c.created_at AS createdAt, m.display_name AS displayName,
-          NULL AS meetupId, NULL AS meetupTitle, NULL AS memberId
+          NULL AS meetupId, NULL AS meetupTitle, NULL AS memberId, NULL AS tipDate
         FROM chat_messages c JOIN members m ON m.id = c.sender_id
         WHERE c.member_low IS ? AND c.member_high IS ? AND c.announcement = ?
           ${bounds.length ? `AND c.id ${comparison} ?` : ''}
@@ -657,19 +691,23 @@ export class ChatController {
           UNION ALL
           SELECT n.id, 'meetup-attendance', n.created_at,
             CASE WHEN attendee.show_meetup_attendance = 1 THEN attendee.display_name ELSE 'Crew member' END,
-            n.meetup_id, e.title, CASE WHEN attendee.show_meetup_attendance = 1 THEN n.member_id END
+            n.meetup_id, e.title, CASE WHEN attendee.show_meetup_attendance = 1 THEN n.member_id END, NULL
           ${visibleAttendance}
           ${bounds.length ? `WHERE n.id ${comparison} ?` : ''}
         ` : ''}
+        ${includeDailyTips ? `UNION ALL
+          SELECT id, 'daily-tip', created_at, NULL, NULL, NULL, NULL, tip_date FROM chat_daily_tips
+          ${bounds.length ? `WHERE id ${comparison} ?` : ''}` : ''}
         ORDER BY id ${forward ? 'ASC' : 'DESC'} LIMIT 50
-      `, [...thread, ...bounds, ...(includeAttendance ? bounds : [])]);
+      `, [...thread, ...bounds, ...(includeAttendance ? bounds : []), ...(includeDailyTips ? bounds : [])]);
       if (!forward) timeline.reverse();
       const messageIds = timeline.filter(row => row.kind === 'message').map(row => row.id);
       const messages = messageIds.length ? await db.query<MessageRow[]>(`
         SELECT ${messageFields} ${messageFrom} WHERE c.id IN (${messageIds.map(() => '?').join(', ')})
       `, messageIds) : [];
       const snapshots = new Map((await withMessageDetails(db, messages, thread, member.id)).map(row => [row.id, row]));
-      return timeline.map(({ kind, id, displayName, createdAt, memberId, meetupId, meetupTitle }) => {
+      return timeline.map(({ kind, id, displayName, createdAt, memberId, meetupId, meetupTitle, tipDate }) => {
+        if (kind === 'daily-tip') return { kind, id, createdAt, tipDate };
         if (kind === 'member-joined') return { kind, id, displayName, createdAt };
         if (kind === 'meetup-attendance') return {
           kind, id, createdAt, meetupId, meetupTitle, displayName, ...(memberId === null ? {} : { memberId }),
@@ -742,7 +780,9 @@ export class ChatController {
       if (replyToId !== null) {
         const [target] = await db.query(`SELECT id FROM chat_messages
           WHERE id = ? AND member_low IS ? AND member_high IS ? AND announcement = ?
-            AND kind = 'message' AND deleted_at IS NULL`, [replyToId, ...thread]);
+            AND kind = 'message' AND deleted_at IS NULL
+          ${thread[0] === null && thread[2] === 0 ? 'UNION ALL SELECT id FROM chat_daily_tips WHERE id = ?' : ''}`,
+        [replyToId, ...thread, ...(thread[0] === null && thread[2] === 0 ? [replyToId] : [])]);
         if (!target) throw new BadRequestException('Choose an available message to reply to.');
       }
       const mentions = thread[0] === null ? await resolveMentions(db, body, Boolean(member.is_admin)) : [];

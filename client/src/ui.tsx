@@ -1,7 +1,7 @@
 import { useDialogViewport } from './dialog-viewport';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as Switch from '@radix-ui/react-switch';
-import { Check, Eye, EyeOff, LoaderCircle, X } from 'lucide-react';
+import { Check, ChevronRight, Eye, EyeOff, LoaderCircle, X } from 'lucide-react';
 import { forwardRef, useCallback, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef, type FocusEvent, type ReactNode } from 'react';
 import { Link, type To } from 'react-router-dom';
 import { version } from '../../package.json';
@@ -16,6 +16,15 @@ export const automaticDialogBlockers = `${openDialogs}, ${formEditing}`;
 export function Brand({ to }: { to?: To }) {
   const name = <><span className="brand-mark" aria-hidden="true">✳</span>Virtue Crew</>;
   return to ? <Link to={to} className="brand">{name}</Link> : <div className="brand">{name}</div>;
+}
+
+export function TopicNavigation({ label, topics }: { label: string; topics: readonly { id: string; title: string }[] }) {
+  return <nav aria-label={label} className="mb-6 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
+    {topics.map(({ id, title }) => <Link key={id} to={{ hash: '#' + id }}
+      className="flex min-h-[44px] items-center justify-between gap-2 rounded-sm py-2 text-sm font-medium text-muted hover:text-primary">
+      {title}<ChevronRight size={14} className="shrink-0" aria-hidden="true" />
+    </Link>)}
+  </nav>;
 }
 
 export function AppVersion({ className }: { className?: string }) {

@@ -445,6 +445,10 @@
     overflow-wrap: anywhere;
   }
 
+  .chat-message.chat-daily-tip {
+    @apply border border-primary/20 bg-primary/[0.06];
+  }
+
   .chat-message.own-message {
     @apply self-end rounded-bl-xl rounded-br-sm bg-primary/15;
   }
@@ -454,15 +458,38 @@
     overflow-wrap: anywhere;
   }
 
+  .chat-sender, .chat-tip-label {
+    @apply mb-1 flex max-w-full items-center gap-1.5 rounded text-left text-sm;
+  }
+
   .chat-sender {
-    @apply mb-1 flex max-w-full items-center gap-1.5 rounded text-left text-sm hover:text-primary hover:underline;
+    @apply hover:text-primary hover:underline;
+  }
+
+  .chat-daily-tip :is(h3, details, .tip-answer) {
+    font-size: inherit;
+    line-height: inherit;
+  }
+
+  .chat-tip-footer {
+    @apply flex items-baseline justify-between gap-2;
+  }
+
+  .chat-tip-more {
+    @apply relative rounded hover:underline focus-visible:underline;
+  }
+
+  .chat-tip-more::after {
+    content: '';
+    position: absolute;
+    inset: -4px -8px -8px;
   }
 
   .chat-sender .avatar {
     @apply size-[18px] bg-card text-[9px];
   }
 
-  .chat-message time, .chat-message .chat-meetup-date {
+  .chat-message time, .chat-message :is(.chat-tip-more, .chat-meetup-date) {
     @apply mt-2 block text-muted/80;
     font-size: 0.7rem;
     line-height: 1.2;
@@ -1019,6 +1046,14 @@
 
   .field input, .field textarea, .control {
     @apply block min-h-[45px] w-full min-w-0 rounded-lg border border-input bg-card px-3 py-2.5 text-base font-normal text-foreground disabled:opacity-60;
+  }
+
+  .control.faq-search-input {
+    @apply pl-10 pr-[48px];
+  }
+
+  .faq-search-input::-webkit-search-cancel-button {
+    display: none;
   }
 
   .password-control {
@@ -1796,7 +1831,7 @@
     line-height: 1.4;
   }
 
-  .chat-sender {
+  .chat-sender, .chat-tip-label {
     @apply mb-0.5 gap-1;
     font-size: 10px;
     line-height: 1.2;
@@ -1806,7 +1841,7 @@
     @apply size-[16px] text-[8px];
   }
 
-  .chat-message time, .chat-message .chat-meetup-date {
+  .chat-message time, .chat-message :is(.chat-tip-more, .chat-meetup-date) {
     @apply mt-1;
     font-size: 8.5px;
   }
@@ -2075,9 +2110,9 @@
 .has-photo-details[open] { flex-direction: column; gap: .75rem; padding: 3rem 1rem 1rem; }
 .has-photo-details img { max-height: 68dvh; min-height: 0; }
 .photo-viewer-details { @apply overflow-auto rounded-xl bg-card p-3; max-width: min(100%, 40rem); }
-.meetup-photo-audience { @apply my-3 border-s-[3px] border-primary ps-3; }
 .meetup-photo-tile { @apply min-w-0 overflow-hidden rounded-xl border border-border bg-background; }
+.meetup-photo-action { @apply size-[44px] enabled:hover:bg-transparent focus-visible:text-foreground; }
+.meetup-photo-remove { @apply enabled:hover:text-error focus-visible:text-error; }
 .meetup-photo-thumbnail { @apply block w-full bg-card; }
 .meetup-photo-thumbnail:focus-visible { outline-offset: -3px; }
 .meetup-photo-thumbnail img { display: block; width: 100%; aspect-ratio: 2 / 1; object-fit: contain; }
-.meetup-photo-preview { @apply block w-full rounded-xl bg-background object-contain; height: clamp(6rem, 28dvh, 13rem); }

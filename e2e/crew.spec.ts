@@ -3780,12 +3780,12 @@ app('Crew sections link to the directory, help, and information pages', async ({
   await signIn(page, username);
   const sections = page.getByRole('navigation', { name: 'Crew sections' });
   const directory = sections.getByRole('link', { name: 'The Crew', exact: true });
-  const about = sections.getByRole('link', { name: 'About Virtue Crew' });
-  const code = sections.getByRole('link', { name: 'The Crew Code' });
-  const openSource = sections.getByRole('link', { name: 'Our Commitment' });
+  const about = sections.getByRole('link', { name: 'About', exact: true });
+  const code = page.getByRole('navigation', { name: 'About topics' }).getByRole('link', { name: 'The Crew Code' });
+  const openSource = page.getByRole('navigation', { name: 'About topics' }).getByRole('link', { name: 'Our Commitment' });
   const member = page.getByRole('main').getByRole('link', { name: username, exact: true });
   await expect(sections.getByRole('link')).toHaveText([
-    'The Crew', 'My Reminders', 'About Virtue Crew', 'Help & FAQ', 'The Crew Code', 'Our Commitment',
+    'The Crew', 'My Reminders', 'Help', 'About',
   ]);
   await expect(directory).toHaveAttribute('aria-current', 'page');
   await expect(member).toBeVisible();
@@ -3795,6 +3795,7 @@ app('Crew sections link to the directory, help, and information pages', async ({
   await expect(about).toHaveAttribute('aria-current', 'page');
   await expect(directory).not.toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { name: 'About Virtue Crew' })).toBeVisible();
+  expect((await boundingBox(code)).height).toBeGreaterThanOrEqual(44);
   const features = page.getByRole('heading', { name: 'What you can do with Virtue Crew' });
   await expect(features).toBeVisible();
   await expect(features.locator('svg')).toHaveCount(0);
@@ -3802,26 +3803,21 @@ app('Crew sections link to the directory, help, and information pages', async ({
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
   await code.click();
-  await expect(page).toHaveURL(`${origin}/crew/code`);
+  await expect(page).toHaveURL(`${origin}/crew/about#crew-code`);
   await page.reload();
   await expect(page.getByRole('heading', { name: 'The Crew Code' })).toBeVisible();
   const codeInfo = page.getByRole('region', { name: 'The Crew Code', exact: true });
   await expect(codeInfo.getByRole('heading', { name: 'Keep it in the crew.' })).toBeVisible();
   await expect.soft(codeInfo.locator('section.panel > h3 > svg[aria-hidden="true"]')).toHaveCount(6);
-  await expect(code).toHaveAttribute('aria-current', 'page');
-  await expect.poll(async () => {
-    const navBounds = await boundingBox(sections);
-    const codeBounds = await boundingBox(code);
-    return codeBounds.x + codeBounds.width - (navBounds.x + navBounds.width);
-  }).toBeLessThanOrEqual(1);
+  await expect(about).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'The Crew Code', exact: true })).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
   await openSource.click();
-  await expect(page).toHaveURL(`${origin}/crew/open-source`);
-  await expect(openSource).toHaveAttribute('aria-current', 'page');
-  await expect(code).not.toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(`${origin}/crew/about#our-commitment`);
+  await expect(about).toHaveAttribute('aria-current', 'page');
   await page.reload();
-  await expect(openSource).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'Our Commitment', exact: true })).toBeFocused();
   const openSourceInfo = page.getByRole('region', { name: 'Our Commitment', exact: true });
   await expect.soft(openSourceInfo.locator('section.panel > h3 > svg[aria-hidden="true"]')).toHaveCount(6);
   await expect(openSourceInfo.getByText('Virtue Crew is here to help us support one another in our recovery.', { exact: false })).toBeVisible();
@@ -3844,12 +3840,11 @@ app('Crew sections link to the directory, help, and information pages', async ({
   await privacy.click();
   await expect(page).toHaveURL(`${origin}/privacy`);
   await page.goBack();
-  await expect(openSource).toHaveAttribute('aria-current', 'page');
+  await expect(about).toHaveAttribute('aria-current', 'page');
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  for (const tab of [openSource, code, about]) {
-    await tab.click();
-    const information = page.getByRole('region', { name: await tab.innerText(), exact: true });
+  for (const name of ['Our Commitment', 'The Crew Code', 'About Virtue Crew']) {
+    const information = page.getByRole('region', { name, exact: true });
     const sectionWidth = (await boundingBox(information)).width;
     for (const paragraph of await information.locator('p.subtitle').all()) {
       expect((await boundingBox(paragraph)).width).toBeCloseTo(sectionWidth);
@@ -3869,9 +3864,12 @@ app('Crew sections link to the directory, help, and information pages', async ({
   await signIn(page, username);
   await expect(page).toHaveURL(`${origin}/crew/about`);
   await expect(about).toHaveAttribute('aria-current', 'page');
+  await page.goto(`${origin}/crew/code`);
+  await expect(page).toHaveURL(`${origin}/crew/about#crew-code`);
+  await expect(page.getByRole('heading', { name: 'The Crew Code', exact: true })).toBeFocused();
   await page.goto(`${origin}/crew/open-source`);
-  await expect(page).toHaveURL(`${origin}/crew/open-source`);
-  await expect(openSource).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(`${origin}/crew/about#our-commitment`);
+  await expect(about).toHaveAttribute('aria-current', 'page');
   await expect(openSourceInfo).toBeVisible();
 
   const crewApi = `${origin}/api/crew`;
@@ -5804,11 +5802,49 @@ app('Help is protected and discoverable from Profile Account and Crew on mobile'
   const mainNav = page.getByRole('navigation', { name: 'Main navigation' });
   const crew = mainNav.getByRole('link', { name: 'Crew', exact: true });
   const sections = page.getByRole('navigation', { name: 'Crew sections' });
-  const helpTab = sections.getByRole('link', { name: 'Help & FAQ', exact: true });
+  const helpTab = sections.getByRole('link', { name: 'Help', exact: true });
   await expect(crew).toHaveAttribute('aria-current', 'page');
   await expect(helpTab).toHaveAttribute('aria-current', 'page');
   const topics = page.getByRole('navigation', { name: 'Help topics' });
   await expect(topics.getByRole('link')).toHaveCount(6);
+  await expect(page.locator('#install-app')).toHaveText('How do I install Virtue Crew from my browser?');
+  await expect(page.locator('#create-meetup')).toHaveText('How do I create a meetup?');
+  for (const id of ['idea-interest', 'organize-idea', 'interested-invite', 'greet-chat', 'private-message', 'quiet-hours']) {
+    await expect(page.locator(`#${id}`)).toHaveCount(1);
+  }
+  const search = page.getByRole('searchbox', { name: 'Search FAQs' });
+  await search.fill('APPLE CALENDAR');
+  await expect(topics.getByRole('link')).toHaveText(['Meetups']);
+  await expect(page.locator('#meetup-calendar')).toBeVisible();
+  await search.fill('no matching example phrase');
+  await expect(page.getByRole('status').filter({ hasText: 'No FAQs match your search.' })).toBeVisible();
+  const clearSearch = page.getByRole('button', { name: 'Clear search' });
+  expect((await boundingBox(clearSearch)).height).toBeGreaterThanOrEqual(44);
+  await clearSearch.click();
+  await expect(search).toBeFocused();
+  await expect(topics.getByRole('link')).toHaveCount(6);
+  await search.fill('Announcements');
+  await expect(page.locator('#private-message')).toHaveCount(0);
+  await page.locator('#find-chat').click();
+  await page.getByRole('link', { name: 'how to start a private conversation' }).click();
+  await expect(page).toHaveURL(origin + '/help#private-message');
+  await expect(page.locator('#private-message')).toBeFocused();
+  await expect(search).toHaveValue('');
+  await page.goto(origin + '/');
+  const tip = page.getByRole('region', { name: 'Today’s crew tip' });
+  await expect.poll(() => tip.evaluate(node => {
+    const feed = document.querySelector('#home-feed');
+    return feed !== null && Boolean(feed.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
+  })).toBe(true);
+  const questionText = await tip.locator('h3').innerText();
+  const faqLink = tip.getByRole('link', { name: 'Read in Help' });
+  const faqHref = await faqLink.getAttribute('href');
+  await faqLink.click();
+  await expect(page).toHaveURL(origin + faqHref);
+  const faq = page.locator(faqHref!.replace('/help', ''));
+  await expect(faq).toHaveText(questionText);
+  await expect(faq.locator('..')).toHaveAttribute('open', '');
+  await page.goto(origin + '/help#meetups');
   const [firstTopic, secondTopic, thirdTopic] = await topics.getByRole('link').all();
   const [firstBounds, secondBounds, thirdBounds] = await Promise.all([firstTopic, secondTopic, thirdTopic].map(boundingBox));
   expect(firstBounds.height).toBeGreaterThanOrEqual(44);
@@ -5839,7 +5875,7 @@ app('Help is protected and discoverable from Profile Account and Crew on mobile'
   await page.getByRole('link', { name: 'Help & FAQ' }).click();
   await expect(help).toBeVisible();
   await expect(helpTab).toBeInViewport({ ratio: 0.99 });
-  await sections.getByRole('link', { name: 'About Virtue Crew' }).click();
+  await sections.getByRole('link', { name: 'About', exact: true }).click();
   await expect(page).toHaveURL(origin + '/crew/about');
   await helpTab.click();
   await expect(page).toHaveURL(origin + '/help');
@@ -10423,10 +10459,10 @@ app('shared meetup photos require consent and support crew viewing, retries, rep
   await expect(organizer.locator('.save-toast')).toContainText('Photo sharing enabled.');
 
   const gallery = uploader.getByRole('region', { name: 'Meetup photos' });
-  await expect(gallery.getByText('Visible to all active crew members')).toBeVisible();
+  await expect(gallery.getByText('Crew-wide · Includes non-attendees and future members')).toBeVisible();
   const add = gallery.getByRole('button', { name: 'Add photo' });
   await add.click();
-  const upload = uploader.getByRole('dialog', { name: 'Add a meetup photo' });
+  const upload = uploader.getByRole('dialog', { name: 'Add photos' });
   const file = { name: 'trail.png', mimeType: 'image/png', buffer: Buffer.from(await uploader.evaluate(() => {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 32;
@@ -10434,12 +10470,13 @@ app('shared meetup photos require consent and support crew viewing, retries, rep
     return canvas.toDataURL().split(',')[1];
   }), 'base64') };
   await upload.locator('input[type=file]').setInputFiles(file);
-  await expect(upload.getByAltText('Photo to share')).toBeVisible();
+  await expect(upload.getByAltText('Preview of trail.png')).toBeVisible();
   const consent = upload.getByRole('checkbox');
-  const share = upload.getByRole('button', { name: 'Share photo' });
+  const share = upload.getByRole('button', { name: 'Share photos' });
   await expect(consent).not.toBeChecked();
   await expect(share).toBeDisabled();
   await consent.check();
+  await upload.getByRole('button', { name: 'Remove trail.png' }).click();
   await upload.locator('input[type=file]').setInputFiles({ ...file, name: 'replacement.png' });
   await expect(upload.getByText('replacement.png', { exact: false })).toBeVisible();
   await expect(consent).not.toBeChecked();
@@ -10462,7 +10499,7 @@ app('shared meetup photos require consent and support crew viewing, retries, rep
   await saved;
   try {
     await expect(share).toBeDisabled();
-    await expect(share).toHaveText('Share photo');
+    await expect(share).toHaveText('Share photos');
   } finally {
     acknowledge();
   }
@@ -10489,7 +10526,7 @@ app('shared meetup photos require consent and support crew viewing, retries, rep
   const secondPhoto = gallery.getByRole('button', { name: /View photo 2/ });
   await expect(secondPhoto).toBeVisible();
   await organizer.getByRole('button', { name: 'Close uploads' }).click();
-  await expect(gallery.getByText('Uploads are closed.')).toBeVisible();
+  await expect(gallery.getByText('Uploads closed')).toBeVisible();
   await expect(add).toHaveCount(0);
   await expect(trigger).toBeVisible();
   await secondPhoto.click();
@@ -10525,6 +10562,114 @@ app('shared meetup photos require consent and support crew viewing, retries, rep
   await expect(gallery).toHaveCount(0);
   await page.getByRole('button', { name: 'Resolve report' }).click();
   await expect(page.locator('.save-toast')).toContainText('Report resolved.');
+});
+
+app('meetup photo uploads bound the queue and retry only failed files', async ({ app, page }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const created = await page.request.post(`${app.origin}/api/meetups`, {
+    data: { title: 'Batch album', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60 },
+  });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  const path = `${app.origin}/meetups/${id}`;
+  const endpoint = `${app.origin}/api/meetups/${id}/photos`;
+  await expect(await page.request.patch(`${app.origin}/api/meetups/${id}`, { data: { photosOpen: true } })).toBeOK();
+  const bytes = await page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1]);
+  for (let index = 0; index < 8; index++) {
+    await expect(await page.request.post(endpoint, {
+      data: { photo: bytes, consent: true, clientId: `saved-${index}` },
+    })).toBeOK();
+  }
+  await page.goto(path);
+  const gallery = page.getByRole('region', { name: 'Meetup photos' });
+  await gallery.getByRole('button', { name: 'Add photo' }).click();
+  const fileInput = page.locator('dialog input[type=file]');
+  await expect(fileInput).toHaveAttribute('multiple', '');
+  const upload = page.getByRole('dialog', { name: 'Add photos' });
+  const file = (name: string, buffer = Buffer.from(bytes, 'base64')) => ({ name, mimeType: 'image/png', buffer });
+  const first = file('first.png');
+  const second = file('second.png');
+  const consent = upload.getByRole('checkbox', { name: 'Everyone identifiable in these photos agreed to sharing with the whole crew.' });
+  const share = upload.getByRole('button', { name: 'Share photos' });
+  await fileInput.setInputFiles([first, second, file('excess.png')]);
+  await expect(upload.getByRole('alert')).toHaveText('Choose up to 2 more photos.');
+  await expect(share).toBeDisabled();
+  await fileInput.setInputFiles([first, file('invalid.png', Buffer.from('invalid'))]);
+  await expect(upload.getByText(/This photo could not be opened/)).toBeVisible();
+  await consent.check();
+  await upload.getByRole('button', { name: 'Remove invalid.png' }).click();
+  await expect(consent).not.toBeChecked();
+  await consent.check();
+  await fileInput.setInputFiles(second);
+  await expect(upload.getByAltText('Preview of second.png')).toBeVisible();
+  await expect(consent).not.toBeChecked();
+  await expect(share).toBeDisabled();
+
+  const attempts: { clientId: string; consent: boolean }[] = [];
+  await page.route(endpoint, async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const { clientId, consent } = route.request().postDataJSON();
+    attempts.push({ clientId, consent });
+    if (attempts.length !== 2) return route.continue();
+    const committed = await route.fetch();
+    await expect(committed).toBeOK();
+    await route.fulfill({ status: 503, json: { message: 'Response lost. Try again.' } });
+  });
+  await consent.check();
+  await share.click();
+  await expect(upload.getByRole('status')).toHaveText('1 photo shared.');
+  await expect(upload.getByText('Response lost. Try again.')).toBeVisible();
+  await expect(upload.getByAltText('Preview of first.png')).toHaveCount(0);
+  await expect(upload.getByAltText('Preview of second.png')).toBeVisible();
+  await expect(consent).not.toBeChecked();
+  await expect.poll(async () => (await (await page.request.get(endpoint)).json()).ownCount).toBe(10);
+  await consent.check();
+  await share.click();
+  await expect(upload).toHaveCount(0);
+  await expect(page.locator('.save-toast')).toContainText('2 photos shared.');
+  expect(attempts).toHaveLength(3);
+  expect(attempts[0].clientId).not.toBe(attempts[1].clientId);
+  expect(attempts[2]).toEqual(attempts[1]);
+  expect(attempts.every(attempt => attempt.consent)).toBe(true);
+  await expect(gallery.getByRole('button', { name: /View photo/ })).toHaveCount(10);
+  await expect(gallery.getByRole('button', { name: 'Add photo' })).toBeDisabled();
+});
+
+app('leaving a meetup stops the remaining photo uploads', async ({ app, page }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const created = await page.request.post(`${app.origin}/api/meetups`, {
+    data: { title: 'Leave upload', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60 },
+  });
+  const { id } = await created.json();
+  const endpoint = `${app.origin}/api/meetups/${id}/photos`;
+  await expect(await page.request.patch(`${app.origin}/api/meetups/${id}`, { data: { photosOpen: true } })).toBeOK();
+  await page.goto(`${app.origin}/meetups/${id}`);
+  await page.getByRole('button', { name: 'Add photo' }).click();
+  const bytes = await readFile(join(__dirname, '../client/public/icons/virtue-crew-starburst-32.png'));
+  await page.locator('dialog input[type=file]').setInputFiles(['one.png', 'two.png'].map(name => ({ name, mimeType: 'image/png', buffer: bytes })));
+  const upload = page.getByRole('dialog', { name: 'Add photos' });
+  await upload.getByRole('checkbox').check();
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let attempts = 0;
+  await page.route(endpoint, async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    attempts++;
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  await upload.getByRole('button', { name: 'Share photos' }).click();
+  await expect(upload.getByRole('status')).toHaveText('Uploading 1 of 2…');
+  await expect.poll(() => attempts).toBe(1);
+  await page.evaluate(() => { history.pushState({}, '', '/meetups'); dispatchEvent(new PopStateEvent('popstate')); });
+  await expect(upload).toHaveCount(0);
+  const finished = page.waitForResponse(response => response.url() === endpoint && response.request().method() === 'POST');
+  release();
+  await finished;
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  expect(attempts).toBe(1);
+  await expect.poll(async () => (await (await page.request.get(endpoint)).json()).ownCount).toBe(1);
 });
 
 app('a meetup photo shares to Crew and direct chat and follows source removal', async ({ app, page, appBrowser }) => {
@@ -12183,7 +12328,7 @@ app('expenses are limited to signed-in members and fit narrow screens', async ({
   await page.goto(`${origin}/privacy`);
   await expect(page.getByRole('navigation', { name: 'Virtue Crew information' }).getByRole('link', { name: 'Virtue Crew expenses' })).toHaveCount(0);
   await page.goto(`${origin}/crew/about`);
-  await expect(page.getByRole('link', { name: 'Virtue Crew expenses', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Virtue Crew expenses', exact: true })).toHaveCount(1);
   await page.goto(`${origin}/crew/open-source`);
   const commitment = page.getByRole('region', { name: 'Our Commitment', exact: true });
   await commitment.getByRole('paragraph').filter({ hasText: 'We also share a breakdown of' })
