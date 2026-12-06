@@ -12201,13 +12201,22 @@ app('quick invites share from chat and invite details and respect live access an
     await expect(line).toHaveText(text);
     const sizes = await line.evaluate(node => ({
       line: parseFloat(getComputedStyle(node).fontSize),
+      lineHeight: parseFloat(getComputedStyle(node).lineHeight),
       message: parseFloat(getComputedStyle(node.closest('.chat-message')!).fontSize),
     }));
     expect(sizes.line).toBeCloseTo(sizes.message * 0.8, 2);
+    expect(sizes.lineHeight).toBeCloseTo(sizes.line * 1.5, 2);
     const [lineBox, detailsBox] = await Promise.all([boundingBox(line), boundingBox(line.locator('..'))]);
     expect(lineBox.x).toBeGreaterThanOrEqual(detailsBox.x);
     expect(lineBox.x + lineBox.width).toBeLessThanOrEqual(detailsBox.x + detailsBox.width);
-    expect(lineBox.height).toBeLessThan(20);
+    expect(lineBox.y).toBeGreaterThanOrEqual(detailsBox.y);
+    expect(lineBox.y + lineBox.height).toBeLessThanOrEqual(detailsBox.y + detailsBox.height);
+    const content = await line.evaluate(node => ({
+      clientWidth: node.clientWidth, scrollWidth: node.scrollWidth,
+      clientHeight: node.clientHeight, scrollHeight: node.scrollHeight,
+    }));
+    expect(content.scrollWidth).toBeLessThanOrEqual(content.clientWidth);
+    expect(content.scrollHeight).toBeLessThanOrEqual(content.clientHeight);
     expect(await line.evaluate(node => node.closest('a'))).toBeTruthy();
     await expect(target.locator(':scope > div.flex.items-start.gap-2 > span')).toHaveCount(0);
   };
@@ -12215,6 +12224,12 @@ app('quick invites share from chat and invite details and respect live access an
     await page.setViewportSize({ width, height: 844 });
     await expectInterestLine(organizerCard, organizerInterest, 'Quick invite · 1 interested');
   }
+  await organizerInterest.evaluate(node => { node.style.maxWidth = '100px'; });
+  expect((await boundingBox(organizerInterest)).height).toBeGreaterThan(
+    await organizerInterest.evaluate(node => parseFloat(getComputedStyle(node).lineHeight)),
+  );
+  await expectInterestLine(organizerCard, organizerInterest, 'Quick invite · 1 interested');
+  await organizerInterest.evaluate(node => { node.style.maxWidth = ''; });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(organizerCard.getByRole('button')).toHaveCount(0);
   await expect(organizerCard.locator('.mt-2.border-t')).toHaveCount(0);
