@@ -445,6 +445,10 @@
     overflow-wrap: anywhere;
   }
 
+  .chat-message.chat-daily-tip {
+    @apply border border-primary/20 bg-primary/[0.06] p-3;
+  }
+
   .chat-message.own-message {
     @apply self-end rounded-bl-xl rounded-br-sm bg-primary/15;
   }
