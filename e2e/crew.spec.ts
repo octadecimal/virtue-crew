@@ -2596,6 +2596,9 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   })).toBeOK();
   await expect(updatedCard.getByText(addressOnly, { exact: true })).toBeVisible();
   await expect(updatedCard.getByText('South Cafe', { exact: true })).toHaveCount(0);
+  await source.goto(meetupUrl);
+  const meetupAddress = source.getByRole('link', { name: addressOnly, exact: true });
+  await expect(meetupAddress).toHaveAttribute('href', `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addressOnly)}`);
   const proposed = '2099-01-03T18:00:00.000Z';
   await expect(await context.request.put(`${origin}/api/me/availability`, { data: {
     windows: [{ start: proposed, end: '2099-01-03T19:00:00.000Z' }], weekly: [],
@@ -2620,6 +2623,10 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   await expect(await context.request.post(`${origin}/api/meetups/${id}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
   await expect(updatedCard.first().getByText('Confirmed', { exact: true })).toBeVisible();
   await expect(updatedCard.last().getByText('Confirmed', { exact: true })).toBeVisible();
+  await source.goto(meetupUrl);
+  await expect(meetupAddress).toHaveAttribute('href', `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addressOnly)}`);
+  await expect(meetupAddress).toHaveAttribute('target', '_blank');
+  await expect(meetupAddress).toHaveAttribute('rel', 'noopener noreferrer');
   const admin: { id: number } = await (await context.request.get(`${origin}/api/me`)).json();
   await using phone = await appBrowser.newPage({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 700 },
     storageState: await peer.storageState() });
