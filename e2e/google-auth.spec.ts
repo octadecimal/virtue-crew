@@ -74,6 +74,9 @@ const test = base.extend<{ origin: string }>({
   },
 });
 
+// Match the seeded member so the time zone prompt does not intercept password entry.
+test.use({ timezoneId: 'America/Los_Angeles' });
+
 function responseFor(page: Page, path: string, method = 'POST') {
   return page.waitForResponse(response => new URL(response.url()).pathname === '/api' + path
     && response.request().method() === method, { timeout: 8_000 });
