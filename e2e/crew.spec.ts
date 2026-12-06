@@ -5810,7 +5810,10 @@ app('Help is protected and discoverable from Profile Account and Crew on mobile'
   await expect(page.locator('#meetup-calendar')).toBeVisible();
   await search.fill('no matching example phrase');
   await expect(page.getByRole('status').filter({ hasText: 'No FAQs match your search.' })).toBeVisible();
-  await page.getByRole('button', { name: 'Clear search' }).click();
+  const clearSearch = page.getByRole('button', { name: 'Clear search' });
+  expect((await boundingBox(clearSearch)).height).toBeGreaterThanOrEqual(44);
+  await clearSearch.click();
+  await expect(search).toBeFocused();
   await expect(topics.getByRole('link')).toHaveCount(6);
   await search.fill('Announcements');
   await expect(page.locator('#private-message')).toHaveCount(0);

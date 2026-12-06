@@ -1,5 +1,5 @@
-import { Link as LinkIcon } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { Link as LinkIcon, Search, X } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 import { topics } from './help-content';
 import { matchesFaq } from './help-search';
@@ -11,6 +11,7 @@ import { Button, Feedback, TopicNavigation } from './ui';
 
 export function Help() {
   const { key } = useLocation();
+  const searchInput = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState({ key, query: '', filter: '' });
   // Navigation must reveal its hash target on the first render, before the shell scrolls to it.
   const query = search.key === key ? search.query : '';
@@ -27,12 +28,18 @@ export function Help() {
   return <>
     <div className="mb-6">
       <label htmlFor="faq-search" className="mb-2 block text-sm font-semibold">Search FAQs</label>
-      <div className="flex gap-2">
-        <input id="faq-search" type="search" value={query} className="min-w-0 flex-1" onChange={event => {
-          const value = event.target.value;
-          setSearch({ key, query: value, filter: value ? filter : '' });
-        }} />
-        {query && <Button onClick={() => setSearch({ key, query: '', filter: '' })}>Clear search</Button>}
+      <div className="relative">
+        <Search size={18} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+        <input ref={searchInput} id="faq-search" type="search" value={query} placeholder="Search questions and answers"
+          className="control faq-search-input" onChange={event => {
+            const value = event.target.value;
+            setSearch({ key, query: value, filter: value ? filter : '' });
+          }} />
+        {query && <Button variant="icon" aria-label="Clear search" title="Clear search"
+          className="absolute right-0 top-1/2 size-[44px] min-h-[44px] -translate-y-1/2 px-0 text-muted"
+          onClick={() => { setSearch({ key, query: '', filter: '' }); searchInput.current?.focus(); }}>
+          <X size={18} aria-hidden="true" />
+        </Button>}
       </div>
     </div>
     <TopicNavigation label="Help topics" topics={visibleTopics} />
