@@ -10493,7 +10493,7 @@ app('meetup photos appear on an open detail page when the confirmed start arrive
   const fetched = page.waitForResponse(response => response.url() === api && response.request().method() === 'GET');
   await page.clock.runFor(1);
   expect((await fetched).status()).toBe(200);
-  await expect(gallery.getByRole('button', { name: 'Enable photo sharing' })).toBeEnabled();
+  await expect(gallery.getByRole('button', { name: 'Add photo' })).toBeEnabled();
   await expect(page.getByRole('heading', { name: /private feedback/i })).toHaveCount(0);
 });
 
@@ -10511,6 +10511,7 @@ app('shared meetup photos require consent and support crew viewing, retries, rep
   app.setMeetupStart(id, Date.now() - 60_000);
   const detail = `${app.origin}/meetups/${id}`;
   const endpoint = `${app.origin}/api/meetups/${id}/photos`;
+  await expect(await organizer.request.patch(`${app.origin}/api/meetups/${id}`, { data: { photosOpen: false } })).toBeOK();
   await uploader.setViewportSize({ width: 390, height: 700 });
   await uploader.goto(detail);
   await expect(uploader.getByRole('heading', { name: 'Trail photos' })).toBeVisible();

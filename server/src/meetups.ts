@@ -851,8 +851,8 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       }
       const [meetup] = await db.query<MeetupNotificationContext[]>(`
         INSERT INTO meetups(title, description, welcome_note, start_date, end_date, duration_minutes, organizer_id, meeting_spot,
-          meetup_type, planning_time_zone, proposed_start, proposal_version, daily_room_name, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, title, organizer_id, proposal_version
+          meetup_type, planning_time_zone, proposed_start, proposal_version, daily_room_name, created_at, photos_open)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1) RETURNING id, title, organizer_id, proposal_version
       `, [title, description, welcomeNote, schedule.start_date, schedule.end_date, schedule.duration_minutes, organizer.id, meetingSpot,
         type, schedule.planning_time_zone, window?.start ?? null, window ? 1 : 0,
         window && type === 'virtual' ? randomUUID() : null, now]);

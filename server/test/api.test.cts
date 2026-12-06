@@ -43,8 +43,7 @@ test('meetup photos use the confirmed start of each occurrence on the server', a
   const [first, second] = (await call('/meetups', { cookie: admin })).data.filter(row => row.seriesId != null);
   const db = await openDatabase(path);
   try {
-    await db.run(sql => sql.query('UPDATE meetups SET photos_open = 1, confirmed_start = proposed_start WHERE id IN (?, ?, ?)',
-      [unscheduled.data.id, first.id, second.id]));
+    await db.run(sql => sql.query('UPDATE meetups SET confirmed_start = proposed_start WHERE id IN (?, ?)', [first.id, second.id]));
     const setting = (id: number) => call(`/meetups/${id}`, { method: 'PATCH', cookie: admin, body: { photosOpen: true } });
     const photos = (id: number) => call(`/meetups/${id}/photos`, { cookie: admin });
     const photo = (await sharp({ create: { width: 2, height: 2, channels: 3, background: 'blue' } }).png().toBuffer()).toString('base64');
@@ -53,6 +52,7 @@ test('meetup photos use the confirmed start of each occurrence on the server', a
     });
     assert.equal((await setting(unscheduled.data.id)).status, 409);
     assert.equal((await upload(unscheduled.data.id, 'unscheduled')).status, 409);
+    assert.deepEqual((await photos(unscheduled.data.id)).data, { photosOpen: false, ownCount: 0, items: [] });
 
     const firstStart = Date.parse(required(first.proposedStart));
     const secondStart = Date.parse(required(second.proposedStart));
@@ -61,19 +61,18 @@ test('meetup photos use the confirmed start of each occurrence on the server', a
     assert.equal((await upload(first.id, 'first')).status, 409);
     assert.deepEqual((await photos(first.id)).data, { photosOpen: false, ownCount: 0, items: [] });
     t.mock.timers.setTime(firstStart);
-    assert.equal((await call(`/meetups/${first.id}`, { method: 'PATCH', cookie: admin, body: { photosOpen: false } })).status, 204);
-    assert.equal((await setting(first.id)).status, 204);
+    assert.deepEqual((await photos(first.id)).data, { photosOpen: true, ownCount: 0, items: [] });
     const saved = await upload(first.id, 'first');
     assert.equal(saved.status, 201);
     const { id: photoId } = saved.data as { id: number };
     assert.equal((await setting(second.id)).status, 409);
     assert.equal((await upload(second.id, 'second')).status, 409);
+    assert.deepEqual((await photos(second.id)).data, { photosOpen: false, ownCount: 0, items: [] });
     t.mock.timers.setTime(secondStart + 1);
     await db.run(sql => sql.query('UPDATE meetups SET confirmed_start = NULL WHERE id = ?', [second.id]));
     assert.equal((await setting(second.id)).status, 409);
     assert.equal((await upload(second.id, 'second')).status, 409);
     await db.run(sql => sql.query('UPDATE meetups SET confirmed_start = proposed_start WHERE id = ?', [second.id]));
-    assert.equal((await setting(second.id)).status, 204);
     assert.equal((await upload(second.id, 'second')).status, 201);
 
     const crew = '/chat/crew/messages';
@@ -136,9 +135,11 @@ test('shared meetup photos enforce crew access, consent, correct image encoding 
   const upload = (body: object, cookie = peer) => call(photos, { method: 'POST', cookie, body });
   const input = { photo, clientId: 'one', consent: true };
   assert.equal((await call(photos)).status, 401);
+  assert.deepEqual((await call(photos, { cookie: peer })).data, { photosOpen: true, ownCount: 0, items: [] });
+  const setting = (cookie: Session, photosOpen: unknown) => call(route, { method: 'PATCH', cookie, body: { photosOpen } });
+  assert.equal((await setting(host, false)).status, 204);
   assert.deepEqual((await call(photos, { cookie: peer })).data, { photosOpen: false, ownCount: 0, items: [] });
   assert.equal((await upload(input)).status, 409);
-  const setting = (cookie: Session, photosOpen: unknown) => call(route, { method: 'PATCH', cookie, body: { photosOpen } });
   assert.equal((await setting(peer, true)).status, 403);
   assert.equal((await setting(host, 'true')).status, 400);
   assert.equal((await setting(host, true)).status, 204);
@@ -1804,9 +1805,7 @@ test('weekly reschedule protects ungenerated slots, preserves date-specific repl
   assert.equal((await confirm(first)).status, 204);
   assert.equal((await confirm(second)).status, 204);
   assert.equal((await detail(third)).confirmedStart, null);
-  await setPhotoFixtureStart(database, second.id);
-  assert.equal((await call(path(second), { method: 'PATCH', cookie: admin, body: { photosOpen: true } })).status, 204);
-  await setPhotoFixtureStart(database, second.id, Date.parse('2027-03-15T17:00:00Z'));
+  assert.equal((await call(path(third), { method: 'PATCH', cookie: admin, body: { photosOpen: false } })).status, 204);
   const window = { start: '2027-03-15T16:00:00Z', end: '2027-03-15T20:00:00Z' };
   assert.equal((await call('/me/availability', { method: 'PUT', cookie: peer, body: { weekly: [], windows: [window] } })).status, 204);
   const change = { scope: 'future', startDate: '2027-03-15', endDate: '2027-03-15', start: '2027-03-15T18:00:00Z',
@@ -1839,12 +1838,14 @@ test('weekly reschedule protects ungenerated slots, preserves date-specific repl
   const restarted = await start(t, database, undefined, undefined, true);
   try {
     const login = await restarted('/auth/login', { method: 'POST', body: adminCredentials });
+    assert.equal((await restarted(path(third), { cookie: login.cookie })).data.photosOpen, false);
     const rows = (await restarted('/meetups', { cookie: login.cookie })).data;
     const newRows = rows.filter(row => row.id > 8);
     assert.deepEqual(newRows.map(row => [row.proposedStart, row.title, row.durationMinutes]), [
       ['2027-05-03T18:00:00.000Z', 'Later run', 90], ['2027-05-10T18:00:00.000Z', 'Later run', 90],
     ]);
     for (const row of newRows) {
+      assert.equal((await restarted(path(row), { cookie: login.cookie })).data.photosOpen, true);
       assert.deepEqual((await restarted(`${path(row)}/photos`, { cookie: login.cookie })).data,
         { photosOpen: false, ownCount: 0, items: [] });
     }
@@ -2117,6 +2118,7 @@ test('meetup welcome preserves attendance privacy and resolves competing request
   assert.equal((await call(meetup, { cookie: observer })).data.welcomeNote, welcomeNote);
   assert.equal(Object.hasOwn((await call('/meetups', { cookie: observer })).data[0], 'welcomeNote'), false);
   const edit = (body: object) => call(meetup, { method: 'PATCH', cookie: admin, body });
+  assert.equal((await edit({ photosOpen: false })).status, 204);
   assert.equal((await edit({ welcomeNote: 'x'.repeat(1001) })).status, 400);
   assert.equal((await edit({ welcomeNote: 123, photosOpen: true })).status, 400);
   assert.equal((await call(meetup, { cookie: observer })).data.photosOpen, false);
@@ -6517,6 +6519,7 @@ test('demo scenario discovery and reset require the root admin and seed a comple
   assert.equal(meetups.length, 5);
   const detail = async (title: string) => (await call(`/meetups/${required(meetups.find(item => item.title === title)).id}`, { cookie: maya.cookie })).data;
   const dinner = await detail('Crew Dinner');
+  assert.equal(dinner.photosOpen, true);
   assert.deepEqual(dinner.suggestions[0], {
     start: '2026-12-12T03:00:00.000Z', end: '2026-12-12T04:00:00.000Z', count: 7, includesMe: true,
   });
@@ -6526,7 +6529,9 @@ test('demo scenario discovery and reset require the root admin and seed a comple
   const coffee = await detail('Tuesday Coffee');
   assert.equal(coffee.responded, 6);
   assert.deepEqual(coffee.suggestions, []);
-  assert.equal((await detail('Coffee and a Walk')).confirmedStart, '2026-12-12T18:00:00.000Z');
+  const walk = await detail('Coffee and a Walk');
+  assert.equal(walk.confirmedStart, '2026-12-12T18:00:00.000Z');
+  assert.equal(walk.photosOpen, true);
   assert.equal((await detail('Board Game Afternoon')).confirmedStart, '2026-12-13T21:00:00.000Z');
 });
 
