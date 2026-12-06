@@ -16,6 +16,9 @@ test('sign-in restores local protected destinations with search and fragment', (
   assert.equal(from('/meetups/ideas/12'), '/meetups/ideas/12');
   assert.equal(from('/free-time'), '/free-time');
   assert.equal(from('/crew'), '/crew');
+  assert.equal(from('/crew/code'), '/crew/code');
+  assert.equal(from('/crew/open-source'), '/crew/open-source');
+  assert.equal(from('/crew/about#our-commitment'), '/crew/about#our-commitment');
   assert.equal(from('/privacy'), '/privacy');
   assert.equal(from('/help#meetups'), '/help#meetups');
   assert.equal(from('/crew/42'), '/crew/42');

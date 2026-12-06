@@ -1,11 +1,27 @@
 import { addDays, pacificDate } from './time.ts';
 
-export const dailyTips = [
-  'install-app', 'idea-interest', 'enable-notifications', 'meetup-rsvp', 'anyone-free',
-  'activity-idea', 'interested-invite', 'add-free-time', 'unavailable-time', 'create-meetup',
-  'organize-idea', 'meetup-calendar', 'join-virtual-meetup', 'greet-chat', 'private-message',
-  'create-poll', 'chat-mention', 'connection-reminders', 'update-profile', 'quiet-hours',
-] as const;
+// Internal editorial flags: FAQs without a dailyTip flag remain available in Help only.
+export const faqEditorial: Record<string, { dailyTip?: boolean }> = {
+  'install-app': { dailyTip: true },
+  'idea-interest': { dailyTip: true },
+  'enable-notifications': { dailyTip: true },
+  'meetup-rsvp': { dailyTip: true },
+  'anyone-free': { dailyTip: true },
+  'activity-idea': { dailyTip: true },
+  'add-free-time': { dailyTip: true },
+  'unavailable-time': { dailyTip: true },
+  'organize-idea': { dailyTip: true },
+  'meetup-calendar': { dailyTip: true },
+  'join-virtual-meetup': { dailyTip: true },
+  'create-poll': { dailyTip: true },
+  'chat-mention': { dailyTip: true },
+  'connection-reminders': { dailyTip: true },
+  'available-to-call': { dailyTip: true },
+  'propose-confirm-time': { dailyTip: true },
+  'quiet-hours': { dailyTip: true },
+};
+
+export const dailyTips = Object.keys(faqEditorial).filter(id => faqEditorial[id].dailyTip);
 
 // shortcut: changing catalog order or length changes old chat tips; version the catalog before doing either.
 export function dailyTip(date: string) {

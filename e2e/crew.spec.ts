@@ -3771,12 +3771,12 @@ app('Crew sections link to the directory, help, and information pages', async ({
   await signIn(page, username);
   const sections = page.getByRole('navigation', { name: 'Crew sections' });
   const directory = sections.getByRole('link', { name: 'The Crew', exact: true });
-  const about = sections.getByRole('link', { name: 'About Virtue Crew' });
-  const code = sections.getByRole('link', { name: 'The Crew Code' });
-  const openSource = sections.getByRole('link', { name: 'Our Commitment' });
+  const about = sections.getByRole('link', { name: 'About', exact: true });
+  const code = page.getByRole('navigation', { name: 'About topics' }).getByRole('link', { name: 'The Crew Code' });
+  const openSource = page.getByRole('navigation', { name: 'About topics' }).getByRole('link', { name: 'Our Commitment' });
   const member = page.getByRole('main').getByRole('link', { name: username, exact: true });
   await expect(sections.getByRole('link')).toHaveText([
-    'The Crew', 'My Reminders', 'About Virtue Crew', 'Help', 'The Crew Code', 'Our Commitment',
+    'The Crew', 'My Reminders', 'Help', 'About',
   ]);
   await expect(directory).toHaveAttribute('aria-current', 'page');
   await expect(member).toBeVisible();
@@ -3793,26 +3793,21 @@ app('Crew sections link to the directory, help, and information pages', async ({
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
   await code.click();
-  await expect(page).toHaveURL(`${origin}/crew/code`);
+  await expect(page).toHaveURL(`${origin}/crew/about#crew-code`);
   await page.reload();
   await expect(page.getByRole('heading', { name: 'The Crew Code' })).toBeVisible();
   const codeInfo = page.getByRole('region', { name: 'The Crew Code', exact: true });
   await expect(codeInfo.getByRole('heading', { name: 'Keep it in the crew.' })).toBeVisible();
   await expect.soft(codeInfo.locator('section.panel > h3 > svg[aria-hidden="true"]')).toHaveCount(6);
-  await expect(code).toHaveAttribute('aria-current', 'page');
-  await expect.poll(async () => {
-    const navBounds = await boundingBox(sections);
-    const codeBounds = await boundingBox(code);
-    return codeBounds.x + codeBounds.width - (navBounds.x + navBounds.width);
-  }).toBeLessThanOrEqual(1);
+  await expect(about).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'The Crew Code', exact: true })).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
   await openSource.click();
-  await expect(page).toHaveURL(`${origin}/crew/open-source`);
-  await expect(openSource).toHaveAttribute('aria-current', 'page');
-  await expect(code).not.toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(`${origin}/crew/about#our-commitment`);
+  await expect(about).toHaveAttribute('aria-current', 'page');
   await page.reload();
-  await expect(openSource).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'Our Commitment', exact: true })).toBeFocused();
   const openSourceInfo = page.getByRole('region', { name: 'Our Commitment', exact: true });
   await expect.soft(openSourceInfo.locator('section.panel > h3 > svg[aria-hidden="true"]')).toHaveCount(6);
   await expect(openSourceInfo.getByText('Virtue Crew is here to help us support one another in our recovery.', { exact: false })).toBeVisible();
@@ -3835,12 +3830,11 @@ app('Crew sections link to the directory, help, and information pages', async ({
   await privacy.click();
   await expect(page).toHaveURL(`${origin}/privacy`);
   await page.goBack();
-  await expect(openSource).toHaveAttribute('aria-current', 'page');
+  await expect(about).toHaveAttribute('aria-current', 'page');
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  for (const tab of [openSource, code, about]) {
-    await tab.click();
-    const information = page.getByRole('region', { name: await tab.innerText(), exact: true });
+  for (const name of ['Our Commitment', 'The Crew Code', 'About Virtue Crew']) {
+    const information = page.getByRole('region', { name, exact: true });
     const sectionWidth = (await boundingBox(information)).width;
     for (const paragraph of await information.locator('p.subtitle').all()) {
       expect((await boundingBox(paragraph)).width).toBeCloseTo(sectionWidth);
@@ -3860,9 +3854,12 @@ app('Crew sections link to the directory, help, and information pages', async ({
   await signIn(page, username);
   await expect(page).toHaveURL(`${origin}/crew/about`);
   await expect(about).toHaveAttribute('aria-current', 'page');
+  await page.goto(`${origin}/crew/code`);
+  await expect(page).toHaveURL(`${origin}/crew/about#crew-code`);
+  await expect(page.getByRole('heading', { name: 'The Crew Code', exact: true })).toBeFocused();
   await page.goto(`${origin}/crew/open-source`);
-  await expect(page).toHaveURL(`${origin}/crew/open-source`);
-  await expect(openSource).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(`${origin}/crew/about#our-commitment`);
+  await expect(about).toHaveAttribute('aria-current', 'page');
   await expect(openSourceInfo).toBeVisible();
 
   const crewApi = `${origin}/api/crew`;
@@ -5806,6 +5803,21 @@ app('Help is protected and discoverable from Profile Account and Crew on mobile'
   for (const id of ['idea-interest', 'organize-idea', 'interested-invite', 'greet-chat', 'private-message', 'quiet-hours']) {
     await expect(page.locator(`#${id}`)).toHaveCount(1);
   }
+  const search = page.getByRole('searchbox', { name: 'Search FAQs' });
+  await search.fill('APPLE CALENDAR');
+  await expect(topics.getByRole('link')).toHaveText(['Meetups']);
+  await expect(page.locator('#meetup-calendar')).toBeVisible();
+  await search.fill('no matching example phrase');
+  await expect(page.getByRole('status').filter({ hasText: 'No FAQs match your search.' })).toBeVisible();
+  await page.getByRole('button', { name: 'Clear search' }).click();
+  await expect(topics.getByRole('link')).toHaveCount(6);
+  await search.fill('Announcements');
+  await expect(page.locator('#private-message')).toHaveCount(0);
+  await page.locator('#find-chat').click();
+  await page.getByRole('link', { name: 'how to start a private conversation' }).click();
+  await expect(page).toHaveURL(origin + '/help#private-message');
+  await expect(page.locator('#private-message')).toBeFocused();
+  await expect(search).toHaveValue('');
   await page.goto(origin + '/');
   const tip = page.getByRole('region', { name: 'Today’s crew tip' });
   await expect.poll(() => tip.evaluate(node => {
@@ -5851,7 +5863,7 @@ app('Help is protected and discoverable from Profile Account and Crew on mobile'
   await page.getByRole('link', { name: 'Help & FAQ' }).click();
   await expect(help).toBeVisible();
   await expect(helpTab).toBeInViewport({ ratio: 0.99 });
-  await sections.getByRole('link', { name: 'About Virtue Crew' }).click();
+  await sections.getByRole('link', { name: 'About', exact: true }).click();
   await expect(page).toHaveURL(origin + '/crew/about');
   await helpTab.click();
   await expect(page).toHaveURL(origin + '/help');
@@ -11909,7 +11921,7 @@ app('expenses are limited to signed-in members and fit narrow screens', async ({
   await page.goto(`${origin}/privacy`);
   await expect(page.getByRole('navigation', { name: 'Virtue Crew information' }).getByRole('link', { name: 'Virtue Crew expenses' })).toHaveCount(0);
   await page.goto(`${origin}/crew/about`);
-  await expect(page.getByRole('link', { name: 'Virtue Crew expenses', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Virtue Crew expenses', exact: true })).toHaveCount(1);
   await page.goto(`${origin}/crew/open-source`);
   const commitment = page.getByRole('region', { name: 'Our Commitment', exact: true });
   await commitment.getByRole('paragraph').filter({ hasText: 'We also share a breakdown of' })
