@@ -12,6 +12,7 @@ const sharp: typeof import('sharp') = require('sharp');
 const { bootstrapAdmin }: typeof import('../src/admin.js') = require('../dist/admin.js');
 const { proposalScheduleFits }: typeof import('../src/availability.js') = require('../dist/availability.js');
 const { ChatNotices }: typeof import('../src/chat.js') = require('../dist/chat.js');
+const { Accounts }: typeof import('../src/auth.js') = require('../dist/auth.js');
 const { hashPassword, newToken, tokenHash, verifyPassword }: typeof import('../src/credentials.js') = require('../dist/credentials.js');
 const { Database, openDatabase }: typeof import('../src/database.js') = require('../dist/database.js');
 const { databaseScenarios, removeSeededData }: typeof import('../src/database-scenarios.js') = require('../dist/database-scenarios.js');
@@ -125,6 +126,74 @@ const adminCredentials = { username: 'crew-admin', password: 'admin-test-passwor
 const peerPassword = 'peer-test-password';
 const termsVersion = '2026-12-04';
 const attendanceHeaders = { 'X-Chat-Attendance': '1' };
+
+test('daily tip timer reaches the first 08:30 wall minute after an off-minute startup', async t => {
+  const db = await openDatabase(':memory:');
+  const notices = new ChatNotices(new Accounts(db), db);
+  t.after(async () => { notices.onModuleDestroy(); await db.onApplicationShutdown(); });
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2026-03-08T15:29:59Z') });
+  await notices.onApplicationBootstrap();
+  assert.deepEqual(await db.run(sql => sql.query('SELECT * FROM chat_daily_tips')), []);
+  t.mock.timers.tick(1000);
+  assert.deepEqual(await db.run(sql => sql.query('SELECT tip_date, created_at FROM chat_daily_tips')), [
+    { tip_date: '2026-03-08', created_at: Date.parse('2026-03-08T15:30:00Z') },
+  ]);
+});
+
+test('daily tips publish only at 08:30 Pacific, stay quiet and Crew-only, and support replies', async t => {
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const peer = (await register(call, await invite(call, admin), 'tip-reader')).cookie;
+  const peerId = (await call('/me', { cookie: peer })).data.id;
+  const post = (now: string) => call.chatNotices.postDailyTip(Date.parse(now));
+  const crew = '/chat/crew/messages';
+  const headers = { 'X-Chat-Daily-Tips': '1' };
+  const pushJobs = async () => {
+    const db = await openDatabase(path);
+    try { return await db.run(sql => sql.query('SELECT * FROM push_jobs')); }
+    finally { await db.onApplicationShutdown(); }
+  };
+  const tips = async () => (await call(crew, { cookie: peer, headers })).data.filter(row => row.kind === 'daily-tip');
+  const before = (await call('/chat/threads', { cookie: peer })).data;
+  const jobs = await pushJobs();
+  await post('2026-03-07T16:29:59.999Z');
+  await post('2026-03-06T16:31:00Z');
+  assert.deepEqual(await tips(), []);
+  const observer = chatSocket(t, call, peer, { Origin: call.origin });
+  const ready = socketOnce(observer, 'connect', { signal: AbortSignal.timeout(3000) });
+  observer.connect();
+  await ready;
+  const changed = socketOnce(observer, 'chat:changed', { signal: AbortSignal.timeout(3000) });
+  await Promise.all([post('2026-03-07T16:30:00Z'), post('2026-03-07T16:30:01Z')]);
+  assert.deepEqual(await changed, []); // Refresh only: no incoming-post sound or notification metadata.
+  await post('2026-03-07T16:30:59.999Z');
+  const reopened = await openDatabase(path);
+  try { await new ChatNotices(new Accounts(reopened), reopened).postDailyTip(Date.parse('2026-03-07T16:30:30Z')); }
+  finally { await reopened.onApplicationShutdown(); }
+  const [tip] = await tips();
+  assert.ok(tip);
+  assert.deepEqual(tip, { kind: 'daily-tip', id: tip.id, createdAt: Date.parse('2026-03-07T16:30:00Z'), tipDate: '2026-03-07' });
+  assert.equal((await tips()).length, 1);
+  assert.deepEqual((await call('/chat/threads', { cookie: peer })).data, before);
+  assert.deepEqual(await pushJobs(), jobs);
+  assert.ok((await call(crew, { cookie: peer })).data.every(row => row.id !== tip.id));
+  for (const route of ['/chat/announcements/messages', `/chat/dm/${peerId}/messages`] as const) {
+    assert.ok((await call(route, { cookie: admin, headers })).data.every(row => row.id !== tip.id));
+    assert.equal((await call(route, { method: 'POST', cookie: admin, body: { body: 'Wrong thread', clientId: 'tip-wrong-' + route.split('/')[2], replyToId: tip.id } })).status, 400);
+  }
+  const reply = await call(crew, { method: 'POST', cookie: admin, body: { body: 'Trying this today', clientId: 'tip-reply', replyToId: tip.id } });
+  assert.equal(reply.status, 201);
+  assert.ok(reply.data.id > tip.id);
+  assert.deepEqual(reply.data.replyTo, { id: tip.id, deleted: false, displayName: 'Daily Tip', excerpt: 'Daily tip', editedAt: null });
+  assert.deepEqual((await call(`${crew}?before=${reply.data.id}`, { cookie: peer, headers })).data, [tip]);
+  assert.deepEqual((await call(`${crew}?from=${tip.id}`, { cookie: peer, headers })).data.map(row => row.id), [tip.id, reply.data.id]);
+  assert.deepEqual((await call(`${crew}?after=${tip.id}`, { cookie: peer, headers })).data, [reply.data]);
+  assert.deepEqual((await call('/chat/crew/read', { cookie: peer, headers })).data, { firstUnreadId: reply.data.id, hasOlder: true });
+  assert.deepEqual((await call('/chat/crew/read', { cookie: peer })).data, { firstUnreadId: reply.data.id, hasOlder: false });
+  await post('2026-03-08T15:30:00Z'); // Spring DST, Sunday.
+  await post('2026-03-09T15:31:00Z'); // Missed day is never backfilled.
+  await post('2026-11-01T16:30:00Z'); // Fall DST, Sunday.
+  assert.deepEqual((await tips()).map(row => row.tipDate), ['2026-03-07', '2026-03-08', '2026-11-01']);
+});
 
 test('admin users report only current terms acceptance', async t => {
   const { call, admin, path } = await fixture(t);
@@ -419,6 +488,7 @@ test('chat attendance migration preserves existing system events and never sched
   }
   const upgraded = await new DataSource({ type: 'better-sqlite3', database: path, migrations }).initialize();
   try {
+    await upgraded.undoLastMigration(); // Daily tips
     await upgraded.undoLastMigration(); // Sober date reminders
     await upgraded.undoLastMigration(); // Terms
     await upgraded.undoLastMigration(); // Home activity
@@ -3097,7 +3167,7 @@ test('upgrading chat and released databases applies only their missing migration
   const seriesRelease = [...feedbackRelease, meetupSeries, meetupWelcome, seriesWelcomeNote];
   const seriesAndConnectionRelease = [...feedbackRelease, meetupSeries, meetupWelcome, connectionReminders, seriesWelcomeNote];
   const preVirtualQuickInvites = [...quickInviteRelease, meetupSeries, meetupWelcome, connectionReminders, seriesWelcomeNote, chatQuickInvites];
-  const current = [...preVirtualQuickInvites, 'VirtualQuickInvites1760000000037', 'HomeActivity1760000000038', 'MemberTerms1760000000039', 'SoberDateReminders1760000000040'];
+  const current = [...preVirtualQuickInvites, 'VirtualQuickInvites1760000000037', 'HomeActivity1760000000038', 'MemberTerms1760000000039', 'SoberDateReminders1760000000040', 'ChatDailyTips1760000000041'];
   const migrations = Object.values(migrationTypes);
   for (const [caseIndex, applied] of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -6385,6 +6455,7 @@ test('a pre-attendance server sees only normal messages and can insert after a p
     const migrated = await new DataSource({ type: 'better-sqlite3', database: path,
       migrations: Object.values(migrationTypes) }).initialize();
     try {
+      await migrated.undoLastMigration(); // Daily tips
       await migrated.undoLastMigration(); // Sober date reminders
       await migrated.undoLastMigration(); // Terms
       await migrated.undoLastMigration(); // Home activity
@@ -7881,6 +7952,8 @@ test('chat preserves referenced demo members on cleanup and clears messages and 
   assert.equal((await call('/admin/reports', { cookie: root })).status, 200);
   assert.equal(messageBody((await call(dm, { cookie: root })).data[0]), 'Preserve through cleanup');
   assert.equal(messageBody((await call(crew, { cookie: root })).data[0]), 'Preserve through cleanup');
+  await call.chatNotices.postDailyTip(Date.parse('2026-12-05T16:30:00Z'));
+  assert.ok((await call(crew, { cookie: root, headers: { 'X-Chat-Daily-Tips': '1' } })).data.some(row => row.kind === 'daily-tip'));
 
   const previousDemoScenarios = process.env.DEMO_SCENARIOS;
   const previousNodeEnv = process.env.NODE_ENV;
@@ -7897,11 +7970,12 @@ test('chat preserves referenced demo members on cleanup and clears messages and 
   })).status, 204);
   const newRoot = (await loginRoot()).cookie;
   assert.deepEqual((await call(crew, { cookie: newRoot })).data, []);
+  assert.deepEqual((await call(crew, { cookie: newRoot, headers: { 'X-Chat-Daily-Tips': '1' } })).data, []);
   assert.deepEqual((await call('/chat/threads', { cookie: newRoot })).data, []);
   const reopened = await openDatabase(path);
   try {
     for (const table of ['chat_read_cursors', 'chat_mutes', 'announcement_read_cursors', 'announcement_mutes',
-      'member_blocks', 'message_reports', 'chat_polls', 'chat_poll_votes']) {
+      'member_blocks', 'message_reports', 'chat_polls', 'chat_poll_votes', 'chat_daily_tips']) {
       assert.deepEqual(await reopened.run(sql => sql.query(`SELECT * FROM ${table}`)), []);
     }
   } finally { await reopened.onApplicationShutdown(); }

@@ -124,3 +124,7 @@ export function durationLabel(minutes: number) {
   return [hours && `${hours} ${hours === 1 ? 'hour' : 'hours'}`, remainder && `${remainder} min`]
     .filter(Boolean).join(' ');
 }
+
+export function pacificDate(instant: Date) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).format(instant);
+}

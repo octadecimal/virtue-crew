@@ -39,7 +39,7 @@ import { Profile } from './profile';
 import { AccountDeletion, PublicInformation } from './public-information';
 import { SetupWizard } from './setup';
 import { TimeZonePrompt } from './time-zone-prompt';
-import { Avatar, Brand, Button, Feedback, Intro, Loading, RequestError, SaveToast, useSaveToast } from './ui';
+import { Avatar, Brand, Button, Feedback, Intro, Loading, RequestError, SaveToast, TopicNavigation, useSaveToast } from './ui';
 import './styles.css';
 
 const navigation = [
@@ -133,8 +133,8 @@ function App() {
         <Route path="/crew" element={<Crew />} />
         <Route path={myRemindersPath} element={<Crew section="reminders" />} />
         <Route path="/crew/about" element={<Crew section="about" />} />
-        <Route path="/crew/code" element={<Crew section="code" />} />
-        <Route path="/crew/open-source" element={<Crew section="open-source" />} />
+        <Route path="/crew/code" element={<Navigate to="/crew/about#crew-code" replace />} />
+        <Route path="/crew/open-source" element={<Navigate to="/crew/about#our-commitment" replace />} />
         <Route path="/crew/:id" element={<CrewMember />} />
         <Route path="/chat" element={<Chat />}>
           <Route index element={<ChatConversation />} />
@@ -369,13 +369,13 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
 
   useEffect(() => {
     const target = pathname === '/profile' && hash === '#notifications' ? document.getElementById('notifications')
-      : help && hash ? document.getElementById(hash.slice(1)) : undefined;
+      : (help || pathname === '/crew/about') && hash ? document.getElementById(hash.slice(1)) : undefined;
     if (!target || !main.current?.contains(target)) return;
     if (help && target.tagName === 'SUMMARY' && target.parentElement instanceof HTMLDetailsElement) {
       target.parentElement.open = true;
     }
     target.focus({ preventScroll: true });
-    target.scrollIntoView({ block: help ? 'start' : 'center' });
+    target.scrollIntoView({ block: help || pathname === '/crew/about' ? 'start' : 'center' });
   }, [pathname, hash, key, help]);
 
   useEffect(() => {
@@ -449,15 +449,14 @@ function Navigation({ className, isAdmin, mobile, section, unreadCount }: { clas
 
 const memberCount = (count: number) => `${count} ${count === 1 ? 'member' : 'members'}`;
 
-const crewInformation = {
-  about: { ...crewWelcome, title: 'About Virtue Crew' },
-  code: crewCode,
-  'open-source': crewOpenSource,
-};
 const helpTitle = 'Help & FAQ';
+const aboutSections = [
+  ['about-virtue-crew', 'About Virtue Crew', crewWelcome],
+  ['crew-code', crewCode.title, crewCode],
+  ['our-commitment', crewOpenSource.title, crewOpenSource],
+] as const;
 
-function Crew({ section }: { section?: keyof typeof crewInformation | 'reminders' | 'help' }) {
-  const information = section && section !== 'reminders' && section !== 'help' && crewInformation[section];
+function Crew({ section }: { section?: 'about' | 'reminders' | 'help' }) {
   const tabs = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const activeTab = tabs.current?.querySelector<HTMLAnchorElement>('[aria-current="page"]');
@@ -466,24 +465,25 @@ function Crew({ section }: { section?: keyof typeof crewInformation | 'reminders
 
   return (
     <>
-      <Intro title={section === 'help' ? helpTitle : 'Crew'} summary={section === 'help'
+      <Intro title={section === 'help' ? helpTitle : section === 'about' ? 'About' : 'Crew'} summary={section === 'help'
         ? 'Find answers about your account, making plans, and staying in touch with the crew.'
+        : section === 'about' ? 'Get to know Virtue Crew, the Crew Code, and our commitment to a free, private space for recovery.'
         : 'A familiar name when you feel like calling someone.'} />
       <nav className="subnav" aria-label="Crew sections" ref={tabs}
         onFocus={({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
         <NavLink to="/crew" end>The Crew</NavLink>
         <NavLink to={myRemindersPath}>My Reminders</NavLink>
-        <NavLink to="/crew/about">{crewInformation.about.title}</NavLink>
-        <NavLink to="/help">{helpTitle}</NavLink>
-        <NavLink to="/crew/code">{crewCode.title}</NavLink>
-        <NavLink to="/crew/open-source">{crewOpenSource.title}</NavLink>
+        <NavLink to="/help">Help</NavLink>
+        <NavLink to="/crew/about">About</NavLink>
       </nav>
-      {information ? (
-        <section className="[&_.subtitle]:max-w-none" aria-labelledby="crew-information-heading">
-          <h2 id="crew-information-heading" className="mb-3">{information.title}</h2>
-          <StepContent data={information} nested cards={section === 'code' || section === 'open-source'} />
-        </section>
-      ) : section === 'reminders' ? <MyReminders /> : section === 'help' ? <Help /> : <CrewDirectory />}
+      {section === 'about' ? <>
+        <TopicNavigation label="About topics" topics={aboutSections.map(([id, title]) => ({ id, title }))} />
+        {aboutSections.map(([id, title, data], index) =>
+          <section key={id} className="mb-8 [&_.subtitle]:max-w-none" aria-labelledby={id}>
+            <h2 id={id} tabIndex={-1} className="mb-3 scroll-mt-4">{title}</h2>
+            <StepContent data={data} nested cards={index > 0} />
+          </section>)}
+      </> : section === 'reminders' ? <MyReminders /> : section === 'help' ? <Help /> : <CrewDirectory />}
     </>
   );
 }
