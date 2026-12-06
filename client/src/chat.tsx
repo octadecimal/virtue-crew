@@ -1774,7 +1774,9 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
   if (!meetup) return <div className="chat-meetup-card">{loading ? 'Loading meetup…' : 'Meetup unavailable'}</div>;
   const upcoming = !meetupHistoryStatus(meetup, now);
   const canReply = canReplyToMeetup(meetup, viewerId, now);
-  const tally = upcoming && meetup.organizerId === viewerId && meetup.rsvpTally;
+  const tally = upcoming ? meetup.rsvpTally && {
+    ...meetup.rsvpTally, canMakeIt: meetup.rsvpTally.canMakeIt + 1,
+  } : undefined;
   return (
     <div className="chat-meetup-card">
       <Link to={`/meetups/${meetup.id}`} className="group flex items-start gap-2" aria-label={meetup.title} aria-describedby={details}>
@@ -1790,10 +1792,10 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
         </div>
       </Link>
       {canReply && <div className="mt-2 border-t border-border pt-1">
-        <RsvpControls meetup={meetup} resource={resource} compact pending={replyPending} tally={meetup.rsvpTally}
+        <RsvpControls meetup={meetup} resource={resource} compact pending={replyPending} tally={tally}
           onSaved={answer => showSaveSuccess(answer === null ? 'Reply cleared.' : chatRsvpMessages[answer])} />
       </div>}
-      {tally && <div className="mt-2 border-t border-border">
+      {tally && meetup.organizerId === viewerId && <div className="mt-2 border-t border-border">
         <RsvpTotals title={meetup.title} tally={tally} />
       </div>}
     </div>
@@ -1828,6 +1830,7 @@ function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
   const action = useAction(reply);
   const details = useId();
   if (!invite) return <div className="chat-meetup-card">{loading ? 'Loading quick invite…' : 'Quick invite unavailable'}</div>;
+  const interestCount = invite.interestCount + 1;
   return <div className="chat-meetup-card">
     <Link to={`${quickInvitePath}/${invite.id}`} className="group flex items-start gap-2" aria-label={invite.title} aria-describedby={details}>
       <Zap size={18} className="shrink-0" aria-hidden="true" />
@@ -1835,7 +1838,7 @@ function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
         <strong className="text-foreground group-hover:underline">{invite.title}</strong>
         <div id={details}>
           <div><InvitationTime startsAt={invite.startsAt} /></div>
-          <div className="text-xs">{invite.meetupType === 'virtual' ? 'Quick invite · Virtual' : 'Quick invite'}</div>
+          <div className="text-xs">{invite.meetupType === 'virtual' ? 'Quick invite · Virtual' : 'Quick invite'} ({interestCount} interested)</div>
           {invite.location && <div>{invite.location}</div>}
         </div>
       </div>
