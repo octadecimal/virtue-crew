@@ -32,6 +32,20 @@ declare global {
   }
 }
 
+async function expectBalancedFooter(control: Locator) {
+  const gapDifference = await control.evaluate(row => {
+    const footer = row.parentElement!;
+    const card = footer.parentElement!;
+    const bounds = row.getBoundingClientRect();
+    const topBorder = parseFloat(getComputedStyle(footer).borderTopWidth) * footer.currentCSSZoom;
+    const bottomBorder = parseFloat(getComputedStyle(card).borderBottomWidth) * card.currentCSSZoom;
+    const above = bounds.top - footer.getBoundingClientRect().top - topBorder;
+    const below = card.getBoundingClientRect().bottom - bottomBorder - bounds.bottom;
+    return Math.abs(above - below);
+  });
+  expect(gapDifference).toBeLessThan(1);
+}
+
 async function boundingBox(locator: Locator) {
   const bounds = await locator.boundingBox();
   assert.ok(bounds, 'Expected a visible element with a bounding box');
@@ -2764,6 +2778,7 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   expect(maybeTotal.y).toBeCloseTo(yesTotal.y, 0);
   expect(noTotal.y).toBeCloseTo(yesTotal.y, 0);
   await expect(totalCells.first()).toHaveCSS('height', '28px');
+  await expectBalancedFooter(totals.last());
 
   const member = await peer.newPage();
   await member.goto(`${origin}/chat`);
@@ -2795,11 +2810,7 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   expect(maybe.y).toBeCloseTo(yes.y, 0);
   expect(no.y).toBeCloseTo(yes.y, 0);
   expect(yes.height).toBe(28);
-  const replyPadding = await replies.last().locator('..').evaluate(node => ({
-    padding: parseFloat(getComputedStyle(node).paddingTop),
-    rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
-  }));
-  expect(replyPadding.padding).toBe(replyPadding.rem / 4);
+  await expectBalancedFooter(replies.last());
   const expectMemberTotals = async (yes: number, maybe: number, no: number) => {
     for (const share of [0, 1]) {
       for (const [index, count] of [yes, maybe, no].entries()) {
@@ -12279,6 +12290,7 @@ app('quick invites share from chat and invite details and respect live access an
   await viewer.setViewportSize({ width: 390, height: 844 });
   await expect(interest).toHaveAttribute('aria-pressed', 'false');
   await expect(interest.locator('svg')).toHaveCount(0);
+  await expectBalancedFooter(interest);
   const unselected = await boundingBox(interest);
   expect(unselected.width).toBe((await boundingBox(cardLink)).width);
   await expect(interest).toHaveText('I’m interested');
