@@ -1826,6 +1826,11 @@
     border-bottom-width: 0;
   }
 
+  .primary-nav a > span:first-child, .tagline {
+    /* Align the smaller text optically with the brand's baseline. */
+    transform: translateY(3px);
+  }
+
   .primary-nav a[aria-current] {
     @apply shadow-[inset_0_-2px_0] shadow-primary;
   }
