@@ -18,6 +18,7 @@ export type HomeMeetup = {
   startDate: string;
   endDate: string;
   meetingSpot: string | null;
+  meetingAddress: string | null;
   meetupType: MeetupType;
 };
 

@@ -889,11 +889,12 @@ app('Home summarizes coming plans and wraps the hero on narrow screens', async (
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   const now = Date.now();
   const title = 'A long meetup title ' + 'forTheWholeCrew'.repeat(5);
+  const address = 'A long street address ' + 'nearTheLibrary'.repeat(5);
   const plans = Array.from({ length: 4 }, (_, index) => ({
     id: index + 1, title: index === 0 ? title : `Upcoming plan ${index + 1}`,
     start: now + (index + 1) * 86_400_000, confirmed: 1,
     startDate: '2026-12-06', endDate: '2026-12-06',
-    meetingSpot: 'A long meeting location ' + 'nearTheLibrary'.repeat(5), meetupType: 'inPerson',
+    meetingSpot: null, meetingAddress: address, meetupType: 'inPerson',
   }));
   await page.route('**/api/home', route => route.fulfill({ json: {
     feed: [], upcoming: plans, invitation: null, comingUp: plans,
@@ -910,6 +911,7 @@ app('Home summarizes coming plans and wraps the hero on narrow screens', async (
   expect((await boundingBox(all)).height).toBeGreaterThanOrEqual(44);
   await page.setViewportSize({ width: 320, height: 740 });
   const hero = page.getByRole('region', { name: 'Your next meetup' });
+  await expect(hero.getByText(address, { exact: true })).toBeVisible();
   const action = await boundingBox(hero.getByRole('link', { name: 'View meetup' }));
   const titleBox = await boundingBox(hero.getByRole('heading', { name: title }));
   expect(action.y).toBeGreaterThan(titleBox.y + titleBox.height);
@@ -932,7 +934,7 @@ app('Home refreshes time-limited cards without leaving the page', async ({ page,
     return route.fulfill({ json: {
       feed: [], upcoming: [], invitation: null, comingUp: [], attention: [], reminders: [],
       awaitingReply: !replyExpired ? [{ id: 100, title: 'Starting soon', start: now + 10_000,
-        confirmed: 1, startDate: '2026-12-05', endDate: '2026-12-05', meetingSpot: null, meetupType: 'inPerson' }] : [],
+        confirmed: 1, startDate: '2026-12-05', endDate: '2026-12-05', meetingSpot: null, meetingAddress: null, meetupType: 'inPerson' }] : [],
       ideasGainingInterest: !ideaExpired ? [{ id: 100, title: 'Expiring soon', interestCount: 2, expiresAt: now + 20_000 }] : [],
     } });
   });
@@ -1916,7 +1918,7 @@ app('Meetups prioritizes unanswered proposals and separates history at the meetu
     organizerId: viewerId + 1, organizerName: 'Jordan', meetupType: 'inPerson',
     startDate: '2026-12-04', endDate: '2026-12-04', planningTimeZone: pacificZone,
     confirmedStart: null, proposedStart: null, proposalVersion: 1, rsvp: null,
-    proposalFitsSchedule: null, durationMinutes: 60, meetingSpot: null,
+    proposalFitsSchedule: null, durationMinutes: 60, meetingSpot: null, meetingAddress: null,
   };
   await page.route(/\/api\/meetups(?:\?series=\d+)?$/, route => route.fulfill({ json: [
     { ...defaults, id: 1, title: 'Later meetup', confirmedStart: '2026-12-06T20:00:00Z' },
@@ -1972,7 +1974,7 @@ app('Meetups has no Unanswered Proposals when every proposal has an answered RSV
     id: index + 1, title: `Answered ${rsvp}`, organizerId: viewerId + 1, organizerName: 'Jordan',
     meetupType: 'inPerson', startDate: '2026-12-04', endDate: '2026-12-04', planningTimeZone: pacificZone,
     confirmedStart: null, proposedStart: '2026-12-05T07:45:00Z', proposalVersion: 1, rsvp,
-    proposalFitsSchedule: null, durationMinutes: 60, meetingSpot: null,
+    proposalFitsSchedule: null, durationMinutes: 60, meetingSpot: null, meetingAddress: null,
   })) }));
   await page.goto(origin + '/meetups');
   await expect(page.getByRole('region', { name: 'Upcoming Meetups', exact: true }).getByRole('link')).toHaveCount(3);
@@ -2529,7 +2531,8 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   });
   await expect(linkMessage).toBeOK();
   const created = await context.request.post(`${origin}/api/meetups`, {
-    data: { title: 'Saturday Coffee', meetingSpot: 'North Cafe', startDate: '2099-01-03', endDate: '2099-01-03', durationMinutes: 60 },
+    data: { title: 'Saturday Coffee', meetingSpot: 'North Cafe', meetingAddress: '10 Park Avenue',
+      startDate: '2099-01-03', endDate: '2099-01-03', durationMinutes: 60 },
   });
   await expect(created).toBeOK();
   const { id }: { id: number } = await created.json();
@@ -2576,6 +2579,7 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   await expect(card).toHaveAttribute('href', `/meetups/${id}`);
   await expect(card).toContainText('Finding a Time');
   await expect(history.getByText('North Cafe', { exact: true })).toBeVisible();
+  await expect(card.getByText('10 Park Avenue', { exact: true })).toBeVisible();
   const shared = history.getByRole('listitem').filter({ has: page.getByRole('link', { name: 'Saturday Coffee', exact: true }) });
   await expect(shared).toBeVisible();
   await shared.hover();
@@ -2586,6 +2590,12 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   const updatedCard = history.getByRole('link', { name: 'Sunday Coffee', exact: true });
   await expect(updatedCard).toBeVisible();
   await expect(history.getByText('South Cafe', { exact: true })).toBeVisible();
+  const addressOnly = '12 ' + 'VeryLongStreetName'.repeat(8);
+  await expect(await context.request.patch(`${origin}/api/meetups/${id}`, {
+    data: { meetingSpot: null, meetingAddress: addressOnly },
+  })).toBeOK();
+  await expect(updatedCard.getByText(addressOnly, { exact: true })).toBeVisible();
+  await expect(updatedCard.getByText('South Cafe', { exact: true })).toHaveCount(0);
   const proposed = '2099-01-03T18:00:00.000Z';
   await expect(await context.request.put(`${origin}/api/me/availability`, { data: {
     windows: [{ start: proposed, end: '2099-01-03T19:00:00.000Z' }], weekly: [],
@@ -2658,6 +2668,9 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   const privateCard = phone.getByRole('log').getByRole('link', { name: 'Sunday Coffee', exact: true });
   await expect(privateCard).toHaveCount(1);
   await expect(privateCard.getByText('Confirmed', { exact: true })).toBeVisible();
+  const addressLine = privateCard.getByText(addressOnly, { exact: true });
+  await expect(addressLine).toBeVisible();
+  expect(await addressLine.evaluate(element => element.scrollWidth)).toBe(await addressLine.evaluate(element => element.clientWidth));
   await expect(privateCard).toHaveAttribute('href', `/meetups/${id}`);
   await expect(phone.getByRole('button', { name: 'Share Meetup' })).toHaveCount(0);
   await expect(await context.request.delete(`${origin}/api/meetups/${id}`)).toBeOK();
@@ -3926,6 +3939,12 @@ app('Crew Chat updates attendance notices in already loaded older history', asyn
   await rsvp('yes');
   await expect(notice).toHaveCount(0);
   await expect(notice).toHaveText(`Dylan is attending ${title}!`, { timeout: 15_000 });
+  await expect(await context.request.patch(`${api}/meetups/${id}`, {
+    data: { meetingSpot: 'The patio', meetingAddress: '10 Park Avenue' },
+  })).toBeOK();
+  await expect(notice).toHaveText(`Dylan is attending ${title}!`);
+  await page.reload();
+  await expect(notice).toHaveText(`Dylan is attending ${title}!`);
   await expect(notice.getByRole('link', { name: title })).toHaveAttribute('href', `/meetups/${id}`);
 
   for (let i = 0; i < 51; i++) {
@@ -4302,16 +4321,17 @@ app('chat composer shares a meetup in the current conversation and preserves dra
   for (const [title, meetingSpot, date] of [['Saturday Coffee', 'North Cafe', '2099-01-03'],
     ['Sunday Walk', 'West Park', '2099-01-04'], ['Past Coffee', 'Old Cafe', '2000-01-01']]) {
     await expect(await context.request.post(meetups, {
-      data: { title, meetingSpot, startDate: date, endDate: date, durationMinutes: 60 },
+      data: { title, meetingSpot, meetingAddress: title === 'Saturday Coffee' ? '10 Park Avenue' : null,
+        startDate: date, endDate: date, durationMinutes: 60 },
     })).toBeOK();
   }
   await open();
   await expect(dialog.getByRole('radio')).toHaveCount(2);
   await search.fill('no match');
   await expect(dialog.getByText('No meetups or quick invites found.')).toBeVisible();
-  await search.fill('north cafe');
+  await search.fill('park avenue');
   await expect(dialog.getByRole('radio')).toHaveCount(1);
-  const coffee = dialog.getByRole('radio', { name: /Saturday Coffee.*Finding a Time.*North Cafe/ });
+  const coffee = dialog.getByRole('radio', { name: /Saturday Coffee.*Finding a Time.*North Cafe.*10 Park Avenue/ });
   await coffee.check();
   await search.fill('Sunday');
   await expect(submit).toBeDisabled();
@@ -5606,7 +5626,7 @@ async function expectNotificationDescriptions(page: Page, settings: Locator) {
     ['Chat reactions', /reacts to your message in Crew Chat, Announcements, or a direct conversation/i],
     ['Meetup invitations', /new meetup or quick invite.*posted for the crew/i],
     ['Meetup times to vote on', /vote on a new or changed meetup time/i],
-    ['Confirmed meetup updates', /confirmed or canceled.*time or meeting spot changes.*welcome update.*quick invite.*canceled/i],
+    ['Confirmed meetup updates', /confirmed or canceled.*time or location changes.*welcome update.*quick invite.*canceled/i],
     ['RSVPs for meetups I organize', /adds, changes, or removes an RSVP.*adds or withdraws interest.*quick invite/i],
     ['Starting-soon reminders (1 hour)', /one hour before confirmed meetups you organize.*yes.*maybe/i],
     ['Daily check-in reminders', /two reminders to check in with your crew each day/i],
@@ -9467,7 +9487,8 @@ app('duplicating a meetup opens a fresh editable draft and requires a date', asy
       { start: newStart, end: `${newDate}T21:15:00.000Z` }] },
   })).toBeOK();
   const created = await page.request.post(`${api}/meetups`, {
-    data: { title, description: 'Bring a book', welcomeNote: 'Use the side door', meetingSpot: 'Library', meetupType: 'inPerson',
+    data: { title, description: 'Bring a book', welcomeNote: 'Use the side door', meetingSpot: 'Library',
+      meetingAddress: '10 Park Avenue', meetupType: 'inPerson',
       startDate: date, endDate: date, durationMinutes: 75, start },
   });
   await expect(created).toBeOK();
@@ -9495,7 +9516,8 @@ app('duplicating a meetup opens a fresh editable draft and requires a date', asy
   await expect(page.getByLabel('Description', { exact: true })).toHaveValue('Bring a book');
   await expect(page.getByLabel('What to expect / how to find us', { exact: true })).toHaveValue('');
   await expect(page.getByRole('radio', { name: 'In Person' })).toBeChecked();
-  await expect(page.getByLabel('Location', { exact: true })).toHaveValue('Library');
+  await expect(page.getByLabel('Location name', { exact: true })).toHaveValue('Library');
+  await expect(page.getByLabel('Location address', { exact: true })).toHaveValue('10 Park Avenue');
   await expect(page.getByLabel('Duration (minutes)')).toHaveValue('75');
   const draftDate = page.getByLabel('Date', { exact: true });
   await expect(draftDate).toHaveValue('');
@@ -9507,18 +9529,19 @@ app('duplicating a meetup opens a fresh editable draft and requires a date', asy
   await draftDate.fill(newDate);
   await expect(nearby.getByRole('button', { name: 'Propose this time' })).toBeVisible();
   await page.getByLabel('Title', { exact: true }).fill('Another coffee');
-  await page.getByLabel('Location', { exact: true }).fill('  Library  ');
+  await page.getByLabel('Location name', { exact: true }).fill('  Library  ');
+  await page.getByLabel('Location address', { exact: true }).fill('  12 Park Avenue  ');
   const submitted = page.waitForRequest(request => request.url() === `${api}/meetups` && request.method() === 'POST');
   await propose.click();
   expect((await submitted).postDataJSON()).toEqual({ title: 'Another coffee', description: 'Bring a book', welcomeNote: null,
-    meetingSpot: 'Library', meetupType: 'inPerson', startDate: newDate, endDate: newDate,
+    meetingSpot: 'Library', meetingAddress: '12 Park Avenue', meetupType: 'inPerson', startDate: newDate, endDate: newDate,
     durationMinutes: 75, planningTimeZone: pacificZone, start: newStart });
   await expect(page).toHaveURL(`${app.origin}/meetups`);
   await expect(page.getByRole('link', { name: /Another coffee/ })).toBeVisible();
   const meetups = await (await page.request.get(`${api}/meetups`)).json();
   expect(meetups).toHaveLength(2);
   expect(meetups[0]).toMatchObject({ id, title, confirmedStart: start });
-  expect(meetups[1]).toMatchObject({ title: 'Another coffee', startDate: newDate, meetingSpot: 'Library',
+  expect(meetups[1]).toMatchObject({ title: 'Another coffee', startDate: newDate, meetingSpot: 'Library', meetingAddress: '12 Park Avenue',
     meetupType: 'inPerson', durationMinutes: 75, proposedStart: newStart, confirmedStart: null, proposalVersion: 1, rsvp: null });
   await page.goto(`${app.origin}/meetups/new?duplicate=9007199254740992`);
   await expect(page.getByRole('alert')).toContainText('Invalid meetup to duplicate');
@@ -9633,7 +9656,7 @@ app('a crew member can meet again without managing the original meetup', async (
   await expect(member.getByRole('heading', { name: 'Meet Again', exact: true })).toBeVisible();
   await expect(member.getByLabel('Title', { exact: true })).toHaveValue(original.title);
   await expect(member.getByLabel('Description', { exact: true })).toHaveValue('Bring a book');
-  await expect(member.getByLabel('Location', { exact: true })).toHaveValue('Library');
+  await expect(member.getByLabel('Location name', { exact: true })).toHaveValue('Library');
   await expect(member.getByRole('radio', { name: 'In Person' })).toBeChecked();
   await expect(member.getByLabel('Duration (minutes)')).toHaveValue('75');
   const draftDate = member.getByLabel('Date', { exact: true });
@@ -9898,7 +9921,8 @@ app('virtual meetup fields, confirmation errors, and join retry', async ({ app, 
   const inPerson = options.getByRole('radio', { name: 'In Person' });
   const virtual = options.getByRole('radio', { name: 'Virtual' });
   await expect(inPerson).toBeChecked();
-  await expect(page.getByLabel('Location')).toBeVisible();
+  await expect(page.getByLabel('Location name')).toBeVisible();
+  await expect(page.getByLabel('Location address')).toBeVisible();
   await inPerson.focus();
   await inPerson.press('ArrowRight');
   await expect(virtual).toBeChecked();
@@ -10399,7 +10423,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await reconnectRequested.promise;
     await admin.getByRole('button', { name: 'Confirm this time' }).click();
     const confirmation = admin.getByRole('alertdialog');
-    const location = confirmation.getByRole('textbox', { name: 'Location' });
+    const location = confirmation.getByRole('textbox', { name: 'Location name' });
     await expect(location).toHaveValue('Coffee shop counter');
     await location.fill('  Coffee shop patio  ');
     await confirmation.getByRole('button', { name: 'Confirm this time', exact: true }).click();
@@ -11006,7 +11030,8 @@ app('creators can reschedule confirmed meetups and admins can edit their details
     const edit = creator.getByRole('dialog', { name: 'Edit meetup' });
     await expect(edit.getByLabel('Title')).toHaveValue(title);
     await expect(edit.getByLabel('Description')).toHaveValue(description);
-    await expect(edit.getByLabel('Location')).toHaveValue('The library');
+    await expect(edit.getByLabel('Location name')).toHaveValue('The library');
+    await edit.getByLabel('Location address').fill('10 Park Avenue');
     await expect(edit.getByLabel('Date')).toHaveValue(startDate);
     await expect(edit.getByLabel('Duration (minutes)')).toHaveValue('60');
     await edit.getByLabel('Title').fill('Weekend board games');
@@ -11018,7 +11043,7 @@ app('creators can reschedule confirmed meetups and admins can edit their details
     const editedDescription = creator.getByRole('paragraph').filter({ hasText: /^Bring your favorite board game\.$/ });
     await expect(editedDescription).toBeVisible();
     expect(await (await creator.request.get(api)).json()).toMatchObject({
-      startDate, endDate, description: 'Bring your favorite board game.',
+      startDate, endDate, description: 'Bring your favorite board game.', meetingAddress: '10 Park Avenue',
     });
 
     await viewer.goto(detail);
@@ -11054,16 +11079,24 @@ app('creators can reschedule confirmed meetups and admins can edit their details
     await expect(reply).toHaveAttribute('aria-pressed', 'true');
     await confirm.click();
     const confirmation = creator.getByRole('alertdialog');
-    await expect(confirmation.getByLabel('Location')).toHaveValue('The library');
+    await expect(confirmation.getByLabel('Location name')).toHaveValue('The library');
+    await expect(confirmation.getByLabel('Location address')).toHaveValue('10 Park Avenue');
+    await confirmation.getByLabel('Location name').fill('Library north doors');
+    await expect(await page.request.patch(api, { data: { meetingAddress: '11 Park Avenue' } })).toBeOK();
+    await expect(confirmation.getByLabel('Location address')).toHaveValue('11 Park Avenue');
+    await expect(confirmation.getByLabel('Location name')).toHaveValue('Library north doors');
     await creator.route(`${api}/confirm`, async route => {
       // Let the admin change the location after the creator submits confirmation.
-      await expect(await page.request.patch(api, { data: { meetingSpot: 'Library north doors' } })).toBeOK();
+      await expect(await page.request.patch(api, { data: { meetingSpot: 'Library north doors', meetingAddress: '12 Park Avenue' } })).toBeOK();
       await route.continue();
     }, { times: 1 });
     await confirmation.getByRole('button', { name: 'Confirm this time' }).click();
     const calendar = creator.getByRole('link', { name: 'Add to Google Calendar' });
     await expect(calendar).toBeVisible();
-    expect(await (await page.request.get(api)).json()).toMatchObject({ meetingSpot: 'Library north doors' });
+    expect(await (await page.request.get(api)).json()).toMatchObject({ meetingSpot: 'Library north doors', meetingAddress: '12 Park Avenue' });
+    expect(new URL((await calendar.getAttribute('href'))!).searchParams.get('location')).toBe('Library north doors, 12 Park Avenue');
+    const download = await creator.getByRole('link', { name: 'Download for Apple Calendar' }).getAttribute('href');
+    expect(decodeURIComponent(download!)).toContain('LOCATION:Library north doors\\, 12 Park Avenue\r\n');
 
     await page.goto(detail);
     await page.getByRole('link', { name: 'Duplicate meetup' }).click();
@@ -11074,7 +11107,7 @@ app('creators can reschedule confirmed meetups and admins can edit their details
     await page.getByRole('button', { name: 'Edit meetup' }).click();
     const adminEdit = page.getByRole('dialog', { name: 'Edit meetup' });
     await adminEdit.getByLabel('Description').clear();
-    await adminEdit.getByLabel('Location').fill('The park');
+    await adminEdit.getByLabel('Location name').fill('The park');
     await adminEdit.getByRole('button', { name: 'Save changes' }).click();
     await expect(creator.getByText('The park', { exact: true })).toBeVisible();
     await expect(editedDescription).toHaveCount(0);
@@ -11246,7 +11279,7 @@ app('nearby dates load with the organizer’s time chooser and can be proposed',
   await expect(page.getByRole('button', { name: 'Propose this time' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Confirm this time' }).click();
   const confirmation = page.getByRole('alertdialog');
-  const location = confirmation.getByRole('textbox', { name: 'Location' });
+  const location = confirmation.getByRole('textbox', { name: 'Location name' });
   await expect(location).toHaveValue('Library lobby');
   await location.clear();
   await confirmation.getByRole('button', { name: 'Confirm this time', exact: true }).click();

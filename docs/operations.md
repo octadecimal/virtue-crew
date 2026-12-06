@@ -10,7 +10,9 @@ Choose **Weekly** under **Repeat** to propose a series in your home time zone. D
 
 When editing, rescheduling, or canceling a weekly meetup, choose **Only this meetup** or **This and following meetups**. Future changes leave dates that have already started in place. Canceling future meetups permanently removes the affected dates and their replies and stops new dates from appearing. Calendar exports add one confirmed meetup at a time. Update or remove external calendar copies manually after changes.
 
-The organizer or an administrator can choose **Duplicate meetup** to open a draft with the title, description, meetup type, location, and duration filled in. Enter a date, review the details, and propose a start time to create it. The new meetup starts with fresh replies and video call setup.
+In-person meetups can have a **Location name**, a **Location address**, or both. Organizers can update either field when confirming a time. Both appear in the meetup details and calendar exports.
+
+The organizer or an administrator can choose **Duplicate meetup** to open a draft with the title, description, meetup type, location name and address, and duration filled in. Enter a date, review the details, and propose a start time to create it. The new meetup starts with fresh replies and video call setup.
 
 Choose **Virtual** when creating a video meetup. Confirming the time creates a private Daily call. Open the meetup in Virtue Crew and choose **Join video call** from 15 minutes before the start until one hour after the scheduled end. The organizer receives Daily’s host controls. Members sign in to Virtue Crew to join, and Daily uses their crew display name in the call. Calendar entries link to the meetup page.
 

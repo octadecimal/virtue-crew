@@ -192,7 +192,8 @@ export function Home() {
         <div className="min-w-0 [overflow-wrap:anywhere]">
           <h3 className="text-lg font-semibold leading-snug tracking-tight">{next.title}</h3>
           <p className="mt-1 text-sm"><MeetupTime meetup={next} /></p>
-          <p className="hint mt-1">{next.meetupType === 'virtual' ? 'Online' : next.meetingSpot ?? 'Meeting spot to be decided'}</p>
+          <p className="hint mt-1">{next.meetupType === 'virtual' ? 'Online'
+            : [next.meetingSpot, next.meetingAddress].filter(Boolean).join(' · ') || 'Location to be decided'}</p>
         </div>
         <Link to={`/meetups/${next.id}`} className="button primary shrink-0 min-[561px]:w-auto">View meetup</Link>
       </div> : <p className="hint mt-2">No upcoming meetups yet. You can make the next plan.</p>}
