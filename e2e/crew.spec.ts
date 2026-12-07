@@ -1925,6 +1925,43 @@ app('Announcements joins the conversation order and updates the composer when a 
   }
 });
 
+app('Meetups offers shortcuts only when no upcoming meetups are loaded', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
+  await page.clock.setFixedTime(new Date('2026-12-05T07:30:00Z'));
+  const meetup = {
+    id: 1, title: 'Past meetup', organizerId: 1, organizerName: 'Jordan', meetupType: 'inPerson',
+    startDate: '2026-12-04', endDate: '2026-12-04', planningTimeZone: pacificZone,
+    confirmedStart: '2026-12-04T20:00:00Z', proposedStart: null, proposalVersion: 1, rsvp: null,
+    proposalFitsSchedule: null, durationMinutes: 60, meetingSpot: null, meetingAddress: null,
+  };
+  let response: 'history' | 'empty' | 'upcoming' | 'error' = 'history';
+  await page.route(/\/api\/meetups(?:\?series=\d+)?$/, route => response === 'error'
+    ? route.fulfill({ status: 500, json: { error: 'Could not load meetups' } })
+    : route.fulfill({ json: response === 'empty' ? [] : [{ ...meetup,
+      confirmedStart: response === 'upcoming' ? '2026-12-06T20:00:00Z' : meetup.confirmedStart }] }));
+  const card = page.getByRole('region', { name: 'No upcoming meetups' });
+  await page.goto(origin + '/meetups');
+  await expect(card).toBeVisible();
+  await expect(card.getByRole('link', { name: 'Organize a meetup' })).toHaveAttribute('href', '/meetups/new');
+  await expect(card.getByRole('link', { name: 'Suggest an activity idea' })).toHaveAttribute('href', '/meetups/ideas/new');
+  await expect(page.getByRole('region', { name: 'Meetup History' })).toContainText('Past meetup');
+  response = 'empty';
+  await page.reload();
+  await expect(card).toBeVisible();
+  await page.goto(origin + '/meetups?series=1');
+  await expect(page.getByText('There are no dates in this weekly series.')).toBeVisible();
+  await expect(card).toHaveCount(0);
+  response = 'upcoming';
+  await page.goto(origin + '/meetups');
+  await expect(page.getByText('Next Confirmed Meetup')).toBeVisible();
+  await expect(card).toHaveCount(0);
+  response = 'error';
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Try again' }).first()).toBeVisible();
+  await expect(card).toHaveCount(0);
+});
+
 app('Meetups prioritizes unanswered proposals and separates history at the meetup boundaries', async ({ app, page }) => {
   const { origin } = app;
   await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
@@ -11706,13 +11743,13 @@ app('installation reminder offers Android steps on Meetups', async ({ app, page 
   await expect(tip.getByText('You can install Virtue Crew on your device.')).toBeVisible();
   await checkMeetupReminder(tip, tip.getByRole('button', { name: 'Dismiss installation tip' }), tip.getByRole('button', { name: 'You can install Virtue Crew on your device.' }));
   await expect(page.getByText(/Install and create shortcut/)).toBeHidden();
-  const organize = page.getByRole('link', { name: 'Organize a meetup' });
+  const organize = page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Organize a Meetup' });
   expect((await boundingBox(tip)).y).toBeGreaterThan((await boundingBox(organize)).y);
   const metrics = await tip.evaluate(node => ({ padding: getComputedStyle(node).paddingTop, top: node.getBoundingClientRect().top - document.querySelector('main h1')!.getBoundingClientRect().bottom }));
   expect(parseFloat(metrics.padding)).toBe(7);
   expect(metrics.top).toBeGreaterThan(24);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  const intro = await boundingBox(page.getByRole('region', { name: 'Start With Hello' }));
+  const intro = await boundingBox(page.getByRole('region', { name: 'No upcoming meetups' }));
   expect((await boundingBox(tip)).y - (intro.y + intro.height)).toBeGreaterThanOrEqual(20);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
