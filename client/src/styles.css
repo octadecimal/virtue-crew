@@ -451,7 +451,6 @@
 
   .chat-roundup {
     @apply w-[90%] self-start overflow-hidden rounded-[14px] rounded-bl-[4px] border;
-    max-width: calc(520px / var(--shell-zoom, 1));
     border-color: #494135;
     background: #1c1c1a;
     color: #f4f0e9;
