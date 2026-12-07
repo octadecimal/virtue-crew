@@ -291,6 +291,8 @@ type ResponseData<P, M> =
   P extends MeetupPath ? ResponseOf<MeetupController['meetup']> :
   P extends `${MeetupPath}/welcome` ? ResponseOf<MeetupController['welcome']> :
   P extends `${MeetupPath}/nearby` ? ResponseOf<MeetupController['nearby']> :
+  P extends '/spontaneous/history' ? ResponseOf<SpontaneousController['history']> :
+  P extends '/spontaneous/cards' ? ResponseOf<SpontaneousController['cards']> :
   P extends '/spontaneous' ? M extends 'POST' ? ResponseOf<SpontaneousController['create']> : ResponseOf<SpontaneousController['list']> :
   P extends `/spontaneous/${number}${'' | '/interest' | '/cancel'}` ? ResponseOf<SpontaneousController['get']> :
   P extends '/chat/threads' ? ResponseOf<ChatController['threads']> :
@@ -1559,7 +1561,11 @@ test('Anyone free requires membership and creates an active invitation', async t
   t.mock.timers.setTime(body.startsAt - 1);
   assert.equal((await call(expiring, { cookie: hidden })).data.status, 'active');
   t.mock.timers.setTime(body.startsAt);
-  assert.equal((await call(expiring, { cookie: hidden })).data.status, 'expired');
+  const archived = { id: atStart.data.id, status: 'expired', title: 'Coffee?', startsAt: body.startsAt, meetupType: 'inPerson' };
+  assert.deepEqual((await call(expiring, { cookie: hidden })).data, archived);
+  assert.deepEqual((await call('/spontaneous/history', { cookie: hidden })).data, [
+    archived, { ...archived, id: sorted.data.id, startsAt: now + 1 },
+  ]);
   assert.equal((await call(`${expiring}/interest`, { method: 'PUT', cookie: hidden })).status, 409);
   assert.deepEqual(await list(hidden), []);
   assert.equal((await post(winningInput)).data.id, created.data.id);
@@ -1702,9 +1708,13 @@ test('virtual quick invites stay shareable and issue private join links through 
   t.mock.timers.setTime(moved.startsAt + 120 * minute - 1);
   assert.equal((await joinCall(peer)).status, 200);
   assert.equal(tokens.at(-1)?.exp, (moved.startsAt + 120 * minute) / 1000);
+  assert.deepEqual((await call('/spontaneous/history', { cookie: peer })).data, []);
   t.mock.timers.setTime(moved.startsAt + 120 * minute);
   assert.equal((await joinCall(peer)).status, 409);
   assert.deepEqual((await list()).data, []);
+  const archived = { id: created.data.id, status: 'expired', title: 'Renamed call', startsAt: moved.startsAt, meetupType: 'virtual' };
+  assert.deepEqual((await call(endpoint, { cookie: peer })).data, archived);
+  assert.deepEqual((await call('/spontaneous/history', { cookie: peer })).data, [archived]);
   const next = { ...first, startsAt: Date.now() + minute };
   const later = await create('later', next);
   assert.equal(later.status, 201);
@@ -8191,9 +8201,27 @@ test('chat shares active quick invites by reference and preserves access and ret
   assert.equal((await call(`/spontaneous/${canceledId}/cancel`, { method: 'POST', cookie: host })).status, 200);
   assert.deepEqual(await canceledNotice, []);
   assert.equal((await share({ quickInviteId: canceledId, clientId: 'canceled' })).status, 400);
+  const cardIds = { ids: [quickInviteId, canceledId, ...Array.from({ length: 100 }, (_, index) => canceledId + index + 1)] };
+  const cards = (headers?: Record<string, string>) => call('/spontaneous/cards', { method: 'POST', cookie: peer, body: cardIds, headers });
+  const history = () => call('/spontaneous/history', { cookie: peer });
+  const detail = '/spontaneous/' + quickInviteId;
+  const archived = { id: quickInviteId, status: 'expired', title: 'Quiet Coffee', startsAt, meetupType: 'inPerson' };
+  assert.equal((await cards()).status, 200);
+  assert.deepEqual((await cards()).data, [archived, { id: canceledId, status: 'canceled' }]);
+  assert.deepEqual((await history()).data, [archived]);
+  assert.equal((await cards({ 'X-Chat-Member-Id': '1' })).status, 409);
+  assert.equal((await call('/spontaneous/cards', { method: 'POST', cookie: peer, body: { ids: [null] } })).status, 400);
+  assert.equal((await block('PUT', peer, 3)).status, 204);
+  assert.deepEqual((await cards()).data, []);
+  assert.deepEqual((await history()).data, []);
+  assert.equal((await call(detail, { cookie: peer })).status, 404);
+  assert.equal((await block('DELETE', peer, 3)).status, 204);
   const inactiveHostId = await postAgain('inactive');
   assert.equal((await call('/admin/members/2', { method: 'PATCH', cookie: admin, body: { active: false, reason: 'other' } })).status, 200);
   assert.equal((await share({ quickInviteId: inactiveHostId, clientId: 'inactive' })).status, 400);
+  assert.deepEqual((await cards()).data, []);
+  assert.deepEqual((await history()).data, []);
+  assert.equal((await call(detail, { cookie: peer })).status, 404);
 });
 
 test('chat sockets authorize origin and sessions and only notify the conversation participants', async t => {
