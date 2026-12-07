@@ -250,7 +250,6 @@ export function Profile() {
             </h2>
             <p className="mt-2">Find answers about meetups, free time, chat, and your settings.</p>
           </section>
-          <GoogleAccount key={member.id} member={member} setMember={setMember} showSaveSuccess={showSaveSuccess} />
           <section className="panel">
             <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-foreground"><LogOut aria-hidden="true" className="size-4 text-primary" />Sign out</h2>
             <div className="grid gap-3">
@@ -266,6 +265,7 @@ export function Profile() {
             </div>
             <Feedback action={logout} className="empty:mt-0 empty:min-h-0" />
           </section>
+          <GoogleAccount key={member.id} member={member} setMember={setMember} showSaveSuccess={showSaveSuccess} />
           <section className="panel">
             <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-foreground"><ListChecks aria-hidden="true" className="size-4 text-primary" />Setup</h2>
             <div className="grid gap-3">

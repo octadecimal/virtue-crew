@@ -1,3 +1,4 @@
+import { KeyRound } from 'lucide-react';
 import { useState } from 'react';
 import { request, requireJson, useAction } from './api';
 import type { AppContext, Member } from './app-types';
@@ -12,7 +13,9 @@ export function GoogleAccount({ member, setMember, showSaveSuccess }: Pick<AppCo
   if (member.operatorManaged) return null;
 
   return <section className="panel grid gap-3">
-    <h2 className="text-base font-semibold text-foreground">Google sign-in</h2>
+    <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+      <KeyRound aria-hidden="true" className="size-4 text-primary" />Google sign-in
+    </h2>
     {member.googleLinked ? <>
       <p>Google is connected. {member.hasPassword ? 'You can also sign in with your username and password.'
         : 'If you lose access to Google, ask a crew admin for a password reset link to recover this account.'}</p>
