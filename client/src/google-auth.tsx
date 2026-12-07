@@ -17,7 +17,7 @@ interface GoogleIdentity {
     credential: string; state?: string;
   }) => void }): void;
   renderButton(element: HTMLElement, options: {
-    theme: 'outline'; size: 'large'; text: 'continue_with'; width: number; state: string;
+    theme: 'outline_dark'; size: 'large'; text: 'continue_with'; width: number; state: string;
   }): void;
 }
 
@@ -60,7 +60,7 @@ async function challenge(intent: Intent, signal?: AbortSignal) {
   }));
 }
 
-const googleStyle = 'inline-flex h-10 w-full max-w-[400px] items-center justify-center gap-2.5 rounded border border-[#747775] bg-white px-3 text-sm font-medium text-[#1f1f1f] disabled:opacity-60';
+const googleStyle = 'inline-flex h-10 w-full max-w-[400px] items-center justify-center gap-2.5 rounded border border-[#8e918f] bg-[#131314] px-3 text-sm font-medium text-white disabled:opacity-60';
 
 export function GoogleButton({ clientId, intent, enabled = true, disabled = false, onCredential }: {
   clientId: string;
@@ -127,7 +127,7 @@ export function GoogleButton({ clientId, intent, enabled = true, disabled = fals
         if (!controller.signal.aborted && response.state === nonce) void run(async () => response.credential);
       } });
       google.renderButton(element, {
-        theme: 'outline', size: 'large', text: 'continue_with', width: Math.min(element.clientWidth, 400), state: nonce,
+        theme: 'outline_dark', size: 'large', text: 'continue_with', width: Math.min(element.clientWidth, 400), state: nonce,
       });
       setReady(true);
     }).catch(failure => {
@@ -141,7 +141,7 @@ export function GoogleButton({ clientId, intent, enabled = true, disabled = fals
 
   const label = <><img src={googleLogo} alt="" className="size-[18px]" />Continue with Google</>;
   return <div>
-    <div className="grid min-h-10 grid-cols-[minmax(0,400px)_16px] items-center gap-2" aria-busy={working || undefined}>
+    <div className="mx-auto grid min-h-10 w-full max-w-[424px] grid-cols-[minmax(0,400px)_16px] items-center gap-2" aria-busy={working || undefined}>
       {isAndroid
         ? <button type="button" className={googleStyle} disabled={!enabled || disabled || working}
           onClick={() => void run(async () => {
@@ -149,7 +149,7 @@ export function GoogleButton({ clientId, intent, enabled = true, disabled = fals
             return (await NativeGoogle.getCredential({ clientId, nonce })).credential;
           })}>{label}</button>
         : <div className="relative min-h-10">
-          <div ref={host} className="w-full" />
+          <div ref={host} className="w-full" style={{ colorScheme: 'light' }} />
           {(!ready || !enabled) && <button type="button" className={googleStyle} disabled>{label}</button>}
         </div>}
       {(working || (!isAndroid && enabled && !ready && !error)) && <Spinner />}
