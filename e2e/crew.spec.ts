@@ -2027,6 +2027,7 @@ app('Meetups prioritizes unanswered proposals and separates history at the meetu
 
 app('Meetups groups recurring dates by series and keeps replies on the displayed occurrence', async ({ app, page }) => {
   const { origin } = app;
+  await page.setViewportSize({ width: 390, height: 844 });
   await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
   const { id: viewerId } = await (await page.request.get(origin + '/api/me')).json();
   await page.clock.setFixedTime(new Date('2026-12-05T07:30:00Z'));
@@ -2050,6 +2051,7 @@ app('Meetups groups recurring dates by series and keeps replies on the displayed
     { ...weekly, id: 9, confirmedStart: '2026-12-12T15:00:00Z' },
     { ...weekly, id: 10, proposedStart: '2026-12-19T15:00:00Z' },
     { ...defaults, id: 11, proposedStart: '2026-12-05T20:00:00Z' },
+    { ...daily, seriesId: 30, id: 12, proposedStart: '2026-12-05T12:00:00Z' },
   ];
   let replied = false;
   await page.route(/\/api\/meetups(?:\?series=\d+)?$/, route => {
@@ -2070,12 +2072,24 @@ app('Meetups groups recurring dates by series and keeps replies on the displayed
   await expect(upcoming.getByRole('listitem')).toHaveCount(1);
   await expect(upcoming.getByText('Recurs Daily')).toBeVisible();
   await expect(upcoming.locator('a[href="/meetups/3"]')).toBeVisible();
-  await expect(proposals.getByRole('listitem')).toHaveCount(2);
+  await expect(proposals.getByRole('listitem')).toHaveCount(3);
   await expect(proposals.getByText('Recurs Weekly')).toBeVisible();
   await expect(proposals.locator('a[href="/meetups/11"]')).toBeVisible();
   const weeklyRow = proposals.getByRole('listitem').filter({ hasText: 'Recurs Weekly' });
   await expect(weeklyRow.locator('a[href="/meetups/8"]')).toBeVisible();
+  const representativeLinks = proposals.locator('.meetup-link');
+  await expect(representativeLinks.first()).toHaveAttribute('href', '/meetups/12');
+  const viewWeeklyDates = weeklyRow.getByRole('link', { name: 'View dates' });
+  await viewWeeklyDates.focus();
+  await expect(representativeLinks.first()).toHaveAttribute('href', '/meetups/12');
+  await page.getByRole('heading', { name: 'Planned meetups' }).click();
+  await expect(viewWeeklyDates).not.toBeFocused();
+  await viewWeeklyDates.click();
+  await expect(page).toHaveURL(origin + '/meetups?series=20');
+  await page.getByRole('link', { name: 'Show all meetups' }).click();
+  await page.setViewportSize({ width: 1280, height: 844 });
   const yes = weeklyRow.getByRole('button', { name: 'Yes', exact: true });
+  await expect(yes).toBeVisible();
   await yes.click();
   await expect(yes).toHaveAttribute('aria-pressed', 'true');
   await expect(weeklyRow.locator('a[href="/meetups/8"]')).toBeVisible();

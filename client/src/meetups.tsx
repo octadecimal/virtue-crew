@@ -267,9 +267,11 @@ function MeetupList() {
   const chronological = [...upcoming].sort((a, b) => historyTime(a) - historyTime(b));
   const ongoing = chronological.filter(meetup => meetup.seriesId && historyTime(meetup) <= now);
   const focused = chronological.find(meetup => meetup.id === focusedDate?.id);
-  const representatives = oneDatePerSeries([...ongoing, ...(focused ? [focused] : []), ...chronological]);
-  const visible = new Set(representatives.map(meetup => meetup.id));
-  const next = chronological.find(meetup => visible.has(meetup.id) && meetup.confirmedStart && canReplyToMeetup(meetup, now));
+  const selected = oneDatePerSeries([...ongoing, ...(focused ? [focused] : []), ...chronological]);
+  const visible = new Set(selected.map(meetup => meetup.id));
+  // Retaining a date must not move its row when a link or reply gains focus.
+  const representatives = chronological.filter(meetup => visible.has(meetup.id));
+  const next = representatives.find(meetup => meetup.confirmedStart && canReplyToMeetup(meetup, now));
   const unanswered = representatives.filter(meetup =>
     (!meetup.confirmedStart && canReplyToMeetup(meetup, now) && meetup.rsvp === null)
     || (meetup.id === focusedDate?.id && focusedDate.unanswered));
