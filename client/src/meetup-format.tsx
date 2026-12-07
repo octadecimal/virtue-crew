@@ -48,8 +48,8 @@ export function MeetupTypeSelector({ value, onChange, disabled }: {
   </fieldset>;
 }
 
-export function JoinVideoCall({ api, path, start, durationMinutes, disabled, hint }: {
-  api: ApiRequest; path: string; start: number; durationMinutes: number; disabled?: boolean; hint?: string;
+export function JoinVideoCall({ api, path, start, durationMinutes, disabled, hint, compact }: {
+  api: ApiRequest; path: string; start: number; durationMinutes: number; disabled?: boolean; hint?: string; compact?: boolean;
 }) {
   const { member } = useOutletContext<AppContext>();
   const action = useAction();
@@ -69,17 +69,19 @@ export function JoinVideoCall({ api, path, start, durationMinutes, disabled, hin
     return () => clearTimeout(timer);
   }, [opensAt, closesAt]);
 
+  const canJoin = now >= opensAt && now < closesAt;
+  if (compact && !canJoin) return null;
   return <div className="mt-4">
-    <Button className="w-full" disabled={disabled || action.pending || now < opensAt || now >= closesAt}
-      pending={action.pending} aria-describedby={hintId} onClick={() => action.run(async () => {
+    <Button className={compact ? 'z-10 whitespace-nowrap' : 'w-full'} disabled={disabled || action.pending || !canJoin}
+      pending={action.pending} aria-describedby={compact ? undefined : hintId} onClick={() => action.run(async () => {
         const { url } = requireJson(await api<{ url: string }>(`${path}/join`, {
           method: 'POST', headers: { 'X-Chat-Member-Id': String(member.id) },
         }));
         await openExternal(url);
-      })}>Join video call</Button>
-    <p id={hintId} className="hint mt-2">
+      })}>{compact ? 'Join call' : 'Join video call'}</Button>
+    {!compact && <p id={hintId} className="hint mt-2">
       {now >= closesAt ? 'The video call has ended.' : (hint ?? 'The call opens 15 minutes before the meetup and closes one hour after it ends.')}
-    </p>
+    </p>}
     <Feedback action={action} />
   </div>;
 }

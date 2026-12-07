@@ -137,7 +137,7 @@ interface AppFixture {
   restart(): Promise<string>;
   configureRoot(): Promise<string>;
   completeMeetup(id: number): void;
-  setMeetupStart(id: number, start: number): void;
+  setMeetupStart(id: number, start: number, videoRoom?: boolean): void;
   setQuickInviteStart(id: number, start: number): void;
   setLegacyDisplayName(id: number, name: string): void;
 }
@@ -234,13 +234,16 @@ const withApp = test.extend<{
         if (container) docker(['exec', container, 'node', ...args]);
         else execFileSync(process.execPath, args, { cwd: appDir, env, timeout: 10_000 });
       }
-      function setMeetupStart(id: number, start: number) {
+      function setMeetupStart(id: number, start: number, videoRoom = false) {
         updateTestDatabase(`const db = require('better-sqlite3')(process.env.DB_PATH, { fileMustExist: true });
           const start = Number(process.argv[2]);
           const date = new Date(start).toISOString().slice(0, 10);
+          const id = Number(process.argv[1]);
           const result = db.prepare('UPDATE meetups SET confirmed_start = ?, proposed_start = ?, start_date = ?, end_date = ? WHERE id = ?')
-            .run(start, start, date, date, Number(process.argv[1]));
-          if (result.changes !== 1) throw new Error('Expected one meetup');`, String(id), String(start));
+            .run(start, start, date, date, id);
+          if (result.changes !== 1) throw new Error('Expected one meetup');
+          if (process.argv[3] === 'true') db.prepare('UPDATE meetups SET daily_room_name = ?, daily_room_url = ? WHERE id = ?')
+            .run('mock-' + id, 'https://crew-test.daily.co/mock-' + id, id);`, String(id), String(start), String(videoRoom));
       }
       function setQuickInviteStart(id: number, start: number) {
         updateTestDatabase(`const db = require('better-sqlite3')(process.env.DB_PATH, { fileMustExist: true });
@@ -878,7 +881,7 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
   await brand.press('Enter');
   await expect(page).toHaveURL(`${origin}/`);
   await expectHomeNavigation();
-  await next.getByRole('link', { name: 'View meetup' }).click();
+  await next.click({ position: { x: 12, y: 12 } });
   await expect(page).toHaveURL(`${origin}/meetups/${id}`);
   await expect(nav.getByRole('link', { name: 'Meetups', exact: true })).toHaveAttribute('aria-current', 'page');
 });
@@ -935,16 +938,77 @@ app('Home summarizes coming plans and wraps the hero on narrow screens', async (
   await page.setViewportSize({ width: 320, height: 740 });
   const hero = page.getByRole('region', { name: 'Your next meetup' });
   await expect(hero.getByText(address, { exact: true })).toBeVisible();
-  const action = await boundingBox(hero.getByRole('link', { name: 'View meetup' }));
+  const chevron = await boundingBox(hero.locator('.lucide-chevron-right'));
   const titleBox = await boundingBox(hero.getByRole('heading', { name: title }));
-  expect(action.y).toBeGreaterThan(titleBox.y + titleBox.height);
-  expect(action.width).toBeCloseTo(titleBox.width, 0);
-  expect(action.height).toBeGreaterThanOrEqual(44);
+  expect(chevron.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width);
+  await expect(hero.getByRole('link', { name: new RegExp(`^View Meetup: ${title}$`) })).toHaveAttribute('href', '/meetups/1');
+  await expect(hero.getByRole('button', { name: 'Join call', exact: true })).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   await expect(all).toHaveCount(0);
   await comingUp.locator('summary').press('Enter');
   await expect(all).toBeVisible();
   expect((await boundingBox(all)).height).toBeGreaterThanOrEqual(44);
+});
+
+app('Home keeps a joinable virtual meetup featured until its scheduled end', async ({ page, app }) => {
+  const api = `${app.origin}/api`;
+  await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+  const now = Date.now();
+  const date = new Date(now + 86_400_000).toISOString().slice(0, 10);
+  async function createMeetup(title: string, start: number, meetupType: 'inPerson' | 'virtual', videoRoom = false): Promise<number> {
+    const response = await page.request.post(`${api}/meetups`, { data: { title, startDate: date, endDate: date, durationMinutes: 60, meetupType } });
+    await expect(response).toBeOK();
+    const { id } = await response.json() as { id: number };
+    app.setMeetupStart(id, start, videoRoom);
+    return id;
+  }
+  await createMeetup('Library coffee in progress', now - 30 * 60_000, 'inPerson');
+  await createMeetup('Virtual coffee without a room', now - 20 * 60_000, 'virtual');
+  const current = await createMeetup('Virtual coffee in progress', now - 15 * 60_000, 'virtual', true);
+  const following = await createMeetup('Future library coffee', now + 2 * 60 * 60_000, 'inPerson');
+  const featured = async () => {
+    const response = await page.request.get(`${api}/home`);
+    await expect(response).toBeOK();
+    const { upcoming } = await response.json() as { upcoming: { id: number }[] };
+    return upcoming[0]?.id;
+  };
+  expect(await featured()).toBe(current);
+  app.setMeetupStart(current, now - 60 * 60_000);
+  expect(await featured()).toBe(following);
+});
+
+app('Home opens the featured call before start and advances at the scheduled end', async ({ page, app }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  const start = now + 16 * 60_000;
+  const end = start + 30 * 60_000;
+  const date = new Date(start).toISOString().slice(0, 10);
+  const meetup = { id: 1, title: 'Virtual crew coffee', start, durationMinutes: 30, confirmed: 1,
+    startDate: date, endDate: date, meetingSpot: null, meetingAddress: null, meetupType: 'virtual', hasVideoCall: 1 };
+  const following = { ...meetup, id: 2, title: 'Later crew coffee', start: end + 60 * 60_000 };
+  await page.clock.install({ time: now });
+  await page.route('**/api/home', async route => {
+    const time = await page.evaluate(() => Date.now());
+    return route.fulfill({ json: { feed: [], upcoming: time < end ? [meetup, following] : [following],
+      invitation: null, comingUp: [following], attention: [], reminders: [], awaitingReply: [], ideasGainingInterest: [] } });
+  });
+  await page.route('**/api/meetups/1/join', route => route.fulfill({ status: 503, json: { message: 'Video service unavailable' } }));
+  await page.goto(app.origin);
+  const hero = page.getByRole('region', { name: 'Your next meetup' });
+  const join = hero.getByRole('button', { name: 'Join call', exact: true });
+  await expect(hero.getByRole('link', { name: 'View Meetup: Virtual crew coffee' })).toHaveAttribute('href', '/meetups/1');
+  await expect(join).toHaveCount(0);
+  await page.clock.fastForward(60_000);
+  await expect(join).toBeEnabled();
+  await join.click();
+  await expect(hero.getByRole('status')).toHaveText('Video service unavailable');
+  await expect(page).toHaveURL(`${app.origin}/`);
+  await page.clock.fastForward(15 * 60_000);
+  await expect(hero.getByRole('heading', { name: meetup.title })).toBeVisible();
+  await expect(join).toBeEnabled();
+  await page.clock.fastForward(30 * 60_000);
+  await expect(hero.getByRole('link', { name: 'View Meetup: Later crew coffee' })).toHaveAttribute('href', '/meetups/2');
+  await expect(join).toHaveCount(0);
 });
 
 app('Home refreshes time-limited cards without leaving the page', async ({ page, app }) => {
@@ -2003,6 +2067,7 @@ app('Meetups prioritizes unanswered proposals and separates history at the meetu
   await expect(next.getByRole('heading', { name: 'Next meetup', exact: true })).toBeVisible();
   await expect(next.getByRole('link', { name: 'View Meetup: Next meetup' })).toHaveAttribute('href', '/meetups/2');
   await expect(next).toContainText('In Person');
+  await expect(next.getByRole('button', { name: 'Join call' })).toHaveCount(0);
   await expect(region('Unanswered Proposals').getByRole('link')).toHaveText(/Needs my reply/);
   await expect(region('Unanswered Proposals').getByRole('button', { name: 'Maybe' })).toBeVisible();
   await expect(region('Upcoming Meetups').getByRole('link')).toHaveCount(5);
@@ -2024,6 +2089,65 @@ app('Meetups prioritizes unanswered proposals and separates history at the meetu
   await expect(region('Past dates').getByRole('link')).toHaveText([
     /Just finished/, /Proposal time passed/, /Earlier completed/, /Over in Tokyo/,
   ]);
+});
+
+app('the featured virtual meetup has a separate direct call action during its join window', async ({ app, page }) => {
+  const { origin } = app;
+  const start = new Date('2026-12-05T20:00:00Z');
+  const opensAt = start.getTime() - 15 * 60_000;
+  await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.clock.install({ time: opensAt - 60_000 });
+  await page.clock.pauseAt(opensAt - 1_000);
+  const meetup = {
+    id: 1, title: 'Virtual meetup', organizerId: 1, organizerName: 'Jordan', meetupType: 'virtual',
+    startDate: '2026-12-05', endDate: '2026-12-05', planningTimeZone: pacificZone,
+    confirmedStart: start.toISOString(), proposedStart: null, proposalVersion: 1, rsvp: null,
+    proposalFitsSchedule: null, durationMinutes: 30, meetingSpot: null, meetingAddress: null, hasVideoCall: true,
+  };
+  await page.route('**/api/meetups', route => route.fulfill({ json: [meetup,
+    { ...meetup, id: 2, title: 'Later in-person meetup', meetupType: 'inPerson', confirmedStart: '2026-12-05T21:00:00Z', hasVideoCall: false },
+    { ...meetup, id: 3, title: 'Virtual meetup without a room', confirmedStart: '2026-12-05T20:45:00Z', hasVideoCall: false },
+  ] }));
+  const callUrl = 'https://crew-test.daily.co/featured?t=mock-token';
+  let attempts = 0;
+  await page.route('**/api/meetups/1/join', route => {
+    expect(route.request().method()).toBe('POST');
+    return ++attempts === 1
+      ? route.fulfill({ status: 503, json: { message: 'Try joining again.' } })
+      : route.fulfill({ json: { url: callUrl } });
+  });
+  await page.route(callUrl, route => route.fulfill({ body: 'Mocked video call' }));
+
+  await page.goto(origin + '/meetups');
+  const card = page.getByRole('region', { name: 'Next Confirmed Meetup' });
+  const details = card.getByRole('link', { name: 'View Meetup: Virtual meetup' });
+  const join = card.getByRole('button', { name: 'Join call' });
+  await expect(details).toHaveAttribute('href', '/meetups/1');
+  await expect(join).toHaveCount(0);
+  await page.clock.runFor(1_000);
+  await expect(join).toBeEnabled();
+  await details.focus();
+  await page.keyboard.press('Tab');
+  await expect(join).toBeFocused();
+  await join.press('Enter');
+  await expect(card.getByRole('status')).toHaveText('Try joining again.');
+  await expect(page).toHaveURL(origin + '/meetups');
+
+  await page.clock.fastForward(15 * 60_000);
+  await expect(details).toBeVisible();
+  await join.click();
+  await expect(page).toHaveURL(callUrl);
+  await page.goto(origin + '/meetups');
+  await expect(join).toBeVisible();
+  await page.clock.fastForward(30 * 60_000);
+  await expect(page.getByRole('region', { name: 'Meetup History' })).toContainText('Virtual meetup');
+  await expect(card.getByRole('link', { name: 'View Meetup: Virtual meetup without a room' })).toBeVisible();
+  await expect(join).toHaveCount(0);
+  await page.clock.fastForward(15 * 60_000);
+  await expect(card.getByRole('link', { name: 'View Meetup: Later in-person meetup' })).toBeVisible();
+  await card.click({ position: { x: 8, y: 8 } });
+  await expect(page).toHaveURL(origin + '/meetups/2');
 });
 
 app('Meetups groups recurring dates by series and keeps replies on the displayed occurrence', async ({ app, page }) => {

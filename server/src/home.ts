@@ -7,7 +7,7 @@ import { connectionReminders } from './connection-reminders';
 import { homeActivityWindow } from './home-meetup-changes';
 import type { HomeActivity, HomeDashboard, HomeMeetup } from './home-types';
 import { blockedPair } from './member-boundaries';
-import { legacyTimeZone, utcDate, zonedDate, zonedTime } from './schedule';
+import { legacyTimeZone, minute, utcDate, zonedDate, zonedTime } from './schedule';
 
 const visibleMembers = `WITH bounds(viewer, now, since) AS (VALUES (?, ?, ?)),
   visible AS (SELECT m.id, m.display_name, m.show_meetup_attendance, m.celebrate_sobriety_milestones, m.sobriety_date
@@ -94,14 +94,17 @@ function homeMeetups(db: EntityManager, bounds: number[], today: string,
     scope === 'invited' ? "AND (m.organizer_id <> b.viewer AND r.answer IS NOT 'no')" :
     scope === 'unanswered' ? 'AND start > b.now AND (m.organizer_id <> b.viewer OR m.series_id IS NOT NULL) AND r.member_id IS NULL AND m.id IS NOT ?' : '';
   const limit = { attending: 4, invited: 1, unanswered: 3 };
+  const featured = scope === 'attending' || scope === 'invited';
   return db.query<HomeMeetup[]>(`${visibleMembers}
-    SELECT m.id, m.title, COALESCE(m.confirmed_start, m.proposed_start) AS start,
+    SELECT m.id, m.title, COALESCE(m.confirmed_start, m.proposed_start) AS start, m.duration_minutes AS durationMinutes,
       m.confirmed_start IS NOT NULL AS confirmed, m.start_date AS startDate, m.end_date AS endDate,
-      m.meeting_spot AS meetingSpot, m.meeting_address AS meetingAddress, m.meetup_type AS meetupType
+      m.meeting_spot AS meetingSpot, m.meeting_address AS meetingAddress, m.meetup_type AS meetupType,
+      COALESCE(m.daily_room_name, '') <> '' AND COALESCE(m.daily_room_url, '') <> '' AS hasVideoCall
     FROM meetups m JOIN visible organizer ON organizer.id = m.organizer_id CROSS JOIN bounds b
     ${scope === 'all' ? '' : `LEFT JOIN meetup_rsvps r ON r.meetup_id = m.id AND r.member_id = b.viewer
       AND r.proposal_version = m.proposal_version AND COALESCE(m.confirmed_start, m.proposed_start) IS NOT NULL`}
-    WHERE (start > b.now OR (start IS NULL AND m.end_date >= ?))
+    WHERE (start > b.now OR (start IS NULL AND m.end_date >= ?)
+      ${featured ? `OR (m.meetup_type = 'virtual' AND hasVideoCall AND m.confirmed_start + m.duration_minutes * ${minute} > b.now)` : ''})
     ${filter}
     ${scope === 'all' ? '' : `ORDER BY start IS NULL, start, m.start_date, m.id LIMIT ${limit[scope]}`}`,
   scope === 'unanswered' ? [...bounds, today, invitationId] : [...bounds, today]);

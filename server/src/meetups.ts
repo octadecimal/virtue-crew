@@ -209,6 +209,8 @@ function meetupSummary(meetup: Meetup) {
     meetingSpot: meetup.meeting_spot,
     meetingAddress: meetup.meeting_address,
     meetupType: meetup.meetup_type,
+    hasVideoCall: meetup.meetup_type === 'virtual' && meetup.confirmed_start !== null &&
+      Boolean(meetup.daily_room_name && meetup.daily_room_url),
     proposedStart: meetup.proposed_start === null ? null : new Date(meetup.proposed_start).toISOString(),
     proposalVersion: meetup.proposal_version,
     ...(meetup.series_id !== null && { seriesId: meetup.series_id, seriesOrdinal: meetup.series_ordinal,
@@ -879,7 +881,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
         id: null, title: rule.title, description: rule.description, startDate: slot.start_date, endDate: slot.end_date,
         planningTimeZone: rule.planning_time_zone, durationMinutes: rule.duration_minutes, organizerId: rule.organizer_id,
         organizerName: series.organizer_name, confirmedStart: null, meetingSpot: rule.meeting_spot, meetingAddress: rule.meeting_address,
-        meetupType: rule.meetup_type, proposedStart: new Date(slot.start).toISOString(), proposalVersion: 1,
+        meetupType: rule.meetup_type, hasVideoCall: false, proposedStart: new Date(slot.start).toISOString(), proposalVersion: 1,
         seriesId: rule.id, seriesOrdinal: slot.ordinal, seriesFrequency: rule.frequency, seriesAdjusted: slot.adjusted,
         rsvp: null, proposalFitsSchedule: fits.get(slot.ordinal) ?? null,
       }));

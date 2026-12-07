@@ -36,7 +36,7 @@ export type MeetupSummary = {
   id: number; title: string; startDate: string; endDate: string; durationMinutes: number; planningTimeZone: string;
   organizerId: number; organizerName: string; confirmedStart: string | null; meetingSpot: string | null;
   meetingAddress: string | null;
-  meetupType: MeetupType;
+  meetupType: MeetupType; hasVideoCall: boolean;
   proposedStart: string | null; proposalVersion: number; rsvp: Rsvp | null; proposalFitsSchedule: boolean | null;
   rsvpTally?: RsvpCounts;
   seriesId?: number;
@@ -271,7 +271,7 @@ function MeetupList() {
   const visible = new Set(selected.map(meetup => meetup.id));
   // Retaining a date must not move its row when a link or reply gains focus.
   const representatives = chronological.filter(meetup => visible.has(meetup.id));
-  const next = representatives.find(meetup => meetup.confirmedStart && canReplyToMeetup(meetup, now));
+  const next = representatives.find(meetup => meetup.confirmedStart && (meetup.hasVideoCall || canReplyToMeetup(meetup, now)));
   const unanswered = representatives.filter(meetup =>
     (!meetup.confirmedStart && canReplyToMeetup(meetup, now) && meetup.rsvp === null)
     || (meetup.id === focusedDate?.id && focusedDate.unanswered));
@@ -343,7 +343,7 @@ function MeetupList() {
             <Link to={activityIdeasPath + '/new'} className="button quiet w-full"><Lightbulb size={16} aria-hidden="true" />Suggest an activity idea</Link>
           </div>
         </section>}
-        {!seriesId && next?.confirmedStart && <NextConfirmedMeetup meetup={next} start={next.confirmedStart} />}
+        {!seriesId && next?.confirmedStart && <NextConfirmedMeetup key={next.id} meetup={next} start={next.confirmedStart} api={api} />}
         {!seriesId && <MeetupGroup title="Unanswered Proposals" meetups={unanswered} {...groupProps}
           onRetainDate={id => retainDate(id, true)} />}
         {!seriesId && Boolean(unreadCount) && !empty && <section className="panel mb-5 flex flex-wrap items-center justify-between gap-2" aria-labelledby="meetup-attention">
@@ -384,21 +384,29 @@ function historyTime(meetup: MeetupSummary) {
     ?? zonedInstants(meetup.endDate, '23:59', meetup.planningTimeZone).at(-1) ?? `${meetup.endDate}T23:59:00Z`);
 }
 
-function NextConfirmedMeetup({ meetup, start }: { meetup: MeetupSummary; start: string }) {
+function NextConfirmedMeetup({ meetup, start, api }: { meetup: MeetupSummary; start: string; api: ApiRequest }) {
   const end = meetupEnd(start, meetup.durationMinutes);
   const reply = rsvpOptions.find(([value]) => value === meetup.rsvp)?.[1];
-  return <section className="panel best-suggestion mb-6" aria-labelledby="next-confirmed-meetup">
-    <h3 id="next-confirmed-meetup" className="eyebrow">Next Confirmed Meetup</h3>
-    <h4 className="mt-2 break-words text-xl font-semibold">{meetup.title}</h4>
-    <p className="mt-2 font-semibold">{meetupDate(start)} · {meetupHours(start, end)}</p>
-    <p className="subtitle mt-1 break-words">{[meetupTypeLabels[meetup.meetupType], meetup.meetingSpot, meetup.meetingAddress].filter(Boolean).join(' · ')}</p>
-    {meetup.seriesId && <div className="flex flex-wrap items-center gap-x-2">
-      <span className="schedule-fit">Recurs {frequencyLabel(meetup.seriesFrequency)}</span>
-      <span className="hint mt-2">{reply ? 'Your reply: ' + reply : 'Awaiting your reply'}</span>
-    </div>}
-    {meetup.seriesAdjusted && <p className="hint mt-1">Time adjusted for a clock change.</p>}
-    <Link to={`/meetups/${meetup.id}`} className="button primary mt-4 w-fit"
-      aria-label={`View Meetup: ${meetup.title}`}>View Meetup</Link>
+  const path = `/meetups/${meetup.id}`;
+  return <section className="panel best-suggestion relative isolate mb-6" aria-labelledby="next-confirmed-meetup">
+    <div className="flex items-center gap-2">
+      <div className="min-w-0 break-words">
+        <h3 id="next-confirmed-meetup" className="eyebrow">Next Confirmed Meetup</h3>
+        <Link to={path} className="next-meetup-link" aria-label={`View Meetup: ${meetup.title}`}>
+          <h4 className="mt-2 text-xl font-semibold">{meetup.title}</h4>
+        </Link>
+        <p className="mt-2 font-semibold">{meetupDate(start)} · {meetupHours(start, end)}</p>
+        <p className="subtitle mt-1">{[meetupTypeLabels[meetup.meetupType], meetup.meetingSpot, meetup.meetingAddress].filter(Boolean).join(' · ')}</p>
+        {meetup.seriesId && <div className="flex flex-wrap items-center gap-x-2">
+          <span className="schedule-fit">Recurs {frequencyLabel(meetup.seriesFrequency)}</span>
+          <span className="hint mt-2">{reply ? 'Your reply: ' + reply : 'Awaiting your reply'}</span>
+        </div>}
+        {meetup.seriesAdjusted && <p className="hint mt-1">Time adjusted for a clock change.</p>}
+      </div>
+      <ChevronRight size={17} className="ml-auto shrink-0 text-primary" aria-hidden="true" />
+    </div>
+    {meetup.hasVideoCall && <JoinVideoCall key={start} compact api={api} path={path}
+      start={Date.parse(start)} durationMinutes={meetup.durationMinutes} />}
   </section>;
 }
 
