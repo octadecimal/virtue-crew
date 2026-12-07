@@ -38,7 +38,7 @@ async function homeFeed(db: EntityManager, bounds: number[]) {
       FROM recent_yes y JOIN meetups m ON m.id = y.meetup_id JOIN visible organizer ON organizer.id = m.organizer_id
       JOIN visible attendee ON attendee.id = y.member_id AND attendee.show_meetup_attendance = 1
       JOIN meetup_rsvps r ON r.meetup_id = m.id AND r.member_id = attendee.id AND r.proposal_version = m.proposal_version
-      WHERE r.answer = 'yes' AND m.organizer_id <> attendee.id AND COALESCE(m.confirmed_start, m.proposed_start) IS NOT NULL
+      WHERE r.answer = 'yes' AND COALESCE(m.confirmed_start, m.proposed_start) IS NOT NULL
         AND NOT ${blockedPair('attendee.id', 'organizer.id')}
     )
     SELECT 'chat-' || c.id AS key,
@@ -90,9 +90,9 @@ async function homeFeed(db: EntityManager, bounds: number[]) {
 
 function homeMeetups(db: EntityManager, bounds: number[], today: string,
   scope: 'attending' | 'invited' | 'unanswered' | 'all', invitationId: number | null = null) {
-  const filter = scope === 'attending' ? "AND (m.organizer_id = b.viewer OR r.answer = 'yes')" :
+  const filter = scope === 'attending' ? "AND COALESCE(r.answer, CASE WHEN m.organizer_id = b.viewer AND m.series_id IS NULL THEN 'yes' END) = 'yes'" :
     scope === 'invited' ? "AND (m.organizer_id <> b.viewer AND r.answer IS NOT 'no')" :
-    scope === 'unanswered' ? 'AND start > b.now AND m.organizer_id <> b.viewer AND r.member_id IS NULL AND m.id IS NOT ?' : '';
+    scope === 'unanswered' ? 'AND start > b.now AND (m.organizer_id <> b.viewer OR m.series_id IS NOT NULL) AND r.member_id IS NULL AND m.id IS NOT ?' : '';
   const limit = { attending: 4, invited: 1, unanswered: 3 };
   return db.query<HomeMeetup[]>(`${visibleMembers}
     SELECT m.id, m.title, COALESCE(m.confirmed_start, m.proposed_start) AS start,

@@ -33,10 +33,10 @@ function phase(meetup: WelcomeMeetup, now: number): WelcomeState['phase'] {
   return now < meetup.confirmed_start ? 'upcoming' : 'started';
 }
 
-const eligibleMember = `m.active = 1 AND (m.id = meetup.organizer_id OR EXISTS (
-  SELECT 1 FROM meetup_rsvps r WHERE r.meetup_id = meetup.id AND r.member_id = m.id
-    AND r.proposal_version = meetup.proposal_version AND r.answer = 'yes'
-))`;
+const eligibleMember = `m.active = 1 AND COALESCE((
+  SELECT r.answer FROM meetup_rsvps r WHERE r.meetup_id = meetup.id AND r.member_id = m.id
+    AND r.proposal_version = meetup.proposal_version
+), CASE WHEN m.id = meetup.organizer_id AND meetup.series_id IS NULL THEN 'yes' END) = 'yes'`;
 
 async function eligiblePerson(db: EntityManager, meetupId: number, memberId: number) {
   const [person] = await db.query<WelcomePerson[]>(`

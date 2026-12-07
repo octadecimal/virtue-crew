@@ -2,7 +2,7 @@ import { ChevronRight, Copy, MessageCircle, Pencil, Trash2, Zap } from 'lucide-r
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { quickInviteCallDurationMinutes, type MeetupType } from '../../server/src/meetup-limits.ts';
-import { newClientId, requestError, requireJson, useAction, useResource, type ApiRequest } from './api';
+import { newClientId, requestError, requireJson, useAction, useResource, type ApiRequest, type ResourceRequest } from './api';
 import type { AppContext } from './app-types';
 import { useDialogViewport } from './dialog-viewport';
 import { JoinVideoCall, MeetupTools, MeetupTypeSelector, meetupTypeLabels } from './meetup-format';
@@ -33,15 +33,16 @@ export type ActiveInvitation = {
   interestCount: number;
   roster?: Person[];
 };
-type Invitation = ActiveInvitation | { id: number; status: 'canceled' | 'expired' };
+export type ArchivedInvitation = Pick<ActiveInvitation, 'id' | 'title' | 'startsAt' | 'meetupType'> & { status: 'expired' };
+export type Invitation = ActiveInvitation | ArchivedInvitation | { id: number; status: 'canceled' };
 type InvitationFields = Pick<ActiveInvitation, 'title' | 'startsAt' | 'location' | 'locationAddress' | 'meetupType'>;
 
 type InvitationUpdates = Pick<AppContext['chat'], 'updates' | 'historyRevision'>;
 
-function useInvitationRefresh(refresh: () => void, expiresAt: number | undefined, { updates, historyRevision }: InvitationUpdates,
-  enabled = true, invalidate = refresh) {
+function useInvitationRefresh(refresh: () => void, { updates, historyRevision }: InvitationUpdates,
+  enabled: boolean, invalidate: () => void, invalidateChanges: boolean) {
   const previousRevision = useRef(historyRevision);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const changed = previousRevision.current !== historyRevision;
     previousRevision.current = historyRevision;
     if (enabled && changed) invalidate();
@@ -53,36 +54,87 @@ function useInvitationRefresh(refresh: () => void, expiresAt: number | undefined
     const visible = () => { if (document.visibilityState === 'visible') refresh(); };
     document.addEventListener('visibilitychange', visible, { signal });
     for (const event of ['focus', 'pageshow', nativeResume]) window.addEventListener(event, refresh, { signal });
-    for (const event of ['boundaries', 'attendance', 'reconnect', 'quick-invites']) updates.addEventListener(event, invalidate, { signal });
+    for (const event of ['boundaries', 'attendance', 'reconnect']) updates.addEventListener(event, invalidate, { signal });
+    updates.addEventListener('quick-invites', invalidateChanges ? invalidate : refresh, { signal });
     return () => controller.abort();
-  }, [enabled, invalidate, refresh, updates]);
-  useEffect(() => {
-    if (!enabled || expiresAt === undefined) return;
-    const timeout = window.setTimeout(refresh, Math.max(0, expiresAt - Date.now()));
-    return () => window.clearTimeout(timeout);
-  }, [enabled, refresh, expiresAt]);
+  }, [enabled, invalidate, invalidateChanges, refresh, updates]);
 }
 
-export function useActiveQuickInvites(api: ApiRequest, notifications: InvitationUpdates, enabled = true) {
-  const resource = useResource<ActiveInvitation[]>(enabled ? quickInviteEndpoint : null, api);
+function useInvitationExpiry(refresh: () => void, expiresAt: number | undefined) {
+  useEffect(() => {
+    if (expiresAt === undefined) return;
+    const timeout = window.setTimeout(refresh, Math.max(0, expiresAt - Date.now()));
+    return () => window.clearTimeout(timeout);
+  }, [refresh, expiresAt]);
+}
+
+function useInvitationResource<T>(path: string | null, api: ResourceRequest<T>, notifications: InvitationUpdates, invalidateChanges = true) {
+  const enabled = path !== null;
+  const resource = useResource<T>(path, api);
   const { data, error, refresh } = resource;
-  const [stale, setStale] = useState<ActiveInvitation[] | null>(null);
-  const lastBatch = useRef<ActiveInvitation[] | null>(null);
+  const [stale, setStale] = useState<T | null>(null);
+  const lastBatch = useRef<T | null>(null);
   useLayoutEffect(() => {
     // A disabled resource can return its cached batch when re-enabled.
     if (!enabled) setStale(lastBatch.current);
     else if (data !== null) lastBatch.current = data;
   }, [data, enabled]);
   const invalidate = useCallback(() => {
-    setStale(data);
+    setStale(lastBatch.current);
     refresh();
-  }, [data, refresh]);
+  }, [refresh]);
   const invalidated = data !== null && data === stale;
+  useInvitationRefresh(refresh, notifications, enabled, invalidate, invalidateChanges);
+  return { ...resource, data: error || invalidated ? null : data, invalidated };
+}
+
+function completedInvitation(invite: ActiveInvitation): ArchivedInvitation {
+  const { id, title, startsAt, meetupType } = invite;
+  return { id, status: 'expired', title, startsAt, meetupType };
+}
+
+function nextInvitationExpiry(rows: Invitation[]) {
   const now = Date.now();
-  const active = error || invalidated ? [] : (data ?? []).filter(row => row.expiresAt > now);
-  const nextExpiry = active.length ? active.reduce((first, row) => Math.min(first, row.expiresAt), Infinity) : undefined;
-  useInvitationRefresh(refresh, nextExpiry, notifications, enabled, invalidate);
-  return { ...resource, active, invalidated };
+  return rows.reduce<number | undefined>((first, row) =>
+    row.status === 'active' && row.expiresAt > now ? Math.min(first ?? Infinity, row.expiresAt) : first, undefined);
+}
+
+export function useActiveQuickInvites(api: ApiRequest, notifications: InvitationUpdates, enabled = true, onExpiry?: () => void) {
+  const resource = useInvitationResource<ActiveInvitation[]>(enabled ? quickInviteEndpoint : null, api, notifications);
+  const { refresh } = resource;
+  const now = Date.now();
+  const rows = resource.data ?? [];
+  const nextExpiry = nextInvitationExpiry(rows);
+  const latestExpired = rows.reduce((latest, row) => row.expiresAt <= now ? Math.max(latest, row.expiresAt) : latest, 0);
+  const refreshedThrough = useRef(0);
+  const refreshAtExpiry = useCallback(() => {
+    if (nextExpiry !== undefined) refreshedThrough.current = Math.max(refreshedThrough.current, nextExpiry);
+    refresh();
+    onExpiry?.();
+  }, [refresh, nextExpiry, onExpiry]);
+  useInvitationExpiry(refreshAtExpiry, nextExpiry);
+  useEffect(() => {
+    // The active batch may have crossed its deadline in flight.
+    if (onExpiry && latestExpired > refreshedThrough.current) {
+      refreshedThrough.current = latestExpired;
+      onExpiry();
+    }
+  }, [latestExpired, onExpiry]);
+  return { ...resource, active: rows.filter(row => row.expiresAt > now) };
+}
+
+export function useQuickInviteCards(api: ApiRequest, notifications: InvitationUpdates, ids: number[]) {
+  const load = useCallback<ResourceRequest<Invitation[]>>((key, options) =>
+    api(quickInviteEndpoint + '/cards', { ...options, method: 'POST', body: { ids: JSON.parse(key) } }), [api]);
+  const resource = useInvitationResource<Invitation[]>(ids.length ? JSON.stringify(ids) : null, load, notifications);
+  const rows = resource.data ?? [];
+  useInvitationExpiry(resource.refresh, nextInvitationExpiry(rows));
+  const now = Date.now();
+  return { ...resource, cards: rows.map(row => row.status === 'active' && row.expiresAt <= now ? completedInvitation(row) : row) };
+}
+
+export function useQuickInviteHistory(api: ApiRequest, notifications: InvitationUpdates, enabled: boolean) {
+  return useInvitationResource<ArchivedInvitation[]>(enabled ? quickInviteEndpoint + '/history' : null, api, notifications);
 }
 
 export function InvitationTime({ startsAt }: { startsAt: number | string }) {
@@ -91,7 +143,11 @@ export function InvitationTime({ startsAt }: { startsAt: number | string }) {
 
 export function AnyoneFree() {
   const { api, chat } = useOutletContext<AppContext>();
-  const { data, refresh, refreshing, error, active, invalidated } = useActiveQuickInvites(api, chat);
+  return <QuickInviteList invites={useActiveQuickInvites(api, chat)} />;
+}
+
+export function QuickInviteList({ invites }: { invites: ReturnType<typeof useActiveQuickInvites> }) {
+  const { data, refresh, refreshing, error, active, invalidated } = invites;
   if ((!data || invalidated) && !error) return <Loading />;
   if (!error && !active.length) return null;
 
@@ -217,7 +273,7 @@ export function Spontaneous() {
 function InvitationDetail({ id }: { id: string }) {
   const { api, chat, crew, showSaveSuccess } = useOutletContext<AppContext>();
   const detailPath = `${quickInviteEndpoint}/${encodeURIComponent(id)}`;
-  const { data, error, errorStatus, refreshing, refresh } = useResource<Invitation>(detailPath, api);
+  const { data, error, errorStatus, invalidated, refreshing, refresh } = useInvitationResource<Invitation>(detailPath, api, chat, false);
   const interest = useAction();
   const cancel = useAction();
   const copyLink = useAction();
@@ -225,8 +281,17 @@ function InvitationDetail({ id }: { id: string }) {
   const [editing, setEditing] = useState<InvitationFields>();
   const shareButton = useRef<HTMLButtonElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
-  const active = !error && data?.status === 'active' && data.expiresAt > Date.now() ? data : null;
-  useInvitationRefresh(refresh, active?.expiresAt, chat);
+  const active = data?.status === 'active' && data.expiresAt > Date.now() ? data : null;
+  const completed = data?.status === 'expired' ? data : data?.status === 'active' && !active ? completedInvitation(data) : null;
+  useInvitationExpiry(refresh, active?.expiresAt);
+  const closeEditor = useCallback(() => {
+    setEditing(undefined);
+    editButton.current?.focus({ preventScroll: true });
+  }, []);
+  const editorUnavailable = errorStatus === 404 || Boolean(data && !active?.canManage);
+  useLayoutEffect(() => {
+    if (editing && editorUnavailable) closeEditor();
+  }, [closeEditor, editing, editorUnavailable]);
   const busy = refreshing || interest.pending || cancel.pending;
   const virtual = active?.meetupType === 'virtual';
   const inviteUrl = active ? urls.share(`${quickInvitePath}/${active.id}`) : '';
@@ -267,15 +332,23 @@ function InvitationDetail({ id }: { id: string }) {
         </ConfirmAction>
       </div>}
     </div>
-    {editing && <EditQuickInvite path={detailPath} original={editing} refresh={refresh}
-      unavailable={errorStatus === 404 || Boolean(data && !error && !active)} onClose={() => {
-        setEditing(undefined);
-        editButton.current?.focus({ preventScroll: true });
-      }} />}
+    {editing && !editorUnavailable && <EditQuickInvite path={detailPath} original={editing} refresh={refresh}
+      checkingAccess={invalidated} loadError={error} refreshing={refreshing} onClose={closeEditor} />}
     {errorStatus === 404 ? <Intro title="Invitation unavailable" />
       : error ? <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>
       : !data ? <Loading />
-      : !active ? <Intro title={data.status === 'canceled' ? 'Invitation canceled' : 'Invitation closed'} />
+      : completed ? <>
+        <Intro title={completed.title}>
+          <div className="facts"><span className="fact">Quick invite</span><span className="fact">Completed</span>
+            {completed.meetupType === 'virtual' && <span className="fact">{meetupTypeLabels.virtual}</span>}
+          </div>
+        </Intro>
+        <section className="panel detail-panel best-suggestion" aria-label="Invitation details">
+          <p className="eyebrow">Start time</p>
+          <p className="text-xl font-semibold"><InvitationTime startsAt={completed.startsAt} /></p>
+        </section>
+      </>
+      : !active ? <Intro title="Invitation canceled" />
       : <>
         <Intro title={active.title}>
           <div className="facts">
@@ -357,8 +430,9 @@ function InvitationDetail({ id }: { id: string }) {
   </>;
 }
 
-function EditQuickInvite({ path, original, refresh, unavailable, onClose }: {
-  path: string; original: InvitationFields; refresh: () => void; unavailable: boolean; onClose: () => void;
+function EditQuickInvite({ path, original, refresh, checkingAccess, loadError, refreshing, onClose }: {
+  path: string; original: InvitationFields; refresh: () => void; checkingAccess: boolean;
+  loadError: string; refreshing: boolean; onClose: () => void;
 }) {
   const { api, showSaveSuccess } = useOutletContext<AppContext>();
   const action = useAction();
@@ -368,7 +442,7 @@ function EditQuickInvite({ path, original, refresh, unavailable, onClose }: {
   const [zone] = useState(deviceTimeZone);
   const { date, time } = zonedInput(original.startsAt, zone);
   const initial = { ...original, start: `${date}T${time}` };
-  const disabled = unavailable || conflict || action.pending;
+  const disabled = checkingAccess || Boolean(loadError) || conflict || action.pending;
 
   useLayoutEffect(() => {
     if (!dialog.current?.open) dialog.current?.showModal();
@@ -406,9 +480,12 @@ function EditQuickInvite({ path, original, refresh, unavailable, onClose }: {
     onCancel={event => { if (action.pending) event.preventDefault(); }}>
     <h2 id="edit-quick-invite-title">Edit quick invite</h2>
     <form className="mt-4 grid gap-4" onSubmit={submit}>
-      {unavailable && !action.error && <p className="text-error" role="status">This invitation is no longer available to edit.</p>}
-      <QuickInviteFields zone={zone} disabled={action.pending} initial={initial} />
-      <Feedback action={action} className="empty:hidden" />
+      <div className={checkingAccess ? 'hidden' : 'contents'}>
+        <QuickInviteFields zone={zone} disabled={action.pending} initial={initial} />
+        <Feedback action={action} className="empty:hidden" />
+      </div>
+      {loadError ? <RequestError onRetry={refresh} pending={refreshing}>{loadError}</RequestError>
+        : checkingAccess && <Loading />}
       <div className="dialog-actions">
         <Button variant="quiet" disabled={action.pending} onClick={() => dialog.current?.close()}>Cancel</Button>
         <Button type="submit" disabled={disabled} pending={action.pending}>Save changes</Button>

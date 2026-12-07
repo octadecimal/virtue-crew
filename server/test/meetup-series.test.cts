@@ -102,3 +102,22 @@ test('weekly slots resolve gaps and overlaps, keep elapsed duration and include 
     await database.onApplicationShutdown();
   }
 });
+
+test('daily slots keep local time through the DST gap and use the full eight-week horizon', () => {
+  const { upcomingSlots, isUngeneratedSlot } = require('../dist/meetup-series.js');
+  const rule = {
+    frequency: 'daily', anchor_wall: Date.parse('2027-03-13T02:30:00Z'), anchor_ordinal: 0,
+    first_date: '2027-03-13', next_ordinal: 0, stop_before_ordinal: null,
+    planning_time_zone: 'America/Los_Angeles', duration_minutes: 60, end_date: null,
+  };
+  const now = Date.parse('2027-03-12T00:00:00Z');
+  const { slots, nextOrdinal } = upcomingSlots(rule, now);
+  assert.equal(slots.length, 56);
+  assert.equal(nextOrdinal, 56);
+  assert.deepEqual(slots.slice(0, 3).map((slot: { start: number }) => new Date(slot.start).toISOString()), [
+    '2027-03-13T10:30:00.000Z', '2027-03-14T10:30:00.000Z', '2027-03-15T09:30:00.000Z',
+  ]);
+  assert.equal(slots[1].adjusted, true);
+  assert.equal(upcomingSlots({ ...rule, end_date: '2027-03-15' }, now).slots.length, 3);
+  assert.equal(isUngeneratedSlot({ ...rule, next_ordinal: 56 }, Date.parse('2027-05-08T09:30:00Z')), true);
+});
