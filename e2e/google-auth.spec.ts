@@ -1,15 +1,18 @@
 import { expect, test as base, type Page, type Response } from '@playwright/test';
 import type { INestApplication } from '@nestjs/common';
 import { generateKeyPairSync, sign } from 'node:crypto';
+import { mkdtempDisposable, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { mock } from 'node:test';
 import type { EntityManager } from 'typeorm';
 
 const serverRequire = createRequire(resolve(process.env.E2E_APP_DIR ?? '.', 'server/dist/main.js'));
-const { createApp }: { createApp(path: string): Promise<INestApplication> } = serverRequire('./main.js');
+const { createApp }: { createApp(path: string, verifier?: string): Promise<INestApplication> } = serverRequire('./main.js');
 const { Database } = serverRequire('./database.js');
 const { hashPassword }: typeof import('../server/src/credentials') = serverRequire('./credentials.js');
+const { rootUsername }: typeof import('../server/src/root-admin') = serverRequire('./root-admin.js');
 const { OAuth2Client }: typeof import('google-auth-library') = serverRequire('google-auth-library');
 const clientId = '123-playwright.apps.googleusercontent.com';
 const termsVersion = '2026-12-04';
@@ -19,22 +22,29 @@ function encode(value: object) {
   return Buffer.from(JSON.stringify(value)).toString('base64url');
 }
 
-const test = base.extend<{ origin: string }>({
-  origin: async ({ page }, use) => {
+const test = base.extend<{ origin: string; rootAccount: boolean }>({
+  rootAccount: [false, { option: true }],
+  origin: async ({ page, rootAccount }, use) => {
+    const hash = await hashPassword(password);
+    await using directory = rootAccount ? await mkdtempDisposable(join(tmpdir(), 'virtue-google-root-')) : undefined;
+    const verifier = directory && join(directory.path, 'root.verifier');
+    if (verifier) await writeFile(verifier, hash, { mode: 0o600 });
     const previous = process.env.GOOGLE_CLIENT_ID;
     const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
     const keys = mock.method(OAuth2Client.prototype, 'getFederatedSignonCertsAsync', async () => ({
       certs: { playwright: publicKey.export({ type: 'spki', format: 'pem' }) },
     }));
     process.env.GOOGLE_CLIENT_ID = clientId;
-    const app = await createApp(':memory:');
+    let app: INestApplication | undefined;
     try {
+      app = await createApp(':memory:', verifier);
       const db = app.get<{ run(operation: (sql: EntityManager) => Promise<unknown>): Promise<unknown> }>(Database);
-      const hash = await hashPassword(password);
-      await db.run(sql => sql.query(
-        "INSERT INTO members(username, password_hash, display_name, is_admin, notification_prompt_at) VALUES ('e2e-google', ?, 'Google test admin', 1, ?)",
-        [hash, Date.now()],
-      ));
+      await db.run(sql => rootAccount
+        ? sql.query('UPDATE members SET notification_prompt_at = ? WHERE username = ?', [Date.now(), rootUsername])
+        : sql.query(
+          "INSERT INTO members(username, password_hash, display_name, is_admin, notification_prompt_at) VALUES ('e2e-google', ?, 'Google test admin', 1, ?)",
+          [hash, Date.now()],
+        ));
       await app.listen(0, '127.0.0.1');
       await page.exposeFunction('fixtureGoogleCredential', (nonce: string, sub: string) => {
         const iat = Math.floor(Date.now() / 1000);
@@ -66,7 +76,7 @@ const test = base.extend<{ origin: string }>({
       }));
       await use(await app.getUrl());
     } finally {
-      await app.close();
+      await app?.close();
       keys.mock.restore();
       if (previous === undefined) delete process.env.GOOGLE_CLIENT_ID;
       else process.env.GOOGLE_CLIENT_ID = previous;
@@ -166,4 +176,36 @@ test('Google linking ignores a mismatched callback state and waits for explicit 
   await choose.click();
   expect((await login).status()).toBe(204);
   expect(await (await page.request.get(origin + '/api/me')).json()).toMatchObject({ id: member.id });
+});
+
+test.describe('operator account', () => {
+  test.use({ rootAccount: true });
+
+  test('the root admin can connect Google and sign in to the same account', async ({ page, origin }) => {
+    await expect(await page.request.post(origin + '/api/auth/login', { data: { username: rootUsername, password } })).toBeOK();
+    const member = await (await page.request.get(origin + '/api/me')).json();
+    await expect(await page.request.post(origin + '/api/auth/terms', { data: { version: termsVersion, memberId: member.id } })).toBeOK();
+    await page.goto(origin + '/profile#account');
+    await expect(page.getByRole('heading', { name: 'Google sign-in' })).toBeVisible();
+    const choose = page.getByRole('button', { name: 'Continue with Google', exact: true });
+    await expect(choose).toBeDisabled();
+    const challenge = responseFor(page, '/auth/google/challenge');
+    await page.getByLabel('Your current password', { exact: true }).fill(password);
+    await (await expectChallenge(page, await challenge, { action: 'link', memberId: member.id })).click();
+    const link = responseFor(page, '/auth/google/link');
+    await page.getByRole('button', { name: 'Connect Google', exact: true }).click();
+    expect((await link).status()).toBe(204);
+    await expect(page.getByText(/Google is connected\. You can also sign in with your username and password/)).toBeVisible();
+
+    const loginChallenge = responseFor(page, '/auth/google/challenge');
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(page).toHaveURL(origin + '/login');
+    await expectChallenge(page, await loginChallenge, { action: 'login' });
+    const login = responseFor(page, '/auth/google/login');
+    await choose.click();
+    expect((await login).status()).toBe(204);
+    expect(await (await page.request.get(origin + '/api/me')).json()).toMatchObject({
+      id: member.id, isAdmin: true, operatorManaged: true, googleLinked: true, hasPassword: true,
+    });
+  });
 });
