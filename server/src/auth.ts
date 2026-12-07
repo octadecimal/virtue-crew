@@ -172,9 +172,9 @@ async function activeSessionHash(db: EntityManager, request: Request) {
   return active ? hash : null;
 }
 
-function requireGoogleMember(member: Member, memberId: unknown) {
+function requireGoogleMember(member: Member, memberId: unknown, action: 'link' | 'delete') {
   if (member.id !== memberId) throw new ConflictException('Your signed-in account changed. Reload and try again.');
-  if (isRootUsername(member.username) || member.root_credential_id !== null) {
+  if (action === 'delete' && (isRootUsername(member.username) || member.root_credential_id !== null)) {
     throw new ForbiddenException('Google sign-in is unavailable for this account.');
   }
 }
@@ -282,8 +282,8 @@ export class Accounts {
     };
     if (action === 'link' || action === 'delete') {
       await this.asMember(request, async (db, member) => {
-        requireGoogleMember(member, body.memberId);
-        if (action === 'link' && (!member.password_hash || member.google_sub)) {
+        requireGoogleMember(member, body.memberId, action);
+        if (action === 'link' && (member.google_sub || (!member.password_hash && !this.rootCredentialFor(member)))) {
           throw new ConflictException('Google cannot be connected to this account.');
         }
         if (action === 'delete' && (member.password_hash || !member.google_sub)) throw invalidGoogleProof();
@@ -318,7 +318,8 @@ export class Accounts {
         const [linked] = await tx.query<Pick<Member, 'id' | 'active' | 'username' | 'root_credential_id' | 'home_time_zone'>[]>(
           'SELECT id, active, username, root_credential_id, home_time_zone FROM members WHERE google_sub = ?', [proof.sub]);
         if (!invitation) {
-          if (!linked || !linked.active || isRootUsername(linked.username) || linked.root_credential_id !== null) {
+          if (!linked || !linked.active ||
+              ((isRootUsername(linked.username) || linked.root_credential_id !== null) && !this.rootCredentialFor(linked))) {
             throw new UnauthorizedException('Google sign-in could not continue. If you have a Virtue Crew account, sign in and connect Google in Profile. New members need an invitation.');
           }
           return issueSession(tx, request, linked.id, linked.home_time_zone === null ? body.deviceTimeZone : undefined);
@@ -334,7 +335,7 @@ export class Accounts {
   }
 
   async memberGoogleProof(request: Request, action: Extract<GoogleAction, 'link' | 'delete'>, member: Member, body: Record<string, unknown>) {
-    requireGoogleMember(member, body.memberId);
+    requireGoogleMember(member, body.memberId, action);
     const proof = await this.googleProof(request, body.credential);
     await this.database.run(db => consumeGoogleChallenge(db, proof.nonce, readTokenCookie(request, googleCookie),
       sessionHash(request), action, String(member.id)));
@@ -345,12 +346,15 @@ export class Accounts {
     const candidate = await this.asMember(request, async (_db, member) => member);
     const sub = await this.memberGoogleProof(request, 'link', candidate, body);
     const currentPassword = password(body.currentPassword, 1);
-    if (!await this.passwordWork(() => verifyPassword(currentPassword, candidate.password_hash))) {
+    const hash = this.rootCredentialFor(candidate)?.hash ?? candidate.password_hash;
+    if (!await this.passwordWork(() => verifyPassword(currentPassword, hash))) {
       throw new ForbiddenException('Current password is incorrect.');
     }
     await this.asMember(request, async (db, member) => {
-      requireGoogleMember(member, candidate.id);
-      if (member.password_hash !== candidate.password_hash) throw new ConflictException('Your account changed. Try again.');
+      requireGoogleMember(member, candidate.id, 'link');
+      if (member.password_hash !== candidate.password_hash || member.root_credential_id !== candidate.root_credential_id) {
+        throw new ConflictException('Your account changed. Try again.');
+      }
       const [updated] = await db.query(`UPDATE members SET google_sub = ? WHERE id = ? AND google_sub IS NULL
         AND NOT EXISTS (SELECT 1 FROM members WHERE google_sub = ?) RETURNING id`, [sub, member.id, sub]);
       if (!updated) throw new ConflictException('Google could not be connected to this account.');
@@ -373,9 +377,14 @@ export class Accounts {
     return { username: login };
   }
 
-  private requireRoot(member: Member) {
+  private rootCredentialFor(member: Pick<Member, 'username' | 'root_credential_id'>) {
     const credential = this.database.rootCredential;
-    if (!credential || !isRootUsername(member.username) || member.root_credential_id !== credential.id) {
+    return credential && isRootUsername(member.username) && member.root_credential_id === credential.id ? credential : undefined;
+  }
+
+  private requireRoot(member: Member) {
+    const credential = this.rootCredentialFor(member);
+    if (!credential) {
       throw new ForbiddenException('Only the configured root admin can perform this action.');
     }
     return credential;

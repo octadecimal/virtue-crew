@@ -126,7 +126,7 @@ function Credentials({ kind, token, setMember, params }: { kind: LinkKind | 'log
             }} />
           <Feedback action={googleAction} className="empty:mt-0 empty:min-h-0" />
         </> : config.error ? <RequestError onRetry={config.refresh}>{config.error}</RequestError>
-          : config.data && <p className="hint">{googleUnavailable}</p>}
+          : config.data && <p className="hint text-center">{googleUnavailable}</p>}
       </div>}
       {login
         ? <>
