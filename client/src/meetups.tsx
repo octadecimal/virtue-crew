@@ -1,6 +1,6 @@
 import { useDialogViewport } from './dialog-viewport';
 import { useHookstate, type State } from '@hookstate/core';
-import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, Check, ChevronRight, HelpCircle, Clock, Copy, MessageCircle, Pencil, Plus, Trash2, X, Zap } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, Check, ChevronRight, HelpCircle, Clock, Copy, Lightbulb, MessageCircle, Pencil, Plus, Trash2, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MutableRefObject, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -269,10 +269,18 @@ function MeetupList() {
         {error && <RequestError onRetry={refresh}>{error}</RequestError>}
         {!data && !error && <Loading />}
         {empty && seriesId && <p className="panel mb-5">There are no dates in this weekly series.</p>}
-        {empty && !seriesId && <section className="panel detail-panel mb-5" aria-labelledby="empty-meetups-title">
-          <h3 className="text-base font-bold tracking-tight" id="empty-meetups-title">Start With Hello</h3>
-          <p className="subtitle mt-1">No meetups yet. Say hello in Crew Chat or make the first plan.</p>
-          <Link to="/chat" className="button primary mt-4">Say Hello in Crew Chat</Link>
+        {data && !error && !seriesId && upcoming.length === 0 && <section className="panel detail-panel mb-5" aria-labelledby="empty-meetups-title">
+          <div className="flex items-center gap-3">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-secondary text-primary">
+              <CalendarDays size={20} aria-hidden="true" />
+            </div>
+            <h3 className="text-base font-bold tracking-tight" id="empty-meetups-title">No upcoming meetups</h3>
+          </div>
+          <p className="subtitle mt-1">A little time together starts with an idea. Make a plan or suggest something for the crew.</p>
+          <div className="mt-4 grid grid-cols-2 gap-2">
+            <Link to="/meetups/new" className="button primary w-full"><Plus size={16} aria-hidden="true" />Organize a meetup</Link>
+            <Link to={activityIdeasPath + '/new'} className="button quiet w-full"><Lightbulb size={16} aria-hidden="true" />Suggest an activity idea</Link>
+          </div>
         </section>}
         {next?.confirmedStart && <NextConfirmedMeetup meetup={next} start={next.confirmedStart} />}
         <MeetupGroup title="Unanswered Proposals" meetups={unanswered} {...groupProps} />
