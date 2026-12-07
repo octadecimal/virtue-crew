@@ -12,6 +12,8 @@ import { Accounts, sessionHash } from './auth';
 import { bodyHash, readMentions, serializeMentions } from './chat-mentions';
 import { chatPhoto, chatPhotoContentType } from './chat-photo';
 import { chatPolls, pollOptions, type ChatPoll } from './chat-polls';
+import { dailyRoundups, recordDailyRoundup } from './chat-roundup';
+import { crewMorningHour } from './daily-content';
 import { Database } from './database';
 import { flag, id, object, trimmed } from './input';
 import { activePeer, blockedPair, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
@@ -133,6 +135,10 @@ function includesAttendance(request: Request, thread: Participants) {
 
 function includesDailyTips(request: Request, thread: Participants) {
   return thread[0] === null && thread[2] === 0 && request.get('x-chat-daily-tips') === '1';
+}
+
+function includesDailyRoundups(request: Request, thread: Participants) {
+  return thread[0] === null && thread[2] === 0 && request.get('x-chat-daily-roundups') === '1';
 }
 
 export async function hasAttendanceNotice(db: EntityManager, memberId: number, meetupId?: number) {
@@ -276,10 +282,11 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
   onApplicationBootstrap() {
     const dailyTip = () => {
       const now = Date.now();
-      // Align every check to the wall minute; delayed callbacks never backfill a missed 08:30.
+      // Align every check to the wall minute so delayed callbacks never backfill a missed morning.
       this.dailyTipTimer = setTimeout(dailyTip, minute - now % minute);
       this.dailyTipTimer.unref();
-      return this.postDailyTip(now).catch(() => console.error('Daily tip check failed.'));
+      return this.postDailyTip(now).then(() => this.postDailyRoundup(now))
+        .catch(() => console.error('Morning Crew Chat check failed.'));
     };
     const tick = () => this.celebrateSobriety().catch(() => console.error('Sobriety milestone check failed.'));
     this.sobrietyTimer = setInterval(() => void tick(), minute);
@@ -293,7 +300,7 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   async postDailyTip(now = Date.now()) {
-    if (localClockMinute(now, legacyTimeZone) !== 8 * 60 + 30) return;
+    if (localClockMinute(now, legacyTimeZone) !== crewMorningHour * 60) return;
     const tipDate = new Date(zonedDate(now, legacyTimeZone)).toISOString().slice(0, 10);
     const posted = await this.database.run(db => db.transaction(async tx => {
       await tx.query(`INSERT INTO sqlite_sequence(name, seq) SELECT 'chat_messages', 0
@@ -304,6 +311,12 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
       if (rows.length) await tx.query("UPDATE sqlite_sequence SET seq = seq + 1 WHERE name = 'chat_messages'");
       return rows.length > 0;
     }));
+    if (posted) await this.publish([null, null, 0]);
+  }
+
+  async postDailyRoundup(now = Date.now()) {
+    if (localClockMinute(now, legacyTimeZone) !== crewMorningHour * 60) return;
+    const posted = await this.database.run(db => recordDailyRoundup(db, now));
     if (posted) await this.publish([null, null, 0]);
   }
 
@@ -629,6 +642,7 @@ export class ChatController {
           AND older.member_high IS c.member_high AND older.announcement = c.announcement AND older.id < c.id)
           ${includesAttendance(request, thread) ? `OR EXISTS (SELECT 1 ${visibleAttendance} WHERE n.id < c.id)` : ''}
           ${includesDailyTips(request, thread) ? 'OR EXISTS (SELECT 1 FROM chat_daily_tips tip WHERE tip.id < c.id)' : ''}
+          ${includesDailyRoundups(request, thread) ? 'OR EXISTS (SELECT 1 FROM chat_daily_roundups roundup WHERE roundup.id < c.id)' : ''}
         ) AS hasOlder
         FROM chat_messages c WHERE c.member_low IS ? AND c.member_high IS ? AND c.announcement = ? AND ${liveMessage('c')}
           AND c.sender_id <> ? AND c.id > COALESCE((SELECT last_read_id FROM ${cursor}), ?)
@@ -680,14 +694,15 @@ export class ChatController {
       const thread = await participants(db, request, member.id, memberId);
       const includeAttendance = includesAttendance(request, thread);
       const includeDailyTips = includesDailyTips(request, thread);
+      const includeRoundups = includesDailyRoundups(request, thread);
       const bounds = cursor === undefined ? [] : [after === '0' ? 0 : id(cursor)];
       const timeline = await db.query<{
-        id: number; kind: 'message' | 'member-joined' | 'meetup-attendance' | 'daily-tip'; createdAt: number;
-        tipDate: string;
+        id: number; kind: 'message' | 'member-joined' | 'meetup-attendance' | 'daily-tip' | 'daily-roundup'; createdAt: number;
+        localDate: string;
         displayName: string; meetupId: number; meetupTitle: string; memberId: number | null;
       }[]>(`
         SELECT c.id AS id, c.kind, c.created_at AS createdAt, m.display_name AS displayName,
-          NULL AS meetupId, NULL AS meetupTitle, NULL AS memberId, NULL AS tipDate
+          NULL AS meetupId, NULL AS meetupTitle, NULL AS memberId, NULL AS localDate
         FROM chat_messages c JOIN members m ON m.id = c.sender_id
         WHERE c.member_low IS ? AND c.member_high IS ? AND c.announcement = ?
           ${bounds.length ? `AND c.id ${comparison} ?` : ''}
@@ -702,16 +717,22 @@ export class ChatController {
         ${includeDailyTips ? `UNION ALL
           SELECT id, 'daily-tip', created_at, NULL, NULL, NULL, NULL, tip_date FROM chat_daily_tips
           ${bounds.length ? `WHERE id ${comparison} ?` : ''}` : ''}
+        ${includeRoundups ? `UNION ALL
+          SELECT id, 'daily-roundup', created_at, NULL, NULL, NULL, NULL, roundup_date FROM chat_daily_roundups
+          ${bounds.length ? `WHERE id ${comparison} ?` : ''}` : ''}
         ORDER BY id ${forward ? 'ASC' : 'DESC'} LIMIT 50
-      `, [...thread, ...bounds, ...(includeAttendance ? bounds : []), ...(includeDailyTips ? bounds : [])]);
+      `, [...thread, ...bounds, ...(includeAttendance ? bounds : []), ...(includeDailyTips ? bounds : []), ...(includeRoundups ? bounds : [])]);
       if (!forward) timeline.reverse();
       const messageIds = timeline.filter(row => row.kind === 'message').map(row => row.id);
       const messages = messageIds.length ? await db.query<MessageRow[]>(`
         SELECT ${messageFields} ${messageFrom} WHERE c.id IN (${messageIds.map(() => '?').join(', ')})
       `, messageIds) : [];
       const snapshots = new Map((await withMessageDetails(db, messages, thread, member.id)).map(row => [row.id, row]));
-      return timeline.map(({ kind, id, displayName, createdAt, memberId, meetupId, meetupTitle, tipDate }) => {
-        if (kind === 'daily-tip') return { kind, id, createdAt, tipDate };
+      const roundups = await dailyRoundups(db, timeline.flatMap(row => row.kind === 'daily-roundup'
+        ? [{ id: row.id, createdAt: row.createdAt, date: row.localDate }] : []), member.id);
+      return timeline.map(({ kind, id, displayName, createdAt, memberId, meetupId, meetupTitle, localDate }) => {
+        if (kind === 'daily-roundup') return roundups.get(id);
+        if (kind === 'daily-tip') return { kind, id, createdAt, tipDate: localDate };
         if (kind === 'member-joined') return { kind, id, displayName, createdAt };
         if (kind === 'meetup-attendance') return {
           kind, id, createdAt, meetupId, meetupTitle, displayName, ...(memberId === null ? {} : { memberId }),

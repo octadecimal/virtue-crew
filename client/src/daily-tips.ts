@@ -1,3 +1,4 @@
+import { crewMorningHour } from '../../server/src/daily-content.ts';
 import { addDays, pacificDate } from './time.ts';
 
 // Internal editorial flags: FAQs without a dailyTip flag remain available in Help only.
@@ -31,10 +32,8 @@ export function dailyTip(date: string) {
 
 export function homeTipDate(instant: Date) {
   const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/Los_Angeles', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).formatToParts(instant);
-  const hour = Number(parts.find(part => part.type === 'hour')?.value);
-  const minute = Number(parts.find(part => part.type === 'minute')?.value);
+    timeZone: 'America/Los_Angeles', hour: '2-digit', hourCycle: 'h23',
+  }).format(instant);
   const date = pacificDate(instant);
-  return hour * 60 + minute < 8 * 60 + 30 ? addDays(date, -1) : date;
+  return Number(parts) < crewMorningHour ? addDays(date, -1) : date;
 }

@@ -794,6 +794,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
   @Post()
   async createMeetup(@Req() request: Request, @Body() raw: unknown) {
     let replayed = false;
+    let convertedIdea = false;
     const meetup = await this.accounts.asMember(request, async (db, organizer) => {
       const body = object(raw);
       const recurrence = body.recurrence === undefined ? null : object(body.recurrence);
@@ -884,7 +885,10 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       `, [title, description, welcomeNote, schedule.start_date, schedule.end_date, schedule.duration_minutes, organizer.id, meetingSpot,
         meetingAddress, type, schedule.planning_time_zone, window?.start ?? null, window ? 1 : 0,
         window && type === 'virtual' ? randomUUID() : null, now]);
-      if (idea) await linkIdeaMeetup(db, idea, meetup.id);
+      if (idea) {
+        await linkIdeaMeetup(db, idea, meetup.id);
+        convertedIdea = true;
+      }
       const time = window ? formatMeetupTime(window.start, schedule.planning_time_zone) : null;
       if (time) await notifyMeetup(db, meetup, {
         category: 'proposal', audience: 'invited', title: 'Meetup time proposed',
@@ -899,6 +903,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
     if (!replayed) {
       for (const id of 'occurrenceIds' in meetup ? meetup.occurrenceIds : [meetup.id]) this.publishChange(id);
     }
+    if (convertedIdea) await this.chatNotices.publishActivityIdeasChange();
     return meetup;
   }
 
