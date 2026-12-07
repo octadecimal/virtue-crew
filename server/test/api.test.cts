@@ -2317,12 +2317,14 @@ test('future rescheduling detects projected-only collisions across an organizerâ
   assert.equal(second.status, 201);
   const path = `/meetups/${first.data.id}` as const;
   const detail = (await call(path, { cookie: admin })).data;
-  const propose = (date: string) => call(`${path}/proposal`, { method: 'POST', cookie: admin, body: {
+  const propose = (date: string, clock = '17:00') => call(`${path}/proposal`, { method: 'POST', cookie: admin, body: {
     scope: 'future', seriesRevision: required(detail.series).revision, proposalVersion: detail.proposalVersion,
-    startDate: date, endDate: date, start: `${date}T17:00:00.000Z`, acknowledgeDst: true,
+    startDate: date, endDate: date, start: `${date}T${clock}:00.000Z`, acknowledgeDst: true,
   } });
   assert.equal((await propose('2027-03-09')).status, 409, 'the selected saved occurrence would collide with a projected date');
   assert.equal((await propose('2027-03-07')).status, 409, 'the proposed suffix would collide even though the selected time is free');
+  assert.equal((await create('Summer hike', '2027-06-07', '19:00')).status, 201);
+  assert.equal((await propose('2027-06-06', '19:00')).status, 409, 'validate the suffix from its proposed new start');
 });
 
 test('the organizer can change a one-time meetup default Yes before it starts', async t => {

@@ -151,7 +151,8 @@ export async function projectedSeriesDates(db: EntityManager, series: MeetupSeri
   reschedule?: Pick<SeriesTemplate, 'anchor_ordinal' | 'anchor_wall' | 'duration_minutes'>) {
   const reserved = await reservedOrdinals(db, series);
   const dates = (await generationRanges(db, series)).flatMap(saved => {
-    const rule = reschedule ? { ...saved, ...reschedule, next_ordinal: Math.max(saved.next_ordinal, reschedule.anchor_ordinal) } : saved;
+    const rule = reschedule ? { ...saved, ...reschedule, first_date: seriesDate(reschedule.anchor_wall),
+      next_ordinal: Math.max(saved.next_ordinal, reschedule.anchor_ordinal) } : saved;
     return upcomingSlots(rule, now).slots.filter(slot => !reserved.has(slot.ordinal)).map(slot => ({ rule, slot }));
   });
   return dates.sort((a, b) => a.slot.start - b.slot.start);
