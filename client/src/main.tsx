@@ -261,7 +261,7 @@ function TermsPrompt({ member, setMember }: Pick<AppContext, 'member' | 'setMemb
         await clearDeviceNotifications().catch(() => {});
         setMember(null);
       })}>Sign out</Button>
-      <DeleteAccount memberId={member.id} action={deletion} trigger={<Button variant="danger-quiet" disabled={pending}>Delete my account</Button>} />
+      <DeleteAccount member={member} action={deletion} trigger={<Button variant="danger-quiet" disabled={pending}>Delete my account</Button>} />
       <Link className="text-link" to="/account-deletion">Account deletion</Link>
     </div>
     <Feedback action={action} />

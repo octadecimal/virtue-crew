@@ -503,7 +503,7 @@ function AdminSection({ section }: { section: LinkSection }) {
           <div className="invite-create">
             <div>
               <h2>Invite one person</h2>
-              <p className="hint mt-1 max-w-[42ch]">Send the link through any channel. They’ll choose a username and password to sign in.</p>
+              <p className="hint mt-1 max-w-[42ch]">Send the link through any channel. They’ll choose a username and password or continue with Google if it’s available.</p>
             </div>
             <form onSubmit={submitInvite} className="grid flex-1 gap-2"
               data-release-editing={Boolean(recipientName || action.pending) || undefined}>

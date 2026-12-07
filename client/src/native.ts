@@ -7,6 +7,10 @@ export const urls = appUrls(window.location.origin, isAndroid,
   import.meta.env.MODE === 'android-debug' ? debugBackend : undefined);
 export const nativeResume = 'virtue-crew:android-resume';
 export const NativeSession = registerPlugin<{ flush(): Promise<void> }>('NativeSession');
+export const NativeGoogle = registerPlugin<{
+  getCredential(options: { clientId: string; nonce: string }): Promise<{ credential: string }>;
+  clearState(): Promise<void>;
+}>('NativeGoogle');
 
 export async function openExternal(url: string) {
   if (isAndroid) {

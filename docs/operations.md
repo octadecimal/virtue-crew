@@ -38,7 +38,19 @@ Enable **Daily check-in reminders** for two reminders each day in your device’
 
 Follow the [local setup instructions](../README.md#run-locally) to build the app and start it with a local SQLite database.
 
-Invited members register with a username and password. They appear as “Crew member” until they choose a display name. Admins provide a display name when creating a user in **Admin → Developer**.
+Invited members register with a username and password or use Google when configured. They appear as “Crew member” until they choose a display name. Admins provide a display name when creating a user in **Admin → Developer**.
+
+### Enable Google sign-in
+
+Set `GOOGLE_CLIENT_ID` in the backend process environment to the public **Web application** OAuth client ID from the Virtue Crew Google Cloud project. Add `https://www.virtue-crew.com` to the client’s authorized JavaScript origins. For development, register `http://localhost` and the exact preview origin, including the port, and open that same hostname in the browser. Configure the OAuth app’s branding and audience, and add the accounts that will test it while its publishing status is Testing. The backend verifies ID tokens with Google’s public keys. The integration uses the public client ID and the existing Virtue Crew session cookies.
+
+For Android, create Android OAuth clients in the same Google Cloud project for each package and signing certificate that will sign in. Register `com.virtuecrew.app` with the SHA-1 of the distribution signing certificate, using the Play app signing certificate for Play builds. Register `com.virtuecrew.app.debug` and its debug signing certificate separately for local device tests. Credential Manager requests ID tokens for the same Web application client ID provided by the backend. Use a device or emulator with Google Play services to test.
+
+With an active invitation, accept the terms and choose **Continue with Google**. This creates a Virtue Crew account without a password and opens setup. For an existing account, open **Profile → Account**, enter the current password, choose the Google account, and select **Connect Google**. Google sign-in recognizes the connected account by its Google identifier. Your crew profile, contact sharing, and history stay in place. Members who use Google alone confirm account deletion with that connected Google account. A crew admin can issue a password reset link to let a member recover the same account and set a password.
+
+When `GOOGLE_CLIENT_ID` is absent, password sign-in and invitation links remain available. Before disabling Google sign-in or rolling back to a release without it, arrange password recovery for Google-only members. Keep the same Google Cloud project and OAuth audience configuration across releases and test Android and web against the same backend.
+
+See the [Google Identity Services web setup](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid) and the [Android Credential Manager implementation guide](https://developer.android.com/identity/sign-in/credential-manager-siwg-implementation).
 
 ### Enable virtual meetups
 

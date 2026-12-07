@@ -1422,3 +1422,20 @@ export class MeetupLocationAddress1760000000042 implements MigrationInterface {
     await db.query('ALTER TABLE meetups DROP COLUMN meeting_address');
   }
 }
+
+export class MemberGoogleIdentity1760000000043 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE members ADD COLUMN google_sub TEXT');
+    await db.query('CREATE UNIQUE INDEX members_google_sub ON members(google_sub) WHERE google_sub IS NOT NULL');
+    await db.query(`CREATE TABLE google_challenges (
+      nonce_hash TEXT PRIMARY KEY, browser_hash TEXT NOT NULL, session_hash TEXT,
+      action TEXT NOT NULL, target TEXT, expires_at INTEGER NOT NULL
+    )`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE google_challenges');
+    await db.query('DROP INDEX members_google_sub');
+    await db.query('ALTER TABLE members DROP COLUMN google_sub');
+  }
+}

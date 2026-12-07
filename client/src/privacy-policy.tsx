@@ -22,7 +22,8 @@ export function PrivacyPolicy() {
           </div>
           <div className="space-y-1">
             <h3>Your account</h3>
-            <p>We store your username and a password hash. A session cookie keeps you signed in. We temporarily count sign-in attempts by IP address to limit repeated attempts. Administrators can see your username, display name, account status, and when you last opened or interacted with the app.</p>
+            <p>We store your username and, if you set a password, its hash. A session cookie keeps you signed in. We temporarily count sign-in attempts by IP address to limit repeated attempts. Administrators can see your username, display name, account status, and when you last opened or interacted with the app.</p>
+            <p>If you use Google sign-in, Google sends us an ID token. We verify it and keep the Google account identifier to recognize your sign-in and confirm account deletion if you only use Google. Virtue Crew discards the token after verification. Your profile details and sharing preferences stay as you set them.</p>
           </div>
           <div className="space-y-1">
             <h3>Account activity log</h3>
@@ -73,7 +74,7 @@ export function PrivacyPolicy() {
           </div>
           <div className="space-y-1">
             <h3>Deactivation and deletion</h3>
-            <p>Contact a crew administrator if you have a privacy concern or want to deactivate your account. You can permanently delete your own account from Profile using your current password. Operator-managed accounts must be handled by the operator. Deactivation signs you out, blocks sign-in, and hides your profile from the crew. Your data stays in the app, and your Crew Chat messages, announcements, and meetup photos can still be seen.</p>
+            <p>Contact a crew administrator if you have a privacy concern or want to deactivate your account. You can permanently delete your own account from Profile using your current password or by verifying your connected Google account if you only use Google. Operator-managed accounts must be handled by the operator. Deactivation signs you out, blocks sign-in, and hides your profile from the crew. Your data stays in the app, and your Crew Chat messages, announcements, and meetup photos can still be seen.</p>
             <p>You or the crew’s operator can permanently delete your account. This removes its profile, availability, RSVPs, sessions, push data, access links tied to the account, and your Crew Chat messages, announcements, and meetup photo uploads from the live database. It deletes entire direct conversations with you, including the other person’s messages, for both people. It also removes meetups you organized, including everyone’s RSVPs and photos for those meetups.</p>
             <p>Recent activity log entries, including display names they already recorded and the deletion itself, remain until each entry’s 90-day retention period ends. Submitted reports and their evidence also stay available to crew administrators until 90 days after submission.</p>
             <p>See <Link to="/account-deletion" className="text-link">how to delete your account</Link> if you can’t sign in or want more details.</p>

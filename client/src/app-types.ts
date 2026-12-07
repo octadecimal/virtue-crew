@@ -7,6 +7,9 @@ export type ContactAudience = 'everyone' | 'selected' | 'onlyMe';
 export interface Member {
   id: number;
   username: string;
+  hasPassword: boolean;
+  googleLinked: boolean;
+  operatorManaged: boolean;
   displayName: string;
   photoUrl: string | null;
   phone: string;

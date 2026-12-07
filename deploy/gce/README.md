@@ -61,6 +61,8 @@ sudo systemctl enable virtue-crew.service
 
 Before reloading SSH, verify the effective configuration shows the force command, dedicated authorized keys file, and disabled forwarding and TTY. If the VM uses a different SSH include or service name, use its existing layout. Keep the operator session open while testing a second session. The deploy key must reject shell commands, SFTP, and port forwarding. Confirm `sudo -l -U virtue-crew-deploy` grants only the two listed Virtue Crew service actions and that the user cannot read `/var/lib/medspread`, `/etc/medspread/hosted-dev.env`, or `/var/lib/virtue-crew`. Use dedicated ownership and groups for Medspread's private data and credentials. The service itself runs as `virtue-crew`.
 
+To enable [Google sign-in](../../docs/operations.md#enable-google-sign-in), set `GOOGLE_CLIENT_ID` to the public Web application OAuth client ID in a systemd drop-in for `virtue-crew.service`. Apply it with the normal service reload and restart. The existing public HTTPS egress rule covers requests for Google’s verification keys.
+
 Point the `www.virtue-crew.com` DNS record at the shared VM's existing public address. Back up the active Caddy config and append `virtue-crew.caddy` as a second site block in the active Caddyfile, or import it through an existing site include. Preserve Medspread's site and the existing global options. Validate using the same environment as the live Caddy service. On the Medspread layout, use the following commands.
 
 ```sh

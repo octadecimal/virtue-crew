@@ -10,6 +10,7 @@ import { Accounts, AuthController } from './auth';
 import { ActivityIdeaController } from './activity-ideas';
 import { ChatController, ChatNotices } from './chat';
 import { Database, openDatabase } from './database';
+import { googleClientId } from './google-auth';
 import { HomeController } from './home';
 import { AdminController, MemberController } from './members';
 import { MeetupChanges, MeetupController } from './meetups';
@@ -82,6 +83,9 @@ export async function createApp(databasePath?: string, verifierPath?: string) {
   if (process.env.TRUST_PROXY === '1') server.set('trust proxy', 1);
   server.use((request, response, next) => {
     response.set('Referrer-Policy', 'no-referrer');
+    if (googleClientId() && !isApi(request)) {
+      response.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    }
     response.set('X-Content-Type-Options', 'nosniff');
     response.set('Cache-Control', 'no-store');
     if (isApi(request)) {

@@ -32,7 +32,7 @@ export function AccountDeletion() {
       <div className="space-y-6">
         <section className="space-y-2">
           <h2>Delete your account from Profile</h2>
-          <p>Sign in on the Virtue Crew website. Open <strong>Profile</strong>, select <strong>Account</strong>, then choose <strong>Delete my account</strong>. Enter your current password to confirm.</p>
+          <p>Sign in to Virtue Crew. Open <strong>Profile</strong>, select <strong>Account</strong>, then choose <strong>Delete my account</strong>. Enter your current password or verify your connected Google account if you only use Google. Select <strong>Delete my account</strong> again to confirm.</p>
           <Link className="button primary inline-flex" to={deletionSignIn}>Sign in to delete your account</Link>
         </section>
         <section className="space-y-2">

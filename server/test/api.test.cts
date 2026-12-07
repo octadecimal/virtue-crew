@@ -2,12 +2,13 @@ const assert: typeof import('node:assert/strict') = require('node:assert/strict'
 const { once }: typeof import('node:events') = require('node:events');
 const { io }: typeof import('socket.io-client') = require('socket.io-client');
 const { execFileSync }: typeof import('node:child_process') = require('node:child_process');
-const { createHash }: typeof import('node:crypto') = require('node:crypto');
+const { createHash, generateKeyPairSync, sign }: typeof import('node:crypto') = require('node:crypto');
 const { mkdtemp, rm, writeFile }: typeof import('node:fs/promises') = require('node:fs/promises');
 const { tmpdir }: typeof import('node:os') = require('node:os');
 const { dirname, join }: typeof import('node:path') = require('node:path');
 const { test }: typeof import('node:test') = require('node:test');
 const { DataSource }: typeof import('typeorm') = require('typeorm');
+const { OAuth2Client }: typeof import('google-auth-library') = require('google-auth-library');
 const sharp: typeof import('sharp') = require('sharp');
 const { bootstrapAdmin }: typeof import('../src/admin.js') = require('../dist/admin.js');
 const { proposalScheduleFits }: typeof import('../src/availability.js') = require('../dist/availability.js');
@@ -892,6 +893,243 @@ async function invite(call: Call, admin: string | undefined) {
 async function register(call: Call, token: string, username: string, displayName?: string) {
   return call('/auth/register', { method: 'POST', body: { token, username, password: peerPassword, displayName, termsVersion } });
 }
+
+const googleClientId = '123-test.apps.googleusercontent.com';
+const googleHeaders = { 'X-Virtue-Google': '1' };
+
+function googleTokens(t: TestContext) {
+  const previous = process.env.GOOGLE_CLIENT_ID;
+  process.env.GOOGLE_CLIENT_ID = googleClientId;
+  t.after(() => {
+    if (previous === undefined) delete process.env.GOOGLE_CLIENT_ID;
+    else process.env.GOOGLE_CLIENT_ID = previous;
+  });
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  t.mock.method(OAuth2Client.prototype, 'getFederatedSignonCertsAsync', async () => ({
+    certs: { fixture: publicKey.export({ type: 'spki', format: 'pem' }) },
+  }));
+  return (nonce: string, claims: Record<string, unknown> = {}, badSignature = false) => {
+    const now = Math.floor(Date.now() / 1000);
+    const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const jwt = encode({ alg: 'RS256', kid: 'fixture' }) + '.' + encode({
+      iss: 'https://accounts.google.com', aud: googleClientId, iat: now, exp: now + 3600,
+      sub: 'google-member', nonce, email_verified: true, email: 'match@example.com', ...claims,
+    });
+    return jwt + '.' + (badSignature ? 'bad' : sign('RSA-SHA256', Buffer.from(jwt), privateKey).toString('base64url'));
+  };
+}
+
+async function googleChallenge(call: Call, action: string, fields: Record<string, unknown> = {}, session?: string) {
+  const response = await call('/auth/google/challenge', { method: 'POST', headers: googleHeaders, cookie: session,
+    body: { action, ...fields } });
+  assert.equal(response.status, 200, errorMessage(response.data));
+  const { nonce } = response.data as { nonce: string };
+  assert.match(nonce, /^[A-Za-z0-9_-]{43}$/);
+  const browser = required(response.cookie);
+  return { nonce, browser, cookie: session ? session + '; ' + browser : browser };
+}
+
+test('Google rejects invalid credentials and never signs in based on a matching email', async t => {
+  const token = googleTokens(t);
+  const { call, admin } = await fixture(t);
+  assert.deepEqual((await call('/auth/google/config')).data, { clientId: googleClientId });
+  const google = (cookie: string, credential?: string, headers: Record<string, string> = googleHeaders) =>
+    call('/auth/google/login', { method: 'POST', cookie, headers, body: { credential } });
+  assert.equal((await call('/me', { method: 'PATCH', cookie: admin, body: { email: 'match@example.com' } })).status, 200);
+  const challenge = await googleChallenge(call, 'login');
+  const valid = token(challenge.nonce);
+  for (const invalid of [undefined, 'bad', token(challenge.nonce, {}, true),
+    token(challenge.nonce, { exp: Math.floor(Date.now() / 1000) - 1 }),
+    token(challenge.nonce, { aud: 'wrong-client' }), token(challenge.nonce, { iss: 'https://invalid.example' }),
+    token(challenge.nonce, { sub: '' }), token(challenge.nonce, { nonce: undefined })]) {
+    assert.equal((await google(challenge.cookie, invalid)).status, 401);
+  }
+  assert.equal((await google(challenge.cookie, valid, { 'X-Virtue-Google': '' })).status, 403);
+  assert.equal((await google(challenge.cookie, valid, { ...googleHeaders, Origin: 'https://invalid.example' })).status, 403);
+  assert.equal((await google('virtue_google=' + newToken(), valid)).status, 401);
+  const unlinked = await google(challenge.cookie, valid);
+  assert.equal(unlinked.status, 401);
+  assert.match(errorMessage(unlinked.data), /Profile|invitation/i);
+  assert.equal(unlinked.cookie, undefined);
+  assert.equal((await call('/admin/members', { cookie: admin })).data.length, 1);
+  assert.doesNotMatch(errorMessage((await google(challenge.cookie, valid)).data), /Profile|invitation/i);
+});
+
+test('Google registration claims one invitation and requires current terms', async t => {
+  const token = googleTokens(t);
+  const { call, admin } = await fixture(t);
+  assert.equal((await call('/me', { method: 'PATCH', cookie: admin, body: { email: 'match@example.com' } })).status, 200);
+  const invitation = await invite(call, admin);
+  const badTerms = await googleChallenge(call, 'register', { token: invitation });
+  const badTermsCredential = token(badTerms.nonce);
+  const submit = (c: typeof badTerms, terms: string, jwt: string, actualInvite = invitation) =>
+    call('/auth/google/register', { method: 'POST', headers: googleHeaders, cookie: c.cookie,
+      body: { token: actualInvite, termsVersion: terms, credential: jwt } });
+  assert.equal((await submit(badTerms, 'old', badTermsCredential)).status, 400);
+  assert.equal((await submit(badTerms, termsVersion, badTermsCredential)).status, 401);
+  const challenge = await googleChallenge(call, 'register', { token: invitation });
+  const credential = token(challenge.nonce);
+  const other = await invite(call, admin);
+  assert.equal((await submit(challenge, termsVersion, credential, other)).status, 401);
+  const second = await googleChallenge(call, 'register', { token: invitation });
+  const raced = await Promise.all([submit(challenge, termsVersion, credential), submit(second, termsVersion,
+    token(second.nonce, { sub: 'second-google-member' }))]);
+  assert.deepEqual(raced.map(result => result.status).sort(), [204, 404]);
+  const created = raced.find(result => result.status === 204)!;
+  const { data: member } = await call('/me', { cookie: created.cookie });
+  assert.equal(member.setupRequired, true);
+  assert.equal(member.setupNamePending, true);
+  assert.equal(member.acceptedTermsVersion, termsVersion);
+  assert.equal(member.email, '');
+  assert.equal(member.emailAudience, 'onlyMe');
+  assert.notEqual(member.id, (await call('/me', { cookie: admin })).data.id);
+  assert.equal((await call('/me', { cookie: admin })).data.email, 'match@example.com');
+  assert.equal((await submit(challenge, termsVersion, credential)).status, 401);
+  assert.equal((await call('/links/' + other)).status, 200);
+  const linkedSub = raced[0].status === 204 ? 'google-member' : 'second-google-member';
+  const duplicate = await googleChallenge(call, 'register', { token: other });
+  assert.equal((await submit(duplicate, termsVersion, token(duplicate.nonce, { sub: linkedSub }), other)).status, 409);
+  const retry = await googleChallenge(call, 'register', { token: other });
+  assert.equal((await submit(retry, termsVersion, token(retry.nonce, { sub: 'another-google-member' }), other)).status, 204);
+});
+
+test('Google challenges expire and password sign-in or logout supersedes outstanding challenges', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const token = googleTokens(t);
+  const { call } = await fixture(t);
+  const finish = (item: Awaited<ReturnType<typeof googleChallenge>>) =>
+    call('/auth/google/login', { method: 'POST', headers: googleHeaders, cookie: item.cookie,
+      body: { credential: token(item.nonce) } });
+  const expired = await googleChallenge(call, 'login');
+  t.mock.timers.tick(5 * 60 * 1000 + 1);
+  assert.match(errorMessage((await finish(expired)).data), /expired/);
+  const superseded = await googleChallenge(call, 'login');
+  assert.equal((await call('/auth/login', { method: 'POST', cookie: superseded.cookie, body: adminCredentials })).status, 204);
+  assert.match(errorMessage((await finish(superseded)).data), /expired/);
+  // A signed-out browser has no member session to revoke. Logout must clear its Google challenge too.
+  const loggedOut = await googleChallenge(call, 'login');
+  assert.equal((await call('/auth/logout', { method: 'POST', cookie: loggedOut.cookie })).status, 204);
+  const replay = await finish(loggedOut);
+  assert.equal(replay.status, 401);
+  assert.match(errorMessage(replay.data), /expired/);
+});
+
+test('Google linking binds the action, member, and session and preserves password access', async t => {
+  const token = googleTokens(t);
+  const { call, admin } = await fixture(t);
+  const first = required((await register(call, await invite(call, admin), 'google-first')).cookie);
+  const second = required((await register(call, await invite(call, admin), 'google-second')).cookie);
+  const ids = await Promise.all([first, second].map(async cookie => (await call('/me', { cookie })).data.id));
+  const challenge = await googleChallenge(call, 'link', { memberId: ids[0] }, first);
+  const finish = (cookie: string, memberId: number, credential: string, currentPassword = peerPassword) =>
+    call('/auth/google/link', { method: 'POST', headers: googleHeaders, cookie, body: { memberId, credential, currentPassword } });
+  const credential = token(challenge.nonce);
+  assert.equal((await finish(challenge.cookie, ids[1], credential)).status, 409);
+  assert.equal((await finish(second + '; ' + challenge.browser, ids[1], credential)).status, 401);
+  const otherSession = required((await call('/auth/login', { method: 'POST', body: { username: 'google-first', password: peerPassword } })).cookie);
+  assert.equal((await finish(otherSession + '; ' + challenge.browser, ids[0], credential)).status, 401);
+  assert.equal((await call('/auth/google/login', { method: 'POST', headers: googleHeaders, cookie: challenge.cookie,
+    body: { credential } })).status, 401);
+  assert.equal((await finish(challenge.cookie, ids[0], credential, 'incorrect')).status, 403);
+  assert.equal((await finish(challenge.cookie, ids[0], credential)).status, 401);
+  const challenges = await Promise.all([first, second].map((cookie, index) =>
+    googleChallenge(call, 'link', { memberId: ids[index] }, cookie)));
+  const raced = await Promise.all(challenges.map((item, index) => finish(item.cookie, ids[index], token(item.nonce))));
+  assert.deepEqual(raced.map(result => result.status).sort(), [204, 409]);
+  const winner = raced.findIndex(result => result.status === 204);
+  const loser = 1 - winner;
+  const stale = await googleChallenge(call, 'link', { memberId: ids[loser] }, [first, second][loser]);
+  assert.equal((await call('/admin/members/' + ids[loser], { method: 'PATCH', cookie: admin, body: { active: false } })).status, 200);
+  assert.equal((await finish(stale.cookie, ids[loser], token(stale.nonce, { sub: 'new-sub' }))).status, 401);
+  const login = await googleChallenge(call, 'login');
+  const signIn = await call('/auth/google/login', { method: 'POST', headers: googleHeaders, cookie: login.cookie,
+    body: { credential: token(login.nonce) } });
+  assert.equal(signIn.status, 204);
+  assert.equal((await call('/me', { cookie: signIn.cookie })).data.id, ids[winner]);
+  assert.equal((await call('/auth/login', { method: 'POST', body: {
+    username: winner === 0 ? 'google-first' : 'google-second', password: peerPassword,
+  } })).status, 204);
+  assert.equal((await call('/admin/members/' + ids[winner], { method: 'PATCH', cookie: admin, body: { active: false } })).status, 200);
+  const inactive = await googleChallenge(call, 'login');
+  assert.equal((await call('/auth/google/login', { method: 'POST', headers: googleHeaders, cookie: inactive.cookie,
+    body: { credential: token(inactive.nonce) } })).status, 401);
+});
+
+test('Google only members can recover with a reset or delete using only a fresh proof of their linked identity', async t => {
+  const token = googleTokens(t);
+  const { call, admin } = await fixture(t);
+  async function join(sub: string) {
+    const invitation = await invite(call, admin);
+    const challenge = await googleChallenge(call, 'register', { token: invitation });
+    const signup = await call('/auth/google/register', { method: 'POST', headers: googleHeaders, cookie: challenge.cookie,
+      body: { token: invitation, termsVersion, credential: token(challenge.nonce, { sub }) } });
+    assert.equal(signup.status, 204);
+    const session = required(signup.cookie);
+    const { data: member } = await call('/me', { cookie: session });
+    assert.equal(member.hasPassword, false);
+    return { session, member };
+  }
+  const { session, member } = await join('delete-me');
+  const remove = (cookie: string, form: object) => call('/me', {
+    method: 'DELETE', cookie, headers: googleHeaders, body: { memberId: member.id, ...form },
+  });
+  assert.equal((await remove(session, { currentPassword: peerPassword })).status, 401);
+  const login = await googleChallenge(call, 'login', {}, session);
+  assert.equal((await remove(login.cookie, { credential: token(login.nonce, { sub: 'delete-me' }) })).status, 401);
+  const wrong = await googleChallenge(call, 'delete', { memberId: member.id }, session);
+  assert.equal((await remove(wrong.cookie, { credential: token(wrong.nonce, { sub: 'wrong-sub' }) })).status, 401);
+  assert.equal((await remove(wrong.cookie, { credential: token(wrong.nonce, { sub: 'delete-me' }) })).status, 401);
+  const right = await googleChallenge(call, 'delete', { memberId: member.id }, session);
+  assert.equal((await remove(right.cookie, { credential: token(right.nonce, { sub: 'delete-me' }) })).status, 204);
+  assert.equal((await call('/me', { cookie: session })).status, 401);
+
+  const recovery = await join('recover-me');
+  const beforeReset = await googleChallenge(call, 'login', {}, recovery.session);
+  const reset = await call('/admin/links', { method: 'POST', cookie: admin,
+    body: { kind: 'reset', memberId: recovery.member.id } });
+  assert.equal(reset.status, 201, errorMessage(reset.data));
+  const recovered = await call('/auth/reset', { method: 'POST', body: { token: reset.data.token, password: peerPassword } });
+  assert.equal(recovered.status, 204);
+  assert.equal((await call('/auth/google/login', { method: 'POST', headers: googleHeaders, cookie: beforeReset.cookie,
+    body: { credential: token(beforeReset.nonce, { sub: 'recover-me' }) } })).status, 401);
+  const updated = (await call('/me', { cookie: recovered.cookie })).data;
+  assert.equal(updated.id, recovery.member.id);
+  assert.equal(updated.hasPassword, true);
+  assert.equal(updated.googleLinked, true);
+  assert.equal((await call('/auth/login', { method: 'POST',
+    body: { username: updated.username, password: peerPassword } })).status, 204);
+});
+
+test('Google is optional and operator accounts cannot use it', async t => {
+  const previous = process.env.GOOGLE_CLIENT_ID;
+  delete process.env.GOOGLE_CLIENT_ID;
+  t.after(() => { if (previous !== undefined) process.env.GOOGLE_CLIENT_ID = previous; });
+  const { call } = await fixture(t);
+  assert.deepEqual((await call('/auth/google/config')).data, { clientId: null });
+  assert.equal((await call('/auth/google/challenge', { method: 'POST', headers: googleHeaders, body: { action: 'login' } })).status, 503);
+  assert.equal((await call('/auth/login', { method: 'POST', body: adminCredentials })).status, 204);
+
+  const token = googleTokens(t);
+  const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-google-root-'));
+  const path = join(directory, 'test.sqlite');
+  const verifierPath = join(directory, 'root.verifier');
+  await writeFile(verifierPath, await hashPassword(peerPassword));
+  const rootCall = await start(t, path, directory, verifierPath);
+  const root = await rootCall('/auth/login', { method: 'POST', body: { username: 'dylanh', password: peerPassword } });
+  assert.equal(root.status, 204);
+  const { data: member } = await rootCall('/me', { cookie: root.cookie });
+  assert.equal((await rootCall('/auth/google/challenge', { method: 'POST', headers: googleHeaders, cookie: root.cookie,
+    body: { action: 'link', memberId: member.id } })).status, 403);
+  const db = await openDatabase(path);
+  try {
+    await db.run(sql => sql.query('UPDATE members SET google_sub = ? WHERE id = ?', ['operator', member.id]));
+  } finally {
+    await db.onApplicationShutdown();
+  }
+  const login = await googleChallenge(rootCall, 'login');
+  assert.equal((await rootCall('/auth/google/login', { method: 'POST', headers: googleHeaders, cookie: login.cookie,
+    body: { credential: token(login.nonce, { sub: 'operator' }) } })).status, 401);
+});
 
 test('Home shows recent public activity and keeps attendance and personal plans private', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-01T18:00:00Z') });
@@ -3353,7 +3591,7 @@ test('upgrading the admin ID sequences preserves accounts and linked records', a
         ...member, setup_required: 0, setup_step: 0, setup_skipped_free_time: 0, setup_name_pending: 0,
         setup_on_next_open: 0, setup_at_crew_code: 0, last_active_at: null, mention_handle: member.id === 1 ? 'root' : 'alex',
         notification_prompt_at: null, home_time_zone: legacyTimeZone, chat_read_baseline: 1,
-        accepted_terms_version: null, terms_accepted_at: null,
+        accepted_terms_version: null, terms_accepted_at: null, google_sub: null,
         sobriety_date: null, show_sobriety_date: 1, celebrate_sobriety_milestones: 1, show_meetup_attendance: 1,
       }));
       const expectedMessages = legacyMessages.map(message => ({
@@ -3484,7 +3722,9 @@ test('upgrading chat and released databases applies only their missing migration
   const beforeLocationAddress = [...photoHead, dailyTips];
   const beforeQuickInviteAddress = [...beforeLocationAddress, 'MeetupLocationAddress1760000000042'];
   const quickInviteAddress = 'QuickInviteLocationAddress1760000000043';
-  const current = [...beforeQuickInviteAddress, quickInviteAddress];
+  const beforeGoogleIdentity = [...beforeQuickInviteAddress, quickInviteAddress];
+  const googlePreview = [...beforeQuickInviteAddress, 'MemberGoogleIdentity1760000000043'];
+  const current = [...beforeGoogleIdentity, 'MemberGoogleIdentity1760000000043'];
   const migrations = Object.values(migrationTypes);
   for (const [caseIndex, applied] of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -3500,7 +3740,7 @@ test('upgrading chat and released databases applies only their missing migration
     [...attendanceRelease, spontaneousInvitations], quickInviteRelease, quickInviteWelcomeRelease,
     [...quickInviteWelcomeRelease, chatQuickInvites], preVirtualQuickInvites, masterBeforeDailyTips, masterHead,
     photoPreview, photoReportsPreview, integratedPreview, welcomePhotoPreview, featureRelease, featureHead, mergedBeforePhotoCards, photoHead,
-    beforeLocationAddress, beforeQuickInviteAddress, current, [...activityRelease, legacyReminders]].entries()) {
+    beforeLocationAddress, beforeQuickInviteAddress, beforeGoogleIdentity, googlePreview, current, [...activityRelease, legacyReminders]].entries()) {
     const missing = current.filter(name => !applied.includes(name));
     const hasDailyTips = applied.includes(dailyTips);
     const hasLegacyReminders = applied.includes(legacyReminders);
@@ -4042,6 +4282,9 @@ test('invite claims are atomic and directory responses respect profile sharing',
     displayName: 'Crew member',
     photoUrl: null,
     username: me.username,
+    hasPassword: true,
+    googleLinked: false,
+    operatorManaged: false,
     phone: '',
     email: '',
     aboutMe: '',
