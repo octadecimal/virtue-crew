@@ -31,7 +31,13 @@ interface Invitation {
   interest_count: number;
 }
 
-function invitations(activeOnly: boolean, byId: boolean) {
+const visibleInvitations = `
+    FROM spontaneous_invitations i JOIN members organizer ON organizer.id = i.organizer_id AND organizer.active = 1
+    CROSS JOIN viewer
+    WHERE NOT ${blockedPair('i.organizer_id', 'viewer.id')}
+`;
+
+function invitations(filter: string) {
   return `
     WITH viewer(id) AS (VALUES (?))
     SELECT i.*, organizer.display_name AS organizer_name,
@@ -39,16 +45,12 @@ function invitations(activeOnly: boolean, byId: boolean) {
       (SELECT COUNT(*) FROM spontaneous_interests r JOIN members m ON m.id = r.member_id AND m.active = 1
         WHERE r.invitation_id = i.id AND NOT ${blockedPair('m.id', 'i.organizer_id')}
           AND NOT ${blockedPair('m.id', 'viewer.id')}) AS interest_count
-    FROM spontaneous_invitations i JOIN members organizer ON organizer.id = i.organizer_id AND organizer.active = 1
-    CROSS JOIN viewer
-    WHERE NOT ${blockedPair('i.organizer_id', 'viewer.id')}
-      ${activeOnly ? 'AND i.canceled_at IS NULL AND i.expires_at > ?' : ''}
-      ${byId ? 'AND i.id = ?' : 'ORDER BY i.starts_at, i.id'}
+    ${visibleInvitations} ${filter}
   `;
 }
 
 async function invitation(db: EntityManager, member: Member, invitationId: number) {
-  const [row] = await db.query<Invitation[]>(invitations(false, true), [member.id, invitationId]);
+  const [row] = await db.query<Invitation[]>(invitations('AND i.id = ?'), [member.id, invitationId]);
   if (!row) throw new NotFoundException('Invitation unavailable.');
   return row;
 }
@@ -97,6 +99,10 @@ function activeDetails(row: Invitation, member: Member) {
     interested: Boolean(row.interested),
     interestCount: row.interest_count,
   };
+}
+
+function archivedDetails(row: Pick<Invitation, 'id' | 'title' | 'starts_at' | 'meetup_type'>) {
+  return { id: row.id, status: 'expired' as const, title: row.title, startsAt: row.starts_at, meetupType: row.meetup_type };
 }
 
 async function details(db: EntityManager, row: Invitation, member: Member, now: number) {
@@ -155,8 +161,42 @@ export class SpontaneousController {
   list(@Req() request: Request) {
     return this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
-      const rows = await db.query<Invitation[]>(invitations(true, false), [member.id, Date.now()]);
+      const rows = await db.query<Invitation[]>(invitations(
+        'AND i.canceled_at IS NULL AND i.expires_at > ? ORDER BY i.starts_at, i.id'), [member.id, Date.now()]);
       return rows.map(row => activeDetails(row, member));
+    });
+  }
+
+  @Get('history')
+  history(@Req() request: Request) {
+    return this.accounts.asMember(request, async (db, member) => {
+      requireCurrentMember(request, member.id);
+      const rows = await db.query<Pick<Invitation, 'id' | 'title' | 'starts_at' | 'meetup_type'>[]>(`
+        WITH viewer(id) AS (VALUES (?))
+        SELECT i.id, i.title, i.starts_at, i.meetup_type
+        ${visibleInvitations} AND i.canceled_at IS NULL AND i.expires_at <= ?
+        ORDER BY i.starts_at DESC, i.id DESC
+      `, [member.id, Date.now()]);
+      return rows.map(archivedDetails);
+    });
+  }
+
+  @Post('cards')
+  @HttpCode(200)
+  cards(@Req() request: Request, @Body() raw: unknown) {
+    return this.accounts.asMember(request, async (db, member) => {
+      requireCurrentMember(request, member.id);
+      const { ids: values } = object(raw);
+      if (!Array.isArray(values)) throw new BadRequestException('Provide invitation IDs.');
+      const ids = values.map(id);
+      const rows = await db.query<Invitation[]>(invitations(
+        'AND i.id IN (SELECT value FROM json_each(?)) ORDER BY i.starts_at, i.id'), [member.id, JSON.stringify(ids)]);
+      const now = Date.now();
+      return rows.map(row => {
+        const state = status(row, now);
+        if (state === 'expired') return archivedDetails(row);
+        return state === 'canceled' ? { id: row.id, status: state } : activeDetails(row, member);
+      });
     });
   }
 
@@ -205,8 +245,12 @@ export class SpontaneousController {
 
   @Get(':id')
   get(@Req() request: Request, @Param('id') value: string) {
-    return this.accounts.asMember(request, async (db, member) =>
-      details(db, await invitation(db, member, id(value)), member, Date.now()));
+    return this.accounts.asMember(request, async (db, member) => {
+      requireCurrentMember(request, member.id);
+      const row = await invitation(db, member, id(value));
+      const now = Date.now();
+      return status(row, now) === 'expired' ? archivedDetails(row) : details(db, row, member, now);
+    });
   }
 
   @Patch(':id')

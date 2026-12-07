@@ -22,7 +22,7 @@ import { MeetupWelcome, welcomeNoteLabel } from './meetup-welcome';
 import { isAndroid, nativeResume, urls } from './native';
 import { useRandomReminder, useReminderDismissal } from './reminders';
 import { ShareToChatDialog } from './share-to-chat';
-import { AnyoneFree } from './spontaneous';
+import { QuickInviteList, InvitationTime, quickInvitePath, useActiveQuickInvites, useQuickInviteHistory, type ArchivedInvitation } from './spontaneous';
 import { canonicalTimeZone, dateRange, durationLabel, localTimestamp, meetupDate, meetupHours, zonedInput, zonedInstants } from './time.ts';
 import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError, Spinner, useSaveToast } from './ui';
 
@@ -217,7 +217,8 @@ export function useMeetupNow(meetups: MeetupSummary | MeetupSummary[] | null) {
 }
 
 function MeetupList() {
-  const { api, member, chat: { unreadCount } } = useOutletContext<AppContext>();
+  const { api, member, chat } = useOutletContext<AppContext>();
+  const { unreadCount } = chat;
   const { state } = useLocation();
   const [params] = useSearchParams();
   const seriesId = params.get('series') ?? undefined;
@@ -226,6 +227,8 @@ function MeetupList() {
   useMeetupEvents(resource.refresh, member.id);
   const { data, error, refresh } = resource;
   const now = useMeetupNow(data);
+  const quickInviteHistory = useQuickInviteHistory(api, chat, !seriesId);
+  const quickInvites = useActiveQuickInvites(api, chat, !seriesId, quickInviteHistory.refresh);
   const empty = data?.length === 0 && !error;
 
   const history = new Map<number, HistoryStatus>();
@@ -260,7 +263,7 @@ function MeetupList() {
         </section>
       </div>
       <MeetupSections />
-      {!seriesId && <AnyoneFree />}
+      {!seriesId && <QuickInviteList invites={quickInvites} />}
       <section aria-labelledby="planned-meetups-title">
         <h2 className="mb-3" id="planned-meetups-title">Planned meetups</h2>
         {seriesId && <div className="mb-4 flex flex-wrap items-center gap-3">
@@ -293,9 +296,11 @@ function MeetupList() {
           <Link to="/chat" className="text-link">{unreadCount} unread message{unreadCount === 1 ? '' : 's'}</Link>
         </section>}
         <MeetupGroup title="Upcoming Meetups" meetups={remaining} {...groupProps} />
-        <MeetupGroup title="Meetup History" meetups={(data ?? []).filter(meetup => history.has(meetup.id))
-          .sort((a, b) => historyTime(b) - historyTime(a))}
-          {...groupProps} proposedId={undefined} history={history} />
+        {quickInviteHistory.error && <RequestError onRetry={quickInviteHistory.refresh} pending={quickInviteHistory.refreshing}>
+          {quickInviteHistory.error}
+        </RequestError>}
+        <MeetupGroup title="Meetup History" meetups={(data ?? []).filter(meetup => history.has(meetup.id))}
+          {...groupProps} proposedId={undefined} history={history} completedInvites={quickInviteHistory.data ?? []} />
       </section>
     </>
   );
@@ -345,24 +350,46 @@ function ProfileReminder({ memberId, onDismiss }: { memberId: number; onDismiss:
   );
 }
 
-function MeetupGroup({ title, meetups, resource, memberId, proposedId, history, replies, replyFocus, now }: {
+function MeetupGroup({ title, meetups, resource, memberId, proposedId, history, completedInvites = [], replies, replyFocus, now }: {
   title: string; meetups: MeetupSummary[]; resource: MeetupResource; memberId: number; now: number;
-  proposedId?: number; history?: Map<number, HistoryStatus>;
+  proposedId?: number; history?: Map<number, HistoryStatus>; completedInvites?: ArchivedInvitation[];
   replies: State<Record<number, ActionStatus | undefined>>; replyFocus: ReplyFocus;
 }) {
   const id = useId();
-  if (!meetups.length) return null;
+  if (!meetups.length && !completedInvites.length) return null;
+  const rows = meetups.map(meetup => ({
+    time: history ? historyTime(meetup) : Number(meetup.id === proposedId),
+    row: <MeetupRow key={meetup.id} meetup={meetup} resource={resource} memberId={memberId} now={now}
+      highlight={meetup.id === proposedId} historyStatus={history?.get(meetup.id)}
+      inlineReply={{ state: replies.nested(meetup.id), focus: replyFocus }} />,
+  }));
+  for (const invite of completedInvites) {
+    rows.push({ time: invite.startsAt, row: <CompletedInvitationRow key={'quick-invite-' + invite.id} invite={invite} /> });
+  }
   return (
     <section className="mb-6" aria-labelledby={id}>
       <h3 className="mb-3 text-base font-bold tracking-tight" id={id}>{title}</h3>
       <ul className="grid gap-2.5">
-        {(proposedId === undefined ? meetups : [...meetups].sort((a, b) => Number(b.id === proposedId) - Number(a.id === proposedId)))
-          .map((meetup) => <MeetupRow key={meetup.id} meetup={meetup} resource={resource}
-          memberId={memberId} now={now} highlight={meetup.id === proposedId} historyStatus={history?.get(meetup.id)}
-          inlineReply={{ state: replies.nested(meetup.id), focus: replyFocus }} />)}
+        {rows.sort((a, b) => b.time - a.time).map(({ row }) => row)}
       </ul>
     </section>
   );
+}
+
+function CompletedInvitationRow({ invite }: { invite: ArchivedInvitation }) {
+  return <li className="panel meetup-row">
+    <Link className="meetup-link" to={quickInvitePath + '/' + invite.id}>
+      <span className="avatar"><Zap size={17} aria-hidden="true" /></span>
+      <span className="min-w-0 break-words">
+        <strong className="block font-semibold">{invite.title}</strong>
+        <span className="hint mt-1 block">
+          Quick invite · <InvitationTime startsAt={invite.startsAt} /> · {meetupTypeLabels[invite.meetupType]}
+        </span>
+        <span className="schedule-fit">{historyLabels.completed}</span>
+      </span>
+      <ChevronRight size={17} className="ml-auto shrink-0 text-muted" aria-hidden="true" />
+    </Link>
+  </li>;
 }
 
 function MeetupRow({ meetup, resource, memberId, now, highlight, historyStatus, inlineReply }: {

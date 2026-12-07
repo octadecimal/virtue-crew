@@ -27,7 +27,7 @@ import { InstallReminder, useInstallReminder } from './install-reminder';
 import { PhotoViewer, prepareSharedPhoto } from './shared-photo';
 import { photoTypes } from './profile-photo';
 import type { ChatAttachment } from './share-to-chat';
-import { InvitationTime, quickInviteEndpoint, quickInvitePath, useActiveQuickInvites, type ActiveInvitation } from './spontaneous';
+import { InvitationTime, quickInviteEndpoint, quickInvitePath, useActiveQuickInvites, useQuickInviteCards, type Invitation } from './spontaneous';
 import { dateRange, localTimestamp } from './time.ts';
 import { Avatar, Button, ConfirmAction, Feedback, Loading, openDialogs, RequestError, Spinner, useSaveToast } from './ui';
 
@@ -1129,9 +1129,10 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   }, [refreshMeetups, showMeetupPhotos, showMeetups, showRoundupAgenda, updates]);
   useMeetupEvents(refreshMeetupAttachments, viewerId, undefined, showMeetups || showMeetupPhotos || showRoundupAgenda);
   const meetupCards = useMemo(() => new Map(meetups.data?.map(meetup => [meetup.id, meetup])), [meetups.data]);
-  const showQuickInvites = verified && Boolean(messages?.some(row => !row.kind && row.quickInviteId !== undefined));
-  const quickInvites = useActiveQuickInvites(api, { updates, historyRevision }, showQuickInvites);
-  const quickInviteCards = new Map(quickInvites.active.map(invite => [invite.id, invite]));
+  const quickInviteIds = useMemo(() => verified ? [...new Set(messages?.flatMap(row =>
+    !row.kind && row.quickInviteId !== undefined ? [row.quickInviteId] : []))].sort((a, b) => a - b) : [], [messages, verified]);
+  const quickInvites = useQuickInviteCards(api, { updates, historyRevision }, quickInviteIds);
+  const quickInviteCards = new Map(quickInvites.cards.map(invite => [invite.id, invite]));
   const quickInviteReplies = useHookstate<Record<number, ActionStatus | undefined>>({});
 
   useLayoutEffect(() => {
@@ -1745,7 +1746,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                       attachmentCard={message.meetupPhoto ? <ChatMeetupPhotoCard photo={message.meetupPhoto} />
                         : message.quickInviteId !== undefined ? <ChatQuickInviteCard
                         invite={quickInviteCards.get(message.quickInviteId)}
-                        loading={!quickInvites.error && (!quickInvites.data || quickInvites.invalidated)}
+                        loading={!quickInvites.error && (!quickInvites.data || quickInvites.refreshing)}
                         refreshing={quickInvites.refreshing} refresh={quickInvites.refresh}
                         reply={quickInviteReplies.nested(message.quickInviteId)} />
                         : message.meetupId === undefined ? undefined : <ChatMeetupCard viewerId={viewerId} resource={meetups} now={meetupNow}
@@ -1871,43 +1872,44 @@ function ChatMeetupPhotoCard({ photo }: { photo: MeetupPhotoAttachment }) {
 }
 
 function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
-  invite?: ActiveInvitation; loading: boolean; refreshing: boolean; refresh: () => void; reply: State<ActionStatus | undefined>;
+  invite?: Invitation; loading: boolean; refreshing: boolean; refresh: () => void; reply: State<ActionStatus | undefined>;
 }) {
   const { api, showSaveSuccess } = useOutletContext<ChatContext>();
   const action = useAction(reply);
   const details = useId();
   if (!invite) return <div className="chat-meetup-card">{loading ? 'Loading quick invite…' : 'Quick invite unavailable'}</div>;
-  const interestCount = invite.interestCount + 1;
-  return <div className={`chat-meetup-card px-[16px] pt-[16px] ${invite.isOrganizer ? 'pb-[16px]' : 'pb-[8px]'} [font-size:inherit]`}>
+  if (invite.status === 'canceled') return <div className="chat-meetup-card">Quick invite canceled</div>;
+  const active = invite.status === 'active' ? invite : null;
+  return <div className={`chat-meetup-card px-[16px] pt-[16px] ${active && !active.isOrganizer ? 'pb-[8px]' : 'pb-[16px]'} [font-size:inherit]`}>
     <Link to={`${quickInvitePath}/${invite.id}`} className="group flex items-start gap-[12px]" aria-label={invite.title} aria-describedby={details}>
       <Zap size={18} className="shrink-0" aria-hidden="true" />
       <div className="min-w-0">
         <strong className="block text-[1em] font-semibold leading-[1.4] tracking-[-0.2px] text-foreground group-hover:underline">{invite.title}</strong>
         <div id={details}>
           <div className="chat-card-date mt-[5px] text-[0.9em] leading-normal text-foreground"><InvitationTime startsAt={invite.startsAt} /></div>
-          <div className="mt-[2px] text-[0.8em] leading-normal">Quick invite{invite.meetupType === 'virtual' && ' · Virtual'} · {interestCount} interested</div>
-          {invite.meetupType === 'inPerson' && <>
-            {invite.location && <div className="mt-[12px] text-[0.95em] leading-normal text-foreground">{invite.location}</div>}
-            {invite.locationAddress && <div className={`${invite.location ? 'mt-[2px]' : 'mt-[12px]'} text-[0.8em] leading-[1.6] [overflow-wrap:anywhere]`}>{invite.locationAddress}</div>}
+          <div className="mt-[2px] text-[0.8em] leading-normal">Quick invite{invite.meetupType === 'virtual' && ' · Virtual'} · {active ? `${active.interestCount + 1} interested` : 'Completed'}</div>
+          {active?.meetupType === 'inPerson' && <>
+            {active.location && <div className="mt-[12px] text-[0.95em] leading-normal text-foreground">{active.location}</div>}
+            {active.locationAddress && <div className={`${active.location ? 'mt-[2px]' : 'mt-[12px]'} text-[0.8em] leading-[1.6] [overflow-wrap:anywhere]`}>{active.locationAddress}</div>}
           </>}
         </div>
       </div>
     </Link>
-    {!invite.isOrganizer && <div className="mt-2 border-t border-border pt-[8px]">
-      <Button variant="rsvp-option" className="rsvp-yes quick-invite-interest" aria-pressed={invite.interested}
+    {active && !active.isOrganizer && <div className="mt-2 border-t border-border pt-[8px]">
+      <Button variant="rsvp-option" className="rsvp-yes quick-invite-interest" aria-pressed={active.interested}
         disabled={refreshing || action.pending} pending={action.pending}
         onClick={() => void action.run(async () => {
           try {
-            await api(`${quickInviteEndpoint}/${invite.id}/interest`, { method: invite.interested ? 'DELETE' : 'PUT' });
+            await api(`${quickInviteEndpoint}/${invite.id}/interest`, { method: active.interested ? 'DELETE' : 'PUT' });
             refresh();
-            showSaveSuccess(invite.interested ? 'Interest withdrawn.' : 'Interest saved.');
+            showSaveSuccess(active.interested ? 'Interest withdrawn.' : 'Interest saved.');
           } catch (error) {
             const { status } = requestError(error);
             if (status === 404 || status === 409) refresh();
             throw error;
           }
         })}>
-        <span className="size-3.5 shrink-0" aria-hidden="true">{invite.interested && <Check size={14} />}</span>
+        <span className="size-3.5 shrink-0" aria-hidden="true">{active.interested && <Check size={14} />}</span>
         I’m interested
       </Button>
       <Feedback action={action} className={`mt-0 ${action.error ? '' : 'sr-only'}`} />

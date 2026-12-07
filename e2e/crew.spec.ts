@@ -138,6 +138,7 @@ interface AppFixture {
   configureRoot(): Promise<string>;
   completeMeetup(id: number): void;
   setMeetupStart(id: number, start: number): void;
+  setQuickInviteStart(id: number, start: number): void;
   setLegacyDisplayName(id: number, name: string): void;
 }
 
@@ -241,7 +242,13 @@ const withApp = test.extend<{
             .run(start, start, date, date, Number(process.argv[1]));
           if (result.changes !== 1) throw new Error('Expected one meetup');`, String(id), String(start));
       }
-      await use({ origin, setMeetupStart, restart: async () => { await stop(); return start(); }, completeMeetup: id => {
+      function setQuickInviteStart(id: number, start: number) {
+        updateTestDatabase(`const db = require('better-sqlite3')(process.env.DB_PATH, { fileMustExist: true });
+          const result = db.prepare('UPDATE spontaneous_invitations SET starts_at = ? WHERE id = ?')
+            .run(Number(process.argv[2]), Number(process.argv[1]));
+          if (result.changes !== 1) throw new Error('Expected one quick invite');`, String(id), String(start));
+      }
+      await use({ origin, setMeetupStart, setQuickInviteStart, restart: async () => { await stop(); return start(); }, completeMeetup: id => {
         // Move a confirmed meetup into the past in this test's disposable database.
         const script = `const db = require('better-sqlite3')(process.env.DB_PATH, { fileMustExist: true });
           const start = Date.now() - 86400000;
@@ -12220,7 +12227,8 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
   await viewer.clock.runFor(4_999);
   await expect(interest).toBeVisible();
   await viewer.clock.runFor(1);
-  await expect(viewer.getByRole('heading', { name: 'Invitation closed' })).toBeVisible();
+  await expect(viewer.getByRole('heading', { name: 'Deadline invitation' })).toBeVisible();
+  await expect(viewer.getByText('Completed', { exact: true })).toBeVisible();
   await expect(interest).toHaveCount(0);
 });
 
@@ -12349,6 +12357,16 @@ app('editing a quick invite updates a shared card and retains interest', async (
 
   await edit.click();
   await title.fill('Unsaved change');
+  const detailsPath = `${api}/spontaneous/${id}`;
+  const temporaryError = (route: Route) => route.fulfill({ status: 503, json: { message: 'Could not refresh invitation.' } });
+  await page.route(detailsPath, temporaryError);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(dialog.getByRole('alert')).toHaveText('Could not refresh invitation.');
+  await expect(title).toHaveValue('Unsaved change');
+  await page.unroute(detailsPath, temporaryError);
+  await dialog.getByRole('button', { name: 'Try again' }).click();
+  await expect(dialog.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+  await expect(title).toHaveValue('Unsaved change');
   await expect(await page.request.patch(`${api}/spontaneous/${id}`, { data: {
     title: updated.title, startsAt: updated.startsAt, location: updated.location, locationAddress: '14 Park Avenue',
     original: { title: updated.title, startsAt: updated.startsAt, location: updated.location, locationAddress: updated.locationAddress },
@@ -12459,7 +12477,7 @@ app('quick invites share from chat and invite details and respect live access an
   await expect(organizerCard.locator('.mt-2.border-t')).toHaveCount(0);
   await expect(organizerCard).toHaveCSS('padding-bottom', '16px');
 
-  const inviteFeed = `${api}/spontaneous`;
+  const inviteFeed = `${api}/spontaneous/cards`;
   const failInviteFeed = (route: Route) => route.fulfill({ status: 503, json: { message: 'Could not load quick invites.' } });
   await viewer.route(inviteFeed, failInviteFeed);
   await viewer.goto(`${origin}/chat`);
@@ -12534,8 +12552,8 @@ app('quick invites share from chat and invite details and respect live access an
   } finally {
     resumeInvites.resolve();
   }
-  await expect(card).toHaveText('Quick invite unavailable');
-  await expect(page.locator('.chat-meetup-card')).toHaveText('Quick invite unavailable');
+  await expect(card).toHaveText('Quick invite canceled');
+  await expect(page.locator('.chat-meetup-card')).toHaveText('Quick invite canceled');
   await expect(viewer.getByText('Corner Cafe')).toHaveCount(0);
 
   const now = Date.now();
@@ -12551,9 +12569,32 @@ app('quick invites share from chat and invite details and respect live access an
   await expect(deadline).toBeVisible();
   await viewer.clock.runFor(4_999);
   await expect(deadline).toBeVisible();
+  const pastStart = now - 60_000;
+  app.setQuickInviteStart(deadlineId, pastStart);
   await viewer.clock.runFor(1);
-  await expect(deadline).toHaveCount(0);
-  await expect(viewer.getByText('Quick invite unavailable', { exact: true })).toHaveCount(2);
+  const completedCard = viewer.locator('.chat-meetup-card').filter({ has: deadline });
+  await expect(completedCard).toContainText('Quick invite · Completed');
+  await expect(completedCard.locator('time')).toHaveAttribute('datetime', new Date(pastStart).toISOString());
+  await expect(completedCard.getByRole('button')).toHaveCount(0);
+  await expect(completedCard.getByText('10 Park Avenue')).toHaveCount(0);
+  await expect(viewer.getByText('Quick invite canceled', { exact: true })).toHaveCount(1);
+  await deadline.click();
+  await expect(viewer.getByRole('heading', { name: 'Deadline coffee' })).toBeVisible();
+  await expect(viewer.getByText('Completed', { exact: true })).toBeVisible();
+  await expect(viewer.getByRole('button', { name: /interested|join|share|copy link|edit|cancel/i })).toHaveCount(0);
+
+  app.setMeetupStart(quickInviteId, now - 86_400_000);
+  await viewer.goto(`${origin}/meetups`);
+  const history = viewer.getByRole('region', { name: 'Meetup History' });
+  await expect(history.getByRole('link')).toHaveText([/Deadline coffee.*Quick invite.*Completed/, /Planned coffee.*Completed/]);
+  await expect(history.getByRole('link', { name: /Deadline coffee/ })).toHaveAttribute('href', `/meetups/anyone-free/${deadlineId}`);
+  await expect(history.getByText('Coffee now')).toHaveCount(0);
+  await expect(await block('PUT')).toBeOK();
+  await expect(history.getByRole('link', { name: /Deadline coffee/ })).toHaveCount(0);
+  await expect(await block('DELETE')).toBeOK();
+  await expect(history.getByRole('link', { name: /Deadline coffee/ })).toBeVisible();
+  await viewer.goto(`${origin}/meetups?series=1`);
+  await expect(viewer.getByRole('link', { name: /Deadline coffee/ })).toHaveCount(0);
 });
 
 app('Quick invites refresh open rosters after privacy and account changes', async ({ app, page, appBrowser }) => {
