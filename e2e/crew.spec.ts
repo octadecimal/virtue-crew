@@ -2159,6 +2159,45 @@ app('chat shows unread counts on both layouts and resumes a long direct conversa
   await expect(history.getByRole('button', { name: 'Load older messages' })).toHaveCount(0);
 });
 
+app('daily roundup links empty groups to creation forms and keeps older history reachable', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const today = { kind: 'daily-roundup', id: 51, createdAt: Date.parse('2027-03-14T15:00:00Z'),
+    date: '2027-03-14', today: true, timed: [], idea: null, refreshAt: null };
+  const hidden = Array.from({ length: 50 }, (_, index) => ({ ...today, id: index + 2, today: false }));
+  let showToday = true;
+  await page.route(url => url.pathname === '/api/chat/crew/messages', route => {
+    expect(route.request().headers()['x-chat-daily-roundups']).toBe('1');
+    const { searchParams } = new URL(route.request().url());
+    if (searchParams.get('before') === '2') {
+      return route.fulfill({ json: [{ id: 1, kind: 'member-joined', createdAt: today.createdAt, displayName: 'Earlier member' }] });
+    }
+    if (searchParams.has('after')) return route.fulfill({ json: [] });
+    return route.fulfill({ json: showToday ? [{ ...hidden[0], id: 2 }, today] : hidden });
+  });
+  await page.goto(`${origin}/chat`);
+  const card = page.getByRole('article', { name: 'Crew roundup for Sunday, March 14' });
+  const plan = card.getByRole('link', { name: 'Plan a meetup' });
+  const suggest = card.getByRole('link', { name: 'Suggest an activity' });
+  await expect(card).toBeVisible();
+  await expect(card).toHaveCount(1);
+  for (const link of [plan, suggest]) {
+    expect((await controlSize(link)).height).toBeGreaterThanOrEqual(44);
+  }
+  await plan.click();
+  await expect(page).toHaveURL(`${origin}/meetups/new`);
+  await page.goto(`${origin}/chat`);
+  await suggest.click();
+  await expect(page).toHaveURL(`${origin}/meetups/ideas/new`);
+  showToday = false;
+  await page.goto(`${origin}/chat`);
+  const history = page.getByRole('log');
+  await expect(history.getByRole('article')).toHaveCount(0);
+  await expect(history.getByRole('separator')).toHaveCount(0);
+  await history.getByRole('button', { name: 'Load older messages' }).click();
+  await expect(history.getByText('Earlier member joined the crew.')).toBeVisible();
+});
+
 app('mobile chat keeps only New Message pinned beside scrolling conversations', async ({ app, context, appBrowser }) => {
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();

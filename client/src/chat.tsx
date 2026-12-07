@@ -1,4 +1,5 @@
 import type { MeetupPhotoAttachment } from '../../server/src/meetup-limits';
+import type { DailyRoundup } from '../../server/src/chat-roundup';
 import { useDialogViewport } from './dialog-viewport';
 import { useHookstate, type State } from '@hookstate/core';
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -15,6 +16,7 @@ import { dailyTip } from './daily-tips';
 import { TipContent } from './daily-tip-content';
 import { SobrietyReminder } from './sobriety-reminder';
 import { ChatMessageBody, ChatMessagePreview, type ChatProfileTrigger } from './chat-message-body';
+import { ChatRoundup } from './chat-roundup';
 import { listenForChatSoundGestures } from './chat-sounds';
 import { CrewProfileDialog } from './crew-profile';
 import { canReplyToMeetup, meetupHistoryStatus, RsvpControls, RsvpTotals, useMeetupEvents, useMeetupNow, type MeetupResource, type MeetupSummary } from './meetups';
@@ -81,10 +83,10 @@ type AttendanceNotice = SystemNotice & {
   kind: 'meetup-attendance'; memberId?: number; meetupId: number; meetupTitle: string;
 };
 type DailyTipNotice = { kind: 'daily-tip'; id: number; createdAt: number; tipDate: string };
-type ChatRow = Message | JoinNotice | AttendanceNotice | DailyTipNotice;
-const attendanceHeaders = { 'X-Chat-Attendance': '1', 'X-Chat-Daily-Tips': '1' };
+type ChatRow = Message | JoinNotice | AttendanceNotice | DailyTipNotice | DailyRoundup;
+const crewHistoryHeaders = { 'X-Chat-Attendance': '1', 'X-Chat-Daily-Tips': '1', 'X-Chat-Daily-Roundups': '1' };
 function isChatMessage(row: ChatRow): row is Message {
-  return row.kind !== 'member-joined' && row.kind !== 'meetup-attendance' && row.kind !== 'daily-tip';
+  return row.kind !== 'member-joined' && row.kind !== 'meetup-attendance' && row.kind !== 'daily-tip' && row.kind !== 'daily-roundup';
 }
 type ChatSummary = {
   unreadCount: number; firstUnreadId: number | null; lastMessage: string | null; lastMessageAt: number | null;
@@ -1039,9 +1041,15 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const [attendanceRevision, setAttendanceRevision] = useState(0);
   const [loadedAttendanceRevision, setLoadedAttendanceRevision] = useState(0);
   const attendanceGeneration = useRef(0);
-  const visibleMessages = useMemo(() => attendanceRevision === loadedAttendanceRevision ? messages
-    : messages?.filter(row => row.kind !== 'meetup-attendance') ?? null,
-    [attendanceRevision, loadedAttendanceRevision, messages]);
+  const [roundupRevision, setRoundupRevision] = useState(0);
+  const [loadedRoundupRevision, setLoadedRoundupRevision] = useState(0);
+  const roundupGeneration = useRef(0);
+  const visibleMessages = useMemo(() => messages?.filter(row => {
+    if (row.kind === 'meetup-attendance') return attendanceRevision === loadedAttendanceRevision;
+    if (row.kind === 'daily-roundup') return roundupRevision === loadedRoundupRevision
+      && (row.today || row.timed.length > 0 || row.idea !== null);
+    return true;
+  }) ?? null, [attendanceRevision, loadedAttendanceRevision, loadedRoundupRevision, messages, roundupRevision]);
   // A profile save can briefly hide the thread while chat revalidates the session.
   const profileToast = useSaveToast();
   const { setNotice: setProfileNotice } = profileToast;
@@ -1063,7 +1071,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const rearmDivider = useRef(false);
   const editingId = edit?.id;
   const readPath = path.replace(/\/messages$/, '/read');
-  const historyHeaders = !peerId && !announcement ? attendanceHeaders : undefined;
+  const historyHeaders = !peerId && !announcement ? crewHistoryHeaders : undefined;
   const { data: conversationSettings, error: settingsError, errorStatus: settingsErrorStatus, refresh: refreshSettings } = settings;
   const blocked = Boolean(conversationSettings?.blocked);
   const canPost = !announcement || isAdmin;
@@ -1090,6 +1098,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   sharedPhotoMeetups.current = new Set(messages?.flatMap(row =>
     !row.kind && row.meetupPhoto?.meetupId != null ? [String(row.meetupPhoto.meetupId)] : []));
   const showMeetupPhotos = verified && sharedPhotoMeetups.current.size > 0;
+  const showRoundupAgenda = verified && Boolean(messages?.some(row => row.kind === 'daily-roundup' && row.today));
   const nextPhotoStart = messages?.reduce((next, row) =>
     Math.min(next, !row.kind ? row.meetupPhoto?.availableAt ?? Infinity : Infinity), Infinity) ?? Infinity;
   useEffect(() => {
@@ -1103,13 +1112,22 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     refreshAtStart();
     return () => window.clearTimeout(timer);
   }, [nextPhotoStart, showMeetupPhotos, updates]);
+  const nextRoundupRefresh = messages?.reduce((next, row) =>
+    Math.min(next, row.kind === 'daily-roundup' ? row.refreshAt ?? Infinity : Infinity), Infinity) ?? Infinity;
+  useEffect(() => {
+    if (!verified || !Number.isFinite(nextRoundupRefresh)) return;
+    const timeout = window.setTimeout(() => updates.dispatchEvent(new Event('roundup')),
+      Math.max(0, Math.min(nextRoundupRefresh - Date.now(), 2_147_483_647)));
+    return () => window.clearTimeout(timeout);
+  }, [nextRoundupRefresh, updates, verified]);
   const refreshMeetupAttachments = useCallback((meetupId?: string) => {
     if (showMeetups) refreshMeetups();
     if (showMeetupPhotos && (meetupId === undefined || sharedPhotoMeetups.current.has(meetupId))) {
       updates.dispatchEvent(new Event('meetup-photo-change'));
     }
-  }, [refreshMeetups, showMeetupPhotos, showMeetups, updates]);
-  useMeetupEvents(refreshMeetupAttachments, viewerId, undefined, showMeetups || showMeetupPhotos);
+    if (showRoundupAgenda) updates.dispatchEvent(new Event('roundup'));
+  }, [refreshMeetups, showMeetupPhotos, showMeetups, showRoundupAgenda, updates]);
+  useMeetupEvents(refreshMeetupAttachments, viewerId, undefined, showMeetups || showMeetupPhotos || showRoundupAgenda);
   const meetupCards = useMemo(() => new Map(meetups.data?.map(meetup => [meetup.id, meetup])), [meetups.data]);
   const showQuickInvites = verified && Boolean(messages?.some(row => !row.kind && row.quickInviteId !== undefined));
   const quickInvites = useActiveQuickInvites(api, { updates, historyRevision }, showQuickInvites);
@@ -1321,6 +1339,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       while (requested && !signal.aborted) {
         requested = false;
         const readingAttendance = attendanceGeneration.current;
+        const readingRoundup = roundupGeneration.current;
         const startAt = reconcileLoaded ? historyStart.current : null;
         reconcileLoaded = false;
         try {
@@ -1347,6 +1366,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
             } while (query);
             if (!signal.aborted) {
               setLoadedAttendanceRevision(readingAttendance);
+              setLoadedRoundupRevision(readingRoundup);
               setSyncError('');
               if (!requested) setInitialSyncDone(true);
             }
@@ -1374,6 +1394,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
           }
           newestId.current = page.at(-1)?.id ?? olderPage.at(-1)?.id ?? cursor ?? 0;
           setLoadedAttendanceRevision(readingAttendance);
+          setLoadedRoundupRevision(readingRoundup);
           setSyncError('');
           if (!requested) setInitialSyncDone(true);
         } catch (error) {
@@ -1387,11 +1408,19 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       pending = false;
     }
 
-    function reconnect() {
+    function reconcile() {
       reconcileLoaded = true;
       sync();
     }
 
+    function refreshRoundups() {
+      rememberViewport();
+      setRoundupRevision(++roundupGeneration.current);
+      reconcile();
+    }
+
+    const crew = !peerId && !announcement;
+    const reconnect = crew ? refreshRoundups : reconcile;
     function matchesThread({ memberIds, announcement: updateAnnouncement }: ChatScope) {
       return peerId ? memberIds?.includes(Number(peerId)) && memberIds.includes(viewerId)
         : memberIds === null && Boolean(updateAnnouncement) === announcement;
@@ -1421,8 +1450,14 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
 
     updates.addEventListener(changeEvent, sync);
     updates.addEventListener('reconnect', reconnect);
-    updates.addEventListener('meetup-photo-change', reconnect);
-    if (!peerId && !announcement) updates.addEventListener('attendance', reconnect);
+    updates.addEventListener('meetup-photo-change', reconcile);
+    if (crew) {
+      updates.addEventListener('attendance', refreshRoundups);
+      updates.addEventListener('boundaries', refreshRoundups);
+      updates.addEventListener('quick-invites', refreshRoundups);
+      updates.addEventListener('activity-ideas', refreshRoundups);
+      updates.addEventListener('roundup', refreshRoundups);
+    }
     updates.addEventListener('message', onMessage);
     updates.addEventListener('poll', onPoll);
     sync();
@@ -1431,8 +1466,12 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       linkedPage.current?.abort();
       updates.removeEventListener(changeEvent, sync);
       updates.removeEventListener('reconnect', reconnect);
-      updates.removeEventListener('meetup-photo-change', reconnect);
-      updates.removeEventListener('attendance', reconnect);
+      updates.removeEventListener('meetup-photo-change', reconcile);
+      updates.removeEventListener('attendance', refreshRoundups);
+      updates.removeEventListener('boundaries', refreshRoundups);
+      updates.removeEventListener('quick-invites', refreshRoundups);
+      updates.removeEventListener('activity-ideas', refreshRoundups);
+      updates.removeEventListener('roundup', refreshRoundups);
       updates.removeEventListener('message', onMessage);
       updates.removeEventListener('poll', onPoll);
     };
@@ -1451,10 +1490,12 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     try {
       let page: ChatRow[];
       let readingAttendance: number;
+      let readingRoundup: number;
       do {
         readingAttendance = attendanceGeneration.current;
+        readingRoundup = roundupGeneration.current;
         [page] = await readPages(signal, `?before=${cursor}`);
-      } while (!signal.aborted && readingAttendance !== attendanceGeneration.current);
+      } while (!signal.aborted && (readingAttendance !== attendanceGeneration.current || readingRoundup !== roundupGeneration.current));
       if (signal.aborted) return;
       setOlderError('');
       rememberOldest();
@@ -1687,6 +1728,8 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                         <Link to="/help" className="chat-tip-more">Show all</Link>
                       </div>
                     </li>
+                  ) : message.kind === 'daily-roundup' ? (
+                    <ChatRoundup roundup={message} rowRef={index === 0 ? oldest : undefined} />
                   ) : message.kind === 'meetup-attendance' ? (
                     <li ref={index === 0 ? oldest : null} className="chat-join-notice">
                       {attendingMemberId === undefined ? message.displayName : (

@@ -1,5 +1,21 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 
+export class ChatDailyRoundups1760000000045 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE chat_daily_roundups (
+      id INTEGER PRIMARY KEY,
+      roundup_date TEXT NOT NULL UNIQUE,
+      created_at INTEGER NOT NULL,
+      timed_sources TEXT NOT NULL,
+      idea_id INTEGER
+    )`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE chat_daily_roundups');
+  }
+}
+
 export class ChatMeetupPhotos1760000000041 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query('ALTER TABLE chat_messages ADD COLUMN shared_meetup_photo_id INTEGER');

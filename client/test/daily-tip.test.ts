@@ -24,11 +24,11 @@ test('the curated catalog excludes unselected FAQs and cycles after seventeen Pa
   assert.equal(dailyTip('1969-12-31'), dailyTips[16]);
 });
 
-test('Home switches to the new Pacific tip at 8:30 in standard and daylight time', () => {
+test('Home switches to the new Pacific tip at 8:00 in standard and daylight time', () => {
   const date = (tips as typeof tips & { homeTipDate?: (instant: Date) => string }).homeTipDate;
   assert.ok(date);
-  assert.equal(date(new Date('2026-01-15T16:29:59Z')), '2026-01-14');
-  assert.equal(date(new Date('2026-01-15T16:30:00Z')), '2026-01-15');
-  assert.equal(date(new Date('2026-07-15T15:29:59Z')), '2026-07-14');
-  assert.equal(date(new Date('2026-07-15T15:30:00Z')), '2026-07-15');
+  assert.equal(date(new Date('2026-01-15T15:59:59Z')), '2026-01-14');
+  assert.equal(date(new Date('2026-01-15T16:00:00Z')), '2026-01-15');
+  assert.equal(date(new Date('2026-07-15T14:59:59Z')), '2026-07-14');
+  assert.equal(date(new Date('2026-07-15T15:00:00Z')), '2026-07-15');
 });
