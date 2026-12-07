@@ -1980,7 +1980,7 @@ app('Meetups prioritizes unanswered proposals and separates history at the meetu
     { ...defaults, id: 4, title: 'Just finished', confirmedStart: '2026-12-05T06:30:00Z' },
     { ...defaults, id: 5, title: 'Needs my reply', proposedStart: '2026-12-05T07:45:00Z' },
     { ...defaults, id: 6, title: 'Already declined', proposedStart: '2026-12-05T07:45:00Z', rsvp: 'no' },
-    { ...defaults, id: 7, title: 'My proposal', proposedStart: '2026-12-05T07:45:00Z', organizerId: viewerId },
+    { ...defaults, id: 7, title: 'My proposal', proposedStart: '2026-12-05T07:45:00Z', organizerId: viewerId, rsvp: 'yes' },
     { ...defaults, id: 8, title: 'Still Friday in Pacific' },
     { ...defaults, id: 9, title: 'Over in Tokyo', planningTimeZone: 'Asia/Tokyo' },
     { ...defaults, id: 10, title: 'Proposal time passed', proposedStart: '2026-12-05T04:00:00Z' },
