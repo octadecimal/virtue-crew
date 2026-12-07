@@ -11087,7 +11087,17 @@ app('a meetup photo shares to Crew and direct chat and follows source removal', 
   await expect(card(page).getByRole('img')).toBeVisible();
   const galleryLink = card(page).getByRole('link', { name: 'View meetup photos' });
   await expect(galleryLink).toHaveAttribute('href', path + '#meetup-photo-' + photoId);
-  await galleryLink.click();
+  const imageLink = card(page).getByRole('link', { name: 'View shared meetup photo: Rescheduled trail album' });
+  await expect(imageLink).toHaveAttribute('href', path + '#meetup-photo-' + photoId);
+  await imageLink.focus();
+  await expect(imageLink).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(app.origin + path + '#meetup-photo-' + photoId);
+  await expect(gallery.getByRole('button', { name: /^View photo 1/ })).toBeFocused();
+  await page.goto(app.origin + '/chat');
+  await expect(card(page)).toBeVisible();
+  const galleryLinkAgain = card(page).getByRole('link', { name: 'View meetup photos' });
+  await galleryLinkAgain.click();
   const view = gallery.getByRole('button', { name: /^View photo 1/ });
   await expect(view).toBeFocused();
   await view.click();

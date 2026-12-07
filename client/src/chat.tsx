@@ -1806,17 +1806,21 @@ function ChatMeetupPhotoCard({ photo }: { photo: MeetupPhotoAttachment }) {
   const [failedPhoto, setFailedPhoto] = useState<string>();
   useEffect(() => { setFailedPhoto(undefined); }, [photo.photoUrl]);
   const photoUrl = photo.photoUrl === failedPhoto ? null : photo.photoUrl;
-  return <div className="chat-meetup-card grid gap-1">
-    {photoUrl ? <img className="max-h-48 w-full min-w-0 rounded bg-background object-contain"
-      crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(photoUrl)}
-      alt="Shared meetup photo" loading="lazy" onError={() => setFailedPhoto(photoUrl)} />
+  const image = photoUrl && <img className="max-h-48 w-full min-w-0 rounded bg-background object-contain"
+    crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(photoUrl)}
+    alt="Shared meetup photo" loading="lazy" onError={() => setFailedPhoto(photoUrl)} />;
+  return <div className="chat-meetup-card grid gap-[8px] px-[16px] pt-[16px] pb-[16px] [font-size:inherit]">
+    {image ? (photo.meetupId !== null
+      ? <Link className="block rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" aria-label={`View shared meetup photo: ${photo.title}`}
+        to={`/meetups/${photo.meetupId}#meetup-photo-${photo.photoId}`}>{image}</Link>
+      : image)
       : photo.photoUrl ? <div className="grid justify-items-start gap-1">
         <p>Couldn’t load photo.</p>
         <Button variant="plain" onClick={() => setFailedPhoto(undefined)}>Retry photo</Button>
       </div> : <p>Photo unavailable</p>}
-    <span className="text-xs">Meetup photo</span>
+    <span className="text-[0.8em]">Meetup photo</span>
     {photo.meetupId !== null && <>
-      <strong className="break-words text-foreground">{photo.title}</strong>
+      <strong className="break-words text-[1em] font-semibold leading-[1.4] tracking-[-0.2px] text-foreground">{photo.title}</strong>
       <Link className="justify-self-start rounded font-medium underline"
         to={`/meetups/${photo.meetupId}#meetup-photo-${photo.photoId}`}>View meetup photos</Link>
     </>}
