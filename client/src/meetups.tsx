@@ -277,7 +277,7 @@ function MeetupList() {
             <h3 className="text-base font-bold tracking-tight" id="empty-meetups-title">No upcoming meetups</h3>
           </div>
           <p className="subtitle mt-1">A little time together starts with an idea. Make a plan or suggest something for the crew.</p>
-          <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="mt-4 grid grid-cols-2 gap-2">
             <Link to="/meetups/new" className="button primary w-full"><Plus size={16} aria-hidden="true" />Organize a meetup</Link>
             <Link to={activityIdeasPath + '/new'} className="button quiet w-full"><Lightbulb size={16} aria-hidden="true" />Suggest an activity idea</Link>
           </div>
