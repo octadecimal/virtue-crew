@@ -2991,6 +2991,10 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   await expect(readOnlyTotals.first().getByRole('listitem').filter({ hasText: 'Yes: 1' })).toBeVisible();
   const pastCard = details.getByRole('log').getByRole('link', { name: title, exact: true }).last().locator('..');
   await expect(pastCard).toHaveCSS('padding-bottom', '16px');
+  await member.clock.runFor(60 * 60_000 - 1);
+  await expect(pastCard.getByText('Confirmed', { exact: true })).toBeVisible();
+  await member.clock.runFor(1);
+  await expect(pastCard.getByText('Completed', { exact: true })).toBeVisible();
 });
 
 withApp('chat keeps messages unread while a modal covers the timeline', async ({ app, page, context, appBrowser: browser }) => {
