@@ -10589,6 +10589,51 @@ app('meetup photos appear on an open detail page when the confirmed start arrive
   await expect(page.getByRole('heading', { name: /private feedback/i })).toHaveCount(0);
 });
 
+app('a meetup photo selected as browser focus returns is kept during gallery refresh', async ({ app, page }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const created = await page.request.post(`${app.origin}/api/meetups`, {
+    data: { title: 'Picker return', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60 },
+  });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  app.setMeetupStart(id, Date.now() - 60_000);
+  const photos = `${app.origin}/api/meetups/${id}/photos`;
+  await page.goto(`${app.origin}/meetups/${id}`);
+  const gallery = page.getByRole('region', { name: 'Meetup photos' });
+  await gallery.getByRole('button', { name: 'Add photo' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add photos' });
+  const choose = dialog.getByRole('button', { name: 'Choose photos' });
+  const share = dialog.getByRole('button', { name: 'Share photos' });
+  const consent = dialog.getByRole('checkbox');
+  let release!: () => void;
+  const pendingRefresh = new Promise<void>(resolve => { release = resolve; });
+  await page.route(photos, async route => {
+    if (route.request().method() === 'GET') await pendingRefresh;
+    await route.continue();
+  });
+  const opened = page.waitForEvent('filechooser');
+  await choose.click();
+  const picker = await opened;
+  try {
+    const requested = page.waitForRequest(request => request.url() === photos && request.method() === 'GET');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await requested;
+    const file = join(__dirname, '../client/public/icons/virtue-crew-starburst-32.png');
+    await picker.setFiles(file);
+    await expect(dialog.getByAltText('Preview of virtue-crew-starburst-32.png')).toBeVisible();
+    await expect(share).toBeDisabled();
+    await expect(consent).toBeDisabled();
+  } finally {
+    release();
+  }
+  await expect(consent).toBeEnabled();
+  await expect(consent).not.toBeChecked();
+  await expect(share).toBeDisabled();
+  await consent.check();
+  await share.click();
+  await expect(gallery.getByRole('button', { name: /View photo/ })).toHaveCount(1);
+});
+
 app('shared meetup photos require consent and support crew viewing, retries, reporting and removal', async ({ app, page, appBrowser }) => {
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await using organizer = await appBrowser.newPage();
