@@ -147,10 +147,13 @@ export async function reservedOrdinals(db: EntityManager, series: MeetupSeries) 
   return new Set(rows.map(row => row.ordinal));
 }
 
-export async function projectedSeriesDates(db: EntityManager, series: MeetupSeries, now: number) {
+export async function projectedSeriesDates(db: EntityManager, series: MeetupSeries, now: number,
+  reschedule?: Pick<SeriesTemplate, 'anchor_ordinal' | 'anchor_wall' | 'duration_minutes'>) {
   const reserved = await reservedOrdinals(db, series);
-  const dates = (await generationRanges(db, series)).flatMap(rule => upcomingSlots(rule, now).slots
-    .filter(slot => !reserved.has(slot.ordinal)).map(slot => ({ rule, slot })));
+  const dates = (await generationRanges(db, series)).flatMap(saved => {
+    const rule = reschedule ? { ...saved, ...reschedule, next_ordinal: Math.max(saved.next_ordinal, reschedule.anchor_ordinal) } : saved;
+    return upcomingSlots(rule, now).slots.filter(slot => !reserved.has(slot.ordinal)).map(slot => ({ rule, slot }));
+  });
   return dates.sort((a, b) => a.slot.start - b.slot.start);
 }
 
@@ -177,12 +180,13 @@ export async function insertSeriesSlot(db: EntityManager, series: MeetupSeries, 
 }
 
 export async function materializeSeries(db: EntityManager, series: MeetupSeries, now: number) {
-  const [active] = await db.query(`SELECT 1 FROM meetups WHERE series_id = ? AND series_ordinal < ?
-    AND COALESCE(confirmed_start, proposed_start) + duration_minutes * ? > ? LIMIT 1`, [series.id, series.next_ordinal, minute, now]);
-  if (active) return [];
-  const canceled = await db.query<{ ordinal: number }[]>(
-    'SELECT ordinal FROM meetup_series_cancellations WHERE series_id = ? AND ordinal >= ?', [series.id, series.next_ordinal]);
-  const canceledOrdinals = new Set(canceled.map(row => row.ordinal));
+  const [{ start: activeStart }] = await db.query<{ start: number | null }[]>(`
+    SELECT MIN(COALESCE(confirmed_start, proposed_start)) AS start FROM meetups WHERE series_id = ?
+      AND COALESCE(confirmed_start, proposed_start) + duration_minutes * ? > ?
+  `, [series.id, minute, now]);
+  const reserved = await reservedOrdinals(db, series);
+  let selected: { rule: MeetupSeries; slot: Slot } | undefined;
+  let firstOrdinal = Infinity;
   for (const rule of await generationRanges(db, series)) {
     const interval = seriesInterval(rule.frequency);
     // Jump over downtime, allowing a cross-midnight occurrence still in progress.
@@ -192,22 +196,23 @@ export async function materializeSeries(db: EntityManager, series: MeetupSeries,
     for (; rule.stop_before_ordinal === null || ordinal < rule.stop_before_ordinal; ordinal++) {
       const slot = seriesSlot(rule, ordinal);
       if (!slot) break;
-      if (slot.end <= now || canceledOrdinals.has(ordinal)) continue;
-      const [existing] = await db.query<{ end: number }[]>(`
-        SELECT COALESCE(confirmed_start, proposed_start) + duration_minutes * ? AS end
-        FROM meetups WHERE series_id = ? AND series_ordinal = ?
-      `, [minute, series.id, ordinal]);
-      if (existing && existing.end <= now) continue;
-      const id = existing ? null : await insertSeriesSlot(db, rule, slot);
-      const [updated] = await db.query<{ id: number }[]>('UPDATE meetup_series SET next_ordinal = ? WHERE id = ? AND next_ordinal = ? RETURNING id',
-        [ordinal + 1, series.id, series.next_ordinal]);
-      if (!updated) throw new Error('The meetup series cursor changed during generation.');
-      await db.query('DELETE FROM meetup_series_rules WHERE series_id = ? AND before_ordinal <= ?', [series.id, ordinal + 1]);
-      await db.query('DELETE FROM meetup_series_cancellations WHERE series_id = ? AND ordinal <= ?', [series.id, ordinal]);
-      return id === null ? [] : [id];
+      if (slot.end <= now || reserved.has(ordinal)) continue;
+      firstOrdinal = Math.min(firstOrdinal, ordinal);
+      if (!selected || slot.start < selected.slot.start) selected = { rule, slot };
+      break;
     }
   }
-  return [];
+  // An individually moved or booked date only blocks slots that start at or after it.
+  if (!selected || (activeStart !== null && activeStart <= selected.slot.start)) return [];
+  const { rule, slot } = selected;
+  const id = await insertSeriesSlot(db, rule, slot);
+  const next = slot.ordinal === firstOrdinal ? slot.ordinal + 1 : firstOrdinal;
+  const [updated] = await db.query<{ id: number }[]>('UPDATE meetup_series SET next_ordinal = ? WHERE id = ? AND next_ordinal = ? RETURNING id',
+    [next, series.id, series.next_ordinal]);
+  if (!updated) throw new Error('The meetup series cursor changed during generation.');
+  await db.query('DELETE FROM meetup_series_rules WHERE series_id = ? AND before_ordinal <= ?', [series.id, next]);
+  await db.query('DELETE FROM meetup_series_cancellations WHERE series_id = ? AND ordinal < ?', [series.id, next]);
+  return [id];
 }
 
 export async function refillSeries(db: EntityManager, now = Date.now()) {

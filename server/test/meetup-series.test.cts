@@ -114,6 +114,39 @@ test('rollover keeps the legacy prefix and reuses an early occurrence without re
   }
 });
 
+test('rollover follows actual starts when individual dates move across other occurrences', async () => {
+  const { insertSeriesSlot, refillSeries, seriesSlot }: typeof import('../src/meetup-series.js') = require('../dist/meetup-series.js');
+  const database = await openDatabase(':memory:');
+  try {
+    await database.run(async db => {
+      await db.query("INSERT INTO members(id, username, display_name, password_hash) VALUES (1, 'daily', 'Daily', '')");
+      const [series] = await db.query<import('../src/meetup-series.js').MeetupSeries[]>(`
+        INSERT INTO meetup_series(organizer_id, creation_key, creation_hash, title, planning_time_zone, duration_minutes,
+          meetup_type, first_date, anchor_wall, frequency)
+        VALUES (1, 'daily', 'daily', 'Daily', 'UTC', 60, 'inPerson', '2027-04-05', ?, 'daily') RETURNING *
+      `, [Date.parse('2027-04-05T09:00:00Z')]);
+      const [monday] = await refillSeries(db, Date.parse('2027-04-04T09:00:00Z'));
+      const friday = await db.transaction(tx => insertSeriesSlot(tx, series, seriesSlot(series, 4)!));
+      await db.query('UPDATE meetups SET proposed_start = ? WHERE id = ?', [Date.parse('2027-04-09T10:00:00Z'), monday]);
+      await db.query('UPDATE meetups SET proposed_start = ? WHERE id = ?', [Date.parse('2027-04-05T07:00:00Z'), friday]);
+
+      assert.deepEqual(await refillSeries(db, Date.parse('2027-04-05T07:59:00Z')), []);
+      const [tuesday] = await refillSeries(db, Date.parse('2027-04-05T08:00:00Z'));
+      assert.ok(tuesday, 'the moved Monday date does not suppress Tuesday');
+      assert.deepEqual(await refillSeries(db, Date.parse('2027-04-05T08:01:00Z')), []);
+      assert.deepEqual(await refillSeries(db, Date.parse('2027-04-06T09:59:00Z')), []);
+      const [wednesday] = await refillSeries(db, Date.parse('2027-04-06T10:00:00Z'));
+      assert.ok(wednesday, 'the elapsed early Friday date does not displace Wednesday');
+      assert.deepEqual(await db.query('SELECT id, series_ordinal FROM meetups ORDER BY series_ordinal'), [
+        { id: monday, series_ordinal: 0 }, { id: tuesday, series_ordinal: 1 }, { id: wednesday, series_ordinal: 2 },
+        { id: friday, series_ordinal: 4 },
+      ]);
+    });
+  } finally {
+    await database.onApplicationShutdown();
+  }
+});
+
 test('weekly slots resolve gaps and overlaps, keep elapsed duration and include the end date', async () => {
   const database = await openDatabase(':memory:');
   try {

@@ -148,7 +148,6 @@ async function removeMeetup(
     title: 'Meetup canceled', body: `${meetup.title} was canceled.`, url: '/meetups',
   });
   await db.query('DELETE FROM meetups WHERE id = ?', [meetup.id]);
-  if (!audiences) await refreshSeriesSummary(db, meetup.series_id);
 }
 
 export async function removeOrganizedMeetups(db: EntityManager, organizerId: number, actorId: number) {
@@ -592,19 +591,26 @@ async function futureProposal(db: EntityManager, selected: Meetup, series: Meetu
   })));
   const starts = slots.flatMap(({ slot }) => slot ? [slot.start] : []);
   if (starts.some(start => start <= now)) throw new BadRequestException('Choose future times for all affected meetups.');
-  const proposed = new Set(starts);
+  const { anchor_ordinal, anchor_wall, duration_minutes } = rule;
+  const projected = (await projectedSeriesDates(db, series, now, { anchor_ordinal, anchor_wall, duration_minutes }))
+    .map(({ slot }) => slot.start);
+  const affected = [...starts, ...projected];
+  const proposed = new Set(affected);
   const other = await db.query<{ start: number; series_id: number | null }[]>(`
     SELECT COALESCE(confirmed_start, proposed_start) AS start, series_id FROM meetups
     WHERE organizer_id = ? AND COALESCE(confirmed_start, proposed_start) > ?
       AND id NOT IN (SELECT value FROM json_each(?))
   `, [series.organizer_id, now, JSON.stringify(rows.map(row => row.id))]);
   const reserved = await reservedOrdinals(db, series);
-  if (proposed.size !== starts.length || other.some(row => proposed.has(row.start)
+  if (proposed.size !== affected.length || other.some(row => proposed.has(row.start)
     || (row.series_id === series.id && isUngeneratedSlot(rule, row.start, reserved)))) {
     throw new ConflictException('One of these times already has a meetup. Choose a different time.');
   }
-  if (await hasProjectedStart(db, series, starts, { before: ordinal })) {
-    throw new ConflictException('One of these times already has a meetup. Choose a different time.');
+  const otherSeries = await db.query<MeetupSeries[]>('SELECT * FROM meetup_series WHERE organizer_id = ? AND id <> ?', [series.organizer_id, series.id]);
+  for (const earlier of [series, ...otherSeries]) {
+    if (await hasProjectedStart(db, earlier, affected, earlier.id === series.id ? { before: ordinal } : {})) {
+      throw new ConflictException('One of these times already has a meetup. Choose a different time.');
+    }
   }
   return { rule, slots };
 }
@@ -1268,6 +1274,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       }
       const reason = meetup.organizer_id === member.id ? undefined : removalReason(series ? { reason: body.reason } : raw);
       let removed = [meetup];
+      let generated: number[] = [];
       if (series && body.scope === 'future') {
         const ordinal = meetup.series_ordinal!;
         removed = await futureOccurrences(db, meetup, Date.now());
@@ -1280,13 +1287,18 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
         if (removed.length || stop !== series.stop_before_ordinal) await sendSeriesUpdate(db, series.id, audiences, true);
       } else {
         await removeMeetup(db, meetup, member.id);
+        if (series) {
+          const [active] = await db.query('SELECT 1 FROM members WHERE id = ? AND active = 1', [series.organizer_id]);
+          if (active) generated = await materializeSeries(db, series, Date.now());
+          await refreshSeriesSummary(db, series.id);
+        }
       }
       if (reason) {
         await recordActivity(db, { type: 'meetup_removed', accountId: meetup.organizer_id, actorId: member.id, reason });
       }
-      return { removed, id: meetup.id };
+      return { removed, generated, id: meetup.id };
     }, { transaction: true });
-    for (const id of new Set([deleted.id, ...deleted.removed.map(row => row.id)])) this.publishChange(id);
+    for (const id of new Set([deleted.id, ...deleted.removed.map(row => row.id), ...deleted.generated])) this.publishChange(id);
     await Promise.all([this.chatNotices.publishAttendanceChange(), deleteDailyRooms(deleted.removed)]);
   }
 

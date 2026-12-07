@@ -2285,6 +2285,46 @@ test('daily meetup API previews, replays creation and stops the remaining dates'
   assert.deepEqual(await stored(), [first.id]);
 });
 
+test('canceling the only materialized occurrence immediately promotes the next date and keeps the series invitation open', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-03-01T18:00:00Z') });
+  const { call, admin, path: database } = await fixture(t, { pausePush: true });
+  const peer = (await register(call, await invite(call, admin), 'series-cancel-promotion')).cookie;
+  const jobs = await pushOutbox(database, [peer], ['invitation', 'proposal']);
+  const created = await call('/meetups', { method: 'POST', cookie: admin, body: {
+    title: 'Daily walk', startDate: '2027-03-07', endDate: '2027-03-07', durationMinutes: 60,
+    start: '2027-03-07T17:00:00.000Z', recurrence: { key: 'daily-cancel-promotion', frequency: 'daily', acknowledgeDst: true },
+  } });
+  assert.equal(created.status, 201);
+  const path = `/meetups/${created.data.id}` as const;
+  const { series, proposalVersion } = (await call(path, { cookie: admin })).data;
+  assert.equal((await call(path, { method: 'DELETE', cookie: admin,
+    body: { scope: 'one', seriesRevision: required(series).revision, proposalVersion } })).status, 204);
+  const { data: rows } = await call(`/meetups?series=${recurrenceId(created.data)}`, { cookie: peer });
+  assert.deepEqual(rows.map(row => row.proposedStart), ['2027-03-08T17:00:00.000Z']);
+  assert.deepEqual((await jobs()).map(row => row.payload.title), ['Daily meetups updated']);
+});
+
+test('future rescheduling detects projected-only collisions across an organizer’s series', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-03-01T18:00:00Z') });
+  const { call, admin } = await fixture(t, { pausePush: true });
+  const create = (title: string, date: string, clock: string) => call('/meetups', { method: 'POST', cookie: admin, body: {
+    title, startDate: date, endDate: date, durationMinutes: 60, start: `${date}T${clock}:00.000Z`,
+    recurrence: { key: title, frequency: 'daily', acknowledgeDst: true },
+  } });
+  const first = await create('Evening run', '2027-03-07', '18:00');
+  const second = await create('Morning walk', '2027-03-08', '17:00');
+  assert.equal(first.status, 201);
+  assert.equal(second.status, 201);
+  const path = `/meetups/${first.data.id}` as const;
+  const detail = (await call(path, { cookie: admin })).data;
+  const propose = (date: string) => call(`${path}/proposal`, { method: 'POST', cookie: admin, body: {
+    scope: 'future', seriesRevision: required(detail.series).revision, proposalVersion: detail.proposalVersion,
+    startDate: date, endDate: date, start: `${date}T17:00:00.000Z`, acknowledgeDst: true,
+  } });
+  assert.equal((await propose('2027-03-09')).status, 409, 'the selected saved occurrence would collide with a projected date');
+  assert.equal((await propose('2027-03-07')).status, 409, 'the proposed suffix would collide even though the selected time is free');
+});
+
 test('the organizer can change a one-time meetup default Yes before it starts', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-03-01T18:00:00Z') });
   const { call, admin } = await fixture(t, { pausePush: true });
