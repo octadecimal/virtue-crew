@@ -1775,12 +1775,9 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
   const { showSaveSuccess } = useOutletContext<ChatContext>();
   const details = useId();
   if (!meetup) return <div className="chat-meetup-card">{loading ? 'Loading meetup…' : 'Meetup unavailable'}</div>;
-  const upcoming = !meetupHistoryStatus(meetup, now);
-  const canReply = canReplyToMeetup(meetup, viewerId, now);
-  const tally = upcoming ? meetup.rsvpTally && {
-    ...meetup.rsvpTally, canMakeIt: meetup.rsvpTally.canMakeIt + 1,
-  } : undefined;
-  const organizerTally = meetup.organizerId === viewerId ? tally : undefined;
+  const canReply = canReplyToMeetup(meetup, now);
+  const organizerTally = !canReply && meetup.organizerId === viewerId && !meetupHistoryStatus(meetup, now)
+    ? meetup.rsvpTally : undefined;
   return (
     <div className={`chat-meetup-card px-[16px] pt-[16px] ${canReply || organizerTally ? 'pb-[8px]' : 'pb-[16px]'} [font-size:inherit]`}>
       <Link to={`/meetups/${meetup.id}`} className="group flex items-start gap-[12px]" aria-label={meetup.title} aria-describedby={details}>
@@ -1796,7 +1793,7 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
         </div>
       </Link>
       {canReply && <div className="mt-2 border-t border-border pt-[8px]">
-        <RsvpControls meetup={meetup} resource={resource} compact pending={replyPending} tally={tally}
+        <RsvpControls meetup={meetup} resource={resource} viewerId={viewerId} compact pending={replyPending} tally={meetup.rsvpTally}
           onSaved={answer => showSaveSuccess(answer === null ? 'Reply cleared.' : chatRsvpMessages[answer])} />
       </div>}
       {organizerTally && <div className="mt-2 border-t border-border pt-[8px]">

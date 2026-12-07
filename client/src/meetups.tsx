@@ -27,6 +27,9 @@ import { canonicalTimeZone, dateRange, durationLabel, localTimestamp, meetupDate
 import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError, Spinner, useSaveToast } from './ui';
 
 type Rsvp = 'yes' | 'maybe' | 'no';
+type SeriesFrequency = 'daily' | 'weekly';
+const frequencyLabel = (frequency?: SeriesFrequency) => frequency === 'daily' ? 'Daily' : 'Weekly';
+
 type MeetupShareTools = { shareActions: ReactNode; shareFeedback: ReactNode };
 type RsvpCounts = { canMakeIt: number; maybe: number; cantMakeIt: number };
 export type MeetupSummary = {
@@ -37,6 +40,7 @@ export type MeetupSummary = {
   proposedStart: string | null; proposalVersion: number; rsvp: Rsvp | null; proposalFitsSchedule: boolean | null;
   rsvpTally?: RsvpCounts;
   seriesId?: number;
+  seriesFrequency?: SeriesFrequency;
   seriesAdjusted?: boolean;
 };
 type ScheduleImpact = { gained: number; lost: number; retainedYes: number; replyAgainYes: number; replyAgain: number };
@@ -160,9 +164,9 @@ function FreeTimeReminder({ card, afterCard, dismiss }: { card: boolean; afterCa
   );
 }
 
-export function canReplyToMeetup(meetup: MeetupSummary, memberId: number, now: number) {
+export function canReplyToMeetup(meetup: MeetupSummary, now: number) {
   const start = meetup.confirmedStart ?? meetup.proposedStart;
-  return meetup.organizerId !== memberId && start !== null && Date.parse(start) > now;
+  return start !== null && Date.parse(start) > now;
 }
 
 const historyLabels = {
@@ -235,7 +239,7 @@ function MeetupList() {
   });
   const next = upcoming.filter(meetup => meetup.confirmedStart && Date.parse(meetup.confirmedStart) > now)
     .sort((a, b) => Date.parse(a.confirmedStart!) - Date.parse(b.confirmedStart!))[0];
-  const unanswered = upcoming.filter(meetup => !meetup.confirmedStart && canReplyToMeetup(meetup, member.id, now) && meetup.rsvp === null);
+  const unanswered = upcoming.filter(meetup => !meetup.confirmedStart && canReplyToMeetup(meetup, now) && meetup.rsvp === null);
   const pending = new Set(unanswered.map(meetup => meetup.id));
   const remaining = upcoming.filter(meetup => meetup.id !== next?.id && !pending.has(meetup.id));
   // A new proposal or reply can move its card between sections while a request is in flight.
@@ -263,15 +267,15 @@ function MeetupList() {
       <section aria-labelledby="planned-meetups-title">
         <h2 className="mb-3" id="planned-meetups-title">Planned meetups</h2>
         {seriesId && <div className="mb-4 flex flex-wrap items-center gap-3">
-          <span className="fact">Weekly series</span>
+          <span className="fact">{data?.[0] ? `${frequencyLabel(data[0].seriesFrequency)} series` : 'Meetup series'}</span>
           <Link to="/meetups" className="text-link">Show all meetups</Link>
         </div>}
-        {proposedId !== undefined && !state?.weekly && <p className="panel best-suggestion mb-4" role="status">
+        {proposedId !== undefined && !state?.recurring && <p className="panel best-suggestion mb-4" role="status">
           Meetup proposed. Give everyone a day or two to reply before confirming.
         </p>}
         {error && <RequestError onRetry={refresh}>{error}</RequestError>}
         {!data && !error && <Loading />}
-        {empty && seriesId && <p className="panel mb-5">There are no dates in this weekly series.</p>}
+        {empty && seriesId && <p className="panel mb-5">There are no dates in this series.</p>}
         {data && !error && !seriesId && upcoming.length === 0 && <section className="panel detail-panel mb-5" aria-labelledby="empty-meetups-title">
           <div className="flex items-center gap-3">
             <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-secondary text-primary">
@@ -314,7 +318,7 @@ function NextConfirmedMeetup({ meetup, start }: { meetup: MeetupSummary; start: 
     <h4 className="mt-2 break-words text-xl font-semibold">{meetup.title}</h4>
     <p className="mt-2 font-semibold">{meetupDate(start)} · {meetupHours(start, end)}</p>
     <p className="subtitle mt-1 break-words">{[meetupTypeLabels[meetup.meetupType], meetup.meetingSpot, meetup.meetingAddress].filter(Boolean).join(' · ')}</p>
-    {meetup.seriesId && <Link className="fact mt-2" to={seriesPath(meetup.seriesId)}>Weekly series</Link>}
+    {meetup.seriesId && <Link className="fact mt-2" to={seriesPath(meetup.seriesId)}>{frequencyLabel(meetup.seriesFrequency)} series</Link>}
     {meetup.seriesAdjusted && <p className="hint mt-1">Time adjusted for a clock change.</p>}
     <Link to={`/meetups/${meetup.id}`} className="button primary mt-4 w-fit"
       aria-label={`View Meetup: ${meetup.title}`}>View Meetup</Link>
@@ -393,7 +397,7 @@ function MeetupRow({ meetup, resource, memberId, now, highlight, historyStatus, 
   inlineReply: InlineReply;
 }) {
   const start = meetup.confirmedStart ?? meetup.proposedStart;
-  const canReply = canReplyToMeetup(meetup, memberId, now);
+  const canReply = canReplyToMeetup(meetup, now);
   const reply = rsvpOptions.find(([value]) => value === meetup.rsvp);
   return <li className={`panel meetup-row${highlight ? ' best-suggestion' : ''}`}>
     <Link to={`/meetups/${meetup.id}`} className="meetup-link">
@@ -411,7 +415,7 @@ function MeetupRow({ meetup, resource, memberId, now, highlight, historyStatus, 
           {' · '}{durationLabel(meetup.durationMinutes)}
           {' · '}{meetupTypeLabels[meetup.meetupType]}
         </span>
-        {meetup.seriesId && <span className="fact">Weekly series</span>}
+        {meetup.seriesId && <span className="fact">{frequencyLabel(meetup.seriesFrequency)} series</span>}
         {meetup.seriesAdjusted && <span className="hint mt-1 block">Time adjusted for a clock change.</span>}
         {historyStatus && <span className="schedule-fit">{historyLabels[historyStatus]}</span>}
         {!historyStatus && !start && <span className="schedule-fit">Waiting for a proposed time</span>}
@@ -420,8 +424,8 @@ function MeetupRow({ meetup, resource, memberId, now, highlight, historyStatus, 
       <ChevronRight size={17} className={`ml-auto shrink-0 text-muted${canReply ? ' meetup-reply-chevron' : ''}`} aria-hidden="true" />
     </Link>
     {canReply && <>
-      <RsvpControls meetup={meetup} resource={resource} inlineReply={inlineReply} />
-      {!meetup.confirmedStart && <ScheduleFit fits={meetup.proposalFitsSchedule} />}
+      <RsvpControls meetup={meetup} resource={resource} viewerId={memberId} inlineReply={inlineReply} />
+      {!meetup.confirmedStart && (meetup.seriesId || meetup.organizerId !== memberId) && <ScheduleFit fits={meetup.proposalFitsSchedule} />}
     </>}
   </li>;
 }
@@ -444,10 +448,12 @@ function ScopeFields({ scope, setScope, disabled }: { scope: SeriesScope; setSco
   </fieldset>;
 }
 
-function SeriesDates({ data, zone, future = false }: { data: SeriesPreview; zone: string; future?: boolean }) {
+function SeriesDates({ data, zone, future = false, frequency = 'weekly' }: {
+  data: SeriesPreview; zone: string; future?: boolean; frequency?: SeriesFrequency;
+}) {
   const canceled = data.dates.filter(date => date.canceled).length;
   return <>
-    {future && <p className="font-semibold">{data.dates.length} upcoming {data.dates.length === 1 ? 'date' : 'dates'} and future weekly meetups</p>}
+    {future && <p className="font-semibold">{data.dates.length} upcoming {data.dates.length === 1 ? 'date' : 'dates'} and future {frequency} meetups</p>}
     {data.customized && <p className="hint">Some dates have individual changes. Review the affected dates before continuing.</p>}
     <ul className="divide-y divide-border text-sm">
       {data.dates.map((date, index) => <li key={date.id ?? index} className="grid gap-1 py-2">
@@ -479,20 +485,16 @@ function SeriesReview({ children, title }: { children: ReactNode; title: string 
   </section>;
 }
 
-function SeriesAcknowledgments({ needsAvailability, available, setAvailable, dst, setDst, disabled }: {
-  needsAvailability: boolean; available: boolean; setAvailable: (checked: boolean) => void;
+function SeriesAcknowledgments({ dst, setDst, disabled, frequency = 'weekly' }: {
+  frequency?: SeriesFrequency;
   dst: boolean; setDst: (checked: boolean) => void; disabled: boolean;
 }) {
   return <fieldset className="grid min-w-0 gap-2" disabled={disabled}>
-    <legend className="sr-only">Weekly date acknowledgments</legend>
+    <legend className="sr-only">{frequencyLabel(frequency)} date acknowledgments</legend>
     <label className="flex items-start gap-2">
       <input type="checkbox" className="mt-1" checked={dst} onChange={event => setDst(event.target.checked)} />
-      <span>I understand how weekly dates handle clock changes. Skipped times move forward and repeated times use the earlier time.</span>
+      <span>I understand how {frequency} dates handle clock changes. Skipped times move forward and repeated times use the earlier time.</span>
     </label>
-    {needsAvailability && <label className="flex items-start gap-2">
-      <input type="checkbox" className="mt-1" checked={available} onChange={event => setAvailable(event.target.checked)} />
-      <span>I’m available for these dates. Keep my saved availability as is.</span>
-    </label>}
   </fieldset>;
 }
 
@@ -573,18 +575,18 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
   const formElement = useRef<HTMLFormElement>(null);
   const choiceTrigger = useRef<HTMLElement | null>(null);
   const creationKeys = useRef(new Map<string, string>());
-  const [weekly, setWeekly] = useState(false);
+  const [repeat, setRepeat] = useState<'none' | SeriesFrequency>('none');
+  const frequency = repeat === 'none' ? undefined : repeat;
   const [ends, setEnds] = useState<'never' | 'date'>('never');
   const [endDate, setEndDate] = useState('');
   const [choice, setChoice] = useState<ScheduleChoice>();
   const [duplicate, setDuplicate] = useState(false);
   const [dst, setDst] = useState(false);
-  const [available, setAvailable] = useState(false);
   const settings = {
     startDate: form.date.get(), endDate: form.date.get(),
     durationMinutes: Number(form.durationMinutes.get()), planningTimeZone,
   };
-  const recurrence = { endDate: ends === 'date' ? endDate : null };
+  const recurrence = { frequency, endDate: ends === 'date' ? endDate : null };
   const values = form.get({ noproxy: true });
   const draft = {
     title: values.title.trim(), description: values.description.trim() || null, meetupType: values.meetupType,
@@ -594,9 +596,8 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
     ...settings,
   };
   const preview = useTimeOptions<SeriesPreview>('/meetups/series-preview', api,
-    weekly && choice ? { ...draft, ...choice, recurrence } : null);
-  const needsAvailability = Boolean(preview.data?.dates.some(date => !date.organizerFits));
-  const editing = weekly || action.pending || JSON.stringify(values) !== JSON.stringify(initial);
+    frequency && choice ? { ...draft, ...choice, recurrence } : null);
+  const editing = Boolean(frequency) || action.pending || JSON.stringify(values) !== JSON.stringify(initial);
 
   function create(selection: ScheduleChoice, acknowledgeDuplicate = false) {
     if (idea?.disabled) return;
@@ -604,8 +605,8 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
       const details = { ...draft, ...selection, ...(idea && { sourceIdeaId: idea.id }),
         ...(acknowledgeDuplicate && { acknowledgeDuplicate: true }) };
       let body: object = details;
-      if (weekly) {
-        const request = { ...details, ...(available && { acknowledgeAvailability: true }),
+      if (frequency) {
+        const request = { ...details,
           recurrence: { ...recurrence, acknowledgeDst: dst } };
         const draftKey = JSON.stringify(request);
         const key = creationKeys.current.get(draftKey) ?? newClientId();
@@ -618,12 +619,12 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
           showSaveSuccess('Meetup created from idea.');
           navigate(`/meetups/${id}`, { replace: true });
         } else {
-          if (seriesId) showSaveSuccess('Weekly meetups proposed.');
-          navigate(seriesId ? seriesPath(seriesId) : '/meetups', { replace: true, state: { proposedId: id, weekly: Boolean(seriesId) } });
+          if (seriesId) showSaveSuccess(`${frequencyLabel(frequency)} meetups proposed.`);
+          navigate(seriesId ? seriesPath(seriesId) : '/meetups', { replace: true, state: { proposedId: id, recurring: Boolean(seriesId) } });
         }
       } catch (error) {
         if (requestError(error).code === 'meetup-duplicate') {
-          if (weekly) preview.refresh();
+          if (frequency) preview.refresh();
           else setChoice(selection);
         }
         idea?.refresh();
@@ -635,14 +636,13 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
   function review(selection: ScheduleChoice) {
     if (idea?.disabled || !formElement.current?.reportValidity()) return;
     choiceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (weekly) setChoice(selection);
+    if (frequency) setChoice(selection);
     else create(selection);
   }
 
   function resetChoice() {
     setChoice(undefined);
     setDst(false);
-    setAvailable(false);
     setDuplicate(false);
     action.clear();
     requestAnimationFrame(() => choiceTrigger.current?.focus());
@@ -662,42 +662,43 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
         data-release-editing={editing || undefined}>
         <fieldset className="grid min-w-0 gap-4" disabled={idea?.disabled}>
           <MeetupFields form={form} disabled={action.pending || Boolean(choice)} />
-          {!idea && <div className={`grid gap-3${weekly ? ' sm:grid-cols-2' : ''}`}>
-            <Field as="select" label="Repeat" value={weekly ? 'weekly' : 'none'} disabled={action.pending || Boolean(choice)}
-              onChange={event => setWeekly(event.target.value === 'weekly')}>
+          {!idea && <div className={`grid gap-3${frequency ? ' sm:grid-cols-2' : ''}`}>
+            <Field as="select" label="Repeat" value={repeat} disabled={action.pending || Boolean(choice)}
+              onChange={event => setRepeat(event.target.value as typeof repeat)}>
               <option value="none">Does not repeat</option>
               <option value="weekly">Weekly</option>
+              <option value="daily">Daily</option>
             </Field>
-            {weekly && <Field as="select" label="Ends" value={ends} disabled={action.pending || Boolean(choice)}
+            {frequency && <Field as="select" label="Ends" value={ends} disabled={action.pending || Boolean(choice)}
               onChange={event => setEnds(event.target.value === 'date' ? 'date' : 'never')}>
               <option value="never">Never</option>
               <option value="date">On date</option>
             </Field>}
-            {weekly && ends === 'date' && <Field label="Series end date" type="date" required value={endDate}
+            {frequency && ends === 'date' && <Field label="Series end date" type="date" required value={endDate}
               disabled={action.pending || Boolean(choice)} onChange={event => setEndDate(event.target.value)} />}
           </div>}
-          {weekly && <p className="hint">Dates appear eight weeks ahead. Reply and confirm separately for each date. The crew gets one invitation.</p>}
+          {frequency && <p className="hint">Dates appear eight weeks ahead. Reply and confirm separately for each date. The crew gets one invitation.</p>}
           <div className={choice ? 'hidden' : 'contents'}>
-            <TimeChooser api={api} path="/meetups/time-options" settings={settings} action={action} onPropose={review} weeklyRule={weekly} />
+            <TimeChooser api={api} path="/meetups/time-options" settings={settings} action={action} onPropose={review} seriesFrequency={frequency} />
           </div>
-          {weekly && choice && <SeriesReview title="Review weekly dates">
-            <p className="font-semibold">Every {new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: planningTimeZone })
+          {frequency && choice && <SeriesReview title={`Review ${frequency} dates`}>
+            <p className="font-semibold">Every {frequency === 'daily' ? 'day' : new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: planningTimeZone })
               .format(new Date(choice.start))} at {seriesClock(choice.start, planningTimeZone)} · {planningTimeZone}</p>
             <p className="hint">{recurrence.endDate ? `Ends ${dateRange(recurrence.endDate, recurrence.endDate)}` : 'No end date'}</p>
             {preview.data && <SeriesDates data={preview.data} zone={planningTimeZone} />}
             {preview.error && <RequestError onRetry={preview.refresh} pending={preview.refreshing}>{preview.error}</RequestError>}
-            <p className="hint">Later dates follow this weekly rule even if your saved availability changes.</p>
-            <SeriesAcknowledgments needsAvailability={needsAvailability} available={available} setAvailable={setAvailable}
+            <p className="hint">Later dates follow this {frequency} rule even if your saved availability changes.</p>
+            <SeriesAcknowledgments frequency={frequency}
               dst={dst} setDst={setDst} disabled={action.pending || preview.refreshing} />
             {preview.data?.duplicate && <DuplicateAcknowledgment checked={duplicate} setChecked={setDuplicate} disabled={action.pending || preview.refreshing} />}
             <div className="flex flex-wrap gap-2">
               <Button variant="quiet" disabled={action.pending} onClick={resetChoice}>Change dates or time</Button>
               <Button disabled={action.pending || preview.refreshing || Boolean(preview.error) || !preview.data || !dst
-                || (needsAvailability && !available) || (Boolean(preview.data?.duplicate) && !duplicate)}
-                pending={action.pending || preview.refreshing} onClick={() => create(choice, duplicate)}>Propose weekly meetups</Button>
+                || (Boolean(preview.data?.duplicate) && !duplicate)}
+                pending={action.pending || preview.refreshing} onClick={() => create(choice, duplicate)}>Propose {frequency} meetups</Button>
             </div>
           </SeriesReview>}
-          {!weekly && choice && <SeriesReview title="Review duplicate meetup">
+          {!frequency && choice && <SeriesReview title="Review duplicate meetup">
             <DuplicateAcknowledgment checked={duplicate} setChecked={setDuplicate} disabled={action.pending} />
             <div className="flex flex-wrap gap-2">
               <Button variant="quiet" disabled={action.pending} onClick={resetChoice}>Choose another time</Button>
@@ -805,7 +806,7 @@ function MeetupPage({ id }: { id?: string }) {
   }, [detail.refresh, welcome.refresh, photos.refresh]);
   useMeetupEvents(refresh, member.id, meetup?.seriesId ? undefined : id);
   const resource = { ...detail, path, refresh };
-  const replyResource = meetup && canReplyToMeetup(meetup, member.id, now) ? resource : undefined;
+  const replyResource = meetup && canReplyToMeetup(meetup, now) ? resource : undefined;
 
   useEffect(() => {
     if (confirmed && (started || completed)) welcome.refresh();
@@ -829,7 +830,7 @@ function MeetupPage({ id }: { id?: string }) {
         if (requestError(error).status === 409) refresh();
         throw error;
       }
-      if (meetup.seriesId) showSaveSuccess(choice.scope === 'future' ? 'Weekly schedule saved.' : 'Meetup time proposed.');
+      if (meetup.seriesId) showSaveSuccess(choice.scope === 'future' ? `${frequencyLabel(meetup.seriesFrequency)} schedule saved.` : 'Meetup time proposed.');
       navigate(meetup.seriesId ? seriesPath(meetup.seriesId) : '/meetups', { replace: true, state: { proposedId: meetup.id } });
     });
   }
@@ -882,7 +883,7 @@ function MeetupPage({ id }: { id?: string }) {
           <span className="fact">{meetupTypeLabels[meetup.meetupType]}</span>
           <span className="fact">{durationLabel(meetup.durationMinutes)} together</span>
           <span className="fact">{meetup.organizerName} is organizing</span>
-          {meetup.seriesId && <Link className="fact" to={seriesPath(meetup.seriesId)}>Weekly series</Link>}
+          {meetup.seriesId && <Link className="fact" to={seriesPath(meetup.seriesId)}>{frequencyLabel(meetup.seriesFrequency)} series</Link>}
         </div>
         {meetup.seriesAdjusted && <p className="hint mt-2">Time adjusted for a clock change in {meetup.planningTimeZone}.</p>}
         {!confirmed && meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
@@ -908,7 +909,7 @@ function MeetupPage({ id }: { id?: string }) {
         : isOrganizer
           ? <OrganizerMeetup key={JSON.stringify([meetup.startDate, meetup.endDate, meetup.durationMinutes, meetup.meetupType])}
               path={path} meetup={meetup} action={update} confirming={update.pending && confirming} choosingReplacement={choosingReplacement}
-              api={api} refresh={refresh} seriesStarted={seriesStarted} onPropose={proposeTime} onConfirm={confirmTime} />
+              api={api} refresh={refresh} seriesStarted={seriesStarted} replyResource={replyResource} onPropose={proposeTime} onConfirm={confirmTime} />
           : <InviteeMeetup meetup={meetup} replyResource={replyResource} shareTools={shareTools} />}
       {!confirmed && <div className="mt-3">
         <div className="flex">
@@ -1044,7 +1045,7 @@ function CancelSeriesMeetup({ api, meetup, path, refresh, isOrganizer, onClose }
           if (requestError(problem).status === 409) refresh();
           throw problem;
         }
-        showSaveSuccess(scope === 'future' ? 'Weekly meetups stopped.' : 'Meetup canceled.');
+        showSaveSuccess(scope === 'future' ? `${frequencyLabel(meetup.seriesFrequency)} meetups stopped.` : 'Meetup canceled.');
         navigate(seriesPath(meetup.seriesId!), { replace: true });
       });
     }}>
@@ -1052,7 +1053,7 @@ function CancelSeriesMeetup({ api, meetup, path, refresh, isOrganizer, onClose }
       <p className="subtitle">{scope === 'future'
         ? 'Permanently remove the affected dates and their replies and stop this series from repeating from here.'
         : 'Permanently remove this meetup and its replies.'}</p>
-      {preview.data && <SeriesDates data={preview.data} zone={meetup.planningTimeZone} future={scope === 'future'} />}
+      {preview.data && <SeriesDates data={preview.data} zone={meetup.planningTimeZone} frequency={meetup.seriesFrequency} future={scope === 'future'} />}
       {preview.error && <SeriesPreviewError preview={preview} refreshMeetup={refresh} />}
       {!isOrganizer && <ModerationReason inputRef={reason} />}
       <div className="dialog-actions mt-0">
@@ -1143,7 +1144,7 @@ function EditMeetup({ api, meetup, path, refresh, completed, onClose }: {
         throw problem;
       }
       dialog.current?.close();
-      showSaveSuccess(future ? 'Weekly meetups saved.' : 'Meetup saved.');
+      showSaveSuccess(future ? `${frequencyLabel(meetup.seriesFrequency)} meetups saved.` : 'Meetup saved.');
       if (meetup.seriesId && preview.data?.dates.some(date => date.id === meetup.id && date.canceled)) {
         navigate(seriesPath(meetup.seriesId), { replace: true });
       } else refresh();
@@ -1155,16 +1156,16 @@ function EditMeetup({ api, meetup, path, refresh, completed, onClose }: {
     <h2 id="edit-meetup-title">Edit meetup</h2>
     <form className="mt-4 grid gap-4" onSubmit={submit}>
       {meetup.series && <>
-        <p><span className="fact">Weekly series</span></p>
+        <p><span className="fact">{frequencyLabel(meetup.seriesFrequency)} series</span></p>
         <ScopeFields scope={scope} setScope={value => {
           setScope(value);
           form.meetupType.set(original.meetupType);
           action.clear();
         }} disabled={action.pending} />
-        {preview.data && <SeriesDates data={preview.data} zone={meetup.planningTimeZone} future={future} />}
+        {preview.data && <SeriesDates data={preview.data} zone={meetup.planningTimeZone} frequency={meetup.seriesFrequency} future={future} />}
         {preview.error && <SeriesPreviewError preview={preview} refreshMeetup={refresh} />}
       </>}
-      {stale && <p className="note" role="alert">This weekly series changed. Close and reopen this dialog to review the latest details.</p>}
+      {stale && <p className="note" role="alert">This {meetup.seriesFrequency ?? 'weekly'} series changed. Close and reopen this dialog to review the latest details.</p>}
       <MeetupFields form={form} disabled={action.pending} scheduled={scheduled} future={future} />
       {future && !meetup.series?.stopped && <>
         <Field as="select" label="Ends" value={ending.mode} disabled={action.pending} onChange={event =>
@@ -1191,9 +1192,9 @@ function EditMeetup({ api, meetup, path, refresh, completed, onClose }: {
   </dialog>;
 }
 
-function OrganizerMeetup({ path, meetup, action, confirming, choosingReplacement, api, refresh, seriesStarted, onPropose, onConfirm }: {
+function OrganizerMeetup({ path, meetup, action, confirming, choosingReplacement, api, refresh, seriesStarted, replyResource, onPropose, onConfirm }: {
   path: string; meetup: MeetupDetails; action: MeetupAction; confirming: boolean; choosingReplacement: State<boolean>; api: ApiRequest;
-  refresh: () => void; seriesStarted: boolean;
+  refresh: () => void; seriesStarted: boolean; replyResource?: MeetupResource;
   onPropose: (choice: ScheduleChoice, settings: ScheduleSettings) => void;
   onConfirm: (location: { meetingSpot?: string | null; meetingAddress?: string | null }) => void;
 }) {
@@ -1218,6 +1219,7 @@ function OrganizerMeetup({ path, meetup, action, confirming, choosingReplacement
         <p className="eyebrow">Proposed time</p>
         <MeetupTime start={meetup.proposedStart} end={meetupEnd(meetup.proposedStart, meetup.durationMinutes)} />
       </div>
+      {replyResource && <DetailRsvp meetup={meetup} resource={replyResource} />}
       {!seriesStarted && <div className="mt-4 flex flex-wrap gap-2">
         {!showChooser && <Button variant="quiet" onClick={() => choosingReplacement.set(true)}>Propose another time</Button>}
         <ConfirmAction title="Confirm this time" variant="primary" action={action} pending={confirming}
@@ -1266,9 +1268,10 @@ function InviteeMeetup({ meetup, replyResource, shareTools }: {
 }
 
 function DetailRsvp({ meetup, resource }: { meetup: MeetupSummary; resource: MeetupResource }) {
+  const { member } = useOutletContext<AppContext>();
   return <div className="mt-4 border-t border-border pt-4">
     <h3 id="rsvp-question">Can you make it?</h3>
-    <RsvpControls meetup={meetup} resource={resource} />
+    <RsvpControls meetup={meetup} resource={resource} viewerId={member.id} />
   </div>;
 }
 
@@ -1304,8 +1307,8 @@ export function RsvpTotals({ title, tally }: { title: string; tally: RsvpCounts 
   </div>;
 }
 
-export function RsvpControls({ meetup, resource: { refresh, refreshing, error }, inlineReply, compact = Boolean(inlineReply), pending, onSaved, tally }: {
-  meetup: MeetupSummary; resource: MeetupResource; inlineReply?: InlineReply; compact?: boolean;
+export function RsvpControls({ meetup, resource: { refresh, refreshing, error }, viewerId, inlineReply, compact = Boolean(inlineReply), pending, onSaved, tally }: {
+  meetup: MeetupSummary; resource: MeetupResource; viewerId: number; inlineReply?: InlineReply; compact?: boolean;
   pending?: State<boolean | undefined>; onSaved?: (answer: Rsvp | null) => void; tally?: RsvpCounts;
 }) {
   const { api, showSaveSuccess } = useOutletContext<AppContext>();
@@ -1335,6 +1338,8 @@ export function RsvpControls({ meetup, resource: { refresh, refreshing, error },
 
   function respond(choice: Rsvp) {
     if (blocked || pending?.get()) return;
+    const toggles = meetup.seriesId || meetup.organizerId !== viewerId;
+    if (!toggles && meetup.rsvp === choice) return;
     const answer = meetup.rsvp === choice ? null : choice;
     pending?.set(true);
     void action.run(async () => {
@@ -1414,7 +1419,7 @@ function OrganizerTimeChooser({ meetup, path, api, action, refresh, onPropose, o
     <div className={choice ? 'hidden' : 'contents'}>
       <TimeChooser api={api} path={`${path}/time-options`} settings={settings} action={action}
         proposalVersion={meetup.proposalVersion} currentStart={scope === 'future' ? undefined : currentStart}
-        currentDuration={meetup.durationMinutes} weeklyRule={scope === 'future'}
+        currentDuration={meetup.durationMinutes} availabilityOptional={Boolean(meetup.seriesId)} seriesFrequency={scope === 'future' ? meetup.seriesFrequency ?? 'weekly' : undefined}
         onPropose={selection => {
           if (!meetup.series) return onPropose(selection, settings);
           choiceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -1437,32 +1442,24 @@ function SeriesRescheduleReview({ api, path, meetup, scope, choice, settings, ac
   onPropose: (choice: ScheduleChoice, settings: ScheduleSettings) => void;
 }) {
   const [dst, setDst] = useState(false);
-  const [available, setAvailable] = useState(false);
   const future = scope === 'future';
+  const frequency = meetup.seriesFrequency ?? 'weekly';
   const preview = useTimeOptions<SeriesPreview>(`${path}/series-preview`, api, {
     operation: 'reschedule', ...settings, ...choice, ...seriesFields(meetup, scope),
   });
-  const needsAvailability = Boolean(preview.data?.dates.some(date => date.organizerFits === false
-    && (date.id !== meetup.id || !choice.acknowledgeAvailability)));
   return <SeriesReview title="Review date and reply changes">
-    {preview.data && <SeriesDates data={preview.data} zone={meetup.planningTimeZone} future={future} />}
+    {preview.data && <SeriesDates data={preview.data} zone={meetup.planningTimeZone} frequency={meetup.seriesFrequency} future={future} />}
     {preview.error && <SeriesPreviewError preview={preview} refreshMeetup={refresh} />}
     {future && <>
-      <p className="hint">Later dates follow this weekly rule even if your saved availability changes.</p>
-      <SeriesAcknowledgments needsAvailability={needsAvailability} available={available} setAvailable={setAvailable}
+      <p className="hint">Later dates follow this {frequency} rule even if your saved availability changes.</p>
+      <SeriesAcknowledgments frequency={frequency}
         dst={dst} setDst={setDst} disabled={action.pending || preview.refreshing} />
     </>}
-    {!future && needsAvailability && <label className="flex items-start gap-2">
-      <input type="checkbox" className="mt-1" checked={available} disabled={action.pending || preview.refreshing}
-        onChange={event => setAvailable(event.target.checked)} />
-      <span>I’m available for this meetup. Keep my saved free time as is.</span>
-    </label>}
     <div className="flex flex-wrap gap-2">
       <Button variant="quiet" disabled={action.pending} onClick={onBack}>Choose another time</Button>
-      <Button disabled={action.pending || preview.refreshing || Boolean(preview.error) || !preview.data || (future && !dst)
-        || (needsAvailability && !available)} pending={action.pending || preview.refreshing} onClick={() => onPropose({
-          ...choice, scope, acknowledgeDst: dst, ...(available && { acknowledgeAvailability: true }),
-        }, settings)}>{future ? 'Propose new weekly times' : 'Propose new time'}</Button>
+      <Button disabled={action.pending || preview.refreshing || Boolean(preview.error) || !preview.data || (future && !dst)} pending={action.pending || preview.refreshing} onClick={() => onPropose({
+          ...choice, scope, acknowledgeDst: dst,
+        }, settings)}>{future ? `Propose new ${frequency} times` : 'Propose new time'}</Button>
     </div>
   </SeriesReview>;
 }
@@ -1470,12 +1467,12 @@ function SeriesRescheduleReview({ api, path, meetup, scope, choice, settings, ac
 type TimeChooserProps = {
   api: ApiRequest; path: string; settings: ScheduleSettings; action: MeetupAction;
   onPropose: (choice: ScheduleChoice) => void; currentStart?: string | null; currentDuration?: number;
-  proposalVersion?: number; weeklyRule?: boolean;
+  proposalVersion?: number; seriesFrequency?: SeriesFrequency; availabilityOptional?: boolean;
 };
 
 const timeTabs = ['Suggested times', 'Choose a time'] as const;
 
-function TimeChooser({ api, path, settings, action, onPropose, currentStart, currentDuration, proposalVersion, weeklyRule }: TimeChooserProps) {
+function TimeChooser({ api, path, settings, action, onPropose, currentStart, currentDuration, proposalVersion, seriesFrequency, availabilityOptional = Boolean(seriesFrequency) }: TimeChooserProps) {
   const [tab, selectTab] = useState(0);
   const [pendingChoice, setPendingChoice] = useState<ScheduleChoice>();
   const group = useRef<HTMLDivElement>(null);
@@ -1514,7 +1511,7 @@ function TimeChooser({ api, path, settings, action, onPropose, currentStart, cur
     <div role="tabpanel" id={`${id}-panel-1`} aria-labelledby={`${id}-tab-1`} hidden={tab !== 1} tabIndex={0}>
       {tab === 1 && <ExactTime path={path} api={api} body={body} action={action}
         currentStart={currentStart} currentDuration={currentDuration} onPropose={propose}
-        hasSettings={hasSettings} weeklyRule={weeklyRule} pendingStart={pendingChoice?.nearby ? undefined : pendingChoice?.start} />}
+        hasSettings={hasSettings} seriesFrequency={seriesFrequency} availabilityOptional={availabilityOptional} pendingStart={pendingChoice?.nearby ? undefined : pendingChoice?.start} />}
     </div>
   </>;
 }
@@ -1554,7 +1551,7 @@ function SuggestedTimes({ path, api, body, action, currentStart, onPropose, pend
   </>;
 }
 
-function ExactTime({ path, api, body, hasSettings, currentStart, currentDuration, action, onPropose, pendingStart, weeklyRule }: Pick<TimeChooserProps, 'onPropose' | 'action' | 'weeklyRule'> & {
+function ExactTime({ path, api, body, hasSettings, currentStart, currentDuration, action, onPropose, pendingStart, seriesFrequency, availabilityOptional }: Pick<TimeChooserProps, 'onPropose' | 'action' | 'seriesFrequency' | 'availabilityOptional'> & {
   path: string; api: ApiRequest; body: OptionsBody; hasSettings: boolean; currentStart?: string | null; currentDuration?: number; pendingStart?: string;
 }) {
   const { startDate, endDate, durationMinutes, planningTimeZone } = body;
@@ -1563,15 +1560,15 @@ function ExactTime({ path, api, body, hasSettings, currentStart, currentDuration
   const [occurrence, setOccurrence] = useState('');
   const chosenDate = date >= startDate && date <= endDate ? date : startDate;
   const instants = hasSettings && time ? zonedInstants(chosenDate, time, planningTimeZone) : [];
-  const start = !weeklyRule && instants.length > 1 ? instants.find(instant => instant === occurrence) : instants[0];
+  const start = !seriesFrequency && instants.length > 1 ? instants.find(instant => instant === occurrence) : instants[0];
   const unchanged = start && start === currentStart && durationMinutes === currentDuration;
   const preview = start && !unchanged ? { ...body, start } : null;
   return <div className="grid gap-3" data-release-editing={Boolean(time) || undefined}>
     {startDate !== endDate && <Field label="Start date" type="date" min={startDate} max={endDate}
       value={chosenDate} disabled={action.pending} onChange={event => setDate(event.target.value)} />}
     <Field label="Start time" type="time" value={time} onChange={event => setTime(event.target.value)} disabled={action.pending} />
-    {instants.length > 1 && weeklyRule && <p className="hint">This time occurs twice when the clocks change. Weekly meetups use the earlier time.</p>}
-    {instants.length > 1 && !weeklyRule && <Field as="select" label="Time occurrence" value={start ?? ''} disabled={action.pending}
+    {instants.length > 1 && seriesFrequency && <p className="hint">This time occurs twice when the clocks change. {frequencyLabel(seriesFrequency)} meetups use the earlier time.</p>}
+    {instants.length > 1 && !seriesFrequency && <Field as="select" label="Time occurrence" value={start ?? ''} disabled={action.pending}
       onChange={event => setOccurrence(event.target.value)} hint="This time occurs twice when the clocks change.">
       <option value="">Choose an occurrence</option>
       {instants.map((instant, index) => <option value={instant} key={instant}>
@@ -1584,11 +1581,11 @@ function ExactTime({ path, api, body, hasSettings, currentStart, currentDuration
     {unchanged && <p className="hint" role="status">This time is already scheduled.</p>}
     {!hasSettings && <p className="hint">Enter a meetup date and duration to check the time.</p>}
     <ExactPreview path={path} api={api} preview={preview} duration={durationMinutes} proposing={Boolean(preview && action.pending && pendingStart === preview.start)}
-      action={action} onPropose={onPropose} />
+      action={action} onPropose={onPropose} availabilityOptional={availabilityOptional} />
   </div>;
 }
 
-function ExactPreview({ path, api, preview, duration, action, onPropose, proposing }: Pick<TimeChooserProps, 'onPropose' | 'action'> & {
+function ExactPreview({ path, api, preview, duration, action, onPropose, proposing, availabilityOptional }: Pick<TimeChooserProps, 'onPropose' | 'action' | 'availabilityOptional'> & {
   path: string; api: ApiRequest; preview: (OptionsBody & { start: string }) | null; duration: number; proposing: boolean;
 }) {
   const { data, error, refresh, refreshing } = useTimeOptions<TimePreview>(path, api, preview);
@@ -1596,7 +1593,7 @@ function ExactPreview({ path, api, preview, duration, action, onPropose, proposi
   const [acknowledgement, setAcknowledgement] = useState({ key: previewKey, checked: false });
   if (acknowledgement.key !== previewKey) setAcknowledgement({ key: previewKey, checked: false });
   const acknowledged = acknowledgement.key === previewKey && acknowledgement.checked;
-  const ready = preview && !refreshing && !error && data && (data.organizerFits || acknowledged);
+  const ready = preview && !refreshing && !error && data && (availabilityOptional || data.organizerFits || acknowledged);
   const shownPreview = useRef(preview);
   if (data && !refreshing) shownPreview.current = preview;
   const shown = shownPreview.current;
@@ -1613,13 +1610,13 @@ function ExactPreview({ path, api, preview, duration, action, onPropose, proposi
         : 'Your saved availability doesn’t cover the full meetup.'}</p>
       {data.impact && <ScheduleChanges impact={data.impact} />}
     </div>}
-    {data && !error && !data.organizerFits && <label className="flex items-start gap-2">
+    {data && !error && !availabilityOptional && !data.organizerFits && <label className="flex items-start gap-2">
       <input type="checkbox" className="mt-1" checked={acknowledged} disabled={action.pending || refreshing}
         onChange={event => setAcknowledgement({ key: previewKey, checked: event.target.checked })} />
       <span>I’m available for this meetup. Keep my saved free time as is.</span>
     </label>}
     <Button className="w-full" disabled={!ready || action.pending} pending={Boolean(data && !error && refreshing) || proposing} onClick={() => {
-      if (ready) onPropose({ start: preview.start, ...(!data.organizerFits && { acknowledgeAvailability: true }) });
+      if (ready) onPropose({ start: preview.start, ...(!availabilityOptional && !data.organizerFits && { acknowledgeAvailability: true }) });
     }}>Propose this time</Button>
   </>;
 }

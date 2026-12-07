@@ -1423,6 +1423,41 @@ export class MeetupLocationAddress1760000000042 implements MigrationInterface {
   }
 }
 
+export class MeetupSeriesFrequency1760000000044 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`ALTER TABLE meetup_series ADD COLUMN frequency TEXT NOT NULL DEFAULT 'weekly'
+      CHECK (frequency IN ('daily', 'weekly'))`);
+    // Previously organizers received recurring reminders automatically.
+    await db.query(`DELETE FROM push_jobs WHERE category = 'reminder' AND EXISTS (
+      SELECT 1 FROM meetups m WHERE m.series_id IS NOT NULL AND push_jobs.member_id = m.organizer_id
+        AND push_jobs.tag = 'meetup-' || m.id
+        AND NOT EXISTS (SELECT 1 FROM meetup_rsvps r WHERE r.meetup_id = m.id AND r.member_id = m.organizer_id
+          AND r.proposal_version = m.proposal_version AND r.answer IN ('yes', 'maybe'))
+    )`);
+
+    const recurringOrganizerWithoutYes = `m.series_id IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM meetup_rsvps r WHERE r.meetup_id = m.id AND r.member_id = m.organizer_id
+        AND r.proposal_version = m.proposal_version AND r.answer = 'yes'
+    )`;
+    await db.query(`DELETE FROM meetup_welcome_volunteers WHERE EXISTS (
+      SELECT 1 FROM meetups m WHERE m.id = meetup_welcome_volunteers.meetup_id
+        AND m.organizer_id = meetup_welcome_volunteers.member_id AND ${recurringOrganizerWithoutYes}
+    )`);
+    const staleWelcomeRequests = `SELECT request.id FROM meetup_welcome_requests request
+      WHERE request.status IN ('pending', 'accepted') AND EXISTS (
+        SELECT 1 FROM meetups m WHERE m.id = request.meetup_id
+          AND m.organizer_id IN (request.requester_id, request.buddy_id) AND ${recurringOrganizerWithoutYes}
+      )`;
+    await db.query(`DELETE FROM push_jobs WHERE category = 'confirmed'
+      AND tag IN (SELECT 'meetup-welcome-request-' || id FROM (${staleWelcomeRequests}))`);
+    await db.query(`UPDATE meetup_welcome_requests SET status = 'unavailable' WHERE id IN (${staleWelcomeRequests})`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE meetup_series DROP COLUMN frequency');
+  }
+}
+
 export class MemberGoogleIdentity1760000000043 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query('ALTER TABLE members ADD COLUMN google_sub TEXT');

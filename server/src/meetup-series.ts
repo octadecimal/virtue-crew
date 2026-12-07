@@ -9,6 +9,10 @@ export const seriesDate = (wall: number) => new Date(wall).toISOString().slice(0
 export const seriesWallTime = (start: number, zone: string) =>
   wallMinute(start, zone) + ((start % minute + minute) % minute);
 
+export type SeriesFrequency = 'daily' | 'weekly';
+
+const seriesInterval = (frequency: SeriesFrequency) => frequency === 'daily' ? day : week;
+
 export interface MeetupSeries {
   id: number;
   organizer_id: number;
@@ -23,6 +27,7 @@ export interface MeetupSeries {
   meeting_address: string | null;
   planning_time_zone: string;
   duration_minutes: number;
+  frequency: SeriesFrequency;
   first_date: string;
   anchor_wall: number;
   anchor_ordinal: number;
@@ -31,10 +36,10 @@ export interface MeetupSeries {
   stop_before_ordinal: number | null;
 }
 
-type SeriesRule = Pick<MeetupSeries, 'anchor_wall' | 'anchor_ordinal' | 'planning_time_zone' | 'duration_minutes' | 'end_date'>;
+type SeriesRule = Pick<MeetupSeries, 'frequency' | 'anchor_wall' | 'anchor_ordinal' | 'planning_time_zone' | 'duration_minutes' | 'end_date'>;
 
 export function seriesSlot(rule: SeriesRule, ordinal: number) {
-  const wall = rule.anchor_wall + (ordinal - rule.anchor_ordinal) * week;
+  const wall = rule.anchor_wall + (ordinal - rule.anchor_ordinal) * seriesInterval(rule.frequency);
   const date = seriesDate(wall);
   if (rule.end_date !== null && date > rule.end_date) return null;
   const zone = rule.planning_time_zone;
@@ -53,12 +58,13 @@ export function upcomingSlots(rule: GenerationRule, now: number) {
   const today = zonedDate(now, rule.planning_time_zone);
   const anchorDate = utcDate(seriesDate(rule.anchor_wall));
   const limit = seriesDate(Math.max(utcDate(rule.first_date), today) + horizon);
-  // Use local dates to jump over never-generated weeks without enumerating a backlog.
-  let ordinal = Math.max(rule.next_ordinal, rule.anchor_ordinal + Math.ceil((today - anchorDate) / week));
+  // Use local dates to jump past elapsed slots without enumerating a backlog.
+  const interval = seriesInterval(rule.frequency);
+  let ordinal = Math.max(rule.next_ordinal, rule.anchor_ordinal + Math.ceil((today - anchorDate) / interval));
   const slots: NonNullable<ReturnType<typeof seriesSlot>>[] = [];
   for (; rule.stop_before_ordinal === null || ordinal < rule.stop_before_ordinal; ordinal++) {
     // A re-anchor can put the original horizon well beyond the next eight weeks.
-    if (slots.length === 8) break;
+    if (slots.length === horizon / interval) break;
     const slot = seriesSlot(rule, ordinal);
     if (!slot || slot.date >= limit) break;
     if (slot.start > now) slots.push(slot);
@@ -70,7 +76,7 @@ export function isUngeneratedSlot(rule: GenerationRule, start: number) {
   if (rule.stop_before_ordinal !== null) return false;
   const localDay = zonedDate(start, rule.planning_time_zone);
   const anchorDay = utcDate(seriesDate(rule.anchor_wall));
-  const ordinal = rule.anchor_ordinal + Math.floor((localDay - anchorDay) / week);
+  const ordinal = rule.anchor_ordinal + Math.floor((localDay - anchorDay) / seriesInterval(rule.frequency));
   return ordinal >= rule.next_ordinal && seriesSlot(rule, ordinal)?.start === start;
 }
 
@@ -91,7 +97,7 @@ export async function materializeSeries(db: EntityManager, series: MeetupSeries,
   if (nextOrdinal > series.next_ordinal) {
     const [updated] = await db.query<{ id: number }[]>('UPDATE meetup_series SET next_ordinal = ? WHERE id = ? AND next_ordinal = ? RETURNING id',
       [nextOrdinal, series.id, series.next_ordinal]);
-    if (!updated) throw new Error('The weekly meetup cursor changed during generation.');
+    if (!updated) throw new Error('The meetup series cursor changed during generation.');
   }
   return ids;
 }
