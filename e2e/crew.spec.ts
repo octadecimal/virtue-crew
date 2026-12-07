@@ -2188,6 +2188,10 @@ app('daily roundup links empty groups to creation forms and keeps older history 
   const suggest = card.getByRole('link', { name: 'Suggest an activity' });
   await expect(card).toBeVisible();
   await expect(card).toHaveCount(1);
+  await expect(card.getByRole('region', { name: 'Happening today' })
+    .getByText('No plans on the morning list. Get the crew together.', { exact: true })).toBeVisible();
+  await expect(card.getByRole('region', { name: 'Activity ideas' })
+    .getByText('No activity idea in the spotlight today. What would you like to do together?', { exact: true })).toBeVisible();
   for (const link of [plan, suggest]) {
     expect((await controlSize(link)).height).toBeGreaterThanOrEqual(44);
   }

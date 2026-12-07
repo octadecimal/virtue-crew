@@ -41,9 +41,12 @@ export function ChatRoundup({ roundup, rowRef }: { roundup: DailyRoundup; rowRef
               </Link>
             </li>;
           })}
-        </ul> : <Link to="/meetups/new" className="chat-roundup-cta">
-          <CalendarPlus size={16} aria-hidden="true" /> Plan a meetup <ArrowRight size={15} className="ml-auto" aria-hidden="true" />
-        </Link>}
+        </ul> : <>
+          <p className="chat-roundup-empty">No plans on the morning list. Get the crew together.</p>
+          <Link to="/meetups/new" className="chat-roundup-cta">
+            <CalendarPlus size={16} aria-hidden="true" /> Plan a meetup <ArrowRight size={15} className="ml-auto" aria-hidden="true" />
+          </Link>
+        </>}
       </section>}
       {(today || idea) && <section className="chat-roundup-idea" aria-label="Activity ideas">
         <h3><Lightbulb size={14} aria-hidden="true" /> {idea ? 'Open idea · No date yet' : 'Activity ideas'}</h3>
@@ -53,9 +56,12 @@ export function ChatRoundup({ roundup, rowRef }: { roundup: DailyRoundup; rowRef
             <span className="chat-roundup-meta">{idea.interestCount} interested{idea.needsOrganizer && ' · Needs an organizer'}</span>
           </span>
           <ChevronRight size={15} className="text-muted" aria-hidden="true" />
-        </Link> : <Link to="/meetups/ideas/new" className="chat-roundup-cta">
-          <Plus size={16} aria-hidden="true" /> Suggest an activity <ArrowRight size={15} className="ml-auto" aria-hidden="true" />
-        </Link>}
+        </Link> : <>
+          <p className="chat-roundup-empty">No activity idea in the spotlight today. What would you like to do together?</p>
+          <Link to="/meetups/ideas/new" className="chat-roundup-cta">
+            <Plus size={16} aria-hidden="true" /> Suggest an activity <ArrowRight size={15} className="ml-auto" aria-hidden="true" />
+          </Link>
+        </>}
       </section>}
       <div className="chat-roundup-footer">
         <span>Morning roundup · <time dateTime={new Date(createdAt).toISOString()}>{pacificTime.format(createdAt)} Pacific</time></span>
