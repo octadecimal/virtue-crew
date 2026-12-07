@@ -1100,7 +1100,7 @@ test('Google only members can recover with a reset or delete using only a fresh 
     body: { username: updated.username, password: peerPassword } })).status, 204);
 });
 
-test('Google is optional and operator accounts cannot use it', async t => {
+test('Google is optional', async t => {
   const previous = process.env.GOOGLE_CLIENT_ID;
   delete process.env.GOOGLE_CLIENT_ID;
   t.after(() => { if (previous !== undefined) process.env.GOOGLE_CLIENT_ID = previous; });
@@ -1108,27 +1108,89 @@ test('Google is optional and operator accounts cannot use it', async t => {
   assert.deepEqual((await call('/auth/google/config')).data, { clientId: null });
   assert.equal((await call('/auth/google/challenge', { method: 'POST', headers: googleHeaders, body: { action: 'login' } })).status, 503);
   assert.equal((await call('/auth/login', { method: 'POST', body: adminCredentials })).status, 204);
+});
 
+test('Google root linking requires the operator password and login follows verifier rotation', async t => {
   const token = googleTokens(t);
   const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-google-root-'));
   const path = join(directory, 'test.sqlite');
   const verifierPath = join(directory, 'root.verifier');
-  await writeFile(verifierPath, await hashPassword(peerPassword));
-  const rootCall = await start(t, path, directory, verifierPath);
-  const root = await rootCall('/auth/login', { method: 'POST', body: { username: 'dylanh', password: peerPassword } });
-  assert.equal(root.status, 204);
-  const { data: member } = await rootCall('/me', { cookie: root.cookie });
-  assert.equal((await rootCall('/auth/google/challenge', { method: 'POST', headers: googleHeaders, cookie: root.cookie,
-    body: { action: 'link', memberId: member.id } })).status, 403);
-  const db = await openDatabase(path);
-  try {
-    await db.run(sql => sql.query('UPDATE members SET google_sub = ? WHERE id = ?', ['operator', member.id]));
-  } finally {
-    await db.onApplicationShutdown();
-  }
-  const login = await googleChallenge(rootCall, 'login');
-  assert.equal((await rootCall('/auth/google/login', { method: 'POST', headers: googleHeaders, cookie: login.cookie,
-    body: { credential: token(login.nonce, { sub: 'operator' }) } })).status, 401);
+  const root = { username: 'dylanh', password: 'test' };
+  const rotated = { ...root, password: 'rotated-test-password' };
+  await writeFile(verifierPath, await hashPassword(root.password));
+  const call = await start(t, path, directory, verifierPath);
+  const passwordLogin = (app: Call, body: typeof root) => app('/auth/login', { method: 'POST', body });
+  const googleLogin = (app: Call, challenge: Awaited<ReturnType<typeof googleChallenge>>) =>
+    app('/auth/google/login', { method: 'POST', headers: googleHeaders, cookie: challenge.cookie,
+      body: { credential: token(challenge.nonce) } });
+
+  const passwordSession = await passwordLogin(call, root);
+  assert.equal(passwordSession.status, 204);
+  const { data: member } = await call('/me', { cookie: passwordSession.cookie });
+  const memberId = member.id;
+  assert.equal(member.googleLinked, false);
+  assert.equal((await googleLogin(call, await googleChallenge(call, 'login'))).status, 401);
+
+  const link = () => googleChallenge(call, 'link', { memberId }, passwordSession.cookie);
+  const finish = (challenge: Awaited<ReturnType<typeof link>>, currentPassword: string) =>
+    call('/auth/google/link', { method: 'POST', headers: googleHeaders, cookie: challenge.cookie,
+      body: { memberId, credential: token(challenge.nonce), currentPassword } });
+  const wrong = await link();
+  assert.equal((await finish(wrong, 'incorrect')).status, 403);
+  assert.equal((await finish(wrong, root.password)).status, 401);
+  assert.equal((await call('/me', { cookie: passwordSession.cookie })).data.googleLinked, false);
+  const pendingLink = await link();
+  const acceptedLink = await link();
+  assert.notEqual(acceptedLink.browser, pendingLink.browser);
+  assert.equal((await finish(acceptedLink, root.password)).status, 204);
+
+  const googleSession = await googleLogin(call, await googleChallenge(call, 'login'));
+  assert.equal(googleSession.status, 204);
+  const { data: linked } = await call('/me', { cookie: googleSession.cookie });
+  assert.equal(linked.id, memberId);
+  assert.equal(linked.operatorManaged, true);
+  assert.equal(linked.isAdmin, true);
+  assert.equal(linked.googleLinked, true);
+  assert.equal(linked.hasPassword, true);
+  assert.equal((await call('/admin/database/scenarios', { cookie: googleSession.cookie })).status, 200);
+  assert.equal((await call('/auth/google/challenge', { method: 'POST', headers: googleHeaders, cookie: googleSession.cookie,
+    body: { action: 'delete', memberId } })).status, 403);
+  assert.equal((await call('/me', { method: 'DELETE', headers: googleHeaders, cookie: googleSession.cookie,
+    body: { memberId, credential: token(pendingLink.nonce) } })).status, 403);
+  assert.equal((await call('/admin/links', { method: 'POST', cookie: googleSession.cookie,
+    body: { kind: 'reset', memberId } })).status, 403);
+
+  await t.test('rotation revokes sessions and pending session-bound challenges', async sub => {
+    const pendingLogin = await googleChallenge(call, 'login', {}, googleSession.cookie);
+    await writeFile(verifierPath, await hashPassword(rotated.password));
+    const current = await start(sub, path, undefined, verifierPath);
+    for (const cookie of [passwordSession.cookie, googleSession.cookie]) {
+      assert.equal((await current('/me', { cookie })).status, 401);
+    }
+    assert.equal((await finish(pendingLink, root.password)).status, 401);
+    assert.equal((await googleLogin(current, pendingLogin)).status, 401);
+    const db = await openDatabase(path);
+    try {
+      const challenges = await db.run(sql => sql.query(
+        'SELECT 1 FROM google_challenges WHERE nonce_hash IN (?, ?)',
+        [tokenHash(pendingLink.nonce), tokenHash(pendingLogin.nonce)],
+      ));
+      assert.deepEqual(challenges, []);
+    } finally {
+      await db.onApplicationShutdown();
+    }
+    assert.equal((await googleLogin(call, await googleChallenge(call, 'login'))).status, 401);
+    assert.equal((await passwordLogin(current, root)).status, 401);
+    assert.equal((await passwordLogin(current, rotated)).status, 204);
+    const fresh = await googleLogin(current, await googleChallenge(current, 'login'));
+    assert.equal(fresh.status, 204);
+    assert.equal((await current('/me', { cookie: fresh.cookie })).data.id, memberId);
+    assert.equal((await call('/me', { cookie: fresh.cookie })).status, 401);
+
+    const unconfigured = await start(sub, path);
+    assert.equal((await googleLogin(unconfigured, await googleChallenge(unconfigured, 'login'))).status, 401);
+    assert.equal((await passwordLogin(unconfigured, rotated)).status, 401);
+  });
 });
 
 test('Home shows recent public activity and keeps attendance and personal plans private', async t => {
