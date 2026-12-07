@@ -4994,6 +4994,44 @@ for (const pngFallback of [false, true]) app(`chat uploads preserve transparency
   }
 });
 
+app('a touch hold on a chat photo opens message actions and a tap opens the photo', async ({ app, appBrowser }) => {
+  await using mobile = await appBrowser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const { origin } = app;
+  await expect(await mobile.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const photo = await readFile(join(__dirname, '../client/public/icons/virtue-crew-starburst-32.png'));
+  await expect(await mobile.request.post(`${origin}/api/chat/crew/messages`, {
+    data: { body: 'Photo with actions', clientId: randomUUID(), photo: photo.toString('base64') },
+  })).toBeOK();
+
+  const page = await mobile.newPage();
+  await page.goto(`${origin}/chat`);
+  const photoButton = page.getByRole('button', { name: 'View photo' });
+  const image = photoButton.getByAltText('Chat attachment');
+  await image.scrollIntoViewIfNeeded();
+  const box = await boundingBox(image);
+  const session = await mobile.newCDPSession(page);
+  const sheet = page.getByRole('dialog', { name: 'Message actions' });
+  const viewer = page.getByRole('dialog', { name: 'Photo viewer', includeHidden: true });
+  await session.send('Input.dispatchTouchEvent', {
+    type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+  });
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByRole('button', { name: 'Reply', exact: true })).toBeVisible();
+  await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(sheet).toBeVisible();
+  await expect(viewer).toHaveCount(0);
+  await sheet.getByRole('button', { name: 'Close', exact: true }).tap();
+  await expect(sheet).toHaveCount(0);
+  await expect(photoButton).toBeFocused();
+  await photoButton.tap();
+  await expect(viewer).toBeVisible();
+  await page.getByRole('button', { name: 'Close photo' }).tap();
+  await expect(viewer).toHaveCount(0);
+  await expect(photoButton).toBeFocused();
+  await photoButton.press('Enter');
+  await expect(viewer).toBeVisible();
+});
+
 app('chat photos can be removed and viewed without overflow', async ({ app, page, context }) => {
   await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.setViewportSize({ width: 390, height: 700 });

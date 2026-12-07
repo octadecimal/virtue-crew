@@ -2018,6 +2018,7 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
   const reactionPending = pendingReaction !== undefined;
   const [viewPhoto, setViewPhoto] = useState(false);
   const photoTrigger = useRef<HTMLButtonElement>(null);
+  const heldPhoto = useRef(false);
   const active = canEdit && edit ? 'edit' : actionable ? action : null;
   const sender = useRef<HTMLButtonElement>(null);
   const more = useRef<HTMLButtonElement>(null);
@@ -2086,15 +2087,19 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
   }
 
   function startHold(event: PointerEvent<HTMLLIElement>) {
+    const control = event.target instanceof Element ? event.target.closest('button, a, input, textarea') : null;
+    const photo = control && control === photoTrigger.current ? photoTrigger.current : null;
+    if (photo && event.isPrimary) heldPhoto.current = false;
     if (!actionable || active || !event.isPrimary || event.pointerType === 'mouse'
-      || (event.target instanceof Element && event.target.closest('button, a, input, textarea'))) return;
+      || (control && !photo)) return;
     stopHold();
     const history = event.currentTarget.closest('.chat-history');
     if (!history) return;
     const { pointerId, clientX, clientY } = event;
     const timer = setTimeout(() => {
       stopHold();
-      open('sheet', more.current);
+      heldPhoto.current = !!photo;
+      open('sheet', photo ?? more.current);
     }, 500);
     history.addEventListener('scroll', stopHold, { passive: true });
     gesture.current = { timer, history, pointerId, clientX, clientY };
@@ -2246,7 +2251,11 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
         : celebration && !message.mentions?.length ? <p className="whitespace-pre-wrap">{body}</p>
           : <ChatMessageBody body={body} mentions={global ? message.mentions : undefined} onMention={onAuthor} />}
       {!deletedAt && message.photoUrl && <>
-        <button ref={photoTrigger} type="button" className="chat-photo-button" aria-label="View photo" onClick={() => setViewPhoto(true)}>
+        <button ref={photoTrigger} type="button" className="chat-photo-button" aria-label="View photo" onClick={event => {
+          // Touch pointer capture can still dispatch a click to the photo after the sheet opens.
+          if (heldPhoto.current && event.detail > 0) return;
+          setViewPhoto(true);
+        }}>
           <img crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(message.photoUrl)} alt="Chat attachment" />
         </button>
         {viewPhoto && <PhotoViewer src={message.photoUrl} onClose={() => { setViewPhoto(false); requestAnimationFrame(() => photoTrigger.current?.focus({ preventScroll: true })); }} />}
