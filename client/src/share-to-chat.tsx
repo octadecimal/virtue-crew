@@ -39,7 +39,7 @@ export function ShareToChatDialog({ attachment, onClose }: { attachment: ChatAtt
       });
       if (!dialog.current?.open) return;
       if (item.meetupPhotoId !== undefined) showSaveSuccess('Meetup photo shared.');
-      dialog.current.close();
+      // Let navigation unmount the dialog without triggering the parent's cancel path.
       navigate(conversation === 'crew' ? '/chat' : `/chat/${conversation}`);
     });
   }

@@ -343,7 +343,7 @@ function MeetupList() {
             <Link to={activityIdeasPath + '/new'} className="button quiet w-full"><Lightbulb size={16} aria-hidden="true" />Suggest an activity idea</Link>
           </div>
         </section>}
-        {!seriesId && next?.confirmedStart && <NextConfirmedMeetup meetup={next} start={next.confirmedStart} grouped={!seriesId} />}
+        {!seriesId && next?.confirmedStart && <NextConfirmedMeetup meetup={next} start={next.confirmedStart} />}
         {!seriesId && <MeetupGroup title="Unanswered Proposals" meetups={unanswered} {...groupProps}
           onRetainDate={id => retainDate(id, true)} />}
         {!seriesId && Boolean(unreadCount) && !empty && <section className="panel mb-5 flex flex-wrap items-center justify-between gap-2" aria-labelledby="meetup-attention">
@@ -384,7 +384,7 @@ function historyTime(meetup: MeetupSummary) {
     ?? zonedInstants(meetup.endDate, '23:59', meetup.planningTimeZone).at(-1) ?? `${meetup.endDate}T23:59:00Z`);
 }
 
-function NextConfirmedMeetup({ meetup, start, grouped }: { meetup: MeetupSummary; start: string; grouped: boolean }) {
+function NextConfirmedMeetup({ meetup, start }: { meetup: MeetupSummary; start: string }) {
   const end = meetupEnd(start, meetup.durationMinutes);
   const reply = rsvpOptions.find(([value]) => value === meetup.rsvp)?.[1];
   return <section className="panel best-suggestion mb-6" aria-labelledby="next-confirmed-meetup">
@@ -392,10 +392,9 @@ function NextConfirmedMeetup({ meetup, start, grouped }: { meetup: MeetupSummary
     <h4 className="mt-2 break-words text-xl font-semibold">{meetup.title}</h4>
     <p className="mt-2 font-semibold">{meetupDate(start)} · {meetupHours(start, end)}</p>
     <p className="subtitle mt-1 break-words">{[meetupTypeLabels[meetup.meetupType], meetup.meetingSpot, meetup.meetingAddress].filter(Boolean).join(' · ')}</p>
-    {meetup.seriesId && grouped && <div className="mt-2 flex flex-wrap items-center gap-2">
-      <span className="fact">Recurs {frequencyLabel(meetup.seriesFrequency)}</span>
-      <Link className="text-link" to={seriesPath(meetup.seriesId)}>View dates</Link>
-      <span className="hint">{reply ? 'Your reply: ' + reply : 'Awaiting your reply'}</span>
+    {meetup.seriesId && <div className="flex flex-wrap items-center gap-x-2">
+      <span className="schedule-fit">Recurs {frequencyLabel(meetup.seriesFrequency)}</span>
+      <span className="hint mt-2">{reply ? 'Your reply: ' + reply : 'Awaiting your reply'}</span>
     </div>}
     {meetup.seriesAdjusted && <p className="hint mt-1">Time adjusted for a clock change.</p>}
     <Link to={`/meetups/${meetup.id}`} className="button primary mt-4 w-fit"
@@ -494,12 +493,18 @@ function MeetupRow({ meetup, resource, memberId, now, highlight, historyStatus, 
   const canReply = canReplyToMeetup(meetup, now);
   const reply = rsvpOptions.find(([value]) => value === meetup.rsvp);
   const retain = grouped && meetup.seriesId && onRetainDate;
+  const series = grouped ? meetup.seriesId : undefined;
+  const awaiting = !historyStatus && meetup.organizerId === memberId && start && !meetup.confirmedStart;
+  const showFit = canReply && !meetup.confirmedStart && (meetup.seriesId || meetup.organizerId !== memberId);
+  const status = historyStatus ? historyLabels[historyStatus] : !start ? 'Waiting for a proposed time' : awaiting ? 'Awaiting replies' : null;
+  const scrollableStatus = Boolean(series && (status || showFit));
   return <li id={`meetup-row-${meetup.id}`} className={`panel meetup-row${highlight ? ' best-suggestion' : ''}`}
     onFocus={retain ? () => retain(meetup.id) : undefined}
     onBlur={retain ? event => {
       if (!event.currentTarget.contains(event.relatedTarget)) retain(null);
     } : undefined}>
-    <Link to={`/meetups/${meetup.id}`} className="meetup-link">
+    <Link to={series && historyStatus ? seriesPath(series, true) : `/meetups/${meetup.id}`} className="meetup-link"
+      aria-description={series && historyStatus ? 'View past dates in this series' : undefined}>
       <span className="avatar"><CalendarDays size={17} aria-hidden="true" /></span>
       <span className="min-w-0 break-words">
         <strong className="block font-semibold">
@@ -514,21 +519,19 @@ function MeetupRow({ meetup, resource, memberId, now, highlight, historyStatus, 
           {' · '}{durationLabel(meetup.durationMinutes)}
           {' · '}{meetupTypeLabels[meetup.meetupType]}
         </span>
-        {grouped && meetup.seriesId && <span className="fact">Recurs {frequencyLabel(meetup.seriesFrequency)}</span>}
         {meetup.seriesAdjusted && <span className="hint mt-1 block">Time adjusted for a clock change.</span>}
-        {historyStatus && <span className="schedule-fit">{historyLabels[historyStatus]}</span>}
-        {!historyStatus && !start && <span className="schedule-fit">Waiting for a proposed time</span>}
-        {!historyStatus && meetup.organizerId === memberId && start && !meetup.confirmedStart && <span className="schedule-fit">Awaiting replies</span>}
       </span>
       <ChevronRight size={17} className={`ml-auto shrink-0 text-muted${canReply ? ' meetup-reply-chevron' : ''}`} aria-hidden="true" />
     </Link>
-    {canReply && <>
-      <RsvpControls meetup={meetup} resource={resource} viewerId={memberId} inlineReply={inlineReply} />
-      {!meetup.confirmedStart && (meetup.seriesId || meetup.organizerId !== memberId) && <ScheduleFit fits={meetup.proposalFitsSchedule} />}
-    </>}
-    {grouped && meetup.seriesId && <Link className="text-link col-span-full ms-11 w-fit" to={seriesPath(meetup.seriesId, Boolean(historyStatus))}>
-      View dates
-    </Link>}
+    {canReply && <RsvpControls meetup={meetup} resource={resource} viewerId={memberId} inlineReply={inlineReply} />}
+    {(series || status || showFit) && <div
+      className={`col-span-full ms-11 flex min-w-0 items-center gap-2 overflow-x-auto whitespace-nowrap rounded-sm [&>.schedule-fit]:mt-0${canReply ? '' : ' mt-2'}`}
+      role={scrollableStatus ? 'group' : undefined} aria-label={scrollableStatus ? 'Meetup status' : undefined}
+      tabIndex={scrollableStatus ? 0 : undefined}>
+      {series && <span className="schedule-fit">Recurs {frequencyLabel(meetup.seriesFrequency)}</span>}
+      {status && <span className="schedule-fit">{status}</span>}
+      {showFit && <ScheduleFit fits={meetup.proposalFitsSchedule} />}
+    </div>}
   </li>;
 }
 
@@ -973,7 +976,8 @@ function MeetupPage({ id }: { id?: string }) {
   const attendees = meetup?.attendees;
   const isOrganizer = member.id === meetup?.organizerId;
   const now = useMeetupNow(meetup);
-  const completed = !!meetup && meetupHistoryStatus(meetup, now) === 'completed';
+  const historyStatus = meetup && meetupHistoryStatus(meetup, now);
+  const completed = historyStatus === 'completed';
   const seriesStarted = Boolean(meetup?.seriesId && Date.parse(confirmed ?? meetup.proposedStart ?? '') <= now);
   const started = Boolean(confirmed && Date.parse(confirmed) <= now);
   const photos = useResource<MeetupPhotoCollection>(started ? `${path}/photos` : null, api);
@@ -1045,6 +1049,11 @@ function MeetupPage({ id }: { id?: string }) {
     </Button>
   </>;
   const shareTools = { shareActions, shareFeedback: <Feedback action={copyLink} className="empty:hidden" /> };
+  const seriesLink = meetup?.seriesId && <Link className="button quiet mt-3 w-fit"
+    to={seriesPath(meetup.seriesId, Boolean(historyStatus))}>
+    <CalendarDays size={16} aria-hidden="true" className="shrink-0" />View series dates
+  </Link>;
+  const hasTimePanel = confirmed || (meetup?.proposedStart && (!isOrganizer || meetup.rsvpTally));
 
   return <>
     <div className="meetup-toolbar">
@@ -1061,7 +1070,6 @@ function MeetupPage({ id }: { id?: string }) {
           <span className="fact">{meetupTypeLabels[meetup.meetupType]}</span>
           <span className="fact">{durationLabel(meetup.durationMinutes)} together</span>
           <span className="fact">{meetup.organizerName} is organizing</span>
-          {meetup.seriesId && <Link className="fact" to={seriesPath(meetup.seriesId)}>{frequencyLabel(meetup.seriesFrequency)} series</Link>}
         </div>
         {meetup.seriesAdjusted && <p className="hint mt-2">Time adjusted for a clock change in {meetup.planningTimeZone}.</p>}
         {!confirmed && meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
@@ -1069,6 +1077,7 @@ function MeetupPage({ id }: { id?: string }) {
           <a className="underline" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(meetup.meetingAddress)}`}
             target="_blank" rel="noopener noreferrer">{meetup.meetingAddress}</a>
         </p>}
+        {!hasTimePanel && seriesLink}
       </Intro>
       {sharing && <ShareToChatDialog attachment={{ meetupId: meetup.id }} onClose={() => {
         setSharing(false);
@@ -1076,7 +1085,7 @@ function MeetupPage({ id }: { id?: string }) {
       }} />}
       {confirmed ? <>
         <ConfirmedMeetup path={path} meetup={meetup} start={confirmed} api={api} replyResource={replyResource}
-          isOrganizer={isOrganizer} shareTools={shareTools} />
+          isOrganizer={isOrganizer} shareTools={shareTools} seriesLink={seriesLink} />
         {isOrganizer && !completed && !seriesStarted && <div className="mt-4">
           {!choosingReplacement.get() ? <Button variant="quiet" onClick={() => choosingReplacement.set(true)}>Reschedule meetup</Button>
             : <OrganizerTimeChooser key={meetup.proposalVersion} meetup={meetup} path={path} api={api}
@@ -1087,8 +1096,9 @@ function MeetupPage({ id }: { id?: string }) {
         : isOrganizer
           ? <OrganizerMeetup key={JSON.stringify([meetup.startDate, meetup.endDate, meetup.durationMinutes, meetup.meetupType])}
               path={path} meetup={meetup} action={update} confirming={update.pending && confirming} choosingReplacement={choosingReplacement}
-              api={api} refresh={refresh} seriesStarted={seriesStarted} replyResource={replyResource} onPropose={proposeTime} onConfirm={confirmTime} />
-          : <InviteeMeetup meetup={meetup} replyResource={replyResource} shareTools={shareTools} />}
+              api={api} refresh={refresh} seriesStarted={seriesStarted} replyResource={replyResource}
+              onPropose={proposeTime} onConfirm={confirmTime} seriesLink={seriesLink} />
+          : <InviteeMeetup meetup={meetup} replyResource={replyResource} shareTools={shareTools} seriesLink={seriesLink} />}
       {!confirmed && <div className="mt-3">
         <div className="flex">
           <Link to="/free-time" className="button meetup-action"><Clock size={14} aria-hidden="true" className="shrink-0" />My Free Time</Link>
@@ -1371,9 +1381,9 @@ function EditMeetup({ api, meetup, path, refresh, completed, onClose }: {
   </dialog>;
 }
 
-function OrganizerMeetup({ path, meetup, action, confirming, choosingReplacement, api, refresh, seriesStarted, replyResource, onPropose, onConfirm }: {
+function OrganizerMeetup({ path, meetup, action, confirming, choosingReplacement, api, refresh, seriesStarted, replyResource, onPropose, onConfirm, seriesLink }: {
   path: string; meetup: MeetupDetails; action: MeetupAction; confirming: boolean; choosingReplacement: State<boolean>; api: ApiRequest;
-  refresh: () => void; seriesStarted: boolean; replyResource?: MeetupResource;
+  refresh: () => void; seriesStarted: boolean; replyResource?: MeetupResource; seriesLink: ReactNode;
   onPropose: (choice: ScheduleChoice, settings: ScheduleSettings) => void;
   onConfirm: (location: { meetingSpot?: string | null; meetingAddress?: string | null }) => void;
 }) {
@@ -1397,6 +1407,7 @@ function OrganizerMeetup({ path, meetup, action, confirming, choosingReplacement
       <div className="mt-6">
         <p className="eyebrow">Proposed time</p>
         <MeetupTime start={meetup.proposedStart} end={meetupEnd(meetup.proposedStart, meetup.durationMinutes)} />
+        {seriesLink}
       </div>
       {replyResource && <DetailRsvp meetup={meetup} resource={replyResource} />}
       {!seriesStarted && <div className="mt-4 flex flex-wrap gap-2">
@@ -1429,8 +1440,8 @@ function OrganizerMeetup({ path, meetup, action, confirming, choosingReplacement
   </>;
 }
 
-function InviteeMeetup({ meetup, replyResource, shareTools }: {
-  meetup: MeetupDetails; replyResource?: MeetupResource; shareTools: MeetupShareTools;
+function InviteeMeetup({ meetup, replyResource, shareTools, seriesLink }: {
+  meetup: MeetupDetails; replyResource?: MeetupResource; shareTools: MeetupShareTools; seriesLink: ReactNode;
 }) {
   if (!meetup.proposedStart) return <section className="panel"><h2>Finding a time</h2>
     <p className="hint mt-2">{meetup.organizerName} hasn’t proposed a time yet.</p>
@@ -1441,6 +1452,7 @@ function InviteeMeetup({ meetup, replyResource, shareTools }: {
     <p className="eyebrow">Proposed time</p>
     <MeetupTime start={meetup.proposedStart} end={meetupEnd(meetup.proposedStart, meetup.durationMinutes)} id="proposed-time-title" />
     <ScheduleFit fits={meetup.proposalFitsSchedule} />
+    {seriesLink && <div>{seriesLink}</div>}
     {replyResource && <DetailRsvp meetup={meetup} resource={replyResource} />}
     <MeetupTools {...shareTools} />
   </section>;
@@ -1879,9 +1891,9 @@ function Suggestion({ suggestion, total, first, onPropose, action, pendingStart,
   </article>;
 }
 
-function ConfirmedMeetup({ path, meetup, start, api, replyResource, isOrganizer, shareTools }: {
+function ConfirmedMeetup({ path, meetup, start, api, replyResource, isOrganizer, shareTools, seriesLink }: {
   path: string; meetup: MeetupSummary; start: string; api: ApiRequest; replyResource?: MeetupResource;
-  isOrganizer: boolean; shareTools: MeetupShareTools;
+  isOrganizer: boolean; shareTools: MeetupShareTools; seriesLink: ReactNode;
 }) {
   const end = meetupEnd(start, meetup.durationMinutes);
   const url = urls.share(path);
@@ -1896,6 +1908,7 @@ function ConfirmedMeetup({ path, meetup, start, api, replyResource, isOrganizer,
       aria-labelledby={isOrganizer ? undefined : 'confirmed-time-title'}>
       <p className="eyebrow">Confirmed time</p>
       <MeetupTime start={start} end={end} id={isOrganizer ? undefined : 'confirmed-time-title'} />
+      {seriesLink}
       {meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
       {meetup.meetingAddress && <p className="mt-1 break-words">
         <a className="underline" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(meetup.meetingAddress)}`}

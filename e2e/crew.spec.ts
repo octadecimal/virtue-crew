@@ -2014,9 +2014,10 @@ app('Meetups prioritizes unanswered proposals and separates history at the meetu
   await expect(region('Meetup History').getByRole('link')).toHaveText([
     /Just finished/, /Proposal time passed/, /Earlier completed/, /Over in Tokyo/,
   ]);
-  await expect(region('Meetup History').getByRole('link', { name: /Just finished.*Completed/ })).toBeVisible();
-  await expect(region('Meetup History').getByRole('link', { name: /Over in Tokyo.*Expired/ })).toBeVisible();
-  await expect(region('Meetup History').getByRole('link', { name: /Proposal time passed.*Proposal Time Passed/i })).toBeVisible();
+  const historyRows = region('Meetup History').getByRole('listitem');
+  await expect(historyRows.filter({ hasText: 'Just finished' })).toContainText('Completed');
+  await expect(historyRows.filter({ hasText: 'Over in Tokyo' })).toContainText('Expired');
+  await expect(historyRows.filter({ has: page.getByRole('link', { name: /Proposal time passed/i }) })).toContainText('Proposal Time Passed');
   await expect(page.getByRole('main').locator('.meetup-row')).toHaveCount(10);
   await expect(page.getByRole('region', { name: 'No upcoming meetups' })).toHaveCount(0);
   await page.goto(origin + '/meetups?series=1');
@@ -2051,15 +2052,26 @@ app('Meetups groups recurring dates by series and keeps replies on the displayed
     { ...weekly, id: 9, confirmedStart: '2026-12-12T15:00:00Z' },
     { ...weekly, id: 10, proposedStart: '2026-12-19T15:00:00Z' },
     { ...defaults, id: 11, proposedStart: '2026-12-05T20:00:00Z' },
-    { ...daily, seriesId: 30, id: 12, proposedStart: '2026-12-05T12:00:00Z' },
+    { ...daily, seriesId: 30, id: 12, organizerId: viewerId, proposedStart: '2026-12-05T12:00:00Z', proposalFitsSchedule: true },
   ];
   let replied = false;
+  let showNext = false;
   await page.route(/\/api\/meetups(?:\?series=\d+)?$/, route => {
     const series = new URL(route.request().url()).searchParams.get('series');
-    return route.fulfill({ json: rows
+    const entries = showNext
+      ? [...rows, { ...weekly, seriesId: 40, id: 13, confirmedStart: '2026-12-05T23:00:00Z' }]
+      : rows;
+    return route.fulfill({ json: entries
       .filter(row => series === null || ('seriesId' in row && String(row.seriesId) === series))
       .map(row => replied && row.id === 8 ? { ...row, rsvp: 'yes' } : row) });
   });
+  await page.route(/\/api\/meetups\/series\/\d+\/dates$/, route => route.fulfill({ json: [] }));
+  await page.route(/\/api\/meetups\/(?:2|3|8)$/, route => {
+    const id = Number(new URL(route.request().url()).pathname.split('/').at(-1));
+    const meetup = rows.find(row => row.id === id);
+    return route.fulfill({ json: { ...meetup, rsvp: replied && id === 8 ? 'yes' : null } });
+  });
+  await page.route(/\/api\/meetups\/[23]\/photos$/, route => route.fulfill({ json: { items: [], ownCount: 0, photosOpen: false } }));
   await page.route(origin + '/api/meetups/8/rsvp', async route => {
     expect(route.request().postDataJSON()).toEqual({ answer: 'yes', proposalVersion: 1 });
     replied = true;
@@ -2075,41 +2087,84 @@ app('Meetups groups recurring dates by series and keeps replies on the displayed
   await expect(proposals.getByRole('listitem')).toHaveCount(3);
   await expect(proposals.getByText('Recurs Weekly')).toBeVisible();
   await expect(proposals.locator('a[href="/meetups/11"]')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'View dates', exact: true })).toHaveCount(0);
+  const ownRow = proposals.getByRole('listitem').filter({ hasText: 'Awaiting replies' });
+  const recurringPill = ownRow.getByText('Recurs Daily', { exact: true });
+  const awaitingPill = ownRow.getByText('Awaiting replies', { exact: true });
+  const fitPill = ownRow.getByText('Fits your schedule', { exact: true });
+  const statuses = ownRow.getByRole('group', { name: 'Meetup status' });
+  async function checkChipAlignment() {
+    const [recurring, awaiting, fit] = await Promise.all([recurringPill, awaitingPill, fitPill].map(boundingBox));
+    expect(awaiting.y).toBeCloseTo(recurring.y);
+    expect(fit.y).toBeCloseTo(recurring.y);
+    expect(awaiting.height).toBeCloseTo(recurring.height);
+    expect(fit.height).toBeCloseTo(recurring.height);
+    expect(awaiting.x - recurring.x - recurring.width).toBeCloseTo(fit.x - awaiting.x - awaiting.width);
+    await expect(fitPill).toHaveClass(/\bfits\b/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(await page.evaluate(() => document.documentElement.clientWidth));
+  }
+  await checkChipAlignment();
+  await page.setViewportSize({ width: 320, height: 844 });
+  await checkChipAlignment();
+  expect(await statuses.evaluate(node => node.scrollWidth)).toBeGreaterThan(await statuses.evaluate(node => node.clientWidth));
+  await statuses.focus();
+  await expect(statuses).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => statuses.evaluate(node => node.scrollLeft)).toBeGreaterThan(0);
+  await page.setViewportSize({ width: 390, height: 844 });
   const weeklyRow = proposals.getByRole('listitem').filter({ hasText: 'Recurs Weekly' });
-  await expect(weeklyRow.locator('a[href="/meetups/8"]')).toBeVisible();
+  const weeklyLink = weeklyRow.locator('a[href="/meetups/8"]');
+  await expect(weeklyLink).toBeVisible();
   const representativeLinks = proposals.locator('.meetup-link');
   await expect(representativeLinks.first()).toHaveAttribute('href', '/meetups/12');
-  const viewWeeklyDates = weeklyRow.getByRole('link', { name: 'View dates' });
-  await viewWeeklyDates.focus();
+  await weeklyLink.focus();
   await expect(representativeLinks.first()).toHaveAttribute('href', '/meetups/12');
   await page.getByRole('heading', { name: 'Planned meetups' }).click();
-  await expect(viewWeeklyDates).not.toBeFocused();
-  await viewWeeklyDates.click();
+  await expect(weeklyLink).not.toBeFocused();
+  await weeklyLink.click();
+  await expect(page).toHaveURL(origin + '/meetups/8');
+  const proposedTime = page.locator('section[aria-labelledby="proposed-time-title"]');
+  await proposedTime.getByRole('link', { name: 'View series dates' }).click();
   await expect(page).toHaveURL(origin + '/meetups?series=20');
   await page.getByRole('link', { name: 'Show all meetups' }).click();
   await page.setViewportSize({ width: 1280, height: 844 });
+  await checkChipAlignment();
   const yes = weeklyRow.getByRole('button', { name: 'Yes', exact: true });
   await expect(yes).toBeVisible();
   await yes.click();
   await expect(yes).toHaveAttribute('aria-pressed', 'true');
   await expect(weeklyRow.locator('a[href="/meetups/8"]')).toBeVisible();
   await expect(history.getByRole('listitem')).toHaveCount(1);
-  await expect(history.locator('a[href="/meetups/2"]')).toBeVisible();
+  await expect(history.getByRole('link')).toHaveAttribute('href', '/meetups?series=10&history=1');
   await page.getByRole('heading', { name: 'Planned meetups' }).click();
   await expect(upcoming.locator('a[href="/meetups/8"]')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Next Confirmed Meetup' })).toHaveCount(0);
 
-  await upcoming.getByRole('listitem').filter({ hasText: 'Recurs Daily' }).getByRole('link', { name: 'View dates' }).click();
+  await upcoming.locator('a[href="/meetups/3"]').click();
+  await expect(page).toHaveURL(origin + '/meetups/3');
+  await page.getByRole('link', { name: 'View series dates' }).click();
   const seriesUpcoming = page.getByRole('region', { name: 'Upcoming dates' });
   await expect(seriesUpcoming.getByRole('listitem')).toHaveCount(3);
   await seriesUpcoming.getByRole('button', { name: 'Show more dates' }).click();
   await expect(seriesUpcoming.getByRole('listitem')).toHaveCount(5);
   await expect(seriesUpcoming.locator('a[href="/meetups/7"]')).toBeVisible();
   await page.goto(origin + '/meetups');
-  await history.getByRole('link', { name: 'View dates' }).click();
+  await history.getByRole('link').click();
   const past = page.getByRole('region', { name: 'Past dates' });
   await expect(past.getByRole('link')).toHaveCount(2);
   await expect(past.getByRole('link').first()).toHaveAttribute('href', '/meetups/2');
+  await past.getByRole('link').first().click();
+  const historicDates = page.getByRole('link', { name: 'View series dates' });
+  await expect(historicDates).toHaveAttribute('href', '/meetups?series=10&history=1');
+  await historicDates.click();
+  await expect(past.getByRole('link')).toHaveCount(2);
+
+  showNext = true;
+  await page.goto(origin + '/meetups');
+  const next = page.getByRole('region', { name: 'Next Confirmed Meetup' });
+  await expect(next.getByText('Recurs Weekly')).toBeVisible();
+  await expect(next.getByRole('link')).toHaveCount(1);
+  await expect(next.getByRole('link', { name: 'View Meetup: Coffee' })).toHaveAttribute('href', '/meetups/13');
 });
 
 app('Meetups has no Unanswered Proposals when every proposal has an answered RSVP', async ({ app, page }) => {
@@ -10111,8 +10166,41 @@ app('daily dates materialize for advance replies, date-bound chat shares, and ex
   await share.getByRole('button', { name: 'Cancel' }).click();
   expect((await materialized()).map(row => row.rsvp)).toEqual([null, 'maybe']);
   await page.getByRole('button', { name: 'Share to Chat', exact: true }).click();
-  await share.getByRole('button', { name: 'Share', exact: true }).click();
+  const send = share.getByRole('button', { name: 'Share', exact: true });
+  const releaseShare = Promise.withResolvers<void>();
+  let rejectShare = true;
+  await page.route(`${origin}/api/chat/crew/messages`, async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    if (rejectShare) {
+      rejectShare = false;
+      return route.fulfill({ status: 503, json: { message: 'Chat is temporarily unavailable.' } });
+    }
+    const response = await route.fetch();
+    await releaseShare.promise;
+    await route.fulfill({ response });
+  });
+  await send.click();
+  await expect(share.getByRole('alert')).toHaveText('Chat is temporarily unavailable.');
+  await expect(page).toHaveURL(/&date=2$/);
+  await expect(page.getByRole('button', { name: 'Manage this date', exact: true, includeHidden: true })).toHaveCount(0);
+  await share.evaluate((dialog: HTMLDialogElement) => {
+    const close = dialog.close.bind(dialog);
+    dialog.close = () => {
+      sessionStorage.setItem('dialog-closed-on-projected-date', String(new URLSearchParams(location.search).has('date')));
+      close();
+    };
+  });
+  try {
+    await send.click();
+    await expect(share.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(share).toBeVisible();
+    await expect(page).toHaveURL(/&date=2$/);
+  } finally {
+    releaseShare.resolve();
+  }
   await expect(page).toHaveURL(`${origin}/chat`);
+  expect(await page.evaluate(() => sessionStorage.getItem('dialog-closed-on-projected-date'))).not.toBe('true');
 
   const rowsAfterShare = await materialized();
   expect(rowsAfterShare.map(row => row.rsvp)).toEqual([null, 'maybe', null]);
@@ -10241,7 +10329,7 @@ app('weekly meetup preview, independent replies, scoped changes, and stopping th
   await edit.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByRole('heading', { name: 'Just this coffee' })).toBeVisible();
   await expect(editButton).toBeFocused();
-  await page.getByRole('link', { name: 'Weekly series' }).click();
+  await page.getByRole('link', { name: 'View series dates' }).click();
   await expect(page.getByRole('link', { name: /Weekly coffee/ })).toHaveCount(2);
   await page.goto(`${origin}/meetups/${second.id}`);
   await page.getByRole('button', { name: 'Propose another time' }).click();
@@ -12741,7 +12829,7 @@ app('quick invites share from chat and invite details and respect live access an
   app.setMeetupStart(quickInviteId, now - 86_400_000);
   await viewer.goto(`${origin}/meetups`);
   const history = viewer.getByRole('region', { name: 'Meetup History' });
-  await expect(history.getByRole('link')).toHaveText([/Deadline coffee.*Quick invite.*Completed/, /Planned coffee.*Completed/]);
+  await expect(history.getByRole('listitem')).toHaveText([/Deadline coffee.*Quick invite.*Completed/, /Planned coffee.*Completed/]);
   await expect(history.getByRole('link', { name: /Deadline coffee/ })).toHaveAttribute('href', `/meetups/anyone-free/${deadlineId}`);
   await expect(history.getByText('Coffee now')).toHaveCount(0);
   await expect(await block('PUT')).toBeOK();

@@ -8,7 +8,7 @@ Crew members can see meetups and choose an RSVP even with no saved free time. **
 
 Choose **Daily** or **Weekly** under **Repeat** to propose a series in your home time zone. Leave the end date blank to continue indefinitely, or choose the last date to include. The local time stays fixed when the clocks change. Skipped times move forward and repeated times use the earlier occurrence.
 
-The meetup list shows one entry per series. Open its dates to browse ahead. After a meetup ends, the next date becomes current. Replying to, sharing, or choosing **Manage this date** on a later date creates that occurrence early. A shared chat bubble always opens the date it names. Past dates keep their own replies and photo galleries.
+The meetup list shows one entry per series. Open the meetup and choose **View series dates** to browse ahead. After a meetup ends, the next date becomes current. Replying to, sharing, or choosing **Manage this date** on a later date creates that occurrence early. A shared chat bubble always opens the date it names. Past dates keep their own replies and photo galleries.
 
 The crew receives one series invitation. Everyone, including the organizer, replies separately to each date. The organizer confirms each one separately. For a one-time meetup, the organizer starts with a Yes reply and can change it. The organizer’s reply carries forward if the one-time meetup is rescheduled.
 
