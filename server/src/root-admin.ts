@@ -34,6 +34,7 @@ export async function provisionRootAdmin(db: EntityManager, credentialId: string
   `, [rootUsername, rootUsername, credentialId]);
   if (changed) {
     if (changed.mention_handle === null) await assignMentionHandle(db, changed.id);
+    await db.query('DELETE FROM google_challenges WHERE session_hash IN (SELECT token_hash FROM sessions WHERE member_id = ?)', [changed.id]);
     await db.query('DELETE FROM sessions WHERE member_id = ?', [changed.id]);
     return;
   }

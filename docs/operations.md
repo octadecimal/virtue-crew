@@ -79,6 +79,8 @@ npm start
 
 Start the app with the same `ROOT_ADMIN_VERIFIER_FILE` path in future shells. Sign in with the password you entered and the username defined by `rootUsername` in [the root admin module](../server/src/root-admin.ts). The account is created on startup, including when SQLite has existing members or is recreated. A restart with the same verifier preserves root sessions. To rotate, stop the app and repeat the verifier generation and restart with a new password. Startup revokes existing root sessions when it sees the new verifier. Keep a protected backup of the verifier alongside your recovery materials.
 
+To connect Google for the root admin, sign in with your operator password and use **Profile → Account → Google sign-in**. Enter the current operator password and confirm **Connect Google**. You can keep signing in with your operator password. Both sign-in methods require the currently provisioned verifier. Rotation revokes root sessions and their pending Google challenges, and the connected Google account stays linked. The root account uses the operator verifier for recovery.
+
 The root admin username is reserved regardless of case. If startup reports a legacy account with that username, back up SQLite and use the [collision recovery procedure](../deploy/gce/README.md#recover-a-legacy-username-collision) before starting again.
 
 ### Load the demo crew

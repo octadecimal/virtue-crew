@@ -4636,7 +4636,7 @@ for (const pngFallback of [false, true]) app(`chat uploads preserve transparency
       return encode.call(this, type === 'image/webp' ? 'image/png' : type, quality);
     };
   });
-  for (const transparent of [true, false]) {
+  for (const [index, transparent] of [true, false].entries()) {
     const data = await page.evaluate(alpha => {
       const canvas = document.createElement('canvas'); canvas.width = 60; canvas.height = 20;
       const context = canvas.getContext('2d')!;
@@ -4651,7 +4651,9 @@ for (const pngFallback of [false, true]) app(`chat uploads preserve transparency
     if (pngFallback) await expect(draft).toHaveAttribute('src', new RegExp(`^data:image/${transparent ? 'png' : 'jpeg'};base64,`));
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(draft).toHaveCount(0);
-    const stored = page.getByRole('button', { name: 'View photo' }).last().locator('img');
+    const photos = page.getByRole('button', { name: 'View photo' });
+    await expect(photos).toHaveCount(index + 1);
+    const stored = photos.last().locator('img');
     await expect(stored).toBeVisible();
     const alphas = await stored.evaluate(async element => {
       const image = element as HTMLImageElement;

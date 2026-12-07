@@ -141,18 +141,18 @@ export function GoogleButton({ clientId, intent, enabled = true, disabled = fals
 
   const label = <><img src={googleLogo} alt="" className="size-[18px]" />Continue with Google</>;
   return <div>
-    <div className="mx-auto grid min-h-10 w-full max-w-[424px] grid-cols-[minmax(0,400px)_16px] items-center gap-2" aria-busy={working || undefined}>
+    <div className="mx-auto grid min-h-10 w-full max-w-[448px] grid-cols-[16px_minmax(0,400px)_16px] items-center gap-2" aria-busy={working || undefined}>
       {isAndroid
-        ? <button type="button" className={googleStyle} disabled={!enabled || disabled || working}
+        ? <button type="button" className={`col-start-2 ${googleStyle}`} disabled={!enabled || disabled || working}
           onClick={() => void run(async () => {
             const { nonce } = await challenge(intent);
             return (await NativeGoogle.getCredential({ clientId, nonce })).credential;
           })}>{label}</button>
-        : <div className="relative min-h-10">
+        : <div className="relative col-start-2 min-h-10">
           <div ref={host} className="w-full" style={{ colorScheme: 'light' }} />
           {(!ready || !enabled) && <button type="button" className={googleStyle} disabled>{label}</button>}
         </div>}
-      {(working || (!isAndroid && enabled && !ready && !error)) && <Spinner />}
+      {(working || (!isAndroid && enabled && !ready && !error)) && <Spinner className="col-start-3" />}
     </div>
     {error && <p className="mt-2 text-sm text-error" role="alert">
       {error}{!isAndroid && !ready && <> <button type="button" className="text-link" onClick={() => {

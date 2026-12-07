@@ -6,11 +6,10 @@ import { GoogleButton, googleHeaders, googleUnavailable, useGoogleConfig } from 
 import { Button, Feedback, Field, RequestError } from './ui';
 
 export function GoogleAccount({ member, setMember, showSaveSuccess }: Pick<AppContext, 'member' | 'setMember' | 'showSaveSuccess'>) {
-  const config = useGoogleConfig(!member.operatorManaged);
+  const config = useGoogleConfig(true);
   const action = useAction();
   const [currentPassword, setCurrentPassword] = useState('');
   const [credential, setCredential] = useState('');
-  if (member.operatorManaged) return null;
 
   return <section className="panel grid gap-3">
     <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
