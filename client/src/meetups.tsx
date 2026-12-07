@@ -270,14 +270,16 @@ function MeetupList() {
         {!data && !error && <Loading />}
         {empty && seriesId && <p className="panel mb-5">There are no dates in this weekly series.</p>}
         {data && !error && !seriesId && upcoming.length === 0 && <section className="panel detail-panel mb-5" aria-labelledby="empty-meetups-title">
-          <div className="mb-3 flex size-10 items-center justify-center rounded-lg bg-secondary text-primary">
-            <CalendarDays size={20} aria-hidden="true" />
+          <div className="flex items-center gap-3">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-secondary text-primary">
+              <CalendarDays size={20} aria-hidden="true" />
+            </div>
+            <h3 className="text-base font-bold tracking-tight" id="empty-meetups-title">No upcoming meetups</h3>
           </div>
-          <h3 className="text-base font-bold tracking-tight" id="empty-meetups-title">No upcoming meetups</h3>
           <p className="subtitle mt-1">A little time together starts with an idea. Make a plan or suggest something for the crew.</p>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Link to="/meetups/new" className="button primary"><Plus size={16} aria-hidden="true" />Organize a meetup</Link>
-            <Link to={activityIdeasPath + '/new'} className="button quiet"><Lightbulb size={16} aria-hidden="true" />Suggest an activity idea</Link>
+          <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <Link to="/meetups/new" className="button primary w-full"><Plus size={16} aria-hidden="true" />Organize a meetup</Link>
+            <Link to={activityIdeasPath + '/new'} className="button quiet w-full"><Lightbulb size={16} aria-hidden="true" />Suggest an activity idea</Link>
           </div>
         </section>}
         {next?.confirmedStart && <NextConfirmedMeetup meetup={next} start={next.confirmedStart} />}
