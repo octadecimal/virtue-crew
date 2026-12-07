@@ -1433,6 +1433,22 @@
     @apply flex min-h-11 min-w-0 items-center gap-2 rounded-md hover:text-primary;
   }
 
+  .next-meetup-link {
+    @apply hover:text-primary;
+  }
+
+  .next-meetup-link::after {
+    @apply absolute inset-0 rounded-xl content-[''];
+  }
+
+  .next-meetup-link:focus-visible {
+    @apply outline-none;
+  }
+
+  .next-meetup-link:focus-visible::after {
+    @apply outline outline-2 outline-offset-2 outline-ring;
+  }
+
   .meetup-reply-status, .meetup-reply-chevron {
     @apply hidden;
   }

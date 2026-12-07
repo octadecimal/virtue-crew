@@ -1530,8 +1530,8 @@ test('Home lists all visible upcoming meetups alongside the personal hero', asyn
   assert.deepEqual(data.comingUp.map(row => row.id), [declined, pending, attending, undated, own, noAnswer]);
   assert.deepEqual(data.comingUp.map(row => row.confirmed), [0, 0, 1, 0, 0, 0]);
   assert.deepEqual(data.comingUp.find(row => row.id === undated), {
-    id: undated, title: 'Time TBD', start: null, confirmed: 0, startDate: tomorrow, endDate: tomorrow,
-    meetingSpot: null, meetingAddress: null, meetupType: 'inPerson',
+    id: undated, title: 'Time TBD', start: null, durationMinutes: 60, confirmed: 0, startDate: tomorrow, endDate: tomorrow,
+    meetingSpot: null, meetingAddress: null, meetupType: 'inPerson', hasVideoCall: 0,
   });
   assert.deepEqual(data.awaitingReply?.map(row => row.id), [noAnswer]);
 
@@ -5446,6 +5446,7 @@ test('virtual meetup confirmation and join use one private room per proposal', a
   assert.equal(created.status, 201);
   const meetup = `/meetups/${created.data.id}` as const;
   const read = (cookie: Session = host) => call(meetup, { cookie });
+  const summary = async () => required((await call('/meetups', { cookie: peer })).data.find(row => row.id === created.data.id));
   const propose = (start: number, proposalVersion: number) =>
     write(`${meetup}/proposal`, host, { start: new Date(start).toISOString(), proposalVersion });
   const confirm = (proposalVersion: number, cookie: Session = host) =>
@@ -5472,6 +5473,7 @@ test('virtual meetup confirmation and join use one private room per proposal', a
   assert.equal((await confirm(1)).status, 503);
   assert.equal((await read(peer)).data.rsvp, 'yes');
   assert.equal((await read()).data.confirmedStart, null);
+  assert.equal((await summary()).hasVideoCall, false);
   failCreate = false;
   assert.equal((await confirm(1)).status, 503);
   loseCreateResponse = false;
@@ -5483,6 +5485,9 @@ test('virtual meetup confirmation and join use one private room per proposal', a
   assert.ok(concurrent.some(result => result.status === 204));
   assert.equal(creations, 4);
   assert.equal(rooms.size, 1);
+  const ready = await summary();
+  assert.equal(ready.hasVideoCall, true);
+  assert.doesNotMatch(JSON.stringify(ready), /daily\.co|daily_room/);
   const room = required([...rooms.values()][0]);
   assert.equal(room.privacy, 'private');
   assert.equal(room.config.enable_knocking, false);

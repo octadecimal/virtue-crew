@@ -9,6 +9,7 @@ import { useResource } from './api';
 import type { AppContext } from './app-types';
 import { unreadLabel } from './chat';
 import { myRemindersPath } from './connection-reminders';
+import { JoinVideoCall } from './meetup-format';
 import { useMeetupEvents } from './meetups';
 import { LegalFooter } from './legal-footer';
 import { isAndroid, nativeResume } from './native';
@@ -88,7 +89,7 @@ function HomeDisclosure({ id, title, desktop, children }: { id: string; title: s
 }
 
 export function Home() {
-  const { chat, member } = useOutletContext<AppContext>();
+  const { api, chat, member } = useOutletContext<AppContext>();
   const [tipDate, setTipDate] = useState(() => homeTipDate(new Date()));
   useEffect(() => {
     const update = () => setTipDate(homeTipDate(new Date()));
@@ -99,18 +100,21 @@ export function Home() {
   const tip = dailyTip(tipDate);
   const { data, error, refresh, refreshing } = useResource<HomeDashboard>('/home', chat.chatApi);
   const desktop = useSyncExternalStore(subscribeToLayout, () => desktopLayout.matches);
+  const next = data?.upcoming[0] ?? data?.invitation;
+  const callStart = next?.meetupType === 'virtual' && next.confirmed === 1 && next.hasVideoCall === 1 ? next.start : null;
+  const callEnd = next && callStart !== null ? callStart + next.durationMinutes * 60_000 : 0;
   useMeetupEvents(refresh, member.id);
   useEffect(refresh, [chat.historyRevision, refresh]);
   useEffect(() => {
     if (!data) return;
     const now = Date.now();
     const deadlines = [...data.comingUp, ...data.awaitingReply].map(meetup => meetup.start ?? 0)
-      .concat(data.ideasGainingInterest.map(idea => idea.expiresAt));
+      .concat(callEnd, data.ideasGainingInterest.map(idea => idea.expiresAt));
     const nextDeadline = Math.min(...deadlines.filter(time => time > now));
     if (!Number.isFinite(nextDeadline)) return;
     const timer = window.setTimeout(refresh, Math.min(nextDeadline - now, 2_147_483_647));
     return () => window.clearTimeout(timer);
-  }, [data, refresh]);
+  }, [callEnd, data, refresh]);
   useEffect(() => {
     const events = ['activity-ideas', 'attendance', 'boundaries', 'announcements', 'quick-invites', 'change', 'message', 'reconnect'];
     for (const event of events) chat.updates.addEventListener(event, refresh);
@@ -122,7 +126,6 @@ export function Home() {
       if (isAndroid) window.removeEventListener(nativeResume, refresh);
     };
   }, [chat.updates, refresh]);
-  const next = data?.upcoming[0] ?? data?.invitation;
   const awaitingReply = data?.awaitingReply ?? [];
   const comingUp = data?.comingUp ?? [];
   const ideas = data?.ideasGainingInterest ?? [];
@@ -182,21 +185,28 @@ export function Home() {
     <Intro title="Home" summary="Good to see you. Here’s what’s happening around the crew." />
     {error && <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>}
     {!data && !error && <Loading />}
-    {data && <section className="panel detail-panel mb-4 border-primary/25 bg-gradient-to-br from-primary/[0.06] to-card"
+    {data && <section className="panel detail-panel relative isolate mb-4 border-primary/25 bg-gradient-to-br from-primary/[0.06] to-card"
       aria-labelledby="home-next-meetup">
       <h2 id="home-next-meetup" className="flex items-center gap-2 text-xs font-semibold text-primary">
         <CalendarDays size={16} aria-hidden="true" />
         {data.upcoming.length || !next ? 'Your next meetup' : 'You’re invited'}
       </h2>
-      {next ? <div className="mt-3 flex flex-col gap-4 min-[561px]:flex-row min-[561px]:items-center min-[561px]:justify-between">
-        <div className="min-w-0 [overflow-wrap:anywhere]">
-          <h3 className="text-lg font-semibold leading-snug tracking-tight">{next.title}</h3>
-          <p className="mt-1 text-sm"><MeetupTime meetup={next} /></p>
-          <p className="hint mt-1">{next.meetupType === 'virtual' ? 'Online'
-            : [next.meetingSpot, next.meetingAddress].filter(Boolean).join(' · ') || 'Location to be decided'}</p>
+      {next ? <>
+        <div className="mt-3 flex items-center justify-between gap-3">
+          <div className="min-w-0 [overflow-wrap:anywhere]">
+            <h3 className="text-lg font-semibold leading-snug tracking-tight">
+              <Link to={`/meetups/${next.id}`} className="next-meetup-link" aria-label={`View Meetup: ${next.title}`}>{next.title}</Link>
+            </h3>
+            <p className="mt-1 text-sm"><MeetupTime meetup={next} /></p>
+            <p className="hint mt-1">{next.meetupType === 'virtual' ? 'Online'
+              : [next.meetingSpot, next.meetingAddress].filter(Boolean).join(' · ') || 'Location to be decided'}</p>
+          </div>
+          <ChevronRight size={17} className="shrink-0 text-primary" aria-hidden="true" />
         </div>
-        <Link to={`/meetups/${next.id}`} className="button primary shrink-0 min-[561px]:w-auto">View meetup</Link>
-      </div> : <p className="hint mt-2">No upcoming meetups yet. You can make the next plan.</p>}
+        {callStart !== null && callEnd > Date.now() &&
+          <JoinVideoCall key={`${next.id}:${callStart}`} compact api={api} path={`/meetups/${next.id}`}
+            start={callStart} durationMinutes={next.durationMinutes} />}
+      </> : <p className="hint mt-2">No upcoming meetups yet. You can make the next plan.</p>}
     </section>}
     <div className="mb-8 grid grid-cols-3 gap-3">
       {quickActions.map(({ path, label, Icon }) => <Link key={path} to={path}

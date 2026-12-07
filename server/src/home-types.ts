@@ -14,12 +14,14 @@ export type HomeMeetup = {
   id: number;
   title: string;
   start: number | null;
+  durationMinutes: number;
   confirmed: number;
   startDate: string;
   endDate: string;
   meetingSpot: string | null;
   meetingAddress: string | null;
   meetupType: MeetupType;
+  hasVideoCall: number;
 };
 
 export type HomeDashboard = {

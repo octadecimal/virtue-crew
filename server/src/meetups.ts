@@ -209,6 +209,8 @@ function meetupSummary(meetup: Meetup) {
     meetingSpot: meetup.meeting_spot,
     meetingAddress: meetup.meeting_address,
     meetupType: meetup.meetup_type,
+    hasVideoCall: meetup.meetup_type === 'virtual' && meetup.confirmed_start !== null &&
+      Boolean(meetup.daily_room_name && meetup.daily_room_url),
     proposedStart: meetup.proposed_start === null ? null : new Date(meetup.proposed_start).toISOString(),
     proposalVersion: meetup.proposal_version,
     ...(meetup.series_id !== null && { seriesId: meetup.series_id, seriesFrequency: meetup.series_frequency, seriesAdjusted: Boolean(meetup.series_adjusted) }),
