@@ -1490,3 +1490,28 @@ export class MemberGoogleIdentity1760000000043 implements MigrationInterface {
     await db.query('ALTER TABLE members DROP COLUMN google_sub');
   }
 }
+
+export class LazyMeetupSeries1760000000046 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE meetup_series_rules (
+      series_id INTEGER NOT NULL REFERENCES meetup_series(id) ON DELETE CASCADE,
+      before_ordinal INTEGER NOT NULL,
+      template TEXT NOT NULL,
+      PRIMARY KEY (series_id, before_ordinal)
+    )`);
+    await db.query(`CREATE TABLE meetup_series_cancellations (
+      series_id INTEGER NOT NULL REFERENCES meetup_series(id) ON DELETE CASCADE,
+      ordinal INTEGER NOT NULL,
+      PRIMARY KEY (series_id, ordinal)
+    )`);
+    await db.query(`CREATE TRIGGER meetup_series_preserve_cancellation AFTER DELETE ON meetups
+      WHEN OLD.series_ordinal >= (SELECT next_ordinal FROM meetup_series WHERE id = OLD.series_id)
+      BEGIN INSERT INTO meetup_series_cancellations(series_id, ordinal) VALUES (OLD.series_id, OLD.series_ordinal); END`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TRIGGER meetup_series_preserve_cancellation');
+    await db.query('DROP TABLE meetup_series_cancellations');
+    await db.query('DROP TABLE meetup_series_rules');
+  }
+}

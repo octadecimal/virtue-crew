@@ -2,12 +2,12 @@ import { useDialogViewport } from './dialog-viewport';
 import { useHookstate, type State } from '@hookstate/core';
 import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, Check, ChevronRight, HelpCircle, Clock, Copy, Lightbulb, MessageCircle, Pencil, Plus, Trash2, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MutableRefObject, type ReactNode } from 'react';
-import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import {
   meetupDescriptionMaxLength, meetupWelcomeNoteMaxLength, type MeetupType, type WelcomePerson, type WelcomeState,
 } from '../../server/src/meetup-limits.ts';
 import { activityIdeasPath, MeetupSections, useActivityIdea } from './activity-ideas';
-import { newClientId, requestError, requireJson, useAction, useResource, type ActionStatus, type ApiRequest } from './api';
+import { newClientId, requestError, requireJson, useAction, useResource, type ActionStatus, type ApiRequest, type RequestOptions } from './api';
 import type { AppContext, Member } from './app-types';
 import { CrewProfileDialog } from './crew-profile';
 import { BioReminder } from './bio-reminder';
@@ -41,8 +41,13 @@ export type MeetupSummary = {
   rsvpTally?: RsvpCounts;
   seriesId?: number;
   seriesFrequency?: SeriesFrequency;
+  seriesOrdinal?: number;
   seriesAdjusted?: boolean;
 };
+type ProjectedMeetup = Omit<MeetupSummary, 'id' | 'seriesId' | 'seriesOrdinal' | 'proposedStart' | 'rsvp'> & {
+  id: null; seriesId: number; seriesOrdinal: number; proposedStart: string; rsvp: null; description?: string | null;
+};
+
 type ScheduleImpact = { gained: number; lost: number; retainedYes: number; replyAgainYes: number; replyAgain: number };
 type TimePreview = { total: number; count: number; organizerFits: boolean; impact: ScheduleImpact | null };
 type MeetupSuggestion = { start: string; end: string; count: number; impact?: ScheduleImpact | null };
@@ -222,14 +227,36 @@ function MeetupList() {
   const { state } = useLocation();
   const [params] = useSearchParams();
   const seriesId = params.get('series') ?? undefined;
+  const seriesHistory = Boolean(seriesId) && params.get('history') === '1';
+  const dateOrdinal = seriesId ? params.get('date') : null;
+  const [sharing, setSharing] = useState<ProjectedMeetup | null>(null);
+  const [focusedDate, setFocusedDate] = useState<{ id: number; unanswered: boolean } | null>(null);
   const proposedId = typeof state?.proposedId === 'number' ? state.proposedId : undefined;
-  const resource = useResource<MeetupSummary[]>(seriesId ? `/meetups?series=${encodeURIComponent(seriesId)}` : '/meetups', api);
+  const loadDates = useCallback(async (path: string, options: RequestOptions) => {
+    const [meetups, projections] = await Promise.all([
+      api<MeetupSummary[]>(path, options),
+      seriesId && !seriesHistory
+        ? api<ProjectedMeetup[]>(`/meetups/series/${encodeURIComponent(seriesId)}/dates`, options).catch(error => {
+          if (requestError(error).status === 404) return [];
+          throw error;
+        })
+        : [],
+    ]);
+    return { meetups: meetups ?? [], projections: projections ?? [] };
+  }, [api, seriesId, seriesHistory]);
+  const resource = useResource(seriesId ? `/meetups?series=${encodeURIComponent(seriesId)}` : '/meetups', loadDates);
   useMeetupEvents(resource.refresh, member.id);
-  const { data, error, refresh } = resource;
+  const { error, refresh } = resource;
+  const data = resource.data?.meetups ?? null;
+  const materialized = new Set(data?.map(meetup => meetup.seriesOrdinal));
+  const projections = (resource.data?.projections ?? []).filter(meetup => !materialized.has(meetup.seriesOrdinal));
+  const selectedDate = projections.find(meetup => String(meetup.seriesOrdinal) === dateOrdinal);
+  const selectedMeetup = dateOrdinal === null ? undefined : data?.find(meetup => String(meetup.seriesOrdinal) === dateOrdinal);
+  const seriesFrequency = data?.[0]?.seriesFrequency ?? projections[0]?.seriesFrequency;
   const now = useMeetupNow(data);
   const quickInviteHistory = useQuickInviteHistory(api, chat, !seriesId);
   const quickInvites = useActiveQuickInvites(api, chat, !seriesId, quickInviteHistory.refresh);
-  const empty = data?.length === 0 && !error;
+  const empty = data?.length === 0 && !projections.length && !error;
 
   const history = new Map<number, HistoryStatus>();
   const upcoming = (data ?? []).filter(meetup => {
@@ -237,19 +264,43 @@ function MeetupList() {
     if (status) history.set(meetup.id, status);
     return !status;
   });
-  const next = upcoming.filter(meetup => meetup.confirmedStart && Date.parse(meetup.confirmedStart) > now)
-    .sort((a, b) => Date.parse(a.confirmedStart!) - Date.parse(b.confirmedStart!))[0];
-  const unanswered = upcoming.filter(meetup => !meetup.confirmedStart && canReplyToMeetup(meetup, now) && meetup.rsvp === null);
+  const chronological = [...upcoming].sort((a, b) => historyTime(a) - historyTime(b));
+  const ongoing = chronological.filter(meetup => meetup.seriesId && historyTime(meetup) <= now);
+  const focused = chronological.find(meetup => meetup.id === focusedDate?.id);
+  const representatives = oneDatePerSeries([...ongoing, ...(focused ? [focused] : []), ...chronological]);
+  const visible = new Set(representatives.map(meetup => meetup.id));
+  const next = chronological.find(meetup => visible.has(meetup.id) && meetup.confirmedStart && canReplyToMeetup(meetup, now));
+  const unanswered = representatives.filter(meetup =>
+    (!meetup.confirmedStart && canReplyToMeetup(meetup, now) && meetup.rsvp === null)
+    || (meetup.id === focusedDate?.id && focusedDate.unanswered));
   const pending = new Set(unanswered.map(meetup => meetup.id));
-  const remaining = upcoming.filter(meetup => meetup.id !== next?.id && !pending.has(meetup.id));
+  const remaining = representatives.filter(meetup => meetup.id !== next?.id && !pending.has(meetup.id));
+  const past = (data ?? []).filter(meetup => history.has(meetup.id)).sort((a, b) => historyTime(b) - historyTime(a));
   // A new proposal or reply can move its card between sections while a request is in flight.
   const replies = useHookstate<Record<number, ActionStatus | undefined>>({});
   const replyFocus: ReplyFocus = useRef(null);
-  useLayoutEffect(() => { replyFocus.current = null; });
-  const groupProps = { resource, memberId: member.id, proposedId, replies, replyFocus, now };
+  const advanceFocus: ReplyFocus = useRef(null);
+  useLayoutEffect(() => {
+    replyFocus.current = null;
+    const saved = advanceFocus.current;
+    if (!saved) return;
+    const button = document.getElementById(`meetup-row-${saved.meetupId}`)
+      ?.querySelector<HTMLButtonElement>(`button[value="${saved.answer}"]`);
+    if (!button) return;
+    advanceFocus.current = null;
+    if (document.activeElement === document.body) button.focus();
+  });
+  const groupProps = { resource, memberId: member.id, proposedId, replies, replyFocus, now, grouped: !seriesId };
+  function retainDate(id: number | null, unanswered: boolean) {
+    setFocusedDate(current => id === current?.id ? current : id === null ? null : { id, unanswered });
+  }
 
+  if (selectedMeetup && !sharing) return <Navigate replace to={`/meetups/${selectedMeetup.id}`} />;
   return (
     <>
+      {sharing && <ShareToChatDialog attachment={async () => ({
+        meetupId: await materializeDate(api, sharing),
+      })} onClose={() => setSharing(null)} />}
       <div className="mb-5 flex flex-col items-start gap-3 max-sm:[&>.intro]:pb-0 sm:mb-0 sm:flex-row sm:items-center sm:justify-between">
         <Intro title="Meetups"
           summary="Plan something ahead, or see who’s free today." />
@@ -267,8 +318,9 @@ function MeetupList() {
       <section aria-labelledby="planned-meetups-title">
         <h2 className="mb-3" id="planned-meetups-title">Planned meetups</h2>
         {seriesId && <div className="mb-4 flex flex-wrap items-center gap-3">
-          <span className="fact">{data?.[0] ? `${frequencyLabel(data[0].seriesFrequency)} series` : 'Meetup series'}</span>
+          <span className="fact">{seriesFrequency ? `${frequencyLabel(seriesFrequency)} series` : 'Meetup series'}</span>
           <Link to="/meetups" className="text-link">Show all meetups</Link>
+          {(seriesHistory || dateOrdinal !== null) && <Link to={seriesPath(Number(seriesId))} className="text-link">Upcoming dates</Link>}
         </div>}
         {proposedId !== undefined && !state?.recurring && <p className="panel best-suggestion mb-4" role="status">
           Meetup proposed. Give everyone a day or two to reply before confirming.
@@ -289,21 +341,40 @@ function MeetupList() {
             <Link to={activityIdeasPath + '/new'} className="button quiet w-full"><Lightbulb size={16} aria-hidden="true" />Suggest an activity idea</Link>
           </div>
         </section>}
-        {next?.confirmedStart && <NextConfirmedMeetup meetup={next} start={next.confirmedStart} />}
-        <MeetupGroup title="Unanswered Proposals" meetups={unanswered} {...groupProps} />
-        {Boolean(unreadCount) && !empty && <section className="panel mb-5 flex flex-wrap items-center justify-between gap-2" aria-labelledby="meetup-attention">
+        {!seriesId && next?.confirmedStart && <NextConfirmedMeetup meetup={next} start={next.confirmedStart} grouped={!seriesId} />}
+        {!seriesId && <MeetupGroup title="Unanswered Proposals" meetups={unanswered} {...groupProps}
+          onRetainDate={id => retainDate(id, true)} />}
+        {!seriesId && Boolean(unreadCount) && !empty && <section className="panel mb-5 flex flex-wrap items-center justify-between gap-2" aria-labelledby="meetup-attention">
           <h3 className="text-base font-bold tracking-tight" id="meetup-attention">Crew Chat</h3>
           <Link to="/chat" className="text-link">{unreadCount} unread message{unreadCount === 1 ? '' : 's'}</Link>
         </section>}
-        <MeetupGroup title="Upcoming Meetups" meetups={remaining} {...groupProps} />
+        {selectedDate && <ProjectedDateDetail meetup={selectedDate} resource={resource} memberId={member.id}
+          share={() => setSharing(selectedDate)} />}
+        {dateOrdinal !== null && data && !error && !selectedDate && !selectedMeetup && <p className="panel mb-5">This date is unavailable.</p>}
+        {seriesId && !seriesHistory && dateOrdinal === null && <MeetupGroup key={seriesId} title="Upcoming dates"
+          meetups={chronological} projections={projections} {...groupProps} collapse
+          onMaterialized={(meetupId, answer) => { advanceFocus.current = { meetupId, answer }; }} />}
+        {!seriesId && <MeetupGroup title="Upcoming Meetups" meetups={remaining} {...groupProps}
+          onRetainDate={id => retainDate(id, false)} />}
         {quickInviteHistory.error && <RequestError onRetry={quickInviteHistory.refresh} pending={quickInviteHistory.refreshing}>
           {quickInviteHistory.error}
         </RequestError>}
-        <MeetupGroup title="Meetup History" meetups={(data ?? []).filter(meetup => history.has(meetup.id))}
-          {...groupProps} proposedId={undefined} history={history} completedInvites={quickInviteHistory.data ?? []} />
+        {dateOrdinal === null && <MeetupGroup title={seriesId ? 'Past dates' : 'Meetup History'} meetups={seriesId ? past : oneDatePerSeries(past)}
+          {...groupProps} proposedId={undefined} history={history} completedInvites={quickInviteHistory.data ?? []} />}
       </section>
     </>
   );
+}
+
+function oneDatePerSeries(meetups: MeetupSummary[]) {
+  const series = new Set<number>();
+  const dates = new Set<number>();
+  return meetups.filter(meetup => {
+    if (dates.has(meetup.id) || (meetup.seriesId && series.has(meetup.seriesId))) return false;
+    dates.add(meetup.id);
+    if (meetup.seriesId) series.add(meetup.seriesId);
+    return true;
+  });
 }
 
 function historyTime(meetup: MeetupSummary) {
@@ -311,14 +382,19 @@ function historyTime(meetup: MeetupSummary) {
     ?? zonedInstants(meetup.endDate, '23:59', meetup.planningTimeZone).at(-1) ?? `${meetup.endDate}T23:59:00Z`);
 }
 
-function NextConfirmedMeetup({ meetup, start }: { meetup: MeetupSummary; start: string }) {
+function NextConfirmedMeetup({ meetup, start, grouped }: { meetup: MeetupSummary; start: string; grouped: boolean }) {
   const end = meetupEnd(start, meetup.durationMinutes);
+  const reply = rsvpOptions.find(([value]) => value === meetup.rsvp)?.[1];
   return <section className="panel best-suggestion mb-6" aria-labelledby="next-confirmed-meetup">
     <h3 id="next-confirmed-meetup" className="eyebrow">Next Confirmed Meetup</h3>
     <h4 className="mt-2 break-words text-xl font-semibold">{meetup.title}</h4>
     <p className="mt-2 font-semibold">{meetupDate(start)} · {meetupHours(start, end)}</p>
     <p className="subtitle mt-1 break-words">{[meetupTypeLabels[meetup.meetupType], meetup.meetingSpot, meetup.meetingAddress].filter(Boolean).join(' · ')}</p>
-    {meetup.seriesId && <Link className="fact mt-2" to={seriesPath(meetup.seriesId)}>{frequencyLabel(meetup.seriesFrequency)} series</Link>}
+    {meetup.seriesId && grouped && <div className="mt-2 flex flex-wrap items-center gap-2">
+      <span className="fact">Recurs {frequencyLabel(meetup.seriesFrequency)}</span>
+      <Link className="text-link" to={seriesPath(meetup.seriesId)}>View dates</Link>
+      <span className="hint">{reply ? 'Your reply: ' + reply : 'Awaiting your reply'}</span>
+    </div>}
     {meetup.seriesAdjusted && <p className="hint mt-1">Time adjusted for a clock change.</p>}
     <Link to={`/meetups/${meetup.id}`} className="button primary mt-4 w-fit"
       aria-label={`View Meetup: ${meetup.title}`}>View Meetup</Link>
@@ -350,28 +426,44 @@ function ProfileReminder({ memberId, onDismiss }: { memberId: number; onDismiss:
   );
 }
 
-function MeetupGroup({ title, meetups, resource, memberId, proposedId, history, completedInvites = [], replies, replyFocus, now }: {
+function MeetupGroup({ title, meetups, resource, memberId, proposedId, history, completedInvites = [], replies, replyFocus, now, grouped, onRetainDate, collapse = false, projections = [], onMaterialized }: {
   title: string; meetups: MeetupSummary[]; resource: MeetupResource; memberId: number; now: number;
   proposedId?: number; history?: Map<number, HistoryStatus>; completedInvites?: ArchivedInvitation[];
   replies: State<Record<number, ActionStatus | undefined>>; replyFocus: ReplyFocus;
+  grouped: boolean; onRetainDate?: (id: number | null) => void; collapse?: boolean;
+  projections?: ProjectedMeetup[]; onMaterialized?: (meetupId: number, answer: Rsvp) => void;
 }) {
   const id = useId();
-  if (!meetups.length && !completedInvites.length) return null;
+  const list = useId();
+  const [expanded, setExpanded] = useState(false);
+  if (!meetups.length && !projections.length && !completedInvites.length) return null;
   const rows = meetups.map(meetup => ({
-    time: history ? historyTime(meetup) : Number(meetup.id === proposedId),
+    time: history ? historyTime(meetup) : collapse ? -historyTime(meetup) : Number(meetup.id === proposedId),
     row: <MeetupRow key={meetup.id} meetup={meetup} resource={resource} memberId={memberId} now={now}
       highlight={meetup.id === proposedId} historyStatus={history?.get(meetup.id)}
-      inlineReply={{ state: replies.nested(meetup.id), focus: replyFocus }} />,
+      inlineReply={{ state: replies.nested(meetup.id), focus: replyFocus }} grouped={grouped} onRetainDate={onRetainDate} />,
   }));
+  for (const meetup of projections) {
+    rows.push({ time: -Date.parse(meetup.proposedStart),
+      row: <ProjectedDateRow key={`projected-${meetup.seriesOrdinal}`} meetup={meetup} resource={resource}
+        memberId={memberId} onMaterialized={onMaterialized} />,
+    });
+  }
   for (const invite of completedInvites) {
     rows.push({ time: invite.startsAt, row: <CompletedInvitationRow key={'quick-invite-' + invite.id} invite={invite} /> });
   }
+  const canExpand = collapse && rows.length > 3;
+  const ordered = rows.sort((a, b) => b.time - a.time);
+  const visible = canExpand && !expanded ? ordered.slice(0, 3) : ordered;
   return (
     <section className="mb-6" aria-labelledby={id}>
       <h3 className="mb-3 text-base font-bold tracking-tight" id={id}>{title}</h3>
-      <ul className="grid gap-2.5">
-        {rows.sort((a, b) => b.time - a.time).map(({ row }) => row)}
+      <ul id={list} className="grid gap-2.5">
+        {visible.map(({ row }) => row)}
       </ul>
+      {canExpand && <Button className="mt-3" variant="quiet" aria-expanded={expanded} aria-controls={list} onClick={() => setExpanded(!expanded)}>
+        {expanded ? 'Show fewer dates' : 'Show more dates'}
+      </Button>}
     </section>
   );
 }
@@ -392,14 +484,19 @@ function CompletedInvitationRow({ invite }: { invite: ArchivedInvitation }) {
   </li>;
 }
 
-function MeetupRow({ meetup, resource, memberId, now, highlight, historyStatus, inlineReply }: {
+function MeetupRow({ meetup, resource, memberId, now, highlight, historyStatus, inlineReply, grouped, onRetainDate }: {
   meetup: MeetupSummary; resource: MeetupResource; memberId: number; now: number; highlight: boolean; historyStatus?: HistoryStatus;
-  inlineReply: InlineReply;
+  inlineReply: InlineReply; grouped: boolean; onRetainDate?: (id: number | null) => void;
 }) {
   const start = meetup.confirmedStart ?? meetup.proposedStart;
   const canReply = canReplyToMeetup(meetup, now);
   const reply = rsvpOptions.find(([value]) => value === meetup.rsvp);
-  return <li className={`panel meetup-row${highlight ? ' best-suggestion' : ''}`}>
+  const retain = grouped && meetup.seriesId && onRetainDate;
+  return <li id={`meetup-row-${meetup.id}`} className={`panel meetup-row${highlight ? ' best-suggestion' : ''}`}
+    onFocus={retain ? () => retain(meetup.id) : undefined}
+    onBlur={retain ? event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) retain(null);
+    } : undefined}>
     <Link to={`/meetups/${meetup.id}`} className="meetup-link">
       <span className="avatar"><CalendarDays size={17} aria-hidden="true" /></span>
       <span className="min-w-0 break-words">
@@ -415,7 +512,7 @@ function MeetupRow({ meetup, resource, memberId, now, highlight, historyStatus, 
           {' · '}{durationLabel(meetup.durationMinutes)}
           {' · '}{meetupTypeLabels[meetup.meetupType]}
         </span>
-        {meetup.seriesId && <span className="fact">{frequencyLabel(meetup.seriesFrequency)} series</span>}
+        {grouped && meetup.seriesId && <span className="fact">Recurs {frequencyLabel(meetup.seriesFrequency)}</span>}
         {meetup.seriesAdjusted && <span className="hint mt-1 block">Time adjusted for a clock change.</span>}
         {historyStatus && <span className="schedule-fit">{historyLabels[historyStatus]}</span>}
         {!historyStatus && !start && <span className="schedule-fit">Waiting for a proposed time</span>}
@@ -427,10 +524,55 @@ function MeetupRow({ meetup, resource, memberId, now, highlight, historyStatus, 
       <RsvpControls meetup={meetup} resource={resource} viewerId={memberId} inlineReply={inlineReply} />
       {!meetup.confirmedStart && (meetup.seriesId || meetup.organizerId !== memberId) && <ScheduleFit fits={meetup.proposalFitsSchedule} />}
     </>}
+    {grouped && meetup.seriesId && <Link className="text-link col-span-full ms-11 w-fit" to={seriesPath(meetup.seriesId, Boolean(historyStatus))}>
+      View dates
+    </Link>}
   </li>;
 }
 
-const seriesPath = (id: number) => `/meetups?series=${id}`;
+export const seriesPath = (id: number, history = false) => `/meetups?series=${id}${history ? '&history=1' : ''}`;
+
+async function materializeDate(api: ApiRequest, meetup: ProjectedMeetup, answer?: Rsvp) {
+  const { seriesId, seriesOrdinal, proposedStart, proposalVersion, durationMinutes } = meetup;
+  const { id } = requireJson(await api<{ id: number }>(`/meetups/series/${seriesId}/dates/${seriesOrdinal}`, {
+    method: 'POST', body: { start: proposedStart, proposalVersion, durationMinutes, answer },
+  }));
+  return id;
+}
+
+function ProjectedDateRow({ meetup, resource, memberId, onMaterialized }: {
+  meetup: ProjectedMeetup; resource: MeetupResource; memberId: number; onMaterialized?: (meetupId: number, answer: Rsvp) => void;
+}) {
+  return <li className="panel meetup-row">
+    <Link className="meetup-link" to={`${seriesPath(meetup.seriesId)}&date=${meetup.seriesOrdinal}`}>
+      <span className="avatar"><CalendarDays size={17} aria-hidden="true" /></span>
+      <span className="min-w-0 break-words">
+        <strong className="block font-semibold">{meetup.title}</strong>
+        <span className="hint mt-1 block">{localTimestamp(meetup.proposedStart, { showWeekday: true })} · {durationLabel(meetup.durationMinutes)}</span>
+        {meetup.seriesAdjusted && <span className="hint mt-1 block">Time adjusted for a clock change.</span>}
+      </span>
+      <ChevronRight size={17} className="ml-auto shrink-0 text-muted meetup-reply-chevron" aria-hidden="true" />
+    </Link>
+    <RsvpControls meetup={meetup} resource={resource} viewerId={memberId} compact onMaterialized={onMaterialized} />
+    <ScheduleFit fits={meetup.proposalFitsSchedule} />
+  </li>;
+}
+
+function ProjectedDateDetail({ meetup, resource, memberId, share }: {
+  meetup: ProjectedMeetup; resource: MeetupResource; memberId: number; share: () => void;
+}) {
+  const heading = useId();
+  return <section className="panel detail-panel grid gap-3 mb-5" aria-labelledby={heading}>
+    <h3 id={heading}>{meetup.title}</h3>
+    {meetup.description && <p className="whitespace-pre-wrap break-words">{meetup.description}</p>}
+    <MeetupTime start={meetup.proposedStart} end={meetupEnd(meetup.proposedStart, meetup.durationMinutes)} />
+    <p className="subtitle break-words">{[meetupTypeLabels[meetup.meetupType], meetup.meetingSpot, meetup.meetingAddress].filter(Boolean).join(' · ')}</p>
+    {meetup.seriesAdjusted && <p className="hint">Time adjusted for a clock change.</p>}
+    <ScheduleFit fits={meetup.proposalFitsSchedule} />
+    <DetailRsvp meetup={meetup} resource={resource} />
+    <Button variant="quiet" className="w-fit" onClick={share} disabled={resource.refreshing}>Share to Chat</Button>
+  </section>;
+}
 
 function seriesFields(meetup: MeetupDetails, scope: SeriesScope) {
   return meetup.series ? { scope, seriesRevision: meetup.series.revision, proposalVersion: meetup.proposalVersion } : {};
@@ -448,15 +590,23 @@ function ScopeFields({ scope, setScope, disabled }: { scope: SeriesScope; setSco
   </fieldset>;
 }
 
-function SeriesDates({ data, zone, future = false, frequency = 'weekly' }: {
-  data: SeriesPreview; zone: string; future?: boolean; frequency?: SeriesFrequency;
+function SeriesDates({ data, zone, future = false, frequency = 'weekly', compact = false }: {
+  data: SeriesPreview; zone: string; future?: boolean; frequency?: SeriesFrequency; compact?: boolean;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const list = useId();
+  const canExpand = compact && data.dates.length > 3;
+  const dates = canExpand && !expanded ? data.dates.slice(0, 3) : data.dates;
+  const outsideAvailability = canExpand ? data.dates.filter(date => date.organizerFits === false).length : 0;
+  const adjusted = canExpand ? data.dates.filter(date => date.adjusted).length : 0;
   const canceled = data.dates.filter(date => date.canceled).length;
   return <>
     {future && <p className="font-semibold">{data.dates.length} upcoming {data.dates.length === 1 ? 'date' : 'dates'} and future {frequency} meetups</p>}
     {data.customized && <p className="hint">Some dates have individual changes. Review the affected dates before continuing.</p>}
-    <ul className="divide-y divide-border text-sm">
-      {data.dates.map((date, index) => <li key={date.id ?? index} className="grid gap-1 py-2">
+    {outsideAvailability > 0 && <p className="hint">{outsideAvailability} {outsideAvailability === 1 ? 'date is' : 'dates are'} outside your saved availability.</p>}
+    {adjusted > 0 && <p className="hint">{adjusted} {adjusted === 1 ? 'date is' : 'dates are'} adjusted for clock changes.</p>}
+    <ul id={list} className="divide-y divide-border text-sm">
+      {dates.map((date, index) => <li key={date.id ?? index} className="grid gap-1 py-2">
         <span>{meetupDate(date.start, zone)} · {seriesClock(date.start, zone)}</span>
         {date.canceled && <span className="text-error">Will be canceled</span>}
         {date.nextStart && <span>New time · {meetupDate(date.nextStart, zone)} · {seriesClock(date.nextStart, zone)}</span>}
@@ -466,6 +616,9 @@ function SeriesDates({ data, zone, future = false, frequency = 'weekly' }: {
         {date.impact && <span className="hint">{date.impact.retainedYes} Yes replies kept · {date.impact.replyAgainYes} Yes replies need reconfirmation</span>}
       </li>)}
     </ul>
+    {canExpand && <Button variant="quiet" aria-expanded={expanded} aria-controls={list} onClick={() => setExpanded(!expanded)}>
+      {expanded ? 'Show fewer dates' : `Show all ${data.dates.length} dates`}
+    </Button>}
     {canceled > 0 && <p className="hint">{canceled} {canceled === 1 ? 'date will' : 'dates will'} be permanently removed with all replies and shared photos. Reported photos remain in report evidence for 90 days after submission.</p>}
   </>;
 }
@@ -677,7 +830,7 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
             {frequency && ends === 'date' && <Field label="Series end date" type="date" required value={endDate}
               disabled={action.pending || Boolean(choice)} onChange={event => setEndDate(event.target.value)} />}
           </div>}
-          {frequency && <p className="hint">Dates appear eight weeks ahead. Reply and confirm separately for each date. The crew gets one invitation.</p>}
+          {frequency && <p className="hint">Browse dates eight weeks ahead. Reply and confirm separately for each date. The crew gets one invitation.</p>}
           <div className={choice ? 'hidden' : 'contents'}>
             <TimeChooser api={api} path="/meetups/time-options" settings={settings} action={action} onPropose={review} seriesFrequency={frequency} />
           </div>
@@ -685,7 +838,7 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
             <p className="font-semibold">Every {frequency === 'daily' ? 'day' : new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: planningTimeZone })
               .format(new Date(choice.start))} at {seriesClock(choice.start, planningTimeZone)} · {planningTimeZone}</p>
             <p className="hint">{recurrence.endDate ? `Ends ${dateRange(recurrence.endDate, recurrence.endDate)}` : 'No end date'}</p>
-            {preview.data && <SeriesDates data={preview.data} zone={planningTimeZone} />}
+            {preview.data && <SeriesDates data={preview.data} zone={planningTimeZone} compact />}
             {preview.error && <RequestError onRetry={preview.refresh} pending={preview.refreshing}>{preview.error}</RequestError>}
             <p className="hint">Later dates follow this {frequency} rule even if your saved availability changes.</p>
             <SeriesAcknowledgments frequency={frequency}
@@ -925,7 +1078,8 @@ function MeetupPage({ id }: { id?: string }) {
         path={welcomePath} resource={welcome} started={started} proposalVersion={meetup.proposalVersion}
         meetupRefreshing={resource.refreshing || Boolean(resource.error)} hasNote={Boolean(meetup.welcomeNote)}
         onProfile={openProfile} />}
-      <MeetupPhotos path={path} meetup={meetup} started={started} resource={photos} focusFallback={photoFocusFallback} />
+      <MeetupPhotos path={path} meetup={meetup} started={started} resource={photos} focusFallback={photoFocusFallback}
+        occurrenceDate={meetup.seriesId && confirmed ? meetupDate(confirmed, meetup.planningTimeZone) : undefined} />
       {completed && <MeetupFeedback key={meetup.proposalVersion} path={path} organizer={meetup.organizerName} proposalVersion={meetup.proposalVersion}
         expected={isOrganizer || meetup.rsvp === 'yes' || meetup.rsvp === 'maybe'} />}
       {attendees && <section className="mt-6" aria-labelledby="meetup-responses-title">
@@ -1267,7 +1421,7 @@ function InviteeMeetup({ meetup, replyResource, shareTools }: {
   </section>;
 }
 
-function DetailRsvp({ meetup, resource }: { meetup: MeetupSummary; resource: MeetupResource }) {
+function DetailRsvp({ meetup, resource }: { meetup: MeetupSummary | ProjectedMeetup; resource: MeetupResource }) {
   const { member } = useOutletContext<AppContext>();
   return <div className="mt-4 border-t border-border pt-4">
     <h3 id="rsvp-question">Can you make it?</h3>
@@ -1307,9 +1461,10 @@ export function RsvpTotals({ title, tally }: { title: string; tally: RsvpCounts 
   </div>;
 }
 
-export function RsvpControls({ meetup, resource: { refresh, refreshing, error }, viewerId, inlineReply, compact = Boolean(inlineReply), pending, onSaved, tally }: {
-  meetup: MeetupSummary; resource: MeetupResource; viewerId: number; inlineReply?: InlineReply; compact?: boolean;
+export function RsvpControls({ meetup, resource: { refresh, refreshing, error }, viewerId, inlineReply, compact = Boolean(inlineReply), pending, onSaved, tally, onMaterialized }: {
+  meetup: MeetupSummary | ProjectedMeetup; resource: MeetupResource; viewerId: number; inlineReply?: InlineReply; compact?: boolean;
   pending?: State<boolean | undefined>; onSaved?: (answer: Rsvp | null) => void; tally?: RsvpCounts;
+  onMaterialized?: (meetupId: number, answer: Rsvp) => void;
 }) {
   const { api, showSaveSuccess } = useOutletContext<AppContext>();
   const action = useAction(inlineReply?.state);
@@ -1330,7 +1485,7 @@ export function RsvpControls({ meetup, resource: { refresh, refreshing, error },
     }
     return () => {
       const active = document.activeElement;
-      if (active instanceof HTMLButtonElement && group.contains(active)) {
+      if (meetup.id !== null && active instanceof HTMLButtonElement && group.contains(active)) {
         focus.current = { meetupId: meetup.id, answer: active.value };
       }
     };
@@ -1345,9 +1500,14 @@ export function RsvpControls({ meetup, resource: { refresh, refreshing, error },
     void action.run(async () => {
       setPendingReply(choice);
       try {
-        await api(`/meetups/${meetup.id}/rsvp`, {
-          method: 'POST', body: { proposalVersion: meetup.proposalVersion, answer },
-        });
+        if (meetup.id === null) {
+          const id = await materializeDate(api, meetup, choice);
+          onMaterialized?.(id, choice);
+        } else {
+          await api(`/meetups/${meetup.id}/rsvp`, {
+            method: 'POST', body: { proposalVersion: meetup.proposalVersion, answer },
+          });
+        }
       } catch (error) {
         if (requestError(error).status === 409) refresh();
         throw error;

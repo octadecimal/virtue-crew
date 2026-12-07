@@ -19,7 +19,7 @@ import { ChatMessageBody, ChatMessagePreview, type ChatProfileTrigger } from './
 import { ChatRoundup } from './chat-roundup';
 import { listenForChatSoundGestures } from './chat-sounds';
 import { CrewProfileDialog } from './crew-profile';
-import { canReplyToMeetup, meetupHistoryStatus, RsvpControls, RsvpTotals, useMeetupEvents, useMeetupNow, type MeetupResource, type MeetupSummary } from './meetups';
+import { canReplyToMeetup, meetupHistoryStatus, RsvpControls, RsvpTotals, seriesPath, useMeetupEvents, useMeetupNow, type MeetupResource, type MeetupSummary } from './meetups';
 import { ModerationReason, reportEvidence } from './moderation';
 import { pushUnavailable } from './notifications';
 import { useReminderDismissal } from './reminders';
@@ -1830,11 +1830,13 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
           <div id={details}>
             <div className="chat-card-date mt-[5px] text-[0.9em] leading-normal text-foreground"><ChatMeetupTime meetup={meetup} /></div>
             <div className="mt-[2px] text-[0.8em] leading-normal">{chatMeetupStatus(meetup, now)}</div>
+            {meetup.seriesId && <div className="mt-1 text-[0.8em]">Recurs {meetup.seriesFrequency === 'daily' ? 'Daily' : 'Weekly'}</div>}
             {meetup.meetingSpot && <div className="mt-[12px] text-[0.95em] leading-normal text-foreground">{meetup.meetingSpot}</div>}
             {meetup.meetingAddress && <div className={`${meetup.meetingSpot ? 'mt-[2px]' : 'mt-[12px]'} text-[0.8em] leading-[1.6] [overflow-wrap:anywhere]`}>{meetup.meetingAddress}</div>}
           </div>
         </div>
       </Link>
+      {meetup.seriesId && <Link className="text-link mt-2 inline-block text-[0.8em]" to={seriesPath(meetup.seriesId)}>Browse dates</Link>}
       {canReply && <div className="mt-2 border-t border-border pt-[8px]">
         <RsvpControls meetup={meetup} resource={resource} viewerId={viewerId} compact pending={replyPending} tally={meetup.rsvpTally}
           onSaved={answer => showSaveSuccess(answer === null ? 'Reply cleared.' : chatRsvpMessages[answer])} />

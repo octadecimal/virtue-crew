@@ -29,7 +29,7 @@ import {
   ConnectionReminders1760000000036, MeetupSeriesWelcomeNote1760000000036, ChatQuickInvites1760000000036,
   VirtualQuickInvites1760000000037, HomeActivity1760000000038, MemberTerms1760000000039, SoberDateReminders1760000000040, ChatMeetupPhotos1760000000041,
   ChatDailyTips1760000000041, MeetupLocationAddress1760000000042, QuickInviteLocationAddress1760000000043, MemberGoogleIdentity1760000000043,
-  MeetupSeriesFrequency1760000000044, ChatDailyRoundups1760000000045,
+  MeetupSeriesFrequency1760000000044, ChatDailyRoundups1760000000045, LazyMeetupSeries1760000000046,
 } from './migration';
 import { pruneHomeMeetupChanges } from './home-meetup-changes';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
@@ -64,7 +64,7 @@ export class Database implements OnApplicationBootstrap, OnApplicationShutdown {
     this.activityCleanup.unref();
     const refill = () => this.run(refillSeries).then(ids => this.onMeetupsGenerated?.(ids))
       .catch(() => console.error('Meetup series refill failed.'));
-    this.seriesRefill = setInterval(() => void refill(), 60 * 60 * 1000);
+    this.seriesRefill = setInterval(() => void refill(), 60 * 1000);
     this.seriesRefill.unref();
     await refill();
   }
@@ -112,7 +112,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       ConnectionReminders1760000000036, MeetupSeriesWelcomeNote1760000000036, ChatQuickInvites1760000000036,
       VirtualQuickInvites1760000000037, HomeActivity1760000000038, MemberTerms1760000000039, SoberDateReminders1760000000040, ChatMeetupPhotos1760000000041,
       ChatDailyTips1760000000041, MeetupLocationAddress1760000000042, QuickInviteLocationAddress1760000000043, MemberGoogleIdentity1760000000043,
-      MeetupSeriesFrequency1760000000044, ChatDailyRoundups1760000000045,
+      MeetupSeriesFrequency1760000000044, ChatDailyRoundups1760000000045, LazyMeetupSeries1760000000046,
     ],
     migrationsRun: true,
   });

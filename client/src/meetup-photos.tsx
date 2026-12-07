@@ -16,9 +16,10 @@ type MeetupPhoto = { id: number; uploaderId: number; displayName: string; create
 export type MeetupPhotoCollection = { photosOpen: boolean; ownCount: number; items: MeetupPhoto[] };
 type PhotoSelection = { id: number; mode: 'view' | 'report'; trigger: HTMLButtonElement };
 
-export function MeetupPhotos({ path, meetup, started, resource, focusFallback }: {
+export function MeetupPhotos({ path, meetup, started, resource, focusFallback, occurrenceDate }: {
   path: string;
   started: boolean;
+  occurrenceDate?: string;
   meetup: { title: string; canManage: boolean; photosOpen: boolean };
   resource: ReturnType<typeof useResource<MeetupPhotoCollection>>;
   focusFallback: RefObject<HTMLElement>;
@@ -146,7 +147,7 @@ export function MeetupPhotos({ path, meetup, started, resource, focusFallback }:
   return <>{showSection && <section id="meetup-photos" className="panel mt-6" aria-labelledby="meetup-photos-heading">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex items-baseline gap-2.5">
-        <h2 id="meetup-photos-heading" ref={heading} tabIndex={-1}>Meetup photos</h2>
+        <h2 id="meetup-photos-heading" ref={heading} tabIndex={-1}>Meetup photos{occurrenceDate && ` · ${occurrenceDate}`}</h2>
         {items && <span className="whitespace-nowrap text-xs tabular-nums text-muted">{items.length} / 100</span>}
       </div>
       {data && !closed && <Button ref={addButton} disabled={!canAdd || refreshing || Boolean(error) || setting.pending}
