@@ -348,7 +348,7 @@ function MeetupList() {
           <h3 className="text-base font-bold tracking-tight" id="meetup-attention">Crew Chat</h3>
           <Link to="/chat" className="text-link">{unreadCount} unread message{unreadCount === 1 ? '' : 's'}</Link>
         </section>}
-        {selectedDate && <ProjectedDateDetail meetup={selectedDate} resource={resource} memberId={member.id}
+        {selectedDate && <ProjectedDateDetail meetup={selectedDate} resource={resource}
           share={() => setSharing(selectedDate)} />}
         {dateOrdinal !== null && data && !error && !selectedDate && !selectedMeetup && <p className="panel mb-5">This date is unavailable.</p>}
         {seriesId && !seriesHistory && dateOrdinal === null && <MeetupGroup key={seriesId} title="Upcoming dates"
@@ -558,10 +558,28 @@ function ProjectedDateRow({ meetup, resource, memberId, onMaterialized }: {
   </li>;
 }
 
-function ProjectedDateDetail({ meetup, resource, memberId, share }: {
-  meetup: ProjectedMeetup; resource: MeetupResource; memberId: number; share: () => void;
+function ProjectedDateDetail({ meetup, resource, share }: {
+  meetup: ProjectedMeetup; resource: MeetupResource; share: () => void;
 }) {
+  const { api, member, showSaveSuccess } = useOutletContext<AppContext>();
+  const navigate = useNavigate();
   const heading = useId();
+  const manage = useAction();
+  const pending = resource.refreshing || manage.pending;
+
+  function manageDate() {
+    void manage.run(async () => {
+      try {
+        const id = await materializeDate(api, meetup);
+        navigate(`/meetups/${id}`, { replace: true });
+        showSaveSuccess('Meetup date saved.');
+      } catch (error) {
+        if (requestError(error).status === 409) resource.refresh();
+        throw error;
+      }
+    });
+  }
+
   return <section className="panel detail-panel grid gap-3 mb-5" aria-labelledby={heading}>
     <h3 id={heading}>{meetup.title}</h3>
     {meetup.description && <p className="whitespace-pre-wrap break-words">{meetup.description}</p>}
@@ -569,8 +587,13 @@ function ProjectedDateDetail({ meetup, resource, memberId, share }: {
     <p className="subtitle break-words">{[meetupTypeLabels[meetup.meetupType], meetup.meetingSpot, meetup.meetingAddress].filter(Boolean).join(' · ')}</p>
     {meetup.seriesAdjusted && <p className="hint">Time adjusted for a clock change.</p>}
     <ScheduleFit fits={meetup.proposalFitsSchedule} />
-    <DetailRsvp meetup={meetup} resource={resource} />
-    <Button variant="quiet" className="w-fit" onClick={share} disabled={resource.refreshing}>Share to Chat</Button>
+    <DetailRsvp meetup={meetup} resource={{ ...resource, refreshing: pending }} />
+    <div className="flex flex-wrap gap-2">
+      {(member.id === meetup.organizerId || member.isAdmin) && <Button variant="quiet" onClick={manageDate}
+        disabled={pending} pending={manage.pending}>Manage this date</Button>}
+      <Button variant="quiet" onClick={share} disabled={pending}>Share to Chat</Button>
+    </div>
+    <Feedback action={manage} className="empty:hidden" />
   </section>;
 }
 

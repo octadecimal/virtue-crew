@@ -10047,7 +10047,7 @@ app('exact meetup time uses the latest full-duration count and returns to the li
   expect(await (await page.request.get(`${api}/me/availability`)).json()).toEqual(saved);
 });
 
-app('daily dates materialize only for advance replies and date-bound chat shares', async ({ app, page }) => {
+app('daily dates materialize for advance replies, date-bound chat shares, and explicit management', async ({ app, page, appBrowser }) => {
   const { origin } = app;
   const date = new Date(Date.now() + 3 * 86_400_000).toLocaleDateString('sv-SE', { timeZone: pacificZone });
   const end = new Date(Date.now() + 7 * 86_400_000).toLocaleDateString('sv-SE', { timeZone: pacificZone });
@@ -10114,6 +10114,25 @@ app('daily dates materialize only for advance replies and date-bound chat shares
   expect((await materialized()).map(row => row.rsvp)).toEqual([null, 'maybe', 'yes']);
   await chat.getByRole('link', { name: 'Browse dates' }).click();
   await expect(page).toHaveURL(seriesPage);
+
+  const managePath = seriesPage + '&date=4';
+  await using peer = await appBrowser.newContext();
+  await createViewer(page, peer, origin, 'daily-date-viewer');
+  const peerPage = await peer.newPage();
+  await peerPage.goto(managePath);
+  await expect(peerPage.getByRole('button', { name: 'Share to Chat' })).toBeVisible();
+  await expect(peerPage.getByRole('button', { name: 'Manage this date' })).toHaveCount(0);
+
+  await page.goto(managePath);
+  await expect(page.getByRole('button', { name: 'Manage this date' })).toBeVisible();
+  expect((await materialized()).map(row => row.rsvp)).toEqual([null, 'maybe', 'yes']);
+  await page.getByRole('button', { name: 'Manage this date' }).click();
+  await expect(page.getByRole('button', { name: 'Edit meetup' })).toBeVisible();
+  const managed = await materialized();
+  expect(managed.map(row => row.rsvp)).toEqual([null, 'maybe', 'yes', null]);
+  await expect(page).toHaveURL(`${origin}/meetups/${managed[3].id}`);
+  await page.goto(`${origin}/chat`);
+  await expect(chat.getByRole('link', { name: 'Daily coffee', exact: true })).toHaveCount(1);
 
   const photoStart = Date.now() - 2 * 3_600_000;
   const photoDate = new Intl.DateTimeFormat('en-US', {
