@@ -683,7 +683,7 @@ function ChatMeetupPicker({ api, share, onClose }: { api: ApiRequest; share: Sha
                   onChange={() => setSelected(`meetup-${meetup.id}`)} />
                 <span className="min-w-0 break-words">
                   <strong className="block text-foreground">{meetup.title}</strong>
-                  <span className="block">{chatMeetupStatus(meetup)} · <ChatMeetupTime meetup={meetup} /></span>
+                  <span className="block">{chatMeetupStatus(meetup, now)} · <ChatMeetupTime meetup={meetup} /></span>
                   {meetup.meetingSpot && <span className="block">{meetup.meetingSpot}</span>}
                   {meetup.meetingAddress && <span className="block [overflow-wrap:anywhere]">{meetup.meetingAddress}</span>}
                 </span>
@@ -1799,8 +1799,8 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   );
 }
 
-function chatMeetupStatus(meetup: MeetupSummary) {
-  if (meetup.confirmedStart) return 'Confirmed';
+function chatMeetupStatus(meetup: MeetupSummary, now: number) {
+  if (meetup.confirmedStart) return meetupHistoryStatus(meetup, now) === 'completed' ? 'Completed' : 'Confirmed';
   return meetup.proposedStart ? 'Proposed' : 'Finding a Time';
 }
 
@@ -1829,7 +1829,7 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
           <strong className="block text-[1em] font-semibold leading-[1.4] tracking-[-0.2px] text-foreground group-hover:underline">{meetup.title}</strong>
           <div id={details}>
             <div className="chat-card-date mt-[5px] text-[0.9em] leading-normal text-foreground"><ChatMeetupTime meetup={meetup} /></div>
-            <div className="mt-[2px] text-[0.8em] leading-normal">{chatMeetupStatus(meetup)}</div>
+            <div className="mt-[2px] text-[0.8em] leading-normal">{chatMeetupStatus(meetup, now)}</div>
             {meetup.meetingSpot && <div className="mt-[12px] text-[0.95em] leading-normal text-foreground">{meetup.meetingSpot}</div>}
             {meetup.meetingAddress && <div className={`${meetup.meetingSpot ? 'mt-[2px]' : 'mt-[12px]'} text-[0.8em] leading-[1.6] [overflow-wrap:anywhere]`}>{meetup.meetingAddress}</div>}
           </div>
