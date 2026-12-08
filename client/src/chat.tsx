@@ -125,6 +125,7 @@ type ChatContext = {
   settings: ReturnType<typeof useResource<ConversationSettings>>;
   viewerId: number;
   isAdmin: boolean;
+  isOperator: boolean;
   setMember: SetMember;
   showSaveSuccess: AppContext['showSaveSuccess'];
   dismissActionsHint: () => void;
@@ -264,7 +265,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
           setMember(current);
           return;
         }
-        if (current.isAdmin !== profile.current.isAdmin) setMember(current);
+        if (current.isAdmin !== profile.current.isAdmin || current.isOperator !== profile.current.isOperator) setMember(current);
         setIdentityVerified(true);
         setConnected(socket.connected);
         if (reconnect && !socket.active) socket.connect();
@@ -364,7 +365,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
 export function Chat() {
   const { chat, crew, member, setMember, focusContent, showSaveSuccess } = useOutletContext<AppContext>();
   const { chatApi, connected, verified, historyRevision, updates, overview, error, refresh, drafts } = chat;
-  const { id: memberId, isAdmin } = member;
+  const { id: memberId, isAdmin, isOperator } = member;
   const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
   const { search } = useLocation();
   const messageId = chatMessageId(search);
@@ -466,7 +467,7 @@ export function Chat() {
             pending={directLink.refreshing && Boolean(directLink.error)}>{linkedMessageUnavailable}</RequestError> :
             <p className="flex items-center gap-2 text-sm text-muted" role="status"><Spinner />Finding linked message…</p> :
         <Outlet context={{ api: chatApi, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId: memberId,
-          isAdmin, setMember, showSaveSuccess, dismissActionsHint, announcement, draftSession: chat,
+          isAdmin, isOperator, setMember, showSaveSuccess, dismissActionsHint, announcement, draftSession: chat,
           summary: announcement ? overview?.announcements : peerId ? existingThread : overview?.crew } satisfies ChatContext} />}
       </div>
     </div>
@@ -777,12 +778,12 @@ function ChatReminder({ api, member, onDismiss, showActionsHint, dismissActionsH
 export function ChatConversation() {
   const { memberId } = useParams();
   const { api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId, isAdmin,
-    dismissActionsHint, summary, announcement, draftSession, setMember, showSaveSuccess } = useOutletContext<ChatContext>();
+    isOperator, dismissActionsHint, summary, announcement, draftSession, setMember, showSaveSuccess } = useOutletContext<ChatContext>();
   const conversation = memberId ? `dm/${encodeURIComponent(memberId)}` : announcement ? 'announcements' : 'crew';
   const path = `/chat/${conversation}/messages`;
   return <ChatThread key={`${viewerId}:${path}`} conversation={conversation} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
     historyRevision={historyRevision} verified={verified} settings={settings} viewerId={viewerId} peerId={memberId} isAdmin={isAdmin} crewMembers={crewMembers}
-    dismissActionsHint={dismissActionsHint} summary={summary} announcement={announcement}
+    isOperator={isOperator} dismissActionsHint={dismissActionsHint} summary={summary} announcement={announcement}
     draftSession={draftSession} setMember={setMember} showSaveSuccess={showSaveSuccess} />;
 }
 
@@ -998,7 +999,7 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
 }
 
 function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId, peerId, isAdmin,
-  dismissActionsHint, summary, announcement, draftSession, setMember, showSaveSuccess }: ChatContext & {
+  isOperator, dismissActionsHint, summary, announcement, draftSession, setMember, showSaveSuccess }: ChatContext & {
     conversation: string; path: string; peerId?: string;
   }) {
   const [messages, setMessages] = useState<ChatRow[] | null>(null);
@@ -1074,7 +1075,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const historyHeaders = !peerId && !announcement ? crewHistoryHeaders : undefined;
   const { data: conversationSettings, error: settingsError, errorStatus: settingsErrorStatus, refresh: refreshSettings } = settings;
   const blocked = Boolean(conversationSettings?.blocked);
-  const canPost = !announcement || isAdmin;
+  const canPost = !announcement || isOperator;
   const composerReady = verified && messages !== null && canPost && !blocked && (!peerId || Boolean(conversationSettings));
   const changeEvent = announcement ? 'announcements' : 'change';
   const firstUnreadId = summary?.firstUnreadId;
@@ -1780,7 +1781,6 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
         </Button>}
       </div>
       {blocked && <p className="hint" role="status">Private messaging is blocked. You can still see your history and posts in Crew Chat and Announcements.</p>}
-      {verified && !canPost && <p className="hint" role="status">Only admins can post announcements</p>}
       {messages && !blocked && canPost && <ChatComposer draft={draft} setDraft={setDraft} photo={photo?.url ?? null} removePhoto={() => setPhoto(null)} send={send} sending={sending}
         attachPhoto={() => photoInput.current?.click()} preparingPhoto={preparingPhoto} error={sendError || photoError}
         editor={composer} replyDraft={replyDraft} api={api} postComposerAction={postComposerAction} cancelReply={() => {

@@ -97,7 +97,7 @@ export const topics: { id: string; title: string; questions: [id: string, questi
     id: 'staying-connected', title: 'Staying Connected', questions: [
       ['find-chat', 'Where are Crew Chat, Announcements, and direct messages?', <>
         <HelpLink to="/chat">Chat</HelpLink> contains Crew Chat, <HelpLink to="/chat/announcements">Announcements</HelpLink>, and your direct conversations.
-        Crew Chat is for the group, and crew admins write announcements. See <HelpLink to="/help#private-message">how to start a private conversation</HelpLink>.
+        Crew Chat is for the group, and the Operator writes announcements. See <HelpLink to="/help#private-message">how to start a private conversation</HelpLink>.
       </>],
       ['greet-chat', 'What can I say in Crew Chat?', <>
         Say hello in <HelpLink to="/chat">Crew Chat</HelpLink> and share an activity you’d enjoy doing with the crew.

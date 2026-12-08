@@ -8,7 +8,7 @@ import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node
 import { Server, type Socket } from 'socket.io';
 import type { EntityManager } from 'typeorm';
 import { recordActivity, removalReason } from './admin-activity';
-import { Accounts, sessionHash } from './auth';
+import { Accounts, sessionHash, type Member } from './auth';
 import { bodyHash, readMentions, serializeMentions } from './chat-mentions';
 import { chatPhoto, chatPhotoContentType } from './chat-photo';
 import { chatPolls, pollOptions, type ChatPoll } from './chat-polls';
@@ -253,10 +253,6 @@ function announcementRoute(request: Request) {
   return String(request.route.path).startsWith('/api/chat/announcements/') ? 1 : 0;
 }
 
-function requirePostingAccess(announcement: 0 | 1, admin: number) {
-  if (announcement && !admin) throw new ForbiddenException('Only admins can post announcements');
-}
-
 async function participants(db: EntityManager, request: Request, senderId: number, memberId?: string): Promise<Participants> {
   if (memberId === undefined) return [null, null, announcementRoute(request)];
   const peerId = id(memberId);
@@ -498,6 +494,12 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
 export class ChatController {
   constructor(private readonly accounts: Accounts, private readonly notices: ChatNotices,
     private readonly notifications: Notifications) {}
+
+  private requirePostingAccess(announcement: 0 | 1, member: Member) {
+    if (announcement && !this.accounts.isOperator(member)) {
+      throw new ForbiddenException('Only the Operator can post announcements');
+    }
+  }
 
   @Get('threads')
   threads(@Req() request: Request) {
@@ -746,7 +748,7 @@ export class ChatController {
   async send(@Req() request: Request, @Body() raw: unknown, @Param('memberId') memberId?: string): Promise<MessageSnapshot> {
     const { message, thread, post } = await this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
-      requirePostingAccess(announcementRoute(request), member.is_admin);
+      this.requirePostingAccess(announcementRoute(request), member);
       const input = object(raw);
       if (Object.keys(input).some(field => !['body', 'clientId', 'photo', 'meetupId', 'quickInviteId', 'meetupPhotoId', 'replyToId', 'pollOptions', 'showResultsWhileOpen'].includes(field))) {
         throw new BadRequestException('Unknown message field.');
@@ -914,7 +916,7 @@ export class ChatController {
       if (!poll) throw new NotFoundException('Poll not found.');
       if (optionId === undefined) {
         if (message.senderId !== member.id) throw new ForbiddenException('Only the creator can close this poll.');
-        requirePostingAccess(thread[2], member.is_admin);
+        this.requirePostingAccess(thread[2], member);
       }
       if (thread[0] !== null) await requireOpenPair(db, thread[0], thread[1], 'Private messaging is blocked.');
       if (poll.closedAt !== null) {
@@ -1000,7 +1002,7 @@ export class ChatController {
     const { thread, message, changed } = await this.accounts.asMember(request, async (db, member) => {
       requireCurrentMember(request, member.id);
       const thread = await participants(db, request, member.id, memberId);
-      if (action === 'edit') requirePostingAccess(thread[2], member.is_admin);
+      if (action === 'edit') this.requirePostingAccess(thread[2], member);
       const message = await findMessage(db, id(messageId), thread);
       const snapshot = async (changed: boolean) => ({ thread, changed, message: (await withReactions(db, [message], thread))[0] });
       if ((action === 'edit' && message.celebration) || (message.senderId !== member.id && (action === 'edit' || !member.is_admin))) {

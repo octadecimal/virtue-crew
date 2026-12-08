@@ -5,7 +5,7 @@ import type { NotificationCategory, NotificationPayload } from '../src/notificat
 
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 const { createECDH, randomBytes }: typeof import('node:crypto') = require('node:crypto');
-const { mkdtemp, rm }: typeof import('node:fs/promises') = require('node:fs/promises');
+const { mkdtemp, mkdtempDisposable, rm, writeFile }: typeof import('node:fs/promises') = require('node:fs/promises');
 const { tmpdir }: typeof import('node:os') = require('node:os');
 const { join }: typeof import('node:path') = require('node:path');
 const { test }: typeof import('node:test') = require('node:test');
@@ -1344,29 +1344,34 @@ test('personal reminder delivery consumes the due slot once and keeps private de
 });
 
 test('a block, mute, or pause saved after claim cancels delivery, including announcements', { timeout: 5000 }, async t => {
-  const app = await createApp(':memory:');
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'virtue-crew-announcement-delivery-'));
+  const verifierPath = join(directory.path, 'root.verifier');
+  await writeFile(verifierPath, await hashPassword('test'));
+  const app = await createApp(':memory:', verifierPath);
   t.after(() => app.close());
   const db = app.get<InstanceType<typeof Database>>(Database);
   const worker = app.get<InstanceType<typeof Notifications>>(Notifications);
   t.mock.method(worker, 'onApplicationBootstrap', () => {});
-  const [recipient, sender] = await seed(db);
+  const [recipient] = await seed(db, [2]);
+  const sender = newToken();
   await app.listen(0, '127.0.0.1');
   const origin = await app.getUrl();
   const fetchLocal = globalThis.fetch;
   const request = (path: string, token: string, method: string, body: unknown) => fetchLocal(`${origin}/api/${path}`, {
     method, headers: {
-      Origin: origin, Cookie: `virtue_session=${token}`, 'Content-Type': 'application/json', 'X-Notification-Member-Id': '1',
+      Origin: origin, Cookie: `virtue_session=${token}`, 'Content-Type': 'application/json', 'X-Notification-Member-Id': '2',
     },
     body: JSON.stringify(body),
   });
   const device = subscription('claim-race');
   await db.run(async tx => {
-    await tx.query('UPDATE members SET is_admin = 1 WHERE id = 2');
+    await tx.query('UPDATE members SET accepted_terms_version = ?, terms_accepted_at = 1 WHERE id = 1', ['2026-12-04']);
+    await tx.query('INSERT INTO sessions(token_hash, member_id, expires_at) VALUES (?, 1, ?)', [tokenHash(sender), Date.now() + 3_600_000]);
     await tx.query(`
       INSERT INTO push_subscriptions(endpoint, member_id, session_hash, p256dh, auth, categories)
-      VALUES (?, 1, ?, ?, ?, '["direct", "announcements"]')
+      VALUES (?, 2, ?, ?, ?, '["direct", "announcements"]')
     `, [device.endpoint, tokenHash(recipient), device.keys.p256dh, device.keys.auth]);
-    await tx.query('INSERT INTO chat_mutes(member_id, peer_id) VALUES (1, 1)');
+    await tx.query('INSERT INTO chat_mutes(member_id, peer_id) VALUES (2, 2)');
   });
   const keys = await worker.keys();
   let sends = 0;
@@ -1375,7 +1380,7 @@ test('a block, mute, or pause saved after claim cancels delivery, including anno
     return new Response(null, { status: 201 });
   });
   for (const kind of ['block', 'mute', 'pause', 'final-check', 'announcement'] as const) {
-    const channel = kind === 'announcement' ? 'chat/announcements/messages' : 'chat/dm/1/messages';
+    const channel = kind === 'announcement' ? 'chat/announcements/messages' : 'chat/dm/2/messages';
     assert.equal((await request(channel, sender, 'POST', { body: 'Message', clientId: kind })).status, 201);
     assert.equal((await db.run(tx => tx.query('SELECT id FROM push_jobs'))).length, 1);
     let signalLoading!: () => void;
@@ -1392,8 +1397,8 @@ test('a block, mute, or pause saved after claim cancels delivery, including anno
       if (kind === 'final-check' || kind === 'announcement') {
         // Leave the claimed row in place to exercise the independent final eligibility check.
         await db.run(tx => tx.query(kind === 'announcement'
-          ? 'INSERT INTO announcement_mutes(member_id) VALUES (1)'
-          : 'INSERT INTO chat_mutes(member_id, peer_id) VALUES (1, 2)'));
+          ? 'INSERT INTO announcement_mutes(member_id) VALUES (2)'
+          : 'INSERT INTO chat_mutes(member_id, peer_id) VALUES (2, 1)'));
         assert.equal((await db.run(tx => tx.query('SELECT id FROM push_jobs'))).length, 1);
       } else if (kind === 'pause') {
         assert.equal((await request('notifications/timing', recipient, 'POST', {
@@ -1402,9 +1407,9 @@ test('a block, mute, or pause saved after claim cancels delivery, including anno
         // A claimed job can survive the write and must still pass the final timing gate.
         assert.equal((await db.run(tx => tx.query('SELECT id FROM push_jobs'))).length, 1);
       } else {
-        const path = kind === 'block' ? 'me/blocks/2' : 'chat/dm/2/mute';
-        const apply = kind === 'block' ? { ownerId: 1 } : { ownerId: 1, muted: true };
-        const undo = kind === 'block' ? { ownerId: 1 } : { ownerId: 1, muted: false };
+        const path = kind === 'block' ? 'me/blocks/1' : 'chat/dm/1/mute';
+        const apply = kind === 'block' ? { ownerId: 2 } : { ownerId: 2, muted: true };
+        const undo = kind === 'block' ? { ownerId: 2 } : { ownerId: 2, muted: false };
         assert.equal((await request(path, recipient, 'PUT', apply)).status, 204);
         assert.equal((await request(path, recipient, kind === 'block' ? 'DELETE' : 'PUT', undo)).status, 204);
       }
@@ -1416,15 +1421,15 @@ test('a block, mute, or pause saved after claim cancels delivery, including anno
     assert.equal(sends, 0);
     assert.deepEqual(await db.run(tx => tx.query('SELECT id FROM push_jobs')), []);
     if (kind === 'pause') {
-      assert.equal((await request('chat/dm/2/mute', recipient, 'PUT', { ownerId: 1, muted: true })).status, 204);
+      assert.equal((await request('chat/dm/1/mute', recipient, 'PUT', { ownerId: 2, muted: true })).status, 204);
       assert.equal((await request('notifications/timing', recipient, 'POST', {
         endpoint: device.endpoint, snoozeUntil: null,
       })).status, 200);
-      assert.equal((await request('chat/dm/1/messages', sender, 'POST', { body: 'Muted', clientId: 'after-resume' })).status, 201);
+      assert.equal((await request('chat/dm/2/messages', sender, 'POST', { body: 'Muted', clientId: 'after-resume' })).status, 201);
       await worker.deliverPending();
       assert.equal(sends, 0);
       assert.deepEqual(await db.run(tx => tx.query('SELECT id FROM push_jobs')), []);
-      assert.equal((await request('chat/dm/2/mute', recipient, 'PUT', { ownerId: 1, muted: false })).status, 204);
+      assert.equal((await request('chat/dm/1/mute', recipient, 'PUT', { ownerId: 2, muted: false })).status, 204);
     }
   }
 });
