@@ -4701,8 +4701,8 @@ app('crew profile controls share my selected contact details from the page and c
 });
 
 app('chat composer shares a meetup in the current conversation and preserves drafts', async ({ app, page, context, appBrowser }) => {
-  const { origin } = app;
-  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const origin = await app.configureRoot();
+  await signInOperator(context, origin);
   await using peer = await appBrowser.newContext();
   await createViewer(context, peer, origin, 'meetup-picker-peer', 'Meetup Picker Peer');
   const { id: peerId } = await (await peer.request.get(`${origin}/api/me`)).json();
