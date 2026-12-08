@@ -532,6 +532,51 @@ test('daily roundup follows the morning schedule and returns empty groups for cr
   assert.deepEqual((await rows()).slice(-2).map(row => row.idea?.id), [idea.data.id, alternate.data.id]);
 });
 
+test('daily roundup includes virtual meetups confirmed after publication in the existing history marker', async t => {
+  const now = Date.parse('2027-03-14T15:00:00Z');
+  const start = Date.parse('2027-03-15T01:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: now - 1000 });
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const history = async () => {
+    const result = await call('/chat/crew/messages', {
+      cookie: admin, headers: { 'X-Chat-Daily-Roundups': '1' },
+    });
+    assert.equal(result.status, 200);
+    return result.data;
+  };
+  const db = await openDatabase(path);
+  try {
+    await db.run(sql => sql.query(`
+      INSERT INTO meetups(title, organizer_id, start_date, end_date, duration_minutes, proposed_start, meetup_type)
+      VALUES ('Evening video call', 1, '2027-03-14', '2027-03-14', 60, ?, 'virtual')
+    `, [start]));
+    t.mock.timers.setTime(now);
+    await call.chatNotices.postDailyRoundup(now);
+    const [initial] = await history();
+    assert.equal(initial.kind, 'daily-roundup');
+    assert.deepEqual(initial.timed, []);
+    t.mock.timers.setTime(now + minute);
+    await db.run(sql => sql.query("UPDATE meetups SET confirmed_start = proposed_start WHERE title = 'Evening video call'"));
+    const rows = await history();
+    assert.equal(rows.length, 1);
+    const [updated] = rows;
+    assert.equal(updated.kind, 'daily-roundup');
+    assert.equal(updated.id, initial.id);
+    assert.equal(updated.createdAt, initial.createdAt);
+    assert.deepEqual(updated.timed.map(({ title, start, location, kind }) => ({ title, start, location, kind })), [
+      { title: 'Evening video call', start, location: 'Video call', kind: 'meetup' },
+    ]);
+    assert.equal(updated.refreshAt, start);
+    t.mock.timers.setTime(start);
+    const [expired] = await history();
+    assert.equal(expired.kind, 'daily-roundup');
+    assert.deepEqual(expired.timed, []);
+    assert.equal(expired.refreshAt, Date.parse('2027-03-15T07:00:00Z'));
+  } finally {
+    await db.onApplicationShutdown();
+  }
+});
+
 test('daily roundup caps timed entries after viewer filtering and preserves quiet cursor markers', async t => {
   const now = Date.parse('2027-03-14T15:00:00Z');
   t.mock.timers.enable({ apis: ['Date'], now: now - 1000 });
@@ -578,7 +623,7 @@ test('daily roundup caps timed entries after viewer filtering and preserves quie
     const initial = await roundup(peer);
     assert.deepEqual(initial.timed.map(row => row.title), ['Private quick invite', 'Early meetup', 'Middle meetup']);
     assert.equal(initial.idea, null);
-    await meetup('Added after publication', now + 5 * minute);
+    await meetup('Added after publication', now + 180 * minute);
     await db.run(sql => sql.query("UPDATE meetups SET title = 'Renamed meetup' WHERE title = 'Early meetup'"));
     for (const [cookie, ownerId, target] of [[admin, 1, 2], [peer, 2, 1]] as const) {
       assert.equal((await call(`/me/blocks/${target}`, { method: 'PUT', cookie, body: { ownerId } })).status, 204);

@@ -44,15 +44,19 @@ export async function dailyRoundups(db: EntityManager, markers: RoundupMarker[],
   if (!markers.length) return new Map<number, DailyRoundup>();
   const ids = markers.map(marker => marker.id);
   const params = ids.map(() => '?').join(', ');
+  const todayDate = zonedDate(now, legacyTimeZone);
+  const end = zonedTime(todayDate + day, legacyTimeZone);
   const timed = await db.query<(RoundupEntry & { roundupId: number })[]>(`
-    WITH sources AS (
+    WITH roundups AS (
+      SELECT * FROM chat_daily_roundups WHERE id IN (${params})
+    ), sources AS (
       SELECT r.id AS roundupId, json_extract(source.value, '$[0]') AS kind, json_extract(source.value, '$[1]') AS sourceId
-      FROM chat_daily_roundups r, json_each(r.timed_sources) source WHERE r.id IN (${params})
+      FROM roundups r, json_each(r.timed_sources) source
     )
-    SELECT s.roundupId, s.kind, m.id AS id, m.title, m.confirmed_start AS start,
+    SELECT r.id AS roundupId, 'meetup' AS kind, m.id AS id, m.title, m.confirmed_start AS start,
       CASE WHEN m.meetup_type = 'virtual' THEN 'Video call' ELSE m.meeting_spot END AS location, organizer.display_name AS organizer
-    FROM sources s JOIN meetups m ON s.kind = 'meetup' AND m.id = s.sourceId
-    JOIN members organizer ON organizer.id = m.organizer_id WHERE m.confirmed_start > ?
+    FROM roundups r JOIN meetups m ON m.confirmed_start > ? AND m.confirmed_start < ?
+    JOIN members organizer ON organizer.id = m.organizer_id WHERE r.roundup_date = ?
     UNION ALL
     SELECT s.roundupId, s.kind, i.id, i.title, i.starts_at,
       CASE WHEN i.meetup_type = 'virtual' THEN 'Video call' ELSE i.location END, organizer.display_name
@@ -60,7 +64,8 @@ export async function dailyRoundups(db: EntityManager, markers: RoundupMarker[],
     JOIN members organizer ON organizer.id = i.organizer_id AND organizer.active = 1
     WHERE i.canceled_at IS NULL AND i.expires_at > ? AND i.starts_at > ? AND NOT ${blockedPair('i.organizer_id', '?')}
     ORDER BY start, kind, id
-  `, [...ids, now, now, now, viewerId, viewerId]);
+  `, [...ids, now, end, new Date(todayDate).toISOString().slice(0, 10),
+    now, now, viewerId, viewerId]);
   const ideas = await db.query<(Omit<RoundupIdea, 'needsOrganizer'> & { roundupId: number; needsOrganizer: number; expiresAt: number })[]>(`
     SELECT r.id AS roundupId, i.id, i.title, i.expires_at AS expiresAt, i.volunteer_id IS NULL AS needsOrganizer,
       (SELECT COUNT(*) FROM activity_idea_interests interest JOIN members m ON m.id = interest.member_id AND m.active = 1
@@ -69,7 +74,6 @@ export async function dailyRoundups(db: EntityManager, markers: RoundupMarker[],
     WHERE r.id IN (${params}) AND i.closed_reason IS NULL AND i.expires_at > ?
   `, [...ids, now]);
   const ideasByRoundup = new Map(ideas.map(({ roundupId, ...idea }) => [roundupId, idea]));
-  const todayDate = zonedDate(now, legacyTimeZone);
   const result = new Map<number, DailyRoundup>(markers.map(marker => {
     const today = Date.parse(marker.date) === todayDate;
     const currentIdea = ideasByRoundup.get(marker.id);
@@ -77,7 +81,7 @@ export async function dailyRoundups(db: EntityManager, markers: RoundupMarker[],
       id: currentIdea.id, title: currentIdea.title, interestCount: currentIdea.interestCount,
       needsOrganizer: Boolean(currentIdea.needsOrganizer),
     };
-    const next = Math.min(today ? zonedTime(todayDate + day, legacyTimeZone) : Infinity, currentIdea?.expiresAt ?? Infinity);
+    const next = Math.min(today ? end : Infinity, currentIdea?.expiresAt ?? Infinity);
     return [marker.id, { ...marker, kind: 'daily-roundup', today, timed: [], idea: idea ?? null,
       refreshAt: Number.isFinite(next) ? next : null }];
   }));
