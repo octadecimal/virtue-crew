@@ -42,7 +42,7 @@ export function ChatRoundup({ roundup, rowRef }: { roundup: DailyRoundup; rowRef
             </li>;
           })}
         </ul> : <>
-          <p className="chat-roundup-empty">No plans on the morning list. Get the crew together.</p>
+          <p className="chat-roundup-empty">No upcoming plans. Get the crew together.</p>
           <Link to="/meetups/new" className="chat-roundup-cta">
             <CalendarPlus size={16} aria-hidden="true" /> Plan a meetup <ArrowRight size={15} className="ml-auto" aria-hidden="true" />
           </Link>
