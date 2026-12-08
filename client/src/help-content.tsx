@@ -102,6 +102,11 @@ export const topics: { id: string; title: string; questions: [id: string, questi
       ['greet-chat', 'What can I say in Crew Chat?', <>
         Say hello in <HelpLink to="/chat">Crew Chat</HelpLink> and share an activity you’d enjoy doing with the crew.
       </>],
+      ['chat-photo-gestures', 'What can I do with a chat photo on mobile?', <>
+        <p><strong>Tap once</strong> to open the full-size photo after a brief pause.</p>
+        <p><strong>Double tap</strong> to add a heart reaction to the message. If you’ve already added a heart, it stays in place.</p>
+        <p><strong>Press and hold</strong> to open <strong>Message actions</strong>, just like pressing and holding the message bubble.</p>
+      </>],
       ['private-message', 'How do I start a private conversation?', <>
         Open a <HelpLink to="/crew">crew profile</HelpLink> and choose <strong>Send Private Message</strong> when available.
       </>],

@@ -2018,6 +2018,8 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
   const reactionPending = pendingReaction !== undefined;
   const [viewPhoto, setViewPhoto] = useState(false);
   const photoTrigger = useRef<HTMLButtonElement>(null);
+  const photoTap = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const skipPhotoClick = useRef(false);
   const active = canEdit && edit ? 'edit' : actionable ? action : null;
   const sender = useRef<HTMLButtonElement>(null);
   const more = useRef<HTMLButtonElement>(null);
@@ -2030,7 +2032,10 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
   const back = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const interaction = useRef(0);
-  const gesture = useRef<{ timer: ReturnType<typeof setTimeout>; history: Element; pointerId: number; clientX: number; clientY: number } | null>(null);
+  const gesture = useRef<{
+    timer: ReturnType<typeof setTimeout>; history: Element; pointerId: number; clientX: number; clientY: number;
+    photoTouch: 'first' | 'second' | null;
+  } | null>(null);
   const backdropPressed = useRef(false);
   const heading = useId();
   const excerpt = useId();
@@ -2067,7 +2072,14 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
     gesture.current.history.removeEventListener('scroll', stopHold);
     gesture.current = null;
   }, []);
-  useEffect(() => stopHold, [stopHold]);
+  const clearPhotoTap = useCallback(() => {
+    clearTimeout(photoTap.current);
+    photoTap.current = undefined;
+  }, []);
+  useLayoutEffect(() => () => {
+    stopHold();
+    clearPhotoTap();
+  }, [actionable, active, message.photoUrl, viewPhoto, stopHold, clearPhotoTap]);
 
   function open(mode: NonNullable<typeof action> | 'edit', element?: HTMLButtonElement | null) {
     interaction.current++;
@@ -2086,24 +2098,48 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
   }
 
   function startHold(event: PointerEvent<HTMLLIElement>) {
+    const control = event.target instanceof Element ? event.target.closest('button, a, input, textarea') : null;
+    const photo = control === photoTrigger.current ? photoTrigger.current : null;
+    const touch = event.pointerType === 'touch';
+    if (touch && !event.isPrimary) stopHold();
+    if (photo && event.isPrimary) skipPhotoClick.current = false;
+    const photoTouch = photo && touch ? (photoTap.current === undefined ? 'first' : 'second') : null;
+    if (event.isPrimary) clearPhotoTap();
     if (!actionable || active || !event.isPrimary || event.pointerType === 'mouse'
-      || (event.target instanceof Element && event.target.closest('button, a, input, textarea'))) return;
+      || (control && !photo)) return;
     stopHold();
     const history = event.currentTarget.closest('.chat-history');
     if (!history) return;
+    if (photoTouch) skipPhotoClick.current = true;
     const { pointerId, clientX, clientY } = event;
     const timer = setTimeout(() => {
       stopHold();
-      open('sheet', more.current);
+      if (photo) skipPhotoClick.current = true;
+      open('sheet', photo ?? more.current);
     }, 500);
     history.addEventListener('scroll', stopHold, { passive: true });
-    gesture.current = { timer, history, pointerId, clientX, clientY };
+    gesture.current = { timer, history, pointerId, clientX, clientY, photoTouch };
   }
 
   function moveHold(event: PointerEvent<HTMLLIElement>) {
     const start = gesture.current;
     if (start?.pointerId === event.pointerId
       && Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) > 10) stopHold();
+  }
+
+  function finishHold(event: PointerEvent<HTMLLIElement>) {
+    const start = gesture.current;
+    if (start?.pointerId !== event.pointerId) return;
+    stopHold();
+    if (start.photoTouch === 'first') {
+      photoTap.current = setTimeout(() => {
+        photoTap.current = undefined;
+        setViewPhoto(true);
+      }, 280);
+    } else if (start.photoTouch === 'second' && !reactions?.some(reaction =>
+      reaction.emoji === '❤️' && reaction.members.some(member => member.memberId === viewerId))) {
+      void toggleReaction('❤️', false);
+    }
   }
 
   function isBackdrop({ currentTarget, target, clientX, clientY }: MouseEvent<HTMLDialogElement>) {
@@ -2197,7 +2233,7 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
   return (
     <li ref={rowRef} data-message-id={id} data-readable-id={!owned && actionable ? id : undefined} tabIndex={-1}
       className={`chat-message${owned && !celebration ? ' own-message' : ''}${actionable ? ' chat-message-actionable' : ''}${sheet ? ' chat-message-selected' : ''}${highlighted ? ' chat-message-highlighted' : ''}`}
-      onPointerDown={startHold} onPointerMove={moveHold} onPointerUp={stopHold} onPointerCancel={stopHold}
+      onPointerDown={startHold} onPointerMove={moveHold} onPointerUp={finishHold} onPointerCancel={stopHold}
       onContextMenu={event => { if (gesture.current || sheet) event.preventDefault(); }}>
       <div className="chat-message-heading">
         {celebration ? <strong ref={systemSender} tabIndex={-1}>{displayName}</strong> : <button ref={sender} type="button" className="chat-sender" aria-haspopup="dialog"
@@ -2246,7 +2282,11 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
         : celebration && !message.mentions?.length ? <p className="whitespace-pre-wrap">{body}</p>
           : <ChatMessageBody body={body} mentions={global ? message.mentions : undefined} onMention={onAuthor} />}
       {!deletedAt && message.photoUrl && <>
-        <button ref={photoTrigger} type="button" className="chat-photo-button" aria-label="View photo" onClick={() => setViewPhoto(true)}>
+        <button ref={photoTrigger} type="button" className="chat-photo-button" aria-label="View photo" onClick={event => {
+          // Pointer handlers own touch taps and can still receive a click after a hold.
+          if (skipPhotoClick.current && event.detail > 0) return;
+          setViewPhoto(true);
+        }}>
           <img crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(message.photoUrl)} alt="Chat attachment" />
         </button>
         {viewPhoto && <PhotoViewer src={message.photoUrl} onClose={() => { setViewPhoto(false); requestAnimationFrame(() => photoTrigger.current?.focus({ preventScroll: true })); }} />}

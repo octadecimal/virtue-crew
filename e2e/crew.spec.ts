@@ -4994,6 +4994,80 @@ for (const pngFallback of [false, true]) app(`chat uploads preserve transparency
   }
 });
 
+app('chat photo touch gestures open the viewer, add a heart, or open message actions', async ({ app, appBrowser }) => {
+  await using mobile = await appBrowser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const { origin } = app;
+  await expect(await mobile.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const photo = await readFile(join(__dirname, '../client/public/icons/virtue-crew-starburst-32.png'));
+  await expect(await mobile.request.post(`${origin}/api/chat/crew/messages`, {
+    data: { body: 'Photo with actions', clientId: randomUUID(), photo: photo.toString('base64') },
+  })).toBeOK();
+
+  const page = await mobile.newPage();
+  await page.goto(`${origin}/chat`);
+  const photoButton = page.getByRole('button', { name: 'View photo' });
+  const image = photoButton.getByAltText('Chat attachment');
+  await image.scrollIntoViewIfNeeded();
+  const session = await mobile.newCDPSession(page);
+  const sheet = page.getByRole('dialog', { name: 'Message actions' });
+  const viewer = page.getByRole('dialog', { name: 'Photo viewer', includeHidden: true });
+  async function startPhotoTouch() {
+    const box = await boundingBox(image);
+    const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+    return point;
+  }
+  const endPhotoTouch = () => session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  async function tapPhoto() {
+    await startPhotoTouch();
+    await endPhotoTouch();
+  }
+
+  const heart = page.getByRole('button', { name: 'Heart, 1 reaction' });
+  await tapPhoto();
+  const swipe = await startPhotoTouch();
+  await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: swipe.x + 30, y: swipe.y }] });
+  await endPhotoTouch();
+  await expect(viewer.waitFor({ state: 'visible', timeout: 400 })).rejects.toThrow(/Timeout 400ms exceeded/);
+  await expect(heart).toHaveCount(0);
+
+  await tapPhoto();
+  await tapPhoto();
+  await expect(heart).toHaveAttribute('aria-pressed', 'true');
+  await expect(viewer).toHaveCount(0);
+  await tapPhoto();
+  await tapPhoto();
+  await expect(viewer.waitFor({ state: 'visible', timeout: 400 })).rejects.toThrow(/Timeout 400ms exceeded/);
+  await expect(heart).toHaveAttribute('aria-pressed', 'true');
+
+  await tapPhoto();
+  await startPhotoTouch();
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByRole('button', { name: 'Reply', exact: true })).toBeVisible();
+  await endPhotoTouch();
+  await expect(sheet).toBeVisible();
+  await expect(viewer).toHaveCount(0);
+  await sheet.getByRole('button', { name: 'Close', exact: true }).tap();
+  await expect(sheet).toHaveCount(0);
+  await expect(photoButton).toBeFocused();
+  await photoButton.tap();
+  await expect(viewer).toBeVisible();
+  await page.getByRole('button', { name: 'Close photo' }).tap();
+  await expect(viewer).toHaveCount(0);
+  await expect(photoButton).toBeFocused();
+  await photoButton.press('Enter');
+  await expect(viewer).toBeVisible();
+  await page.getByRole('button', { name: 'Close photo' }).tap();
+  await expect(viewer).toHaveCount(0);
+  await startPhotoTouch();
+  await expect(sheet).toBeVisible();
+  await endPhotoTouch();
+  await sheet.getByRole('button', { name: 'Edit', exact: true }).tap();
+  await expect(page.getByRole('textbox', { name: 'Edit message' })).toBeVisible();
+  await photoButton.tap();
+  await expect(viewer).toBeVisible();
+});
+
 app('chat photos can be removed and viewed without overflow', async ({ app, page, context }) => {
   await expect(await context.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.setViewportSize({ width: 390, height: 700 });
@@ -7408,7 +7482,12 @@ app('notification switches request permission only when enabled and save device 
 });
 
 app('bulk notification controls save grouped preferences in Profile and setup', async ({ app, appBrowser }) => {
-  const page = await appBrowser.newPage({ timezoneId: 'America/Chicago' });
+  const chicagoHour = Number(new Intl.DateTimeFormat('en', {
+    timeZone: 'America/Chicago', hour: 'numeric', hourCycle: 'h23',
+  }).format(new Date()));
+  // Keep the fake subscription away from both default and edited check-in slots during this test.
+  const timeZone = [8, 9, 10, 18, 19].includes(chicagoHour) ? 'Pacific/Honolulu' : 'America/Chicago';
+  const page = await appBrowser.newPage({ timezoneId: timeZone });
   const push = {
     endpoint: 'https://fcm.googleapis.com/wp/virtue-crew-e2e-bulk',
     keys: { auth: randomBytes(16).toString('base64url'), p256dh: createECDH('prime256v1').generateKeys().toString('base64url') },
@@ -7441,8 +7520,8 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   const preferenceRequests: unknown[] = [];
   const respond = Promise.withResolvers<void>();
   await page.route('**/api/notifications/preferences', async route => {
-    const { category, enabled, timeZone } = route.request().postDataJSON();
-    expect(timeZone).toBe('America/Chicago');
+    const { category, enabled, timeZone: requestedTimeZone } = route.request().postDataJSON();
+    expect(requestedTimeZone).toBe(timeZone);
     preferenceRequests.push({ category, enabled });
     if (preferenceRequests.length === 1) {
       await respond.promise;
@@ -7671,7 +7750,7 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await expect(until).toHaveValue('08:15');
   await expect(firstCheckIn).toHaveValue('09:30');
   await expect(secondCheckIn).toHaveValue('19:45');
-  const pausedUntil = pause.getByText(/Paused until .+America\/Chicago/);
+  const pausedUntil = pause.getByText(new RegExp(`Paused until .+${timeZone}`));
   await expect(pausedUntil).toBeVisible();
   await page.setViewportSize({ width: 320, height: viewport.height });
   const narrowPause = await boundingBox(pause);
@@ -7689,9 +7768,9 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await page.clock.setFixedTime(new Date(Date.now() + 5 * 60_000));
   await pauseDay.click();
   await expect(toast.getByRole('status')).toHaveText('Notifications paused.');
-  await expect(timing.getByText(/Paused until .+America\/Chicago/)).toBeVisible();
+  await expect(pausedUntil).toBeVisible();
   await page.reload();
-  await expect(timing.getByText(/Paused until .+America\/Chicago/)).toBeVisible();
+  await expect(pausedUntil).toBeVisible();
   await firstCheckIn.fill('19:45');
   await expect(timing).toHaveAttribute('data-release-editing', 'true');
   await expect(disable).toHaveAccessibleDescription('Turning off all notifications resets timing on this device.');
