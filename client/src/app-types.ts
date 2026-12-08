@@ -29,6 +29,7 @@ export interface Member {
   homeTimeZone: string;
   areas: readonly string[];
   isAdmin: boolean;
+  isOperator: boolean;
   hasEditedProfile: boolean;
   setupStep: number;
   setupAtCrewCode: boolean;

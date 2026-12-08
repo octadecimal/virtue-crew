@@ -405,6 +405,7 @@ function messageBody(message: ResponseOf<ChatController['history']>[number]) {
 }
 
 const adminCredentials = { username: 'crew-admin', password: 'admin-test-password' };
+const operatorCredentials = { username: 'dylanh', password: 'test' };
 const peerPassword = 'peer-test-password';
 const termsVersion = '2026-12-04';
 const attendanceHeaders = { 'X-Chat-Attendance': '1' };
@@ -423,7 +424,7 @@ test('daily tip timer reaches the first 08:00 wall minute after an off-minute st
 });
 
 test('daily tips publish only at 08:00 Pacific, stay quiet and Crew-only, and support replies', async t => {
-  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const { call, admin, path } = await fixture(t, { pausePush: true, operator: true });
   const peer = (await register(call, await invite(call, admin), 'tip-reader')).cookie;
   const peerId = (await call('/me', { cookie: peer })).data.id;
   const post = (now: string) => call.chatNotices.postDailyTip(Date.parse(now));
@@ -1060,17 +1061,23 @@ async function start(t: TestContext, database: string, directory?: string, verif
   return call;
 }
 
-async function fixture(t: TestContext, { pausePush = false, acceptTerms = true } = {}) {
+async function fixture(t: TestContext, { pausePush = false, acceptTerms = true, operator = false } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'virtue-crew-api-'));
   const path = join(directory, 'test.sqlite');
-  const db = await openDatabase(path);
-  try {
-    assert.equal(await bootstrapAdmin(db, adminCredentials.username, adminCredentials.password), 1);
-  } finally {
-    await db.onApplicationShutdown();
+  const credentials = operator ? operatorCredentials : adminCredentials;
+  const verifierPath = operator ? join(directory, 'root.verifier') : undefined;
+  if (verifierPath) {
+    await writeFile(verifierPath, await hashPassword(credentials.password));
+  } else {
+    const db = await openDatabase(path);
+    try {
+      assert.equal(await bootstrapAdmin(db, credentials.username, credentials.password), 1);
+    } finally {
+      await db.onApplicationShutdown();
+    }
   }
-  const call = await start(t, path, directory, undefined, pausePush, acceptTerms);
-  const login = await call('/auth/login', { method: 'POST', body: adminCredentials });
+  const call = await start(t, path, directory, verifierPath, pausePush, acceptTerms);
+  const login = await call('/auth/login', { method: 'POST', body: credentials });
   assert.equal(login.status, 204);
   assert.match(login.headers.get('set-cookie') ?? '', /HttpOnly; SameSite=Lax/i);
   assert.ok(login.cookie);
@@ -1388,7 +1395,7 @@ test('Google root linking requires the operator password and login follows verif
 
 test('Home shows recent public activity and keeps attendance and personal plans private', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-01T18:00:00Z') });
-  const { call, admin } = await fixture(t);
+  const { call, admin } = await fixture(t, { operator: true });
   const viewer = required((await register(call, await invite(call, admin), 'home-viewer', 'Home Viewer')).cookie);
   const peer = required((await register(call, await invite(call, admin), 'home-peer', 'Home Peer')).cookie);
   const hidden = required((await register(call, await invite(call, admin), 'home-hidden', 'Home Hidden')).cookie);
@@ -1496,7 +1503,7 @@ test('Home shows recent public activity and keeps attendance and personal plans 
 test('Home turns full announcements into plain-text excerpts and keeps the latest 30 rows within 30 days', async t => {
   const now = Date.parse('2027-01-01T18:00:00Z');
   t.mock.timers.enable({ apis: ['Date'], now });
-  const { call, admin } = await fixture(t);
+  const { call, admin } = await fixture(t, { operator: true });
   let cookie = admin;
   const announce = async (clientId: string, body: string) => {
     const result = await call('/chat/announcements/messages', { method: 'POST', cookie, body: { clientId, body } });
@@ -1521,7 +1528,7 @@ test('Home turns full announcements into plain-text excerpts and keeps the lates
   assert.equal(original.find(row => row.key === readable)?.href, `/chat/announcements?message=${readable.slice('chat-'.length)}`);
 
   t.mock.timers.setTime(now + 30 * day + 1);
-  cookie = required((await call('/auth/login', { method: 'POST', body: adminCredentials })).cookie);
+  cookie = required((await call('/auth/login', { method: 'POST', body: operatorCredentials })).cookie);
   const recent = await announce('home-recent', '**Still recent**');
   assert.deepEqual((await excerpts()).map(row => row.key), [recent]);
   const latest = [recent];
@@ -3508,7 +3515,12 @@ test('the operator verifier provisions root on populated and recreated databases
     const provisioned = members.find(member => member.username === 'dylanh');
     assert.ok(provisioned);
     assert.equal(provisioned.isAdmin, true);
+    assert.equal(provisioned.isOperator, true);
     assert.equal(provisioned.operatorManaged, true);
+    assert.equal(members.find(member => member.id !== provisioned.id)?.isOperator, false);
+    assert.equal((await call('/me', { cookie: rootSession })).data.isOperator, true);
+    assert.equal((await call('/me', { cookie: adminSession })).data.isOperator, false);
+    assert.equal((await call('/me', { method: 'PATCH', cookie: rootSession, body: { aboutMe: 'Operator profile' } })).data.isOperator, true);
     rootId = provisioned.id;
     for (const body of [{ active: false }, { active: true }, { isAdmin: false }]) {
       assert.equal((await call(`/admin/members/${rootId}`, { method: 'PATCH', cookie: adminSession, body })).status, 403);
@@ -4823,6 +4835,7 @@ test('invite claims are atomic and directory responses respect profile sharing',
     homeTimeZone: legacyTimeZone,
     areas: [],
     isAdmin: false,
+    isOperator: false,
     hasEditedProfile: false,
     setupStep: 1,
     setupAtCrewCode: false,
@@ -8284,8 +8297,8 @@ test('chat resumes at the first unread message and saves a private monotonic rea
   });
 });
 
-test('announcements enforce current admin posting and isolate history, replies and reads', async t => {
-  const { call, admin } = await fixture(t);
+test('announcements enforce operator posting and isolate history, replies and reads', async t => {
+  const { call, admin, path } = await fixture(t, { operator: true });
   const peer = required((await register(call, await invite(call, admin), 'announcement-member')).cookie);
   const author = required((await register(call, await invite(call, admin), 'announcement-author')).cookie);
   const announcements = '/chat/announcements/messages';
@@ -8308,15 +8321,17 @@ test('announcements enforce current admin posting and isolate history, replies a
   assert.equal((await call(announcements)).status, 401);
   const crewMessage = await send(admin, 'crew', undefined, crew);
   assert.equal((await changeRole(true)).status, 200);
+  assert.equal((await send(author, 'admin-cannot-post')).status, 403);
   const notice = socketOnce(socket, 'chat:changed', { signal: AbortSignal.timeout(3000) });
-  const posted = await send(author, 'announcement', { photo });
+  const posted = await send(admin, 'announcement', { photo });
   assert.equal(posted.status, 201);
   assert.deepEqual(await notice, ['announcements']);
   assert.equal((await call(`/chat/photos/${posted.data.id}`, { cookie: peer })).status, 200);
   assert.equal((await call(`/chat/photos/${posted.data.id}`)).status, 401);
-  assert.equal((await send(author, 'announcement', { photo }, crew)).status, 409);
+  assert.equal((await send(admin, 'announcement', { photo }, crew)).status, 409);
   assert.equal((await send(admin, 'wrong-reply', { body: 'No', replyToId: crewMessage.data.id })).status, 400);
   assert.equal((await send(admin, 'wrong-crew-reply', { body: 'No', replyToId: posted.data.id }, crew)).status, 400);
+  assert.equal((await send(author, 'admin-cannot-reply', { body: 'No', replyToId: posted.data.id })).status, 403);
   const reply = await send(admin, 'reply', { body: 'Yes', replyToId: posted.data.id });
   assert.equal(reply.status, 201);
   assert.equal(reply.data.replyTo?.id, posted.data.id);
@@ -8346,18 +8361,26 @@ test('announcements enforce current admin posting and isolate history, replies a
   const report = await call(`${announcements}/${posted.data.id}/report`, { cookie: peer, method: 'POST' });
   assert.equal(report.status, 201);
   assert.equal((await call(`${announcements}/${posted.data.id}`, { cookie: peer, method: 'DELETE' })).status, 403);
-  assert.equal((await changeRole(false)).status, 200);
-  assert.equal((await send(author, 'announcement', { photo })).status, 403);
-  assert.equal((await send(author, 'new')).status, 403);
+  assert.equal((await call(`${announcements}/${reply.data.id}`, {
+    cookie: admin, method: 'PATCH', body: { body: 'Operator edit' },
+  })).status, 200);
+  assert.equal((await call(`${announcements}/${reply.data.id}`, { cookie: author, method: 'DELETE' })).status, 200);
+  const db = await openDatabase(path);
+  try {
+    // A legacy announcement can still be owned by a crew admin.
+    await db.run(tx => tx.query('UPDATE chat_messages SET sender_id = 3 WHERE id = ?', [posted.data.id]));
+  } finally {
+    await db.onApplicationShutdown();
+  }
   assert.equal((await call(`${announcements}/${posted.data.id}`, {
-    cookie: author, method: 'PATCH', body: { body: 'Demoted edit' },
+    cookie: author, method: 'PATCH', body: { body: 'Legacy edit' },
   })).status, 403);
   assert.equal((await call(`${announcements}/${posted.data.id}`, { cookie: author, method: 'DELETE' })).status, 200);
   assert.equal((await call(`/chat/photos/${posted.data.id}`, { cookie: peer })).status, 404);
 });
 
 test('announcements sort by message activity among DMs and retain separate push eligibility', async t => {
-  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const { call, admin, path } = await fixture(t, { pausePush: true, operator: true });
   const peer = required((await register(call, await invite(call, admin), 'announcement-viewer')).cookie);
   const other = required((await register(call, await invite(call, admin), 'announcement-other')).cookie);
   const jobs = await pushOutbox(path, [admin, peer], ['announcements', 'mention', 'reaction']);
@@ -8471,7 +8494,7 @@ test('chat shares a meetup by reference and preserves attachment identity across
 });
 
 test('chat shares meetup photos by reference and retains report evidence after source removal', async t => {
-  const { call, admin, path } = await fixture(t);
+  const { call, admin, path } = await fixture(t, { operator: true });
   const { cookie: peer } = await register(call, await invite(call, admin), 'shared-photo-peer');
   const { cookie: outsider } = await register(call, await invite(call, admin), 'shared-photo-outsider');
   const meetup = await call('/meetups', { method: 'POST', cookie: admin, body: {
@@ -8581,7 +8604,7 @@ test('chat shares meetup photos by reference and retains report evidence after s
 
 test('chat shares active quick invites by reference and preserves access and retry identity', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
-  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const { call, admin, path } = await fixture(t, { pausePush: true, operator: true });
   const host = (await register(call, await invite(call, admin), 'quick-share-host')).cookie;
   const peer = (await register(call, await invite(call, admin), 'quick-share-peer')).cookie;
   const outbox = await pushOutbox(path, [peer], ['direct']);
@@ -8814,17 +8837,17 @@ for (const conversation of ['crew', 'dm'] as const) {
 }
 
 test('announcement polls honor posting access, give readers private votes, and keep notification scope', async t => {
-  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const { call, admin, path } = await fixture(t, { pausePush: true, operator: true });
   const author = required((await register(call, await invite(call, admin), 'announcement-poll-author')).cookie);
   const reader = required((await register(call, await invite(call, admin), 'announcement-poll-reader')).cookie);
-  const changeRole = (isAdmin: boolean) => call('/admin/members/2', { method: 'PATCH', cookie: admin, body: { isAdmin } });
+  assert.equal((await call('/admin/members/2', { method: 'PATCH', cookie: admin, body: { isAdmin: true } })).status, 200);
   const jobs = await pushOutbox(path, [reader], ['announcements', 'crew', 'reaction', 'mention']);
   const announcements = '/chat/announcements/messages';
   const body = { body: 'Accept the new meeting time?', pollOptions: ['Yes', 'No'], clientId: 'announcement-poll' };
   const send = (cookie: Session) => call(announcements, { method: 'POST', cookie, body });
   assert.equal((await send(reader)).status, 403);
-  assert.equal((await changeRole(true)).status, 200);
-  const posted = await send(author);
+  assert.equal((await send(author)).status, 403);
+  const posted = await send(admin);
   assert.equal(posted.status, 201);
   const messageId = posted.data.id;
   const poll = `${announcements}/${messageId}/poll` as const;
@@ -8846,15 +8869,22 @@ test('announcement polls honor posting access, give readers private votes, and k
   assert.deepEqual((await call(poll, { cookie: author })).data.poll, { ...vote.data.poll, selectedOptionId: null });
   assert.equal((await call(`/chat/crew/messages/${messageId}/poll`, { cookie: author })).status, 404);
   const close = (cookie: Session) => call(`${poll}/close`, { method: 'PUT', cookie });
-  assert.equal((await close(admin)).status, 403);
-  assert.equal((await changeRole(false)).status, 200);
   assert.equal((await close(author)).status, 403);
-  assert.equal((await changeRole(true)).status, 200);
-  assert.equal((await close(author)).status, 200);
+  assert.equal((await close(admin)).status, 200);
   const revealed = await call(poll, { cookie: reader });
   assert.equal(revealed.data.poll?.selectedOptionId, 2);
   assert.deepEqual(revealed.data.poll?.options.map(option => option.count), [0, 1]);
   assert.deepEqual(await jobs(), notifications);
+
+  const legacy = await call('/chat/crew/messages', { method: 'POST', cookie: author, body });
+  assert.equal(legacy.status, 201);
+  const db = await openDatabase(path);
+  try {
+    await db.run(tx => tx.query('UPDATE chat_messages SET announcement = 1 WHERE id = ?', [legacy.data.id]));
+  } finally {
+    await db.onApplicationShutdown();
+  }
+  assert.equal((await call(`${announcements}/${legacy.data.id}/poll/close`, { method: 'PUT', cookie: author })).status, 403);
 });
 
 test('chat polls publish a trimmed question and choices as a message', async t => {

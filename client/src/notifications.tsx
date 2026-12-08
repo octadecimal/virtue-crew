@@ -17,7 +17,7 @@ const groups = [
     ['direct', 'Direct messages', 'When someone sends you a direct message while you’re away from that conversation.'],
     ['mention', 'Chat mentions', 'When someone mentions you or uses @all in Crew Chat or Announcements.'],
     ['crew', 'Crew chat', 'New Crew chat messages, with one alert for messages sent close together.'],
-    ['announcements', 'Announcements', 'When an admin posts an announcement.'],
+    ['announcements', 'Announcements', 'When the Operator posts an announcement.'],
     ['reaction', 'Chat reactions', 'When someone reacts to your message in Crew Chat, Announcements, or a direct conversation.'],
   ]],
   ['Meetups', [

@@ -20,7 +20,7 @@ export function ShareToChatDialog({ attachment, onClose }: { attachment: ChatAtt
   const attempts = useRef(new Map<string, string>());
   const recipients = crew.error ? [] : (crew.data ?? []).filter(person => person.id !== member.id && !person.blocked);
   const peer = recipients.find(person => String(person.id) === destination);
-  const conversation = destination === 'crew' || (destination === 'announcements' && member.isAdmin)
+  const conversation = destination === 'crew' || (destination === 'announcements' && member.isOperator)
     ? destination : peer ? `dm/${peer.id}` : null;
 
   useLayoutEffect(() => {
@@ -53,7 +53,7 @@ export function ShareToChatDialog({ attachment, onClose }: { attachment: ChatAtt
         action.clear();
       }}>
         <option value="crew">Crew Chat</option>
-        {member.isAdmin && <option value="announcements">Announcements</option>}
+        {member.isOperator && <option value="announcements">Announcements</option>}
         {recipients.map(person => <option key={person.id} value={person.id}>{person.displayName}</option>)}
         {!conversation && <option value={destination} disabled>Conversation unavailable</option>}
       </Field>

@@ -330,6 +330,11 @@ async function acceptTerms(client: Page | BrowserContext, origin: string) {
   await expect(await client.request.post(`${origin}/api/auth/terms`, { data: { version: '2026-12-04', memberId } })).toBeOK();
 }
 
+async function signInOperator(client: Page | BrowserContext, origin: string) {
+  await expect(await client.request.post(`${origin}/api/auth/login`, { data: { username: 'dylanh', password } })).toBeOK();
+  await acceptTerms(client, origin);
+}
+
 async function skipNotificationPrompt(context: BrowserContext) {
   await context.route('**/api/notifications/prompt', route => route.fulfill({ json: { show: false } }));
 }
@@ -784,8 +789,8 @@ async function createViewer(admin: Page | BrowserContext, viewer: Page | Browser
 }
 
 app('Home is the landing page and the brand link returns to it', async ({ page, app }) => {
-  const { origin } = app;
-  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const origin = await app.configureRoot();
+  await signInOperator(page, origin);
   await page.goto(origin);
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
   const brand = page.getByRole('banner').getByRole('link', { name: 'Virtue Crew', exact: true });
@@ -1930,11 +1935,11 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
   }
 });
 
-app('Announcements joins the conversation order and updates the composer when a member’s role changes', async ({ app, page, context, appBrowser }) => {
-  const { origin } = app;
+app('Announcements joins the conversation order and reserves its composer for the Operator', async ({ app, page, context, appBrowser }) => {
+  const origin = await app.configureRoot();
   const member = await appBrowser.newContext();
   try {
-    await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await signInOperator(context, origin);
     await createViewer(context, member, origin, 'announcement-viewer', 'Announcement Viewer');
     const { id } = await (await member.request.get(`${origin}/api/me`)).json();
     const announce = `${origin}/api/chat/announcements/messages`;
@@ -1960,7 +1965,7 @@ app('Announcements joins the conversation order and updates the composer when a 
     const viewer = await member.newPage();
     await viewer.goto(`${origin}/chat/announcements`);
     const viewerComposer = viewer.getByRole('textbox', { name: 'Message', exact: true });
-    const readOnly = viewer.getByText('Only admins can post announcements', { exact: true });
+    const readOnly = viewer.getByText('Only the Operator can post announcements', { exact: true });
     await expect(readOnly).toBeVisible();
     await expect(viewerComposer).toHaveCount(0);
     const row = viewer.getByRole('listitem').filter({ hasText: 'Live notice' });
@@ -1987,10 +1992,32 @@ app('Announcements joins the conversation order and updates the composer when a 
     await expect(poll(viewer).getByRole('button', { name: 'Yes, 1 vote' })).toBeDisabled();
 
     const changeRole = (isAdmin: boolean) => context.request.patch(`${origin}/api/admin/members/${id}`, { data: { isAdmin } });
+    const adminLink = viewer.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Admin', exact: true });
     await expect(await changeRole(true)).toBeOK();
-    await expect(viewerComposer).toBeVisible();
-    await expect(await changeRole(false)).toBeOK();
+    await expect(adminLink).toBeVisible();
     await expect(readOnly).toBeVisible();
+    await expect(viewerComposer).toHaveCount(0);
+    expect((await member.request.post(announce, { data: { body: 'Forbidden notice', clientId: 'forbidden-notice' } })).status()).toBe(403);
+
+    const meetup = await context.request.post(`${origin}/api/meetups`, {
+      data: { title: 'Announcement meetup', startDate: '2099-01-03', endDate: '2099-01-03', durationMinutes: 60 },
+    });
+    await expect(meetup).toBeOK();
+    const { id: meetupId } = await meetup.json() as { id: number };
+    const meetupUrl = `${origin}/meetups/${meetupId}`;
+    const destination = async (tab: Page) => {
+      await tab.goto(meetupUrl);
+      await tab.getByRole('button', { name: 'Share to Chat', exact: true }).click();
+      return tab.getByRole('combobox', { name: 'Conversation' });
+    };
+    await expect((await destination(viewer)).getByRole('option', { name: 'Announcements', exact: true })).toHaveCount(0);
+    await viewer.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await (await destination(page)).selectOption('announcements');
+    await page.getByRole('button', { name: 'Share', exact: true }).click();
+    await expect(page.getByRole('log').getByRole('link', { name: 'Announcement meetup' })).toHaveAttribute('href', `/meetups/${meetupId}`);
+
+    await expect(await changeRole(false)).toBeOK();
+    await expect(adminLink).toHaveCount(0);
   } finally {
     await member.close();
   }
@@ -2675,8 +2702,8 @@ app('copies the canonical meetup link and reports clipboard rejection', async ({
 });
 
 app('chat gives the composer desktop focus when opening, switching, and sending', async ({ app, page }) => {
-  const { origin } = app;
-  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const origin = await app.configureRoot();
+  await signInOperator(page, origin);
   await page.goto(`${origin}/`);
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Chat', exact: true }).click();
   const editor = page.getByRole('textbox', { name: 'Message', exact: true });
@@ -2851,8 +2878,8 @@ app('chat renders Markdown after sending and preserves the source when editing',
 });
 
 app('announcement links use the app router for Virtue Crew and open external sites in a new tab', async ({ app, page, context }) => {
-  const { origin } = app;
-  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const origin = await app.configureRoot();
+  await signInOperator(context, origin);
   const github = 'https://github.com/octadecimal/virtue-crew';
   const body = [
     '[Profile Privacy](https://www.virtue-crew.com:443/profile?from=announcement#privacy "Privacy settings")',
@@ -6104,7 +6131,7 @@ async function expectNotificationDescriptions(page: Page, settings: Locator) {
     ['Direct messages', /someone sends you a direct message/i],
     ['Crew chat', /one alert for messages sent close together/i],
     ['Chat mentions', /mentions you or uses @all/i],
-    ['Announcements', /admin posts an announcement/i],
+    ['Announcements', /Operator posts an announcement/i],
     ['Chat reactions', /reacts to your message in Crew Chat, Announcements, or a direct conversation/i],
     ['Meetup invitations', /new meetup or quick invite.*posted for the crew/i],
     ['Meetup times to vote on', /vote on a new or changed meetup time/i],
@@ -9460,8 +9487,7 @@ app('a reactivated crew member can sign in with their existing admin access', as
 
 app('admin Actions opens from legacy links and lets admins search and filter collapsed member rows', async ({ app, page }) => {
   const origin = await app.configureRoot();
-  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username: 'dylanh', password } })).toBeOK();
-  await acceptTerms(page, origin);
+  await signInOperator(page, origin);
   const membersPath = `${origin}/api/admin/members`;
   for (const [username, displayName] of [['harbor-active', 'Sam Harbor'], ['ridge-inactive', 'Pat Ridge']]) {
     await expect(await page.request.post(membersPath, {
@@ -9534,6 +9560,7 @@ app('admin Actions opens from legacy links and lets admins search and filter col
   await expect(count).toHaveText('2 of 4 members');
   await expect(active).toHaveCount(0);
   const root = row('dylanh');
+  await expect(root.getByText('Operator', { exact: true })).toBeVisible();
   await root.locator('summary').click();
   await expect(root.getByText('Account access is managed by the operator.')).toBeVisible();
   await expect(root.getByRole('button', { name: 'Reset password' })).toHaveCount(0);
@@ -9637,7 +9664,7 @@ app('developer reset is restricted to the configured operator', async ({ app, ap
   await expect(ordinary.getByRole('button', { name: 'Reset database' })).toBeDisabled();
   await expect(ordinary.getByRole('button', { name: 'Load Crew demo' })).toHaveCount(0);
   await expect(ordinary.getByRole('button', { name: 'Remove seeded data' })).toHaveCount(0);
-  await expect(ordinary.getByText(/Only the configured root admin/)).toBeVisible();
+  await expect(ordinary.getByText(/Only the Operator can manage the database/)).toBeVisible();
   await ordinary.close();
   const origin = await app.configureRoot();
   const page = await browser.newPage();

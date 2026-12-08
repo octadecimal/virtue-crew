@@ -382,10 +382,18 @@ export class Accounts {
     return credential && isRootUsername(member.username) && member.root_credential_id === credential.id ? credential : undefined;
   }
 
+  isOperator(member: Member) {
+    return Boolean(this.operatorCredentialFor(member));
+  }
+
+  private operatorCredentialFor(member: Member) {
+    return member.is_admin ? this.rootCredentialFor(member) : undefined;
+  }
+
   private requireRoot(member: Member) {
-    const credential = this.rootCredentialFor(member);
+    const credential = this.operatorCredentialFor(member);
     if (!credential) {
-      throw new ForbiddenException('Only the configured root admin can perform this action.');
+      throw new ForbiddenException('Only the Operator can perform this action.');
     }
     return credential;
   }
@@ -413,7 +421,7 @@ export class Accounts {
   ) {
     const { candidate, credential } = authorization;
     return this.asMember(request, async (db, member) => {
-      if (member.id !== candidate.id || !isRootUsername(member.username) || member.root_credential_id !== credential.id) {
+      if (member.id !== candidate.id || this.operatorCredentialFor(member)?.id !== credential.id) {
         throw new ForbiddenException('Your account changed. Try again.');
       }
       return operation(db, member);

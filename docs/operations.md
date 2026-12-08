@@ -22,7 +22,7 @@ Choose **Virtual** when creating a video meetup. Confirming the time creates a p
 
 For a video call starting in the next 24 hours, choose **Quick invite → Virtual**. Posting the invite creates a private one-hour call with the same join window. The invite stays available until the call closes. An in-person quick invite closes at its start time.
 
-Open **Chat** for Crew Chat, Announcements, and your direct messages. Crew Chat stays first. Announcements and direct conversations follow in order of recent message activity. Active members can read and react to announcements. Only current admins can post announcements, reply to them, or edit announcements they wrote. Select a message author’s avatar or name to see their crew profile without leaving the conversation. Choose **Send Private Message** on a crew profile to open a private conversation. Chat history is stored in SQLite. Socket.IO uses the existing app server and public hostname.
+Open **Chat** for Crew Chat, Announcements, and your direct messages. Crew Chat stays first. Announcements and direct conversations follow in order of recent message activity. Active members can read, react, and vote in polls. Only the Operator can post announcements, reply to them, edit their own announcements, or close their announcement polls. Select a message author’s avatar or name to see their crew profile without leaving the conversation. Choose **Send Private Message** on a crew profile to open a private conversation. Chat history is stored in SQLite. Socket.IO uses the existing app server and public hostname.
 
 Chat formats Markdown in sent messages. Type `**bold**`, `*italic*`, `- item` for a list, `> quote`, or `[label](https://example.com)` for a link. Use backticks for inline code or three backticks on their own lines to enclose a code block. The editor shows the original text when you compose or edit a message. Use **Attach photo** for images.
 
@@ -67,6 +67,8 @@ Posting or rescheduling a virtual quick invite or switching an invite to Virtual
 Before rolling back to a server version without virtual quick invites, cancel active virtual invites while the current version is still running. Older versions cannot maintain their Daily rooms when editing or canceling invites on the retained database.
 
 ### Provision or rotate the local root admin
+
+The provisioned root admin is the Operator. Configure the verifier to enable posting in Announcements.
 
 Build the app and configure `HOST`, `PORT`, and `DB_PATH` as shown in the local setup instructions. You can skip the `crew-admin` bootstrap when you provision the root admin. With the app stopped, run the following in PowerShell. Use a long, unique password from a password manager. The CLI prompts without echo and writes a password verifier. Keep the file in your private user directory, outside the checkout and the database directory.
 

@@ -205,7 +205,7 @@ test.describe('operator account', () => {
     await choose.click();
     expect((await login).status()).toBe(204);
     expect(await (await page.request.get(origin + '/api/me')).json()).toMatchObject({
-      id: member.id, isAdmin: true, operatorManaged: true, googleLinked: true, hasPassword: true,
+      id: member.id, isAdmin: true, isOperator: true, operatorManaged: true, googleLinked: true, hasPassword: true,
     });
   });
 });

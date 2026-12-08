@@ -5,6 +5,7 @@ export type AdminMember = {
   username: string;
   displayName: string;
   isAdmin: boolean;
+  isOperator: boolean;
   active: boolean;
   acceptedTerms: boolean;
   lastActiveAt: string | null;
@@ -42,6 +43,7 @@ type AdminUserColumn = {
 };
 
 export function adminUserRole(user: AdminMember) {
+  if (user.isOperator) return 'Operator';
   return user.isAdmin ? 'Admin' : 'Member';
 }
 

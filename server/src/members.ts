@@ -133,7 +133,7 @@ async function updateContactSharing(db: EntityManager, member: Member, body: Rec
   return { audience, grantsChanged };
 }
 
-async function profile(db: EntityManager, member: Member) {
+async function profile(db: EntityManager, member: Member, accounts: Accounts) {
   const [photo] = await db.query<{ version: string }[]>('SELECT version FROM member_photos WHERE member_id = ?', [member.id]);
   const grants = await contactGrants(db, member.id);
   return {
@@ -161,6 +161,7 @@ async function profile(db: EntityManager, member: Member) {
     homeTimeZone: member.home_time_zone ?? legacyTimeZone,
     areas: JSON.parse(member.areas) as string[],
     isAdmin: Boolean(member.is_admin),
+    isOperator: accounts.isOperator(member),
     hasEditedProfile: Boolean(member.has_edited_profile),
     setupStep: member.setup_step,
     setupAtCrewCode: member.setup_step === 1 && Boolean(member.setup_at_crew_code),
@@ -172,13 +173,14 @@ async function profile(db: EntityManager, member: Member) {
   };
 }
 
-function adminMember(member: Member) {
+function adminMember(member: Member, accounts: Accounts) {
   const lastActiveAt = member.last_active_at ?? member.last_login_at;
   return {
     id: member.id,
     username: member.username,
     displayName: member.display_name,
     isAdmin: Boolean(member.is_admin),
+    isOperator: accounts.isOperator(member),
     active: Boolean(member.active),
     lastLoginAt: member.last_login_at === null ? null : new Date(member.last_login_at).toISOString(),
     lastActiveAt: lastActiveAt === null ? null : new Date(lastActiveAt).toISOString(),
@@ -314,7 +316,7 @@ export class MemberController {
 
   @Get('me')
   me(@Req() request: Request) {
-    return this.accounts.asMember(request, profile, { allowUnaccepted: true });
+    return this.accounts.asMember(request, (db, member) => profile(db, member, this.accounts), { allowUnaccepted: true });
   }
 
   @Get('me/reminders')
@@ -418,12 +420,12 @@ export class MemberController {
   @HttpCode(200)
   startScheduledSetup(@Req() request: Request) {
     return this.accounts.asMember(request, async (db, member) => {
-      if (!member.setup_on_next_open) return profile(db, member);
+      if (!member.setup_on_next_open) return profile(db, member, this.accounts);
       const [updated] = await db.query<Member[]>(
         'UPDATE members SET setup_step = 1, setup_at_crew_code = 0, setup_on_next_open = 0 WHERE id = ? RETURNING *',
         [member.id],
       );
-      return profile(db, updated);
+      return profile(db, updated, this.accounts);
     }, { transaction: true });
   }
 
@@ -523,7 +525,7 @@ export class MemberController {
         (showMeetupAttendance === 1 && display !== member.display_name);
       const feedChanged = display !== member.display_name || sobrietyDate !== member.sobriety_date ||
         celebrateSobriety !== member.celebrate_sobriety_milestones;
-      return { updatedProfile: await profile(db, updated), joined, attendanceChanged, feedChanged };
+      return { updatedProfile: await profile(db, updated, this.accounts), joined, attendanceChanged, feedChanged };
     }, { transaction: true });
     if (joined || feedChanged) await this.chatNotices.publish([null, null, 0]);
     if (attendanceChanged) await this.chatNotices.publishAttendanceChange();
@@ -636,12 +638,12 @@ export class MemberController {
       ` : `
         DELETE FROM member_contact_grants WHERE owner_id = ? AND field = ? AND member_id = ? RETURNING member_id
       `, [owner.id, field, peerId]);
-      if (!changed) return profile(db, owner);
+      if (!changed) return profile(db, owner, this.accounts);
       const [updated] = await db.query<Member[]>(`
         UPDATE members SET has_edited_profile = 1, seed_profile_edited = seed_profile_edited OR is_seeded
         WHERE id = ? RETURNING *
       `, [owner.id]);
-      return profile(db, updated);
+      return profile(db, updated, this.accounts);
     }, { transaction: true });
   }
 
@@ -814,7 +816,7 @@ export class AdminController {
       return members.map(member => {
         const status = notifications.get(member.id);
         return {
-          ...adminMember(member),
+          ...adminMember(member, this.accounts),
           acceptedTerms: member.accepted_terms_version === currentTermsVersion,
           notificationsEnabled: Boolean(status),
           notificationCategories: status?.categories ?? [],
@@ -921,7 +923,7 @@ export class AdminController {
       if (active !== member.active) {
         await recordActivity(db, { type: active ? 'reactivated' : 'deactivated', accountId: member.id, actorId: actor.id, reason });
       }
-      return { updated: adminMember(updated), roleChanged, welcomeChanges, inviteRooms,
+      return { updated: adminMember(updated, this.accounts), roleChanged, welcomeChanges, inviteRooms,
         attendanceChanged: active !== member.active };
     }, { admin: true, transaction: true });
     for (const meetupId of welcomeChanges) this.meetupChanges.emit('change', meetupId);
