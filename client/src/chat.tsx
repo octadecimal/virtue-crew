@@ -1781,7 +1781,6 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
         </Button>}
       </div>
       {blocked && <p className="hint" role="status">Private messaging is blocked. You can still see your history and posts in Crew Chat and Announcements.</p>}
-      {verified && !canPost && <p className="hint" role="status">Only the Operator can post announcements</p>}
       {messages && !blocked && canPost && <ChatComposer draft={draft} setDraft={setDraft} photo={photo?.url ?? null} removePhoto={() => setPhoto(null)} send={send} sending={sending}
         attachPhoto={() => photoInput.current?.click()} preparingPhoto={preparingPhoto} error={sendError || photoError}
         editor={composer} replyDraft={replyDraft} api={api} postComposerAction={postComposerAction} cancelReply={() => {

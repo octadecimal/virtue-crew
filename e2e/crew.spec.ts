@@ -1965,11 +1965,11 @@ app('Announcements joins the conversation order and reserves its composer for th
     const viewer = await member.newPage();
     await viewer.goto(`${origin}/chat/announcements`);
     const viewerComposer = viewer.getByRole('textbox', { name: 'Message', exact: true });
-    const readOnly = viewer.getByText('Only the Operator can post announcements', { exact: true });
-    await expect(readOnly).toBeVisible();
-    await expect(viewerComposer).toHaveCount(0);
+    const postingNotice = viewer.getByText('Only the Operator can post announcements', { exact: true });
     const row = viewer.getByRole('listitem').filter({ hasText: 'Live notice' });
     await expect(row).toBeVisible();
+    await expect(postingNotice).toHaveCount(0);
+    await expect(viewerComposer).toHaveCount(0);
     await expect(row.getByRole('button', { name: 'Reply to message' })).toHaveCount(0);
     await row.getByRole('button', { name: 'Add reaction' }).click();
     await viewer.getByRole('button', { name: 'Thumbs up', exact: true }).click();
@@ -1995,7 +1995,7 @@ app('Announcements joins the conversation order and reserves its composer for th
     const adminLink = viewer.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Admin', exact: true });
     await expect(await changeRole(true)).toBeOK();
     await expect(adminLink).toBeVisible();
-    await expect(readOnly).toBeVisible();
+    await expect(postingNotice).toHaveCount(0);
     await expect(viewerComposer).toHaveCount(0);
     expect((await member.request.post(announce, { data: { body: 'Forbidden notice', clientId: 'forbidden-notice' } })).status()).toBe(403);
 
