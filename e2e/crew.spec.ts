@@ -7482,7 +7482,12 @@ app('notification switches request permission only when enabled and save device 
 });
 
 app('bulk notification controls save grouped preferences in Profile and setup', async ({ app, appBrowser }) => {
-  const page = await appBrowser.newPage({ timezoneId: 'America/Chicago' });
+  const chicagoHour = Number(new Intl.DateTimeFormat('en', {
+    timeZone: 'America/Chicago', hour: 'numeric', hourCycle: 'h23',
+  }).format(new Date()));
+  // Keep the fake subscription away from both default and edited check-in slots during this test.
+  const timeZone = [8, 9, 10, 18, 19].includes(chicagoHour) ? 'Pacific/Honolulu' : 'America/Chicago';
+  const page = await appBrowser.newPage({ timezoneId: timeZone });
   const push = {
     endpoint: 'https://fcm.googleapis.com/wp/virtue-crew-e2e-bulk',
     keys: { auth: randomBytes(16).toString('base64url'), p256dh: createECDH('prime256v1').generateKeys().toString('base64url') },
@@ -7515,8 +7520,8 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   const preferenceRequests: unknown[] = [];
   const respond = Promise.withResolvers<void>();
   await page.route('**/api/notifications/preferences', async route => {
-    const { category, enabled, timeZone } = route.request().postDataJSON();
-    expect(timeZone).toBe('America/Chicago');
+    const { category, enabled, timeZone: requestedTimeZone } = route.request().postDataJSON();
+    expect(requestedTimeZone).toBe(timeZone);
     preferenceRequests.push({ category, enabled });
     if (preferenceRequests.length === 1) {
       await respond.promise;
@@ -7745,7 +7750,7 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await expect(until).toHaveValue('08:15');
   await expect(firstCheckIn).toHaveValue('09:30');
   await expect(secondCheckIn).toHaveValue('19:45');
-  const pausedUntil = pause.getByText(/Paused until .+America\/Chicago/);
+  const pausedUntil = pause.getByText(new RegExp(`Paused until .+${timeZone}`));
   await expect(pausedUntil).toBeVisible();
   await page.setViewportSize({ width: 320, height: viewport.height });
   const narrowPause = await boundingBox(pause);
@@ -7763,9 +7768,9 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await page.clock.setFixedTime(new Date(Date.now() + 5 * 60_000));
   await pauseDay.click();
   await expect(toast.getByRole('status')).toHaveText('Notifications paused.');
-  await expect(timing.getByText(/Paused until .+America\/Chicago/)).toBeVisible();
+  await expect(pausedUntil).toBeVisible();
   await page.reload();
-  await expect(timing.getByText(/Paused until .+America\/Chicago/)).toBeVisible();
+  await expect(pausedUntil).toBeVisible();
   await firstCheckIn.fill('19:45');
   await expect(timing).toHaveAttribute('data-release-editing', 'true');
   await expect(disable).toHaveAccessibleDescription('Turning off all notifications resets timing on this device.');
