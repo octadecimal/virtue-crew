@@ -4994,7 +4994,7 @@ for (const pngFallback of [false, true]) app(`chat uploads preserve transparency
   }
 });
 
-app('a touch hold on a chat photo opens message actions and a tap opens the photo', async ({ app, appBrowser }) => {
+app('chat photo touch gestures open the viewer, add a heart, or open message actions', async ({ app, appBrowser }) => {
   await using mobile = await appBrowser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const { origin } = app;
   await expect(await mobile.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
@@ -5008,16 +5008,43 @@ app('a touch hold on a chat photo opens message actions and a tap opens the phot
   const photoButton = page.getByRole('button', { name: 'View photo' });
   const image = photoButton.getByAltText('Chat attachment');
   await image.scrollIntoViewIfNeeded();
-  const box = await boundingBox(image);
   const session = await mobile.newCDPSession(page);
   const sheet = page.getByRole('dialog', { name: 'Message actions' });
   const viewer = page.getByRole('dialog', { name: 'Photo viewer', includeHidden: true });
-  await session.send('Input.dispatchTouchEvent', {
-    type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
-  });
+  async function startPhotoTouch() {
+    const box = await boundingBox(image);
+    const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+    return point;
+  }
+  const endPhotoTouch = () => session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  async function tapPhoto() {
+    await startPhotoTouch();
+    await endPhotoTouch();
+  }
+
+  const heart = page.getByRole('button', { name: 'Heart, 1 reaction' });
+  await tapPhoto();
+  const swipe = await startPhotoTouch();
+  await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: swipe.x + 30, y: swipe.y }] });
+  await endPhotoTouch();
+  await expect(viewer.waitFor({ state: 'visible', timeout: 400 })).rejects.toThrow(/Timeout 400ms exceeded/);
+  await expect(heart).toHaveCount(0);
+
+  await tapPhoto();
+  await tapPhoto();
+  await expect(heart).toHaveAttribute('aria-pressed', 'true');
+  await expect(viewer).toHaveCount(0);
+  await tapPhoto();
+  await tapPhoto();
+  await expect(viewer.waitFor({ state: 'visible', timeout: 400 })).rejects.toThrow(/Timeout 400ms exceeded/);
+  await expect(heart).toHaveAttribute('aria-pressed', 'true');
+
+  await tapPhoto();
+  await startPhotoTouch();
   await expect(sheet).toBeVisible();
   await expect(sheet.getByRole('button', { name: 'Reply', exact: true })).toBeVisible();
-  await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await endPhotoTouch();
   await expect(sheet).toBeVisible();
   await expect(viewer).toHaveCount(0);
   await sheet.getByRole('button', { name: 'Close', exact: true }).tap();
@@ -5029,6 +5056,15 @@ app('a touch hold on a chat photo opens message actions and a tap opens the phot
   await expect(viewer).toHaveCount(0);
   await expect(photoButton).toBeFocused();
   await photoButton.press('Enter');
+  await expect(viewer).toBeVisible();
+  await page.getByRole('button', { name: 'Close photo' }).tap();
+  await expect(viewer).toHaveCount(0);
+  await startPhotoTouch();
+  await expect(sheet).toBeVisible();
+  await endPhotoTouch();
+  await sheet.getByRole('button', { name: 'Edit', exact: true }).tap();
+  await expect(page.getByRole('textbox', { name: 'Edit message' })).toBeVisible();
+  await photoButton.tap();
   await expect(viewer).toBeVisible();
 });
 
