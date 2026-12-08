@@ -10410,14 +10410,24 @@ app('daily dates materialize for advance replies, date-bound chat shares, and ex
   const chat = page.getByRole('log');
   const sharedDate = chat.getByRole('link', { name: 'Daily coffee', exact: true });
   await expect(sharedDate).toHaveAttribute('href', `/meetups/${rowsAfterShare[2].id}`);
-  await expect(chat.getByText('Recurs Daily')).toBeVisible();
+  const recurrence = chat.getByText('Recurs daily', { exact: true });
+  const browseDates = chat.getByRole('link', { name: 'Browse all dates', exact: true });
+  await expect(recurrence).toBeVisible();
+  await expect(browseDates).toBeVisible();
+  const recurrenceBounds = await boundingBox(recurrence);
+  const browseBounds = await boundingBox(browseDates);
+  const titleBounds = await boundingBox(sharedDate.getByText('Daily coffee', { exact: true }));
+  const dateBounds = await boundingBox(sharedDate);
+  expect(Math.abs(recurrenceBounds.y - browseBounds.y), 'recurrence and link share a row').toBeLessThan(1);
+  expect(Math.abs(recurrenceBounds.x - titleBounds.x), 'recurrence aligns with the title').toBeLessThan(1);
+  expect(Math.abs(browseBounds.x + browseBounds.width - dateBounds.x - dateBounds.width), 'link aligns with the card content edge').toBeLessThan(1);
   const chatReply = chat.getByRole('group', { name: 'Reply to Daily coffee' });
   await expect(chatReply.getByRole('button', { name: 'Maybe' })).toHaveAccessibleDescription('0 RSVPs');
   const yes = chatReply.getByRole('button', { name: 'Yes' });
   await yes.click();
   await expect(yes).toHaveAttribute('aria-pressed', 'true');
   expect((await materialized()).map(row => row.rsvp)).toEqual([null, 'maybe', 'yes']);
-  await chat.getByRole('link', { name: 'Browse dates' }).click();
+  await browseDates.click();
   await expect(page).toHaveURL(seriesPage);
 
   const managePath = seriesPage + '&date=4';
