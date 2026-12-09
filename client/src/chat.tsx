@@ -510,8 +510,8 @@ function conversationTime(stamp: number) {
     : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-function ChatChoiceDialog({ title, onClose, busy, children }: {
-  title: string; onClose: () => void; busy?: boolean; children: (close: () => void) => ReactNode;
+function ChatChoiceDialog({ title, onClose, busy, className, children }: {
+  title: string; onClose: () => void; busy?: boolean; className?: string; children: (close: () => void) => ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement | null>(null);
   const heading = useId();
@@ -519,7 +519,7 @@ function ChatChoiceDialog({ title, onClose, busy, children }: {
   const viewportRef = useDialogViewport();
   useLayoutEffect(() => { dialog.current?.showModal(); }, []);
   return (
-    <dialog ref={element => { dialog.current = element; viewportRef(element); }} className="dialog form-dialog" aria-labelledby={heading} onClose={onClose}
+    <dialog ref={element => { dialog.current = element; viewportRef(element); }} className={className ? `dialog form-dialog ${className}` : 'dialog form-dialog'} aria-labelledby={heading} onClose={onClose}
       onCancel={event => { if (busy) event.preventDefault(); }}>
       <h2 id={heading}>{title}</h2>
       {children(close)}
@@ -535,7 +535,7 @@ function ChatMemberSearch({ members, viewerId, error, refresh, onClose }: {
   const matches = members?.filter(member => member.id !== viewerId &&
     (member.displayName.toLocaleLowerCase().includes(needle) || member.mentionHandle?.includes(needle.replace(/^@/, ''))));
   return (
-    <ChatChoiceDialog title="New Message" onClose={onClose}>{close => <>
+    <ChatChoiceDialog title="New Message" onClose={onClose} className="chat-member-search">{close => <>
       <label className="field">Search Members<input autoFocus className="control" type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
       {error ? <RequestError onRetry={refresh}>{error}</RequestError>
         : !matches ? <Loading /> : matches.length === 0 ? <p className="empty-state" role="status">

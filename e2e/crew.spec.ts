@@ -2575,6 +2575,31 @@ app('mobile chat keeps only New Message pinned beside scrolling conversations', 
   const dialog = phone.getByRole('dialog', { name: 'New Message' });
   const search = dialog.getByRole('searchbox');
   await expect(search).toBeFocused();
+  await phone.evaluate(() => {
+    const viewport = window.visualViewport!;
+    Object.defineProperty(viewport, 'height', { configurable: true, value: 340 });
+    Object.defineProperty(viewport, 'offsetTop', { configurable: true, value: 80 });
+    viewport.dispatchEvent(new Event('resize'));
+  });
+  const members = dialog.getByRole('list');
+  const cancel = dialog.getByRole('button', { name: 'Cancel' });
+  await expect(members.getByRole('link')).toHaveCount(4);
+  const listBox = await boundingBox(members);
+  const footerBox = await boundingBox(dialog.locator('.dialog-actions'));
+  expect(listBox.y + listBox.height, 'member list ends above the Cancel footer').toBeLessThanOrEqual(footerBox.y);
+  expect(footerBox.y + footerBox.height).toBeLessThanOrEqual(420);
+  expect(await members.evaluate(node => {
+    node.scrollTop = node.scrollHeight;
+    return node.scrollTop;
+  })).toBeGreaterThan(0);
+  const last = await boundingBox(members.getByRole('link').last());
+  expect(last.y).toBeGreaterThanOrEqual(listBox.y - 1);
+  expect(last.y + last.height).toBeLessThanOrEqual(listBox.y + listBox.height + 1);
+  await cancel.tap();
+  await expect(dialog).toBeHidden();
+
+  await open.tap();
+  await expect(search).toBeFocused();
   await search.fill('Casey');
   await dialog.getByRole('link', { name: recipient.displayName }).tap();
   await expect(phone).toHaveURL(`${origin}/chat/dm/${recipient.id}`);
