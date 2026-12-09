@@ -532,14 +532,14 @@ test('daily roundup follows the morning schedule and returns empty groups for cr
   assert.deepEqual((await rows()).slice(-2).map(row => row.idea?.id), [idea.data.id, alternate.data.id]);
 });
 
-test('daily roundup includes virtual meetups confirmed after publication in the existing history marker', async t => {
+test('daily roundup includes opted-in proposals and later confirmation in the existing history marker', async t => {
   const now = Date.parse('2027-03-14T15:00:00Z');
   const start = Date.parse('2027-03-15T01:00:00Z');
   t.mock.timers.enable({ apis: ['Date'], now: now - 1000 });
   const { call, admin, path } = await fixture(t, { pausePush: true });
-  const history = async () => {
+  const history = async (proposals = true) => {
     const result = await call('/chat/crew/messages', {
-      cookie: admin, headers: { 'X-Chat-Daily-Roundups': '1' },
+      cookie: admin, headers: { 'X-Chat-Daily-Roundups': '1', ...(proposals && { 'X-Chat-Roundup-Proposals': '1' }) },
     });
     assert.equal(result.status, 200);
     return result.data;
@@ -552,9 +552,16 @@ test('daily roundup includes virtual meetups confirmed after publication in the 
     `, [start]));
     t.mock.timers.setTime(now);
     await call.chatNotices.postDailyRoundup(now);
-    const [initial] = await history();
+    const [initial] = await history(false);
     assert.equal(initial.kind, 'daily-roundup');
     assert.deepEqual(initial.timed, []);
+    const [proposed] = await history();
+    assert.equal(proposed.kind, 'daily-roundup');
+    assert.equal(proposed.id, initial.id);
+    assert.deepEqual(proposed.timed.map(({ title, start, location, kind }) => ({ title, start, location, kind })), [
+      { title: 'Evening video call', start, location: 'Video call', kind: 'proposed-meetup' },
+    ]);
+    assert.equal(proposed.refreshAt, start);
     t.mock.timers.setTime(now + minute);
     await db.run(sql => sql.query("UPDATE meetups SET confirmed_start = proposed_start WHERE title = 'Evening video call'"));
     const rows = await history();
@@ -567,6 +574,7 @@ test('daily roundup includes virtual meetups confirmed after publication in the 
       { title: 'Evening video call', start, location: 'Video call', kind: 'meetup' },
     ]);
     assert.equal(updated.refreshAt, start);
+    assert.deepEqual((await history(false))[0], updated);
     t.mock.timers.setTime(start);
     const [expired] = await history();
     assert.equal(expired.kind, 'daily-roundup');
@@ -575,6 +583,30 @@ test('daily roundup includes virtual meetups confirmed after publication in the 
   } finally {
     await db.onApplicationShutdown();
   }
+});
+
+test('daily roundup includes the current materialized recurring proposal', async t => {
+  const now = Date.parse('2027-03-14T15:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: now - 1000 });
+  const { call, admin } = await fixture(t, { pausePush: true });
+  const weekly = await call('/meetups', { method: 'POST', cookie: admin, body: {
+    title: 'Sunday weekly meetup', meetupType: 'virtual', startDate: '2027-03-14', endDate: '2027-03-14', durationMinutes: 60,
+    start: '2027-03-15T01:00:00Z', acknowledgeAvailability: true,
+    recurrence: { key: 'roundup-weekly', endDate: null, acknowledgeDst: true },
+  } });
+  assert.equal(weekly.status, 201);
+  const [first] = await materializedDates(call, admin, recurrenceId(weekly.data), [0]);
+  assert.equal(first.meetupType, 'virtual');
+  t.mock.timers.setTime(now);
+  await call.chatNotices.postDailyRoundup(now);
+  const result = await call('/chat/crew/messages', { cookie: admin, headers: {
+    'X-Chat-Daily-Roundups': '1', 'X-Chat-Roundup-Proposals': '1',
+  } });
+  assert.equal(result.status, 200);
+  const roundup = required(result.data.find(row => row.kind === 'daily-roundup'));
+  assert.deepEqual(roundup.timed.map(({ id, kind, title, start }) => ({ id, kind, title, start })), [
+    { id: first.id, kind: 'proposed-meetup', title: 'Sunday weekly meetup', start: Date.parse('2027-03-15T01:00:00Z') },
+  ]);
 });
 
 test('daily roundup caps timed entries after viewer filtering and preserves quiet cursor markers', async t => {
@@ -601,6 +633,8 @@ test('daily roundup caps timed entries after viewer filtering and preserves quie
     await meetup('Late meetup', now + 120 * minute);
     await meetup('Already started', now - minute);
     await meetup('Proposed only', null, now + 10 * minute);
+    await meetup('Unscheduled', null);
+    await meetup('Next Pacific day proposal', null, Date.parse('2027-03-15T07:00:00Z'));
     await meetup('Next Pacific day', Date.parse('2027-03-15T07:00:00Z'));
     await db.run(sql => sql.query(`
       INSERT INTO spontaneous_invitations(organizer_id, client_id, title, location, starts_at, created_at, canceled_at)
@@ -623,6 +657,12 @@ test('daily roundup caps timed entries after viewer filtering and preserves quie
     const initial = await roundup(peer);
     assert.deepEqual(initial.timed.map(row => row.title), ['Private quick invite', 'Early meetup', 'Middle meetup']);
     assert.equal(initial.idea, null);
+    const proposals = await call(crew, { cookie: peer, headers: { ...headers, 'X-Chat-Roundup-Proposals': '1' } });
+    assert.equal(proposals.status, 200);
+    const optedIn = required(proposals.data.find(row => row.kind === 'daily-roundup'));
+    assert.deepEqual(optedIn.timed.map(row => [row.title, row.kind]), [
+      ['Proposed only', 'proposed-meetup'], ['Private quick invite', 'quick-invite'], ['Early meetup', 'meetup'],
+    ]);
     await meetup('Added after publication', now + 180 * minute);
     await db.run(sql => sql.query("UPDATE meetups SET title = 'Renamed meetup' WHERE title = 'Early meetup'"));
     for (const [cookie, ownerId, target] of [[admin, 1, 2], [peer, 2, 1]] as const) {

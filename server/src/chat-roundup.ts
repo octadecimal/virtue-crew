@@ -3,7 +3,7 @@ import { blockedPair } from './member-boundaries';
 import { day, legacyTimeZone, zonedDate, zonedTime } from './schedule';
 
 export type RoundupEntry = {
-  kind: 'meetup' | 'quick-invite'; id: number; title: string; start: number;
+  kind: 'meetup' | 'proposed-meetup' | 'quick-invite'; id: number; title: string; start: number;
   location: string | null; organizer: string;
 };
 type RoundupIdea = { id: number; title: string; interestCount: number; needsOrganizer: boolean };
@@ -40,7 +40,7 @@ export async function recordDailyRoundup(db: EntityManager, now: number) {
   });
 }
 
-export async function dailyRoundups(db: EntityManager, markers: RoundupMarker[], viewerId: number, now = Date.now()) {
+export async function dailyRoundups(db: EntityManager, markers: RoundupMarker[], viewerId: number, includeProposals = false, now = Date.now()) {
   if (!markers.length) return new Map<number, DailyRoundup>();
   const ids = markers.map(marker => marker.id);
   const params = ids.map(() => '?').join(', ');
@@ -53,10 +53,13 @@ export async function dailyRoundups(db: EntityManager, markers: RoundupMarker[],
       SELECT r.id AS roundupId, json_extract(source.value, '$[0]') AS kind, json_extract(source.value, '$[1]') AS sourceId
       FROM roundups r, json_each(r.timed_sources) source
     )
-    SELECT r.id AS roundupId, 'meetup' AS kind, m.id AS id, m.title, m.confirmed_start AS start,
+    SELECT r.id AS roundupId, CASE WHEN m.confirmed_start IS NULL THEN 'proposed-meetup' ELSE 'meetup' END AS kind,
+      m.id AS id, m.title, COALESCE(m.confirmed_start, m.proposed_start) AS start,
       CASE WHEN m.meetup_type = 'virtual' THEN 'Video call' ELSE m.meeting_spot END AS location, organizer.display_name AS organizer
-    FROM roundups r JOIN meetups m ON m.confirmed_start > ? AND m.confirmed_start < ?
+    FROM roundups r JOIN meetups m ON COALESCE(m.confirmed_start, m.proposed_start) > ?
+      AND COALESCE(m.confirmed_start, m.proposed_start) < ?
     JOIN members organizer ON organizer.id = m.organizer_id WHERE r.roundup_date = ?
+      AND (m.confirmed_start IS NOT NULL OR ?)
     UNION ALL
     SELECT s.roundupId, s.kind, i.id, i.title, i.starts_at,
       CASE WHEN i.meetup_type = 'virtual' THEN 'Video call' ELSE i.location END, organizer.display_name
@@ -64,7 +67,7 @@ export async function dailyRoundups(db: EntityManager, markers: RoundupMarker[],
     JOIN members organizer ON organizer.id = i.organizer_id AND organizer.active = 1
     WHERE i.canceled_at IS NULL AND i.expires_at > ? AND i.starts_at > ? AND NOT ${blockedPair('i.organizer_id', '?')}
     ORDER BY start, kind, id
-  `, [...ids, now, end, new Date(todayDate).toISOString().slice(0, 10),
+  `, [...ids, now, end, new Date(todayDate).toISOString().slice(0, 10), Number(includeProposals),
     now, now, viewerId, viewerId]);
   const ideas = await db.query<(Omit<RoundupIdea, 'needsOrganizer'> & { roundupId: number; needsOrganizer: number; expiresAt: number })[]>(`
     SELECT r.id AS roundupId, i.id, i.title, i.expires_at AS expiresAt, i.volunteer_id IS NULL AS needsOrganizer,

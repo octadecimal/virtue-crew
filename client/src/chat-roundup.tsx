@@ -1,4 +1,4 @@
-import { ArrowRight, CalendarCheck, CalendarPlus, ChevronRight, Lightbulb, Plus, Sunrise, Zap } from 'lucide-react';
+import { ArrowRight, CalendarCheck, CalendarClock, CalendarPlus, ChevronRight, Lightbulb, Plus, Sunrise, Zap } from 'lucide-react';
 import type { Ref } from 'react';
 import { Link } from 'react-router-dom';
 import type { DailyRoundup } from '../../server/src/chat-roundup';
@@ -22,17 +22,18 @@ export function ChatRoundup({ roundup, rowRef }: { roundup: DailyRoundup; rowRef
         </div>
         {timed.length > 0 ? <ul>
           {timed.map(entry => {
-            const isMeetup = entry.kind === 'meetup';
-            const Icon = isMeetup ? CalendarCheck : Zap;
+            const isMeetup = entry.kind !== 'quick-invite';
+            const proposed = entry.kind === 'proposed-meetup';
+            const Icon = proposed ? CalendarClock : isMeetup ? CalendarCheck : Zap;
             const [clock, period] = pacificTime.format(entry.start).split(/\s+/);
-            return <li key={`${entry.kind}-${entry.id}`}>
+            return <li key={`${isMeetup ? 'meetup' : 'quick-invite'}-${entry.id}`}>
               <Link className="chat-roundup-event" to={`${isMeetup ? '/meetups' : quickInvitePath}/${entry.id}`}>
                 <time className="chat-roundup-clock" dateTime={new Date(entry.start).toISOString()}>
                   {clock} <span>{period}</span>
                 </time>
                 <span>
                   <span className={`chat-roundup-event-type${isMeetup ? '' : ' quick'}`}>
-                    <Icon size={11} aria-hidden="true" /> {isMeetup ? 'Confirmed meetup' : 'Quick invite'}
+                    <Icon size={11} aria-hidden="true" /> {proposed ? 'Proposed meetup' : isMeetup ? 'Confirmed meetup' : 'Quick invite'}
                   </span>
                   <span className="chat-roundup-title">{entry.title}</span>
                   <span className="chat-roundup-meta">{entry.location ? `${entry.location} · ` : ''}{entry.organizer}</span>
