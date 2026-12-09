@@ -982,6 +982,16 @@ app('Home keeps a joinable virtual meetup featured until its scheduled end', asy
   expect(await featured()).toBe(following);
 });
 
+async function expectJoinFillsCard(card: Locator, join: Locator) {
+  const [cardBox, joinBox] = await Promise.all([card.boundingBox(), join.boundingBox()]);
+  if (!cardBox || !joinBox) throw new Error('Card or Join call button is not visible');
+  const left = joinBox.x - cardBox.x;
+  const right = cardBox.x + cardBox.width - (joinBox.x + joinBox.width);
+  const bottom = cardBox.y + cardBox.height - (joinBox.y + joinBox.height);
+  expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
+  expect(Math.abs(bottom - left)).toBeLessThanOrEqual(1);
+}
+
 app('Home opens the featured call before start and advances at the scheduled end', async ({ page, app }) => {
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   const now = Math.floor(Date.now() / 1000) * 1000;
@@ -1005,6 +1015,7 @@ app('Home opens the featured call before start and advances at the scheduled end
   await expect(join).toHaveCount(0);
   await page.clock.fastForward(60_000);
   await expect(join).toBeEnabled();
+  await expectJoinFillsCard(hero, join);
   await join.click();
   await expect(hero.getByRole('status')).toHaveText('Video service unavailable');
   await expect(page).toHaveURL(`${app.origin}/`);
@@ -2154,6 +2165,7 @@ app('the featured virtual meetup has a separate direct call action during its jo
   await expect(join).toHaveCount(0);
   await page.clock.runFor(1_000);
   await expect(join).toBeEnabled();
+  await expectJoinFillsCard(card, join);
   await details.focus();
   await page.keyboard.press('Tab');
   await expect(join).toBeFocused();
