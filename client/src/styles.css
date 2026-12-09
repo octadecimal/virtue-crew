@@ -372,6 +372,20 @@
     @apply my-3 max-h-[45dvh] space-y-1 overflow-y-auto overscroll-contain;
   }
 
+  .chat-member-search[open] {
+    @apply flex flex-col pb-5;
+    scroll-padding-bottom: auto;
+  }
+
+  .chat-member-search > :not(.chat-choices) {
+    @apply shrink-0;
+  }
+
+  .chat-member-search > .chat-choices {
+    /* Preserve a scrollable list when the whole dialog has to scroll. */
+    @apply min-h-[44px];
+  }
+
   .chat-choices .button {
     @apply w-full flex-wrap justify-start text-left;
   }
