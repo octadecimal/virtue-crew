@@ -7,12 +7,13 @@ export type RoundupEntry = {
   location: string | null; organizer: string;
 };
 type RoundupIdea = { id: number; title: string; interestCount: number; needsOrganizer: boolean };
-type RoundupMarker = { id: number; createdAt: number; date: string };
+export type RoundupEdition = 'morning' | 'afternoon';
+type RoundupMarker = { id: number; createdAt: number; date: string; edition?: 'afternoon' };
 export type DailyRoundup = RoundupMarker & {
   kind: 'daily-roundup'; today: boolean; timed: RoundupEntry[]; idea: RoundupIdea | null; refreshAt: number | null;
 };
 
-export async function recordDailyRoundup(db: EntityManager, now: number) {
+export async function recordDailyRoundup(db: EntityManager, now: number, edition: RoundupEdition) {
   const date = zonedDate(now, legacyTimeZone);
   const end = zonedTime(date + day, legacyTimeZone);
   return db.transaction(async tx => {
@@ -29,12 +30,12 @@ export async function recordDailyRoundup(db: EntityManager, now: number) {
         SELECT id, ROW_NUMBER() OVER (ORDER BY id) AS position, COUNT(*) OVER () AS total
         FROM activity_ideas WHERE closed_reason IS NULL AND expires_at > ?
       )
-      INSERT INTO chat_daily_roundups(id, roundup_date, created_at, timed_sources, idea_id)
+      INSERT INTO chat_daily_roundups(id, roundup_date, created_at, timed_sources, idea_id, edition)
       SELECT seq + 1, ?, ?, (SELECT json_group_array(json_array(kind, id)) FROM sources),
-        (SELECT id FROM ideas WHERE position = ? % total + 1)
+        (SELECT id FROM ideas WHERE position = ? % total + 1), ?
       FROM sqlite_sequence WHERE name = 'chat_messages'
-      ON CONFLICT(roundup_date) DO NOTHING RETURNING id
-    `, [now, end, now, now, end, now, new Date(date).toISOString().slice(0, 10), now, date / day]);
+      ON CONFLICT(roundup_date, edition) DO NOTHING RETURNING id
+    `, [now, end, now, now, end, now, new Date(date).toISOString().slice(0, 10), now, date / day, edition]);
     if (rows.length) await tx.query("UPDATE sqlite_sequence SET seq = seq + 1 WHERE name = 'chat_messages'");
     return rows.length > 0;
   });

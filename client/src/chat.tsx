@@ -84,7 +84,10 @@ type AttendanceNotice = SystemNotice & {
 };
 type DailyTipNotice = { kind: 'daily-tip'; id: number; createdAt: number; tipDate: string };
 type ChatRow = Message | JoinNotice | AttendanceNotice | DailyTipNotice | DailyRoundup;
-const crewHistoryHeaders = { 'X-Chat-Attendance': '1', 'X-Chat-Daily-Tips': '1', 'X-Chat-Daily-Roundups': '1', 'X-Chat-Roundup-Proposals': '1' };
+const crewHistoryHeaders = {
+  'X-Chat-Attendance': '1', 'X-Chat-Daily-Tips': '1', 'X-Chat-Daily-Roundups': '1',
+  'X-Chat-Afternoon-Roundups': '1', 'X-Chat-Roundup-Proposals': '1',
+};
 function isChatMessage(row: ChatRow): row is Message {
   return row.kind !== 'member-joined' && row.kind !== 'meetup-attendance' && row.kind !== 'daily-tip' && row.kind !== 'daily-roundup';
 }

@@ -1,5 +1,32 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 
+export class ChatRoundupEditions1760000000047 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE chat_daily_roundups_new (
+      id INTEGER PRIMARY KEY,
+      roundup_date TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      timed_sources TEXT NOT NULL,
+      idea_id INTEGER,
+      edition TEXT NOT NULL DEFAULT 'morning' CHECK (edition IN ('morning', 'afternoon')),
+      UNIQUE (roundup_date, edition)
+    )`);
+    await db.query(`INSERT INTO chat_daily_roundups_new(id, roundup_date, created_at, timed_sources, idea_id)
+      SELECT id, roundup_date, created_at, timed_sources, idea_id FROM chat_daily_roundups`);
+    await db.query('DROP TABLE chat_daily_roundups');
+    await db.query('ALTER TABLE chat_daily_roundups_new RENAME TO chat_daily_roundups');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_daily_roundups RENAME TO chat_daily_roundups_editions');
+    await new ChatDailyRoundups1760000000045().up(db);
+    await db.query(`INSERT INTO chat_daily_roundups(id, roundup_date, created_at, timed_sources, idea_id)
+      SELECT id, roundup_date, created_at, timed_sources, idea_id FROM chat_daily_roundups_editions
+      WHERE edition = 'morning'`);
+    await db.query('DROP TABLE chat_daily_roundups_editions');
+  }
+}
+
 export class ChatDailyRoundups1760000000045 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query(`CREATE TABLE chat_daily_roundups (

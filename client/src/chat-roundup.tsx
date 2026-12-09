@@ -1,4 +1,4 @@
-import { ArrowRight, CalendarCheck, CalendarClock, CalendarPlus, ChevronRight, Lightbulb, Plus, Sunrise, Zap } from 'lucide-react';
+import { ArrowRight, CalendarCheck, CalendarClock, CalendarPlus, ChevronRight, Lightbulb, Plus, Sunrise, Sunset, Zap } from 'lucide-react';
 import type { Ref } from 'react';
 import { Link } from 'react-router-dom';
 import type { DailyRoundup } from '../../server/src/chat-roundup';
@@ -10,11 +10,13 @@ const pacificTime = new Intl.DateTimeFormat('en-US', {
 });
 
 export function ChatRoundup({ roundup, rowRef }: { roundup: DailyRoundup; rowRef?: Ref<HTMLLIElement> }) {
-  const { date, today, timed, idea, createdAt } = roundup;
+  const { date, today, timed, idea, createdAt, edition } = roundup;
   const label = dateLabel.format(new Date(date));
+  const afternoon = edition === 'afternoon';
+  const Icon = afternoon ? Sunset : Sunrise;
   return <li ref={rowRef} className="chat-roundup">
-    <article aria-label={`Crew roundup for ${label}`}>
-      <div className="chat-roundup-date"><Sunrise size={16} aria-hidden="true" /> <time dateTime={date}>{label}</time></div>
+    <article aria-label={`${afternoon ? 'Evening roundup' : 'Crew roundup'} for ${label}`}>
+      <div className="chat-roundup-date"><Icon size={16} aria-hidden="true" /> <time dateTime={date}>{label}</time></div>
       {(today || timed.length > 0) && <section className="chat-roundup-agenda" aria-label="Happening today">
         <div className="chat-roundup-heading">
           <h3>Happening today</h3>
@@ -65,7 +67,7 @@ export function ChatRoundup({ roundup, rowRef }: { roundup: DailyRoundup; rowRef
         </>}
       </section>}
       <div className="chat-roundup-footer">
-        <span>Morning roundup · <time dateTime={new Date(createdAt).toISOString()}>{pacificTime.format(createdAt)} Pacific</time></span>
+        <span>{afternoon ? 'Evening roundup' : 'Morning roundup'} · <time dateTime={new Date(createdAt).toISOString()}>{pacificTime.format(createdAt)} Pacific</time></span>
         <Link to="/meetups">Explore meetups <ArrowRight size={14} aria-hidden="true" /></Link>
       </div>
     </article>
