@@ -2582,12 +2582,23 @@ app('mobile chat keeps only New Message pinned beside scrolling conversations', 
     viewport.dispatchEvent(new Event('resize'));
   });
   const members = dialog.getByRole('list');
-  const cancel = dialog.getByRole('button', { name: 'Cancel' });
+  const close = dialog.getByRole('button', { name: 'Close', exact: true });
+  await expect(close).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
   await expect(members.getByRole('link')).toHaveCount(4);
+  const dialogBox = await boundingBox(dialog);
+  const headingBox = await boundingBox(dialog.getByRole('heading', { name: 'New Message' }));
+  const closeBox = await boundingBox(close);
   const listBox = await boundingBox(members);
-  const footerBox = await boundingBox(dialog.locator('.dialog-actions'));
-  expect(listBox.y + listBox.height, 'member list ends above the Cancel footer').toBeLessThanOrEqual(footerBox.y);
-  expect(footerBox.y + footerBox.height).toBeLessThanOrEqual(420);
+  expect(closeBox.width).toBeGreaterThanOrEqual(44);
+  expect(closeBox.height).toBeGreaterThanOrEqual(44);
+  expect(closeBox.x).toBeGreaterThan(headingBox.x + headingBox.width);
+  expect(Math.abs((closeBox.y + closeBox.height / 2) - (headingBox.y + headingBox.height / 2))).toBeLessThan(1);
+  expect(closeBox.x + closeBox.width).toBeCloseTo(listBox.x + listBox.width);
+  expect(closeBox.y).toBeGreaterThanOrEqual(80);
+  expect(closeBox.y + closeBox.height).toBeLessThan(listBox.y);
+  expect(listBox.y + listBox.height).toBeLessThanOrEqual(dialogBox.y + dialogBox.height);
+  expect(dialogBox.y + dialogBox.height).toBeLessThanOrEqual(420);
   expect(await members.evaluate(node => {
     node.scrollTop = node.scrollHeight;
     return node.scrollTop;
@@ -2595,8 +2606,9 @@ app('mobile chat keeps only New Message pinned beside scrolling conversations', 
   const last = await boundingBox(members.getByRole('link').last());
   expect(last.y).toBeGreaterThanOrEqual(listBox.y - 1);
   expect(last.y + last.height).toBeLessThanOrEqual(listBox.y + listBox.height + 1);
-  await cancel.tap();
+  await close.tap();
   await expect(dialog).toBeHidden();
+  await expect(open).toBeFocused();
 
   await open.tap();
   await expect(search).toBeFocused();

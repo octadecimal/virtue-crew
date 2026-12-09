@@ -510,18 +510,26 @@ function conversationTime(stamp: number) {
     : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-function ChatChoiceDialog({ title, onClose, busy, className, children }: {
-  title: string; onClose: () => void; busy?: boolean; className?: string; children: (close: () => void) => ReactNode;
+function ChatChoiceDialog({ title, onClose, busy, className, headerClose, children }: {
+  title: string; onClose: () => void; busy?: boolean; className?: string; headerClose?: boolean; children: (close: () => void) => ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement | null>(null);
   const heading = useId();
   const close = () => dialog.current?.close();
   const viewportRef = useDialogViewport();
   useLayoutEffect(() => { dialog.current?.showModal(); }, []);
+  const titleHeading = <h2 id={heading}>{title}</h2>;
   return (
     <dialog ref={element => { dialog.current = element; viewportRef(element); }} className={className ? `dialog form-dialog ${className}` : 'dialog form-dialog'} aria-labelledby={heading} onClose={onClose}
       onCancel={event => { if (busy) event.preventDefault(); }}>
-      <h2 id={heading}>{title}</h2>
+      {headerClose ? (
+        <div className="flex items-center justify-between gap-2">
+          {titleHeading}
+          <Button variant="danger" className="size-[44px] shrink-0 p-0" aria-label="Close" onClick={close}>
+            <X size={20} aria-hidden="true" />
+          </Button>
+        </div>
+      ) : titleHeading}
       {children(close)}
     </dialog>
   );
@@ -530,13 +538,15 @@ function ChatChoiceDialog({ title, onClose, busy, className, children }: {
 function ChatMemberSearch({ members, viewerId, error, refresh, onClose }: {
   members: CrewMember[] | null; viewerId: number; error: string; refresh: () => void; onClose: () => void;
 }) {
+  const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
+  useLayoutEffect(() => { search.current?.focus(); }, []);
   const needle = query.trim().toLocaleLowerCase();
   const matches = members?.filter(member => member.id !== viewerId &&
     (member.displayName.toLocaleLowerCase().includes(needle) || member.mentionHandle?.includes(needle.replace(/^@/, ''))));
   return (
-    <ChatChoiceDialog title="New Message" onClose={onClose} className="chat-member-search">{close => <>
-      <label className="field">Search Members<input autoFocus className="control" type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
+    <ChatChoiceDialog title="New Message" onClose={onClose} className="chat-member-search" headerClose>{close => <>
+      <label className="field">Search Members<input ref={search} className="control" type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
       {error ? <RequestError onRetry={refresh}>{error}</RequestError>
         : !matches ? <Loading /> : matches.length === 0 ? <p className="empty-state" role="status">
           {needle ? 'No members found. Try a different name or handle.' : 'No other members are available to message yet.'}
@@ -547,7 +557,6 @@ function ChatMemberSearch({ members, viewerId, error, refresh, onClose }: {
           </Link>
         </li>)}</ul>
       )}
-      <div className="dialog-actions"><Button variant="quiet" onClick={close}>Cancel</Button></div>
     </>}</ChatChoiceDialog>
   );
 }

@@ -373,7 +373,7 @@
   }
 
   .chat-member-search[open] {
-    @apply flex flex-col;
+    @apply flex flex-col pb-5;
     scroll-padding-bottom: auto;
   }
 
@@ -384,11 +384,6 @@
   .chat-member-search > .chat-choices {
     /* Preserve a scrollable list when the whole dialog has to scroll. */
     @apply min-h-[44px];
-  }
-
-  .chat-member-search > .dialog-actions {
-    @apply mt-0;
-    position: static;
   }
 
   .chat-choices .button {
