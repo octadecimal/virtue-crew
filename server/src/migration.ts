@@ -142,7 +142,7 @@ export class SoberDateReminders1760000000040 implements MigrationInterface {
     }
   }
 }
-export { HomeActivity1760000000038 } from './migrations/home';
+export { HomeActivity1760000000038, HomeMeetupChangeDetails1760000000049 } from './migrations/home';
 
 export class ActivityIdeas1760000000034 implements MigrationInterface {
   async up(db: QueryRunner) {

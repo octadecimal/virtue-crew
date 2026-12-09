@@ -41,3 +41,13 @@ export class HomeActivity1760000000038 implements MigrationInterface {
     await db.query('ALTER TABLE meetups DROP COLUMN created_at');
   }
 }
+
+export class HomeMeetupChangeDetails1760000000049 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE home_meetup_changes ADD COLUMN changes_json TEXT CHECK (json_type(changes_json) = \'array\')');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE home_meetup_changes DROP COLUMN changes_json');
+  }
+}

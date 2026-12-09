@@ -1626,6 +1626,9 @@ test('Home shows recent public activity and keeps attendance and personal plans 
   const invited = await home(viewer);
   assert.deepEqual(invited.upcoming, []);
   assert.equal(invited.invitation?.id, plan.id);
+  assert.ok(invited.feed.some(row => row.kind === 'meetup-updated' && row.href === path));
+  assert.ok(!JSON.stringify(invited.feed).includes('Library'));
+  assert.deepEqual(invited.attention, []);
   for (const cookie of [viewer, peer, hidden]) {
     assert.equal((await call(`${path}/rsvp`, { method: 'POST', cookie, body: { proposalVersion: 1, answer: 'yes' } })).status, 204);
   }
@@ -1684,12 +1687,26 @@ test('Home shows recent public activity and keeps attendance and personal plans 
   assert.equal((await home(viewer)).feed.some(row => row.kind === 'attendance'), false);
   assert.equal((await call(`${path}/rsvp`, { method: 'POST', cookie: viewer, body: { proposalVersion: 1, answer: 'yes' } })).status, 204);
   assert.equal((await call(path, { method: 'PATCH', cookie: admin, body: { meetingSpot: 'West entrance' } })).status, 204);
-  assert.ok((await home(viewer)).attention.some(row => row.kind === 'meetup-updated' && row.title === 'Dashboard coffee'));
+  const updatedPlace = await home(viewer);
+  const location = updatedPlace.attention.find(row => row.href === path);
+  assert.equal(location?.kind, 'meetup-updated');
+  assert.deepEqual(location?.changes, [
+    { field: 'location', before: { spot: 'Library', address: null }, after: { spot: 'West entrance', address: null } },
+  ]);
+  assert.ok(!JSON.stringify(updatedPlace.feed).includes('West entrance'));
   const revised = await call(`${path}/proposal`, { method: 'POST', cookie: admin, body: {
-    proposalVersion: 1, startDate: '2027-01-02', endDate: '2027-01-02', start: '2027-01-02T20:00:00Z', acknowledgeAvailability: true,
+    proposalVersion: 1, startDate: '2027-01-02', endDate: '2027-01-02', start: '2027-01-02T20:00:00Z',
+    durationMinutes: 90, acknowledgeAvailability: true,
   } });
   assert.equal(revised.status, 204);
-  assert.ok((await home(viewer)).attention.some(row => row.kind === 'meetup-updated' && row.title === 'Dashboard coffee'));
+  const revisedHome = await home(viewer);
+  assert.equal(revisedHome.attention[0].href, path);
+  assert.deepEqual(revisedHome.attention[0].changes, [
+    { field: 'time', before: { start: Date.parse('2027-01-01T20:00:00Z'), status: 'confirmed' },
+      after: { start: Date.parse('2027-01-02T20:00:00Z'), status: 'proposed' } },
+    { field: 'duration', before: 60, after: 90 },
+  ]);
+  assert.deepEqual(revisedHome.attention[1], location);
   assert.ok((await home(admin)).feed.every(row => row.kind !== 'attendance'));
   for (const cookie of [viewer, hidden]) {
     assert.equal((await call(`${path}/rsvp`, { method: 'POST', cookie, body: { proposalVersion: 2, answer: 'yes' } })).status, 204);
@@ -1697,10 +1714,17 @@ test('Home shows recent public activity and keeps attendance and personal plans 
   assert.equal((await call(path, { method: 'DELETE', cookie: admin })).status, 204);
   const canceled = await home(viewer);
   assert.deepEqual(canceled.upcoming, []);
-  assert.ok(canceled.attention.some(row => row.kind === 'meetup-canceled' && row.title === 'Dashboard coffee'));
+  const cancellation = canceled.attention.find(row => row.kind === 'meetup-canceled' && row.title === 'Dashboard coffee');
+  assert.ok(cancellation);
+  assert.equal(cancellation.changes, undefined);
   assert.ok(canceled.feed.some(row => row.kind === 'meetup-canceled' && row.href === '/meetups'));
   assert.ok(canceled.feed.every(row => row.href !== path));
   assert.ok((await home(hidden)).attention.some(row => row.kind === 'meetup-canceled'));
+  assert.equal((await call(`/meetups/${conversion.data.id}`, {
+    method: 'PATCH', cookie: admin, body: { meetupType: 'virtual' },
+  })).status, 204);
+  const online = await home(admin);
+  assert.deepEqual(online.attention[0].changes, [{ field: 'format', before: 'inPerson', after: 'virtual' }]);
   assert.equal((await call('/admin/members/4', { method: 'PATCH', cookie: admin, body: { active: false } })).status, 200);
   assert.equal((await call('/home', { cookie: hidden })).status, 401);
   assert.ok((await home(viewer)).feed.every(row => row.href !== '/crew/4'));
@@ -4449,7 +4473,8 @@ test('upgrading chat and released databases applies only their missing migration
   const beforeLazySeries = [...beforeDailyRoundups, dailyRoundups];
   const beforeRoundupEditions = [...beforeLazySeries, 'LazyMeetupSeries1760000000046'];
   const beforeRoundupSnapshots = [...beforeRoundupEditions, 'ChatRoundupEditions1760000000047'];
-  const current = [...beforeRoundupSnapshots, 'ChatRoundupSnapshots1760000000048'];
+  const beforeHomeChanges = [...beforeRoundupSnapshots, 'ChatRoundupSnapshots1760000000048'];
+  const current = [...beforeHomeChanges, 'HomeMeetupChangeDetails1760000000049'];
   const migrations = Object.values(migrationTypes);
   for (const [caseIndex, applied] of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -4466,7 +4491,7 @@ test('upgrading chat and released databases applies only their missing migration
     [...quickInviteWelcomeRelease, chatQuickInvites], preVirtualQuickInvites, masterBeforeDailyTips, masterHead,
     photoPreview, photoReportsPreview, integratedPreview, welcomePhotoPreview, featureRelease, featureHead, mergedBeforePhotoCards, photoHead,
     beforeLocationAddress, beforeQuickInviteAddress, beforeGoogleIdentity, googlePreview, beforeSeriesFrequency, beforeDailyRoundups,
-    beforeLazySeries, beforeRoundupEditions, beforeRoundupSnapshots, current, [...activityRelease, legacyReminders]].entries()) {
+    beforeLazySeries, beforeRoundupEditions, beforeRoundupSnapshots, beforeHomeChanges, current, [...activityRelease, legacyReminders]].entries()) {
     const missing = current.filter(name => !applied.includes(name));
     const hasDailyTips = applied.includes(dailyTips);
     const hasDailyRoundups = applied.includes(dailyRoundups);
@@ -4501,6 +4526,11 @@ test('upgrading chat and released databases applies only their missing migration
         await branch.query(`INSERT INTO chat_daily_roundups(id, roundup_date, created_at, timed_sources, idea_id)
           VALUES (4, '2026-12-06', 1796572800000, '[]', NULL)`);
         await branch.query("UPDATE sqlite_sequence SET seq = 4 WHERE name = 'chat_messages'");
+      }
+      if (applied === beforeHomeChanges) {
+        await branch.query(`INSERT INTO home_meetup_changes (organizer_id, canceled_title, changed_at)
+          VALUES (1, 'Saved cancellation', ?)`, [Date.now()]);
+        await branch.query('INSERT INTO home_meetup_change_recipients VALUES (1, 1)');
       }
       if (applied.includes(setup)) await branch.query('UPDATE members SET setup_on_next_open = 1');
       if (applied.includes(crewCode)) await branch.query('UPDATE members SET setup_at_crew_code = 1');
@@ -4599,6 +4629,11 @@ test('upgrading chat and released databases applies only their missing migration
       await upgraded.run(async db => {
         assert.deepEqual(await db.query('SELECT name FROM migrations WHERE timestamp >= 1760000000015 ORDER BY id'),
           [...applied, ...missing].map(name => ({ name })));
+        if (applied === beforeHomeChanges) {
+          assert.deepEqual(await db.query(`SELECT c.canceled_title, c.changes_json, r.member_id FROM home_meetup_changes c
+            JOIN home_meetup_change_recipients r ON r.change_id = c.id`),
+          [{ canceled_title: 'Saved cancellation', changes_json: null, member_id: 1 }]);
+        }
         assert.deepEqual(await db.query('SELECT setup_on_next_open, setup_at_crew_code, setup_step FROM members WHERE id = 1'), [{
           setup_on_next_open: Number(applied.includes(setup)), setup_at_crew_code: Number(applied.includes(crewCode)),
           setup_step: applied.includes(notificationSetup) ? 8 : 0,
@@ -4704,8 +4739,7 @@ test('upgrading chat and released databases applies only their missing migration
         await rollback.query(`INSERT INTO chat_daily_roundups(id, roundup_date, created_at, timed_sources, edition)
           VALUES (5, '2026-12-06', 1796601600000, '[]', 'afternoon')`);
         await rollback.query("UPDATE sqlite_sequence SET seq = 5 WHERE name = 'chat_messages'");
-        await rollback.undoLastMigration();
-        await rollback.undoLastMigration();
+        await undoMigrationsFrom(rollback, 1760000000047);
         const morning = { id: 4, roundup_date: '2026-12-06', created_at: 1796572800000, timed_sources: '[]', idea_id: null };
         assert.deepEqual(await rollback.query('SELECT * FROM chat_daily_roundups'), [morning]);
         assert.deepEqual(await rollback.query(`INSERT INTO chat_daily_roundups(id, roundup_date, created_at, timed_sources)
