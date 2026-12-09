@@ -1,5 +1,41 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 
+export class ChatRoundupSnapshots1760000000048 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_daily_roundups ADD COLUMN snapshot TEXT');
+    for (const [table, kinds] of [
+      ['meetups', "'meetup', 'proposed-meetup'"],
+      ['spontaneous_invitations', "'quick-invite'"],
+    ]) {
+      const source = `json_extract(entry.value, '$.kind') IN (${kinds}) AND json_extract(entry.value, '$.id') = OLD.id`;
+      await db.query(`
+        CREATE TRIGGER chat_roundup_remove_${table} AFTER DELETE ON ${table}
+        BEGIN
+          UPDATE chat_daily_roundups SET snapshot = json_set(snapshot, '$.timed', json((
+            SELECT json_group_array(json(entry.value)) FROM json_each(snapshot, '$.timed') entry WHERE NOT (${source})
+          )))
+          WHERE EXISTS (SELECT 1 FROM json_each(snapshot, '$.timed') entry WHERE ${source});
+        END
+      `);
+    }
+    await db.query(`
+      CREATE TRIGGER chat_roundup_remove_idea_author AFTER UPDATE OF author_id ON activity_ideas
+      WHEN OLD.author_id IS NOT NULL AND NEW.author_id IS NULL
+      BEGIN
+        UPDATE chat_daily_roundups SET snapshot = json_set(snapshot, '$.idea', NULL), idea_id = NULL
+        WHERE idea_id = OLD.id AND snapshot IS NOT NULL;
+      END
+    `);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TRIGGER chat_roundup_remove_idea_author');
+    await db.query('DROP TRIGGER chat_roundup_remove_spontaneous_invitations');
+    await db.query('DROP TRIGGER chat_roundup_remove_meetups');
+    await db.query('ALTER TABLE chat_daily_roundups DROP COLUMN snapshot');
+  }
+}
+
 export class ChatRoundupEditions1760000000047 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query(`CREATE TABLE chat_daily_roundups_new (
