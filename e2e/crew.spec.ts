@@ -2469,6 +2469,7 @@ app('daily roundup links empty groups to creation forms and keeps older history 
   let showPlans = false;
   await page.route(url => url.pathname === '/api/chat/crew/messages', route => {
     expect(route.request().headers()['x-chat-daily-roundups']).toBe('1');
+    expect(route.request().headers()['x-chat-afternoon-roundups']).toBe('1');
     expect(route.request().headers()['x-chat-roundup-proposals']).toBe('1');
     const { searchParams } = new URL(route.request().url());
     if (searchParams.get('before') === '2') {
@@ -2479,7 +2480,9 @@ app('daily roundup links empty groups to creation forms and keeps older history 
       { kind: 'proposed-meetup', id: 91, title: 'Evening video call', start: Date.parse('2027-03-15T01:00:00Z'), location: 'Video call', organizer: 'Alex' },
       { kind: 'meetup', id: 92, title: 'Confirmed dinner', start: Date.parse('2027-03-15T02:00:00Z'), location: 'Cafe', organizer: 'Morgan' },
     ] : [];
-    return route.fulfill({ json: showToday ? [{ ...hidden[0], id: 2 }, { ...today, timed }] : hidden });
+    const afternoon = { ...today, id: 52, edition: 'afternoon', createdAt: Date.parse('2027-03-14T23:00:00Z'), timed };
+    return route.fulfill({ json: showToday
+      ? [{ ...hidden[0], id: 2 }, { ...today, timed }, ...(showPlans ? [afternoon] : [])] : hidden });
   });
   await page.goto(`${origin}/chat`);
   const card = page.getByRole('article', { name: 'Crew roundup for Sunday, March 14' });
@@ -2509,6 +2512,9 @@ app('daily roundup links empty groups to creation forms and keeps older history 
   const confirmed = card.getByRole('link', { name: /Confirmed dinner/ });
   await expect(confirmed).toContainText('Confirmed meetup');
   await expect(confirmed).toHaveAttribute('href', '/meetups/92');
+  const afternoon = page.getByRole('article', { name: 'Evening roundup for Sunday, March 14' });
+  await expect(afternoon.getByText('Evening roundup · 4:00 PM Pacific')).toBeVisible();
+  await expect(afternoon.getByRole('link', { name: /Confirmed dinner/ })).toBeVisible();
   showToday = false;
   await page.goto(`${origin}/chat`);
   const history = page.getByRole('log');
