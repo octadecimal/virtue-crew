@@ -90,7 +90,7 @@ function MeetupComparison({ changes }: { changes: HomeMeetupChange[] }) {
             }
             return <div key={side} className="min-w-0">
               <p className="text-[11px] text-muted">{label}</p>
-              <p className={side === 'before' ? 'text-sm text-muted' : 'text-sm font-semibold'}>{value}</p>
+              <p className={side === 'before' ? 'text-xs text-muted' : 'text-xs font-semibold'}>{value}</p>
             </div>;
           })}
         </div>
