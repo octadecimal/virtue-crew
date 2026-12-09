@@ -2466,14 +2466,20 @@ app('daily roundup links empty groups to creation forms and keeps older history 
     date: '2027-03-14', today: true, timed: [], idea: null, refreshAt: null };
   const hidden = Array.from({ length: 50 }, (_, index) => ({ ...today, id: index + 2, today: false }));
   let showToday = true;
+  let showPlans = false;
   await page.route(url => url.pathname === '/api/chat/crew/messages', route => {
     expect(route.request().headers()['x-chat-daily-roundups']).toBe('1');
+    expect(route.request().headers()['x-chat-roundup-proposals']).toBe('1');
     const { searchParams } = new URL(route.request().url());
     if (searchParams.get('before') === '2') {
       return route.fulfill({ json: [{ id: 1, kind: 'member-joined', createdAt: today.createdAt, displayName: 'Earlier member' }] });
     }
     if (searchParams.has('after')) return route.fulfill({ json: [] });
-    return route.fulfill({ json: showToday ? [{ ...hidden[0], id: 2 }, today] : hidden });
+    const timed = showPlans ? [
+      { kind: 'proposed-meetup', id: 91, title: 'Evening video call', start: Date.parse('2027-03-15T01:00:00Z'), location: 'Video call', organizer: 'Alex' },
+      { kind: 'meetup', id: 92, title: 'Confirmed dinner', start: Date.parse('2027-03-15T02:00:00Z'), location: 'Cafe', organizer: 'Morgan' },
+    ] : [];
+    return route.fulfill({ json: showToday ? [{ ...hidden[0], id: 2 }, { ...today, timed }] : hidden });
   });
   await page.goto(`${origin}/chat`);
   const card = page.getByRole('article', { name: 'Crew roundup for Sunday, March 14' });
@@ -2493,6 +2499,16 @@ app('daily roundup links empty groups to creation forms and keeps older history 
   await page.goto(`${origin}/chat`);
   await suggest.click();
   await expect(page).toHaveURL(`${origin}/meetups/ideas/new`);
+  showPlans = true;
+  await page.goto(`${origin}/chat`);
+  const proposed = card.getByRole('link', { name: /Evening video call/ });
+  await expect(proposed).toContainText('Proposed meetup');
+  await expect(proposed).toContainText('6:00 PM');
+  await expect(proposed).toContainText('Video call · Alex');
+  await expect(proposed).toHaveAttribute('href', '/meetups/91');
+  const confirmed = card.getByRole('link', { name: /Confirmed dinner/ });
+  await expect(confirmed).toContainText('Confirmed meetup');
+  await expect(confirmed).toHaveAttribute('href', '/meetups/92');
   showToday = false;
   await page.goto(`${origin}/chat`);
   const history = page.getByRole('log');

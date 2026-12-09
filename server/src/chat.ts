@@ -731,7 +731,8 @@ export class ChatController {
       `, messageIds) : [];
       const snapshots = new Map((await withMessageDetails(db, messages, thread, member.id)).map(row => [row.id, row]));
       const roundups = await dailyRoundups(db, timeline.flatMap(row => row.kind === 'daily-roundup'
-        ? [{ id: row.id, createdAt: row.createdAt, date: row.localDate }] : []), member.id);
+        ? [{ id: row.id, createdAt: row.createdAt, date: row.localDate }] : []), member.id,
+        request.get('x-chat-roundup-proposals') === '1');
       return timeline.map(({ kind, id, displayName, createdAt, memberId, meetupId, meetupTitle, localDate }) => {
         if (kind === 'daily-roundup') return roundups.get(id);
         if (kind === 'daily-tip') return { kind, id, createdAt, tipDate: localDate };
