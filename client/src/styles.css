@@ -883,6 +883,14 @@
     @apply mt-1 flex flex-wrap items-center gap-2;
   }
 
+  .chat-poll-footer > .hint {
+    @apply mr-auto;
+  }
+
+  .chat-poll-footer > .button {
+    @apply min-h-9 px-3 py-1.5;
+  }
+
   .chat-meetup-card {
     @apply my-1 rounded-lg border border-border bg-card p-2 text-sm text-muted;
   }
