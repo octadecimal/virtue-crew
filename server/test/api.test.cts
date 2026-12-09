@@ -503,7 +503,7 @@ test('daily roundups follow the Pacific schedule and return empty groups for cre
   assert.ok(empty);
   assert.deepEqual(empty, {
     kind: 'daily-roundup', id: empty.id, createdAt: at('2027-03-13T16:00:00Z'), date: '2027-03-13',
-    today: true, timed: [], idea: null, refreshAt: at('2027-03-14T08:00:00Z'),
+    snapshot: true, today: true, timed: [], idea: null, refreshAt: at('2027-03-14T08:00:00Z'),
   });
   const idea = await call('/activity-ideas', { method: 'POST', cookie: admin, body: { title: 'Board games' } });
   assert.equal(idea.status, 201);
@@ -516,13 +516,13 @@ test('daily roundups follow the Pacific schedule and return empty groups for cre
   assert.ok(firstAfternoon, 'Expected the 16:00 Pacific roundup on the same Pacific date');
   assert.deepEqual(firstAfternoon, {
     kind: 'daily-roundup', id: empty.id + 1, createdAt: at('2027-03-14T00:00:00Z'), date: '2027-03-13',
-    edition: 'afternoon', today: true, timed: [],
+    edition: 'afternoon', snapshot: true, today: true, timed: [],
     idea: { id: idea.data.id, title: 'Board games', interestCount: 0, needsOrganizer: true },
     refreshAt: at('2027-03-14T08:00:00Z'),
   });
   await tick('2027-03-14T14:59:59Z');
   const old = { ...empty, today: false, refreshAt: null };
-  const oldAfternoon = { ...firstAfternoon, today: false, refreshAt: idea.data.expiresAt };
+  const oldAfternoon = { ...firstAfternoon, today: false, refreshAt: null };
   assert.deepEqual(await rows(), [old, oldAfternoon]);
   const optedIn = { ...headers, 'X-Chat-Daily-Tips': '1' };
   await tick('2027-03-14T15:00:00Z');
@@ -534,7 +534,7 @@ test('daily roundups follow the Pacific schedule and return empty groups for cre
   assert.ok(roundup, 'Expected the 08:00 Pacific roundup in opted-in Crew history');
   assert.deepEqual(await rows(), [old, oldAfternoon, {
     kind: 'daily-roundup', id: roundup.id, createdAt: at('2027-03-14T15:00:00Z'), date: '2027-03-14',
-    today: true, timed: [], idea: { id: idea.data.id, title: 'Board games', interestCount: 0, needsOrganizer: true },
+    snapshot: true, today: true, timed: [], idea: { id: idea.data.id, title: 'Board games', interestCount: 0, needsOrganizer: true },
     refreshAt: at('2027-03-15T07:00:00Z'),
   }]);
   await tick('2027-03-14T22:59:59Z');
@@ -559,7 +559,8 @@ test('daily roundups follow the Pacific schedule and return empty groups for cre
   const [secondAfternoon] = afternoon;
   assert.equal(secondAfternoon?.kind, 'daily-roundup');
   assert.deepEqual({ ...secondAfternoon, timed: [] }, {
-    ...firstAfternoon, id: roundup.id + 1, date: '2027-03-14', createdAt: at('2027-03-14T23:00:00Z'), refreshAt: dinner,
+    ...firstAfternoon, id: roundup.id + 1, date: '2027-03-14', createdAt: at('2027-03-14T23:00:00Z'),
+    refreshAt: at('2027-03-15T07:00:00Z'),
   });
   assert.deepEqual(secondAfternoon.timed.map(({ title, start }) => ({ title, start })), [{ title: 'Crew dinner', start: dinner }]);
   const olderClient = await call(crew, { cookie: admin, headers: morningOnly });
@@ -573,20 +574,28 @@ test('daily roundups follow the Pacific schedule and return empty groups for cre
   assert.deepEqual((await rows()).slice(-2).map(row => row.idea?.id), [idea.data.id, alternate.data.id]);
 });
 
-test('daily roundup includes opted-in proposals and later confirmation in the existing history marker', async t => {
+test('each daily roundup preserves its own meetup and idea details after publication', async t => {
   const now = Date.parse('2027-03-14T15:00:00Z');
   const start = Date.parse('2027-03-15T01:00:00Z');
   t.mock.timers.enable({ apis: ['Date'], now: now - 1000 });
   const { call, admin, path } = await fixture(t, { pausePush: true });
+  const author = required((await register(call, await invite(call, admin), 'roundup-author')).cookie);
+  const idea = await call('/activity-ideas', { method: 'POST', cookie: author, body: { title: 'Board games' } });
+  assert.equal(idea.status, 201);
   const history = async (proposals = true) => {
     const result = await call('/chat/crew/messages', {
-      cookie: admin, headers: { 'X-Chat-Daily-Roundups': '1', ...(proposals && { 'X-Chat-Roundup-Proposals': '1' }) },
+      cookie: admin, headers: {
+        'X-Chat-Daily-Roundups': '1', 'X-Chat-Afternoon-Roundups': '1', ...(proposals && { 'X-Chat-Roundup-Proposals': '1' }),
+      },
     });
     assert.equal(result.status, 200);
-    return result.data;
+    return result.data.filter(row => row.kind === 'daily-roundup');
   };
   const db = await openDatabase(path);
   try {
+    const midnight = Date.parse('2027-03-15T07:00:00Z');
+    const ideaExpiry = midnight + minute;
+    await db.run(sql => sql.query('UPDATE activity_ideas SET expires_at = ? WHERE id = ?', [ideaExpiry, idea.data.id]));
     await db.run(sql => sql.query(`
       INSERT INTO meetups(title, organizer_id, start_date, end_date, duration_minutes, proposed_start, meetup_type)
       VALUES ('Evening video call', 1, '2027-03-14', '2027-03-14', 60, ?, 'virtual')
@@ -602,25 +611,70 @@ test('daily roundup includes opted-in proposals and later confirmation in the ex
     assert.deepEqual(proposed.timed.map(({ title, start, location, kind }) => ({ title, start, location, kind })), [
       { title: 'Evening video call', start, location: 'Video call', kind: 'proposed-meetup' },
     ]);
-    assert.equal(proposed.refreshAt, start);
     t.mock.timers.setTime(now + minute);
-    await db.run(sql => sql.query("UPDATE meetups SET confirmed_start = proposed_start WHERE title = 'Evening video call'"));
-    const rows = await history();
-    assert.equal(rows.length, 1);
-    const [updated] = rows;
+    await db.run(async sql => {
+      await sql.query(`UPDATE meetups SET confirmed_start = proposed_start + ?, title = 'Evening meetup',
+        meetup_type = 'inPerson', meeting_spot = 'Cafe' WHERE title = 'Evening video call'`, [minute]);
+      await sql.query("UPDATE members SET display_name = 'Renamed organizer' WHERE id = 1");
+      await sql.query("UPDATE activity_ideas SET volunteer_id = 1, title = 'Card games' WHERE id = ?", [idea.data.id]);
+      await sql.query('INSERT INTO activity_idea_interests(idea_id, member_id) VALUES (?, 1)', [idea.data.id]);
+    });
+    assert.deepEqual((await history())[0]?.timed, proposed.timed);
+    assert.deepEqual((await history(false))[0], initial);
+    const evening = Date.parse('2027-03-14T23:00:00Z');
+    t.mock.timers.setTime(evening);
+    await call.chatNotices.postDailyRoundup(evening);
+    const [, updated] = await history();
     assert.equal(updated.kind, 'daily-roundup');
-    assert.equal(updated.id, initial.id);
-    assert.equal(updated.createdAt, initial.createdAt);
-    assert.deepEqual(updated.timed.map(({ title, start, location, kind }) => ({ title, start, location, kind })), [
-      { title: 'Evening video call', start, location: 'Video call', kind: 'meetup' },
+    assert.deepEqual(updated.timed, [
+      { id: proposed.timed[0].id, title: 'Evening meetup', start: start + minute, location: 'Cafe', organizer: 'Renamed organizer', kind: 'meetup' },
     ]);
-    assert.equal(updated.refreshAt, start);
-    assert.deepEqual((await history(false))[0], updated);
+    assert.deepEqual((await history(false))[1], updated);
+    assert.deepEqual(proposed.idea, { id: idea.data.id, title: 'Board games', interestCount: 0, needsOrganizer: true });
+    assert.deepEqual(updated.idea, { id: idea.data.id, title: 'Card games', interestCount: 1, needsOrganizer: false });
+    await db.run(sql => sql.query("UPDATE activity_ideas SET closed_reason = 'converted' WHERE id = ?", [idea.data.id]));
+    assert.deepEqual((await history()).map(row => row.idea), [proposed.idea, updated.idea]);
+    assert.equal(proposed.refreshAt, midnight);
+    assert.equal(updated.refreshAt, midnight);
+    t.mock.timers.setTime(ideaExpiry);
+    assert.deepEqual(await history(), [proposed, updated].map(row => ({ ...row, today: false, refreshAt: null })));
+    await db.run(sql => sql.query("UPDATE activity_ideas SET closed_reason = 'closed' WHERE id = ?", [idea.data.id]));
+    assert.deepEqual((await history()).map(row => row.idea), [null, null]);
+    await db.run(sql => sql.query("UPDATE activity_ideas SET closed_reason = 'converted' WHERE id = ?", [idea.data.id]));
+    assert.equal((await call('/me', { method: 'DELETE', cookie: author, body: { currentPassword: peerPassword } })).status, 204);
+    assert.deepEqual((await history()).map(row => row.idea), [null, null]);
+    const stored = await db.run(sql => sql.query<{ snapshot: string }[]>(
+      'SELECT snapshot FROM chat_daily_roundups ORDER BY id'));
+    assert.deepEqual(stored.map(row => JSON.parse(row.snapshot).idea), [null, null]);
+  } finally {
+    await db.onApplicationShutdown();
+  }
+});
+
+test('legacy daily roundup markers retain their live meetup behavior', async t => {
+  const now = Date.parse('2027-03-14T16:00:00Z');
+  const start = now + minute;
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const db = await openDatabase(path);
+  try {
+    await db.run(async sql => {
+      await sql.query(`INSERT INTO chat_daily_roundups(id, roundup_date, created_at, timed_sources)
+        VALUES (20, '2027-03-14', ?, '[]')`, [now - 60 * minute]);
+      await sql.query(`INSERT INTO meetups(title, organizer_id, start_date, end_date, duration_minutes, confirmed_start)
+        VALUES ('Live legacy title', 1, '2027-03-14', '2027-03-14', 60, ?)`, [start]);
+    });
+    const load = async () => {
+      const result = await call('/chat/crew/messages', { cookie: admin, headers: { 'X-Chat-Daily-Roundups': '1' } });
+      assert.equal(result.status, 200);
+      return required(result.data.find(row => row.kind === 'daily-roundup'));
+    };
+    const marker = await load();
+    assert.equal(marker.snapshot, undefined);
+    assert.deepEqual(marker.timed.map(row => row.title), ['Live legacy title']);
+    assert.equal(marker.refreshAt, start);
     t.mock.timers.setTime(start);
-    const [expired] = await history();
-    assert.equal(expired.kind, 'daily-roundup');
-    assert.deepEqual(expired.timed, []);
-    assert.equal(expired.refreshAt, Date.parse('2027-03-15T07:00:00Z'));
+    assert.deepEqual((await load()).timed, []);
   } finally {
     await db.onApplicationShutdown();
   }
@@ -704,14 +758,17 @@ test('daily roundup caps timed entries after viewer filtering and preserves quie
     assert.deepEqual(optedIn.timed.map(row => [row.title, row.kind]), [
       ['Proposed only', 'proposed-meetup'], ['Private quick invite', 'quick-invite'], ['Early meetup', 'meetup'],
     ]);
-    await meetup('Added after publication', now + 180 * minute);
-    await db.run(sql => sql.query("UPDATE meetups SET title = 'Renamed meetup' WHERE title = 'Early meetup'"));
+    await meetup('Added after publication', now + 15 * minute);
+    await db.run(async sql => {
+      await sql.query("UPDATE meetups SET title = 'Renamed meetup' WHERE title = 'Early meetup'");
+      await sql.query("UPDATE spontaneous_invitations SET title = 'Updated invite', location = 'Somewhere else' WHERE client_id = 'private'");
+    });
     for (const [cookie, ownerId, target] of [[admin, 1, 2], [peer, 2, 1]] as const) {
       assert.equal((await call(`/me/blocks/${target}`, { method: 'PUT', cookie, body: { ownerId } })).status, 204);
       const filtered = await roundup(peer);
-      assert.deepEqual(filtered.timed.map(row => row.title), ['Renamed meetup', 'Middle meetup', 'Late meetup']);
+      assert.deepEqual(filtered.timed.map(row => row.title), ['Early meetup', 'Middle meetup', 'Late meetup']);
       assert.doesNotMatch(JSON.stringify(filtered), /Private (quick invite|location)/);
-      assert.deepEqual((await roundup(admin)).timed.map(row => row.title), ['Private quick invite', 'Renamed meetup', 'Middle meetup']);
+      assert.deepEqual((await roundup(admin)).timed.map(row => row.title), ['Private quick invite', 'Early meetup', 'Middle meetup']);
       assert.equal((await call(`/me/blocks/${target}`, { method: 'DELETE', cookie, body: { ownerId } })).status, 204);
     }
     assert.ok((await call('/chat/dm/2/messages', { cookie: admin, headers })).data.every(row => row.id !== initial.id));
@@ -719,9 +776,16 @@ test('daily roundup caps timed entries after viewer filtering and preserves quie
       clientId: 'roundup-reply', body: 'Reply', replyToId: initial.id,
     } })).status, 400);
     assert.equal((await call(`${crew}/${initial.id}/reactions/👍`, { method: 'PUT', cookie: admin })).status, 404);
+    const [invite] = await db.run(sql => sql.query<{ expires_at: number }[]>(
+      "SELECT expires_at FROM spontaneous_invitations WHERE client_id = 'private'"));
+    assert.equal(initial.refreshAt, invite.expires_at);
+    assert.deepEqual((await roundup(peer)).timed[0], initial.timed[0]);
+    t.mock.timers.setTime(invite.expires_at);
+    const timed = [{ ...initial.timed[0], location: null, organizer: '' }, ...initial.timed.slice(1)];
+    assert.deepEqual((await roundup(peer)).timed, timed);
     t.mock.timers.setTime(Date.parse('2027-03-15T07:00:00Z'));
-    const empty = await roundup(peer);
-    assert.deepEqual(empty, { ...initial, today: false, timed: [], refreshAt: null });
+    const archived = await roundup(peer);
+    assert.deepEqual(archived, { ...initial, today: false, timed, refreshAt: null });
     await db.run(sql => sql.query(`
       WITH RECURSIVE rows(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM rows WHERE n < 50)
       INSERT INTO chat_messages(sender_id, client_id, body, created_at)
@@ -731,10 +795,26 @@ test('daily roundup caps timed entries after viewer filtering and preserves quie
     assert.equal(after.length, 50);
     const first = required(after[0]).id;
     assert.equal(first, initial.id + 1);
-    assert.deepEqual(await history(peer, `?before=${first}`), [empty]);
-    assert.deepEqual(await history(peer, `?from=${initial.id}`), [empty, ...after.slice(0, 49)]);
+    assert.deepEqual(await history(peer, `?before=${first}`), [archived]);
+    assert.deepEqual(await history(peer, `?from=${initial.id}`), [archived, ...after.slice(0, 49)]);
     assert.deepEqual((await call('/chat/crew/read', { cookie: peer, headers })).data, { firstUnreadId: first, hasOlder: true });
     assert.deepEqual((await call('/chat/crew/read', { cookie: peer })).data, { firstUnreadId: first, hasOlder: false });
+    await db.run(async sql => {
+      await sql.query("UPDATE spontaneous_invitations SET canceled_at = ? WHERE client_id = 'private'", [Date.now()]);
+      await sql.query("DELETE FROM meetups WHERE title = 'Renamed meetup'");
+    });
+    const [afterRemoval] = await history(peer, `?before=${first}`);
+    assert.equal(afterRemoval.kind, 'daily-roundup');
+    assert.deepEqual(afterRemoval.timed.map(row => row.title), ['Middle meetup', 'Late meetup']);
+    await db.run(sql => sql.query("DELETE FROM spontaneous_invitations WHERE client_id = 'private'"));
+    const stored = await db.run(sql => sql.query<{ snapshot: string }[]>(
+      'SELECT snapshot FROM chat_daily_roundups WHERE id = ?', [initial.id]));
+    assert.deepEqual(JSON.parse(required(stored[0]).snapshot).timed.map(({ title }: { title: string }) => title),
+      ['Proposed only', 'Middle meetup', 'Late meetup']);
+    await db.run(sql => sql.query('DELETE FROM meetups'));
+    const [emptySnapshot] = await db.run(sql => sql.query<{ snapshot: string }[]>(
+      'SELECT snapshot FROM chat_daily_roundups WHERE id = ?', [initial.id]));
+    assert.deepEqual(JSON.parse(required(emptySnapshot).snapshot).timed, []);
   } finally {
     await db.onApplicationShutdown();
   }
@@ -4368,7 +4448,8 @@ test('upgrading chat and released databases applies only their missing migration
   const dailyRoundups = 'ChatDailyRoundups1760000000045';
   const beforeLazySeries = [...beforeDailyRoundups, dailyRoundups];
   const beforeRoundupEditions = [...beforeLazySeries, 'LazyMeetupSeries1760000000046'];
-  const current = [...beforeRoundupEditions, 'ChatRoundupEditions1760000000047'];
+  const beforeRoundupSnapshots = [...beforeRoundupEditions, 'ChatRoundupEditions1760000000047'];
+  const current = [...beforeRoundupSnapshots, 'ChatRoundupSnapshots1760000000048'];
   const migrations = Object.values(migrationTypes);
   for (const [caseIndex, applied] of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -4385,7 +4466,7 @@ test('upgrading chat and released databases applies only their missing migration
     [...quickInviteWelcomeRelease, chatQuickInvites], preVirtualQuickInvites, masterBeforeDailyTips, masterHead,
     photoPreview, photoReportsPreview, integratedPreview, welcomePhotoPreview, featureRelease, featureHead, mergedBeforePhotoCards, photoHead,
     beforeLocationAddress, beforeQuickInviteAddress, beforeGoogleIdentity, googlePreview, beforeSeriesFrequency, beforeDailyRoundups,
-    beforeLazySeries, beforeRoundupEditions, current, [...activityRelease, legacyReminders]].entries()) {
+    beforeLazySeries, beforeRoundupEditions, beforeRoundupSnapshots, current, [...activityRelease, legacyReminders]].entries()) {
     const missing = current.filter(name => !applied.includes(name));
     const hasDailyTips = applied.includes(dailyTips);
     const hasDailyRoundups = applied.includes(dailyRoundups);
@@ -4545,9 +4626,9 @@ test('upgrading chat and released databases applies only their missing migration
           : { body: 'Message', deleted_at: null, deleted_by_name: null, kind: 'message' }]);
         assert.deepEqual(await db.query('SELECT id, tip_date, created_at FROM chat_daily_tips'),
           hasDailyTips ? [{ id: 2, tip_date: '2026-12-05', created_at: 1796488200000 }] : []);
-        assert.deepEqual(await db.query('SELECT id, roundup_date, created_at, timed_sources, idea_id, edition FROM chat_daily_roundups'),
+        assert.deepEqual(await db.query('SELECT id, roundup_date, created_at, timed_sources, idea_id, edition, snapshot FROM chat_daily_roundups'),
           hasDailyRoundups ? [{ id: 4, roundup_date: '2026-12-06', created_at: 1796572800000, timed_sources: '[]',
-            idea_id: null, edition: 'morning' }] : []);
+            idea_id: null, edition: 'morning', snapshot: null }] : []);
         assert.deepEqual(await db.query('SELECT id, body, reply_to_id FROM chat_messages WHERE id <> 1'),
           hasDailyTips ? [{ id: 3, body: 'Saved tip reply', reply_to_id: 2 }] : []);
         assert.deepEqual(await db.query("SELECT seq FROM sqlite_sequence WHERE name = 'chat_messages'"),
@@ -4623,6 +4704,7 @@ test('upgrading chat and released databases applies only their missing migration
         await rollback.query(`INSERT INTO chat_daily_roundups(id, roundup_date, created_at, timed_sources, edition)
           VALUES (5, '2026-12-06', 1796601600000, '[]', 'afternoon')`);
         await rollback.query("UPDATE sqlite_sequence SET seq = 5 WHERE name = 'chat_messages'");
+        await rollback.undoLastMigration();
         await rollback.undoLastMigration();
         const morning = { id: 4, roundup_date: '2026-12-06', created_at: 1796572800000, timed_sources: '[]', idea_id: null };
         assert.deepEqual(await rollback.query('SELECT * FROM chat_daily_roundups'), [morning]);

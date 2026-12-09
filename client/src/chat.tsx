@@ -1060,7 +1060,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const visibleMessages = useMemo(() => messages?.filter(row => {
     if (row.kind === 'meetup-attendance') return attendanceRevision === loadedAttendanceRevision;
     if (row.kind === 'daily-roundup') return roundupRevision === loadedRoundupRevision
-      && (row.today || row.timed.length > 0 || row.idea !== null);
+      && (row.snapshot || row.today || row.timed.length > 0 || row.idea !== null);
     return true;
   }) ?? null, [attendanceRevision, loadedAttendanceRevision, loadedRoundupRevision, messages, roundupRevision]);
   // A profile save can briefly hide the thread while chat revalidates the session.
@@ -1111,7 +1111,8 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   sharedPhotoMeetups.current = new Set(messages?.flatMap(row =>
     !row.kind && row.meetupPhoto?.meetupId != null ? [String(row.meetupPhoto.meetupId)] : []));
   const showMeetupPhotos = verified && sharedPhotoMeetups.current.size > 0;
-  const showRoundupAgenda = verified && Boolean(messages?.some(row => row.kind === 'daily-roundup' && row.today));
+  const showRoundupAgenda = verified && Boolean(messages?.some(row => row.kind === 'daily-roundup' &&
+    (row.today || (row.snapshot && row.timed.some(entry => entry.kind !== 'quick-invite')))));
   const nextPhotoStart = messages?.reduce((next, row) =>
     Math.min(next, !row.kind ? row.meetupPhoto?.availableAt ?? Infinity : Infinity), Infinity) ?? Infinity;
   useEffect(() => {
