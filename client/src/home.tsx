@@ -1,7 +1,7 @@
 import { CalendarDays, CalendarPlus, CalendarX, ChevronDown, ChevronRight, CircleCheck, Clock, Lightbulb, Megaphone, MessageCircle, Sparkles, UserRoundPlus, UsersRound } from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
-import type { HomeActivity, HomeDashboard, HomeMeetup } from '../../server/src/home-types';
+import type { HomeDashboard, HomeMeetup, HomeMeetupChange } from '../../server/src/home-types';
 import { activityIdeasPath } from './activity-ideas';
 import { dailyTip, homeTipDate } from './daily-tips';
 import { TipContent } from './daily-tip-content';
@@ -14,7 +14,7 @@ import { useMeetupEvents } from './meetups';
 import { LegalFooter } from './legal-footer';
 import { isAndroid, nativeResume } from './native';
 import { AnyoneFree } from './spontaneous';
-import { dateRange, localTimestamp } from './time';
+import { dateRange, durationLabel, localTimestamp } from './time';
 import { Intro, Loading, RequestError } from './ui';
 
 const activityLabels = {
@@ -47,21 +47,79 @@ function MeetupTime({ meetup }: { meetup: HomeMeetup }) {
   </time></>;
 }
 
-function ActivityRow({ item }: { item: HomeActivity }) {
+const changeLabels = { time: 'Time', dates: 'Date range', location: 'Location', format: 'Format', duration: 'Duration' };
+
+function MeetupComparison({ changes }: { changes: HomeMeetupChange[] }) {
+  return <div className="mt-3 grid gap-3 rounded-lg border border-border/60 bg-secondary/30 p-3 [overflow-wrap:anywhere]">
+    {changes.map(change => {
+      const sides = ['before', 'after'] as const;
+      return <div key={change.field}>
+        <p className="text-xs font-semibold">{changeLabels[change.field]}</p>
+        <div className="mt-1 grid gap-2 min-[561px]:grid-cols-2">
+          {sides.map(side => {
+            let value: ReactNode;
+            let label = side === 'before' ? 'Before' : 'Now';
+            switch (change.field) {
+              case 'time': {
+                const time = change[side];
+                if ('start' in time) {
+                  if (side === 'after' && time.status === 'proposed') label = 'New proposal';
+                  value = <>{side === 'before' && time.status === 'proposed' && 'Proposed · '}
+                    <time dateTime={new Date(time.start).toISOString()}>
+                      {localTimestamp(time.start, { showWeekday: true })}
+                    </time></>;
+                } else {
+                  value = <>{dateRange(time.startDate, time.endDate)} · Time to be decided</>;
+                }
+                break;
+              }
+              case 'dates':
+                value = dateRange(change[side].startDate, change[side].endDate);
+                break;
+              case 'location': {
+                const location = change[side];
+                value = location ? [location.spot, location.address].filter(Boolean).join(' · ') || 'Location to be decided' : 'Online';
+                break;
+              }
+              case 'format':
+                value = change[side] === 'virtual' ? 'Online' : 'In person';
+                break;
+              case 'duration':
+                value = durationLabel(change[side]);
+                break;
+            }
+            return <div key={side} className="min-w-0">
+              <p className="text-[11px] text-muted">{label}</p>
+              <p className={side === 'before' ? 'text-xs text-muted' : 'text-xs font-semibold'}>{value}</p>
+            </div>;
+          })}
+        </div>
+      </div>;
+    })}
+  </div>;
+}
+
+function ActivityRow({ item }: { item: HomeDashboard['attention'][number] }) {
   const [label, Icon] = activityLabels[item.kind];
+  const changes = item.changes?.length ? item.changes : undefined;
   return <li className="min-w-0"><Link to={item.href} className="panel flex min-w-0 items-start gap-3 break-words hover:border-primary/30">
     <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
       <Icon size={18} aria-hidden="true" />
     </span>
     <div className="min-w-0 flex-1">
       <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-[11px] text-muted">
-        <span>{label}</span>
+        <span>{changes ? item.detail ?? label : label}</span>
         <time dateTime={new Date(item.createdAt).toISOString()}>
           {localTimestamp(item.createdAt, { showZone: false })}
         </time>
       </p>
       <p className={`${itemLink} mt-1 block text-sm leading-snug`}>{item.title}</p>
-      {item.detail && <p className="hint mt-1 leading-relaxed">{item.kind === 'attendance' ? `${item.detail} said yes` : item.detail}</p>}
+      {changes ? <>
+        <MeetupComparison changes={changes} />
+        <p className="mt-3 flex items-center gap-1 text-xs font-semibold text-link">
+          View meetup <ChevronRight size={16} aria-hidden="true" />
+        </p>
+      </> : item.detail && <p className="hint mt-1 leading-relaxed">{item.kind === 'attendance' ? `${item.detail} said yes` : item.detail}</p>}
     </div>
   </Link></li>;
 }
@@ -131,7 +189,9 @@ export function Home() {
   const ideas = data?.ideasGainingInterest ?? [];
   const unread = chat.unreadCount ?? 0;
   const reminders = data?.reminders ?? [];
-  const feed = data?.feed ?? [];
+  const attention = data?.attention ?? [];
+  const expandedKeys = new Set(attention.filter(item => item.changes?.length).map(item => item.key));
+  const feed = data?.feed.filter(item => !expandedKeys.has(item.key)) ?? [];
   const today = new Date();
   const yesterday = new Date(today);
   yesterday.setDate(today.getDate() - 1);
@@ -216,10 +276,10 @@ export function Home() {
       </Link>)}
     </div>
     <AnyoneFree />
-    {!!data?.attention.length && <section className="mb-8" aria-labelledby="home-attention">
+    {attention.length > 0 && <section className="mb-8" aria-labelledby="home-attention">
       <h2 id="home-attention" className="mb-1">Updates to your meetups</h2>
       <p className="hint mb-3">See recent confirmations, changes, and cancellations for meetups you organized or said yes to.</p>
-      <ul className="grid gap-2">{data.attention.map(item => <ActivityRow key={item.key} item={item} />)}</ul>
+      <ul className="grid gap-2">{attention.map(item => <ActivityRow key={item.key} item={item} />)}</ul>
     </section>}
     <div className={`grid items-start gap-6 ${forYou || ideasCard ? 'min-[760px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : ''}`}>
       {!desktop && forYou}
@@ -239,7 +299,7 @@ export function Home() {
               ? [<li key="home-ideas" className="my-3">{ideasCard}</li>] : []),
           ];
         })}</ul>}
-        {data?.feed.length === 0 && <div className="panel">
+        {data && feed.length === 0 && <div className="panel">
           <p>It’s quiet around the crew right now.</p>
           <p className="mt-2 flex flex-wrap gap-x-4">
             <Link to="/meetups" className="text-link">Browse meetups</Link>

@@ -5,7 +5,7 @@ import { Accounts } from './auth';
 import { requireCurrentMember } from './chat';
 import { connectionReminders } from './connection-reminders';
 import { homeActivityWindow } from './home-meetup-changes';
-import type { HomeActivity, HomeDashboard, HomeMeetup } from './home-types';
+import type { HomeActivity, HomeDashboard, HomeMeetup, HomeMeetupChange } from './home-types';
 import { blockedPair } from './member-boundaries';
 import { legacyTimeZone, minute, utcDate, zonedDate, zonedTime } from './schedule';
 
@@ -13,10 +13,10 @@ const visibleMembers = `WITH bounds(viewer, now, since) AS (VALUES (?, ?, ?)),
   visible AS (SELECT m.id, m.display_name, m.show_meetup_attendance, m.celebrate_sobriety_milestones, m.sobriety_date
     FROM members m, bounds b WHERE m.active = 1 AND NOT ${blockedPair('m.id', 'b.viewer')})`;
 
-const meetupChanges = `
+const meetupChanges = (includeChanges = false) => `
   SELECT 'change-' || c.id AS key, CASE WHEN m.id IS NULL THEN 'meetup-canceled' ELSE 'meetup-updated' END AS kind,
     c.changed_at AS createdAt, COALESCE(m.title, c.canceled_title) AS title, c.detail,
-    COALESCE('/meetups/' || m.id, '/meetups') AS href
+    COALESCE('/meetups/' || m.id, '/meetups') AS href${includeChanges ? ', c.changes_json AS changesJson' : ''}
   FROM home_meetup_changes c JOIN visible organizer ON organizer.id = c.organizer_id
   LEFT JOIN meetups m ON m.id = c.meetup_id CROSS JOIN bounds b
   WHERE c.changed_at BETWEEN b.since AND b.now`;
@@ -69,7 +69,7 @@ async function homeFeed(db: EntityManager, bounds: number[]) {
       display_name || CASE WHEN total = 1 THEN '' ELSE ' and ' || (total - 1) || CASE WHEN total = 2 THEN ' other' ELSE ' others' END END,
       '/meetups/' || id FROM attendance WHERE position = 1
     UNION ALL
-    ${meetupChanges}
+    ${meetupChanges()}
     UNION ALL
     SELECT 'idea-' || i.id, 'idea', i.created_at, i.title, author.display_name, '/meetups/ideas/' || i.id
     FROM activity_ideas i JOIN visible author ON author.id = i.author_id CROSS JOIN bounds b
@@ -137,11 +137,14 @@ export class HomeController {
         CROSS JOIN bounds b
         WHERE i.closed_reason IS NULL AND i.meetup_id IS NULL AND i.expires_at > b.now
         GROUP BY i.id ORDER BY interestCount DESC, i.created_at DESC, i.id DESC LIMIT 3`, bounds);
-      const attention = await db.query<HomeActivity[]>(`${visibleMembers} ${meetupChanges}
+      const attention = await db.query<(HomeActivity & { changesJson: string | null })[]>(`${visibleMembers} ${meetupChanges(true)}
         AND EXISTS (SELECT 1 FROM home_meetup_change_recipients r WHERE r.change_id = c.id AND r.member_id = b.viewer)
         ORDER BY createdAt DESC, c.id DESC LIMIT 3`, bounds);
       const reminders = await connectionReminders(db, member.id, undefined, now);
-      return { feed, upcoming, invitation, awaitingReply, comingUp, ideasGainingInterest, attention, reminders };
+      return { feed, upcoming, invitation, awaitingReply, comingUp, ideasGainingInterest, reminders,
+        attention: attention.map(({ changesJson, ...activity }) => changesJson === null ? activity
+          : { ...activity, changes: JSON.parse(changesJson) as HomeMeetupChange[] }),
+      };
     });
   }
 }

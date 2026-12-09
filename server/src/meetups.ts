@@ -14,7 +14,7 @@ import { Accounts, type Member } from './auth';
 import { ChatNotices, hasAttendanceNotice } from './chat';
 import { createDailyRoom, dailyJoinUrl, deleteDailyRooms } from './daily';
 import { Database } from './database';
-import { recordHomeMeetupChange } from './home-meetup-changes';
+import { compareMeetupPlans, recordHomeMeetupChange } from './home-meetup-changes';
 import { flag, id, meetupType, object, optionalDescription, optionalLocation, trimmed } from './input';
 import { isBlocked, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
 import { meetupFeedbackMaxLength, meetupWelcomeNoteMaxLength, virtualMeetupWindow, type MeetupType } from './meetup-limits';
@@ -403,13 +403,14 @@ function requireOrganizerAvailability(fits: boolean, acknowledged: boolean) {
 }
 
 async function saveProposal(db: EntityManager, meetup: Meetup, schedule: MeetupSchedule, window: Window,
-  acknowledged = false, audiences?: SeriesAudiences, adjusted = false) {
+  acknowledged = false, audiences?: SeriesAudiences, adjusted = false,
+  details: Pick<Meetup, 'meetup_type' | 'meeting_spot' | 'meeting_address'> = meetup) {
   const { evaluate } = await scheduleCoverage(db, meetup.organizer_id, window, meetup);
   const { retained, preview } = evaluate(window);
   if (meetup.series_id === null) requireOrganizerAvailability(preview.organizerFits, acknowledged);
   await pruneWelcome(db, Date.now(), meetup.id);
   const version = meetup.proposal_version + 1;
-  const roomName = meetup.meetup_type === 'virtual' ? randomUUID() : null;
+  const roomName = details.meetup_type === 'virtual' ? randomUUID() : null;
   const [updated] = await db.query<{ id: number }[]>(`
     UPDATE meetups SET start_date = ?, end_date = ?, duration_minutes = ?, proposed_start = ?, proposal_version = ?,
       confirmed_start = NULL, daily_room_name = ?, daily_room_url = NULL, seed_confirmed = 0, series_adjusted = ?
@@ -423,7 +424,9 @@ async function saveProposal(db: EntityManager, meetup: Meetup, schedule: MeetupS
   const time = formatMeetupTime(window.start, schedule.planning_time_zone);
   const previous = currentTime(meetup);
   const title = previous === null ? 'Meetup time proposed' : 'Meetup time changed';
-  await recordHomeMeetupChange(db, meetup, title);
+  await recordHomeMeetupChange(db, meetup, title, compareMeetupPlans(meetup, {
+    ...details, ...schedule, confirmed_start: null, proposed_start: window.start,
+  }));
   const body = previous === null ? `${meetup.title} is proposed for ${time}.`
     : previous === window.start
       ? `${meetup.title} is now ${schedule.duration_minutes} minutes long, starting at ${time}.`
@@ -643,7 +646,8 @@ async function editFutureDetails(db: EntityManager, selected: Meetup, series: Me
     const detailsChanged = title !== meetup.title || description !== meetup.description || locationChanged;
     const noteChanged = welcomeNote !== meetup.welcome_note;
     if (!detailsChanged && !noteChanged) continue;
-    if (locationChanged) await recordHomeMeetupChange(db, meetup, 'Meetup location changed');
+    if (locationChanged) await recordHomeMeetupChange(db, meetup, 'Meetup location changed',
+      compareMeetupPlans(meetup, { ...meetup, meeting_spot: spot, meeting_address: address }));
     await db.query('UPDATE meetups SET title = ?, description = ?, welcome_note = ?, meeting_spot = ?, meeting_address = ?, seed_edited = is_seeded WHERE id = ?',
       [title, description, welcomeNote, spot, address, meetup.id]);
     const confirmed = meetup.confirmed_start !== null;
@@ -1188,14 +1192,15 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
         throw new ConflictException('The proposed time changed. Refresh and try again.');
       }
       const rePropose = window && durationChanged;
-      if ((!rePropose && scheduleChanged) || locationChanged || typeChanged) {
-        const detail = scheduleChanged && !rePropose ? 'Meetup schedule changed' : typeChanged ? 'Meetup format changed' : 'Meetup location changed';
-        await recordHomeMeetupChange(db, meetup, detail);
+      const planDetails = { meetup_type: type, meeting_spot: meetingSpot, meeting_address: meetingAddress };
+      if (!rePropose && (scheduleChanged || locationChanged || typeChanged)) {
+        const detail = scheduleChanged ? 'Meetup schedule changed' : typeChanged ? 'Meetup format changed' : 'Meetup location changed';
+        await recordHomeMeetupChange(db, meetup, detail, compareMeetupPlans(meetup, { ...meetup, ...schedule, ...planDetails }));
       }
       let roomName = meetup.daily_room_name;
       let roomUrl = meetup.daily_room_url;
       if (rePropose) {
-        await saveProposal(db, { ...meetup, title, meetup_type: type }, schedule, window, false, undefined, Boolean(meetup.series_adjusted));
+        await saveProposal(db, { ...meetup, title }, schedule, window, false, undefined, Boolean(meetup.series_adjusted), planDetails);
       } else if (typeChanged) {
         roomName = type === 'virtual' && window ? randomUUID() : null;
         roomUrl = null;
@@ -1554,7 +1559,8 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
         WHERE id = ? AND confirmed_start IS NULL AND proposed_start IS NOT NULL AND proposal_version = ? RETURNING id
       `, [spot, address, roomUrl, meetup.id, version]);
       if (!confirmed) throw new ConflictException('The proposed time changed. Refresh and try again.');
-      await recordHomeMeetupChange(db, meetup, 'Meetup time confirmed');
+      await recordHomeMeetupChange(db, meetup, 'Meetup time confirmed',
+        compareMeetupPlans(meetup, { ...meetup, meeting_spot: spot, meeting_address: address }));
       await invalidateNotifications(db, meetupTag(meetup.id), ['confirmed', 'proposal', 'rsvp', 'reminder']);
       const time = formatMeetupTime(meetup.proposed_start, meetup.planning_time_zone);
       const location = [spot, address].filter(Boolean).join(', ');
