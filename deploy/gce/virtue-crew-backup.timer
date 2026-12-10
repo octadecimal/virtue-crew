@@ -1,8 +1,8 @@
 [Unit]
-Description=Back up Virtue Crew each night at 03:00 Pacific time
+Description=Back up Virtue Crew hourly
 
 [Timer]
-OnCalendar=*-*-* 03:00:00 America/Los_Angeles
+OnCalendar=*-*-* *:00:00 UTC
 Persistent=true
 
 [Install]

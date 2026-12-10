@@ -104,7 +104,7 @@ restore() {
     name=${object#"$cloud_prefix"}
     if [[ $name =~ $archive_pattern && $name > $latest ]]; then latest=$name; fi
   done <<< "$objects"
-  [[ -n $latest ]] || fail 'No nightly backup archive found'
+  [[ -n $latest ]] || fail 'No backup archive found under nightly/'
   # gcloud verifies the downloaded bytes against the object's Cloud Storage checksum.
   storage "$BACKUP_READER" cp "$cloud_prefix$latest" "$archive"
   mkdir "$work/bundle" "$scratch"
