@@ -5,18 +5,18 @@ import { Accounts } from './auth';
 import { requireCurrentMember } from './chat';
 import { connectionReminders } from './connection-reminders';
 import { homeActivityWindow } from './home-meetup-changes';
-import type { HomeActivity, HomeDashboard, HomeMeetup } from './home-types';
+import type { HomeActivity, HomeDashboard, HomeMeetup, HomeMeetupChange } from './home-types';
 import { blockedPair } from './member-boundaries';
-import { legacyTimeZone, utcDate, zonedDate, zonedTime } from './schedule';
+import { legacyTimeZone, minute, utcDate, zonedDate, zonedTime } from './schedule';
 
 const visibleMembers = `WITH bounds(viewer, now, since) AS (VALUES (?, ?, ?)),
   visible AS (SELECT m.id, m.display_name, m.show_meetup_attendance, m.celebrate_sobriety_milestones, m.sobriety_date
     FROM members m, bounds b WHERE m.active = 1 AND NOT ${blockedPair('m.id', 'b.viewer')})`;
 
-const meetupChanges = `
+const meetupChanges = (includeChanges = false) => `
   SELECT 'change-' || c.id AS key, CASE WHEN m.id IS NULL THEN 'meetup-canceled' ELSE 'meetup-updated' END AS kind,
     c.changed_at AS createdAt, COALESCE(m.title, c.canceled_title) AS title, c.detail,
-    COALESCE('/meetups/' || m.id, '/meetups') AS href
+    COALESCE('/meetups/' || m.id, '/meetups') AS href${includeChanges ? ', c.changes_json AS changesJson' : ''}
   FROM home_meetup_changes c JOIN visible organizer ON organizer.id = c.organizer_id
   LEFT JOIN meetups m ON m.id = c.meetup_id CROSS JOIN bounds b
   WHERE c.changed_at BETWEEN b.since AND b.now`;
@@ -38,7 +38,7 @@ async function homeFeed(db: EntityManager, bounds: number[]) {
       FROM recent_yes y JOIN meetups m ON m.id = y.meetup_id JOIN visible organizer ON organizer.id = m.organizer_id
       JOIN visible attendee ON attendee.id = y.member_id AND attendee.show_meetup_attendance = 1
       JOIN meetup_rsvps r ON r.meetup_id = m.id AND r.member_id = attendee.id AND r.proposal_version = m.proposal_version
-      WHERE r.answer = 'yes' AND m.organizer_id <> attendee.id AND COALESCE(m.confirmed_start, m.proposed_start) IS NOT NULL
+      WHERE r.answer = 'yes' AND COALESCE(m.confirmed_start, m.proposed_start) IS NOT NULL
         AND NOT ${blockedPair('attendee.id', 'organizer.id')}
     )
     SELECT 'chat-' || c.id AS key,
@@ -69,7 +69,7 @@ async function homeFeed(db: EntityManager, bounds: number[]) {
       display_name || CASE WHEN total = 1 THEN '' ELSE ' and ' || (total - 1) || CASE WHEN total = 2 THEN ' other' ELSE ' others' END END,
       '/meetups/' || id FROM attendance WHERE position = 1
     UNION ALL
-    ${meetupChanges}
+    ${meetupChanges()}
     UNION ALL
     SELECT 'idea-' || i.id, 'idea', i.created_at, i.title, author.display_name, '/meetups/ideas/' || i.id
     FROM activity_ideas i JOIN visible author ON author.id = i.author_id CROSS JOIN bounds b
@@ -90,18 +90,21 @@ async function homeFeed(db: EntityManager, bounds: number[]) {
 
 function homeMeetups(db: EntityManager, bounds: number[], today: string,
   scope: 'attending' | 'invited' | 'unanswered' | 'all', invitationId: number | null = null) {
-  const filter = scope === 'attending' ? "AND (m.organizer_id = b.viewer OR r.answer = 'yes')" :
+  const filter = scope === 'attending' ? "AND COALESCE(r.answer, CASE WHEN m.organizer_id = b.viewer AND m.series_id IS NULL THEN 'yes' END) = 'yes'" :
     scope === 'invited' ? "AND (m.organizer_id <> b.viewer AND r.answer IS NOT 'no')" :
-    scope === 'unanswered' ? 'AND start > b.now AND m.organizer_id <> b.viewer AND r.member_id IS NULL AND m.id IS NOT ?' : '';
+    scope === 'unanswered' ? 'AND start > b.now AND (m.organizer_id <> b.viewer OR m.series_id IS NOT NULL) AND r.member_id IS NULL AND m.id IS NOT ?' : '';
   const limit = { attending: 4, invited: 1, unanswered: 3 };
+  const featured = scope === 'attending' || scope === 'invited';
   return db.query<HomeMeetup[]>(`${visibleMembers}
-    SELECT m.id, m.title, COALESCE(m.confirmed_start, m.proposed_start) AS start,
+    SELECT m.id, m.title, COALESCE(m.confirmed_start, m.proposed_start) AS start, m.duration_minutes AS durationMinutes,
       m.confirmed_start IS NOT NULL AS confirmed, m.start_date AS startDate, m.end_date AS endDate,
-      m.meeting_spot AS meetingSpot, m.meeting_address AS meetingAddress, m.meetup_type AS meetupType
+      m.meeting_spot AS meetingSpot, m.meeting_address AS meetingAddress, m.meetup_type AS meetupType,
+      COALESCE(m.daily_room_name, '') <> '' AND COALESCE(m.daily_room_url, '') <> '' AS hasVideoCall
     FROM meetups m JOIN visible organizer ON organizer.id = m.organizer_id CROSS JOIN bounds b
     ${scope === 'all' ? '' : `LEFT JOIN meetup_rsvps r ON r.meetup_id = m.id AND r.member_id = b.viewer
       AND r.proposal_version = m.proposal_version AND COALESCE(m.confirmed_start, m.proposed_start) IS NOT NULL`}
-    WHERE (start > b.now OR (start IS NULL AND m.end_date >= ?))
+    WHERE (start > b.now OR (start IS NULL AND m.end_date >= ?)
+      ${featured ? `OR (m.meetup_type = 'virtual' AND hasVideoCall AND m.confirmed_start + m.duration_minutes * ${minute} > b.now)` : ''})
     ${filter}
     ${scope === 'all' ? '' : `ORDER BY start IS NULL, start, m.start_date, m.id LIMIT ${limit[scope]}`}`,
   scope === 'unanswered' ? [...bounds, today, invitationId] : [...bounds, today]);
@@ -134,11 +137,14 @@ export class HomeController {
         CROSS JOIN bounds b
         WHERE i.closed_reason IS NULL AND i.meetup_id IS NULL AND i.expires_at > b.now
         GROUP BY i.id ORDER BY interestCount DESC, i.created_at DESC, i.id DESC LIMIT 3`, bounds);
-      const attention = await db.query<HomeActivity[]>(`${visibleMembers} ${meetupChanges}
+      const attention = await db.query<(HomeActivity & { changesJson: string | null })[]>(`${visibleMembers} ${meetupChanges(true)}
         AND EXISTS (SELECT 1 FROM home_meetup_change_recipients r WHERE r.change_id = c.id AND r.member_id = b.viewer)
         ORDER BY createdAt DESC, c.id DESC LIMIT 3`, bounds);
       const reminders = await connectionReminders(db, member.id, undefined, now);
-      return { feed, upcoming, invitation, awaitingReply, comingUp, ideasGainingInterest, attention, reminders };
+      return { feed, upcoming, invitation, awaitingReply, comingUp, ideasGainingInterest, reminders,
+        attention: attention.map(({ changesJson, ...activity }) => changesJson === null ? activity
+          : { ...activity, changes: JSON.parse(changesJson) as HomeMeetupChange[] }),
+      };
     });
   }
 }

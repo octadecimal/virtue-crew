@@ -5,14 +5,15 @@ export function AddToCalendar({ title, start, end, meetingSpot, url }: CalendarE
   const calendar = meetupCalendar({ title, start, end, meetingSpot, url });
 
   return (
-    <div className="calendar-actions grid grid-cols-2 gap-2">
-      <a className="button quiet" href={googleCalendarUrl({ title, start, end, meetingSpot, url })}>
-        <CalendarPlus size={16} aria-hidden="true" />Add to Google Calendar
+    <>
+      <a className="button quiet" aria-label="Add to Google Calendar"
+        href={googleCalendarUrl({ title, start, end, meetingSpot, url })}>
+        <CalendarPlus size={16} aria-hidden="true" />Google
       </a>
       <a className="button quiet" href={'data:text/calendar;charset=utf-8,' + encodeURIComponent(calendar)}
-        download="meetup.ics">
-        <Download size={16} aria-hidden="true" />Download for Apple Calendar
+        aria-label="Apple / .ics, download for Apple Calendar" download="meetup.ics">
+        <Download size={16} aria-hidden="true" />Apple / .ics
       </a>
-    </div>
+    </>
   );
 }

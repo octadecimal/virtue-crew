@@ -74,7 +74,8 @@ export const topics: { id: string; title: string; questions: [id: string, questi
       </>],
       ['anyone-free', 'What is Anyone Free?', <>
         Choose <strong>Anyone free?</strong> on <HelpLink to="/">Home</HelpLink> or <HelpLink to="/meetups/anyone-free/new">Quick invite</HelpLink> in Meetups
-        to invite the crew to get together in the next 24 hours. Choose a time and select <strong>Post invitation</strong>. See <HelpLink to="/help#interested-invite">how to respond to a quick invite</HelpLink>.
+        to invite the crew to get together in the next 24 hours. In-person invites can include a location name, an address, or both.
+        Choose a time and select <strong>Post invitation</strong>. See <HelpLink to="/help#interested-invite">how to respond to a quick invite</HelpLink>.
       </>],
       ['idea-interest', 'How do I show interest in an activity idea?', <>
         Browse <HelpLink to={activityIdeasPath}>Activity Ideas</HelpLink> and select <strong>I’m Interested</strong>. The count shows the crew’s interest;
@@ -96,10 +97,15 @@ export const topics: { id: string; title: string; questions: [id: string, questi
     id: 'staying-connected', title: 'Staying Connected', questions: [
       ['find-chat', 'Where are Crew Chat, Announcements, and direct messages?', <>
         <HelpLink to="/chat">Chat</HelpLink> contains Crew Chat, <HelpLink to="/chat/announcements">Announcements</HelpLink>, and your direct conversations.
-        Crew Chat is for the group, and crew admins write announcements. See <HelpLink to="/help#private-message">how to start a private conversation</HelpLink>.
+        Crew Chat is for the group, and the Operator writes announcements. See <HelpLink to="/help#private-message">how to start a private conversation</HelpLink>.
       </>],
       ['greet-chat', 'What can I say in Crew Chat?', <>
         Say hello in <HelpLink to="/chat">Crew Chat</HelpLink> and share an activity you’d enjoy doing with the crew.
+      </>],
+      ['chat-photo-gestures', 'What can I do with a chat photo on mobile?', <>
+        <p><strong>Tap once</strong> to open the full-size photo after a brief pause.</p>
+        <p><strong>Double tap</strong> to add a heart reaction to the message. If you’ve already added a heart, it stays in place.</p>
+        <p><strong>Press and hold</strong> to open <strong>Message actions</strong>, just like pressing and holding the message bubble.</p>
       </>],
       ['private-message', 'How do I start a private conversation?', <>
         Open a <HelpLink to="/crew">crew profile</HelpLink> and choose <strong>Send Private Message</strong> when available.
@@ -153,8 +159,12 @@ export const topics: { id: string; title: string; questions: [id: string, questi
         On iPhone or iPad, open Virtue Crew from its Home Screen icon. If you’ve signed out, sign back in and check your settings on that device.
       </>],
       ['sign-in-and-invitations', 'What if I can’t sign in or my invitation doesn’t work?', <>
-        Ask a crew admin for a password reset link or a new invitation. An invitation can be used once and expires after seven days.
-        Sign in with the username you chose when you registered.
+        Sign in with your username and password or the Google account you connected. If you lose access, ask a crew admin for a password reset link to recover your existing account.
+        New members need an invitation. An invitation can be used once and expires after seven days.
+      </>],
+      ['connect-google', 'How do I connect Google to my existing account?', <>
+        Sign in to Virtue Crew and open <HelpLink to="/profile#account">Profile → Account</HelpLink>. Enter your current password, choose your Google account,
+        then select <strong>Connect Google</strong>. Your profile, crew history, and password sign-in stay with the same account.
       </>],
       ['more-help', 'Where can I get more help?', <>
         You can find this page under <strong>Crew → Help</strong> or <HelpLink to="/profile#account">Profile → Account</HelpLink>.

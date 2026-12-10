@@ -129,17 +129,20 @@ export class ActivityIdeaController {
 
   @Put(':id/volunteer')
   @HttpCode(204)
-  volunteer(@Req() request: Request, @Param('id') ideaId: string, @Body() raw: unknown) {
-    return this.accounts.asMember(request, async (db, member) => {
+  async volunteer(@Req() request: Request, @Param('id') ideaId: string, @Body() raw: unknown) {
+    const changed = await this.accounts.asMember(request, async (db, member) => {
       const volunteering = flag(object(raw).volunteering, 'Volunteer offer');
       const idea = await findIdea(db, member, ideaId);
       requireOpen(idea, Date.now());
       if (idea.volunteer_id !== null && idea.volunteer_id !== member.id) {
         throw new ConflictException('Another member has offered to organize this idea.');
       }
-      await db.query('UPDATE activity_ideas SET volunteer_id = ? WHERE id = ?',
-        [volunteering ? member.id : null, idea.id]);
+      const volunteerId = volunteering ? member.id : null;
+      if (idea.volunteer_id === volunteerId) return false;
+      await db.query('UPDATE activity_ideas SET volunteer_id = ? WHERE id = ?', [volunteerId, idea.id]);
+      return true;
     }, { transaction: true });
+    if (changed) await this.notices.publishActivityIdeasChange();
   }
 
   @Post(':id/close')

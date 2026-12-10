@@ -12,6 +12,10 @@ import { deleteDailyRooms } from './daily';
 import { Database } from './database';
 import { databaseScenarios, removeSeededData } from './database-scenarios';
 import { requireAvailableDisplayName } from './display-names';
+import {
+  challengeLifetime, consumeGoogleChallenge, googleClientId, googleCookie, invalidGoogleProof,
+  requireGoogleRequest, verifyGoogleProof, type GoogleAction,
+} from './google-auth';
 import { displayName, object, password, username } from './input';
 import { assignMentionHandle } from './mention-handles';
 import { isRootUsername, provisionRootAdmin, rootUsername } from './root-admin';
@@ -29,6 +33,7 @@ export interface Member {
   id: number;
   username: string;
   password_hash: string;
+  google_sub: string | null;
   display_name: string;
   mention_handle: string | null;
   phone: string;
@@ -70,10 +75,21 @@ interface ActiveLink {
   target_id: number | null;
 }
 
-export function sessionHash(request: Pick<IncomingMessage, 'headers'>) {
+interface Registration {
+  username: string;
+  homeTimeZone: string | null;
+  googleSub?: string;
+}
+
+function readTokenCookie(request: Pick<IncomingMessage, 'headers'>, name: string) {
   const parts = request.headers.cookie?.split(';') ?? [];
-  const token = parts.find(part => part.trimStart().startsWith(cookieName + '='))?.trim().slice(cookieName.length + 1);
-  return token && tokenPattern.test(token) ? tokenHash(token) : null;
+  const token = parts.find(part => part.trimStart().startsWith(name + '='))?.trim().slice(name.length + 1);
+  return token && tokenPattern.test(token) ? token : null;
+}
+
+export function sessionHash(request: Pick<IncomingMessage, 'headers'>) {
+  const token = readTokenCookie(request, cookieName);
+  return token ? tokenHash(token) : null;
 }
 
 async function activeLink(db: EntityManager, hash: string, kind?: LinkKind) {
@@ -95,12 +111,12 @@ function linkHash(token: unknown) {
 }
 
 async function insertMember(db: EntityManager, login: string, hash: string, display: string,
-  setupNamePending = false, actorId?: number, homeTimeZone: string | null = null) {
+  setupNamePending = false, actorId?: number, homeTimeZone: string | null = null, googleSub: string | null = null) {
   const [member] = await db.query<{ id: number }[]>(`
     INSERT INTO members(username, password_hash, display_name, setup_step, setup_required, setup_name_pending,
-      phone_audience, share_phone, email_audience, share_email, share_chat, home_time_zone)
-    VALUES (?, ?, ?, 1, 1, ?, 'onlyMe', 0, 'onlyMe', 0, 0, ?) ON CONFLICT(username) DO NOTHING RETURNING id
-  `, [login, hash, display, Number(setupNamePending), homeTimeZone]);
+      phone_audience, share_phone, email_audience, share_email, share_chat, home_time_zone, google_sub)
+    VALUES (?, ?, ?, 1, 1, ?, 'onlyMe', 0, 'onlyMe', 0, 0, ?, ?) ON CONFLICT(username) DO NOTHING RETURNING id
+  `, [login, hash, display, Number(setupNamePending), homeTimeZone, googleSub]);
   if (!member) throw new ConflictException('That username is already in use.');
   if (!setupNamePending) {
     await requireAvailableDisplayName(db, display, member.id);
@@ -114,12 +130,53 @@ async function issueSession(db: EntityManager, request: Request, memberId: numbe
   const token = newToken();
   const now = Date.now();
   const initialTimeZone = deviceTimeZone === undefined ? null : parseTimeZone(deviceTimeZone);
+  await clearGoogleChallenges(db, request);
   await db.query('DELETE FROM sessions WHERE expires_at <= ? OR token_hash = ?', [now, sessionHash(request)]);
   await db.query('UPDATE members SET last_login_at = ?, last_active_at = ?, home_time_zone = COALESCE(home_time_zone, ?) WHERE id = ?',
     [now, now, initialTimeZone, memberId]);
   await db.query('INSERT INTO sessions(token_hash, member_id, expires_at) VALUES (?, ?, ?)',
     [tokenHash(token), memberId, now + sessionLifetime]);
   return token;
+}
+
+async function clearGoogleChallenges(db: EntityManager, request: Request) {
+  const browser = readTokenCookie(request, googleCookie);
+  const session = sessionHash(request);
+  if (browser || session) {
+    await db.query('DELETE FROM google_challenges WHERE browser_hash = ? OR session_hash = ?',
+      [browser ? tokenHash(browser) : null, session]);
+  }
+}
+
+async function claimActiveLink(db: EntityManager, request: Request, link: ActiveLink, passwordHash: string,
+  registration?: Registration, deviceTimeZone?: unknown) {
+  let memberId: number;
+  if (registration) {
+    memberId = await insertMember(db, registration.username, passwordHash, 'Crew member', true,
+      undefined, registration.homeTimeZone, registration.googleSub ?? null);
+    await db.query('UPDATE members SET accepted_terms_version = ?, terms_accepted_at = ? WHERE id = ?',
+      [currentTermsVersion, Date.now(), memberId]);
+  } else {
+    memberId = link.target_id!;
+    await db.query('UPDATE members SET password_hash = ?, seed_password = 0 WHERE id = ?', [passwordHash, memberId]);
+    await db.query('DELETE FROM sessions WHERE member_id = ?', [memberId]);
+  }
+  await db.query('UPDATE access_links SET used_at = ?, used_by = ? WHERE id = ?', [Date.now(), memberId, link.id]);
+  return issueSession(db, request, memberId, deviceTimeZone);
+}
+
+async function activeSessionHash(db: EntityManager, request: Request) {
+  const hash = sessionHash(request);
+  if (!hash) return null;
+  const [active] = await db.query('SELECT 1 FROM sessions WHERE token_hash = ? AND expires_at > ?', [hash, Date.now()]);
+  return active ? hash : null;
+}
+
+function requireGoogleMember(member: Member, memberId: unknown, action: 'link' | 'delete') {
+  if (member.id !== memberId) throw new ConflictException('Your signed-in account changed. Reload and try again.');
+  if (action === 'delete' && (isRootUsername(member.username) || member.root_credential_id !== null)) {
+    throw new ForbiddenException('Google sign-in is unavailable for this account.');
+  }
 }
 
 export function cookieOptions(request: Request) {
@@ -205,6 +262,105 @@ export class Accounts {
     }));
   }
 
+  async beginGoogle(request: Request, response: Response, body: Record<string, unknown>) {
+    requireGoogleRequest(request);
+    const action = body.action;
+    if (action !== 'login' && action !== 'register' && action !== 'link' && action !== 'delete') {
+      throw new BadRequestException('Choose a Google verification action.');
+    }
+    this.limitLogin(`google-challenge:${request.ip ?? request.socket.remoteAddress ?? 'unknown'}`);
+    const browser = readTokenCookie(request, googleCookie) ?? newToken();
+    const nonce = newToken();
+    const browserHash = tokenHash(browser);
+    const store = async (db: EntityManager, session: string | null, target: string | null) => {
+      const now = Date.now();
+      await db.query(`DELETE FROM google_challenges WHERE expires_at <= ?
+        OR (browser_hash = ? AND session_hash IS ? AND action = ? AND target IS ?)`,
+      [now, browserHash, session, action, target]);
+      await db.query(`INSERT INTO google_challenges(nonce_hash, browser_hash, session_hash, action, target, expires_at)
+        VALUES (?, ?, ?, ?, ?, ?)`, [tokenHash(nonce), browserHash, session, action, target, now + challengeLifetime]);
+    };
+    if (action === 'link' || action === 'delete') {
+      await this.asMember(request, async (db, member) => {
+        requireGoogleMember(member, body.memberId, action);
+        if (action === 'link' && (member.google_sub || (!member.password_hash && !this.rootCredentialFor(member)))) {
+          throw new ConflictException('Google cannot be connected to this account.');
+        }
+        if (action === 'delete' && (member.password_hash || !member.google_sub)) throw invalidGoogleProof();
+        await store(db, sessionHash(request), String(member.id));
+      }, { allowUnaccepted: action === 'delete', transaction: true });
+    } else {
+      await this.database.run(db => db.transaction(async tx => {
+        const target = action === 'register' ? linkHash(body.token) : null;
+        if (target) await activeLink(tx, target, 'invite');
+        await store(tx, await activeSessionHash(tx, request), target);
+      }));
+    }
+    response.cookie(googleCookie, browser, { ...cookieOptions(request), maxAge: 60 * minute });
+    return { nonce };
+  }
+
+  private googleProof(request: Request, credential: unknown) {
+    const clientId = requireGoogleRequest(request);
+    this.limitLogin(`google-proof:${request.ip ?? request.socket.remoteAddress ?? 'unknown'}`);
+    return verifyGoogleProof(clientId, credential);
+  }
+
+  async googleSignIn(request: Request, action: 'login' | 'register', body: Record<string, unknown>) {
+    const browser = readTokenCookie(request, googleCookie);
+    const invitation = action === 'register' ? linkHash(body.token) : null;
+    const proof = await this.googleProof(request, body.credential);
+    return this.database.run(async db => {
+      // Consume outside the write transaction so a failed action cannot restore the challenge.
+      await consumeGoogleChallenge(db, proof.nonce, browser, await activeSessionHash(db, request), action, invitation);
+      if (invitation && body.termsVersion !== currentTermsVersion) throw new BadRequestException('Accept the current terms of service.');
+      return db.transaction(async tx => {
+        const [linked] = await tx.query<Pick<Member, 'id' | 'active' | 'username' | 'root_credential_id' | 'home_time_zone'>[]>(
+          'SELECT id, active, username, root_credential_id, home_time_zone FROM members WHERE google_sub = ?', [proof.sub]);
+        if (!invitation) {
+          if (!linked || !linked.active ||
+              ((isRootUsername(linked.username) || linked.root_credential_id !== null) && !this.rootCredentialFor(linked))) {
+            throw new UnauthorizedException('Google sign-in could not continue. If you have a Virtue Crew account, sign in and connect Google in Profile. New members need an invitation.');
+          }
+          return issueSession(tx, request, linked.id, linked.home_time_zone === null ? body.deviceTimeZone : undefined);
+        }
+        const link = await activeLink(tx, invitation, 'invite');
+        if (linked) throw new ConflictException('Google could not be used to create this account. Try signing in or use a different sign-in method.');
+        const homeTimeZone = body.homeTimeZone === undefined ? null : parseTimeZone(body.homeTimeZone);
+        return claimActiveLink(tx, request, link, '', {
+          username: `google-${newToken().slice(0, 25)}`, homeTimeZone, googleSub: proof.sub,
+        });
+      });
+    });
+  }
+
+  async memberGoogleProof(request: Request, action: Extract<GoogleAction, 'link' | 'delete'>, member: Member, body: Record<string, unknown>) {
+    requireGoogleMember(member, body.memberId, action);
+    const proof = await this.googleProof(request, body.credential);
+    await this.database.run(db => consumeGoogleChallenge(db, proof.nonce, readTokenCookie(request, googleCookie),
+      sessionHash(request), action, String(member.id)));
+    return proof.sub;
+  }
+
+  async linkGoogle(request: Request, body: Record<string, unknown>) {
+    const candidate = await this.asMember(request, async (_db, member) => member);
+    const sub = await this.memberGoogleProof(request, 'link', candidate, body);
+    const currentPassword = password(body.currentPassword, 1);
+    const hash = this.rootCredentialFor(candidate)?.hash ?? candidate.password_hash;
+    if (!await this.passwordWork(() => verifyPassword(currentPassword, hash))) {
+      throw new ForbiddenException('Current password is incorrect.');
+    }
+    await this.asMember(request, async (db, member) => {
+      requireGoogleMember(member, candidate.id, 'link');
+      if (member.password_hash !== candidate.password_hash || member.root_credential_id !== candidate.root_credential_id) {
+        throw new ConflictException('Your account changed. Try again.');
+      }
+      const [updated] = await db.query(`UPDATE members SET google_sub = ? WHERE id = ? AND google_sub IS NULL
+        AND NOT EXISTS (SELECT 1 FROM members WHERE google_sub = ?) RETURNING id`, [sub, member.id, sub]);
+      if (!updated) throw new ConflictException('Google could not be connected to this account.');
+    }, { transaction: true });
+  }
+
   async createMember(request: Request, raw: unknown) {
     await this.asMember(request, async () => undefined, { admin: true });
     const body = object(raw);
@@ -221,10 +377,23 @@ export class Accounts {
     return { username: login };
   }
 
-  private requireRoot(member: Member) {
+  private rootCredentialFor(member: Pick<Member, 'username' | 'root_credential_id'>) {
     const credential = this.database.rootCredential;
-    if (!credential || !isRootUsername(member.username) || member.root_credential_id !== credential.id) {
-      throw new ForbiddenException('Only the configured root admin can perform this action.');
+    return credential && isRootUsername(member.username) && member.root_credential_id === credential.id ? credential : undefined;
+  }
+
+  isOperator(member: Member) {
+    return Boolean(this.operatorCredentialFor(member));
+  }
+
+  private operatorCredentialFor(member: Member) {
+    return member.is_admin ? this.rootCredentialFor(member) : undefined;
+  }
+
+  private requireRoot(member: Member) {
+    const credential = this.operatorCredentialFor(member);
+    if (!credential) {
+      throw new ForbiddenException('Only the Operator can perform this action.');
     }
     return credential;
   }
@@ -252,7 +421,7 @@ export class Accounts {
   ) {
     const { candidate, credential } = authorization;
     return this.asMember(request, async (db, member) => {
-      if (member.id !== candidate.id || !isRootUsername(member.username) || member.root_credential_id !== credential.id) {
+      if (member.id !== candidate.id || this.operatorCredentialFor(member)?.id !== credential.id) {
         throw new ForbiddenException('Your account changed. Try again.');
       }
       return operation(db, member);
@@ -296,8 +465,8 @@ export class Accounts {
       `, [Date.now()]);
       for (const table of ['push_jobs', 'member_blocks', 'chat_mutes', 'announcement_mutes', 'message_reports',
         'member_availability', 'member_availability_exceptions', 'activity_ideas', 'home_meetup_changes', 'meetups', 'meetup_series', 'spontaneous_invitations',
-        'chat_messages', 'chat_daily_tips', 'chat_read_cursors', 'announcement_read_cursors',
-        'access_links', 'sessions', 'admin_activity', 'member_reminders']) {
+        'chat_messages', 'chat_daily_tips', 'chat_daily_roundups', 'chat_read_cursors', 'announcement_read_cursors',
+        'access_links', 'sessions', 'google_challenges', 'admin_activity', 'member_reminders']) {
         await db.query(`DELETE FROM ${table}`);
       }
       if (seed) {
@@ -314,7 +483,10 @@ export class Accounts {
   }
 
   async logout(request: Request) {
-    await this.database.run(db => db.query('DELETE FROM sessions WHERE token_hash = ?', [sessionHash(request)]));
+    await this.database.run(db => db.transaction(async tx => {
+      await clearGoogleChallenges(tx, request);
+      await tx.query('DELETE FROM sessions WHERE token_hash = ?', [sessionHash(request)]);
+    }));
   }
 
   async inspectLink(token: string) {
@@ -324,7 +496,7 @@ export class Accounts {
   }
 
   async claimLink(request: Request, token: unknown, secret: string,
-    registration?: { username: string; homeTimeZone: string | null }, deviceTimeZone?: unknown) {
+    registration?: Omit<Registration, 'googleSub'>, deviceTimeZone?: unknown) {
     const hash = linkHash(token);
     const kind = registration ? 'invite' : 'reset';
     await this.database.run(db => activeLink(db, hash, kind));
@@ -333,18 +505,7 @@ export class Accounts {
 
     return this.database.run(db => db.transaction(async tx => {
       const link = await activeLink(tx, hash, kind);
-      let memberId: number;
-      if (registration) {
-        memberId = await insertMember(tx, registration.username, passwordHash, 'Crew member', true, undefined, registration.homeTimeZone);
-        await tx.query('UPDATE members SET accepted_terms_version = ?, terms_accepted_at = ? WHERE id = ?',
-          [currentTermsVersion, Date.now(), memberId]);
-      } else {
-        memberId = link.target_id!;
-        await tx.query('UPDATE members SET password_hash = ?, seed_password = 0 WHERE id = ?', [passwordHash, memberId]);
-        await tx.query('DELETE FROM sessions WHERE member_id = ?', [memberId]);
-      }
-      await tx.query('UPDATE access_links SET used_at = ?, used_by = ? WHERE id = ?', [Date.now(), memberId, link.id]);
-      return issueSession(tx, request, memberId, deviceTimeZone);
+      return claimActiveLink(tx, request, link, passwordHash, registration, deviceTimeZone);
     }));
   }
 }
@@ -352,6 +513,37 @@ export class Accounts {
 @Controller()
 export class AuthController {
   constructor(private readonly accounts: Accounts) {}
+
+  @Get('auth/google/config')
+  googleConfig() {
+    return { clientId: googleClientId() };
+  }
+
+  @Post('auth/google/challenge')
+  @HttpCode(200)
+  googleChallenge(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() raw: unknown) {
+    return this.accounts.beginGoogle(request, response, object(raw));
+  }
+
+  @Post('auth/google/login')
+  @HttpCode(204)
+  async googleLogin(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() raw: unknown) {
+    const token = await this.accounts.googleSignIn(request, 'login', object(raw));
+    response.cookie(cookieName, token, { ...cookieOptions(request), maxAge: sessionLifetime });
+  }
+
+  @Post('auth/google/register')
+  @HttpCode(204)
+  async googleRegister(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() raw: unknown) {
+    const token = await this.accounts.googleSignIn(request, 'register', object(raw));
+    response.cookie(cookieName, token, { ...cookieOptions(request), maxAge: sessionLifetime });
+  }
+
+  @Post('auth/google/link')
+  @HttpCode(204)
+  googleLink(@Req() request: Request, @Body() raw: unknown) {
+    return this.accounts.linkGoogle(request, object(raw));
+  }
 
   @Post('auth/login')
   @HttpCode(204)

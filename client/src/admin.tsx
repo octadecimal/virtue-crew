@@ -181,7 +181,7 @@ function Changelog() {
 function Developer() {
   const { member } = useOutletContext<AppContext>();
   const [cleanup, setCleanup] = useState<CleanupSummary | null>(null);
-  const canManageDatabase = member.username.toLowerCase() === 'dylanh';
+  const canManageDatabase = member.isOperator;
 
   return (
     <>
@@ -192,7 +192,7 @@ function Developer() {
           {canManageDatabase && <DatabaseScenarios />}
           {canManageDatabase && <DatabaseAction onCleanup={setCleanup} />}
         </div>
-        {!canManageDatabase && <p className="hint mt-2">Only the configured root admin dylanh can manage the database.</p>}
+        {!canManageDatabase && <p className="hint mt-2">Only the Operator can manage the database.</p>}
         {canManageDatabase && <CleanupResult result={cleanup} />}
       </section>
       <CreateUser />
@@ -503,7 +503,7 @@ function AdminSection({ section }: { section: LinkSection }) {
           <div className="invite-create">
             <div>
               <h2>Invite one person</h2>
-              <p className="hint mt-1 max-w-[42ch]">Send the link through any channel. They’ll choose a username and password to sign in.</p>
+              <p className="hint mt-1 max-w-[42ch]">Send the link through any channel. They’ll choose a username and password or continue with Google if it’s available.</p>
             </div>
             <form onSubmit={submitInvite} className="grid flex-1 gap-2"
               data-release-editing={Boolean(recipientName || action.pending) || undefined}>
@@ -626,7 +626,7 @@ function MemberActions({ generate, generating, pendingLink, onDeleted }: {
   const { data, error, refresh, refreshing } = useResource<AdminMember[]>('/admin/members', api);
   const action = useAction();
   const [pendingMemberAction, setPendingMemberAction] = useState<string>();
-  const canDelete = member.username.toLowerCase() === 'dylanh';
+  const canDelete = member.isOperator;
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<(typeof memberFilters)[number]>('All');
   const query = search.trim().replace(/^@/, '').toLowerCase();
@@ -697,7 +697,7 @@ function MemberActions({ generate, generating, pendingLink, onDeleted }: {
                       <span className="hint block break-all">@{person.username}</span>
                     </span>
                     <span className={`status-badge ${person.active && person.isAdmin ? 'status-active' : ''}`}>
-                      {person.active ? (person.isAdmin ? 'Admin' : 'Member') : 'Deactivated'}
+                      {person.active ? adminUserRole(person) : 'Deactivated'}
                     </span>
                     <ChevronDown size={16} aria-hidden="true" />
                   </summary>

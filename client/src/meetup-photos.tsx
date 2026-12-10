@@ -16,9 +16,10 @@ type MeetupPhoto = { id: number; uploaderId: number; displayName: string; create
 export type MeetupPhotoCollection = { photosOpen: boolean; ownCount: number; items: MeetupPhoto[] };
 type PhotoSelection = { id: number; mode: 'view' | 'report'; trigger: HTMLButtonElement };
 
-export function MeetupPhotos({ path, meetup, started, resource, focusFallback }: {
+export function MeetupPhotos({ path, meetup, started, resource, focusFallback, occurrenceDate }: {
   path: string;
   started: boolean;
+  occurrenceDate?: string;
   meetup: { title: string; canManage: boolean; photosOpen: boolean };
   resource: ReturnType<typeof useResource<MeetupPhotoCollection>>;
   focusFallback: RefObject<HTMLElement>;
@@ -146,7 +147,7 @@ export function MeetupPhotos({ path, meetup, started, resource, focusFallback }:
   return <>{showSection && <section id="meetup-photos" className="panel mt-6" aria-labelledby="meetup-photos-heading">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex items-baseline gap-2.5">
-        <h2 id="meetup-photos-heading" ref={heading} tabIndex={-1}>Meetup photos</h2>
+        <h2 id="meetup-photos-heading" ref={heading} tabIndex={-1}>Meetup photos{occurrenceDate && ` · ${occurrenceDate}`}</h2>
         {items && <span className="whitespace-nowrap text-xs tabular-nums text-muted">{items.length} / 100</span>}
       </div>
       {data && !closed && <Button ref={addButton} disabled={!canAdd || refreshing || Boolean(error) || setting.pending}
@@ -260,7 +261,7 @@ function UploadPhoto({ path, meetupTitle, started, closed, remaining, refreshing
   function selectPhotos(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.currentTarget.files ?? []);
     event.currentTarget.value = '';
-    if (!files.length || pending || refreshing) return;
+    if (!files.length || pending) return;
     if (files.length > slots) {
       setSelectionError(slots ? `Choose up to ${slots} more ${slots === 1 ? 'photo' : 'photos'}.` : 'No upload slots available for more photos.');
       return;
@@ -329,7 +330,8 @@ function UploadPhoto({ path, meetupTitle, started, closed, remaining, refreshing
     <p className="mt-1 text-sm text-muted">{meetupTitle}</p>
     <form className="mt-3 space-y-3" onSubmit={submit}>
       <div className="rounded-lg border border-border p-2">
-        <input ref={input} type="file" accept={photoTypes} multiple hidden disabled={pending || refreshing || !slots} onChange={selectPhotos} />
+        {/* Returning from the picker can start a refresh before the file input changes. */}
+        <input ref={input} type="file" accept={photoTypes} multiple hidden disabled={pending || !slots} onChange={selectPhotos} />
         <Button variant="plain" className="px-2" pending={prepare.pending} disabled={pending || refreshing || !slots} onClick={() => input.current?.click()}>
           <ImagePlus size={16} aria-hidden="true" /> Choose photos
         </Button>

@@ -7,6 +7,9 @@ export type ContactAudience = 'everyone' | 'selected' | 'onlyMe';
 export interface Member {
   id: number;
   username: string;
+  hasPassword: boolean;
+  googleLinked: boolean;
+  operatorManaged: boolean;
   displayName: string;
   photoUrl: string | null;
   phone: string;
@@ -26,6 +29,7 @@ export interface Member {
   homeTimeZone: string;
   areas: readonly string[];
   isAdmin: boolean;
+  isOperator: boolean;
   hasEditedProfile: boolean;
   setupStep: number;
   setupAtCrewCode: boolean;

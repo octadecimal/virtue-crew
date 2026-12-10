@@ -1,4 +1,5 @@
 import type { MeetupPhotoAttachment } from '../../server/src/meetup-limits';
+import type { DailyRoundup } from '../../server/src/chat-roundup';
 import { useDialogViewport } from './dialog-viewport';
 import { useHookstate, type State } from '@hookstate/core';
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -15,9 +16,10 @@ import { dailyTip } from './daily-tips';
 import { TipContent } from './daily-tip-content';
 import { SobrietyReminder } from './sobriety-reminder';
 import { ChatMessageBody, ChatMessagePreview, type ChatProfileTrigger } from './chat-message-body';
+import { ChatRoundup } from './chat-roundup';
 import { listenForChatSoundGestures } from './chat-sounds';
 import { CrewProfileDialog } from './crew-profile';
-import { canReplyToMeetup, meetupHistoryStatus, RsvpControls, RsvpTotals, useMeetupEvents, useMeetupNow, type MeetupResource, type MeetupSummary } from './meetups';
+import { canReplyToMeetup, meetupHistoryStatus, RsvpControls, RsvpTotals, seriesPath, useMeetupEvents, useMeetupNow, type MeetupResource, type MeetupSummary } from './meetups';
 import { ModerationReason, reportEvidence } from './moderation';
 import { pushUnavailable } from './notifications';
 import { useReminderDismissal } from './reminders';
@@ -25,7 +27,7 @@ import { InstallReminder, useInstallReminder } from './install-reminder';
 import { PhotoViewer, prepareSharedPhoto } from './shared-photo';
 import { photoTypes } from './profile-photo';
 import type { ChatAttachment } from './share-to-chat';
-import { InvitationTime, quickInviteEndpoint, quickInvitePath, useActiveQuickInvites, type ActiveInvitation } from './spontaneous';
+import { InvitationTime, quickInviteEndpoint, quickInvitePath, useActiveQuickInvites, useQuickInviteCards, type Invitation } from './spontaneous';
 import { dateRange, localTimestamp } from './time.ts';
 import { Avatar, Button, ConfirmAction, Feedback, Loading, openDialogs, RequestError, Spinner, useSaveToast } from './ui';
 
@@ -81,10 +83,13 @@ type AttendanceNotice = SystemNotice & {
   kind: 'meetup-attendance'; memberId?: number; meetupId: number; meetupTitle: string;
 };
 type DailyTipNotice = { kind: 'daily-tip'; id: number; createdAt: number; tipDate: string };
-type ChatRow = Message | JoinNotice | AttendanceNotice | DailyTipNotice;
-const attendanceHeaders = { 'X-Chat-Attendance': '1', 'X-Chat-Daily-Tips': '1' };
+type ChatRow = Message | JoinNotice | AttendanceNotice | DailyTipNotice | DailyRoundup;
+const crewHistoryHeaders = {
+  'X-Chat-Attendance': '1', 'X-Chat-Daily-Tips': '1', 'X-Chat-Daily-Roundups': '1',
+  'X-Chat-Afternoon-Roundups': '1', 'X-Chat-Roundup-Proposals': '1',
+};
 function isChatMessage(row: ChatRow): row is Message {
-  return row.kind !== 'member-joined' && row.kind !== 'meetup-attendance' && row.kind !== 'daily-tip';
+  return row.kind !== 'member-joined' && row.kind !== 'meetup-attendance' && row.kind !== 'daily-tip' && row.kind !== 'daily-roundup';
 }
 type ChatSummary = {
   unreadCount: number; firstUnreadId: number | null; lastMessage: string | null; lastMessageAt: number | null;
@@ -123,6 +128,7 @@ type ChatContext = {
   settings: ReturnType<typeof useResource<ConversationSettings>>;
   viewerId: number;
   isAdmin: boolean;
+  isOperator: boolean;
   setMember: SetMember;
   showSaveSuccess: AppContext['showSaveSuccess'];
   dismissActionsHint: () => void;
@@ -262,7 +268,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
           setMember(current);
           return;
         }
-        if (current.isAdmin !== profile.current.isAdmin) setMember(current);
+        if (current.isAdmin !== profile.current.isAdmin || current.isOperator !== profile.current.isOperator) setMember(current);
         setIdentityVerified(true);
         setConnected(socket.connected);
         if (reconnect && !socket.active) socket.connect();
@@ -362,7 +368,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
 export function Chat() {
   const { chat, crew, member, setMember, focusContent, showSaveSuccess } = useOutletContext<AppContext>();
   const { chatApi, connected, verified, historyRevision, updates, overview, error, refresh, drafts } = chat;
-  const { id: memberId, isAdmin } = member;
+  const { id: memberId, isAdmin, isOperator } = member;
   const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
   const { search } = useLocation();
   const messageId = chatMessageId(search);
@@ -464,7 +470,7 @@ export function Chat() {
             pending={directLink.refreshing && Boolean(directLink.error)}>{linkedMessageUnavailable}</RequestError> :
             <p className="flex items-center gap-2 text-sm text-muted" role="status"><Spinner />Finding linked message…</p> :
         <Outlet context={{ api: chatApi, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId: memberId,
-          isAdmin, setMember, showSaveSuccess, dismissActionsHint, announcement, draftSession: chat,
+          isAdmin, isOperator, setMember, showSaveSuccess, dismissActionsHint, announcement, draftSession: chat,
           summary: announcement ? overview?.announcements : peerId ? existingThread : overview?.crew } satisfies ChatContext} />}
       </div>
     </div>
@@ -504,18 +510,26 @@ function conversationTime(stamp: number) {
     : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-function ChatChoiceDialog({ title, onClose, busy, children }: {
-  title: string; onClose: () => void; busy?: boolean; children: (close: () => void) => ReactNode;
+function ChatChoiceDialog({ title, onClose, busy, className, headerClose, children }: {
+  title: string; onClose: () => void; busy?: boolean; className?: string; headerClose?: boolean; children: (close: () => void) => ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement | null>(null);
   const heading = useId();
   const close = () => dialog.current?.close();
   const viewportRef = useDialogViewport();
   useLayoutEffect(() => { dialog.current?.showModal(); }, []);
+  const titleHeading = <h2 id={heading}>{title}</h2>;
   return (
-    <dialog ref={element => { dialog.current = element; viewportRef(element); }} className="dialog form-dialog" aria-labelledby={heading} onClose={onClose}
+    <dialog ref={element => { dialog.current = element; viewportRef(element); }} className={className ? `dialog form-dialog ${className}` : 'dialog form-dialog'} aria-labelledby={heading} onClose={onClose}
       onCancel={event => { if (busy) event.preventDefault(); }}>
-      <h2 id={heading}>{title}</h2>
+      {headerClose ? (
+        <div className="flex items-center justify-between gap-2">
+          {titleHeading}
+          <Button variant="danger" className="size-[44px] shrink-0 p-0" aria-label="Close" onClick={close}>
+            <X size={20} aria-hidden="true" />
+          </Button>
+        </div>
+      ) : titleHeading}
       {children(close)}
     </dialog>
   );
@@ -524,13 +538,15 @@ function ChatChoiceDialog({ title, onClose, busy, children }: {
 function ChatMemberSearch({ members, viewerId, error, refresh, onClose }: {
   members: CrewMember[] | null; viewerId: number; error: string; refresh: () => void; onClose: () => void;
 }) {
+  const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
+  useLayoutEffect(() => { search.current?.focus(); }, []);
   const needle = query.trim().toLocaleLowerCase();
   const matches = members?.filter(member => member.id !== viewerId &&
     (member.displayName.toLocaleLowerCase().includes(needle) || member.mentionHandle?.includes(needle.replace(/^@/, ''))));
   return (
-    <ChatChoiceDialog title="New Message" onClose={onClose}>{close => <>
-      <label className="field">Search Members<input autoFocus className="control" type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
+    <ChatChoiceDialog title="New Message" onClose={onClose} className="chat-member-search" headerClose>{close => <>
+      <label className="field">Search Members<input ref={search} className="control" type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
       {error ? <RequestError onRetry={refresh}>{error}</RequestError>
         : !matches ? <Loading /> : matches.length === 0 ? <p className="empty-state" role="status">
           {needle ? 'No members found. Try a different name or handle.' : 'No other members are available to message yet.'}
@@ -541,7 +557,6 @@ function ChatMemberSearch({ members, viewerId, error, refresh, onClose }: {
           </Link>
         </li>)}</ul>
       )}
-      <div className="dialog-actions"><Button variant="quiet" onClick={close}>Cancel</Button></div>
     </>}</ChatChoiceDialog>
   );
 }
@@ -624,7 +639,7 @@ function ChatMeetupPicker({ api, share, onClose }: { api: ApiRequest; share: Sha
   const upcoming = error ? [] : data?.filter(meetup => !meetupHistoryStatus(meetup, now)) ?? [];
   const needle = query.trim().toLocaleLowerCase();
   const matches = (...fields: (string | null)[]) => fields.some(field => field?.toLocaleLowerCase().includes(needle));
-  const inviteMatches = invitations.active.filter(invite => matches(invite.title, invite.location));
+  const inviteMatches = invitations.active.filter(invite => matches(invite.title, invite.location, invite.locationAddress));
   const meetupMatches = upcoming.filter(meetup => matches(meetup.title, meetup.meetingSpot, meetup.meetingAddress));
   const invite = inviteMatches.find(invite => `invite-${invite.id}` === selected);
   const meetup = meetupMatches.find(meetup => `meetup-${meetup.id}` === selected);
@@ -665,8 +680,10 @@ function ChatMeetupPicker({ api, share, onClose }: { api: ApiRequest; share: Sha
                 <span className="min-w-0 break-words">
                   <strong className="block text-foreground">{invite.title}</strong>
                   <span className="block"><InvitationTime startsAt={invite.startsAt} /></span>
-                  {invite.meetupType === 'virtual' ? <span className="block">Virtual</span>
-                    : invite.location && <span className="block">{invite.location}</span>}
+                  {invite.meetupType === 'virtual' ? <span className="block">Virtual</span> : <>
+                    {invite.location && <span className="block">{invite.location}</span>}
+                    {invite.locationAddress && <span className="block [overflow-wrap:anywhere]">{invite.locationAddress}</span>}
+                  </>}
                 </span>
               </label>
             ))}
@@ -679,7 +696,7 @@ function ChatMeetupPicker({ api, share, onClose }: { api: ApiRequest; share: Sha
                   onChange={() => setSelected(`meetup-${meetup.id}`)} />
                 <span className="min-w-0 break-words">
                   <strong className="block text-foreground">{meetup.title}</strong>
-                  <span className="block">{chatMeetupStatus(meetup)} · <ChatMeetupTime meetup={meetup} /></span>
+                  <span className="block">{chatMeetupStatus(meetup, now)} · <ChatMeetupTime meetup={meetup} /></span>
                   {meetup.meetingSpot && <span className="block">{meetup.meetingSpot}</span>}
                   {meetup.meetingAddress && <span className="block [overflow-wrap:anywhere]">{meetup.meetingAddress}</span>}
                 </span>
@@ -773,12 +790,12 @@ function ChatReminder({ api, member, onDismiss, showActionsHint, dismissActionsH
 export function ChatConversation() {
   const { memberId } = useParams();
   const { api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId, isAdmin,
-    dismissActionsHint, summary, announcement, draftSession, setMember, showSaveSuccess } = useOutletContext<ChatContext>();
+    isOperator, dismissActionsHint, summary, announcement, draftSession, setMember, showSaveSuccess } = useOutletContext<ChatContext>();
   const conversation = memberId ? `dm/${encodeURIComponent(memberId)}` : announcement ? 'announcements' : 'crew';
   const path = `/chat/${conversation}/messages`;
   return <ChatThread key={`${viewerId}:${path}`} conversation={conversation} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
     historyRevision={historyRevision} verified={verified} settings={settings} viewerId={viewerId} peerId={memberId} isAdmin={isAdmin} crewMembers={crewMembers}
-    dismissActionsHint={dismissActionsHint} summary={summary} announcement={announcement}
+    isOperator={isOperator} dismissActionsHint={dismissActionsHint} summary={summary} announcement={announcement}
     draftSession={draftSession} setMember={setMember} showSaveSuccess={showSaveSuccess} />;
 }
 
@@ -994,7 +1011,7 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
 }
 
 function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId, peerId, isAdmin,
-  dismissActionsHint, summary, announcement, draftSession, setMember, showSaveSuccess }: ChatContext & {
+  isOperator, dismissActionsHint, summary, announcement, draftSession, setMember, showSaveSuccess }: ChatContext & {
     conversation: string; path: string; peerId?: string;
   }) {
   const [messages, setMessages] = useState<ChatRow[] | null>(null);
@@ -1037,9 +1054,15 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const [attendanceRevision, setAttendanceRevision] = useState(0);
   const [loadedAttendanceRevision, setLoadedAttendanceRevision] = useState(0);
   const attendanceGeneration = useRef(0);
-  const visibleMessages = useMemo(() => attendanceRevision === loadedAttendanceRevision ? messages
-    : messages?.filter(row => row.kind !== 'meetup-attendance') ?? null,
-    [attendanceRevision, loadedAttendanceRevision, messages]);
+  const [roundupRevision, setRoundupRevision] = useState(0);
+  const [loadedRoundupRevision, setLoadedRoundupRevision] = useState(0);
+  const roundupGeneration = useRef(0);
+  const visibleMessages = useMemo(() => messages?.filter(row => {
+    if (row.kind === 'meetup-attendance') return attendanceRevision === loadedAttendanceRevision;
+    if (row.kind === 'daily-roundup') return roundupRevision === loadedRoundupRevision
+      && (row.snapshot || row.today || row.timed.length > 0 || row.idea !== null);
+    return true;
+  }) ?? null, [attendanceRevision, loadedAttendanceRevision, loadedRoundupRevision, messages, roundupRevision]);
   // A profile save can briefly hide the thread while chat revalidates the session.
   const profileToast = useSaveToast();
   const { setNotice: setProfileNotice } = profileToast;
@@ -1061,10 +1084,10 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const rearmDivider = useRef(false);
   const editingId = edit?.id;
   const readPath = path.replace(/\/messages$/, '/read');
-  const historyHeaders = !peerId && !announcement ? attendanceHeaders : undefined;
+  const historyHeaders = !peerId && !announcement ? crewHistoryHeaders : undefined;
   const { data: conversationSettings, error: settingsError, errorStatus: settingsErrorStatus, refresh: refreshSettings } = settings;
   const blocked = Boolean(conversationSettings?.blocked);
-  const canPost = !announcement || isAdmin;
+  const canPost = !announcement || isOperator;
   const composerReady = verified && messages !== null && canPost && !blocked && (!peerId || Boolean(conversationSettings));
   const changeEvent = announcement ? 'announcements' : 'change';
   const firstUnreadId = summary?.firstUnreadId;
@@ -1088,6 +1111,8 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   sharedPhotoMeetups.current = new Set(messages?.flatMap(row =>
     !row.kind && row.meetupPhoto?.meetupId != null ? [String(row.meetupPhoto.meetupId)] : []));
   const showMeetupPhotos = verified && sharedPhotoMeetups.current.size > 0;
+  const showRoundupAgenda = verified && Boolean(messages?.some(row => row.kind === 'daily-roundup' &&
+    (row.today || (row.snapshot && row.timed.some(entry => entry.kind !== 'quick-invite')))));
   const nextPhotoStart = messages?.reduce((next, row) =>
     Math.min(next, !row.kind ? row.meetupPhoto?.availableAt ?? Infinity : Infinity), Infinity) ?? Infinity;
   useEffect(() => {
@@ -1101,17 +1126,27 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     refreshAtStart();
     return () => window.clearTimeout(timer);
   }, [nextPhotoStart, showMeetupPhotos, updates]);
+  const nextRoundupRefresh = messages?.reduce((next, row) =>
+    Math.min(next, row.kind === 'daily-roundup' ? row.refreshAt ?? Infinity : Infinity), Infinity) ?? Infinity;
+  useEffect(() => {
+    if (!verified || !Number.isFinite(nextRoundupRefresh)) return;
+    const timeout = window.setTimeout(() => updates.dispatchEvent(new Event('roundup')),
+      Math.max(0, Math.min(nextRoundupRefresh - Date.now(), 2_147_483_647)));
+    return () => window.clearTimeout(timeout);
+  }, [nextRoundupRefresh, updates, verified]);
   const refreshMeetupAttachments = useCallback((meetupId?: string) => {
     if (showMeetups) refreshMeetups();
     if (showMeetupPhotos && (meetupId === undefined || sharedPhotoMeetups.current.has(meetupId))) {
       updates.dispatchEvent(new Event('meetup-photo-change'));
     }
-  }, [refreshMeetups, showMeetupPhotos, showMeetups, updates]);
-  useMeetupEvents(refreshMeetupAttachments, viewerId, undefined, showMeetups || showMeetupPhotos);
+    if (showRoundupAgenda) updates.dispatchEvent(new Event('roundup'));
+  }, [refreshMeetups, showMeetupPhotos, showMeetups, showRoundupAgenda, updates]);
+  useMeetupEvents(refreshMeetupAttachments, viewerId, undefined, showMeetups || showMeetupPhotos || showRoundupAgenda);
   const meetupCards = useMemo(() => new Map(meetups.data?.map(meetup => [meetup.id, meetup])), [meetups.data]);
-  const showQuickInvites = verified && Boolean(messages?.some(row => !row.kind && row.quickInviteId !== undefined));
-  const quickInvites = useActiveQuickInvites(api, { updates, historyRevision }, showQuickInvites);
-  const quickInviteCards = new Map(quickInvites.active.map(invite => [invite.id, invite]));
+  const quickInviteIds = useMemo(() => verified ? [...new Set(messages?.flatMap(row =>
+    !row.kind && row.quickInviteId !== undefined ? [row.quickInviteId] : []))].sort((a, b) => a - b) : [], [messages, verified]);
+  const quickInvites = useQuickInviteCards(api, { updates, historyRevision }, quickInviteIds);
+  const quickInviteCards = new Map(quickInvites.cards.map(invite => [invite.id, invite]));
   const quickInviteReplies = useHookstate<Record<number, ActionStatus | undefined>>({});
 
   useLayoutEffect(() => {
@@ -1319,6 +1354,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       while (requested && !signal.aborted) {
         requested = false;
         const readingAttendance = attendanceGeneration.current;
+        const readingRoundup = roundupGeneration.current;
         const startAt = reconcileLoaded ? historyStart.current : null;
         reconcileLoaded = false;
         try {
@@ -1345,6 +1381,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
             } while (query);
             if (!signal.aborted) {
               setLoadedAttendanceRevision(readingAttendance);
+              setLoadedRoundupRevision(readingRoundup);
               setSyncError('');
               if (!requested) setInitialSyncDone(true);
             }
@@ -1372,6 +1409,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
           }
           newestId.current = page.at(-1)?.id ?? olderPage.at(-1)?.id ?? cursor ?? 0;
           setLoadedAttendanceRevision(readingAttendance);
+          setLoadedRoundupRevision(readingRoundup);
           setSyncError('');
           if (!requested) setInitialSyncDone(true);
         } catch (error) {
@@ -1385,11 +1423,19 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       pending = false;
     }
 
-    function reconnect() {
+    function reconcile() {
       reconcileLoaded = true;
       sync();
     }
 
+    function refreshRoundups() {
+      rememberViewport();
+      setRoundupRevision(++roundupGeneration.current);
+      reconcile();
+    }
+
+    const crew = !peerId && !announcement;
+    const reconnect = crew ? refreshRoundups : reconcile;
     function matchesThread({ memberIds, announcement: updateAnnouncement }: ChatScope) {
       return peerId ? memberIds?.includes(Number(peerId)) && memberIds.includes(viewerId)
         : memberIds === null && Boolean(updateAnnouncement) === announcement;
@@ -1419,8 +1465,14 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
 
     updates.addEventListener(changeEvent, sync);
     updates.addEventListener('reconnect', reconnect);
-    updates.addEventListener('meetup-photo-change', reconnect);
-    if (!peerId && !announcement) updates.addEventListener('attendance', reconnect);
+    updates.addEventListener('meetup-photo-change', reconcile);
+    if (crew) {
+      updates.addEventListener('attendance', refreshRoundups);
+      updates.addEventListener('boundaries', refreshRoundups);
+      updates.addEventListener('quick-invites', refreshRoundups);
+      updates.addEventListener('activity-ideas', refreshRoundups);
+      updates.addEventListener('roundup', refreshRoundups);
+    }
     updates.addEventListener('message', onMessage);
     updates.addEventListener('poll', onPoll);
     sync();
@@ -1429,8 +1481,12 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       linkedPage.current?.abort();
       updates.removeEventListener(changeEvent, sync);
       updates.removeEventListener('reconnect', reconnect);
-      updates.removeEventListener('meetup-photo-change', reconnect);
-      updates.removeEventListener('attendance', reconnect);
+      updates.removeEventListener('meetup-photo-change', reconcile);
+      updates.removeEventListener('attendance', refreshRoundups);
+      updates.removeEventListener('boundaries', refreshRoundups);
+      updates.removeEventListener('quick-invites', refreshRoundups);
+      updates.removeEventListener('activity-ideas', refreshRoundups);
+      updates.removeEventListener('roundup', refreshRoundups);
       updates.removeEventListener('message', onMessage);
       updates.removeEventListener('poll', onPoll);
     };
@@ -1449,10 +1505,12 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     try {
       let page: ChatRow[];
       let readingAttendance: number;
+      let readingRoundup: number;
       do {
         readingAttendance = attendanceGeneration.current;
+        readingRoundup = roundupGeneration.current;
         [page] = await readPages(signal, `?before=${cursor}`);
-      } while (!signal.aborted && readingAttendance !== attendanceGeneration.current);
+      } while (!signal.aborted && (readingAttendance !== attendanceGeneration.current || readingRoundup !== roundupGeneration.current));
       if (signal.aborted) return;
       setOlderError('');
       rememberOldest();
@@ -1685,6 +1743,8 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                         <Link to="/help" className="chat-tip-more">Show all</Link>
                       </div>
                     </li>
+                  ) : message.kind === 'daily-roundup' ? (
+                    <ChatRoundup roundup={message} rowRef={index === 0 ? oldest : undefined} />
                   ) : message.kind === 'meetup-attendance' ? (
                     <li ref={index === 0 ? oldest : null} className="chat-join-notice">
                       {attendingMemberId === undefined ? message.displayName : (
@@ -1700,7 +1760,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                       attachmentCard={message.meetupPhoto ? <ChatMeetupPhotoCard photo={message.meetupPhoto} />
                         : message.quickInviteId !== undefined ? <ChatQuickInviteCard
                         invite={quickInviteCards.get(message.quickInviteId)}
-                        loading={!quickInvites.error && (!quickInvites.data || quickInvites.invalidated)}
+                        loading={!quickInvites.error && (!quickInvites.data || quickInvites.refreshing)}
                         refreshing={quickInvites.refreshing} refresh={quickInvites.refresh}
                         reply={quickInviteReplies.nested(message.quickInviteId)} />
                         : message.meetupId === undefined ? undefined : <ChatMeetupCard viewerId={viewerId} resource={meetups} now={meetupNow}
@@ -1734,7 +1794,6 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
         </Button>}
       </div>
       {blocked && <p className="hint" role="status">Private messaging is blocked. You can still see your history and posts in Crew Chat and Announcements.</p>}
-      {verified && !canPost && <p className="hint" role="status">Only admins can post announcements</p>}
       {messages && !blocked && canPost && <ChatComposer draft={draft} setDraft={setDraft} photo={photo?.url ?? null} removePhoto={() => setPhoto(null)} send={send} sending={sending}
         attachPhoto={() => photoInput.current?.click()} preparingPhoto={preparingPhoto} error={sendError || photoError}
         editor={composer} replyDraft={replyDraft} api={api} postComposerAction={postComposerAction} cancelReply={() => {
@@ -1753,8 +1812,8 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   );
 }
 
-function chatMeetupStatus(meetup: MeetupSummary) {
-  if (meetup.confirmedStart) return 'Confirmed';
+function chatMeetupStatus(meetup: MeetupSummary, now: number) {
+  if (meetup.confirmedStart) return meetupHistoryStatus(meetup, now) === 'completed' ? 'Completed' : 'Confirmed';
   return meetup.proposedStart ? 'Proposed' : 'Finding a Time';
 }
 
@@ -1772,31 +1831,34 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
   const { showSaveSuccess } = useOutletContext<ChatContext>();
   const details = useId();
   if (!meetup) return <div className="chat-meetup-card">{loading ? 'Loading meetup…' : 'Meetup unavailable'}</div>;
-  const upcoming = !meetupHistoryStatus(meetup, now);
-  const canReply = canReplyToMeetup(meetup, viewerId, now);
-  const tally = upcoming ? meetup.rsvpTally && {
-    ...meetup.rsvpTally, canMakeIt: meetup.rsvpTally.canMakeIt + 1,
-  } : undefined;
+  const canReply = canReplyToMeetup(meetup, now);
+  const organizerTally = !canReply && meetup.organizerId === viewerId && !meetupHistoryStatus(meetup, now)
+    ? meetup.rsvpTally : undefined;
   return (
-    <div className="chat-meetup-card">
-      <Link to={`/meetups/${meetup.id}`} className="group flex items-start gap-2" aria-label={meetup.title} aria-describedby={details}>
+    <div className={`chat-meetup-card px-[16px] pt-[16px] ${canReply || organizerTally ? 'pb-[8px]' : 'pb-[16px]'} [font-size:inherit]`}>
+      <Link to={`/meetups/${meetup.id}`} className="group flex items-start gap-[12px]" aria-label={meetup.title}
+        aria-describedby={meetup.seriesId ? `${details} ${details}-recurrence` : details}>
         <CalendarDays size={18} className="shrink-0" aria-hidden="true" />
         <div className="min-w-0">
-          <strong className="text-foreground group-hover:underline">{meetup.title}</strong>
+          <strong className="block text-[1em] font-semibold leading-[1.4] tracking-[-0.2px] text-foreground group-hover:underline">{meetup.title}</strong>
           <div id={details}>
-            <div><ChatMeetupTime meetup={meetup} /></div>
-            <div className="text-xs">{chatMeetupStatus(meetup)}</div>
-            {meetup.meetingSpot && <div>{meetup.meetingSpot}</div>}
-            {meetup.meetingAddress && <div className="[overflow-wrap:anywhere]">{meetup.meetingAddress}</div>}
+            <div className="chat-card-date mt-[5px] text-[0.9em] leading-normal text-foreground"><ChatMeetupTime meetup={meetup} /></div>
+            <div className="mt-[2px] text-[0.8em] leading-normal">{chatMeetupStatus(meetup, now)}</div>
+            {meetup.meetingSpot && <div className="mt-[12px] text-[0.95em] leading-normal text-foreground">{meetup.meetingSpot}</div>}
+            {meetup.meetingAddress && <div className={`${meetup.meetingSpot ? 'mt-[2px]' : 'mt-[12px]'} text-[0.8em] leading-[1.6] [overflow-wrap:anywhere]`}>{meetup.meetingAddress}</div>}
           </div>
         </div>
       </Link>
-      {canReply && <div className="mt-2 border-t border-border pt-1">
-        <RsvpControls meetup={meetup} resource={resource} compact pending={replyPending} tally={tally}
+      {meetup.seriesId && <div className="mt-2 flex items-baseline justify-between gap-2 pl-[30px] text-[0.8em]">
+        <span id={`${details}-recurrence`}>Recurs {meetup.seriesFrequency === 'daily' ? 'daily' : 'weekly'}</span>
+        <Link className="text-link ml-auto text-right" to={seriesPath(meetup.seriesId)}>Browse all dates</Link>
+      </div>}
+      {canReply && <div className="mt-2 border-t border-border pt-[8px]">
+        <RsvpControls meetup={meetup} resource={resource} viewerId={viewerId} compact pending={replyPending} tally={meetup.rsvpTally}
           onSaved={answer => showSaveSuccess(answer === null ? 'Reply cleared.' : chatRsvpMessages[answer])} />
       </div>}
-      {tally && meetup.organizerId === viewerId && <div className="mt-2 border-t border-border">
-        <RsvpTotals title={meetup.title} tally={tally} />
+      {organizerTally && <div className="mt-2 border-t border-border pt-[8px]">
+        <RsvpTotals title={meetup.title} tally={organizerTally} />
       </div>}
     </div>
   );
@@ -1806,17 +1868,21 @@ function ChatMeetupPhotoCard({ photo }: { photo: MeetupPhotoAttachment }) {
   const [failedPhoto, setFailedPhoto] = useState<string>();
   useEffect(() => { setFailedPhoto(undefined); }, [photo.photoUrl]);
   const photoUrl = photo.photoUrl === failedPhoto ? null : photo.photoUrl;
-  return <div className="chat-meetup-card grid gap-1">
-    {photoUrl ? <img className="max-h-48 w-full min-w-0 rounded bg-background object-contain"
-      crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(photoUrl)}
-      alt="Shared meetup photo" loading="lazy" onError={() => setFailedPhoto(photoUrl)} />
+  const image = photoUrl && <img className="max-h-48 w-full min-w-0 rounded bg-background object-contain"
+    crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(photoUrl)}
+    alt="Shared meetup photo" loading="lazy" onError={() => setFailedPhoto(photoUrl)} />;
+  return <div className="chat-meetup-card grid gap-[8px] px-[16px] pt-[16px] pb-[16px] [font-size:inherit]">
+    {image ? (photo.meetupId !== null
+      ? <Link className="block rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" aria-label={`View shared meetup photo: ${photo.title}`}
+        to={`/meetups/${photo.meetupId}#meetup-photo-${photo.photoId}`}>{image}</Link>
+      : image)
       : photo.photoUrl ? <div className="grid justify-items-start gap-1">
         <p>Couldn’t load photo.</p>
         <Button variant="plain" onClick={() => setFailedPhoto(undefined)}>Retry photo</Button>
       </div> : <p>Photo unavailable</p>}
-    <span className="text-xs">Meetup photo</span>
+    <span className="text-[0.8em]">Meetup photo</span>
     {photo.meetupId !== null && <>
-      <strong className="break-words text-foreground">{photo.title}</strong>
+      <strong className="break-words text-[1em] font-semibold leading-[1.4] tracking-[-0.2px] text-foreground">{photo.title}</strong>
       <Link className="justify-self-start rounded font-medium underline"
         to={`/meetups/${photo.meetupId}#meetup-photo-${photo.photoId}`}>View meetup photos</Link>
     </>}
@@ -1824,40 +1890,44 @@ function ChatMeetupPhotoCard({ photo }: { photo: MeetupPhotoAttachment }) {
 }
 
 function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
-  invite?: ActiveInvitation; loading: boolean; refreshing: boolean; refresh: () => void; reply: State<ActionStatus | undefined>;
+  invite?: Invitation; loading: boolean; refreshing: boolean; refresh: () => void; reply: State<ActionStatus | undefined>;
 }) {
   const { api, showSaveSuccess } = useOutletContext<ChatContext>();
   const action = useAction(reply);
   const details = useId();
   if (!invite) return <div className="chat-meetup-card">{loading ? 'Loading quick invite…' : 'Quick invite unavailable'}</div>;
-  const interestCount = invite.interestCount + 1;
-  return <div className="chat-meetup-card">
-    <Link to={`${quickInvitePath}/${invite.id}`} className="group flex items-start gap-2" aria-label={invite.title} aria-describedby={details}>
+  if (invite.status === 'canceled') return <div className="chat-meetup-card">Quick invite canceled</div>;
+  const active = invite.status === 'active' ? invite : null;
+  return <div className={`chat-meetup-card px-[16px] pt-[16px] ${active && !active.isOrganizer ? 'pb-[8px]' : 'pb-[16px]'} [font-size:inherit]`}>
+    <Link to={`${quickInvitePath}/${invite.id}`} className="group flex items-start gap-[12px]" aria-label={invite.title} aria-describedby={details}>
       <Zap size={18} className="shrink-0" aria-hidden="true" />
       <div className="min-w-0">
-        <strong className="text-foreground group-hover:underline">{invite.title}</strong>
+        <strong className="block text-[1em] font-semibold leading-[1.4] tracking-[-0.2px] text-foreground group-hover:underline">{invite.title}</strong>
         <div id={details}>
-          <div><InvitationTime startsAt={invite.startsAt} /></div>
-          <div className="text-xs">{invite.meetupType === 'virtual' ? 'Quick invite · Virtual' : 'Quick invite'} ({interestCount} interested)</div>
-          {invite.location && <div>{invite.location}</div>}
+          <div className="chat-card-date mt-[5px] text-[0.9em] leading-normal text-foreground"><InvitationTime startsAt={invite.startsAt} /></div>
+          <div className="mt-[2px] text-[0.8em] leading-normal">Quick invite{invite.meetupType === 'virtual' && ' · Virtual'} · {active ? `${active.interestCount + 1} interested` : 'Completed'}</div>
+          {active?.meetupType === 'inPerson' && <>
+            {active.location && <div className="mt-[12px] text-[0.95em] leading-normal text-foreground">{active.location}</div>}
+            {active.locationAddress && <div className={`${active.location ? 'mt-[2px]' : 'mt-[12px]'} text-[0.8em] leading-[1.6] [overflow-wrap:anywhere]`}>{active.locationAddress}</div>}
+          </>}
         </div>
       </div>
     </Link>
-    {!invite.isOrganizer && <div className="mt-2 border-t border-border pt-1">
-      <Button variant="rsvp-option" className="rsvp-yes quick-invite-interest" aria-pressed={invite.interested}
+    {active && !active.isOrganizer && <div className="mt-2 border-t border-border pt-[8px]">
+      <Button variant="rsvp-option" className="rsvp-yes quick-invite-interest" aria-pressed={active.interested}
         disabled={refreshing || action.pending} pending={action.pending}
         onClick={() => void action.run(async () => {
           try {
-            await api(`${quickInviteEndpoint}/${invite.id}/interest`, { method: invite.interested ? 'DELETE' : 'PUT' });
+            await api(`${quickInviteEndpoint}/${invite.id}/interest`, { method: active.interested ? 'DELETE' : 'PUT' });
             refresh();
-            showSaveSuccess(invite.interested ? 'Interest withdrawn.' : 'Interest saved.');
+            showSaveSuccess(active.interested ? 'Interest withdrawn.' : 'Interest saved.');
           } catch (error) {
             const { status } = requestError(error);
             if (status === 404 || status === 409) refresh();
             throw error;
           }
         })}>
-        <span className="size-3.5 shrink-0" aria-hidden="true">{invite.interested && <Check size={14} />}</span>
+        <span className="size-3.5 shrink-0" aria-hidden="true">{active.interested && <Check size={14} />}</span>
         I’m interested
       </Button>
       <Feedback action={action} className={`mt-0 ${action.error ? '' : 'sr-only'}`} />
@@ -1964,6 +2034,8 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
   const reactionPending = pendingReaction !== undefined;
   const [viewPhoto, setViewPhoto] = useState(false);
   const photoTrigger = useRef<HTMLButtonElement>(null);
+  const photoTap = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const skipPhotoClick = useRef(false);
   const active = canEdit && edit ? 'edit' : actionable ? action : null;
   const sender = useRef<HTMLButtonElement>(null);
   const more = useRef<HTMLButtonElement>(null);
@@ -1976,7 +2048,10 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
   const back = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const interaction = useRef(0);
-  const gesture = useRef<{ timer: ReturnType<typeof setTimeout>; history: Element; pointerId: number; clientX: number; clientY: number } | null>(null);
+  const gesture = useRef<{
+    timer: ReturnType<typeof setTimeout>; history: Element; pointerId: number; clientX: number; clientY: number;
+    photoTouch: 'first' | 'second' | null;
+  } | null>(null);
   const backdropPressed = useRef(false);
   const heading = useId();
   const excerpt = useId();
@@ -2013,7 +2088,14 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
     gesture.current.history.removeEventListener('scroll', stopHold);
     gesture.current = null;
   }, []);
-  useEffect(() => stopHold, [stopHold]);
+  const clearPhotoTap = useCallback(() => {
+    clearTimeout(photoTap.current);
+    photoTap.current = undefined;
+  }, []);
+  useLayoutEffect(() => () => {
+    stopHold();
+    clearPhotoTap();
+  }, [actionable, active, message.photoUrl, viewPhoto, stopHold, clearPhotoTap]);
 
   function open(mode: NonNullable<typeof action> | 'edit', element?: HTMLButtonElement | null) {
     interaction.current++;
@@ -2032,24 +2114,48 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
   }
 
   function startHold(event: PointerEvent<HTMLLIElement>) {
+    const control = event.target instanceof Element ? event.target.closest('button, a, input, textarea') : null;
+    const photo = control === photoTrigger.current ? photoTrigger.current : null;
+    const touch = event.pointerType === 'touch';
+    if (touch && !event.isPrimary) stopHold();
+    if (photo && event.isPrimary) skipPhotoClick.current = false;
+    const photoTouch = photo && touch ? (photoTap.current === undefined ? 'first' : 'second') : null;
+    if (event.isPrimary) clearPhotoTap();
     if (!actionable || active || !event.isPrimary || event.pointerType === 'mouse'
-      || (event.target instanceof Element && event.target.closest('button, a, input, textarea'))) return;
+      || (control && !photo)) return;
     stopHold();
     const history = event.currentTarget.closest('.chat-history');
     if (!history) return;
+    if (photoTouch) skipPhotoClick.current = true;
     const { pointerId, clientX, clientY } = event;
     const timer = setTimeout(() => {
       stopHold();
-      open('sheet', more.current);
+      if (photo) skipPhotoClick.current = true;
+      open('sheet', photo ?? more.current);
     }, 500);
     history.addEventListener('scroll', stopHold, { passive: true });
-    gesture.current = { timer, history, pointerId, clientX, clientY };
+    gesture.current = { timer, history, pointerId, clientX, clientY, photoTouch };
   }
 
   function moveHold(event: PointerEvent<HTMLLIElement>) {
     const start = gesture.current;
     if (start?.pointerId === event.pointerId
       && Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) > 10) stopHold();
+  }
+
+  function finishHold(event: PointerEvent<HTMLLIElement>) {
+    const start = gesture.current;
+    if (start?.pointerId !== event.pointerId) return;
+    stopHold();
+    if (start.photoTouch === 'first') {
+      photoTap.current = setTimeout(() => {
+        photoTap.current = undefined;
+        setViewPhoto(true);
+      }, 280);
+    } else if (start.photoTouch === 'second' && !reactions?.some(reaction =>
+      reaction.emoji === '❤️' && reaction.members.some(member => member.memberId === viewerId))) {
+      void toggleReaction('❤️', false);
+    }
   }
 
   function isBackdrop({ currentTarget, target, clientX, clientY }: MouseEvent<HTMLDialogElement>) {
@@ -2143,7 +2249,7 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
   return (
     <li ref={rowRef} data-message-id={id} data-readable-id={!owned && actionable ? id : undefined} tabIndex={-1}
       className={`chat-message${owned && !celebration ? ' own-message' : ''}${actionable ? ' chat-message-actionable' : ''}${sheet ? ' chat-message-selected' : ''}${highlighted ? ' chat-message-highlighted' : ''}`}
-      onPointerDown={startHold} onPointerMove={moveHold} onPointerUp={stopHold} onPointerCancel={stopHold}
+      onPointerDown={startHold} onPointerMove={moveHold} onPointerUp={finishHold} onPointerCancel={stopHold}
       onContextMenu={event => { if (gesture.current || sheet) event.preventDefault(); }}>
       <div className="chat-message-heading">
         {celebration ? <strong ref={systemSender} tabIndex={-1}>{displayName}</strong> : <button ref={sender} type="button" className="chat-sender" aria-haspopup="dialog"
@@ -2192,7 +2298,11 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
         : celebration && !message.mentions?.length ? <p className="whitespace-pre-wrap">{body}</p>
           : <ChatMessageBody body={body} mentions={global ? message.mentions : undefined} onMention={onAuthor} />}
       {!deletedAt && message.photoUrl && <>
-        <button ref={photoTrigger} type="button" className="chat-photo-button" aria-label="View photo" onClick={() => setViewPhoto(true)}>
+        <button ref={photoTrigger} type="button" className="chat-photo-button" aria-label="View photo" onClick={event => {
+          // Pointer handlers own touch taps and can still receive a click after a hold.
+          if (skipPhotoClick.current && event.detail > 0) return;
+          setViewPhoto(true);
+        }}>
           <img crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(message.photoUrl)} alt="Chat attachment" />
         </button>
         {viewPhoto && <PhotoViewer src={message.photoUrl} onClose={() => { setViewPhoto(false); requestAnimationFrame(() => photoTrigger.current?.focus({ preventScroll: true })); }} />}

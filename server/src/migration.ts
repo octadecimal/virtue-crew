@@ -1,5 +1,84 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 
+export class ChatRoundupSnapshots1760000000048 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_daily_roundups ADD COLUMN snapshot TEXT');
+    for (const [table, kinds] of [
+      ['meetups', "'meetup', 'proposed-meetup'"],
+      ['spontaneous_invitations', "'quick-invite'"],
+    ]) {
+      const source = `json_extract(entry.value, '$.kind') IN (${kinds}) AND json_extract(entry.value, '$.id') = OLD.id`;
+      await db.query(`
+        CREATE TRIGGER chat_roundup_remove_${table} AFTER DELETE ON ${table}
+        BEGIN
+          UPDATE chat_daily_roundups SET snapshot = json_set(snapshot, '$.timed', json((
+            SELECT json_group_array(json(entry.value)) FROM json_each(snapshot, '$.timed') entry WHERE NOT (${source})
+          )))
+          WHERE EXISTS (SELECT 1 FROM json_each(snapshot, '$.timed') entry WHERE ${source});
+        END
+      `);
+    }
+    await db.query(`
+      CREATE TRIGGER chat_roundup_remove_idea_author AFTER UPDATE OF author_id ON activity_ideas
+      WHEN OLD.author_id IS NOT NULL AND NEW.author_id IS NULL
+      BEGIN
+        UPDATE chat_daily_roundups SET snapshot = json_set(snapshot, '$.idea', NULL), idea_id = NULL
+        WHERE idea_id = OLD.id AND snapshot IS NOT NULL;
+      END
+    `);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TRIGGER chat_roundup_remove_idea_author');
+    await db.query('DROP TRIGGER chat_roundup_remove_spontaneous_invitations');
+    await db.query('DROP TRIGGER chat_roundup_remove_meetups');
+    await db.query('ALTER TABLE chat_daily_roundups DROP COLUMN snapshot');
+  }
+}
+
+export class ChatRoundupEditions1760000000047 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE chat_daily_roundups_new (
+      id INTEGER PRIMARY KEY,
+      roundup_date TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      timed_sources TEXT NOT NULL,
+      idea_id INTEGER,
+      edition TEXT NOT NULL DEFAULT 'morning' CHECK (edition IN ('morning', 'afternoon')),
+      UNIQUE (roundup_date, edition)
+    )`);
+    await db.query(`INSERT INTO chat_daily_roundups_new(id, roundup_date, created_at, timed_sources, idea_id)
+      SELECT id, roundup_date, created_at, timed_sources, idea_id FROM chat_daily_roundups`);
+    await db.query('DROP TABLE chat_daily_roundups');
+    await db.query('ALTER TABLE chat_daily_roundups_new RENAME TO chat_daily_roundups');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE chat_daily_roundups RENAME TO chat_daily_roundups_editions');
+    await new ChatDailyRoundups1760000000045().up(db);
+    await db.query(`INSERT INTO chat_daily_roundups(id, roundup_date, created_at, timed_sources, idea_id)
+      SELECT id, roundup_date, created_at, timed_sources, idea_id FROM chat_daily_roundups_editions
+      WHERE edition = 'morning'`);
+    await db.query('DROP TABLE chat_daily_roundups_editions');
+  }
+}
+
+export class ChatDailyRoundups1760000000045 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE chat_daily_roundups (
+      id INTEGER PRIMARY KEY,
+      roundup_date TEXT NOT NULL UNIQUE,
+      created_at INTEGER NOT NULL,
+      timed_sources TEXT NOT NULL,
+      idea_id INTEGER
+    )`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE chat_daily_roundups');
+  }
+}
+
 export class ChatMeetupPhotos1760000000041 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query('ALTER TABLE chat_messages ADD COLUMN shared_meetup_photo_id INTEGER');
@@ -63,7 +142,7 @@ export class SoberDateReminders1760000000040 implements MigrationInterface {
     }
   }
 }
-export { HomeActivity1760000000038 } from './migrations/home';
+export { HomeActivity1760000000038, HomeMeetupChangeDetails1760000000049 } from './migrations/home';
 
 export class ActivityIdeas1760000000034 implements MigrationInterface {
   async up(db: QueryRunner) {
@@ -1201,7 +1280,7 @@ export class MeetupFeedback1760000000034 implements MigrationInterface {
   }
 }
 
-export { SpontaneousInvitations1760000000034, VirtualQuickInvites1760000000037 } from './migrations/spontaneous';
+export { SpontaneousInvitations1760000000034, VirtualQuickInvites1760000000037, QuickInviteLocationAddress1760000000043 } from './migrations/spontaneous';
 
 export class MeetupPhotos1760000000034 implements MigrationInterface {
   async up(db: QueryRunner) {
@@ -1420,5 +1499,82 @@ export class MeetupLocationAddress1760000000042 implements MigrationInterface {
   async down(db: QueryRunner) {
     await db.query('ALTER TABLE meetup_series DROP COLUMN meeting_address');
     await db.query('ALTER TABLE meetups DROP COLUMN meeting_address');
+  }
+}
+
+export class MeetupSeriesFrequency1760000000044 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`ALTER TABLE meetup_series ADD COLUMN frequency TEXT NOT NULL DEFAULT 'weekly'
+      CHECK (frequency IN ('daily', 'weekly'))`);
+    // Previously organizers received recurring reminders automatically.
+    await db.query(`DELETE FROM push_jobs WHERE category = 'reminder' AND EXISTS (
+      SELECT 1 FROM meetups m WHERE m.series_id IS NOT NULL AND push_jobs.member_id = m.organizer_id
+        AND push_jobs.tag = 'meetup-' || m.id
+        AND NOT EXISTS (SELECT 1 FROM meetup_rsvps r WHERE r.meetup_id = m.id AND r.member_id = m.organizer_id
+          AND r.proposal_version = m.proposal_version AND r.answer IN ('yes', 'maybe'))
+    )`);
+
+    const recurringOrganizerWithoutYes = `m.series_id IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM meetup_rsvps r WHERE r.meetup_id = m.id AND r.member_id = m.organizer_id
+        AND r.proposal_version = m.proposal_version AND r.answer = 'yes'
+    )`;
+    await db.query(`DELETE FROM meetup_welcome_volunteers WHERE EXISTS (
+      SELECT 1 FROM meetups m WHERE m.id = meetup_welcome_volunteers.meetup_id
+        AND m.organizer_id = meetup_welcome_volunteers.member_id AND ${recurringOrganizerWithoutYes}
+    )`);
+    const staleWelcomeRequests = `SELECT request.id FROM meetup_welcome_requests request
+      WHERE request.status IN ('pending', 'accepted') AND EXISTS (
+        SELECT 1 FROM meetups m WHERE m.id = request.meetup_id
+          AND m.organizer_id IN (request.requester_id, request.buddy_id) AND ${recurringOrganizerWithoutYes}
+      )`;
+    await db.query(`DELETE FROM push_jobs WHERE category = 'confirmed'
+      AND tag IN (SELECT 'meetup-welcome-request-' || id FROM (${staleWelcomeRequests}))`);
+    await db.query(`UPDATE meetup_welcome_requests SET status = 'unavailable' WHERE id IN (${staleWelcomeRequests})`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('ALTER TABLE meetup_series DROP COLUMN frequency');
+  }
+}
+
+export class MemberGoogleIdentity1760000000043 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query('ALTER TABLE members ADD COLUMN google_sub TEXT');
+    await db.query('CREATE UNIQUE INDEX members_google_sub ON members(google_sub) WHERE google_sub IS NOT NULL');
+    await db.query(`CREATE TABLE google_challenges (
+      nonce_hash TEXT PRIMARY KEY, browser_hash TEXT NOT NULL, session_hash TEXT,
+      action TEXT NOT NULL, target TEXT, expires_at INTEGER NOT NULL
+    )`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE google_challenges');
+    await db.query('DROP INDEX members_google_sub');
+    await db.query('ALTER TABLE members DROP COLUMN google_sub');
+  }
+}
+
+export class LazyMeetupSeries1760000000046 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE meetup_series_rules (
+      series_id INTEGER NOT NULL REFERENCES meetup_series(id) ON DELETE CASCADE,
+      before_ordinal INTEGER NOT NULL,
+      template TEXT NOT NULL,
+      PRIMARY KEY (series_id, before_ordinal)
+    )`);
+    await db.query(`CREATE TABLE meetup_series_cancellations (
+      series_id INTEGER NOT NULL REFERENCES meetup_series(id) ON DELETE CASCADE,
+      ordinal INTEGER NOT NULL,
+      PRIMARY KEY (series_id, ordinal)
+    )`);
+    await db.query(`CREATE TRIGGER meetup_series_preserve_cancellation AFTER DELETE ON meetups
+      WHEN OLD.series_ordinal >= (SELECT next_ordinal FROM meetup_series WHERE id = OLD.series_id)
+      BEGIN INSERT INTO meetup_series_cancellations(series_id, ordinal) VALUES (OLD.series_id, OLD.series_ordinal); END`);
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TRIGGER meetup_series_preserve_cancellation');
+    await db.query('DROP TABLE meetup_series_cancellations');
+    await db.query('DROP TABLE meetup_series_rules');
   }
 }

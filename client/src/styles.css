@@ -372,6 +372,20 @@
     @apply my-3 max-h-[45dvh] space-y-1 overflow-y-auto overscroll-contain;
   }
 
+  .chat-member-search[open] {
+    @apply flex flex-col pb-5;
+    scroll-padding-bottom: auto;
+  }
+
+  .chat-member-search > :not(.chat-choices) {
+    @apply shrink-0;
+  }
+
+  .chat-member-search > .chat-choices {
+    /* Preserve a scrollable list when the whole dialog has to scroll. */
+    @apply min-h-[44px];
+  }
+
   .chat-choices .button {
     @apply w-full flex-wrap justify-start text-left;
   }
@@ -447,6 +461,102 @@
 
   .chat-message.chat-daily-tip {
     @apply border border-primary/20 bg-primary/[0.06];
+  }
+
+  .chat-roundup {
+    @apply w-[90%] self-start overflow-hidden rounded-[14px] rounded-bl-[4px] border;
+    border-color: #494135;
+    background: #1c1c1a;
+    color: #f4f0e9;
+    overflow-wrap: anywhere;
+  }
+
+  .chat-roundup-date {
+    @apply flex items-center gap-1.5 px-4 pt-3 text-[10px] font-bold uppercase tracking-widest text-[#e9a45f];
+  }
+
+  .chat-roundup-agenda {
+    @apply px-4 pt-3;
+  }
+
+  .chat-roundup-heading {
+    @apply mb-1 flex items-center justify-between gap-2 text-[10px] text-[#b8b5ad];
+  }
+
+  .chat-roundup-heading h3, .chat-roundup-idea h3 {
+    @apply text-[10px] font-semibold uppercase tracking-wider;
+  }
+
+  .chat-roundup-event {
+    @apply grid grid-cols-[3rem_minmax(0,1fr)_auto] items-center gap-2.5 rounded-sm py-2;
+  }
+
+  .chat-roundup-agenda li + li {
+    @apply border-t border-[#393832];
+  }
+
+  .chat-roundup-clock {
+    @apply text-base font-semibold leading-tight tabular-nums;
+  }
+
+  .chat-roundup-clock span {
+    @apply block text-[10px] font-normal text-[#b8b5ad];
+  }
+
+  .chat-roundup-event-type {
+    @apply flex items-center gap-1 text-[10px] font-semibold text-[#a9c9ae];
+  }
+
+  .chat-roundup-event-type.quick {
+    @apply text-[#e9a45f];
+  }
+
+  .chat-roundup-title {
+    @apply block text-sm font-semibold leading-tight;
+  }
+
+  .chat-roundup-meta {
+    @apply mt-0.5 block text-[11px] text-[#b8b5ad];
+  }
+
+  .chat-roundup-idea {
+    @apply mx-3 mt-2 rounded-lg border border-[#444137] bg-[#26251f] px-3 py-2;
+  }
+
+  .chat-roundup-idea h3 {
+    @apply flex items-center gap-1.5 text-[#d5bc91];
+  }
+
+  .chat-roundup-idea-link {
+    @apply flex items-center justify-between gap-2 rounded-sm;
+  }
+
+  .chat-roundup-footer {
+    @apply flex flex-wrap items-center justify-between gap-x-2 px-4 pb-1 pt-0.5 text-[10px] text-[#b8b5ad];
+  }
+
+  .chat-roundup-footer a {
+    @apply inline-flex items-center gap-1 rounded-sm text-[11px] font-semibold text-[#e9a45f] hover:underline;
+  }
+
+  .chat-roundup-empty {
+    @apply mt-1 text-xs leading-snug text-[#b8b5ad];
+  }
+
+  .chat-roundup-cta {
+    @apply mt-2 flex items-center gap-2 rounded-md border border-[#80603c] bg-[#352a20] px-3 py-1 text-xs font-semibold text-[#f0b677] hover:bg-[#443323];
+  }
+
+  .chat-roundup-idea .chat-roundup-cta {
+    @apply border-[#5c5342] bg-[#2d2b24] text-[#e6d1ab] hover:bg-[#383329];
+  }
+
+  .chat-roundup a {
+    min-height: calc(44px / var(--shell-zoom, 1));
+  }
+
+  .chat-roundup a:is(:hover, :focus-visible) .chat-roundup-title {
+    @apply text-[#f0b677];
   }
 
   .chat-message.own-message {
@@ -773,8 +883,23 @@
     @apply mt-1 flex flex-wrap items-center gap-2;
   }
 
+  .chat-poll-footer > .hint {
+    @apply mr-auto;
+  }
+
+  .chat-poll-footer > .button {
+    @apply min-h-9 px-3 py-1.5;
+  }
+
   .chat-meetup-card {
     @apply my-1 rounded-lg border border-border bg-card p-2 text-sm text-muted;
+  }
+
+  .chat-message .chat-card-date :is(time, .chat-meetup-date) {
+    margin-top: 0;
+    font-size: inherit;
+    line-height: inherit;
+    color: inherit;
   }
 
   .chat-reply-draft {
@@ -948,31 +1073,39 @@
   }
 
   .meetup-tools {
-    @apply mt-4 grid grid-cols-2 items-start gap-2 border-t border-border pt-1;
+    @apply mt-4 grid grid-cols-2 items-start gap-2 border-t border-border pt-3 sm:gap-3;
   }
 
-  .meetup-tools summary {
-    @apply flex min-h-[44px] cursor-pointer list-none items-center gap-1.5 rounded-lg px-1 text-xs font-medium text-muted hover:bg-secondary hover:text-foreground;
+  .meetup-tools-label {
+    @apply mb-2 text-xs font-semibold text-muted;
   }
 
-  .meetup-tools summary::-webkit-details-marker {
-    display: none;
+  .meetup-tool-actions {
+    @apply grid grid-cols-1 gap-2 sm:grid-cols-2;
   }
 
-  .meetup-tools .calendar-actions {
-    @apply grid-cols-1 gap-1;
+  .meetup-tool-actions .button {
+    @apply min-w-0 gap-1.5 border-border bg-secondary/50 px-2 font-medium;
   }
 
-  .meetup-tools .button {
-    @apply min-h-[44px] w-full justify-start gap-1.5 rounded-lg border-0 bg-transparent px-1 text-left text-xs font-medium text-muted;
+  .meetup-tool-actions .button:not(:disabled):hover {
+    @apply border-input bg-secondary;
   }
 
-  .meetup-tools .button:not(:disabled):hover {
-    @apply bg-secondary text-foreground;
+  .meetup-tool-actions .button > svg {
+    @apply size-3.5;
   }
 
-  .meetup-tools .button svg {
-    @apply size-3.5 shrink-0;
+  .meetup-tool-actions .button[data-pending] {
+    @apply text-foreground;
+  }
+
+  .meetup-tool-actions .button[data-pending] > svg:not(.pending-spinner) {
+    @apply hidden;
+  }
+
+  .meetup-tool-actions .pending-spinner {
+    @apply static order-first m-0;
   }
 
   .button:disabled {
@@ -1320,6 +1453,22 @@
 
   .meetup-link {
     @apply flex min-h-11 min-w-0 items-center gap-2 rounded-md hover:text-primary;
+  }
+
+  .next-meetup-link {
+    @apply hover:text-primary;
+  }
+
+  .next-meetup-link::after {
+    @apply absolute inset-0 rounded-xl content-[''];
+  }
+
+  .next-meetup-link:focus-visible {
+    @apply outline-none;
+  }
+
+  .next-meetup-link:focus-visible::after {
+    @apply outline outline-2 outline-offset-2 outline-ring;
   }
 
   .meetup-reply-status, .meetup-reply-chevron {
@@ -2031,7 +2180,7 @@
     @apply flex-col items-start gap-2;
   }
 
-  .form-actions .button, .invite-create .button, .calendar-actions .button {
+  .form-actions .button, .invite-create .button {
     @apply w-full;
   }
 
@@ -2129,6 +2278,7 @@
 
 .chat-photo-draft { grid-column: 1 / -1; display: flex; align-items: start; gap: .5rem; }
 .chat-photo-draft img { max-width: 100px; max-height: 100px; object-fit: contain; }
+.chat-photo-button { touch-action: manipulation; }
 .chat-photo-button img { max-width: min(100%, 320px); max-height: 240px; object-fit: contain; }
 .chat-photo-viewer { zoom: calc(1 / var(--shell-zoom, 1)); position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; overflow: hidden; }
 .chat-photo-viewer[open] { display: flex; align-items: center; justify-content: center; }

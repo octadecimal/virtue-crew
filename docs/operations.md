@@ -4,11 +4,15 @@
 
 Virtue Crew is an invite-only app for finding meetup times and staying in touch. **My Free Time** uses the time zone set in setup or under **Profile → About you** for weekly hours and one-time windows. When the device zone differs, the app can ask whether to update it. Changing the saved zone keeps the entered weekly clock times and preserves the UTC instants of saved one-time windows and meetup proposals.
 
-Crew members can see meetups and choose an RSVP even with no saved free time. **No saved availability** means there’s no schedule to compare with the proposal. Suggested times fit the organizer’s saved availability for the full meetup and are ranked by how many crew members can attend. When creating or rescheduling a meetup, **Nearby Dates** shows options up to three days before or after the selected dates. Use **Choose a time** to check an exact start in the meetup’s planning zone. If the saved schedule doesn’t cover the full meetup, the organizer can acknowledge they’re available for that meetup while keeping their saved hours. The planning zone defaults to the organizer’s saved time zone. Suggestions and confirmed times display in the viewer’s device time zone. A proposed time stays open for replies until the organizer confirms it. Rescheduling on the same planning-zone date keeps Yes replies from members whose saved free time still covers the entire meetup. Other members can reply to the new proposal. When the date changes, everyone can reply again. Calendar exports keep the confirmed UTC instants. Existing weekly schedules and meetup dates retain Las Vegas time after the upgrade.
+Crew members can see meetups and choose an RSVP even with no saved free time. **No saved availability** means there’s no schedule to compare with the proposal. Suggested times fit the organizer’s saved availability for the full meetup and are ranked by how many crew members can attend. When creating or rescheduling a meetup, **Nearby Dates** shows options up to three days before or after the selected dates. Use **Choose a time** to check an exact start in the meetup’s planning zone. For a one-time meetup outside the saved hours, the organizer can acknowledge they’re available while keeping their saved schedule. The planning zone defaults to the organizer’s saved time zone. Suggestions and confirmed times display in the viewer’s device time zone. Members can change their RSVP until the meetup starts, including after confirmation. Rescheduling on the same planning-zone date keeps Yes replies from members whose saved free time still covers the entire meetup. Other members can reply to the new proposal. When the date changes, everyone can reply again. Calendar exports keep the confirmed UTC instants. Existing weekly schedules and meetup dates retain Las Vegas time after the upgrade.
 
-Choose **Weekly** under **Repeat** to propose a series in your home time zone. Dates appear eight weeks ahead. The series continues until you stop it or it reaches its inclusive end date. The local time stays fixed when the clocks change. Skipped times move forward and repeated times use the earlier occurrence. The crew receives one series invitation. Members reply to each date, and the organizer confirms each one separately. Select **Weekly series** on a meetup to see all its dates.
+Choose **Daily** or **Weekly** under **Repeat** to propose a series in your home time zone. Leave the end date blank to continue indefinitely, or choose the last date to include. The local time stays fixed when the clocks change. Skipped times move forward and repeated times use the earlier occurrence.
 
-When editing, rescheduling, or canceling a weekly meetup, choose **Only this meetup** or **This and following meetups**. Future changes leave dates that have already started in place. Canceling future meetups permanently removes the affected dates and their replies and stops new dates from appearing. Calendar exports add one confirmed meetup at a time. Update or remove external calendar copies manually after changes.
+The meetup list shows one entry per series. Open the meetup and choose **View series dates** to browse ahead. After a meetup ends, the next date becomes current. Replying to, sharing, or choosing **Manage this date** on a later date creates that occurrence early. A shared chat bubble always opens the date it names. Past dates keep their own replies and photo galleries.
+
+The crew receives one series invitation. Everyone, including the organizer, replies separately to each date. The organizer confirms each one separately. For a one-time meetup, the organizer starts with a Yes reply and can change it. The organizer’s reply carries forward if the one-time meetup is rescheduled.
+
+When editing, rescheduling, or canceling a recurring meetup, choose **Only this meetup** or **This and following meetups**. Future changes leave dates that have already started in place. Canceling future meetups permanently removes the affected dates and their replies and stops new dates from appearing. Calendar exports add one confirmed meetup at a time. Update or remove external calendar copies manually after changes.
 
 In-person meetups can have a **Location name**, a **Location address**, or both. Organizers can update either field when confirming a time. Both appear in the meetup details and calendar exports.
 
@@ -18,7 +22,7 @@ Choose **Virtual** when creating a video meetup. Confirming the time creates a p
 
 For a video call starting in the next 24 hours, choose **Quick invite → Virtual**. Posting the invite creates a private one-hour call with the same join window. The invite stays available until the call closes. An in-person quick invite closes at its start time.
 
-Open **Chat** for Crew Chat, Announcements, and your direct messages. Crew Chat stays first. Announcements and direct conversations follow in order of recent message activity. Active members can read and react to announcements. Only current admins can post announcements, reply to them, or edit announcements they wrote. Select a message author’s avatar or name to see their crew profile without leaving the conversation. Choose **Send Private Message** on a crew profile to open a private conversation. Chat history is stored in SQLite. Socket.IO uses the existing app server and public hostname.
+Open **Chat** for Crew Chat, Announcements, and your direct messages. Crew Chat stays first. Announcements and direct conversations follow in order of recent message activity. Active members can read, react, and vote in polls. Only the Operator can post announcements, reply to them, edit their own announcements, or close their announcement polls. Select a message author’s avatar or name to see their crew profile without leaving the conversation. Choose **Send Private Message** on a crew profile to open a private conversation. Chat history is stored in SQLite. Socket.IO uses the existing app server and public hostname.
 
 Chat formats Markdown in sent messages. Type `**bold**`, `*italic*`, `- item` for a list, `> quote`, or `[label](https://example.com)` for a link. Use backticks for inline code or three backticks on their own lines to enclose a code block. The editor shows the original text when you compose or edit a message. Use **Attach photo** for images.
 
@@ -38,7 +42,19 @@ Enable **Daily check-in reminders** for two reminders each day in your device’
 
 Follow the [local setup instructions](../README.md#run-locally) to build the app and start it with a local SQLite database.
 
-Invited members register with a username and password. They appear as “Crew member” until they choose a display name. Admins provide a display name when creating a user in **Admin → Developer**.
+Invited members register with a username and password or use Google when configured. They appear as “Crew member” until they choose a display name. Admins provide a display name when creating a user in **Admin → Developer**.
+
+### Enable Google sign-in
+
+Set `GOOGLE_CLIENT_ID` in the backend process environment to the public **Web application** OAuth client ID from the Virtue Crew Google Cloud project. Add `https://www.virtue-crew.com` to the client’s authorized JavaScript origins. For development, register `http://localhost` and the exact preview origin, including the port, and open that same hostname in the browser. Configure the OAuth app’s branding and audience, and add the accounts that will test it while its publishing status is Testing. The backend verifies ID tokens with Google’s public keys. The integration uses the public client ID and the existing Virtue Crew session cookies.
+
+For Android, create Android OAuth clients in the same Google Cloud project for each package and signing certificate that will sign in. Register `com.virtuecrew.app` with the SHA-1 of the distribution signing certificate, using the Play app signing certificate for Play builds. Register `com.virtuecrew.app.debug` and its debug signing certificate separately for local device tests. Credential Manager requests ID tokens for the same Web application client ID provided by the backend. Use a device or emulator with Google Play services to test.
+
+With an active invitation, accept the terms and choose **Continue with Google**. This creates a Virtue Crew account without a password and opens setup. For an existing account, open **Profile → Account**, enter the current password, choose the Google account, and select **Connect Google**. Google sign-in recognizes the connected account by its Google identifier. Your crew profile, contact sharing, and history stay in place. Members who use Google alone confirm account deletion with that connected Google account. A crew admin can issue a password reset link to let a member recover the same account and set a password.
+
+When `GOOGLE_CLIENT_ID` is absent, password sign-in and invitation links remain available. Before disabling Google sign-in or rolling back to a release without it, arrange password recovery for Google-only members. Keep the same Google Cloud project and OAuth audience configuration across releases and test Android and web against the same backend.
+
+See the [Google Identity Services web setup](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid) and the [Android Credential Manager implementation guide](https://developer.android.com/identity/sign-in/credential-manager-siwg-implementation).
 
 ### Enable virtual meetups
 
@@ -51,6 +67,8 @@ Posting or rescheduling a virtual quick invite or switching an invite to Virtual
 Before rolling back to a server version without virtual quick invites, cancel active virtual invites while the current version is still running. Older versions cannot maintain their Daily rooms when editing or canceling invites on the retained database.
 
 ### Provision or rotate the local root admin
+
+The provisioned root admin is the Operator. Configure the verifier to enable posting in Announcements.
 
 Build the app and configure `HOST`, `PORT`, and `DB_PATH` as shown in the local setup instructions. You can skip the `crew-admin` bootstrap when you provision the root admin. With the app stopped, run the following in PowerShell. Use a long, unique password from a password manager. The CLI prompts without echo and writes a password verifier. Keep the file in your private user directory, outside the checkout and the database directory.
 
@@ -66,6 +84,8 @@ npm start
 ```
 
 Start the app with the same `ROOT_ADMIN_VERIFIER_FILE` path in future shells. Sign in with the password you entered and the username defined by `rootUsername` in [the root admin module](../server/src/root-admin.ts). The account is created on startup, including when SQLite has existing members or is recreated. A restart with the same verifier preserves root sessions. To rotate, stop the app and repeat the verifier generation and restart with a new password. Startup revokes existing root sessions when it sees the new verifier. Keep a protected backup of the verifier alongside your recovery materials.
+
+To connect Google for the root admin, sign in with your operator password and use **Profile → Account → Google sign-in**. Enter the current operator password and confirm **Connect Google**. You can keep signing in with your operator password. Both sign-in methods require the currently provisioned verifier. Rotation revokes root sessions and their pending Google challenges, and the connected Google account stays linked. The root account uses the operator verifier for recovery.
 
 The root admin username is reserved regardless of case. If startup reports a legacy account with that username, back up SQLite and use the [collision recovery procedure](../deploy/gce/README.md#recover-a-legacy-username-collision) before starting again.
 

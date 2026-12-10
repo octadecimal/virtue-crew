@@ -30,13 +30,14 @@ test('Home shows active quick invites and removes canceled invites', async ({ pa
     await expect(page.getByRole('heading', { name: 'Around the crew' })).toBeVisible();
     await expect(panel).toHaveCount(0);
     const created = await page.request.post(`${origin}/api/spontaneous`, {
-      data: { clientId: 'home-invite', title: 'Coffee on Home', startsAt: Date.now() + 3_600_000, location: 'Cafe' },
+      data: { clientId: 'home-invite', title: 'Coffee on Home', startsAt: Date.now() + 3_600_000, locationAddress: '10 Park Avenue' },
     });
     await expect(created).toBeOK();
     const { id } = await created.json();
     await page.reload();
     const link = panel.getByRole('link', { name: /Coffee on Home/ });
     await expect(link).toHaveAttribute('href', `/meetups/anyone-free/${id}`);
+    await expect(link).toContainText('10 Park Avenue');
     await expect(await page.request.post(`${origin}/api/spontaneous/${id}/cancel`)).toBeOK();
     await expect(panel).toHaveCount(0);
   } finally {

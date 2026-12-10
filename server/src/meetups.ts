@@ -14,12 +14,13 @@ import { Accounts, type Member } from './auth';
 import { ChatNotices, hasAttendanceNotice } from './chat';
 import { createDailyRoom, dailyJoinUrl, deleteDailyRooms } from './daily';
 import { Database } from './database';
-import { recordHomeMeetupChange } from './home-meetup-changes';
-import { flag, id, meetupType, object, optionalDescription, trimmed } from './input';
+import { compareMeetupPlans, recordHomeMeetupChange } from './home-meetup-changes';
+import { flag, id, meetupType, object, optionalDescription, optionalLocation, trimmed } from './input';
 import { isBlocked, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
 import { meetupFeedbackMaxLength, meetupWelcomeNoteMaxLength, virtualMeetupWindow, type MeetupType } from './meetup-limits';
 import { listMeetupPhotos, meetupPhotoImage, removeMeetupPhoto, requireMeetupPhotosStarted, saveMeetupPhoto } from './meetup-photos';
-import { isUngeneratedSlot, materializeSeries, seriesDate, seriesSlot, seriesWallTime, upcomingSlots, type MeetupSeries } from './meetup-series';
+import { hasProjectedStart, insertSeriesSlot, isUngeneratedSlot, materializeSeries, projectedSeriesDates, reservedOrdinals, seriesDate, seriesSlot, seriesTemplateAt,
+  seriesWallTime, upcomingSlots, updateSeriesSuffix, type MeetupSeries, type SeriesFrequency } from './meetup-series';
 import { submitMeetupPhotoReport } from './message-reports';
 import { changeWelcome, invalidateWelcome, notifyWelcomeDetails, pruneWelcome, readWelcome, welcomeDetailRecipients } from './meetup-welcome';
 import { invalidateNotifications, queueMeetupSeriesSummary, queueNotification, type NotificationCategory } from './notifications';
@@ -47,15 +48,17 @@ interface Meetup {
   proposal_version: number;
   series_id: number | null;
   series_ordinal: number | null;
+  series_frequency: SeriesFrequency | null;
   series_adjusted: number;
 }
 
 const meetupSelect = `
-  SELECT m.*, organizer.display_name AS organizer_name
+  SELECT m.*, organizer.display_name AS organizer_name, s.frequency AS series_frequency
   FROM meetups m JOIN members organizer ON organizer.id = m.organizer_id
+  LEFT JOIN meetup_series s ON s.id = m.series_id
 `;
 
-type MeetupNotificationContext = Pick<Meetup, 'id' | 'title' | 'organizer_id' | 'proposal_version'>;
+type MeetupNotificationContext = Pick<Meetup, 'id' | 'title' | 'organizer_id' | 'proposal_version' | 'series_id'>;
 type MeetupNotification = {
   category: 'invitation' | 'proposal' | 'confirmed' | 'reminder';
   audience: 'invited' | 'affected' | 'attending' | 'retained' | 'replyAgain';
@@ -75,7 +78,7 @@ function meetupAudience(db: EntityManager, meetup: MeetupNotificationContext,
   const audience = {
     invited: 'm.id <> ?',
     affected: "(m.id = ? OR r.answer IS NOT 'no')",
-    attending: "(m.id = ? OR r.answer IN ('yes', 'maybe'))",
+    attending: "COALESCE(r.answer, CASE WHEN m.id = ? AND ? IS NULL THEN 'yes' END) IN ('yes', 'maybe')",
     retained: "(m.id <> ? AND r.answer = 'yes')",
     replyAgain: '(m.id <> ? AND r.answer IS NULL)',
   }[notice.audience];
@@ -83,7 +86,7 @@ function meetupAudience(db: EntityManager, meetup: MeetupNotificationContext,
     SELECT m.id FROM members m LEFT JOIN meetup_rsvps r ON r.member_id = m.id
       AND r.meetup_id = ? AND r.proposal_version = ?
     WHERE m.active = 1 AND ${audience} AND m.id IS NOT ?
-  `, [meetup.id, meetup.proposal_version, meetup.organizer_id, notice.actorId ?? null]);
+  `, [meetup.id, meetup.proposal_version, meetup.organizer_id, ...(notice.audience === 'attending' ? [meetup.series_id] : []), notice.actorId ?? null]);
 }
 
 async function notifyMeetup(db: EntityManager, meetup: MeetupNotificationContext, notice: MeetupNotification) {
@@ -98,16 +101,21 @@ async function notifyMeetup(db: EntityManager, meetup: MeetupNotificationContext
 
 async function refreshSeriesSummary(db: EntityManager, seriesId: number | null, refreshPending = true) {
   if (seriesId === null) return;
-  const [remaining] = await db.query<{ present: number }[]>('SELECT 1 AS present FROM meetups WHERE series_id = ? LIMIT 1', [seriesId]);
+  const [series] = await db.query<{ frequency: SeriesFrequency; remaining: number }[]>(`
+    SELECT frequency, EXISTS (SELECT 1 FROM meetups WHERE series_id = s.id) AS remaining
+    FROM meetup_series s WHERE s.id = ?
+  `, [seriesId]);
+  const remaining = Boolean(series.remaining);
+  const label = frequencyLabel(series.frequency);
   const payload = {
     tag: seriesTag(seriesId), url: '/meetups',
-    title: remaining ? 'Weekly meetups updated' : 'Weekly meetups canceled',
-    body: remaining ? 'Open Virtue Crew to see the current dates and check your replies.' : 'All dates in this weekly series were canceled.',
+    title: `${label} meetups ${remaining ? 'updated' : 'canceled'}`,
+    body: remaining ? 'Open Virtue Crew to see the current dates and check your replies.' : `All dates in this ${series.frequency} series were canceled.`,
   };
   if (refreshPending) await db.query(`UPDATE push_jobs SET payload = json_set(?, '$.memberId', member_id),
     version = version + 1 WHERE tag = ? AND expires_at > ?`,
   [JSON.stringify(payload), payload.tag, Date.now()]);
-  return { payload, remaining };
+  return { payload, remaining, label };
 }
 
 type SeriesAudiences = Map<NotificationCategory, Set<number>>;
@@ -119,9 +127,9 @@ async function addSeriesAudience(db: EntityManager, audiences: SeriesAudiences, 
 }
 
 async function sendSeriesUpdate(db: EntityManager, seriesId: number, audiences: SeriesAudiences, stopped = false, refreshPending = true) {
-  const { payload, remaining } = (await refreshSeriesSummary(db, seriesId, refreshPending))!;
+  const { payload, remaining, label } = (await refreshSeriesSummary(db, seriesId, refreshPending))!;
   if (stopped && remaining) {
-    payload.title = 'Weekly meetups canceled';
+    payload.title = `${label} meetups canceled`;
     payload.body = 'Later dates were canceled. Open Virtue Crew to see the remaining meetups.';
   }
   await queueMeetupSeriesSummary(db, payload, audiences);
@@ -140,7 +148,6 @@ async function removeMeetup(
     title: 'Meetup canceled', body: `${meetup.title} was canceled.`, url: '/meetups',
   });
   await db.query('DELETE FROM meetups WHERE id = ?', [meetup.id]);
-  if (!audiences) await refreshSeriesSummary(db, meetup.series_id);
 }
 
 export async function removeOrganizedMeetups(db: EntityManager, organizerId: number, actorId: number) {
@@ -174,11 +181,14 @@ type RsvpCounts = { canMakeIt: number; maybe: number; cantMakeIt: number };
 async function rsvpCounts(db: EntityManager, meetupIds: number[]) {
   if (!meetupIds.length) return new Map<number, RsvpCounts>();
   const counts = await db.query<({ id: number } & RsvpCounts)[]>(`
-    SELECT m.id, COUNT(CASE WHEN r.answer = 'yes' THEN 1 END) AS canMakeIt,
+    SELECT m.id, COUNT(CASE WHEN r.answer = 'yes' THEN 1 END)
+      + CASE WHEN m.series_id IS NULL AND organizer.active = 1
+        AND COUNT(CASE WHEN r.member_id = m.organizer_id THEN 1 END) = 0 THEN 1 ELSE 0 END AS canMakeIt,
       COUNT(CASE WHEN r.answer = 'maybe' THEN 1 END) AS maybe,
       COUNT(CASE WHEN r.answer = 'no' THEN 1 END) AS cantMakeIt
-    FROM meetups m LEFT JOIN meetup_rsvps r ON r.meetup_id = m.id AND r.proposal_version = m.proposal_version
-      AND r.member_id <> m.organizer_id AND r.member_id IN (SELECT id FROM members WHERE active = 1)
+    FROM meetups m JOIN members organizer ON organizer.id = m.organizer_id
+    LEFT JOIN meetup_rsvps r ON r.meetup_id = m.id AND r.proposal_version = m.proposal_version
+      AND r.member_id IN (SELECT id FROM members WHERE active = 1)
     WHERE m.id IN (SELECT value FROM json_each(?))
     GROUP BY m.id
   `, [JSON.stringify(meetupIds)]);
@@ -199,14 +209,17 @@ function meetupSummary(meetup: Meetup) {
     meetingSpot: meetup.meeting_spot,
     meetingAddress: meetup.meeting_address,
     meetupType: meetup.meetup_type,
+    hasVideoCall: meetup.meetup_type === 'virtual' && meetup.confirmed_start !== null &&
+      Boolean(meetup.daily_room_name && meetup.daily_room_url),
     proposedStart: meetup.proposed_start === null ? null : new Date(meetup.proposed_start).toISOString(),
     proposalVersion: meetup.proposal_version,
-    ...(meetup.series_id !== null && { seriesId: meetup.series_id, seriesAdjusted: Boolean(meetup.series_adjusted) }),
+    ...(meetup.series_id !== null && { seriesId: meetup.series_id, seriesOrdinal: meetup.series_ordinal,
+      seriesFrequency: meetup.series_frequency, seriesAdjusted: Boolean(meetup.series_adjusted) }),
   };
 }
 
 function inviteeProposal(meetup: Meetup, memberId: number) {
-  if (meetup.organizer_id === memberId || meetup.confirmed_start !== null || meetup.proposed_start === null) return [];
+  if ((meetup.organizer_id === memberId && meetup.series_id === null) || meetup.confirmed_start !== null || meetup.proposed_start === null) return [];
   const start = meetup.proposed_start;
   return [{ id: meetup.id, start, end: start + meetup.duration_minutes * minute }];
 }
@@ -272,10 +285,6 @@ function meetupDuration(value: unknown) {
     throw new BadRequestException('Duration must be 1–1440 whole minutes.');
   }
   return value;
-}
-
-function optionalLocation(value: unknown, label: 'Location name' | 'Location address') {
-  return value == null ? null : trimmed(value, label, 200, 0) || null;
 }
 
 function optionalWelcomeNote(value: unknown) {
@@ -357,8 +366,8 @@ async function scheduleCoverage(db: EntityManager, organizer: number, bounds: Wi
   const previousFits = previous ? fullDurationMembers(schedules, previous) : new Set<number>();
   const yes = previous && meetup ? await db.query<{ member_id: number }[]>(`
     SELECT r.member_id FROM meetup_rsvps r JOIN members m ON m.id = r.member_id
-    WHERE r.meetup_id = ? AND r.proposal_version = ? AND r.answer = 'yes' AND m.active = 1 AND m.id <> ?
-  `, [meetup.id, meetup.proposal_version, organizer]) : [];
+    WHERE r.meetup_id = ? AND r.proposal_version = ? AND r.answer = 'yes' AND m.active = 1 AND (m.id <> ? OR ? IS NOT NULL)
+  `, [meetup.id, meetup.proposal_version, organizer, meetup.series_id]) : [];
 
   function evaluate(window: Window) {
     const fits = fullDurationMembers(schedules, window);
@@ -376,7 +385,7 @@ async function scheduleCoverage(db: EntityManager, organizer: number, bounds: Wi
           lost: [...previousFits].filter(id => !fits.has(id)).length,
           retainedYes: retained.length,
           replyAgainYes: yes.length - retained.length,
-          replyAgain: members.length - 1 - retained.length,
+          replyAgain: members.length - Number(meetup?.series_id === null) - retained.length,
         } : null,
       },
     };
@@ -394,13 +403,14 @@ function requireOrganizerAvailability(fits: boolean, acknowledged: boolean) {
 }
 
 async function saveProposal(db: EntityManager, meetup: Meetup, schedule: MeetupSchedule, window: Window,
-  acknowledged = false, audiences?: SeriesAudiences, adjusted = false) {
+  acknowledged = false, audiences?: SeriesAudiences, adjusted = false,
+  details: Pick<Meetup, 'meetup_type' | 'meeting_spot' | 'meeting_address'> = meetup) {
   const { evaluate } = await scheduleCoverage(db, meetup.organizer_id, window, meetup);
   const { retained, preview } = evaluate(window);
-  requireOrganizerAvailability(preview.organizerFits, acknowledged);
+  if (meetup.series_id === null) requireOrganizerAvailability(preview.organizerFits, acknowledged);
   await pruneWelcome(db, Date.now(), meetup.id);
   const version = meetup.proposal_version + 1;
-  const roomName = meetup.meetup_type === 'virtual' ? randomUUID() : null;
+  const roomName = details.meetup_type === 'virtual' ? randomUUID() : null;
   const [updated] = await db.query<{ id: number }[]>(`
     UPDATE meetups SET start_date = ?, end_date = ?, duration_minutes = ?, proposed_start = ?, proposal_version = ?,
       confirmed_start = NULL, daily_room_name = ?, daily_room_url = NULL, seed_confirmed = 0, series_adjusted = ?
@@ -414,7 +424,9 @@ async function saveProposal(db: EntityManager, meetup: Meetup, schedule: MeetupS
   const time = formatMeetupTime(window.start, schedule.planning_time_zone);
   const previous = currentTime(meetup);
   const title = previous === null ? 'Meetup time proposed' : 'Meetup time changed';
-  await recordHomeMeetupChange(db, meetup, title);
+  await recordHomeMeetupChange(db, meetup, title, compareMeetupPlans(meetup, {
+    ...details, ...schedule, confirmed_start: null, proposed_start: window.start,
+  }));
   const body = previous === null ? `${meetup.title} is proposed for ${time}.`
     : previous === window.start
       ? `${meetup.title} is now ${schedule.duration_minutes} minutes long, starting at ${time}.`
@@ -430,7 +442,8 @@ async function saveProposal(db: EntityManager, meetup: Meetup, schedule: MeetupS
   });
   await db.query(`
     DELETE FROM meetup_rsvps WHERE meetup_id = ? AND member_id NOT IN (SELECT value FROM json_each(?))
-  `, [meetup.id, JSON.stringify(retained)]);
+      AND NOT (? IS NULL AND member_id = ? AND answer IN ('no', 'maybe'))
+  `, [meetup.id, JSON.stringify(retained), meetup.series_id, meetup.organizer_id]);
   await db.query('UPDATE meetup_rsvps SET proposal_version = ? WHERE meetup_id = ?', [version, meetup.id]);
   if (audiences) return;
   const revised = { ...meetup, proposal_version: version };
@@ -449,10 +462,18 @@ function recurrenceEnd(value: unknown, firstDate: string) {
   return value as string;
 }
 
-function seriesCreationRule(schedule: MeetupSchedule, window: Window, recurrence: Record<string, unknown>) {
+function recurrenceFrequency(value: unknown): SeriesFrequency {
+  if (value === undefined || value === 'weekly') return 'weekly';
+  if (value === 'daily') return 'daily';
+  throw new BadRequestException('Choose a daily or weekly repeat frequency.');
+}
+
+const frequencyLabel = (frequency: SeriesFrequency) => frequency === 'daily' ? 'Daily' : 'Weekly';
+
+function seriesCreationRule(schedule: MeetupSchedule, window: Window, recurrence: Record<string, unknown>, frequency: SeriesFrequency) {
   const anchor_wall = seriesWallTime(window.start, schedule.planning_time_zone);
   const first_date = seriesDate(anchor_wall);
-  const rule = { ...schedule, anchor_wall, first_date, end_date: recurrenceEnd(recurrence.endDate, first_date),
+  const rule = { ...schedule, frequency, anchor_wall, first_date, end_date: recurrenceEnd(recurrence.endDate, first_date),
     anchor_ordinal: 0, next_ordinal: 0, stop_before_ordinal: null };
   if (seriesSlot(rule, 0)?.start !== window.start) {
     throw new BadRequestException('Choose the earlier occurrence of this repeated local time.');
@@ -465,11 +486,16 @@ async function duplicateStart(db: EntityManager, organizer: number, title: strin
     SELECT 1 AS present FROM meetups WHERE organizer_id = ? AND title = ? COLLATE NOCASE
       AND COALESCE(confirmed_start, proposed_start) IN (SELECT value FROM json_each(?)) LIMIT 1
   `, [organizer, title, JSON.stringify(starts)]);
-  return Boolean(duplicate);
+  if (duplicate) return true;
+  const series = await db.query<MeetupSeries[]>('SELECT * FROM meetup_series WHERE organizer_id = ?', [organizer]);
+  for (const rule of series) {
+    if (await hasProjectedStart(db, rule, starts, { title })) return true;
+  }
+  return false;
 }
 
-function requireDstAcknowledgment(value: unknown) {
-  if (value !== true) throw new BadRequestException('Acknowledge how weekly dates handle clock changes.');
+function requireDstAcknowledgment(value: unknown, frequency: SeriesFrequency) {
+  if (value !== true) throw new BadRequestException(`Acknowledge how ${frequency} dates handle clock changes.`);
 }
 
 function duplicateMeetup(message: string) {
@@ -482,17 +508,26 @@ async function seriesFor(db: EntityManager, meetup: Meetup) {
   return series;
 }
 
+async function activeSeries(db: EntityManager, seriesId: string) {
+  const [series] = await db.query<(MeetupSeries & { organizer_name: string })[]>(`
+    SELECT s.*, m.display_name AS organizer_name FROM meetup_series s JOIN members m ON m.id = s.organizer_id
+    WHERE s.id = ? AND m.active = 1
+  `, [id(seriesId)]);
+  if (!series) throw new NotFoundException('Meetup series not found.');
+  return series;
+}
+
 async function scopedSeries(db: EntityManager, meetup: Meetup, body: Record<string, unknown>) {
   if (body.scope !== undefined && body.scope !== 'one' && body.scope !== 'future') {
     throw new BadRequestException('Choose which meetups to change.');
   }
   const series = await seriesFor(db, meetup);
   if (!series) {
-    if (body.scope === 'future') throw new BadRequestException('This meetup is not in a weekly series.');
+    if (body.scope === 'future') throw new BadRequestException('This meetup is not in a series.');
     return null;
   }
   if (body.seriesRevision !== series.revision || body.proposalVersion !== meetup.proposal_version) {
-    throw new ConflictException('This weekly series changed. Refresh and review the dates again.');
+    throw new ConflictException(`This ${series.frequency} series changed. Refresh and review the dates again.`);
   }
   return series;
 }
@@ -534,8 +569,9 @@ async function detailsTemplate(db: EntityManager, body: Record<string, unknown>,
       SELECT COALESCE(confirmed_start, proposed_start) AS start FROM meetups
       WHERE series_id = ? AND COALESCE(confirmed_start, proposed_start) > ?
     `, [series.id, Date.now()]);
-    if (exceptions.some(row => isUngeneratedSlot(template, row.start))) {
-      throw new ConflictException('An individually moved meetup uses a newly included weekly time. Move it before extending the series.');
+    const reserved = await reservedOrdinals(db, series);
+    if (exceptions.some(row => isUngeneratedSlot(template, row.start, reserved) && !isUngeneratedSlot(series, row.start, reserved))) {
+      throw new ConflictException(`An individually moved meetup uses a newly included ${series.frequency} time. Move it before extending the series.`);
     }
   }
   return template;
@@ -548,37 +584,53 @@ function shortenedOccurrence(meetup: Meetup, series: MeetupSeries, endDate: stri
 
 async function futureProposal(db: EntityManager, selected: Meetup, series: MeetupSeries, rows: Meetup[],
   schedule: MeetupSchedule, window: Window, now: number) {
-  const rule = { ...series, anchor_ordinal: selected.series_ordinal!,
+  const ordinal = selected.series_ordinal!;
+  const effective = await seriesTemplateAt(db, series, ordinal);
+  const rule = { ...effective, anchor_ordinal: ordinal, next_ordinal: Math.max(series.next_ordinal, ordinal),
     anchor_wall: seriesWallTime(window.start, series.planning_time_zone), duration_minutes: schedule.duration_minutes };
   const anchor = seriesSlot(rule, rule.anchor_ordinal);
   if (!anchor) throw new BadRequestException('Choose a time on or before the series end date.');
   if (anchor.start !== window.start) throw new BadRequestException('Choose the earlier occurrence of this repeated local time.');
-  const slots = rows.map(meetup => ({ meetup, slot: seriesSlot(rule, meetup.series_ordinal!) }));
+  const slots = await Promise.all(rows.map(async meetup => ({ meetup,
+    slot: seriesSlot({ ...rule, end_date: (await seriesTemplateAt(db, series, meetup.series_ordinal!)).end_date }, meetup.series_ordinal!),
+  })));
   const starts = slots.flatMap(({ slot }) => slot ? [slot.start] : []);
   if (starts.some(start => start <= now)) throw new BadRequestException('Choose future times for all affected meetups.');
-  const proposed = new Set(starts);
+  const { anchor_ordinal, anchor_wall, duration_minutes } = rule;
+  const projected = (await projectedSeriesDates(db, series, now, { anchor_ordinal, anchor_wall, duration_minutes }))
+    .map(({ slot }) => slot.start);
+  const affected = [...starts, ...projected];
+  const proposed = new Set(affected);
   const other = await db.query<{ start: number; series_id: number | null }[]>(`
     SELECT COALESCE(confirmed_start, proposed_start) AS start, series_id FROM meetups
     WHERE organizer_id = ? AND COALESCE(confirmed_start, proposed_start) > ?
       AND id NOT IN (SELECT value FROM json_each(?))
   `, [series.organizer_id, now, JSON.stringify(rows.map(row => row.id))]);
-  if (proposed.size !== starts.length || other.some(row => proposed.has(row.start)
-    || (row.series_id === series.id && isUngeneratedSlot(rule, row.start)))) {
+  const reserved = await reservedOrdinals(db, series);
+  if (proposed.size !== affected.length || other.some(row => proposed.has(row.start)
+    || (row.series_id === series.id && isUngeneratedSlot(rule, row.start, reserved)))) {
     throw new ConflictException('One of these times already has a meetup. Choose a different time.');
+  }
+  const otherSeries = await db.query<MeetupSeries[]>('SELECT * FROM meetup_series WHERE organizer_id = ? AND id <> ?', [series.organizer_id, series.id]);
+  for (const earlier of [series, ...otherSeries]) {
+    if (await hasProjectedStart(db, earlier, affected, earlier.id === series.id ? { before: ordinal } : {})) {
+      throw new ConflictException('One of these times already has a meetup. Choose a different time.');
+    }
   }
   return { rule, slots };
 }
 
 async function editFutureDetails(db: EntityManager, selected: Meetup, series: MeetupSeries,
   body: Record<string, unknown>, member: Member) {
-  const template = await detailsTemplate(db, body, series);
+  const selectedRule = await seriesTemplateAt(db, series, selected.series_ordinal!);
+  const template = await detailsTemplate(db, body, selectedRule);
   const rows = await futureOccurrences(db, selected, Date.now());
   const audiences: SeriesAudiences = new Map([['confirmed', new Set()], ['proposal', new Set()]]);
   const changed: number[] = [];
   const removed: Meetup[] = [];
   let detailsChangedInOccurrences = false;
   for (const meetup of rows) {
-    if (shortenedOccurrence(meetup, series, template.end_date)) {
+    if (body.seriesEndDate !== undefined && shortenedOccurrence(meetup, await seriesTemplateAt(db, series, meetup.series_ordinal!), template.end_date)) {
       await removeMeetup(db, meetup, member.id, audiences);
       removed.push(meetup);
       continue;
@@ -594,7 +646,8 @@ async function editFutureDetails(db: EntityManager, selected: Meetup, series: Me
     const detailsChanged = title !== meetup.title || description !== meetup.description || locationChanged;
     const noteChanged = welcomeNote !== meetup.welcome_note;
     if (!detailsChanged && !noteChanged) continue;
-    if (locationChanged) await recordHomeMeetupChange(db, meetup, 'Meetup location changed');
+    if (locationChanged) await recordHomeMeetupChange(db, meetup, 'Meetup location changed',
+      compareMeetupPlans(meetup, { ...meetup, meeting_spot: spot, meeting_address: address }));
     await db.query('UPDATE meetups SET title = ?, description = ?, welcome_note = ?, meeting_spot = ?, meeting_address = ?, seed_edited = is_seeded WHERE id = ?',
       [title, description, welcomeNote, spot, address, meetup.id]);
     const confirmed = meetup.confirmed_start !== null;
@@ -615,17 +668,18 @@ async function editFutureDetails(db: EntityManager, selected: Meetup, series: Me
     }
     changed.push(meetup.id);
   }
-  const templateDetailsChanged = template.title !== series.title || template.description !== series.description
-    || template.meeting_spot !== series.meeting_spot || template.meeting_address !== series.meeting_address
-    || template.end_date !== series.end_date;
-  const templateChanged = templateDetailsChanged || template.welcome_note !== series.welcome_note;
-  if (templateChanged) {
-    await db.query(`UPDATE meetup_series SET title = ?, description = ?, welcome_note = ?, meeting_spot = ?, meeting_address = ?,
-      end_date = ?, revision = revision + 1 WHERE id = ?`,
-    [template.title, template.description, template.welcome_note, template.meeting_spot, template.meeting_address, template.end_date, series.id]);
-  }
+  const fields = {
+    ...(body.title !== undefined && { title: template.title }),
+    ...(body.description !== undefined && { description: template.description }),
+    ...(body.welcomeNote !== undefined && { welcome_note: template.welcome_note }),
+    ...(body.meetingSpot !== undefined && { meeting_spot: template.meeting_spot }),
+    ...(body.meetingAddress !== undefined && { meeting_address: template.meeting_address }),
+    ...(body.seriesEndDate !== undefined && { end_date: template.end_date }),
+  };
+  const templateChanged = await updateSeriesSuffix(db, series, selected.series_ordinal!, fields);
   if (templateChanged || changed.length || removed.length) {
-    const refreshPending = templateDetailsChanged || detailsChangedInOccurrences || removed.length > 0;
+    const refreshPending = (templateChanged && Object.keys(fields).some(field => field !== 'welcome_note'))
+      || detailsChangedInOccurrences || removed.length > 0;
     await sendSeriesUpdate(db, series.id, audiences, false, refreshPending);
     return { ids: [...new Set([selected.id, ...changed, ...removed.map(row => row.id)])], rooms: removed, attendanceChanged: true };
   }
@@ -636,8 +690,8 @@ async function checkOneSeriesCollision(db: EntityManager, meetup: Meetup, series
     SELECT 1 AS present FROM meetups WHERE series_id = ? AND id <> ?
       AND COALESCE(confirmed_start, proposed_start) = ? LIMIT 1
   `, [meetup.series_id, meetup.id, start]);
-  if (collision || isUngeneratedSlot(series, start)) {
-    throw new ConflictException('Another date in this weekly series already uses this time.');
+  if (collision || await hasProjectedStart(db, series, [start])) {
+    throw new ConflictException(`Another date in this ${series.frequency} series already uses this time.`);
   }
 }
 
@@ -681,6 +735,51 @@ async function timeOptions(db: EntityManager, organizer: number, schedule: Meetu
 
 @Injectable()
 export class MeetupChanges extends EventEmitter<{ change: [number] }> {}
+
+async function saveRsvp(db: EntityManager, member: Member, meetup: Meetup, body: Record<string, unknown>, now = Date.now()) {
+  const version = proposalVersion(body.proposalVersion);
+  const start = meetup.confirmed_start ?? meetup.proposed_start;
+  if (start === null || meetup.proposal_version !== version) {
+    throw new ConflictException('The proposed time changed. Refresh and try again.');
+  }
+  if (start <= now) {
+    throw new ConflictException('This meetup time has already started.');
+  }
+  if (body.answer !== null && !['yes', 'maybe', 'no'].includes(body.answer as string)) {
+    throw new BadRequestException('Answer must be yes, maybe, no, or null.');
+  }
+  const hadNotice = body.answer !== 'yes' && await hasAttendanceNotice(db, member.id, meetup.id);
+  const [changed] = body.answer === null ? await db.query<{ member_id: number }[]>(`
+    DELETE FROM meetup_rsvps WHERE meetup_id = ? AND member_id = ? AND proposal_version = ? RETURNING member_id
+  `, [meetup.id, member.id, version]) : await db.query<{ member_id: number }[]>(`
+    INSERT INTO meetup_rsvps(meetup_id, proposal_version, member_id, answer, chat_notice_due_at, accepted_at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(meetup_id, member_id) DO UPDATE SET proposal_version = excluded.proposal_version, answer = excluded.answer,
+      chat_notice_due_at = excluded.chat_notice_due_at, accepted_at = excluded.accepted_at
+      WHERE meetup_rsvps.proposal_version IS NOT excluded.proposal_version OR meetup_rsvps.answer IS NOT excluded.answer
+    RETURNING member_id
+  `, [meetup.id, version, member.id, body.answer, body.answer === 'yes' ? now + 10_000 : null, body.answer === 'yes' ? now : null]);
+  if (!changed) return;
+  const answer = body.answer ?? (meetup.series_id === null && member.id === meetup.organizer_id ? 'yes' : null);
+  if (answer !== 'yes') await invalidateWelcome(db, { memberId: member.id, meetupId: meetup.id }, { actorId: member.id });
+  const tag = meetupTag(meetup.id);
+  const url = `/meetups/${meetup.id}`;
+  if (meetup.confirmed_start !== null) {
+    const deliverAt = meetup.confirmed_start - 60 * minute;
+    if (answer === 'no' || answer === null) {
+      await db.query("DELETE FROM push_jobs WHERE category = 'reminder' AND tag = ? AND member_id = ?", [tag, member.id]);
+    } else if (deliverAt > now) {
+      const time = formatMeetupTime(meetup.confirmed_start, meetup.planning_time_zone);
+      await queueNotification(db, member.id, 'reminder', {
+        title: 'Meetup reminder', body: `${meetup.title} starts at ${time}.`, url, tag,
+      }, deliverAt);
+    }
+  }
+  if (member.id !== meetup.organizer_id) await queueNotification(db, meetup.organizer_id, 'rsvp', {
+    title: 'Meetup RSVP activity', body: `There are new or updated replies for ${meetup.title}.`,
+    url, tag,
+  });
+  return { id: meetup.id, hadNotice };
+}
 
 @Controller('meetups')
 export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy {
@@ -750,10 +849,13 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
   meetups(@Req() request: Request, @Query('series') seriesId?: string) {
     return this.accounts.asMember(request, async (db, member) => {
       const rows = await db.query<(Meetup & { rsvp: string | null })[]>(`
-        SELECT m.*, organizer.display_name AS organizer_name, r.answer AS rsvp
+        SELECT m.*, organizer.display_name AS organizer_name, s.frequency AS series_frequency,
+          COALESCE(r.answer, CASE WHEN m.series_id IS NULL AND m.organizer_id = viewer.id THEN 'yes' END) AS rsvp
         FROM meetups m JOIN members organizer ON organizer.id = m.organizer_id
-        LEFT JOIN meetup_rsvps r ON r.meetup_id = m.id AND r.member_id = ?
-          AND r.member_id <> m.organizer_id AND r.proposal_version = m.proposal_version
+        LEFT JOIN meetup_series s ON s.id = m.series_id
+        JOIN members viewer ON viewer.id = ?
+        LEFT JOIN meetup_rsvps r ON r.meetup_id = m.id AND r.member_id = viewer.id
+          AND r.proposal_version = m.proposal_version
           AND COALESCE(m.confirmed_start, m.proposed_start) IS NOT NULL
         ${seriesId === undefined ? '' : 'WHERE m.series_id = ?'}
         ORDER BY m.start_date, m.id
@@ -773,9 +875,62 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
     });
   }
 
+  @Get('series/:seriesId/dates')
+  seriesDates(@Req() request: Request, @Param('seriesId') seriesId: string) {
+    return this.accounts.asMember(request, async (db, member) => {
+      const series = await activeSeries(db, seriesId);
+      const dates = await projectedSeriesDates(db, series, Date.now());
+      const fits = await proposalScheduleFits(db, member, dates.map(({ slot }) => ({ ...slot, id: slot.ordinal })));
+      return dates.map(({ rule, slot }) => ({
+        id: null, title: rule.title, description: rule.description, startDate: slot.start_date, endDate: slot.end_date,
+        planningTimeZone: rule.planning_time_zone, durationMinutes: rule.duration_minutes, organizerId: rule.organizer_id,
+        organizerName: series.organizer_name, confirmedStart: null, meetingSpot: rule.meeting_spot, meetingAddress: rule.meeting_address,
+        meetupType: rule.meetup_type, hasVideoCall: false, proposedStart: new Date(slot.start).toISOString(), proposalVersion: 1,
+        seriesId: rule.id, seriesOrdinal: slot.ordinal, seriesFrequency: rule.frequency, seriesAdjusted: slot.adjusted,
+        rsvp: null, proposalFitsSchedule: fits.get(slot.ordinal) ?? null,
+      }));
+    });
+  }
+
+  @Post('series/:seriesId/dates/:ordinal')
+  @HttpCode(200)
+  async useSeriesDate(@Req() request: Request, @Param('seriesId') seriesId: string, @Param('ordinal') ordinalText: string, @Body() raw: unknown) {
+    const result = await this.accounts.asMember(request, async (db, member) => {
+      const series = await activeSeries(db, seriesId);
+      const ordinal = proposalVersion(/^\d+$/.test(ordinalText) ? Number(ordinalText) : null);
+      const body = object(raw);
+      const start = timestamp(body.start);
+      const version = proposalVersion(body.proposalVersion);
+      const duration = meetupDuration(body.durationMinutes);
+      const now = Date.now();
+      if (start <= now) throw new ConflictException('This meetup time has already started.');
+      if (body.answer !== undefined && !['yes', 'maybe', 'no'].includes(body.answer as string)) {
+        throw new BadRequestException('Answer must be yes, maybe, or no.');
+      }
+      let [meetup] = await db.query<Meetup[]>(meetupSelect + ' WHERE m.series_id = ? AND m.series_ordinal = ?', [series.id, ordinal]);
+      const created = !meetup;
+      if (!meetup) {
+        const date = (await projectedSeriesDates(db, series, now)).find(({ slot }) => slot.ordinal === ordinal && slot.start === start);
+        if (!date || version !== 1 || date.rule.duration_minutes !== duration) {
+          throw new ConflictException('This series date changed. Refresh and try again.');
+        }
+        meetup = await findMeetup(db, String(await insertSeriesSlot(db, date.rule, date.slot)));
+      }
+      if (currentTime(meetup) !== start || meetup.proposal_version !== version || meetup.duration_minutes !== duration) {
+        throw new ConflictException('This series date changed. Refresh and try again.');
+      }
+      const updated = body.answer === undefined ? undefined : await saveRsvp(db, member, meetup, body, now);
+      return { id: meetup.id, created, updated };
+    }, { transaction: true });
+    if (result.created || result.updated) this.publishChange(result.id);
+    if (result.updated?.hadNotice) await this.chatNotices.publishAttendanceChange();
+    return { id: result.id };
+  }
+
   @Post()
   async createMeetup(@Req() request: Request, @Body() raw: unknown) {
     let replayed = false;
+    let convertedIdea = false;
     const meetup = await this.accounts.asMember(request, async (db, organizer) => {
       const body = object(raw);
       const recurrence = body.recurrence === undefined ? null : object(body.recurrence);
@@ -804,46 +959,44 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       const duplicateAcknowledged = body.acknowledgeDuplicate === undefined ? false : flag(body.acknowledgeDuplicate, 'Duplicate acknowledgment');
       const now = Date.now();
       if (recurrence) {
+        const frequency = recurrenceFrequency(recurrence.frequency);
         const start = timestamp(body.start);
         const hash = createHash('sha256').update(JSON.stringify([
           title, description, type, meetingSpot, schedule, start, nearby, acknowledged, duplicateAcknowledged,
           recurrence.endDate ?? null, recurrence.acknowledgeDst === true,
           ...(welcomeNote === null ? [] : [welcomeNote]), // Keep hashes for existing no-note requests.
           ...(meetingAddress === null ? [] : [{ meetingAddress }]), // Keep hashes for existing requests without an address.
+          ...(frequency === 'daily' ? [{ frequency }] : []), // Existing weekly requests predate the frequency field.
         ])).digest('hex');
         if (existing) {
           if (hash !== existing.creation_hash) throw new ConflictException('This creation request was already used with different details.');
           replayed = true;
           return JSON.parse(existing.creation_result!) as { id: number; seriesId: number; occurrenceIds: number[] };
         }
-        if (schedule.planning_time_zone !== homeZone) throw new BadRequestException('Weekly meetups use your home time zone.');
-        requireDstAcknowledgment(recurrence.acknowledgeDst);
+        if (schedule.planning_time_zone !== homeZone) throw new BadRequestException(`${frequencyLabel(frequency)} meetups use your home time zone.`);
+        requireDstAcknowledgment(recurrence.acknowledgeDst, frequency);
         const window = proposalWindow(schedule, body.start, nearby, now);
-        const rule = seriesCreationRule(schedule, window, recurrence);
+        const rule = seriesCreationRule(schedule, window, recurrence, frequency);
         const { slots } = upcomingSlots(rule, now);
-        for (const slot of slots) {
-          const { evaluate } = await scheduleCoverage(db, organizer.id, slot);
-          requireOrganizerAvailability(evaluate(slot).preview.organizerFits, acknowledged && (!nearby || slot.ordinal !== 0));
-        }
         if (!duplicateAcknowledged && await duplicateStart(db, organizer.id, title, slots.map(slot => slot.start))) {
           throw duplicateMeetup('A meetup with this title already starts at one of these times. Review and acknowledge the duplicate.');
         }
         const [series] = await db.query<MeetupSeries[]>(`
           INSERT INTO meetup_series(organizer_id, creation_key, creation_hash, title, description, welcome_note, meetup_type,
-            meeting_spot, meeting_address, planning_time_zone, duration_minutes, first_date, anchor_wall, end_date)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *
+            meeting_spot, meeting_address, planning_time_zone, duration_minutes, first_date, anchor_wall, end_date, frequency)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *
         `, [organizer.id, key, hash, title, description, welcomeNote, type, meetingSpot, meetingAddress, homeZone, schedule.duration_minutes,
-          rule.first_date, rule.anchor_wall, rule.end_date]);
+          rule.first_date, rule.anchor_wall, rule.end_date, frequency]);
         const occurrenceIds = await materializeSeries(db, series, now);
         if (!occurrenceIds.length) throw new BadRequestException('Choose a future first meetup.');
         const result = { id: occurrenceIds[0], seriesId: series.id, occurrenceIds };
         await db.query('UPDATE meetups SET created_at = ? WHERE id = ?', [now, result.id]);
         await db.query('UPDATE meetup_series SET creation_result = ? WHERE id = ?', [JSON.stringify(result), series.id]);
-        const invited = await meetupAudience(db, { id: result.id, organizer_id: organizer.id, title, proposal_version: 1 },
+        const invited = await meetupAudience(db, { id: result.id, organizer_id: organizer.id, title, proposal_version: 1, series_id: series.id },
           { audience: 'invited' });
         const ids = new Set(invited.map(member => member.id));
         await queueMeetupSeriesSummary(db, {
-          title: 'Weekly meetup invitation',
+          title: `${frequencyLabel(frequency)} meetup invitation`,
           body: `You’re invited to ${title}. Open Virtue Crew to see the dates and reply separately.`,
           tag: seriesTag(series.id), url: '/meetups',
         }, new Map([['proposal', ids], ['invitation', ids]]));
@@ -864,11 +1017,14 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       const [meetup] = await db.query<MeetupNotificationContext[]>(`
         INSERT INTO meetups(title, description, welcome_note, start_date, end_date, duration_minutes, organizer_id, meeting_spot, meeting_address,
           meetup_type, planning_time_zone, proposed_start, proposal_version, daily_room_name, created_at, photos_open)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1) RETURNING id, title, organizer_id, proposal_version
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1) RETURNING id, title, organizer_id, proposal_version, series_id
       `, [title, description, welcomeNote, schedule.start_date, schedule.end_date, schedule.duration_minutes, organizer.id, meetingSpot,
         meetingAddress, type, schedule.planning_time_zone, window?.start ?? null, window ? 1 : 0,
         window && type === 'virtual' ? randomUUID() : null, now]);
-      if (idea) await linkIdeaMeetup(db, idea, meetup.id);
+      if (idea) {
+        await linkIdeaMeetup(db, idea, meetup.id);
+        convertedIdea = true;
+      }
       const time = window ? formatMeetupTime(window.start, schedule.planning_time_zone) : null;
       if (time) await notifyMeetup(db, meetup, {
         category: 'proposal', audience: 'invited', title: 'Meetup time proposed',
@@ -883,6 +1039,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
     if (!replayed) {
       for (const id of 'occurrenceIds' in meetup ? meetup.occurrenceIds : [meetup.id]) this.publishChange(id);
     }
+    if (convertedIdea) await this.chatNotices.publishActivityIdeasChange();
     return meetup;
   }
 
@@ -891,12 +1048,14 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
   creationPreview(@Req() request: Request, @Body() raw: unknown) {
     return this.accounts.asMember(request, async (db, member) => {
       const body = object(raw);
+      const recurrence = object(body.recurrence);
+      const frequency = recurrenceFrequency(recurrence.frequency);
       const schedule = meetupSchedule(body, member);
       if (schedule.planning_time_zone !== parseTimeZone(member.home_time_zone ?? legacyTimeZone)) {
-        throw new BadRequestException('Weekly meetups use your home time zone.');
+        throw new BadRequestException(`${frequencyLabel(frequency)} meetups use your home time zone.`);
       }
       const window = proposalWindow(schedule, body.start, requestsNearby(body));
-      const rule = seriesCreationRule(schedule, window, object(body.recurrence));
+      const rule = seriesCreationRule(schedule, window, recurrence, frequency);
       const { slots } = upcomingSlots(rule, Date.now());
       return {
         duplicate: await duplicateStart(db, member.id, trimmed(body.title, 'Title', 120), slots.map(slot => slot.start)),
@@ -936,19 +1095,20 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       const body = object(raw);
       const operation = body.operation;
       if (!['details', 'cancel', 'reschedule'].includes(operation as string)) {
-        throw new BadRequestException('Choose a weekly meetup action.');
+        throw new BadRequestException('Choose a meetup series action.');
       }
       if (operation === 'reschedule') requireOrganizerVersion(meetup, member, body.proposalVersion);
       else requireMeetupManager(meetup, member);
       const series = await scopedSeries(db, meetup, body);
-      if (!series) throw new BadRequestException('This meetup is not in a weekly series.');
+      if (!series) throw new BadRequestException('This meetup is not in a series.');
       const now = Date.now();
       const future = body.scope === 'future';
       if (operation === 'reschedule' && currentTime(meetup)! <= now) {
         throw new ConflictException('This meetup has already started. Choose an upcoming date to reschedule.');
       }
       const rows = future ? await futureOccurrences(db, meetup, now) : [meetup];
-      const customized = future && rows.some(row => customizedOccurrence(row, series));
+      const templates = future ? await Promise.all(rows.map(row => seriesTemplateAt(db, series, row.series_ordinal!))) : [];
+      const customized = future && rows.some((row, index) => customizedOccurrence(row, templates[index]));
       const previewRows = rows.map(row => ({ id: row.id, start: new Date(currentTime(row)!).toISOString() }));
       if (operation === 'reschedule' && body.start !== undefined) {
         const schedule = meetupSchedule(body, member, meetup);
@@ -966,10 +1126,11 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
         }));
         return { dates, customized };
       }
-      const endDate = operation === 'details' && future ? (await detailsTemplate(db, body, series)).end_date : series.end_date;
+      const endDate = operation === 'details' && future && body.seriesEndDate !== undefined
+        ? (await detailsTemplate(db, body, await seriesTemplateAt(db, series, meetup.series_ordinal!))).end_date : null;
       return {
         dates: previewRows.map((row, index) => ({ ...row,
-          canceled: operation === 'cancel' || (operation === 'details' && future && shortenedOccurrence(rows[index], series, endDate)),
+          canceled: operation === 'cancel' || (endDate !== null && shortenedOccurrence(rows[index], templates[index], endDate)),
         })), customized,
       };
     });
@@ -1031,14 +1192,15 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
         throw new ConflictException('The proposed time changed. Refresh and try again.');
       }
       const rePropose = window && durationChanged;
-      if ((!rePropose && scheduleChanged) || locationChanged || typeChanged) {
-        const detail = scheduleChanged && !rePropose ? 'Meetup schedule changed' : typeChanged ? 'Meetup format changed' : 'Meetup location changed';
-        await recordHomeMeetupChange(db, meetup, detail);
+      const planDetails = { meetup_type: type, meeting_spot: meetingSpot, meeting_address: meetingAddress };
+      if (!rePropose && (scheduleChanged || locationChanged || typeChanged)) {
+        const detail = scheduleChanged ? 'Meetup schedule changed' : typeChanged ? 'Meetup format changed' : 'Meetup location changed';
+        await recordHomeMeetupChange(db, meetup, detail, compareMeetupPlans(meetup, { ...meetup, ...schedule, ...planDetails }));
       }
       let roomName = meetup.daily_room_name;
       let roomUrl = meetup.daily_room_url;
       if (rePropose) {
-        await saveProposal(db, { ...meetup, title, meetup_type: type }, schedule, window, false, undefined, Boolean(meetup.series_adjusted));
+        await saveProposal(db, { ...meetup, title }, schedule, window, false, undefined, Boolean(meetup.series_adjusted), planDetails);
       } else if (typeChanged) {
         roomName = type === 'virtual' && window ? randomUUID() : null;
         roomUrl = null;
@@ -1119,6 +1281,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       }
       const reason = meetup.organizer_id === member.id ? undefined : removalReason(series ? { reason: body.reason } : raw);
       let removed = [meetup];
+      let generated: number[] = [];
       if (series && body.scope === 'future') {
         const ordinal = meetup.series_ordinal!;
         removed = await futureOccurrences(db, meetup, Date.now());
@@ -1131,13 +1294,18 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
         if (removed.length || stop !== series.stop_before_ordinal) await sendSeriesUpdate(db, series.id, audiences, true);
       } else {
         await removeMeetup(db, meetup, member.id);
+        if (series) {
+          const [active] = await db.query('SELECT 1 FROM members WHERE id = ? AND active = 1', [series.organizer_id]);
+          if (active) generated = await materializeSeries(db, series, Date.now());
+          await refreshSeriesSummary(db, series.id);
+        }
       }
       if (reason) {
         await recordActivity(db, { type: 'meetup_removed', accountId: meetup.organizer_id, actorId: member.id, reason });
       }
-      return { removed, id: meetup.id };
+      return { removed, generated, id: meetup.id };
     }, { transaction: true });
-    for (const id of new Set([deleted.id, ...deleted.removed.map(row => row.id)])) this.publishChange(id);
+    for (const id of new Set([deleted.id, ...deleted.removed.map(row => row.id), ...deleted.generated])) this.publishChange(id);
     await Promise.all([this.chatNotices.publishAttendanceChange(), deleteDailyRooms(deleted.removed)]);
   }
 
@@ -1152,32 +1320,33 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
         'SELECT answer FROM meetup_rsvps WHERE meetup_id = ? AND member_id = ? AND proposal_version = ?',
         [meetup.id, member.id, meetup.proposal_version],
       );
+      const implicitOrganizer = meetup.series_id === null ? meetup.organizer_id : null;
       const responses = await db.query<{ id: number | null; displayName: string; answer: 'yes' | 'maybe' | 'no' }[]>(`
         SELECT CASE WHEN m.show_meetup_attendance = 1 THEN m.id END AS id,
           CASE WHEN m.show_meetup_attendance = 1 THEN m.display_name ELSE 'Crew member' END AS displayName,
-          CASE WHEN m.id = ? THEN 'yes' ELSE r.answer END AS answer
+          COALESCE(r.answer, CASE WHEN m.id = ? THEN 'yes' END) AS answer
         FROM members m LEFT JOIN meetup_rsvps r ON r.member_id = m.id
           AND r.meetup_id = ? AND r.proposal_version = ?
         WHERE m.active = 1 AND (m.id = ? OR r.answer IS NOT NULL)
-      `, [meetup.organizer_id, meetup.id, meetup.proposal_version, meetup.organizer_id]);
+      `, [implicitOrganizer, meetup.id, meetup.proposal_version, implicitOrganizer]);
       const attendees: Record<'yes' | 'maybe' | 'no', { id?: number; displayName: string }[]> = { yes: [], maybe: [], no: [] };
       for (const { id, displayName, answer } of responses) {
         attendees[answer].push(id === null ? { displayName } : { id, displayName });
       }
       for (const names of Object.values(attendees)) names.sort((a, b) => a.displayName.localeCompare(b.displayName));
       let tally;
-      if (member.id === meetup.organizer_id) {
+      if (member.id === meetup.organizer_id && currentTime(meetup) !== null) {
         const counts = (await rsvpCounts(db, [meetup.id])).get(meetup.id);
-        const invitees = members.filter(candidate => candidate.id !== meetup.organizer_id).length;
         tally = counts && {
-          ...counts, awaitingReply: invitees - counts.canMakeIt - counts.maybe - counts.cantMakeIt,
+          ...counts, awaitingReply: members.length - counts.canMakeIt - counts.maybe - counts.cantMakeIt,
         };
       }
       const fits = await proposalScheduleFits(db, member, inviteeProposal(meetup, member.id));
-      const series = canManageMeetup(meetup, member) ? await seriesFor(db, meetup) : null;
+      const template = canManageMeetup(meetup, member) ? await seriesFor(db, meetup) : null;
+      const series = template ? await seriesTemplateAt(db, template, meetup.series_ordinal!) : null;
       return {
         meetup, bounds, schedules, memberId: member.id, canManage: canManageMeetup(meetup, member), total: members.length,
-        rsvp: saved?.answer ?? null, tally, attendees, proposalFitsSchedule: fits.get(meetup.id) ?? null, series,
+        rsvp: saved?.answer ?? (implicitOrganizer === member.id ? 'yes' : null), tally, attendees, proposalFitsSchedule: fits.get(meetup.id) ?? null, series,
       };
     });
     const organizer = memberId === meetup.organizer_id;
@@ -1390,7 +1559,8 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
         WHERE id = ? AND confirmed_start IS NULL AND proposed_start IS NOT NULL AND proposal_version = ? RETURNING id
       `, [spot, address, roomUrl, meetup.id, version]);
       if (!confirmed) throw new ConflictException('The proposed time changed. Refresh and try again.');
-      await recordHomeMeetupChange(db, meetup, 'Meetup time confirmed');
+      await recordHomeMeetupChange(db, meetup, 'Meetup time confirmed',
+        compareMeetupPlans(meetup, { ...meetup, meeting_spot: spot, meeting_address: address }));
       await invalidateNotifications(db, meetupTag(meetup.id), ['confirmed', 'proposal', 'rsvp', 'reminder']);
       const time = formatMeetupTime(meetup.proposed_start, meetup.planning_time_zone);
       const location = [spot, address].filter(Boolean).join(', ');
@@ -1449,7 +1619,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       const nearby = requestsNearby(body);
       const window = proposalWindow(schedule, body.start, nearby);
       if (series && body.scope === 'future') {
-        requireDstAcknowledgment(body.acknowledgeDst);
+        requireDstAcknowledgment(body.acknowledgeDst, series.frequency);
         const now = Date.now();
         const rows = await futureOccurrences(db, meetup, now);
         const { rule, slots } = await futureProposal(db, meetup, series, rows, schedule, window, now);
@@ -1470,12 +1640,8 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
           }
           changed.push(row);
         }
-        const templateChanged = rule.anchor_wall !== series.anchor_wall || rule.anchor_ordinal !== series.anchor_ordinal
-          || rule.duration_minutes !== series.duration_minutes;
-        if (templateChanged) {
-          await db.query(`UPDATE meetup_series SET anchor_wall = ?, anchor_ordinal = ?, duration_minutes = ?,
-            revision = revision + 1 WHERE id = ?`, [rule.anchor_wall, rule.anchor_ordinal, rule.duration_minutes, series.id]);
-        }
+        const { anchor_wall, anchor_ordinal, duration_minutes } = rule;
+        const templateChanged = await updateSeriesSuffix(db, series, meetup.series_ordinal!, { anchor_wall, anchor_ordinal, duration_minutes });
         if (changed.length || templateChanged) await sendSeriesUpdate(db, series.id, audiences);
         return { id: meetup.id, changed };
       }
@@ -1505,50 +1671,8 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
   async rsvp(@Req() request: Request, @Param('id') meetupId: string, @Body() raw: unknown) {
     const updated = await this.accounts.asMember(request, async (db, member) => {
       const meetup = await findMeetup(db, meetupId);
-      if (meetup.organizer_id === member.id) throw new ForbiddenException('The organizer does not RSVP.');
       const body = object(raw);
-      const version = proposalVersion(body.proposalVersion);
-      const start = meetup.confirmed_start ?? meetup.proposed_start;
-      if (start === null || meetup.proposal_version !== version) {
-        throw new ConflictException('The proposed time changed. Refresh and try again.');
-      }
-      const now = Date.now();
-      if (start <= now) {
-        throw new ConflictException('This meetup time has already started.');
-      }
-      if (body.answer !== null && !['yes', 'maybe', 'no'].includes(body.answer as string)) {
-        throw new BadRequestException('Answer must be yes, maybe, no, or null.');
-      }
-      const hadNotice = body.answer !== 'yes' && await hasAttendanceNotice(db, member.id, meetup.id);
-      const [changed] = body.answer === null ? await db.query<{ member_id: number }[]>(`
-        DELETE FROM meetup_rsvps WHERE meetup_id = ? AND member_id = ? AND proposal_version = ? RETURNING member_id
-      `, [meetup.id, member.id, version]) : await db.query<{ member_id: number }[]>(`
-        INSERT INTO meetup_rsvps(meetup_id, proposal_version, member_id, answer, chat_notice_due_at, accepted_at) VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT(meetup_id, member_id) DO UPDATE SET proposal_version = excluded.proposal_version, answer = excluded.answer,
-          chat_notice_due_at = excluded.chat_notice_due_at, accepted_at = excluded.accepted_at
-          WHERE meetup_rsvps.proposal_version IS NOT excluded.proposal_version OR meetup_rsvps.answer IS NOT excluded.answer
-        RETURNING member_id
-      `, [meetup.id, version, member.id, body.answer, body.answer === 'yes' ? now + 10_000 : null, body.answer === 'yes' ? now : null]);
-      if (!changed) return;
-      if (body.answer !== 'yes') await invalidateWelcome(db, { memberId: member.id, meetupId: meetup.id }, { actorId: member.id });
-      const tag = meetupTag(meetup.id);
-      const url = `/meetups/${meetup.id}`;
-      if (meetup.confirmed_start !== null) {
-        const deliverAt = meetup.confirmed_start - 60 * minute;
-        if (body.answer === 'no' || body.answer === null) {
-          await db.query("DELETE FROM push_jobs WHERE category = 'reminder' AND tag = ? AND member_id = ?", [tag, member.id]);
-        } else if (deliverAt > now) {
-          const time = formatMeetupTime(meetup.confirmed_start, meetup.planning_time_zone);
-          await queueNotification(db, member.id, 'reminder', {
-            title: 'Meetup reminder', body: `${meetup.title} starts at ${time}.`, url, tag,
-          }, deliverAt);
-        }
-      }
-      await queueNotification(db, meetup.organizer_id, 'rsvp', {
-        title: 'Meetup RSVP activity', body: `There are new or updated replies for ${meetup.title}.`,
-        url, tag,
-      });
-      return { id: meetup.id, hadNotice };
+      return saveRsvp(db, member, meetup, body);
     }, { transaction: true });
     if (!updated) return;
     this.publishChange(updated.id);

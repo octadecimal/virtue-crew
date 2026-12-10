@@ -14,6 +14,7 @@ public class MainActivity extends BridgeActivity {
         SplashScreen.installSplashScreen(this);
         registerPlugin(NativeSessionPlugin.class);
         registerPlugin(NativeNotificationsPlugin.class);
+        registerPlugin(NativeGooglePlugin.class);
         super.onCreate(savedInstanceState);
     }
 
