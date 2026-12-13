@@ -1,4 +1,4 @@
-import { ArrowRight, CalendarCheck, CalendarClock, CalendarPlus, ChevronRight, Lightbulb, Plus, Sunrise, Sunset, Zap } from 'lucide-react';
+import { ArrowRight, CalendarCheck, CalendarClock, CalendarPlus, ChevronRight, Lightbulb, Sunrise, Sunset, Zap } from 'lucide-react';
 import type { Ref } from 'react';
 import { Link } from 'react-router-dom';
 import type { DailyRoundup } from '../../server/src/chat-roundup';
@@ -54,20 +54,19 @@ export function ChatRoundup({ roundup, rowRef }: { roundup: DailyRoundup; rowRef
           </Link>}
         </>}
       </section>}
-      {(snapshot || today || idea) && <section className="chat-roundup-idea" aria-label="Activity ideas">
-        <h3><Lightbulb size={14} aria-hidden="true" /> {idea ? snapshot ? 'Idea spotlight' : 'Open idea · No date yet' : 'Activity ideas'}</h3>
-        {idea ? <Link to={`/meetups/ideas/${idea.id}`} className="chat-roundup-idea-link">
+      {idea ? <section className="chat-roundup-idea" aria-label="Activity ideas">
+        <h3><Lightbulb size={14} aria-hidden="true" /> {snapshot ? 'Idea spotlight' : 'Open idea · No date yet'}</h3>
+        <Link to={`/meetups/ideas/${idea.id}`} className="chat-roundup-idea-link">
           <span>
             <span className="chat-roundup-title">{idea.title}</span>
             <span className="chat-roundup-meta">{idea.interestCount} interested{idea.needsOrganizer && (snapshot && !today ? ' · Needed an organizer' : ' · Needs an organizer')}</span>
           </span>
           <ChevronRight size={15} className="text-muted" aria-hidden="true" />
-        </Link> : <>
-          <p className="chat-roundup-empty">{snapshot ? 'No activity idea in this roundup.' : 'No activity idea in the spotlight today. What would you like to do together?'}</p>
-          {today && <Link to="/meetups/ideas/new" className="chat-roundup-cta">
-            <Plus size={16} aria-hidden="true" /> Suggest an activity <ArrowRight size={15} className="ml-auto" aria-hidden="true" />
-          </Link>}
-        </>}
+        </Link>
+      </section> : today && <section className="chat-roundup-idea-empty" aria-label="Activity ideas">
+        <Link to="/meetups/ideas/new" className="chat-roundup-idea-suggest">
+          <Lightbulb size={14} aria-hidden="true" /> Suggest an activity <ArrowRight size={13} aria-hidden="true" />
+        </Link>
       </section>}
       <div className="chat-roundup-footer">
         <span>{afternoon ? 'Evening roundup' : 'Morning roundup'} · {snapshot && 'As of '}<time dateTime={new Date(createdAt).toISOString()}>{pacificTime.format(createdAt)} Pacific</time></span>
