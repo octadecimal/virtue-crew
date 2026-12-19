@@ -519,6 +519,26 @@
     @apply mt-0.5 block text-[11px] text-[#b8b5ad];
   }
 
+  .chat-roundup-upcoming {
+    @apply mx-4 mt-2.5 border-t border-[#393832] pt-2.5;
+  }
+
+  .chat-roundup-upcoming li + li {
+    @apply border-t border-[#393832];
+  }
+
+  .chat-roundup-upcoming-event {
+    @apply grid grid-cols-[4.25rem_minmax(0,1fr)_auto] items-center gap-2.5 rounded-sm py-1.5;
+  }
+
+  .chat-roundup-day {
+    @apply text-xs font-semibold leading-tight text-[#d5bc91];
+  }
+
+  .chat-roundup-day span {
+    @apply block text-[10px] font-normal tabular-nums text-[#b8b5ad];
+  }
+
   .chat-roundup-idea {
     @apply mx-3 mt-2 rounded-lg border border-[#444137] bg-[#26251f] px-3 py-2;
   }

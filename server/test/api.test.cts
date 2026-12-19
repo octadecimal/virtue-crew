@@ -558,11 +558,15 @@ test('daily roundups follow the Pacific schedule and return empty groups for cre
   assert.equal(afternoon.length, 1);
   const [secondAfternoon] = afternoon;
   assert.equal(secondAfternoon?.kind, 'daily-roundup');
-  assert.deepEqual({ ...secondAfternoon, timed: [] }, {
+  const { upcoming: secondUpcoming, ...secondWithoutUpcoming } = secondAfternoon;
+  assert.deepEqual({ ...secondWithoutUpcoming, timed: [] }, {
     ...firstAfternoon, id: roundup.id + 1, date: '2027-03-14', createdAt: at('2027-03-14T23:00:00Z'),
     refreshAt: at('2027-03-15T07:00:00Z'),
   });
   assert.deepEqual(secondAfternoon.timed.map(({ title, start }) => ({ title, start })), [{ title: 'Crew dinner', start: dinner }]);
+  assert.deepEqual(secondUpcoming?.map(({ title, start }) => ({ title, start })), [
+    { title: 'Early tomorrow', start: at('2027-03-15T08:00:00Z') },
+  ]);
   const olderClient = await call(crew, { cookie: admin, headers: morningOnly });
   assert.deepEqual(olderClient.data.map(row => row.id), [empty.id, roundup.id]);
   assert.deepEqual((await call(crew, { cookie: admin })).data, []);
@@ -751,12 +755,16 @@ test('daily roundup caps timed entries after viewer filtering and preserves quie
     assert.deepEqual((await call('/chat/conversations', { cookie: peer })).data, threads);
     const initial = await roundup(peer);
     assert.deepEqual(initial.timed.map(row => row.title), ['Private quick invite', 'Early meetup', 'Middle meetup']);
+    assert.deepEqual(initial.upcoming?.map(row => row.title), ['Next Pacific day']);
     assert.equal(initial.idea, null);
     const proposals = await call(crew, { cookie: peer, headers: { ...headers, 'X-Chat-Roundup-Proposals': '1' } });
     assert.equal(proposals.status, 200);
     const optedIn = required(proposals.data.find(row => row.kind === 'daily-roundup'));
     assert.deepEqual(optedIn.timed.map(row => [row.title, row.kind]), [
       ['Proposed only', 'proposed-meetup'], ['Private quick invite', 'quick-invite'], ['Early meetup', 'meetup'],
+    ]);
+    assert.deepEqual(optedIn.upcoming?.map(row => [row.title, row.kind]), [
+      ['Next Pacific day', 'meetup'], ['Next Pacific day proposal', 'proposed-meetup'],
     ]);
     await meetup('Added after publication', now + 15 * minute);
     await db.run(async sql => {
@@ -785,7 +793,9 @@ test('daily roundup caps timed entries after viewer filtering and preserves quie
     assert.deepEqual((await roundup(peer)).timed, timed);
     t.mock.timers.setTime(Date.parse('2027-03-15T07:00:00Z'));
     const archived = await roundup(peer);
-    assert.deepEqual(archived, { ...initial, today: false, timed, refreshAt: null });
+    const { upcoming: _archivedUpcoming, ...initialWithoutUpcoming } = initial;
+    assert.equal('upcoming' in archived, false);
+    assert.deepEqual(archived, { ...initialWithoutUpcoming, today: false, timed, refreshAt: null });
     await db.run(sql => sql.query(`
       WITH RECURSIVE rows(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM rows WHERE n < 50)
       INSERT INTO chat_messages(sender_id, client_id, body, created_at)
@@ -815,6 +825,137 @@ test('daily roundup caps timed entries after viewer filtering and preserves quie
     const [emptySnapshot] = await db.run(sql => sql.query<{ snapshot: string }[]>(
       'SELECT snapshot FROM chat_daily_roundups WHERE id = ?', [initial.id]));
     assert.deepEqual(JSON.parse(required(emptySnapshot).snapshot).timed, []);
+    assert.deepEqual(JSON.parse(required(emptySnapshot).snapshot).upcoming, []);
+  } finally {
+    await db.onApplicationShutdown();
+  }
+});
+
+test('daily roundup captures next three Pacific days in upcoming, enforces filters, and stays backward compatible', async t => {
+  const springNow = Date.parse('2027-03-13T16:00:00Z'); // 08:00 PST on 2027-03-13 (day before Spring Forward)
+  const springEnd = Date.parse('2027-03-14T08:00:00Z'); // 00:00 PST on 2027-03-14 (Spring Forward day)
+  const springDay3Late = Date.parse('2027-03-17T06:59:59Z'); // 23:59:59 PDT on 2027-03-16 (day +3)
+  const springDay4Midnight = Date.parse('2027-03-17T07:00:00Z'); // 00:00 PDT on 2027-03-17 (day +4, excluded)
+  t.mock.timers.enable({ apis: ['Date'], now: springNow - 1000 });
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const peer = required((await register(call, await invite(call, admin), 'upcoming-peer')).cookie);
+  const crew = '/chat/crew/messages';
+  const headers = { 'X-Chat-Daily-Roundups': '1' };
+  const fetchRoundups = async (cookie: Session, includeProposals = false) => {
+    const result = await call(crew, {
+      cookie,
+      headers: { ...headers, ...(includeProposals && { 'X-Chat-Roundup-Proposals': '1' }) },
+    });
+    assert.equal(result.status, 200);
+    return result.data.filter(row => row.kind === 'daily-roundup');
+  };
+  const db = await openDatabase(path);
+  try {
+    const insertMeetup = (title: string, start: number | null, proposed: number | null = null, spot = 'Cafe') =>
+      db.run(sql => sql.query(`
+        INSERT INTO meetups(title, organizer_id, start_date, end_date, duration_minutes, confirmed_start, proposed_start, meeting_spot)
+        VALUES (?, 1, '2027-03-13', '2027-03-13', 60, ?, ?, ?)
+      `, [title, start, proposed, spot]));
+    // 4+ meetups today: 4th must NOT spill over into upcoming.
+    await insertMeetup('Today 1', springNow + 60 * minute);
+    await insertMeetup('Today 2', springNow + 120 * minute);
+    await insertMeetup('Today 3', springNow + 180 * minute);
+    await insertMeetup('Today 4 overflow', springNow + 240 * minute);
+    // Upcoming window [springEnd, springDay4Midnight)
+    await insertMeetup('Tomorrow proposed', null, springEnd); // exact midnight tomorrow (included)
+    await db.run(sql => sql.query(`
+      INSERT INTO spontaneous_invitations(organizer_id, client_id, title, location, starts_at, created_at)
+      VALUES (1, 'upcoming-invite', 'Tomorrow quick invite', 'Park', ?, ?)
+    `, [springEnd + minute, springNow - minute]));
+    const [{ expires_at: inviteExpiry }] = await db.run(sql => sql.query<{ expires_at: number }[]>(
+      "SELECT expires_at FROM spontaneous_invitations WHERE client_id = 'upcoming-invite'"));
+    await insertMeetup('Tomorrow confirmed', springEnd + 2 * minute, null, 'Bakery');
+    await insertMeetup('Day 3 late', springDay3Late, null, 'Library');
+    await insertMeetup('Day 3 late second', springDay3Late + 500, null, 'Studio');
+    await insertMeetup('Day 4 midnight excluded', springDay4Midnight, null, 'Museum');
+
+    t.mock.timers.setTime(springNow);
+    await call.chatNotices.postDailyRoundup(springNow);
+
+    // 3-item cap + X-Chat-Roundup-Proposals + blockedPair backfill
+    const [withProposals] = await fetchRoundups(peer, true);
+    assert.deepEqual(withProposals.timed.map(r => r.title), ['Today 1', 'Today 2', 'Today 3']);
+    assert.deepEqual(withProposals.upcoming?.map(r => [r.title, r.kind]), [
+      ['Tomorrow proposed', 'proposed-meetup'],
+      ['Tomorrow quick invite', 'quick-invite'],
+      ['Tomorrow confirmed', 'meetup'],
+    ]);
+    assert.equal(withProposals.refreshAt, Math.min(springEnd, inviteExpiry));
+
+    const [withoutProposals] = await fetchRoundups(peer, false);
+    assert.deepEqual(withoutProposals.upcoming?.map(r => r.title), [
+      'Tomorrow quick invite',
+      'Tomorrow confirmed',
+      'Day 3 late',
+    ]);
+
+    assert.equal((await call('/me/blocks/1', { method: 'PUT', cookie: peer, body: { ownerId: 2 } })).status, 204);
+    const [blockedView] = await fetchRoundups(peer, false);
+    assert.deepEqual(blockedView.upcoming?.map(r => r.title), [
+      'Tomorrow confirmed',
+      'Day 3 late',
+      'Day 3 late second',
+    ]);
+    assert.equal((await call('/me/blocks/1', { method: 'DELETE', cookie: peer, body: { ownerId: 2 } })).status, 204);
+
+    // Snapshot immutability after publication
+    await db.run(async sql => {
+      await sql.query("UPDATE meetups SET title = 'Renamed tomorrow', meeting_spot = 'New Spot' WHERE title = 'Tomorrow confirmed'");
+      await sql.query("UPDATE members SET display_name = 'New Admin Name' WHERE id = 1");
+    });
+    const [immutableView] = await fetchRoundups(peer, false);
+    assert.equal(immutableView.upcoming?.[1]?.title, 'Tomorrow confirmed');
+    assert.equal(immutableView.upcoming?.[1]?.location, 'Bakery');
+    assert.equal(immutableView.upcoming?.[1]?.organizer, 'crew-admin');
+
+    // Omission on past cards (today: false)
+    t.mock.timers.setTime(springEnd);
+    const [pastView] = await fetchRoundups(peer, false);
+    assert.equal(pastView.today, false);
+    assert.equal(pastView.refreshAt, null);
+    assert.equal('upcoming' in pastView, false);
+
+    // Trigger scrubbing on hard-deleted quick invite
+    await db.run(sql => sql.query("DELETE FROM spontaneous_invitations WHERE client_id = 'upcoming-invite'"));
+    const [afterDeleteRow] = await db.run(sql => sql.query<{ snapshot: string }[]>(
+      'SELECT snapshot FROM chat_daily_roundups WHERE id = ?', [withProposals.id]));
+    assert.deepEqual(
+      JSON.parse(required(afterDeleteRow).snapshot).upcoming.map((e: { title: string }) => e.title),
+      ['Tomorrow proposed', 'Tomorrow confirmed', 'Day 3 late', 'Day 3 late second'],
+    );
+
+    // Fall Back DST transition (2027-11-06 -> 2027-11-07 Fall Back, day +4 is 2027-11-10T08:00:00Z)
+    const fallNow = Date.parse('2027-11-06T15:00:00Z'); // 08:00 PDT on 2027-11-06
+    const fallEnd = Date.parse('2027-11-07T07:00:00Z'); // 00:00 PDT on 2027-11-07 (Fall Back day)
+    const fallDay3Late = Date.parse('2027-11-10T07:59:59Z'); // 23:59:59 PST on 2027-11-09 (day +3)
+    const fallDay4Midnight = Date.parse('2027-11-10T08:00:00Z'); // 00:00 PST on 2027-11-10 (day +4, excluded)
+    await insertMeetup('Fall tomorrow midnight', fallEnd);
+    await insertMeetup('Fall day 3 late', fallDay3Late);
+    await insertMeetup('Fall day 4 midnight excluded', fallDay4Midnight);
+    t.mock.timers.setTime(fallNow);
+    const fallPeer = required((await call('/auth/login', {
+      method: 'POST', body: { username: 'upcoming-peer', password: peerPassword },
+    })).cookie);
+    await call.chatNotices.postDailyRoundup(fallNow);
+    const fallRoundup = required((await fetchRoundups(fallPeer, false)).find(r => r.date === '2027-11-06'));
+    assert.deepEqual(fallRoundup.upcoming?.map(r => r.title), ['Fall tomorrow midnight', 'Fall day 3 late']);
+
+    // Backward compatibility: snapshot without upcoming key, and legacy snapshot IS NULL
+    await db.run(async sql => {
+      await sql.query("UPDATE chat_daily_roundups SET snapshot = '{\"timed\":[],\"idea\":null}' WHERE id = ?", [fallRoundup.id]);
+      await sql.query(`INSERT INTO chat_daily_roundups(id, roundup_date, created_at, timed_sources, edition, snapshot)
+        VALUES (99, '2027-11-05', ?, '[]', 'morning', NULL)`, [fallNow - day]);
+    });
+    const compatRoundups = await fetchRoundups(fallPeer, false);
+    const compatNoUpcomingKey = required(compatRoundups.find(r => r.id === fallRoundup.id));
+    const compatLegacyNull = required(compatRoundups.find(r => r.id === 99));
+    assert.equal('upcoming' in compatNoUpcomingKey, false);
+    assert.equal('upcoming' in compatLegacyNull, false);
   } finally {
     await db.onApplicationShutdown();
   }
@@ -4474,7 +4615,8 @@ test('upgrading chat and released databases applies only their missing migration
   const beforeRoundupEditions = [...beforeLazySeries, 'LazyMeetupSeries1760000000046'];
   const beforeRoundupSnapshots = [...beforeRoundupEditions, 'ChatRoundupEditions1760000000047'];
   const beforeHomeChanges = [...beforeRoundupSnapshots, 'ChatRoundupSnapshots1760000000048'];
-  const current = [...beforeHomeChanges, 'HomeMeetupChangeDetails1760000000049'];
+  const beforeRoundupUpcoming = [...beforeHomeChanges, 'HomeMeetupChangeDetails1760000000049'];
+  const current = [...beforeRoundupUpcoming, 'ChatRoundupUpcoming1760000000050'];
   const migrations = Object.values(migrationTypes);
   for (const [caseIndex, applied] of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -4491,7 +4633,7 @@ test('upgrading chat and released databases applies only their missing migration
     [...quickInviteWelcomeRelease, chatQuickInvites], preVirtualQuickInvites, masterBeforeDailyTips, masterHead,
     photoPreview, photoReportsPreview, integratedPreview, welcomePhotoPreview, featureRelease, featureHead, mergedBeforePhotoCards, photoHead,
     beforeLocationAddress, beforeQuickInviteAddress, beforeGoogleIdentity, googlePreview, beforeSeriesFrequency, beforeDailyRoundups,
-    beforeLazySeries, beforeRoundupEditions, beforeRoundupSnapshots, beforeHomeChanges, current, [...activityRelease, legacyReminders]].entries()) {
+    beforeLazySeries, beforeRoundupEditions, beforeRoundupSnapshots, beforeHomeChanges, beforeRoundupUpcoming, current, [...activityRelease, legacyReminders]].entries()) {
     const missing = current.filter(name => !applied.includes(name));
     const hasDailyTips = applied.includes(dailyTips);
     const hasDailyRoundups = applied.includes(dailyRoundups);
@@ -4745,6 +4887,23 @@ test('upgrading chat and released databases applies only their missing migration
         assert.deepEqual(await rollback.query(`INSERT INTO chat_daily_roundups(id, roundup_date, created_at, timed_sources)
           VALUES (6, '2026-12-06', 1796572800000, '[]') ON CONFLICT(roundup_date) DO NOTHING RETURNING id`), []);
         assert.deepEqual(await rollback.query("SELECT seq FROM sqlite_sequence WHERE name = 'chat_messages'"), [{ seq: 5 }]);
+      } finally {
+        await rollback.destroy();
+      }
+    }
+    if (applied === beforeRoundupUpcoming) {
+      const rollback = await new DataSource({ type: 'better-sqlite3', database, migrations }).initialize();
+      try {
+        const triggers = await rollback.query<{ name: string }[]>(
+          "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'chat_roundup_remove_upcoming_%' ORDER BY name");
+        assert.deepEqual(triggers.map(t => t.name), [
+          'chat_roundup_remove_upcoming_meetups',
+          'chat_roundup_remove_upcoming_spontaneous_invitations',
+        ]);
+        await undoMigrationsFrom(rollback, 1760000000050);
+        const remaining = await rollback.query<{ name: string }[]>(
+          "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'chat_roundup_remove_upcoming_%'");
+        assert.deepEqual(remaining, []);
       } finally {
         await rollback.destroy();
       }
