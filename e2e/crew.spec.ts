@@ -2537,6 +2537,114 @@ app('daily roundup links empty groups to creation forms and keeps older history 
   await expect(history.getByText('Earlier member joined the crew.')).toBeVisible();
 });
 
+app('daily roundup shows compact upcoming meetups only on today cards and softens empty-today copy', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const upcoming = [
+    { kind: 'quick-invite', id: 201, title: 'Morning walk', start: Date.parse('2027-03-15T16:30:00Z'), location: 'Park', organizer: 'Alex' },
+    { kind: 'proposed-meetup', id: 202, title: 'Midday check-in', start: Date.parse('2027-03-16T18:00:00Z'), location: 'Video call', organizer: 'Morgan' },
+    { kind: 'meetup', id: 203, title: 'Midweek dinner', start: Date.parse('2027-03-18T02:00:00Z'), location: null, organizer: 'Jordan' },
+  ];
+  const pastSnapshot = {
+    kind: 'daily-roundup', id: 10, createdAt: Date.parse('2027-03-13T15:00:00Z'),
+    date: '2027-03-13', today: false, timed: [], upcoming, idea: null, refreshAt: null, snapshot: true,
+  };
+  let scenario: 'empty-today-with-upcoming' | 'timed-and-upcoming' | 'empty-today-no-upcoming' = 'empty-today-with-upcoming';
+  await page.route(url => url.pathname === '/api/chat/crew/messages', route => {
+    const { searchParams } = new URL(route.request().url());
+    if (searchParams.has('after') || searchParams.has('before')) return route.fulfill({ json: [] });
+    const todayCard = {
+      kind: 'daily-roundup', id: 11, createdAt: Date.parse('2027-03-14T15:00:00Z'),
+      date: '2027-03-14', today: true,
+      timed: scenario === 'timed-and-upcoming'
+        ? [{ kind: 'meetup', id: 199, title: 'Today coffee', start: Date.parse('2027-03-14T17:00:00Z'), location: 'Cafe', organizer: 'Casey' }]
+        : [],
+      upcoming: scenario === 'empty-today-no-upcoming' ? [] : upcoming,
+      idea: { id: 301, title: 'Weekend hike', interestCount: 4, needsOrganizer: true },
+      refreshAt: null, snapshot: true,
+    };
+    return route.fulfill({ json: [pastSnapshot, todayCard] });
+  });
+
+  await page.goto(`${origin}/chat`);
+
+  const pastCard = page.getByRole('article', { name: 'Crew roundup for Saturday, March 13' });
+  await expect(pastCard).toBeVisible();
+  await expect(pastCard.getByRole('region', { name: 'Plans that day' })
+    .getByText('No plans in this roundup.', { exact: true })).toBeVisible();
+  await expect(pastCard.getByRole('region', { name: 'Upcoming meetups' })).toHaveCount(0);
+
+  const todayCard = page.getByRole('article', { name: 'Crew roundup for Sunday, March 14' });
+  await expect(todayCard).toBeVisible();
+  const happeningToday = todayCard.getByRole('region', { name: 'Happening today' });
+  const upcomingRegion = todayCard.getByRole('region', { name: 'Upcoming meetups' });
+  const ideasRegion = todayCard.getByRole('region', { name: 'Activity ideas' });
+
+  await expect(happeningToday.getByText('Nothing planned for today.', { exact: true })).toBeVisible();
+  await expect(happeningToday.getByText('Times in Pacific')).toHaveCount(0);
+  await expect(upcomingRegion).toBeVisible();
+  await expect(upcomingRegion.getByText('Times in Pacific', { exact: true })).toBeVisible();
+
+  const sectionOrder = await todayCard.locator('section').evaluateAll(nodes =>
+    nodes.map(node => node.getAttribute('aria-label')));
+  expect(sectionOrder).toEqual(['Happening today', 'Upcoming meetups', 'Activity ideas']);
+
+  const quickRow = upcomingRegion.getByRole('link', { name: /Morning walk/ });
+  await expect(quickRow).toHaveAttribute('href', '/meetups/anyone-free/201');
+  await expect(quickRow).toContainText('Tomorrow');
+  await expect(quickRow).toContainText('Mar 15');
+  await expect(quickRow).toContainText('Quick invite');
+  await expect(quickRow).toContainText('9:30 AM · Park');
+  await expect(quickRow).not.toContainText('Alex');
+
+  const proposedRow = upcomingRegion.getByRole('link', { name: /Midday check-in/ });
+  await expect(proposedRow).toHaveAttribute('href', '/meetups/202');
+  await expect(proposedRow).toContainText('Tue');
+  await expect(proposedRow).toContainText('Mar 16');
+  await expect(proposedRow).toContainText('Proposed meetup');
+  await expect(proposedRow).toContainText('11:00 AM · Video call');
+  await expect(proposedRow).not.toContainText('Morgan');
+
+  const confirmedRow = upcomingRegion.getByRole('link', { name: /Midweek dinner/ });
+  await expect(confirmedRow).toHaveAttribute('href', '/meetups/203');
+  await expect(confirmedRow).toContainText('Wed');
+  await expect(confirmedRow).toContainText('Mar 17');
+  await expect(confirmedRow).toContainText('Confirmed meetup');
+  await expect(confirmedRow.locator('.chat-roundup-meta')).toHaveText('7:00 PM');
+  await expect(confirmedRow).not.toContainText('·');
+  await expect(confirmedRow).not.toContainText('Jordan');
+
+  for (const row of [quickRow, proposedRow, confirmedRow]) {
+    expect((await controlSize(row)).height).toBeGreaterThanOrEqual(44);
+  }
+
+  await page.setViewportSize({ width: 320, height: 700 });
+  const overflow = await todayCard.evaluate(node => node.scrollWidth > node.clientWidth);
+  expect(overflow).toBe(false);
+  for (const row of [quickRow, proposedRow, confirmedRow]) {
+    expect((await controlSize(row)).height).toBeGreaterThanOrEqual(44);
+  }
+
+  await quickRow.click();
+  await expect(page).toHaveURL(`${origin}/meetups/anyone-free/201`);
+
+  await page.goto(`${origin}/chat`);
+  await todayCard.getByRole('link', { name: /Midday check-in/ }).click();
+  await expect(page).toHaveURL(`${origin}/meetups/202`);
+
+  scenario = 'timed-and-upcoming';
+  await page.goto(`${origin}/chat`);
+  await expect(happeningToday.getByText('Times in Pacific', { exact: true })).toBeVisible();
+  await expect(upcomingRegion).toBeVisible();
+  await expect(upcomingRegion.getByText('Times in Pacific')).toHaveCount(0);
+
+  scenario = 'empty-today-no-upcoming';
+  await page.goto(`${origin}/chat`);
+  await expect(happeningToday.getByText('No plans in this roundup.', { exact: true })).toBeVisible();
+  await expect(upcomingRegion).toHaveCount(0);
+  await expect(ideasRegion).toBeVisible();
+});
+
 app('mobile chat keeps only New Message pinned beside scrolling conversations', async ({ app, context, appBrowser }) => {
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
