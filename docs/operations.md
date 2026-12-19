@@ -206,7 +206,7 @@ npm run test:e2e
 
 Playwright runs with two workers. Each test gets its own temporary database and server. Use `npm run test:e2e -- --workers=1` for a serial run. The suite exercises invite redemption, phone and area privacy, overlapping availability, meetup proposals and RSVP editing, and confirmation. It restarts the production server and checks the saved session, profile, and confirmed meetup. The virtual meetup browser check uses a mocked join response. The API suite mocks Daily room and token requests and needs no provider credentials. CI runs the suite against the extracted Node.js 24 release archive and installs Playwright's Chromium headless shell using the browser libraries already on the Ubuntu 24.04 runner.
 
-Pull requests that change only files listed in `scripts/docs-only.mjs` still validate commit subjects and report the aggregate CI check. CI runs unit and release tests for other changes and for every push to `master`, including documentation changes that update the embedded version and changelog.
+CI also runs `npm run upshot -- plans check` to validate the planning index and plans in `docs/plans/`; the pinned Upshot command needs Node.js 24 and network access to GitHub. Pull requests that change only files listed in `scripts/docs-only.mjs`, including the planning index and plans, still validate commit subjects and report the aggregate CI check. CI runs unit and release tests for other changes and for every push to `master`, including documentation changes that update the embedded version and changelog.
 
 See the [GCE deployment runbook](../deploy/gce/README.md) for production setup and operations.
 
