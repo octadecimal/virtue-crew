@@ -31,3 +31,39 @@ verification-only changes do not require renewed CI approval.
 Merge still requires hands-on testing and explicit merge approval; implementation
 approval alone does not authorize merge or deployment. Honor explicit plan-only,
 local-only, no-push, and no-PR instructions.
+
+# Commands
+
+- Node.js 24 (npm 11). Install with `npm ci`.
+- Fast checks before each push: `npm test` (tooling and e2e type checks, root
+  script tests, server and client unit tests) and `npm run build`.
+- Full local checks before a pull request is ready: the fast checks plus
+  `npm run test:e2e` (Playwright; run `npx playwright install chromium` once).
+  Run the browser journeys in `e2e/` that cover the changed feature; CI runs
+  the full suite against the release archive.
+- Preview: follow [Run locally](README.md#run-locally) with a disposable
+  `DB_PATH`, and [Load the demo crew](docs/operations.md#load-the-demo-crew)
+  when a slice needs seeded data.
+
+# Branches and pull requests
+
+- Read the default branch from the remote. Merge pull requests with
+  `gh pr merge --merge`; never bypass branch protection.
+- Branch protection requires `Semantic commits`. Treat the aggregate
+  `Native build, tests, and restart` job as the overall result: it passes only
+  when the plan check passes and the unit and release jobs pass, or are
+  skipped for a docs-only pull request (`scripts/docs-only.mjs`).
+- Every commit subject uses Conventional Commits (`type(scope)!: description`).
+- Files that often conflict between parallel slices: `server/src/migration.ts`
+  and `server/src/database.ts` (migration registry and timestamps),
+  `server/test/api.test.cts`, `client/src/styles.css`, and `e2e/crew.spec.ts`.
+- Member-facing slices include tests at the right level and update
+  `docs/operations.md` when user or operator behavior changes.
+
+# Plans
+
+Start with [the planning index](docs/plans.md), then read only the plans the
+task needs. Plans live in `docs/plans/`, one file per plan, in Upshot's plan
+format. Check and query them with `npm run upshot -- plans check`,
+`npm run upshot -- plans status`, and `npm run upshot -- plans ready`. The
+`upshot` script in `package.json` holds the one pinned Upshot commit.
