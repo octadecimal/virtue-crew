@@ -66,6 +66,19 @@ test('classifies only allowlisted documentation changes in the release tree', (t
   const deleted = commit('delete runtime asset');
   expectDocsOnly(mixed, deleted, false);
 
+  git('switch', 'master');
+  const beforePlans = git('rev-parse', 'HEAD');
+  writeFileSync(join(cwd, 'docs', 'plans.md'), 'Planning index');
+  mkdirSync(join(cwd, 'docs', 'plans', 'mockups', 'search'), { recursive: true });
+  writeFileSync(join(cwd, 'docs', 'plans', 'search.md'), 'Plan');
+  writeFileSync(join(cwd, 'docs', 'plans', 'mockups', 'search', '2.html'), 'Mockup');
+  const plans = commit('add planning index, plan, and mockup');
+  expectDocsOnly(beforePlans, plans, true);
+
+  writeFileSync(join(cwd, 'docs', 'plansx.md'), 'Not a plan');
+  const lookalike = commit('add file beside the planning paths');
+  expectDocsOnly(plans, lookalike, false);
+
   const invalid = classify('a'.repeat(40), deleted);
   assert.notEqual(invalid.status, 0);
   assert.equal(invalid.stdout, '');

@@ -15,4 +15,5 @@ const docs = new Set([
 const changes = execFileSync('git', ['diff', '--no-renames', '--name-only', '-z', base, merge, '--'], { encoding: 'utf8' });
 const paths = changes.split('\0');
 const terminated = paths.pop() === '';
-console.log(terminated && paths.length > 0 && paths.every(path => docs.has(path)));
+const isDocs = path => docs.has(path) || path === 'docs/plans.md' || path.startsWith('docs/plans/');
+console.log(terminated && paths.length > 0 && paths.every(isDocs));
