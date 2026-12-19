@@ -10,8 +10,8 @@ type RoundupIdea = { id: number; title: string; interestCount: number; needsOrga
 export type RoundupEdition = 'morning' | 'afternoon';
 type RoundupMarker = { id: number; createdAt: number; date: string; edition?: 'afternoon' };
 export type DailyRoundup = RoundupMarker & {
-  kind: 'daily-roundup'; today: boolean; timed: RoundupEntry[]; idea: RoundupIdea | null; refreshAt: number | null;
-  snapshot?: true;
+  kind: 'daily-roundup'; today: boolean; timed: RoundupEntry[]; upcoming?: RoundupEntry[];
+  idea: RoundupIdea | null; refreshAt: number | null; snapshot?: true;
 };
 
 const meetupEntry = `
@@ -32,6 +32,7 @@ const ideaDetails = `
 export async function recordDailyRoundup(db: EntityManager, now: number, edition: RoundupEdition) {
   const date = zonedDate(now, legacyTimeZone);
   const end = zonedTime(date + day, legacyTimeZone);
+  const upcomingEnd = zonedTime(date + 4 * day, legacyTimeZone);
   return db.transaction(async tx => {
     await tx.query(`INSERT INTO sqlite_sequence(name, seq) SELECT 'chat_messages', 0
       WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'chat_messages')`);
@@ -43,6 +44,14 @@ export async function recordDailyRoundup(db: EntityManager, now: number, edition
       WHERE organizer.active = 1 AND i.canceled_at IS NULL AND i.expires_at > ? AND i.starts_at > ? AND i.starts_at < ?
       ORDER BY start, kind, id
     `, [now, end, now, now, end]);
+    const upcoming = await tx.query<RoundupEntry[]>(`
+      SELECT ${meetupEntry} FROM meetups m JOIN members organizer ON organizer.id = m.organizer_id
+      WHERE COALESCE(m.confirmed_start, m.proposed_start) >= ? AND COALESCE(m.confirmed_start, m.proposed_start) < ?
+      UNION ALL
+      SELECT ${quickInviteEntry} FROM spontaneous_invitations i JOIN members organizer ON organizer.id = i.organizer_id
+      WHERE organizer.active = 1 AND i.canceled_at IS NULL AND i.expires_at > ? AND i.starts_at >= ? AND i.starts_at < ?
+      ORDER BY start, kind, id
+    `, [end, upcomingEnd, now, end, upcomingEnd]);
     const [idea] = await tx.query<(Omit<RoundupIdea, 'needsOrganizer'> & { needsOrganizer: number })[]>(`
       WITH eligible AS (
         SELECT id, ROW_NUMBER() OVER (ORDER BY id) AS position, COUNT(*) OVER () AS total
@@ -56,7 +65,7 @@ export async function recordDailyRoundup(db: EntityManager, now: number, edition
       SELECT seq + 1, ?, ?, ?, ?, ?, ? FROM sqlite_sequence WHERE name = 'chat_messages'
       ON CONFLICT(roundup_date, edition) DO NOTHING RETURNING id
     `, [new Date(date).toISOString().slice(0, 10), now, JSON.stringify(timedSources), idea?.id ?? null,
-      edition, JSON.stringify({ timed, idea: idea ?? null })]);
+      edition, JSON.stringify({ timed, upcoming, idea: idea ?? null })]);
     if (rows.length) await tx.query("UPDATE sqlite_sequence SET seq = seq + 1 WHERE name = 'chat_messages'");
     return rows.length > 0;
   });
@@ -67,23 +76,34 @@ export async function dailyRoundups(db: EntityManager, markers: RoundupMarker[],
   const ids = markers.map(marker => marker.id);
   const params = ids.map(() => '?').join(', ');
   const todayDate = zonedDate(now, legacyTimeZone);
+  const todayIso = new Date(todayDate).toISOString().slice(0, 10);
   const end = zonedTime(todayDate + day, legacyTimeZone);
-  const timed = await db.query<(RoundupEntry & { roundupId: number; inviteExpiresAt: number | null })[]>(`
+  const entries = await db.query<(RoundupEntry & {
+    roundupId: number; section: 'timed' | 'upcoming'; inviteExpiresAt: number | null;
+  })[]>(`
     WITH roundups AS (
       SELECT * FROM chat_daily_roundups WHERE id IN (${params})
     ), captured AS (
-      SELECT r.id AS roundupId, json_extract(entry.value, '$.kind') AS kind, json_extract(entry.value, '$.id') AS id,
+      SELECT r.id AS roundupId, 'timed' AS section,
+        json_extract(entry.value, '$.kind') AS kind, json_extract(entry.value, '$.id') AS id,
         json_extract(entry.value, '$.title') AS title, json_extract(entry.value, '$.start') AS start,
         json_extract(entry.value, '$.location') AS location, json_extract(entry.value, '$.organizer') AS organizer
       FROM roundups r, json_each(r.snapshot, '$.timed') entry
+      UNION ALL
+      SELECT r.id AS roundupId, 'upcoming' AS section,
+        json_extract(entry.value, '$.kind') AS kind, json_extract(entry.value, '$.id') AS id,
+        json_extract(entry.value, '$.title') AS title, json_extract(entry.value, '$.start') AS start,
+        json_extract(entry.value, '$.location') AS location, json_extract(entry.value, '$.organizer') AS organizer
+      FROM roundups r, json_each(r.snapshot, '$.upcoming') entry
+      WHERE r.roundup_date = ?
     )
-    SELECT r.id AS roundupId, ${meetupEntry}, NULL AS inviteExpiresAt
+    SELECT r.id AS roundupId, 'timed' AS section, ${meetupEntry}, NULL AS inviteExpiresAt
     FROM roundups r JOIN meetups m ON COALESCE(m.confirmed_start, m.proposed_start) > ?
       AND COALESCE(m.confirmed_start, m.proposed_start) < ?
     JOIN members organizer ON organizer.id = m.organizer_id WHERE r.snapshot IS NULL AND r.roundup_date = ?
       AND (m.confirmed_start IS NOT NULL OR ?)
     UNION ALL
-    SELECT r.id, ${quickInviteEntry}, NULL
+    SELECT r.id, 'timed', ${quickInviteEntry}, NULL
     FROM roundups r, json_each(r.timed_sources) source
     JOIN spontaneous_invitations i ON json_extract(source.value, '$[0]') = 'quick-invite' AND i.id = json_extract(source.value, '$[1]')
     JOIN members organizer ON organizer.id = i.organizer_id AND organizer.active = 1
@@ -97,7 +117,7 @@ export async function dailyRoundups(db: EntityManager, markers: RoundupMarker[],
     JOIN members organizer ON organizer.id = i.organizer_id AND organizer.active = 1
     WHERE c.kind = 'quick-invite' AND i.canceled_at IS NULL AND NOT ${blockedPair('i.organizer_id', '?')}
     ORDER BY start, kind, id
-  `, [...ids, now, end, new Date(todayDate).toISOString().slice(0, 10), Number(includeProposals),
+  `, [...ids, todayIso, now, end, todayIso, Number(includeProposals),
     now, now, viewerId, viewerId, Number(includeProposals), viewerId, viewerId]);
   const ideas = await db.query<{
     roundupId: number; hasSnapshot: number; capturedIdea: string | null; id: number | null; title: string;
@@ -128,12 +148,21 @@ export async function dailyRoundups(db: EntityManager, markers: RoundupMarker[],
     };
     return [marker.id, roundup];
   }));
-  for (const { roundupId, inviteExpiresAt, ...entry } of timed) {
+  for (const { roundupId, section, inviteExpiresAt, ...entry } of entries) {
     const roundup = result.get(roundupId);
-    if (!roundup || roundup.timed.length >= 3 || zonedDate(entry.start, legacyTimeZone) !== Date.parse(roundup.date)) continue;
+    if (!roundup) continue;
+    const roundupDate = Date.parse(roundup.date);
+    const entryDate = zonedDate(entry.start, legacyTimeZone);
+    if (section === 'timed') {
+      if (roundup.timed.length >= 3 || entryDate !== roundupDate) continue;
+    } else if (!roundup.today || (roundup.upcoming?.length ?? 0) >= 3 || entryDate <= roundupDate || entryDate >= roundupDate + 4 * day) {
+      continue;
+    }
     // Archived quick invites keep their title and time but no longer expose the location or organizer.
     const archived = inviteExpiresAt !== null && inviteExpiresAt <= now;
-    roundup.timed.push(archived ? { ...entry, location: null, organizer: '' } : entry);
+    const item = archived ? { ...entry, location: null, organizer: '' } : entry;
+    if (section === 'timed') roundup.timed.push(item);
+    else (roundup.upcoming ??= []).push(item);
     const next = roundup.snapshot ? archived ? null : inviteExpiresAt : entry.start;
     if (next !== null) roundup.refreshAt = Math.min(roundup.refreshAt ?? Infinity, next);
   }

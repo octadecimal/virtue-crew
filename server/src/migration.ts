@@ -1,5 +1,30 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 
+export class ChatRoundupUpcoming1760000000050 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    for (const [table, kinds] of [
+      ['meetups', "'meetup', 'proposed-meetup'"],
+      ['spontaneous_invitations', "'quick-invite'"],
+    ]) {
+      const source = `json_extract(entry.value, '$.kind') IN (${kinds}) AND json_extract(entry.value, '$.id') = OLD.id`;
+      await db.query(`
+        CREATE TRIGGER chat_roundup_remove_upcoming_${table} AFTER DELETE ON ${table}
+        BEGIN
+          UPDATE chat_daily_roundups SET snapshot = json_set(snapshot, '$.upcoming', json((
+            SELECT json_group_array(json(entry.value)) FROM json_each(snapshot, '$.upcoming') entry WHERE NOT (${source})
+          )))
+          WHERE EXISTS (SELECT 1 FROM json_each(snapshot, '$.upcoming') entry WHERE ${source});
+        END
+      `);
+    }
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TRIGGER chat_roundup_remove_upcoming_spontaneous_invitations');
+    await db.query('DROP TRIGGER chat_roundup_remove_upcoming_meetups');
+  }
+}
+
 export class ChatRoundupSnapshots1760000000048 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query('ALTER TABLE chat_daily_roundups ADD COLUMN snapshot TEXT');

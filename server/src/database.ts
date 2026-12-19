@@ -31,6 +31,7 @@ import {
   ChatDailyTips1760000000041, MeetupLocationAddress1760000000042, QuickInviteLocationAddress1760000000043, MemberGoogleIdentity1760000000043,
   MeetupSeriesFrequency1760000000044, ChatDailyRoundups1760000000045, LazyMeetupSeries1760000000046,
   ChatRoundupEditions1760000000047, ChatRoundupSnapshots1760000000048, HomeMeetupChangeDetails1760000000049,
+  ChatRoundupUpcoming1760000000050,
 } from './migration';
 import { pruneHomeMeetupChanges } from './home-meetup-changes';
 import { provisionRootAdmin, type RootCredential } from './root-admin';
@@ -115,6 +116,7 @@ export async function openDatabase(path = process.env.DB_PATH || resolve(__dirna
       ChatDailyTips1760000000041, MeetupLocationAddress1760000000042, QuickInviteLocationAddress1760000000043, MemberGoogleIdentity1760000000043,
       MeetupSeriesFrequency1760000000044, ChatDailyRoundups1760000000045, LazyMeetupSeries1760000000046,
       ChatRoundupEditions1760000000047, ChatRoundupSnapshots1760000000048, HomeMeetupChangeDetails1760000000049,
+      ChatRoundupUpcoming1760000000050,
     ],
     migrationsRun: true,
   });
