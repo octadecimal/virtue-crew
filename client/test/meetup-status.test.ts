@@ -15,6 +15,7 @@ const meetup = (values: Partial<MeetupStatusSource> = {}): MeetupStatusSource =>
   meetupType: 'inPerson', confirmedStart: null, proposedStart: null, rsvp: null, ...values,
 });
 const label = (values: Partial<MeetupStatusSource>, at = now) => meetupStatusChip(meetup(values), at, viewer).label;
+const tone = (values: Partial<MeetupStatusSource>) => meetupStatusChip(meetup(values), now, viewer).tone;
 const underWay = '2026-12-29T19:30:00Z';
 const ahead = '2027-01-02T18:00:00Z';
 
@@ -46,6 +47,19 @@ test('a meetup with a time says where the viewer stands', () => {
   assert.equal(label({ proposedStart: ahead, rsvp: 'yes' }), 'Going');
   assert.equal(label({ proposedStart: ahead, rsvp: 'maybe' }), 'Maybe');
   assert.equal(label({ confirmedStart: ahead, rsvp: 'no' }), 'Can’t make it');
+});
+
+test('the chip’s tone marks what needs the viewer, what they are part of, and what waits', () => {
+  assert.equal(tone({ organizerId: viewer }), 'need');
+  assert.equal(tone({ proposedStart: ahead }), 'need');
+  assert.equal(tone({ confirmedStart: underWay }), 'go');
+  assert.equal(tone({ proposedStart: ahead, rsvp: 'yes' }), 'go');
+  assert.equal(tone({ proposedStart: ahead, rsvp: 'maybe' }), 'go');
+  assert.equal(tone({ proposedStart: ahead, rsvp: 'no' }), 'wait');
+  assert.equal(tone({ proposedStart: underWay }), 'wait');
+  assert.equal(tone({ freeTimeCounted: true }), 'wait');
+  assert.equal(tone({ freeTimeCounted: false }), 'wait');
+  assert.equal(tone({ confirmedStart: '2026-12-28T18:00:00Z' }), 'wait');
 });
 
 test('a meetup dated in another time zone expires by its own calendar', () => {
@@ -81,6 +95,13 @@ test('This Week covers seven days counting today, and Later the rest', () => {
     [running, on('2026-12-29'), on('2027-01-04'), lastDayLate, on('2027-01-05'), nextDayEarly], now, zone);
   assert.deepEqual(thisWeek, [running, on('2026-12-29'), on('2027-01-04'), lastDayLate]);
   assert.deepEqual(later, [on('2027-01-05'), nextDayEarly]);
+});
+
+test('one meetup can fall in This Week for one viewer and Later for another', () => {
+  // January 4 at 11:30 PM in Los Angeles is January 5 in New York.
+  const edge = meetup({ confirmedStart: '2027-01-05T07:30:00Z' });
+  assert.deepEqual(groupMeetupsByWeek([edge], now, zone), { thisWeek: [edge], later: [] });
+  assert.deepEqual(groupMeetupsByWeek([edge], now, 'America/New_York'), { thisWeek: [], later: [edge] });
 });
 
 test('a meetup under way across midnight stays in This Week on the day it started', () => {

@@ -7111,6 +7111,57 @@ test('freeTimeCounted tells only the viewer whether their free time is in the re
   assert.equal('freeTimeCounted' in (await call(`/meetups/${timed}`, { cookie: admin })).data, false);
 });
 
+test('freeTimeCounted covers every planned date, home time zones, and a clock-change day', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-31T18:00:00.000Z') });
+  const { call, admin } = await fixture(t);
+  const join = async (username: string, homeTimeZone?: string) => (await call('/auth/register', { method: 'POST', body: {
+    token: await invite(call, admin), username, password: peerPassword, termsVersion, ...(homeTimeZone && { homeTimeZone }),
+  } })).cookie;
+  const save = async (cookie: Session, windows: readonly UtcWindow[], rules: object[] = []) => assert.equal(
+    (await call('/me/availability', { method: 'PUT', cookie, body: { windows, weekly: rules } })).status, 204);
+  const rule = (day: number, start: string, end: string) => [{ days: [day], start, end, exceptions: [] }];
+  const create = async (title: string, startDate: string, endDate = startDate) => required((await call('/meetups', {
+    method: 'POST', cookie: admin, body: { title, startDate, endDate, durationMinutes: 60 },
+  })).data).id;
+  const counted = async (cookie: Session, meetupId: number) => {
+    const listed = required((await call('/meetups', { cookie })).data.find(row => row.id === meetupId));
+    assert.equal((await call(`/meetups/${meetupId}`, { cookie })).data.freeTimeCounted, listed.freeTimeCounted);
+    return listed.freeTimeCounted;
+  };
+
+  const midRange = await join('range-middle');
+  const afterRange = await join('range-after');
+  await save(midRange, [{ start: '2026-11-04T18:00:00.000Z', end: '2026-11-04T20:00:00.000Z' }]);
+  await save(afterRange, [{ start: '2026-11-07T18:00:00.000Z', end: '2026-11-07T20:00:00.000Z' }]);
+  const range = await create('Weekdays', '2026-11-02', '2026-11-06');
+  assert.equal(await counted(midRange, range), true);
+  assert.equal(await counted(afterRange, range), false);
+
+  // Meetups are planned in Pacific time; these weekly hours are Tokyo's.
+  const tokyoInside = await join('tokyo-inside', 'Asia/Tokyo');
+  const tokyoOutside = await join('tokyo-outside', 'Asia/Tokyo');
+  await save(tokyoInside, [], rule(2, '03:00', '05:00')); // Monday in Los Angeles
+  await save(tokyoOutside, [], rule(1, '10:00', '12:00')); // Sunday in Los Angeles
+  const monday = await create('One Monday', '2026-11-09');
+  assert.equal(await counted(tokyoInside, monday), true);
+  assert.equal(await counted(tokyoOutside, monday), false);
+
+  // Clocks fall back on Sunday, November 1, so that date lasts 25 hours and ends at 08:00 UTC.
+  const lastHour = await join('change-last-hour');
+  const nextDay = await join('change-next-day');
+  const weeklyLate = await join('change-weekly');
+  await save(lastHour, [{ start: '2026-11-02T07:00:00.000Z', end: '2026-11-02T08:00:00.000Z' }]);
+  await save(nextDay, [{ start: '2026-11-02T08:00:00.000Z', end: '2026-11-02T09:00:00.000Z' }]);
+  await save(weeklyLate, [], rule(0, '23:00', '23:45'));
+  const changeDay = await create('Clock change', '2026-11-01');
+  assert.equal(await counted(lastHour, changeDay), true);
+  assert.equal(await counted(nextDay, changeDay), false);
+  assert.equal(await counted(weeklyLate, changeDay), true);
+  // Monday morning in Tokyo is still Sunday the 1st in Los Angeles.
+  assert.equal(await counted(tokyoOutside, changeDay), true);
+  assert.equal((await call(`/meetups/${changeDay}`, { cookie: admin })).data.responded, 3);
+});
+
 test('the meetup list says whether a confirmed time awaiting a reply fits saved free time', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-31T18:00:00.000Z') });
   const { call, admin } = await fixture(t);
