@@ -20,7 +20,7 @@ export function WhenWhere({ heading: Heading = 'h2', meetup, viewerId, history, 
   const organizer = meetup.organizerId === viewerId;
   const virtual = meetup.meetupType === 'virtual';
   const Where = virtual ? Video : MapPin;
-  const address = meetingAddress && <a className="inline-flex min-h-11 max-w-full items-center underline"
+  const address = meetingAddress && <a className="block py-3 underline"
     href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(meetingAddress)}`}
     target="_blank" rel="noopener noreferrer">{meetingAddress}</a>;
   const details = start

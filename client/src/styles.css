@@ -251,7 +251,7 @@
   }
 
   .meetup-who li {
-    @apply flex min-h-[28px] min-w-0 items-center break-words;
+    @apply flex min-h-11 min-w-0 items-center break-words;
   }
 
   .eyebrow {

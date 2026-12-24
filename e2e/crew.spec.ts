@@ -13959,7 +13959,7 @@ app('meetup response lists follow the name privacy saved in Profile and setup', 
     await expect(group('Can’t Make It')).toHaveCount(0);
     await expect(responses.getByRole('link')).toHaveCount(0);
     const rows = group('Going').getByRole('listitem');
-    expect.soft((await boundingBox(rows.nth(0))).height).toBe(28);
+    expect.soft((await boundingBox(rows.nth(0))).height).toBe(44);
     const rsvp = viewer.getByRole('group', { name: 'Can you make it?' });
     for (const width of [320, 390, 1280]) {
       await viewer.setViewportSize({ width, height: 900 });
@@ -14033,7 +14033,7 @@ app('meetup response lists follow the name privacy saved in Profile and setup', 
     await expect(showName).not.toBeChecked();
     await viewer.goto(path);
     await expect(group('Going').getByRole('listitem')).toHaveText(['Crew member', username]);
-    expect((await boundingBox(group('Going').getByRole('listitem').first())).height).toBe(28);
+    expect((await boundingBox(group('Going').getByRole('listitem').first())).height).toBe(44);
     await expect(responses.getByRole('button', { name: 'Crew member', exact: true })).toHaveCount(0);
     for (const [answer, label] of [['maybe', 'Maybe'], ['no', 'Can’t Make It']] as const) {
       await expect(await viewer.request.post(`${api}/meetups/${meetup.id}/rsvp`, {
