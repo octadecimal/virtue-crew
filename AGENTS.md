@@ -53,6 +53,12 @@ local-only, no-push, and no-PR instructions.
   `Native build, tests, and restart` job as the overall result: it passes only
   when the plan check passes and the unit and release jobs pass, or are
   skipped for a docs-only pull request (`scripts/docs-only.mjs`).
+- The slices of [the design refresh](docs/plans/design-refresh.md) branch from
+  `release/2.0` and open their pull requests into it. Wherever a workflow says
+  "default branch", they use `release/2.0`. Everything else uses `master`,
+  which deploys to members on every merge. Never merge `release/2.0` into
+  `master` without the user's explicit approval of that revision, and mark no
+  other commit in that plan as breaking.
 - Every commit subject uses Conventional Commits (`type(scope)!: description`).
 - Files that often conflict between parallel slices: `server/src/migration.ts`
   and `server/src/database.ts` (migration registry and timestamps),

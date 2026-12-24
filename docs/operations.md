@@ -206,7 +206,9 @@ npm run test:e2e
 
 Playwright runs with two workers. Each test gets its own temporary database and server. Use `npm run test:e2e -- --workers=1` for a serial run. The suite exercises invite redemption, phone and area privacy, overlapping availability, meetup proposals and RSVP editing, and confirmation. It restarts the production server and checks the saved session, profile, and confirmed meetup. The virtual meetup browser check uses a mocked join response. The API suite mocks Daily room and token requests and needs no provider credentials. CI runs the suite against the extracted Node.js 24 release archive and installs Playwright's Chromium headless shell using the browser libraries already on the Ubuntu 24.04 runner.
 
-CI also runs `npm run upshot -- plans check` to validate the planning index and plans in `docs/plans/`; the pinned Upshot command needs Node.js 24 and network access to GitHub. Pull requests that change only files listed in `scripts/docs-only.mjs`, including the planning index and plans, still validate commit subjects and report the aggregate CI check. CI runs unit and release tests for other changes and for every push to `master`, including documentation changes that update the embedded version and changelog.
+CI also runs `npm run upshot -- plans check` to validate the planning index and plans in `docs/plans/`; the pinned Upshot command needs Node.js 24 and network access to GitHub. Pull requests that change only files listed in `scripts/docs-only.mjs`, including the planning index and plans, still validate commit subjects and report the aggregate CI check. CI runs unit and release tests for other changes and for every push to `master` or a `release/*` branch, including documentation changes that update the embedded version and changelog.
+
+Pull requests into a `release/*` branch and pushes to it run the same CI jobs as `master`, except the deployment. Only a push to `master` deploys. Protect a release branch like `master`: require **Semantic commits** and an up-to-date branch, and block force pushes and deletion.
 
 See the [GCE deployment runbook](../deploy/gce/README.md) for production setup and operations.
 
@@ -214,7 +216,9 @@ See the [GCE deployment runbook](../deploy/gce/README.md) for production setup a
 
 CI starts at `1.0.0` on master commit `ae0e9c49896758733c343ac07ada6fa55264b86f`. Each first-parent integration after that commit bumps the version once. CI reads the newly integrated commits and applies the strongest change. An exclamation mark before the subject colon or a `BREAKING CHANGE` or `BREAKING-CHANGE` footer bumps the major version. A `feat` subject bumps the minor version. Other changes bump the patch version. Merge commit subjects are ignored. For a squash merge, the squashed commit message determines the bump.
 
-PR builds calculate from GitHub's test merge and append `-pr.<number>`. The eventual master version depends on the history and commit messages that land. CI embeds the version in the same artifact it tests and deploys. Local and Docker builds default to `1.0.0-dev` using the root package version. The sign-in page and each Admin section show the embedded version.
+PR builds calculate from GitHub's test merge and append `-pr.<number>`. The eventual master version depends on the history and commit messages that land. CI embeds the version in the same artifact it tests and deploys. Local and Docker builds default to `2.0.0-dev` using the root package version. The sign-in page and each Admin section show the embedded version.
+
+A release branch counts its own integrations. `release/2.0` starts at `2.0.0`, because its first pull request carries the breaking-change commit, and moves to versions such as `2.1.0` as features merge into it. The rollout merges the whole branch into `master` at once, which is one integration, so `master` goes from its last `1.x` version straight to `2.0.0`.
 
 Signed-in members can select the version beside the Virtue Crew logo to open the changelog. The same history appears under **Admin → Changelog**. Releases appear newest first, with the integration’s commit date and every newly included non-merge commit subject. Version `1.0.0` includes the non-merge history through the baseline commit.
 
