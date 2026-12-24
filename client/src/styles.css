@@ -600,13 +600,9 @@
     @apply -mt-1;
   }
 
-  /* A grouped row has no name, so text flows beside its hover actions instead of under an empty line. */
+  /* A grouped row has no name, so its actions sit over the row's top edge and never move its text. */
   .chat-message-grouped > .chat-message-heading {
-    @apply float-right ml-2;
-  }
-
-  .chat-message-grouped > :is(.chat-meetup-card, .chat-photo-button, .chat-reaction-chips, .chat-message-edit) {
-    @apply clear-both;
+    @apply absolute right-1 -top-3;
   }
 
   .chat-join-notice {

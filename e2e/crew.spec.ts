@@ -14546,6 +14546,12 @@ app('Chat groups one person\u2019s messages, keeps full times, and names the mes
   await expect(time).toHaveAttribute('title', /^Sent \w{3} \d{1,2}, \d{4}.+\. Edited \w{3} \d{1,2}, \d{4}/);
   await expect(row('First of a run').locator('time [aria-hidden]')).toHaveText(/^\d{1,2}:\d{2} [AP]M$/);
 
+  // A grouped row's hover actions take no room, so its text starts at the top even on a narrow screen.
+  await page.setViewportSize({ width: 320, height: 720 });
+  const grouped = row('Second of a run');
+  expect((await boundingBox(grouped.locator('.chat-markdown'))).y - (await boundingBox(grouped)).y).toBeLessThan(16);
+  await page.setViewportSize({ width: 1280, height: 720 });
+
   // A grouped message keeps its own actions.
   await row('Second of a run').hover();
   await row('Second of a run').getByRole('button', { name: 'Reply to message' }).click();
