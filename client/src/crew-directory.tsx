@@ -120,7 +120,7 @@ function CrewRow({ person, viewerId, free }: { person: CrewMember; viewerId: num
         <Avatar displayName={person.displayName} photoUrl={person.photoUrl} lazy />
         {free && person.availableToChat && <span className="crew-member-dot" aria-hidden="true" />}
       </span>
-      <div className="min-w-0 flex-1">
+      <div className="crew-member-text">
         <p className="crew-member-name">
           <Link className="crew-member-link" to={`/crew/${person.id}`}>{person.displayName}</Link>
           {own && <span className="hint ml-1.5 font-normal">You</span>}
@@ -129,7 +129,7 @@ function CrewRow({ person, viewerId, free }: { person: CrewMember; viewerId: num
           {!person.availableToChat ? 'Not free right now' : person.phone ? 'Available to call' : 'Message to set up a call'}
         </p>}
       </div>
-      {!own && !person.blocked && <>
+      {!own && !person.blocked && <span className="crew-member-actions">
         {free && person.phone && <a className="button icon crew-action crew-call" href={phoneHref(person.phone)}
           aria-label={`Call ${person.displayName}`} title="Call">
           <Phone size={19} aria-hidden="true" />
@@ -138,7 +138,7 @@ function CrewRow({ person, viewerId, free }: { person: CrewMember; viewerId: num
           aria-label={`Message ${person.displayName}`} title="Message">
           <MessageCircle size={19} aria-hidden="true" />
         </Link>
-      </>}
+      </span>}
     </li>
   );
 }

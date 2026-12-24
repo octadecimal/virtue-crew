@@ -1375,7 +1375,7 @@
   }
 
   .crew-member {
-    @apply relative isolate flex min-h-[56px] items-center gap-3 px-3 py-1.5;
+    @apply relative isolate flex min-h-[56px] flex-wrap items-center gap-x-3 gap-y-2 px-3 py-1.5;
   }
 
   .crew-member:has(.crew-member-link:hover) {
@@ -1388,6 +1388,15 @@
 
   .crew-member-dot {
     @apply absolute -bottom-px -right-px size-3 rounded-full border-2 border-card bg-success;
+  }
+
+  /* The minimum is in rem, so large text moves the buttons under the name. */
+  .crew-member-text {
+    @apply min-w-[5.5rem] flex-1;
+  }
+
+  .crew-member-actions {
+    @apply ml-auto flex gap-3;
   }
 
   .crew-member-name {

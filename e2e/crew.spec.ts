@@ -7374,6 +7374,12 @@ app('Crew lists members free to call first, searches names, and keeps its filter
   const sixth = await boundingBox(main.getByRole('listitem').nth(5));
   expect(sixth.y + sixth.height).toBeLessThanOrEqual(tabbar.y);
 
+  // At 200% text the buttons drop under the name instead of squeezing it to a letter a line.
+  await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
+  const dana200 = freeList.getByRole('listitem').first();
+  expect((await boundingBox(dana200.locator('.crew-member-name'))).width).toBeGreaterThanOrEqual(150);
+  await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+
   const search = main.getByRole('searchbox', { name: 'Search the Crew' });
   await search.fill('  bROO ');
   await expect(main.getByRole('listitem')).toHaveText([/Dana Brooks/]);
