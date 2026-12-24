@@ -79,8 +79,20 @@ export async function loadAndroidPreferences<Category extends string>(api: ApiRe
   };
 }
 
+export async function loadAndroidPromptState(api: ApiRequest, memberId: number, signal?: AbortSignal) {
+  const [status, { state }] = await Promise.all([
+    loadNativeNotificationStatus(api, memberId, signal),
+    NativeNotifications.permission(),
+  ]);
+  return {
+    available: status.available,
+    canEnable: status.available && state !== 'denied',
+    bindingId: status.bindingId,
+  };
+}
+
 export async function saveAndroidPreference<Category extends string>(
-  api: ApiRequest, memberId: number, category: Category | 'all', enabled: boolean, bindingId?: string,
+  api: ApiRequest, memberId: number, category: Category | 'all' | 'essentials', enabled: boolean, bindingId?: string,
 ) {
   const version = nativeNotificationSession.version;
   const assertCurrent = () => {

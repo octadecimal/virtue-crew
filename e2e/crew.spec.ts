@@ -1549,7 +1549,7 @@ async function skipOptionalSetup(page: Page, startAt = 1) {
   for (let step = startAt; step <= 4; step++) await next.click();
   for (let step = 5; step <= 7; step++) await skip.click();
   await next.click();
-  await page.getByRole('button', { name: 'Finish setup', exact: true }).click();
+  await page.getByRole('button', { name: /^(?:Finish Setup|Skip for Now)$/i }).click();
 }
 
 async function expectFullWidth(action: Locator) {
@@ -13712,4 +13712,229 @@ app('one-time exceptions save independently, confirm deletion, and expire while 
   await expect(card.getByText('Exceptions temporarily unavailable.')).toBeVisible();
   await expect(card.getByRole('button', { name: 'Save exception', exact: true })).toBeDisabled();
   await expect(card.getByLabel('Start time', { exact: true })).toHaveValue('15:00');
+});
+
+async function mockWebPush(page: Page, options: {
+  permission?: NotificationPermission;
+  requestResult?: NotificationPermission;
+  supported?: boolean;
+  hasSubscription?: boolean;
+} = {}) {
+  await page.addInitScript(({ permission = 'default', requestResult = 'granted', supported = true, hasSubscription = false }) => {
+    if (!supported) {
+      Object.defineProperty(window, 'PushManager', { value: undefined, configurable: true });
+      return;
+    }
+    let currentPermission = permission;
+    let activeSubscription = hasSubscription ? {
+      endpoint: 'https://fcm.googleapis.com/wp/mock-device',
+      toJSON: () => ({
+        endpoint: 'https://fcm.googleapis.com/wp/mock-device',
+        keys: {
+          p256dh: 'BO8x7Q7n0h4bW1M2lU5o3eX6zZ5nR7W3jM8sQ0dX8o5l6P3zZ1v2m8S1r6vQ9uG0V7h8P9J5lK2fL4uN5eM6nA',
+          auth: 'AAECAwQFBgcICQoLDA0ODw',
+        },
+      }),
+    } : null;
+    Object.defineProperty(Notification, 'permission', { get: () => currentPermission, configurable: true });
+    Notification.requestPermission = async () => {
+      currentPermission = requestResult;
+      return requestResult;
+    };
+    const registration = {
+      pushManager: {
+        getSubscription: async () => activeSubscription,
+        subscribe: async () => {
+          activeSubscription = {
+            endpoint: 'https://fcm.googleapis.com/wp/mock-device',
+            toJSON: () => ({
+              endpoint: 'https://fcm.googleapis.com/wp/mock-device',
+              keys: {
+                p256dh: 'BO8x7Q7n0h4bW1M2lU5o3eX6zZ5nR7W3jM8sQ0dX8o5l6P3zZ1v2m8S1r6vQ9uG0V7h8P9J5lK2fL4uN5eM6nA',
+                auth: 'AAECAwQFBgcICQoLDA0ODw',
+              },
+            }),
+          };
+          return activeSubscription;
+        },
+      },
+    };
+    Object.defineProperty(navigator.serviceWorker, 'register', { value: async () => registration, configurable: true });
+    Object.defineProperty(navigator.serviceWorker, 'getRegistration', { value: async () => registration, configurable: true });
+    Object.defineProperty(navigator.serviceWorker, 'ready', { value: Promise.resolve(registration), configurable: true });
+  }, options);
+}
+
+app('setup notifications handles essentials, customize, already enabled, and device limitations', async ({ app, appBrowser: browser }) => {
+  const { origin } = app;
+  const essentials = ['direct', 'mention', 'invitation', 'proposal', 'confirmed', 'reminder'];
+
+  // 1. Permission granted, already enabled on reload, customize in place, finish setup.
+  {
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      await mockWebPush(page, { permission: 'default', requestResult: 'granted' });
+      await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+      await expect(await page.request.patch(`${origin}/api/me`, { data: { setupStep: 8 } })).toBeOK();
+      let savedCategories: string[] = [];
+      await page.route('**/api/notifications/status', route => route.fulfill({ json: { categories: savedCategories } }));
+      await page.route('**/api/notifications/preferences', async route => {
+        const body = route.request().postDataJSON() as { category: string; enabled: boolean };
+        expect(body.category).toBe('essentials');
+        expect(body.enabled).toBe(true);
+        savedCategories = essentials;
+        await route.fulfill({ json: { categories: savedCategories } });
+      });
+
+      await page.goto(`${origin}/setup`);
+      await expect(page.getByRole('heading', { name: 'Hear about what matters', level: 1 })).toBeVisible();
+      await expect(page.getByText('Messages to You')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Skip for Now', exact: true })).toBeVisible();
+      await page.getByRole('button', { name: 'Turn On the Essentials', exact: true }).click();
+      await expect(page.getByText('The essentials are on')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Finish Setup', exact: true })).toBeVisible();
+
+      // Reload with existing subscription: shows status instead of asking again, and Customize opens full settings.
+      await mockWebPush(page, { permission: 'granted', hasSubscription: true });
+      await page.reload();
+      await expect(page.getByText('The essentials are on')).toBeVisible();
+      await page.getByRole('button', { name: 'Customize', exact: true }).click();
+      await expect(page.getByRole('switch', { name: 'Direct messages' })).toBeChecked();
+      await expect(page.getByRole('switch', { name: 'Daily check-in reminders' })).not.toBeChecked();
+      await page.getByRole('button', { name: 'Finish Setup', exact: true }).click();
+      await expect(page).toHaveURL(`${origin}/`);
+    } finally { await context.close(); }
+  }
+
+  // 2. Permission refused on prompt, failed request, blocked beforehand, unsupported, and occupied.
+  for (const scenario of ['refused', 'failed', 'blocked', 'unsupported', 'occupied'] as const) {
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      if (scenario === 'refused') await mockWebPush(page, { permission: 'default', requestResult: 'denied' });
+      else if (scenario === 'failed') await mockWebPush(page, { permission: 'default', requestResult: 'granted' });
+      else if (scenario === 'blocked') await mockWebPush(page, { permission: 'denied' });
+      else if (scenario === 'unsupported') await mockWebPush(page, { supported: false });
+      else if (scenario === 'occupied') await mockWebPush(page, { permission: 'granted', hasSubscription: true });
+
+      await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+      await expect(await page.request.patch(`${origin}/api/me`, { data: { setupStep: 8 } })).toBeOK();
+      if (scenario === 'occupied') {
+        await page.route('**/api/notifications/status', route => route.fulfill({ json: { categories: [], occupied: true } }));
+      }
+      if (scenario === 'failed') {
+        await page.route('**/api/notifications/preferences', route => route.fulfill({ status: 500, json: { message: 'Could not save.' } }));
+      }
+
+      await page.goto(`${origin}/setup`);
+      if (scenario === 'refused') {
+        await page.getByRole('button', { name: 'Turn On the Essentials', exact: true }).click();
+        await expect(page.getByText(/Notifications are blocked/)).toBeVisible();
+      } else if (scenario === 'failed') {
+        await page.getByRole('button', { name: 'Turn On the Essentials', exact: true }).click();
+        await expect(page.getByText('Could not save.')).toBeVisible();
+      } else if (scenario === 'blocked') {
+        await expect(page.getByText(/Notifications are blocked/)).toBeVisible();
+      } else if (scenario === 'unsupported') {
+        await expect(page.getByText(/does not support notifications/)).toBeVisible();
+      } else if (scenario === 'occupied') {
+        await expect(page.getByRole('alert')).toContainText('registered to another session');
+      }
+      await page.getByRole('button', { name: /^(?:Finish Setup|Skip for Now)$/ }).click();
+      await expect(page).toHaveURL(`${origin}/`);
+    } finally { await context.close(); }
+  }
+});
+
+withApp('weekly notification prompt handles essentials, retry, and device limitations', async ({ app, appBrowser: browser }) => {
+  const { origin } = app;
+  const essentials = ['direct', 'mention', 'invitation', 'proposal', 'confirmed', 'reminder'];
+
+  // 1. Permission granted + failed request with retry.
+  {
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      await mockWebPush(page, { permission: 'default', requestResult: 'granted' });
+      await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+      let failOnce = true;
+      await page.route('**/api/notifications/preferences', async route => {
+        if (failOnce) {
+          failOnce = false;
+          await route.fulfill({ status: 500, json: { message: 'Temporary push error.' } });
+          return;
+        }
+        await route.fulfill({ json: { categories: essentials } });
+      });
+
+      await page.goto(`${origin}/crew`);
+      const prompt = page.getByRole('dialog', { name: 'Want a heads-up when plans change?' });
+      await expect(prompt).toBeVisible();
+      await expect(prompt.getByRole('button', { name: 'Not Now', exact: true })).toBeVisible();
+      await expect(prompt.getByRole('link', { name: 'Customize', exact: true })).toHaveAttribute('href', '/profile#notifications');
+      await prompt.getByRole('button', { name: 'Turn On the Essentials', exact: true }).click();
+      await expect(prompt.getByText('Temporary push error.')).toBeVisible();
+      await expect(prompt).toBeVisible();
+
+      await prompt.getByRole('button', { name: 'Turn On the Essentials', exact: true }).click();
+      await expect(prompt).toBeHidden();
+      await expect(page.locator('.save-toast').getByRole('status')).toHaveText('Notification settings saved.');
+    } finally { await context.close(); }
+  }
+
+  // 2. Permission refused keeps prompt open with guidance.
+  {
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      await mockWebPush(page, { permission: 'default', requestResult: 'denied' });
+      await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+      await page.route('**/api/notifications/prompt', route => route.fulfill({ json: { show: true } }));
+      await page.goto(`${origin}/crew`);
+      const prompt = page.getByRole('dialog', { name: 'Want a heads-up when plans change?' });
+      await expect(prompt).toBeVisible();
+      await prompt.getByRole('button', { name: 'Turn On the Essentials', exact: true }).click();
+      await expect(prompt.getByText(/Notifications are blocked/)).toBeVisible();
+      await expect(prompt).toBeVisible();
+    } finally { await context.close(); }
+  }
+
+  // 3. Blocked beforehand, unsupported, and occupied fall back to single settings link.
+  for (const scenario of ['blocked', 'unsupported', 'occupied'] as const) {
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      if (scenario === 'blocked') await mockWebPush(page, { permission: 'denied' });
+      else if (scenario === 'unsupported') await mockWebPush(page, { supported: false });
+      else await mockWebPush(page, { permission: 'granted', hasSubscription: true });
+      await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+      await page.route('**/api/notifications/prompt', route => route.fulfill({ json: { show: true } }));
+      if (scenario === 'occupied') {
+        await page.route('**/api/notifications/status', route => route.fulfill({ json: { categories: [], occupied: true } }));
+      }
+      await page.goto(`${origin}/crew`);
+      const prompt = page.getByRole('dialog', { name: 'Stay in touch' });
+      await expect(prompt).toBeVisible();
+      await expect(prompt.getByRole('button', { name: 'Turn On the Essentials' })).toHaveCount(0);
+      await expect(prompt.getByRole('link', { name: 'Choose notifications' })).toHaveAttribute('href', '/profile#notifications');
+    } finally { await context.close(); }
+  }
+});
+
+app('profile notification settings offers Turn On the Essentials above the full list', async ({ app, page }) => {
+  await mockWebPush(page, { permission: 'granted', hasSubscription: true });
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.route('**/api/notifications/status', route => route.fulfill({ json: { categories: ['checkin'] } }));
+  await page.route('**/api/notifications/preferences', async route => {
+    const body = route.request().postDataJSON() as { category: string; enabled: boolean };
+    expect(body.category).toBe('essentials');
+    expect(body.enabled).toBe(true);
+    await route.fulfill({ json: { categories: ['direct', 'mention', 'invitation', 'proposal', 'confirmed', 'reminder', 'checkin'] } });
+  });
+
+  await page.goto(`${app.origin}/profile#notifications`);
+  await page.getByRole('button', { name: 'Turn On the Essentials', exact: true }).click();
+  await expect(page.getByRole('switch', { name: 'Direct messages' })).toBeChecked();
+  await expect(page.getByRole('switch', { name: 'Daily check-in reminders' })).toBeChecked();
 });

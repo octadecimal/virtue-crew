@@ -27,7 +27,7 @@ export const topics: { id: string; title: string; questions: [id: string, questi
       </>],
       ['enable-notifications', 'How do I turn on notifications?', <>
         Open <HelpLink to="/profile#notifications">Profile → Notifications</HelpLink> on the device where you want alerts.
-        Turn on the categories you want and allow notifications if prompted. Set this up separately for each browser or Android app you use. On iPhone or iPad, open the installed Home Screen icon first.
+        Choose <strong>Turn On the Essentials</strong> for messages to you, meetup plans, and reminders, or turn on the categories you want and allow notifications if prompted. Set this up separately for each browser or Android app you use. On iPhone or iPad, open the installed Home Screen icon first.
       </>],
     ],
   },

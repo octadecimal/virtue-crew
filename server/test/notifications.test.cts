@@ -1651,3 +1651,127 @@ test('timing suppresses due jobs per device, consumes fall-back slots, and leave
   }
   await poll('11:45:00', [0, 1]);
 });
+
+test('essentials preset turns on only essential categories on web and Android without disturbing other choices', async t => {
+  const savedProject = process.env.FCM_PROJECT_ID;
+  process.env.FCM_PROJECT_ID = 'virtue-crew-test';
+  t.after(() => {
+    if (savedProject === undefined) delete process.env.FCM_PROJECT_ID;
+    else process.env.FCM_PROJECT_ID = savedProject;
+  });
+
+  const app = await createApp(':memory:');
+  t.after(() => app.close());
+  const db = app.get<InstanceType<typeof Database>>(Database);
+  const [webToken, androidToken] = await seed(db);
+  await app.listen(0, '127.0.0.1');
+  const origin = await app.getUrl();
+
+  const call = async (path: string, token: string, memberId: string, body?: unknown) => {
+    const response = await fetch(`${origin}/api/${path}`, {
+      method: 'POST',
+      headers: {
+        Origin: origin, Cookie: `virtue_session=${token}`, 'X-Notification-Member-Id': memberId,
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: response.status, data: (response.status === 204 ? {} : await response.json()) as Record<string, unknown> };
+  };
+
+  const essentialCategories: NotificationCategory[] = ['direct', 'mention', 'invitation', 'proposal', 'confirmed', 'reminder'];
+  const webDevice = subscription('essentials-web');
+  assert.deepEqual(
+    await call('notifications/preferences', webToken, '1', { subscription: webDevice, category: 'essentials', enabled: true }),
+    { status: 200, data: defaultStatus(essentialCategories) },
+  );
+  // Existing non-essential choices stay enabled when essentials are turned on again.
+  assert.deepEqual(
+    await call('notifications/preferences', webToken, '1', { subscription: webDevice, category: 'checkin', enabled: true }),
+    { status: 200, data: defaultStatus([...essentialCategories, 'checkin']) },
+  );
+  assert.deepEqual(
+    await call('notifications/preferences', webToken, '1', { subscription: webDevice, category: 'direct', enabled: false }),
+    { status: 200, data: defaultStatus(['mention', 'invitation', 'proposal', 'confirmed', 'reminder', 'checkin']) },
+  );
+  assert.deepEqual(
+    await call('notifications/preferences', webToken, '1', { subscription: webDevice, category: 'essentials', enabled: true }),
+    { status: 200, data: defaultStatus([...essentialCategories, 'checkin']) },
+  );
+
+  // Android transport supports essentials and preserves existing choices.
+  const firstNative = await call('notifications/native/preferences', androidToken, '2', {
+    token: 'project:essentials-android', category: 'crew', enabled: true,
+  });
+  assert.equal(firstNative.status, 200);
+  const bindingId = firstNative.data.bindingId;
+  const secondNative = await call('notifications/native/preferences', androidToken, '2', {
+    token: 'project:essentials-android', category: 'essentials', enabled: true, bindingId,
+  });
+  assert.equal(secondNative.status, 200);
+  assert.deepEqual(secondNative.data.categories, ['direct', 'crew', 'mention', 'invitation', 'proposal', 'confirmed', 'reminder']);
+});
+
+test('finishing or rerunning setup starts a seven-day wait for the notification prompt', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  const start = Date.now();
+  const day = 24 * 60 * 60 * 1000;
+  const week = 7 * day;
+  const app = await createApp(':memory:');
+  t.after(() => app.close());
+  const db = app.get<InstanceType<typeof Database>>(Database);
+  const [adminToken, memberToken] = await seed(db);
+  await db.run(async tx => {
+    await tx.query('UPDATE sessions SET expires_at = ? WHERE member_id IN (1, 2)', [start + 30 * day]);
+    await tx.query('UPDATE members SET is_admin = 1 WHERE id = 1');
+    await tx.query('UPDATE members SET setup_required = 1, setup_step = 8 WHERE id = 2');
+  });
+  await app.listen(0, '127.0.0.1');
+  const origin = await app.getUrl();
+
+  const api = async (method: string, path: string, token: string, memberId: number, body?: unknown) => {
+    const response = await fetch(`${origin}/api/${path}`, {
+      method,
+      headers: {
+        Origin: origin, Cookie: `virtue_session=${token}`, 'X-Notification-Member-Id': String(memberId),
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: response.status, data: (response.status === 204 ? {} : await response.json()) as Record<string, unknown> };
+  };
+  const prompt = async () => {
+    const response = await api('POST', 'notifications/prompt', memberToken, 2);
+    assert.equal(response.status, 200);
+    return (response.data as { show: boolean }).show;
+  };
+
+  // Finish initial setup: no prompt immediately or at 6 days, appears at 7 days.
+  assert.equal((await api('PATCH', 'me', memberToken, 2, { setupStep: 0 })).status, 200);
+  assert.equal(await prompt(), false);
+  t.mock.timers.setTime(start + 6 * day);
+  assert.equal(await prompt(), false);
+  t.mock.timers.setTime(start + week);
+  assert.equal(await prompt(), true);
+  assert.equal(await prompt(), false);
+
+  // Rerunning setup resets the seven-day wait.
+  t.mock.timers.setTime(start + 2 * week);
+  assert.equal((await api('POST', 'admin/members/2/setup', adminToken, 1)).status, 204);
+  assert.equal((await api('POST', 'me/setup/start', memberToken, 2)).status, 200);
+  const rerunAt = Date.now();
+  assert.equal((await api('PATCH', 'me', memberToken, 2, { setupStep: 0 })).status, 200);
+  assert.equal(await prompt(), false);
+  t.mock.timers.setTime(rerunAt + 6 * day);
+  assert.equal(await prompt(), false);
+  t.mock.timers.setTime(rerunAt + week);
+  assert.equal(await prompt(), true);
+
+  // Never prompts when a device already has notifications enabled.
+  t.mock.timers.setTime(rerunAt + 2 * week);
+  const device = subscription('prompt-already-on');
+  assert.equal((await api('POST', 'notifications/preferences', memberToken, 2, {
+    subscription: device, category: 'essentials', enabled: true,
+  })).status, 200);
+  assert.equal(await prompt(), false);
+});
