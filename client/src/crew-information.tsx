@@ -37,7 +37,7 @@ export const crewWelcome: StepCopy = {
     {
       title: 'Reach Out',
       Icon: Phone,
-      description: 'Need someone to talk to? Open Crew and look for members with the ‘Available to call’ badge.',
+      description: 'Need someone to talk to? Open Crew to see who is free to call now.',
     },
     {
       title: 'Privacy',
