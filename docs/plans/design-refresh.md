@@ -720,37 +720,19 @@ photo viewer work. The Android app and touch tablets keep 44px targets.
 
 ### Slice 13: The release branch
 
-- **Status:** proposed
+- **Status:** merged in #256
+- **Merge:** on green
 
-**Outcome** `release/2.0` exists at version 2.0.0. Pull requests into it get the
-same checks as pull requests into `master`, and merging them deploys nothing
-(decisions 11 and 12).
+Started `release/2.0` from the plan's merge commit, at version 2.0.0. CI runs
+for pull requests into `release/*` and pushes to it, and only `master` deploys.
 
-The slice covers:
+Rules:
 
-- Create `release/2.0` from the `master` commit that holds this plan, and give
-  it the same branch protection as `master`: the `Semantic commits` check, up to
-  date before merging, and no force pushes or deletion.
-- `.github/workflows/ci.yml` runs for pull requests into `release/*` and pushes
-  to it, as well as `master`. Today it runs only for `master`, so a slice's pull
-  request would have no checks. The deploy job keeps its `master` condition.
-- The three `package.json` files and the lockfile go to 2.0.0, so local builds
-  show `2.0.0-dev`. CI works its version out from commit subjects, so that change
-  is committed as a breaking change, such as `feat!: start Virtue Crew 2.0`.
-  `scripts/app-version.mts` does not change.
-- `AGENTS.md` says that this plan's slices use `release/2.0` and everything else
-  uses `master`. `docs/operations.md` describes CI and versions on release
-  branches.
-
-After this, builds on the branch count up from 2.0.0 as slices merge, such as
-2.1.0 and 2.2.0. The rollout is a single merge into `master`, so members go from
-the last 1.x version straight to 2.0.0. No other commit in this plan is marked
-as breaking.
-
-**Verify** This slice's own pull request into `release/2.0` runs every CI job
-except the deployment and shows version 2.0.0 with its pull request suffix. The
-push after merging it runs CI, starts no deployment, and reports 2.0.0. A trial
-merge into a scratch copy of `master` also reports 2.0.0.
+- Slices 1 to 12 branch from `release/2.0` and open their pull requests into it.
+- `feat!: start Virtue Crew 2.0` is the plan's only breaking-change commit.
+  Another one would move the version past 2.0.0.
+- The deploy job keeps its `refs/heads/master` condition.
+- `release/2.0` has the same branch protection as `master`.
 
 ### Slice 14: Roll out 2.0
 
