@@ -1,5 +1,15 @@
-export const deviceTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-export const canonicalTimeZone = (timeZone: string) => new Intl.DateTimeFormat('en', { timeZone }).resolvedOptions().timeZone;
+export function deviceTimeZone() {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return zone && zone !== 'Etc/Unknown' ? zone : 'UTC';
+}
+// A saved zone can be newer than this engine, which would throw, so its own name stands for it.
+export function canonicalTimeZone(timeZone: string) {
+  try {
+    return new Intl.DateTimeFormat('en', { timeZone }).resolvedOptions().timeZone;
+  } catch {
+    return timeZone;
+  }
+}
 const supportedTimeZones = Intl.supportedValuesOf('timeZone');
 
 const commonUsTimeZones = [
@@ -8,12 +18,21 @@ const commonUsTimeZones = [
   ['Pacific/Honolulu', 'Hawaii'],
 ] as const;
 // Some engines report an older name as it is, so canonicalizing alone would list a zone twice.
-const olderTimeZoneNames: Record<string, string> = {
-  'US/Eastern': 'America/New_York', 'US/Central': 'America/Chicago', 'US/Mountain': 'America/Denver',
-  'US/Arizona': 'America/Phoenix', 'US/Pacific': 'America/Los_Angeles', 'US/Alaska': 'America/Anchorage',
-  'US/Hawaii': 'Pacific/Honolulu', 'America/Indiana/Indianapolis': 'America/Indianapolis',
+// Both names of each renamed zone end up as the same identity, whichever one an engine lists.
+const sameTimeZones: Record<string, string> = {
+  'US/Eastern': 'America/New_York', EST5EDT: 'America/New_York',
+  'US/Central': 'America/Chicago', CST6CDT: 'America/Chicago',
+  'US/Mountain': 'America/Denver', MST7MDT: 'America/Denver', Navajo: 'America/Denver', 'America/Shiprock': 'America/Denver',
+  'US/Arizona': 'America/Phoenix', MST: 'America/Phoenix',
+  'US/Pacific': 'America/Los_Angeles', PST8PDT: 'America/Los_Angeles',
+  'US/Alaska': 'America/Anchorage', 'US/Hawaii': 'Pacific/Honolulu', HST: 'Pacific/Honolulu',
+  'US/East-Indiana': 'America/Indianapolis', 'America/Indiana/Indianapolis': 'America/Indianapolis',
+  'Etc/UTC': 'UTC', 'Etc/GMT': 'UTC', GMT: 'UTC',
+  'Asia/Kolkata': 'Asia/Calcutta', 'Europe/Kyiv': 'Europe/Kiev', 'Asia/Ho_Chi_Minh': 'Asia/Saigon',
+  'Asia/Kathmandu': 'Asia/Katmandu', 'Asia/Yangon': 'Asia/Rangoon', 'America/Nuuk': 'America/Godthab',
+  'America/Argentina/Buenos_Aires': 'America/Buenos_Aires',
 };
-const timeZoneIdentity = (zone: string) => canonicalTimeZone(olderTimeZoneNames[zone] ?? zone);
+const timeZoneIdentity = (zone: string) => canonicalTimeZone(sameTimeZones[zone] ?? zone);
 
 export function timeZoneOptions(selected: string) {
   const values = new Map<string, string>();

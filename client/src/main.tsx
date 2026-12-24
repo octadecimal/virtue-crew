@@ -272,7 +272,7 @@ function TermsPrompt({ member, setMember }: Pick<AppContext, 'member' | 'setMemb
     <Feedback action={logout} />
     <div className="mt-10 border-t border-border pt-3 text-sm text-muted">
       <p>Don’t want to agree? You can{' '}
-        <DeleteAccount member={member} action={deletion} trigger={<button type="button" className="text-link inline-flex min-h-11 items-center" disabled={pending}>delete your account</button>} />.
+        <DeleteAccount member={member} action={deletion} trigger={<button type="button" className="text-link inline-flex min-h-11 items-center disabled:cursor-not-allowed disabled:opacity-60" disabled={pending}>delete your account</button>} />.
       </p>
       <p><Link className="text-link inline-flex min-h-11 items-center" to="/account-deletion" state={state}>How account deletion works</Link></p>
     </div>

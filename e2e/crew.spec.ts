@@ -431,6 +431,24 @@ termsApp('the terms screen reads the same for a new version and returns from eac
     await expect(page).toHaveURL(`${app.origin}/crew?from=terms`);
     await expect(heading).toBeVisible();
   }
+  // The return address survives moving between the documents, from their text and from the footer.
+  const information = page.getByRole('navigation', { name: 'Virtue Crew information' });
+  const article = page.getByRole('article');
+  const trips = [
+    ['Terms of Service', article.getByRole('link', { name: 'Privacy Policy', exact: true })],
+    ['Terms of Service', article.getByRole('link', { name: 'Account deletion', exact: true })],
+    ['Privacy Policy', article.getByRole('link', { name: 'how to delete your account', exact: true })],
+    ['Terms of Service', information.getByRole('link', { name: 'Account deletion', exact: true })],
+  ] as const;
+  for (const [first, second] of trips) {
+    await page.getByRole('link', { name: first, exact: true }).click();
+    const url = page.url();
+    await second.click();
+    await expect(page).not.toHaveURL(url);
+    await page.getByRole('link', { name: 'Back to Virtue Crew' }).click();
+    await expect(page).toHaveURL(`${app.origin}/crew?from=terms`);
+    await expect(heading).toBeVisible();
+  }
   await page.getByRole('button', { name: 'Agree and Continue' }).click();
   await expect(page.getByRole('heading', { name: 'Crew', exact: true })).toBeVisible();
 });
@@ -450,7 +468,7 @@ termsApp('terms acceptance gates existing members and is explicit at registratio
   await page.getByLabel('Password').fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Before you continue' })).toBeVisible();
-  await page.getByRole('link', { name: 'Account deletion' }).click();
+  await page.getByRole('link', { name: 'How account deletion works', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Delete your Virtue Crew account' })).toBeVisible();
   await page.goBack();
   await page.getByRole('button', { name: 'Sign Out', exact: true }).click();
@@ -6944,6 +6962,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   await expect(weeklySchedule.getByRole('button', { name: 'Change one date', exact: true })).toHaveCount(0);
   await skip.click();
   await expect(page.getByRole('checkbox', { name: 'Virtual' })).toBeChecked();
+  expect(await (await page.request.get(`${app.origin}/api/me`)).json()).toMatchObject({ setupSkippedFreeTime: true });
   await page.getByRole('checkbox', { name: 'Virtual' }).uncheck();
   await skip.click();
   await expect(page.getByText('Your phone number and email are optional. You choose who can see each one. You can change these choices anytime in your Profile Settings.', { exact: true })).toBeVisible();
@@ -7047,23 +7066,41 @@ app('the time zone field lists United States zones first and keeps the saved val
   await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
   await expect(await page.request.patch(`${api}/me`, { data: { setupStep: 7 } })).toBeOK();
   const zone = page.getByLabel('Time Zone', { exact: true });
-  for (const [saved, label] of [['America/Phoenix', 'Arizona'], ['US/Pacific', 'Pacific'], ['Europe/London', 'Europe/London']]) {
+  app.setMemberValue(username, 'home_time_zone', 'America/Los_Angeles');
+  await page.goto(`${app.origin}/setup`);
+  await expect(zone).toHaveValue('America/Los_Angeles');
+  const choices = await zone.locator('option').count();
+  for (const [saved, label] of [['US/Pacific', 'Pacific'], ['PST8PDT', 'Pacific']]) {
+    app.setMemberValue(username, 'home_time_zone', saved);
+    await page.goto(`${app.origin}/setup`);
+    await expect(zone).toHaveValue(saved);
+    await expect(zone.locator('option:checked')).toHaveText(label);
+    await expect(zone.locator('option')).toHaveCount(choices);
+  }
+  for (const [saved, label] of [['America/Phoenix', 'Arizona'], ['Europe/London', 'Europe/London'], ['Mars/Olympus_Mons', 'Mars/Olympus_Mons']]) {
     app.setMemberValue(username, 'home_time_zone', saved);
     await page.goto(`${app.origin}/setup`);
     await expect(zone).toHaveValue(saved);
     await expect(zone.locator('option:checked')).toHaveText(label);
     await expect(zone.locator('optgroup').first().locator('option')).toHaveText(
       ['Eastern', 'Central', 'Mountain', 'Arizona', 'Pacific', 'Alaska', 'Hawaii']);
-    expect(await zone.locator('option').evaluateAll(options => {
-      const names = options.map(option => new Intl.DateTimeFormat('en', { timeZone: (option as HTMLOptionElement).value }).resolvedOptions().timeZone);
-      return names.length - new Set(names).size;
-    })).toBe(0);
   }
   app.setMemberValue(username, 'home_time_zone', 'US/Pacific');
   await page.goto(`${app.origin}/setup`);
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Hear about what matters');
   expect(await (await page.request.get(`${api}/me`)).json()).toMatchObject({ homeTimeZone: 'US/Pacific' });
+
+  await page.goto(`${app.origin}/profile`);
+  await expect(zone).toHaveValue('US/Pacific');
+  await page.getByLabel('About Me', { exact: true }).fill('Untouched zone');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible();
+  expect(await (await page.request.get(`${api}/me`)).json()).toMatchObject({ homeTimeZone: 'US/Pacific', aboutMe: 'Untouched zone' });
+
+  app.setMemberValue(username, 'home_time_zone', 'Mars/Olympus_Mons');
+  await page.goto(`${app.origin}/profile`);
+  await expect(zone).toHaveValue('Mars/Olympus_Mons');
 });
 
 app('an admin can show setup on a completed member’s next app open or sign-in', async ({ app, page, appBrowser: browser }) => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addDays, canonicalTimeZone, dateRange, localTimestamp, meetupDate, meetupDateTime, meetupHours, relativeTime, shortDate, sobrietyDuration, timeZoneOptions, zonedInput, zonedInstants } from '../src/time.ts';
+import { addDays, canonicalTimeZone, dateRange, deviceTimeZone, localTimestamp, meetupDate, meetupDateTime, meetupHours, relativeTime, shortDate, sobrietyDuration, timeZoneOptions, zonedInput, zonedInstants } from '../src/time.ts';
 
 test('sobriety duration shows only positive calendar units in order', () => {
   const today = new Date(2026, 6, 20, 12);
@@ -198,5 +198,54 @@ test('a device that reports an older zone name adds no duplicate', () => {
   } finally {
     if (previous === undefined) delete process.env.TZ;
     else process.env.TZ = previous;
+  }
+});
+
+const zoneValues = (selected: string) => {
+  const { common, other } = timeZoneOptions(selected);
+  return [...common, ...other].map(({ value }) => value);
+};
+
+test('a saved time zone this engine does not know stays listed and selected', () => {
+  const { common, other } = timeZoneOptions('Mars/Olympus_Mons');
+  assert.deepEqual(other.find(({ value }) => value === 'Mars/Olympus_Mons'), { value: 'Mars/Olympus_Mons', label: 'Mars/Olympus_Mons' });
+  assert.equal(common.length, 7);
+  assert.equal(canonicalTimeZone('Mars/Olympus_Mons'), 'Mars/Olympus_Mons');
+});
+
+test('a device without a usable time zone falls back to UTC', t => {
+  const Real = Intl.DateTimeFormat;
+  for (const reported of [undefined, 'Etc/Unknown']) {
+    const mocked = t.mock.method(Intl, 'DateTimeFormat', function (locale?: string, options?: Intl.DateTimeFormatOptions) {
+      return options ? new Real(locale, options) : { resolvedOptions: () => ({ timeZone: reported }) };
+    });
+    assert.equal(deviceTimeZone(), 'UTC');
+    mocked.mock.restore();
+  }
+});
+
+test('an older United States name replaces its zone instead of adding a second choice', () => {
+  const baseline = zoneValues('America/Los_Angeles').length;
+  for (const saved of ['US/Pacific', 'PST8PDT', 'EST5EDT', 'CST6CDT', 'MST7MDT', 'MST', 'HST', 'Navajo', 'US/East-Indiana']) {
+    const values = zoneValues(saved);
+    assert.equal(values.length, baseline, saved);
+    assert.ok(values.includes(saved), saved);
+  }
+});
+
+test('engines that keep older names list each renamed zone once', t => {
+  const Real = Intl.DateTimeFormat;
+  // Safari and Firefox can report a link name as it was given.
+  t.mock.method(Intl, 'DateTimeFormat', function (locale?: string, options?: Intl.DateTimeFormatOptions) {
+    return options?.timeZone ? { resolvedOptions: () => ({ timeZone: options.timeZone }) } : new Real(locale, options);
+  });
+  const baseline = zoneValues('America/Los_Angeles').length;
+  for (const saved of ['Asia/Kolkata', 'Asia/Calcutta', 'Europe/Kyiv', 'Europe/Kiev', 'Etc/UTC', 'GMT', 'Etc/GMT', 'UTC',
+    'Asia/Saigon', 'Asia/Ho_Chi_Minh', 'Asia/Katmandu', 'Asia/Kathmandu', 'Asia/Rangoon', 'Asia/Yangon',
+    'America/Godthab', 'America/Nuuk', 'America/Buenos_Aires', 'America/Argentina/Buenos_Aires',
+    'America/Indiana/Indianapolis', 'America/Indianapolis', 'US/Pacific', 'PST8PDT']) {
+    const values = zoneValues(saved);
+    assert.equal(values.length, baseline, saved);
+    assert.ok(values.includes(saved), saved);
   }
 });
