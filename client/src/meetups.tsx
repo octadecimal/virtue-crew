@@ -164,7 +164,7 @@ function FreeTimeReminder({ card, afterCard, dismiss }: { card: boolean; afterCa
           }}><X size={17} aria-hidden="true" /></Button>
         </>
       )}
-      <Link to="/free-time" ref={setupLink} className="text-link col-span-full inline-block w-fit">Set up My Free Time</Link>
+      <Link to="/free-time" ref={setupLink} className="text-link col-span-full inline-block w-fit">Set Up Free Time</Link>
     </section>
   );
 }
@@ -427,7 +427,7 @@ function ProfileReminder({ memberId, onDismiss }: { memberId: number; onDismiss:
         <X size={19} aria-hidden="true" />
       </Button>
       <ul>
-        <li><Link to="/profile">
+        <li><Link to="/profile#about">
           Add your display name in Profile <ArrowRight size={16} aria-hidden="true" />
         </Link></li>
       </ul>
@@ -1109,7 +1109,7 @@ function MeetupPage({ id }: { id?: string }) {
           : <InviteeMeetup meetup={meetup} replyResource={replyResource} shareTools={shareTools} seriesLink={seriesLink} />}
       {!confirmed && <div className="mt-3">
         <div className="flex">
-          <Link to="/free-time" className="button meetup-action"><Clock size={14} aria-hidden="true" className="shrink-0" />My Free Time</Link>
+          <Link to="/free-time" className="button meetup-action"><Clock size={14} aria-hidden="true" className="shrink-0" />Free Time</Link>
         </div>
         {isOrganizer && <MeetupTools {...shareTools} />}
       </div>}

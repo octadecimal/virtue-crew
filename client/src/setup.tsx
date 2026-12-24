@@ -28,7 +28,7 @@ const steps: Step[] = [
     id: 3,
     title: 'How your free time works',
     summary: 'Your exact hours stay private. We use them to suggest meetup times, and you choose whether to go.',
-    followUp: 'On the next screen, you can add your free time or skip it for now. You can add or change your hours anytime in My Free Time.',
+    followUp: 'On the next screen, you can add your free time or skip it for now. You can add or change your hours anytime in Free Time.',
     featuresTitle: 'Two ways to add free time',
     featuresTitleIcon: CalendarDays,
     features: [
@@ -47,7 +47,7 @@ const steps: Step[] = [
   {
     id: 4,
     title: 'Add your free time',
-    summary: 'Your exact hours stay private. You can update your availability anytime in My Free Time.',
+    summary: 'Your exact hours stay private. You can update your availability anytime in Free Time.',
   },
   {
     id: 5,
@@ -154,7 +154,7 @@ export function SetupWizard() {
         <div className="flex items-center justify-between gap-2">
           <Brand />
           {closeDisabled ? <Button variant="setup-close" disabled>Close setup</Button> : (
-            <Link to="/profile" state={params.has('next') ? { setupSearch: params.toString() } : undefined}
+            <Link to="/profile#about" state={params.has('next') ? { setupSearch: params.toString() } : undefined}
               className="button setup-close">Close setup</Link>
           )}
         </div>
@@ -214,7 +214,7 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
         <StepContent data={data} cards />
         {followUp && <p className="subtitle mt-4">{followUp}</p>}
         {finished && <p className="mb-4 text-sm text-muted">
-          Questions? {pending ? 'Help & FAQ' : <Link to="/help" className="text-link">Help & FAQ</Link>} is always in Profile → Account.
+          Questions? {pending ? 'Help & FAQ' : <Link to="/help" className="text-link">Help & FAQ</Link>} is always in your Profile.
           If you open it now, use your browser or device’s Back button to return.
         </p>}
         {step === 4 ? (

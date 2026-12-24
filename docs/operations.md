@@ -2,7 +2,9 @@
 
 ## Using Virtue Crew
 
-Virtue Crew is an invite-only app for finding meetup times and staying in touch. **My Free Time** uses the time zone set in setup or under **Profile → About you** for weekly hours and one-time windows. When the device zone differs, the app can ask whether to update it. Changing the saved zone keeps the entered weekly clock times and preserves the UTC instants of saved one-time windows and meetup proposals.
+Virtue Crew is an invite-only app for finding meetup times and staying in touch. **Free Time** uses the time zone set in setup or under **Profile → About You** for weekly hours and one-time windows. When the device zone differs, the app can ask whether to update it. Changing the saved zone keeps the entered weekly clock times and preserves the UTC instants of saved one-time windows and meetup proposals.
+
+**Home**, **Meetups**, **Chat**, **Crew**, and **Free Time** are in the navigation on every screen. The member’s photo at the top, labelled **Your Profile**, opens **Profile**. It lists **About You**, **Sharing and Privacy**, **Notifications**, and **Account**, then **Help and FAQ**, **About and the Crew Code**, and **What’s New**, followed by **Sign Out**. Admins also see **Admin** there. Each section opens on its own, with a way back to the list, and Back in the browser or on Android returns to it. Leaving a section with unsaved changes, by any of these, asks whether to save or discard them. Links to a section keep working, such as `/profile#notifications`.
 
 Crew members can see meetups and choose an RSVP even with no saved free time. **No saved availability** means there’s no schedule to compare with the proposal. Suggested times fit the organizer’s saved availability for the full meetup and are ranked by how many crew members can attend. When creating or rescheduling a meetup, **Nearby Dates** shows options up to three days before or after the selected dates. Use **Choose a time** to check an exact start in the meetup’s planning zone. For a one-time meetup outside the saved hours, the organizer can acknowledge they’re available while keeping their saved schedule. The planning zone defaults to the organizer’s saved time zone. Suggestions and confirmed times display in the viewer’s device time zone. Members can change their RSVP until the meetup starts, including after confirmation. Rescheduling on the same planning-zone date keeps Yes replies from members whose saved free time still covers the entire meetup. Other members can reply to the new proposal. When the date changes, everyone can reply again. Calendar exports keep the confirmed UTC instants. Existing weekly schedules and meetup dates retain Las Vegas time after the upgrade.
 
@@ -30,7 +32,7 @@ In Crew Chat or when writing an announcement, type `@` and part of a name or pub
 
 Use a handle in ordinary message text to notify a member, including inside bold or italic formatting. Handles inside code or a link are part of that code or link.
 
-Use **My Profile → Notifications** (or the final step of setup) to choose which updates this browser or Android app receives. Choose **Turn On the Essentials** for direct messages, mentions, meetup invitations, meetup times to vote on, confirmed meetup updates, and starting-soon reminders without changing any other selections, or customize individual categories. Each device needs its own opt-in. Signing out or resetting a password removes the affected device registrations. A device also stops receiving notifications when its sign-in expires.
+Use **Profile → Notifications** (or the final step of setup) to choose which updates this browser or Android app receives. Choose **Turn On the Essentials** for direct messages, mentions, meetup invitations, meetup times to vote on, confirmed meetup updates, and starting-soon reminders without changing any other selections, or customize individual categories. Each device needs its own opt-in. Signing out or resetting a password removes the affected device registrations. A device also stops receiving notifications when its sign-in expires.
 
 Enable **Chat mentions** to receive alerts for your handle and `@all` in either shared channel. **Crew chat** and **Announcements** have their own message alerts and conversation mutes. A mute also stops mentions and reactions from that conversation.
 
@@ -141,7 +143,7 @@ adb shell am start -n com.virtuecrew.app.debug/com.virtuecrew.app.MainActivity
 2. Use `demo02` with password `test` in a separate browser profile at [the local website](http://127.0.0.1:38473/). Send a message with a photo while the phone is on Chat. The message and photo should appear without a reload. Open Crew and verify the demo portraits load.
 3. Open the phone's Meetups list and change a meetup title from a browser session signed in as its organizer or as `demo01`. The title should update on the phone. Copy its link and verify it starts with `https://www.virtue-crew.com/meetups/`. Debug builds also use the public website for invitation and reset links.
 4. Return from the Android home screen and use Back to return to an earlier app page. With [Android push delivery](#android-push-delivery) configured, enable a category under **Profile → Notifications**, allow the Android permission, background the app, and trigger an alert from another account. Tapping it should open the corresponding screen. Disable all notifications and verify existing alerts disappear. Without the sender configured, notification settings explain that Android notifications are unavailable.
-5. Sign out from **Profile → Account**. Existing Android alerts should disappear, and the app should return to Sign in and stay signed out after reopening.
+5. Choose **Sign Out** on **Profile**. Existing Android alerts should disappear, and the app should return to Sign in and stay signed out after reopening.
 
 Stop the backend with Ctrl+C in its dedicated session. If you added the reverse rule for this run, remove it with `adb reverse --remove tcp:38473`.
 
@@ -220,8 +222,8 @@ PR builds calculate from GitHub's test merge and append `-pr.<number>`. The even
 
 A release branch counts its own integrations. `release/2.0` starts at `2.0.0`, because its first pull request carries the breaking-change commit, and moves to versions such as `2.1.0` as features merge into it. The rollout merges the whole branch into `master` at once, which is one integration, so `master` goes from its last `1.x` version straight to `2.0.0`.
 
-Signed-in members can select the version beside the Virtue Crew logo to open the changelog. The same history appears under **Admin → Changelog**. Releases appear newest first, with the integration’s commit date and every newly included non-merge commit subject. Version `1.0.0` includes the non-merge history through the baseline commit.
+Signed-in members can select **What’s New**, which shows the version, on **Profile** to open the changelog. The same history appears under **Admin → Changelog**. Releases appear newest first, with the integration’s commit date and every newly included non-merge commit subject. Version `1.0.0` includes the non-merge history through the baseline commit.
 
 ## UI Copy
 
-Use title case for UI headings, navigation labels, and links that repeat those labels (for example, **My Free Time**).
+Use title case for UI headings, navigation labels, and links that repeat those labels (for example, **Free Time**).
