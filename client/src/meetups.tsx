@@ -284,7 +284,7 @@ function MeetupList() {
       {sharing && <ShareToChatDialog attachment={async () => ({
         meetupId: await materializeDate(api, sharing),
       })} onClose={() => setSharing(null)} />}
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3 [&>.intro]:min-w-0 [&>.intro]:flex-1 [&>.intro]:basis-48 [&>.intro]:pb-0">
+      <div className="mb-5 flex flex-wrap items-start justify-between gap-3 [&>.intro]:min-w-0 [&>.intro]:flex-1 [&>.intro]:basis-40 [&>.intro]:pb-0">
         <Intro title="Meetups"
           summary="Plan something ahead, or see who’s free today." />
         <section className="flex pt-5" aria-label="Meetup actions">
