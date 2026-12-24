@@ -43,11 +43,12 @@ export const topics: { id: string; title: string; questions: [id: string, questi
         You can change your answer there while the meetup still accepts replies. You can respond even if you have no saved free time.
       </>],
       ['propose-confirm-time', 'What’s the difference between proposing and confirming a time?', <>
-        A proposed time is open for the crew to respond to. The organizer can review the replies, choose <strong>Propose another time</strong>,
+        A proposed time is open for the crew to respond to. The organizer can review the replies under <strong>Who’s Coming</strong>, choose <strong>Propose another time</strong>,
         or select <strong>Confirm this time</strong> to set the plan. An RSVP alone doesn’t confirm the meetup.
       </>],
       ['meetup-calendar', 'How do I add a meetup to my calendar?', <>
-        Open a confirmed meetup from <HelpLink to="/meetups">Meetups</HelpLink> and expand <strong>Add to calendar</strong>. Choose <strong>Add to Google Calendar</strong> or download the calendar file
+        Open a confirmed meetup from <HelpLink to="/meetups">Meetups</HelpLink>. After you reply Yes or Maybe, or if you organize it, choose <strong>Calendar</strong>.
+        Otherwise it’s in the <strong>⋯</strong> menu at the top. Choose <strong>Google</strong> or download the calendar file
         for Apple Calendar. Update your calendar copy manually if plans change.
       </>],
       ['join-virtual-meetup', 'How do I join a virtual meetup?', <>
