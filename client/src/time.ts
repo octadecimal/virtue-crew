@@ -197,6 +197,10 @@ export function localTimestamp(instant: string | number | Date, { showZone = tru
   }).format(new Date(instant));
 }
 
+export function clockTime(instant: string | number | Date) {
+  return new Date(instant).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+}
+
 export function durationLabel(minutes: number) {
   const hours = Math.floor(minutes / 60);
   const remainder = minutes % 60;
