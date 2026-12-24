@@ -1479,12 +1479,104 @@
     @apply mr-1.5 inline-block size-1.5 rounded-full bg-success align-middle;
   }
 
-  .meetup-row:has(.rsvp-options) {
-    @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2;
-  }
-
   .meetup-link {
     @apply flex min-h-11 min-w-0 items-center gap-2 rounded-md hover:text-primary;
+  }
+
+  .meetup-list {
+    @apply divide-y divide-border overflow-hidden rounded-xl border border-border bg-card;
+  }
+
+  .meetup-row {
+    @apply min-w-0 px-3 py-3;
+  }
+
+  .meetup-row .meetup-link {
+    @apply flex-wrap gap-x-3 focus-visible:outline-offset-[-2px];
+  }
+
+  .meetup-row-text {
+    @apply min-w-0 flex-1 basis-32 break-words;
+  }
+
+  .meetup-date {
+    @apply grid min-h-[3.25rem] min-w-12 shrink-0 place-content-center rounded-xl bg-secondary px-1 text-center;
+  }
+
+  .best-suggestion .meetup-date {
+    @apply bg-background;
+  }
+
+  .meetup-date-month {
+    @apply block text-xs font-bold uppercase leading-tight text-primary;
+  }
+
+  .meetup-date-day {
+    @apply block text-lg font-bold leading-tight text-foreground;
+  }
+
+  .meetup-chip {
+    @apply ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-bold;
+  }
+
+  .meetup-chip.need {
+    @apply bg-[#3a2a18] text-primary;
+  }
+
+  .meetup-chip.go {
+    @apply bg-[#1f3527] text-success;
+  }
+
+  .meetup-chip.wait {
+    @apply bg-secondary text-muted;
+  }
+
+  .best-suggestion .meetup-chip.wait {
+    @apply bg-background;
+  }
+
+  .meetup-row-reply {
+    @apply mt-2 flex flex-wrap items-center gap-2;
+  }
+
+  .meetup-row-reply > .schedule-fit {
+    @apply mt-0;
+  }
+
+  .meetup-row-reply > .rsvp-options {
+    @apply ml-auto;
+  }
+
+  .meetup-row-reply > .feedback:not(.sr-only) {
+    @apply basis-full;
+  }
+
+  .meetup-filters {
+    @apply mb-4 flex flex-wrap gap-2;
+  }
+
+  .meetup-filters .button {
+    @apply gap-1.5 rounded-full px-3.5;
+  }
+
+  .meetup-filters .button[aria-pressed="true"] {
+    @apply border-foreground bg-foreground text-background;
+  }
+
+  .meetup-filter-count {
+    @apply font-bold text-primary;
+  }
+
+  .meetup-filters .button[aria-pressed="true"] .meetup-filter-count {
+    @apply text-background;
+  }
+
+  .meetup-anyone-free {
+    @apply mb-6 flex min-h-11 items-center gap-3 rounded-xl border border-dashed border-border p-3 hover:border-primary;
+  }
+
+  .meetup-anyone-free-icon {
+    @apply grid size-11 shrink-0 place-items-center rounded-full bg-[#3a2a18] text-primary;
   }
 
   .next-meetup-link {
@@ -1503,10 +1595,6 @@
     @apply outline outline-2 outline-offset-2 outline-ring;
   }
 
-  .meetup-reply-status, .meetup-reply-chevron {
-    @apply hidden;
-  }
-
   .meetup-row .rsvp-options {
     --rsvp-target-size: 44px;
     @apply gap-0;
@@ -1514,11 +1602,6 @@
 
   .meetup-row .rsvp-option {
     @apply size-[var(--rsvp-target-size)] min-h-[var(--rsvp-target-size)] min-w-[var(--rsvp-target-size)];
-  }
-
-  .meetup-row > .schedule-fit {
-    /* Match the calendar avatar width plus the meetup link gap. */
-    @apply col-start-1 col-end-3 ms-11 mt-0 justify-self-start;
   }
 
   .window-row {
@@ -1699,7 +1782,7 @@
     --rsvp-color: theme('colors.error');
   }
 
-  .rsvp-option[aria-pressed="true"], .meetup-reply-status {
+  .rsvp-option[aria-pressed="true"] {
     color: var(--rsvp-color);
   }
 
@@ -1969,24 +2052,6 @@
 
   .changelog-history .panel {
     @apply rounded-none border-0 border-t bg-transparent px-0 py-3 shadow-none;
-  }
-}
-
-@media (width < 760px) {
-  .meetup-row > .rsvp-options, .meetup-inline-feedback {
-    @apply hidden;
-  }
-
-  .meetup-link {
-    @apply col-span-full;
-  }
-
-  .meetup-reply-status {
-    @apply ms-1 inline-block align-middle;
-  }
-
-  .meetup-reply-chevron {
-    @apply block;
   }
 }
 
