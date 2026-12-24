@@ -2077,16 +2077,16 @@
     zoom: calc(1.5 / var(--shell-zoom));
   }
 
-  .button {
+  .button:not(.rsvp-option, .rsvp-count) {
     min-height: 58px;
   }
 
-  .button.icon,
+  .button.icon:not(.rsvp-option),
   :is(.setup-reminder, .contextual-reminder, .weekly-row, .window-row) .button.icon,
   .meetup-reminders > :is(.contextual-reminder, .setup-reminder) > .button.icon,
   .chat-surface > .contextual-reminder > .button.icon,
   .changelog-close,
-  .button:is(.size-11, .w-11, .\!min-w-11) {
+  .button:is(.size-11, .w-11, .\!min-w-11):not(.rsvp-option) {
     width: 58px;
     height: 58px;
     min-width: 58px;

@@ -128,8 +128,9 @@ async function checkMeetupReminder(card: Locator, dismiss: Locator, content?: Lo
   }, { dismiss: dismissElement, content: contentElement });
   expect(Math.abs(box.y + box.height / 2 - button.y - button.height / 2)).toBeLessThan(1);
   expect(box.x + box.width - button.x - button.width).toBeLessThan(7 * button.width / 44);
-  expect(parseFloat(size.width)).toBeCloseTo(44, 1);
-  expect(parseFloat(size.height)).toBeCloseTo(44, 1);
+  const expectedCssSize = (card.page().viewportSize()?.width ?? 1280) >= 760 ? 58 : 44;
+  expect(parseFloat(size.width)).toBeCloseTo(expectedCssSize, 1);
+  expect(parseFloat(size.height)).toBeCloseTo(expectedCssSize, 1);
   if (text) expect(Math.abs(text.y + text.height / 2 - button.y - button.height / 2)).toBeLessThan(1);
 }
 
@@ -12576,7 +12577,7 @@ app('installation tip is shared across pages, expires, and detects iPad desktop 
   });
   await page.goto(`${app.origin}/chat`);
   const tip = page.getByRole('region', { name: 'Install Virtue Crew' });
-  await expect(tip.getByRole('button', { name: 'Dismiss installation tip' })).toHaveCSS('min-height', '44px');
+  await expect(tip.getByRole('button', { name: 'Dismiss installation tip' })).toHaveCSS('min-height', '58px');
   await tip.getByRole('button', { name: 'You can install Virtue Crew on your device.' }).click();
   const dialog = page.getByRole('dialog', { name: 'Install Virtue Crew' });
   await expect(dialog.getByText(/tap Share/)).toBeVisible();
