@@ -17,6 +17,7 @@ import { clockMinute, day, legacyTimeZone, localClockMinute, minute, optionalTim
 
 const categories = ['direct', 'crew', 'announcements', 'mention', 'reaction', 'invitation', 'proposal', 'confirmed', 'rsvp', 'reminder', 'checkin', 'connection-reminder'] as const;
 export type NotificationCategory = typeof categories[number];
+const essentials: readonly NotificationCategory[] = ['direct', 'mention', 'invitation', 'proposal', 'confirmed', 'reminder'];
 type JobCategory = NotificationCategory | 'test';
 export interface NotificationPayload {
   title: string;
@@ -366,14 +367,18 @@ function registrationToken(token: unknown) {
 }
 
 function preference(body: Record<string, unknown>) {
-  const category = body.category === 'all' ? 'all' as const : categories.find(option => option === body.category);
+  const category = body.category === 'all' ? 'all' as const
+    : body.category === 'essentials' ? 'essentials' as const
+    : categories.find(option => option === body.category);
   if (!category) throw new BadRequestException('Choose a valid notification category.');
   return { category, enabled: flag(body.enabled, 'Notification setting'), timeZone: optionalTimeZone(body.timeZone) };
 }
 
-function selectedCategories(device: Device | undefined, category: NotificationCategory | 'all', enabled: boolean) {
+function selectedCategories(device: Device | undefined, category: NotificationCategory | 'all' | 'essentials', enabled: boolean) {
   const previous = device ? JSON.parse(device.categories) as NotificationCategory[] : [];
-  return categories.filter(option => (category === 'all' || option === category) ? enabled : previous.includes(option));
+  const matches = (option: NotificationCategory) =>
+    category === 'all' || (category === 'essentials' ? essentials.includes(option) : option === category);
+  return categories.filter(option => matches(option) ? enabled : previous.includes(option));
 }
 
 function sameNotificationMember(request: Request, memberId: number) {

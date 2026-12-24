@@ -45,9 +45,9 @@ const capacitor = Capacitor as typeof Capacitor & {
   nativePromise: (plugin: string, method: string, options: unknown) => Promise<unknown>;
 };
 capacitor.PluginHeaders = [{ name: 'NativeNotifications', methods: [
-  'askPermission', 'token', 'getBinding', 'saveBinding', 'clear',
+  'permission', 'askPermission', 'token', 'getBinding', 'saveBinding', 'clear',
 ].map(name => ({ name, rtype: 'promise' })) }];
-const { clearNativeNotifications, refreshNativeNotifications, saveAndroidPreference } = await import('../src/native-notifications.ts');
+const { clearNativeNotifications, loadAndroidPromptState, refreshNativeNotifications, saveAndroidPreference } = await import('../src/native-notifications.ts');
 
 test('a native clear happens before an auth request and a delayed opt-in cannot restore the old binding', async () => {
   const calls: string[] = [];
@@ -84,4 +84,54 @@ test('native permission denial skips token registration and resume cannot opt in
   await assert.rejects(saveAndroidPreference(api, 17, 'all', true), /blocked in Android settings/);
   await refreshNativeNotifications(api, 17, new AbortController().signal);
   assert.deepEqual(calls, ['askPermission', 'getBinding']);
+});
+
+test('essentials on Android sends the current registration and prompt state respects permission and availability', async () => {
+  const requests: unknown[] = [];
+  let permissionState = 'prompt';
+  let available = true;
+  let bindingId: string | undefined = 'existing-binding';
+  capacitor.nativePromise = async (_plugin, method) => {
+    if (method === 'permission') return { state: permissionState };
+    if (method === 'askPermission') return { state: 'granted' };
+    if (method === 'token') return { token: 'android-token' };
+    return {};
+  };
+  const api: ApiRequest = async <T>(path: string, options?: RequestOptions) => {
+    if (path === '/notifications/native/status') {
+      return { available, categories: [], bindingId } as T;
+    }
+    if (path === '/notifications/native/preferences') {
+      requests.push(options?.body);
+      return {
+        available: true,
+        categories: ['direct', 'mention', 'invitation', 'proposal', 'confirmed', 'reminder'],
+        bindingId: 'existing-binding',
+        expiresAt: Date.now() + 60_000,
+      } as T;
+    }
+    return assert.fail(`Unexpected path ${path}`);
+  };
+
+  const promptReady = await loadAndroidPromptState(api, 17);
+  assert.deepEqual(promptReady, { available: true, canEnable: true, bindingId: 'existing-binding' });
+
+  permissionState = 'denied';
+  const promptDenied = await loadAndroidPromptState(api, 17);
+  assert.deepEqual(promptDenied, { available: true, canEnable: false, bindingId: 'existing-binding' });
+
+  available = false;
+  permissionState = 'prompt';
+  const promptUnavailable = await loadAndroidPromptState(api, 17);
+  assert.deepEqual(promptUnavailable, { available: false, canEnable: false, bindingId: 'existing-binding' });
+
+  await saveAndroidPreference(api, 17, 'essentials', true, promptReady.bindingId);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0], {
+    token: 'android-token',
+    category: 'essentials',
+    enabled: true,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    bindingId: 'existing-binding',
+  });
 });

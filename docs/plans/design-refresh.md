@@ -493,7 +493,7 @@ review did not cover, at 390px and 1440px.
 
 ### Slice 9: Notifications without the nagging
 
-- **Status:** in progress
+- **Status:** merged in #258
 - **Merge:** on green
 - **Depends on:** Slice 13
 
@@ -501,46 +501,12 @@ Picked for a build from merged Plan PR
 <https://github.com/octadecimal/virtue-crew/pull/255>
 (`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
-Mockup: [Setup step and weekly prompt](mockups/design-refresh/9.html)
+Added the server-owned `essentials` notification preset across web and Android, updated setup's final step and Profile's notification settings with a one-tap **Turn On the Essentials** action and in-place customization, and started the weekly prompt's seven-day wait when setup finishes.
 
-**Outcome** Members turn on the notifications that matter with one choice, and
-new members are not asked twice on the same day (decision 10).
+Rules:
 
-**Changes for members** Setup ends with "Turn On the Essentials" and a Customize
-option. No notification prompt appears in the first week after setup.
-
-The slice covers:
-
-- The essentials are direct messages, mentions, meetup invitations, meetup
-  times to vote on, confirmed meetup updates, and starting-soon reminders. The
-  server owns that list as a new `essentials` value beside `all`, for web and
-  Android. Turning them on leaves other choices alone and asks for permission
-  once.
-- The last setup step shows the essentials card. Customize opens the full
-  settings in place. When this device already has notifications on, the step
-  says so instead of asking.
-- When permission is refused, or the browser cannot do it, the card shows the
-  existing guidance and setup can still be finished.
-- Finishing setup starts the prompt's existing one-week wait, using
-  `notification_prompt_at`. No migration is needed.
-- The weekly prompt offers Turn On the Essentials, Customize, and Not Now. After
-  the first week it follows today's rule: at most weekly, and never when a
-  device has something on.
-- The prompt's button appears only when this device can use it. When push is not
-  supported, permission is blocked, or the browser is registered to another
-  session, the prompt keeps today's single link to the settings, which explain
-  each case. On Android the button sends the current registration, as the
-  settings do.
-- If turning them on fails, the prompt stays open with the reason and a retry.
-  The week still counts from when the prompt appeared.
-- Profile's notification settings gain the same button above the full list.
-
-**Verify** Server tests for the preset on both transports, and for the prompt
-at the end of setup, at six days, at seven days, after rerunning setup, and
-with a device already on. Journeys in setup and in the prompt with permission
-granted, refused, blocked beforehand, unsupported, held by another session, and
-a failed request. An older client that sends single categories still works. The
-emulator covers the Android permission request.
+- Later slices that touch notification categories or prompts keep `essentials` as a server-owned preset beside `all`, leaving other categories untouched when turned on.
+- Finishing or rerunning setup (`setupStep: 0`) resets `notification_prompt_at` so the weekly prompt waits seven days before appearing.
 
 ### Slice 10: Setup and the terms gate
 

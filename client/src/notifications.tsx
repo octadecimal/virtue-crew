@@ -1,12 +1,14 @@
-import { Fragment, useEffect, useId, useRef, useState } from 'react';
-import { CalendarCheck, CalendarDays, Clock, MessageCircle, Users } from 'lucide-react';
+import { Fragment, useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { Bell, CalendarCheck, CalendarDays, Check, Clock, MessageCircle, Users } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { requestError, requireJson, useAction, type ApiRequest } from './api';
 import { chatSoundsEnabled, chatSoundsKey, previewChatSound } from './chat-sounds';
 import { isAndroid, nativeResume } from './native';
-import { loadAndroidPreferences, loadNativeNotificationStatus, saveAndroidPreference, saveAndroidTiming } from './native-notifications';
+import { loadAndroidPreferences, loadAndroidPromptState, loadNativeNotificationStatus, saveAndroidPreference, saveAndroidTiming } from './native-notifications';
 import { automaticDialogBlockers, Button, Feedback, Field, Setting, Spinner } from './ui';
 import { deviceTimeZone } from './time';
+
+const notificationsUpdatedEvent = 'virtue-crew-notifications-updated';
 
 const workerPath = '/notification-worker.js';
 const androidNotificationsUnavailable = 'Android notifications are currently unavailable.';
@@ -36,7 +38,8 @@ const groups = [
 ] as const;
 
 export type NotificationCategory = typeof groups[number][1][number][0];
-type NotificationPreference = NotificationCategory | 'all';
+type NotificationPreference = NotificationCategory | 'all' | 'essentials';
+export const essentialCategories: readonly NotificationCategory[] = ['direct', 'mention', 'invitation', 'proposal', 'confirmed', 'reminder'];
 type TimingSchedule = { quietHours: { from: string; until: string } | null; checkinTimes: [string, string] };
 export type NotificationTiming = TimingSchedule & { snoozeUntil: number | null };
 export type TimingUpdate = Partial<NotificationTiming> & { pauseHours?: 1 | 24 };
@@ -53,9 +56,27 @@ const minute = 60_000;
 const hour = 60 * minute;
 const week = 7 * 24 * hour;
 
-export function NotificationPrompt({ api, memberId, paused }: { api: ApiRequest; memberId: number; paused: boolean }) {
+export function NotificationPrompt({ api, memberId, paused, showSaveSuccess }: {
+  api: ApiRequest; memberId: number; paused: boolean; showSaveSuccess?: (message: string) => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const schedule = useRef({ nextCheck: 0, claimed: false });
+  const enableAction = useAction();
+  const [promptMode, setPromptMode] = useState<{ canEnable: boolean }>({ canEnable: false });
+  const [promptOpen, setPromptOpen] = useState(false);
+
+  const canShowPrompt = () => document.visibilityState === 'visible' && !document.querySelector(automaticDialogBlockers);
+
+  useEffect(() => {
+    if (paused) setPromptOpen(false);
+    return () => setPromptOpen(false);
+  }, [paused]);
+
+  useEffect(() => {
+    const node = dialog.current;
+    if (!node || paused || !promptOpen) return;
+    if (!node.open && canShowPrompt()) node.showModal();
+  }, [paused, promptOpen]);
 
   useEffect(() => {
     const node = dialog.current;
@@ -71,17 +92,49 @@ export function NotificationPrompt({ api, memberId, paused }: { api: ApiRequest;
         checking = true;
         const now = Date.now();
         try {
-          if (isAndroid && !(await loadNativeNotificationStatus(api, memberId, signal)).available) {
-            if (!signal.aborted) prompt.nextCheck = now + hour;
-            return;
+          if (isAndroid) {
+            const androidState = await loadAndroidPromptState(api, memberId, signal);
+            if (!androidState.available) {
+              if (!signal.aborted) prompt.nextCheck = now + hour;
+              return;
+            }
+            if (signal.aborted) return;
+            const result = await api<{ show: boolean }>('/notifications/prompt', {
+              method: 'POST', headers: { 'X-Notification-Member-Id': String(memberId) }, signal,
+            });
+            if (signal.aborted) return;
+            prompt.claimed = Boolean(result?.show);
+            prompt.nextCheck = now + (prompt.claimed ? week : hour);
+            if (prompt.claimed) {
+              setPromptMode({ canEnable: androidState.canEnable });
+            }
+          } else {
+            const result = await api<{ show: boolean }>('/notifications/prompt', {
+              method: 'POST', headers: { 'X-Notification-Member-Id': String(memberId) }, signal,
+            });
+            if (signal.aborted) return;
+            prompt.claimed = Boolean(result?.show);
+            prompt.nextCheck = now + (prompt.claimed ? week : hour);
+            if (prompt.claimed) {
+              let canEnable = !pushUnavailable() && window.Notification?.permission !== 'denied';
+              if (canEnable) {
+                try {
+                  const registration = await navigator.serviceWorker?.getRegistration(workerPath);
+                  const subscription = await registration?.pushManager?.getSubscription();
+                  if (subscription) {
+                    const status = requireJson(await api<NotificationStatus>('/notifications/status', {
+                      method: 'POST', body: { endpoint: subscription.endpoint }, signal,
+                    }));
+                    if (status.occupied) canEnable = false;
+                  }
+                } catch {
+                  canEnable = false;
+                }
+              }
+              if (signal.aborted) return;
+              setPromptMode({ canEnable });
+            }
           }
-          if (signal.aborted) return;
-          const result = await api<{ show: boolean }>('/notifications/prompt', {
-            method: 'POST', headers: { 'X-Notification-Member-Id': String(memberId) }, signal,
-          });
-          if (signal.aborted) return;
-          prompt.claimed = Boolean(result?.show);
-          prompt.nextCheck = now + (prompt.claimed ? week : hour);
         } catch {
           if (!signal.aborted) prompt.nextCheck = now + minute;
         } finally {
@@ -90,6 +143,9 @@ export function NotificationPrompt({ api, memberId, paused }: { api: ApiRequest;
       }
       if (prompt.claimed && canShow()) {
         prompt.claimed = false;
+        enableAction.clear();
+        setPromptOpen(true);
+      } else if (promptOpen && !node.open && canShow()) {
         node.showModal();
       }
     };
@@ -108,16 +164,74 @@ export function NotificationPrompt({ api, memberId, paused }: { api: ApiRequest;
     };
   }, [api, memberId, paused]);
 
+  function enableEssentials() {
+    enableAction.run(async () => {
+      if (isAndroid) {
+        const status = await loadNativeNotificationStatus(api, memberId);
+        await saveAndroidPreference<NotificationCategory>(api, memberId, 'essentials', true, status.bindingId);
+      } else {
+        let permission = Notification.permission;
+        if (permission === 'default') permission = await Notification.requestPermission();
+        if (permission === 'denied') throw new Error(deniedGuidance());
+        if (permission !== 'granted') throw new Error('Allow notifications when prompted to turn on this option.');
+        const [key, registration] = await Promise.all([
+          api<{ publicKey: string }>('/notifications/key'),
+          navigator.serviceWorker.register(workerPath).then(() => navigator.serviceWorker.ready),
+        ]);
+        const { publicKey } = requireJson(key);
+        const subscription = (await registration.pushManager.getSubscription()) ?? await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: publicKey,
+        });
+        requireJson(await api<NotificationStatus>('/notifications/preferences', {
+          method: 'POST', headers: { 'X-Notification-Member-Id': String(memberId) },
+          body: { subscription: subscription.toJSON(), category: 'essentials', enabled: true, timeZone: deviceTimeZone() },
+        }));
+      }
+      setPromptOpen(false);
+      dialog.current?.close();
+      showSaveSuccess?.('Notification settings saved.');
+      window.dispatchEvent(new Event(notificationsUpdatedEvent));
+    });
+  }
+
   return paused ? null : (
-    <dialog className="dialog" ref={dialog} aria-labelledby="notification-prompt-title" aria-describedby="notification-prompt-copy">
-      <h2 id="notification-prompt-title" className="text-lg font-semibold">Stay in touch</h2>
-      <p id="notification-prompt-copy" className="mt-2">
-        Turn on notifications to keep up with your crew. Choose what you’d like to hear about in your profile.
-      </p>
-      <form method="dialog" className="dialog-actions">
-        <Button type="submit" variant="quiet">Not now</Button>
-        <Link className="button primary" to="/profile#notifications" onClick={() => dialog.current?.close()}>Choose notifications</Link>
-      </form>
+    <dialog className="dialog" ref={dialog} aria-labelledby="notification-prompt-title" aria-describedby="notification-prompt-copy"
+      onClose={() => setPromptOpen(false)}
+      onCancel={event => { if (enableAction.pending) event.preventDefault(); }}>
+      {promptMode.canEnable ? <>
+        <h2 id="notification-prompt-title" className="text-lg font-semibold">Want a heads-up when plans change?</h2>
+        <p id="notification-prompt-copy" className="mt-2 text-base text-muted">
+          Get messages to you, meetup plans, and reminders on this device. Everything else stays off.
+        </p>
+        <Feedback action={enableAction} className="empty:mt-0 empty:min-h-0" />
+        <div className="mt-4 grid gap-2">
+          <Button className="w-full" pending={enableAction.pending} disabled={enableAction.pending} onClick={enableEssentials}>
+            <Bell aria-hidden="true" className="size-4 shrink-0" />Turn On the Essentials
+          </Button>
+          <div className="grid grid-cols-2 gap-2">
+            <Button variant="quiet" disabled={enableAction.pending} onClick={() => dialog.current?.close()}>Not Now</Button>
+            <Link className={`button quiet${enableAction.pending ? ' pointer-events-none opacity-60' : ''}`}
+              aria-disabled={enableAction.pending || undefined} tabIndex={enableAction.pending ? -1 : undefined}
+              to="/profile#notifications" onClick={event => {
+                if (enableAction.pending) {
+                  event.preventDefault();
+                  return;
+                }
+                dialog.current?.close();
+              }}>Customize</Link>
+          </div>
+        </div>
+      </> : <>
+        <h2 id="notification-prompt-title" className="text-lg font-semibold">Stay in touch</h2>
+        <p id="notification-prompt-copy" className="mt-2">
+          Turn on notifications to keep up with your crew. Choose what you’d like to hear about in your profile.
+        </p>
+        <form method="dialog" className="dialog-actions">
+          <Button type="submit" variant="quiet">Not Now</Button>
+          <Link className="button primary" to="/profile#notifications" onClick={() => dialog.current?.close()}>Choose notifications</Link>
+        </form>
+      </>}
     </dialog>
   );
 }
@@ -177,6 +291,7 @@ export function useNotifications(api: ApiRequest, memberId: number, showSaveSucc
   const [loadError, setLoadError] = useState('');
   const [revision, setRevision] = useState(0);
   const [retrying, setRetrying] = useState(false);
+  const saveRevision = useRef(0);
   const [changedPreference, setChangedPreference] = useState<{ category: NotificationPreference; enabled: boolean }>();
   const feedbackCategory = useRef<NotificationPreference>();
   const change = useAction();
@@ -215,10 +330,11 @@ export function useNotifications(api: ApiRequest, memberId: number, showSaveSucc
     if (!active || webUnavailable) return;
     const controller = new AbortController();
     const { signal } = controller;
+    const startedSaveRevision = saveRevision.current;
     async function load() {
       if (isAndroid) {
         const settings = await loadAndroidPreferences<NotificationCategory>(api, memberId, signal);
-        if (!signal.aborted && settings) {
+        if (!signal.aborted && startedSaveRevision === saveRevision.current && settings) {
           setAndroid({ ...settings.status, permissionWarning: settings.permissionWarning });
           setCategories(settings.categories);
           setTiming(settings.status.timing ?? defaultTiming);
@@ -235,7 +351,7 @@ export function useNotifications(api: ApiRequest, memberId: number, showSaveSucc
         method: 'POST', body: { endpoint: subscription.endpoint }, signal,
       })) : { categories: [] };
       if (occupied) throw new Error('Notifications on this browser are registered to another session. Sign out of that session to use this device.');
-      if (signal.aborted) return;
+      if (signal.aborted || startedSaveRevision !== saveRevision.current) return;
       setDevice({ publicKey, registration, subscription });
       setCategories(Notification.permission === 'granted' ? categories : []);
       setTiming(timing ?? defaultTiming);
@@ -251,14 +367,32 @@ export function useNotifications(api: ApiRequest, memberId: number, showSaveSucc
   }, [active, api, memberId, webUnavailable, revision]);
 
   useEffect(() => {
-    if (!active || !isAndroid) return;
+    if (!active) return;
     const refresh = () => setRevision(value => value + 1);
-    window.addEventListener(nativeResume, refresh);
-    return () => window.removeEventListener(nativeResume, refresh);
+    window.addEventListener(notificationsUpdatedEvent, refresh);
+    window.addEventListener('focus', refresh);
+    if (isAndroid) window.addEventListener(nativeResume, refresh);
+    let permissionStatus: PermissionStatus | undefined;
+    let activeListener = true;
+    if (!isAndroid && navigator.permissions?.query) {
+      void navigator.permissions.query({ name: 'notifications' }).then(status => {
+        if (!activeListener) return;
+        permissionStatus = status;
+        status.addEventListener('change', refresh);
+      }).catch(() => {});
+    }
+    return () => {
+      activeListener = false;
+      window.removeEventListener(notificationsUpdatedEvent, refresh);
+      window.removeEventListener('focus', refresh);
+      if (isAndroid) window.removeEventListener(nativeResume, refresh);
+      permissionStatus?.removeEventListener('change', refresh);
+    };
   }, [active]);
 
   function setCategory(category: NotificationPreference, enabled: boolean) {
     if (!device && !android) return;
+    saveRevision.current++;
     change.run(async () => {
       setChangedPreference({ category, enabled });
       function confirmPreferenceSave(categories: NotificationCategory[]) {
@@ -345,6 +479,7 @@ export function useNotifications(api: ApiRequest, memberId: number, showSaveSucc
     canDisableUnavailable: Boolean(android?.bindingId),
     retrying,
     retry() {
+      change.clear();
       setRetrying(true);
       setRevision(value => value + 1);
     },
@@ -387,15 +522,16 @@ function ChatSoundsSetting({ disabled, showSaveSuccess }: { disabled?: boolean; 
   </>;
 }
 
-export function NotificationSettings({ notifications, title, disabled, showSaveSuccess }: {
+export function NotificationSettings({ notifications, title, disabled, showSaveSuccess, sectionRef }: {
   notifications: ReturnType<typeof useNotifications>; title?: boolean; disabled?: boolean;
-  showSaveSuccess?: (message: string) => void;
+  showSaveSuccess?: (message: string) => void; sectionRef?: RefObject<HTMLElement>;
 }) {
   const { categories, setCategory, changedPreference, feedbackCategory, action, unavailable, loadError, loading, retry, retrying,
     permissionWarning, canDisableUnavailable, timing, timingAction, pendingTiming, saveTiming, quiet, times, quietError, timesError,
     checkinEnabled, scheduleFailed, saveSchedule, timingDirty, editTiming } = notifications;
   const changedCategory = changedPreference?.category;
   const allPending = action.pending && changedCategory === 'all';
+  const essentialsPending = action.pending && changedCategory === 'essentials';
   const busy = disabled || Boolean(loadError) || loading || action.pending;
   const controlsDisabled = busy || timingAction.pending;
   const timingDisabled = busy || Boolean(unavailable) || !categories.length;
@@ -416,7 +552,7 @@ export function NotificationSettings({ notifications, title, disabled, showSaveS
   }, [paused, resumeAt]);
 
   return (
-    <section className={title ? 'mt-6' : undefined} aria-labelledby={title ? 'notifications' : 'setup-title'}>
+    <section ref={sectionRef} tabIndex={sectionRef ? -1 : undefined} className={title ? 'mt-6' : undefined} aria-labelledby={title ? 'notifications' : 'setup-title'}>
       {title && <>
         <h2 id="notifications" tabIndex={-1}>Notifications</h2>
         <p className="subtitle mt-2">{notificationSummary}</p>
@@ -446,12 +582,14 @@ export function NotificationSettings({ notifications, title, disabled, showSaveS
       }}>
         <p id={resetDescription} className="text-sm text-muted mb-2">Turning off all notifications resets timing on this device.</p>
         <div className="flex flex-wrap gap-2">
+          <Button pending={essentialsPending} disabled={controlsDisabled || Boolean(unavailable)}
+            onClick={() => setCategory('essentials', true)}>Turn On the Essentials</Button>
           <Button variant="quiet" pending={allPending && changedPreference?.enabled === false}
             disabled={controlsDisabled || Boolean(unavailable && !canDisableUnavailable)} aria-describedby={resetDescription} onClick={() => setCategory('all', false)}>Disable all notifications</Button>
-          <Button pending={allPending && changedPreference?.enabled === true}
+          <Button variant="quiet" pending={allPending && changedPreference?.enabled === true}
             disabled={controlsDisabled || Boolean(unavailable)} onClick={() => setCategory('all', true)}>Enable all notifications</Button>
         </div>
-        {feedbackCategory === 'all' && <Feedback action={action} className="empty:mt-0 empty:min-h-0" />}
+        {(feedbackCategory === 'all' || feedbackCategory === 'essentials') && <Feedback action={action} className="empty:mt-0 empty:min-h-0" />}
         {groups.map(([name, settings]) => {
           const Icon = groupIcons[name];
           return <div key={name} role="group" aria-label={name} className="panel mt-6">
@@ -526,7 +664,154 @@ export function NotificationSettings({ notifications, title, disabled, showSaveS
           </div>
         </div>
       </div>
-      {!title && feedbackCategory !== 'all' && <Feedback action={action} className="empty:mt-0 empty:min-h-0" />}
+      {!title && feedbackCategory !== 'all' && feedbackCategory !== 'essentials' && <Feedback action={action} className="empty:mt-0 empty:min-h-0" />}
+    </section>
+  );
+}
+
+export function notificationStepHasGuidance(notifications: ReturnType<typeof useNotifications>) {
+  const browserDenied = !isAndroid && !notifications.unavailable && window.Notification?.permission === 'denied';
+  return Boolean(notifications.unavailable || notifications.loadError || notifications.permissionWarning || browserDenied);
+}
+
+export function SetupNotifications({ notifications, disabled, customized, onCustomize }: {
+  notifications: ReturnType<typeof useNotifications>; disabled?: boolean; customized: boolean; onCustomize: () => void;
+}) {
+  const { categories, setCategory, changedPreference, action, unavailable, loadError, loading, retry, retrying, permissionWarning } = notifications;
+  const browserDenied = !isAndroid && !unavailable && window.Notification?.permission === 'denied';
+  const denied = Boolean(permissionWarning || browserDenied);
+  const busy = disabled || loading || action.pending;
+  const essentialsPending = action.pending && changedPreference?.category === 'essentials';
+  const allEssentialsOn = essentialCategories.every(category => categories.includes(category));
+  const settingsRef = useRef<HTMLElement>(null);
+  const statusHeadingRef = useRef<HTMLParagraphElement>(null);
+  const guidanceRef = useRef<HTMLParagraphElement>(null);
+  const essentialsButtonRef = useRef<HTMLButtonElement>(null);
+  const wasCustomized = useRef(customized);
+  const wasDenied = useRef(denied);
+  const focusAfterSave = useRef(false);
+  const focusAfterRetry = useRef(false);
+
+  useEffect(() => {
+    if (customized && !wasCustomized.current) settingsRef.current?.focus();
+    wasCustomized.current = customized;
+  }, [customized]);
+
+  useEffect(() => {
+    if (focusAfterSave.current && !action.pending) {
+      focusAfterSave.current = false;
+      if (!customized && categories.length > 0) statusHeadingRef.current?.focus();
+    }
+  }, [action.pending, customized, categories.length]);
+
+  useEffect(() => {
+    if (denied && !wasDenied.current) {
+      guidanceRef.current?.focus();
+    } else if (!denied && wasDenied.current && focusAfterRetry.current) {
+      focusAfterRetry.current = false;
+      if (categories.length > 0) statusHeadingRef.current?.focus();
+      else essentialsButtonRef.current?.focus();
+    }
+    wasDenied.current = denied;
+  }, [denied, categories.length]);
+
+  if (customized) return <NotificationSettings notifications={notifications} disabled={disabled} sectionRef={settingsRef} />;
+
+  return (
+    <section aria-labelledby="setup-title">
+      {unavailable && <div className="note mt-3">
+        <p>{unavailable}</p>
+        {!isAndroid && window.isSecureContext && needsIosInstall() && <>
+          <p className="mt-2">Notifications require iOS or iPadOS 16.4 or later.</p>
+          <ol className="list-decimal ml-5 mt-2 space-y-1">
+            <li>Open Virtue Crew in Safari.</li>
+            <li>Tap Share (the square with an up arrow); it may be in the … menu.</li>
+            <li>Tap Add to Home Screen. If it is missing, tap Edit Actions to add it.</li>
+            <li>Leave Open as Web App on if shown, then tap Add.</li>
+            <li>Return to your Home Screen and tap the Virtue Crew icon.</li>
+            <li>Sign in if needed, enable notifications, and tap Allow when prompted.</li>
+          </ol>
+        </>}
+      </div>}
+      {denied && <div className="mt-3">
+        <p ref={guidanceRef} tabIndex={-1} role="alert" className="note">{permissionWarning || deniedGuidance()}</p>
+        <Button className="mt-2" variant="quiet" disabled={retrying} pending={retrying} onClick={() => {
+          focusAfterRetry.current = true;
+          retry();
+        }}>Try again</Button>
+      </div>}
+      {loadError && <div className="mt-3">
+        <p role="alert" className="text-error">{loadError}</p>
+        <Button className="mt-2" variant="quiet" disabled={retrying} pending={retrying} onClick={retry}>Try again</Button>
+      </div>}
+      {!unavailable && !loadError && !denied && (
+        categories.length > 0 ? (
+          <div className="panel mt-3 grid gap-3">
+            <div className="flex items-start gap-3">
+              <Check aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
+              <div>
+                <p ref={statusHeadingRef} tabIndex={-1} className="text-base font-semibold">
+                  {allEssentialsOn ? 'The essentials are on' : 'Notifications are on for this device'}
+                </p>
+                <p className="mt-1 text-sm text-muted">
+                  {allEssentialsOn
+                    ? 'You’ll hear about messages to you, meetup plans, and reminders on this device.'
+                    : 'Some notifications are turned on. You can turn on the essentials or customize your settings.'}
+                </p>
+              </div>
+            </div>
+            {!allEssentialsOn && <>
+              <Button ref={essentialsButtonRef} className="w-full" pending={essentialsPending} disabled={busy}
+                onClick={() => {
+                  focusAfterSave.current = true;
+                  setCategory('essentials', true);
+                }}>
+                <Bell aria-hidden="true" className="size-4 shrink-0" />Turn On the Essentials
+              </Button>
+              <Feedback action={action} className="empty:mt-0 empty:min-h-0" />
+            </>}
+            <div className="text-center">
+              <Button variant="quiet" disabled={busy} onClick={onCustomize}>Customize</Button>
+            </div>
+          </div>
+        ) : (
+          <div className="panel mt-3 grid gap-3">
+            <div className="flex items-start gap-3">
+              <MessageCircle aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
+              <div>
+                <p className="text-base font-semibold">Messages to You</p>
+                <p className="text-sm text-muted">Direct messages and mentions</p>
+              </div>
+            </div>
+            <div className="flex items-start gap-3">
+              <CalendarDays aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
+              <div>
+                <p className="text-base font-semibold">Meetup Plans</p>
+                <p className="text-sm text-muted">Invitations, new times, and changes</p>
+              </div>
+            </div>
+            <div className="flex items-start gap-3">
+              <Clock aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
+              <div>
+                <p className="text-base font-semibold">Reminders</p>
+                <p className="text-sm text-muted">Before meetups you’re going to</p>
+              </div>
+            </div>
+            <Button ref={essentialsButtonRef} className="mt-2 w-full" pending={essentialsPending} disabled={busy}
+              onClick={() => {
+                focusAfterSave.current = true;
+                setCategory('essentials', true);
+              }}>
+              <Bell aria-hidden="true" className="size-4 shrink-0" />Turn On the Essentials
+            </Button>
+            <Feedback action={action} className="empty:mt-0 empty:min-h-0" />
+            <div className="text-center">
+              <Button variant="quiet" disabled={busy} onClick={onCustomize}>Customize</Button>
+            </div>
+          </div>
+        )
+      )}
+      <p className="mt-4 text-sm text-muted">You can change this anytime in Profile, under Notifications.</p>
     </section>
   );
 }
