@@ -61,6 +61,20 @@ async function controlSize(locator: Locator) {
   });
 }
 
+// The center and the four edges of a 44px square around a control all land on it.
+async function expectFingerTarget(control: Locator) {
+  await expect(control).toBeVisible();
+  const missed = await control.evaluate(node => {
+    node.scrollIntoView({ block: 'center' });
+    const box = node.getBoundingClientRect();
+    return [[0, 0], [-21.5, 0], [21.5, 0], [0, -21.5], [0, 21.5]].filter(([dx, dy]) => {
+      const hit = document.elementFromPoint(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy);
+      return !hit || !node.contains(hit);
+    });
+  });
+  expect(missed).toEqual([]);
+}
+
 async function checkPopupBlockConfirmation(page: Page, popup: Locator) {
   const block = popup.getByRole('button', { name: 'Block', exact: true });
   await block.click();
@@ -1657,7 +1671,7 @@ app('completed meetup feedback is named, editable, removable and private', async
 app('member reminders stay available after configuration and are acknowledged once', async ({ page, app, appBrowser }) => {
   const admin = await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } });
   await expect(admin).toBeOK();
-  await using member = await appBrowser.newPage();
+  await using member = await appBrowser.newPage({ hasTouch: true });
   await createViewer(page, member, app.origin, 'reminder-viewer', 'Reminder Viewer');
 
   await page.goto(`${app.origin}/admin/actions`);
@@ -1746,6 +1760,15 @@ app('member reminders stay available after configuration and are acknowledged on
   await page.reload();
   await card.locator('summary').click();
   await expect(sobriety).toHaveCount(0);
+
+  await schedule.click();
+  await visit();
+  for (const width of [768, 1024]) {
+    await member.setViewportSize({ width, height: 900 });
+    await expectFingerTarget(dialog.getByRole('button', { name: 'Close reminder' }));
+  }
+  await member.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
 
   for (const dismiss of [
     async () => {
@@ -3091,6 +3114,11 @@ app('meetup welcome shares arrival directions and arranges a private greeting on
   await page.getByRole('button', { name: 'Accept greeting' }).click();
   const attendeeDm = attendee.getByRole('link', { name: /Message / });
   await expect(attendeeDm).toHaveAttribute('href', `/chat/dm/${buddyId}`);
+  for (const width of [768, 1024]) {
+    await attendee.setViewportSize({ width, height: 900 });
+    await expectFingerTarget(attendee.getByRole('heading', { name: /will greet you$/ }).getByRole('button'));
+  }
+  await attendee.setViewportSize({ width: 390, height: 750 });
   const buddyDm = page.getByRole('link', { name: 'Message Riley Guest' });
   await expect(buddyDm).toHaveAttribute('href', `/chat/dm/${attendeeId}`);
   await buddyDm.click();
@@ -8142,7 +8170,7 @@ app('signed-in header stays visible and its logo opens Home', async ({ app, page
     const bounds = await boundingBox(header);
     await expect.poll(async () => {
       const box = await boundingBox(main);
-      return width < 1024 ? box.y - bounds.height : box.x - bounds.width;
+      return width < 1024 ? box.y - bounds.height : Math.min(box.x - bounds.width, box.y);
     }).toBeGreaterThanOrEqual(0);
   }
 
@@ -15284,6 +15312,46 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
     expect(await renderedFontSize(target.locator('.setup-header h1'))).toBeGreaterThanOrEqual(29);
   }
 
+  // Controls drawn smaller than a finger still take a finger-sized tap on tablets.
+  const photo = await readFile(join(__dirname, '../client/public/icons/virtue-crew-starburst-32.png'));
+  await expect(await page.request.post(`${origin}/api/chat/crew/messages`, {
+    data: { body: 'Readable photo', clientId: randomUUID(), photo: photo.toString('base64') },
+  })).toBeOK();
+  for (const width of [768, 1024]) {
+    await tablet.setViewportSize({ width, height: 900 });
+    await tablet.goto(`${origin}/profile#notifications`);
+    await expectFingerTarget(tablet.locator('.switch').first());
+    await tablet.goto(`${origin}/admin/users`);
+    await expectFingerTarget(tablet.locator('.subnav').getByRole('link', { name: 'Users', exact: true }));
+    await tablet.goto(`${origin}/chat`);
+    await tablet.getByRole('button', { name: 'View photo' }).tap();
+    const closePhoto = tablet.getByRole('button', { name: 'Close photo' });
+    await expectFingerTarget(closePhoto);
+    await closePhoto.tap();
+    const message = tablet.getByRole('log').getByRole('listitem').filter({ hasText: 'Readable text message' });
+    await tablet.keyboard.press('Shift');
+    await message.getByRole('button', { name: 'Message actions' }).press('Enter');
+    await tablet.getByRole('dialog', { name: 'Message Actions' }).getByRole('button', { name: 'Reply', exact: true }).tap();
+    const cancelReply = tablet.getByRole('button', { name: 'Cancel reply' });
+    await expectFingerTarget(cancelReply);
+    await cancelReply.tap();
+  }
+
+  // On a tablet, section headings sit under the page title, level with a card title and above a plain heading.
+  await tablet.setViewportSize({ width: 768, height: 1024 });
+  await tablet.goto(origin);
+  await expect(tablet.getByRole('heading', { name: 'Around the Crew' })).toBeVisible();
+  for (const root of [16, 32]) {
+    await tablet.evaluate(size => { document.documentElement.style.fontSize = `${size}px`; }, root);
+    const title = await renderedFontSize(tablet.getByRole('heading', { level: 1 }));
+    const section = await renderedFontSize(tablet.getByRole('heading', { name: 'Around the Crew' }));
+    const card = await renderedFontSize(tablet.locator('main h3.text-lg').first());
+    const plain = await renderedFontSize(tablet.locator('main h3:not(.text-lg)').first());
+    expect(title).toBeGreaterThan(section);
+    expect(section).toBeGreaterThanOrEqual(card);
+    expect(card).toBeGreaterThan(plain);
+  }
+
   // 200% text size at 390px with no horizontal overflow or clipped text
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => {
@@ -15339,6 +15407,16 @@ app('bottom safe-area inset is counted once for the save bar and toast above the
   await expect(toast).toBeVisible();
   const toastBox = await boundingBox(toast);
   expect(tabbarBox.y - (toastBox.y + toastBox.height)).toBeCloseTo(72, 0);
+
+  // From 1024px the rail clears the top, bottom and left insets, and the page beside it adds no second left one.
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 40, bottom: 34, left: 30, right: 36 } });
+  const padding = (selector: string) => page.locator(selector).evaluate(node => {
+    const { paddingTop, paddingRight, paddingBottom, paddingLeft } = getComputedStyle(node);
+    return [paddingTop, paddingRight, paddingBottom, paddingLeft].map(parseFloat);
+  });
+  await expect.poll(() => padding('.topbar')).toEqual([40, 12, 34, 30]);
+  expect((await padding('main')).filter((_, side) => side % 2)).toEqual([36, 24]);
 });
 
 async function mockWebPush(page: Page, options: {
@@ -16336,6 +16414,13 @@ app('the message box, its menu, and reminders hold at large text and desktop wid
   await page.addStyleTag({ content: 'html { font-size: 32px !important; }' });
   const lines = await draft.evaluate(node => ({ height: parseFloat(getComputedStyle(node).lineHeight), font: parseFloat(getComputedStyle(node).fontSize) }));
   expect(lines.height).toBeGreaterThanOrEqual(lines.font * 1.2);
+  // Beside the rail the menu stays inside the conversation.
+  await page.getByRole('button', { name: 'Chat actions' }).click();
+  const pane = await boundingBox(page.locator('.chat-main'));
+  const beside = await boundingBox(page.locator('.chat-composer-menu'));
+  expect(beside.x).toBeGreaterThanOrEqual(pane.x);
+  expect(beside.x + beside.width).toBeLessThanOrEqual(pane.x + pane.width);
+  await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Chat actions' }).click();
   const menu = await boundingBox(page.locator('.chat-composer-menu'));
@@ -16369,9 +16454,7 @@ app('a keyboard-focused message actions button on touch keeps a grouped row\u201
     expect(button.width).toBeGreaterThanOrEqual(44);
     expect(own.height).toBeCloseTo(before.height, 0);
     expect(button.y).toBeGreaterThanOrEqual(text.y + text.height - 0.5);
-    expect(button.height).toBeGreaterThanOrEqual(44);
-    // Past the row only as far as the gap and the next row's padding.
-    expect(button.y + button.height).toBeLessThanOrEqual(own.y + own.height + 12.5);
+    expect(button.y + button.height).toBeLessThanOrEqual(own.y + own.height + 0.5);
     expect(button.x + button.width).toBeLessThanOrEqual(own.x + own.width + 0.5);
   } finally {
     await mobile.close();

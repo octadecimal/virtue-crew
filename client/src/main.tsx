@@ -51,7 +51,7 @@ const navigation = [
   { section: 'crew', path: '/crew', label: 'Crew', Icon: UsersRound },
   { section: 'free-time', path: '/free-time', label: 'Free Time', Icon: Clock },
 ];
-const widePages = ['', '/meetups', '/meetups/ideas', '/crew'];
+const widePages = ['', '/meetups', '/meetups/ideas', '/crew', '/crew/my-reminders'];
 
 function App() {
   const { search, hash } = useLocation();

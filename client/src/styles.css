@@ -905,8 +905,7 @@
     }
 
     .chat-message-footer > .button.chat-message-more:not([hidden]):focus-visible {
-      /* Out of flow, so its 44px move no row. They hang into the gap below rather than cover the text. */
-      @apply absolute -bottom-5 right-0 z-[1] h-[44px] min-h-0;
+      @apply absolute -bottom-2 right-0 h-[1.875rem] min-h-0;
     }
 
     .chat-reaction-options {
@@ -931,7 +930,9 @@
   }
 
   .chat-composer {
-    @apply grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-2 border-t border-border pt-2;
+    @apply z-[2] grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-2 border-t border-border pt-2;
+    /* The menu measures itself against the conversation, not the window. */
+    container-type: inline-size;
   }
 
   .chat-composer-actions {
@@ -948,7 +949,7 @@
   }
 
   .chat-composer-menu {
-    @apply absolute bottom-full left-0 z-[3] mb-1 grid w-max max-w-[calc(100vw-32px)] gap-1 rounded-lg border border-border bg-card p-1 shadow-lg;
+    @apply absolute bottom-full left-0 z-[3] mb-1 grid w-max max-w-[100cqw] gap-1 rounded-lg border border-border bg-card p-1 shadow-lg;
   }
 
   .chat-composer-menu .button {
@@ -1168,6 +1169,10 @@
 
   .button > svg {
     @apply shrink-0;
+  }
+
+  .reminder-card {
+    max-width: 720px;
   }
 
   .reminder-form {
@@ -2276,21 +2281,35 @@
   .button.icon:not(.rsvp-option),
   .changelog-close,
   .button.crew-profile-block,
-  .chat-poll-footer > .button {
+  .chat-poll-footer > .button,
+  .chat-photo-close,
+  .reminder-close,
+  .chat-reply-draft .button,
+  .welcome-profile,
+  .subnav a {
     min-width: 44px;
     min-height: 44px;
+  }
+
+  .chat-photo-close {
+    display: grid;
+    place-items: center;
+  }
+
+  .subnav a {
+    justify-content: center;
   }
 
   .switch::after {
     content: '';
     position: absolute;
-    inset: -9px -1px;
+    inset: -10px -2px;
   }
 }
 
-/* Desktop section headings stay a step above body text, and card titles never pass them.
+/* From tablets up, section headings stay a step above body text, and card titles never pass them.
    Match utility classes by attribute: Tailwind copies a rule that names a utility into every @apply of it. */
-@media (min-width: 1024px) {
+@media (min-width: 760px) {
   h2:not(:where([class~="text-xs"], [class~="text-sm"])), h2[class~="text-base"] {
     font-size: 1.125rem;
   }
@@ -2309,7 +2328,7 @@
   .topbar {
     @apply fixed inset-y-0 left-0 right-auto m-0 flex max-w-none flex-col items-stretch gap-1 overflow-y-auto overscroll-contain border-b-0 border-r bg-card;
     width: var(--rail-width);
-    padding: 1rem 0.75rem 1rem max(0.75rem, env(safe-area-inset-left));
+    padding: max(1rem, env(safe-area-inset-top)) 0.75rem max(1rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left));
   }
 
   .topbar .brand {
@@ -2348,6 +2367,8 @@
     max-width: none;
     margin-left: calc(var(--rail-width) + max(0px, (100% - var(--rail-width) - var(--page-width)) / 2));
     margin-right: 0;
+    /* The rail already clears the left safe area. */
+    padding-left: 24px;
   }
 
   .page.page-narrow {
