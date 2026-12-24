@@ -143,8 +143,13 @@ component alone.
 
 ### Slice 1: Readable text
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 13
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 **Outcome** Phone body text is 16px, secondary text 14px, and nothing is
 smaller than 12px. Desktop body text keeps its current size.
@@ -177,8 +182,13 @@ size. Chat keeps its scroll position and composer above the on-screen keyboard.
 
 ### Slice 2: Five destinations and a Profile home
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 1
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 Mockup: [Profile](mockups/design-refresh/2.html)
 
@@ -227,8 +237,13 @@ the new router. The bio reminder opens About You.
 
 ### Slice 3: Dates and names
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 13
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 **Outcome** Dates are short and consistent, and each action has one name.
 
@@ -264,8 +279,13 @@ names pass.
 
 ### Slice 4: Meetups list
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 1, Slice 3
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 Mockup: [Meetups](mockups/design-refresh/4.html)
 
@@ -317,8 +337,13 @@ empty list.
 
 ### Slice 5: Home
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 4, Slice 7
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 Mockup: [Home on a phone and a desktop](mockups/design-refresh/5.html)
 
@@ -371,8 +396,13 @@ pressed reply.
 
 ### Slice 6: Meetup page
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 4
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 Mockup: [Meetup page with and without a time](mockups/design-refresh/6.html)
 
@@ -419,8 +449,13 @@ without replies. An in-person meetup with no place says so in each.
 
 ### Slice 7: Crew
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 1, Slice 3
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 Mockup: [Crew](mockups/design-refresh/7.html)
 
@@ -454,8 +489,13 @@ below the search.
 
 ### Slice 8: Chat
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 1
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 Mockup: [Chat](mockups/design-refresh/8.html)
 
@@ -491,8 +531,13 @@ review did not cover, at 390px and 1440px.
 
 ### Slice 9: Notifications without the nagging
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 13
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 Mockup: [Setup step and weekly prompt](mockups/design-refresh/9.html)
 
@@ -537,8 +582,13 @@ emulator covers the Android permission request.
 
 ### Slice 10: Setup and the terms gate
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 1
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 Mockup: [Free time step and terms screen](mockups/design-refresh/10.html)
 
@@ -575,8 +625,13 @@ an old version, and a Google-only member who deletes their account from it.
 
 ### Slice 11: Plan a Meetup
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 1, Slice 3
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 Mockup: [Plan a Meetup with and without free time](mockups/design-refresh/11.html)
 
@@ -627,8 +682,13 @@ member signs in, and it never appears in a duplicate or an idea.
 
 ### Slice 12: Desktop layout
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 2, Slice 5
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 Mockup: [Desktop Home](mockups/design-refresh/12.html)
 
