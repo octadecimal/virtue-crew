@@ -1823,12 +1823,13 @@
   }
 
   .rsvp-detail-options {
-    @apply mt-2 grid grid-cols-3 gap-2;
+    @apply mt-2 grid gap-2;
+    /* Columns drop away as text grows, so a reply label is never broken. */
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 4.5rem), 1fr));
   }
 
   .rsvp-detail-option {
-    @apply min-w-0 gap-1 border border-input bg-card px-2 text-foreground;
-    overflow-wrap: anywhere;
+    @apply min-w-0 flex-wrap gap-1 whitespace-nowrap border border-input bg-card px-1 text-foreground;
   }
 
   .rsvp-detail-option svg {

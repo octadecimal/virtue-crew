@@ -7,7 +7,7 @@ import { requestError, useResource, type ApiRequest, type RequestOptions } from 
 import type { AppContext } from './app-types';
 import { CrewRow } from './crew-directory';
 import { useRowHold } from './crew-hold';
-import { placeCrew } from './crew-list';
+import { placeCrew, type CrewPlacement } from './crew-list';
 import { JoinVideoCall, MeetupStatusChip } from './meetup-format';
 import { canReplyToMeetup, compareMeetupDates, meetupDay, meetupStart } from './meetup-status.ts';
 import {
@@ -147,6 +147,10 @@ export function HomeCard({ card, next, resource }: {
 
   return <section ref={setSection} tabIndex={-1}
     onFocus={event => { focused.current = event.target; }}
+    // Focus the member moved away is not brought back. A window losing focus leaves it where it was.
+    onBlur={event => {
+      if (document.activeElement !== event.target && !event.currentTarget.contains(event.relatedTarget)) focused.current = null;
+    }}
     className="panel detail-panel relative isolate border-primary/25 bg-gradient-to-br from-primary/[0.06] to-card"
     aria-labelledby="home-next-meetup">
     <h2 id="home-next-meetup" className="flex items-center gap-2 text-xs font-semibold text-primary">
@@ -174,10 +178,12 @@ export function HomeCard({ card, next, resource }: {
         </div>
         <ChevronRight size={17} className="shrink-0 text-primary" aria-hidden="true" />
       </div>
-      {pinned && detail.error && <RequestError onRetry={detail.refresh} pending={detail.refreshing}>{detail.error}</RequestError>}
-      {showReplies ? <div className="relative z-10 mt-4 [&_.feedback:empty]:sr-only [&_.rsvp-detail-options]:grid-cols-[repeat(auto-fit,minmax(4.5rem,1fr))]">
+      {pinned && detail.error && <div className="relative z-10">
+        <RequestError onRetry={detail.refresh} pending={detail.refreshing}>{detail.error}</RequestError>
+      </div>}
+      {showReplies ? <div className="relative z-10 mt-4 [&_.feedback:empty]:sr-only">
         <p id="rsvp-question" className="hint font-semibold">Can you make it?</p>
-        <RsvpControls meetup={row as MeetupSummary | ProjectedMeetup} viewerId={member.id} compact={false}
+        <RsvpControls meetup={row as MeetupSummary | ProjectedMeetup} viewerId={member.id} compact={false} quiet
           resource={pinned ? detail : resource} onReply={() => { if (featured && !pinned) card.pin(featured); }}
           onMaterialized={card.materialized} />
       </div> : <p className="mt-3 flex">
@@ -192,7 +198,8 @@ export function HomeCard({ card, next, resource }: {
         <ChevronRight size={16} className="shrink-0" aria-hidden="true" />
       </Link>}
       {nextLink}
-    </Fragment> : <p className="hint mt-2">No upcoming meetups yet. You can make the next plan.</p>}
+    </Fragment> : <p className="hint mt-2">{next ? 'Nothing needs you right now. See Your Meetups for what is coming.'
+      : 'No upcoming meetups yet. You can make the next plan.'}</p>}
   </section>;
 }
 
@@ -230,6 +237,12 @@ export function YourMeetups({ rows, resource }: {
   </section>;
 }
 
+// The members to offer a call: up to four of the free ones, where they sit on Crew.
+const callable = (placement: CrewPlacement) => placement.ids.flatMap(id => {
+  const person = placement.free.has(id) ? placement.people.get(id) : undefined;
+  return person && !person.blocked ? person : [];
+}).slice(0, 4);
+
 export function FreeToCall() {
   const { member, crew, focusContent } = useOutletContext<AppContext>();
   const { ref, element, held, releases } = useRowHold();
@@ -238,17 +251,14 @@ export function FreeToCall() {
   useLayoutEffect(() => {
     const { data } = crew;
     if (!data) return;
-    // The focused row's member has left the Crew. Move focus to the page before the row goes.
     const row = element.current?.contains(document.activeElement) ? document.activeElement!.closest('li') : null;
-    if (row && !data.some(person => person.id === Number(row.dataset.member) && !person.blocked)) focusContent();
-    const inUse = held();
-    setPlacement(shown => placeCrew(data, member.id, inUse ? shown : undefined));
+    const next = placeCrew(data, member.id, held() ? placement : undefined);
+    // The focused row is about to go. Move focus to the page first.
+    if (row && !callable(next).some(person => person.id === Number(row.dataset.member))) focusContent();
+    setPlacement(next);
   }, [crew.data, releases]);
 
-  const free = placement?.ids.flatMap(id => {
-    const person = placement.free.has(id) ? placement.people.get(id) : undefined;
-    return person && !person.blocked ? person : [];
-  }).slice(0, 4) ?? [];
+  const free = placement ? callable(placement) : [];
   if (crew.error) return <RequestError onRetry={crew.refresh}>{crew.error}</RequestError>;
   return <section className={free.length ? 'min-w-0' : 'hidden'} aria-labelledby="home-free" ref={ref}>
     <h2 id="home-free" className="mb-3 text-success">Free to Call Now</h2>

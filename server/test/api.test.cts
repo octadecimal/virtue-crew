@@ -1949,9 +1949,54 @@ test('Home picks the first card by one rule and lists the other meetups with the
   t.mock.timers.setTime(Date.parse('2027-01-02T02:00:00Z'));
   assert.deepEqual(await titles(), [['Next week', 'upNext'], []]);
 
+  // A meetup with no time comes last of all, with whether the member's free time is counted.
+  assert.equal((await call(`/meetups/${next}`, { method: 'DELETE', cookie: admin })).status, 204);
+  const { status, data: untimed } = await call('/meetups', { method: 'POST', cookie: admin, body: {
+    title: 'No time yet', startDate: '2027-01-12', endDate: '2027-01-12', durationMinutes: 60,
+  } });
+  assert.equal(status, 201);
+  const finding = async (counted: boolean) => {
+    const { featured } = await home();
+    assert.deepEqual([featured?.meetup.id, featured?.reason, featured?.meetup.freeTimeCounted], [untimed.id, 'findingTime', counted]);
+    assert.deepEqual(featured?.meetup, (await call('/meetups', { cookie: viewer })).data.find(row => row.id === untimed.id));
+  };
+  await finding(false);
+  assert.equal((await call('/me/availability', { method: 'PUT', cookie: viewer, body: {
+    weekly: [], windows: [{ start: '2027-01-12T18:00:00.000Z', end: '2027-01-12T20:00:00.000Z' }],
+  } })).status, 204);
+  await finding(true);
+
   // Neither side of a block sees the other's meetups.
-  assert.equal((await call('/me/blocks/1', { method: 'PUT', cookie: viewer, body: { ownerId: 2 } })).status, 204);
+  const block = async (cookie: string, peerId: number, ownerId: number, method: 'PUT' | 'DELETE') => {
+    assert.equal((await call(`/me/blocks/${peerId}`, { method, cookie, body: { ownerId } })).status, 204);
+  };
+  await block(viewer, 1, 2, 'PUT');
   assert.deepEqual(await titles(), [null, []]);
+  await block(viewer, 1, 2, 'DELETE');
+  assert.deepEqual((await titles())[0], ['No time yet', 'findingTime']);
+  await block(admin, 2, 1, 'PUT');
+  assert.deepEqual(await titles(), [null, []]);
+});
+
+test('Home takes a series by its next date even when a later one already has a meetup', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-01T18:00:00Z') });
+  const { call, admin } = await fixture(t, { operator: true });
+  const viewer = required((await register(call, await invite(call, admin), 'later-viewer', 'Later Viewer')).cookie);
+  const { status, data: created } = await call('/meetups', { method: 'POST', cookie: admin, body: {
+    title: 'Weekly walk', startDate: '2027-01-01', endDate: '2027-01-01', durationMinutes: 60,
+    start: '2027-01-01T20:00:00.000Z', recurrence: { key: 'home-later', acknowledgeDst: true },
+  } });
+  assert.equal(status, 201);
+  const seriesId = required((await call('/home', { cookie: viewer })).data.featured?.meetup.seriesId);
+  assert.equal(typeof created.id, 'number');
+  assert.equal((await call(`/meetups/series/${seriesId}/dates/2`, { method: 'POST', cookie: viewer, body: {
+    start: '2027-01-15T20:00:00.000Z', proposalVersion: 1, durationMinutes: 60,
+  } })).status, 200);
+  t.mock.timers.setTime(Date.parse('2027-01-02T18:00:00Z'));
+  const home = (await call('/home', { cookie: viewer })).data;
+  assert.equal(home.featured?.meetup.id, null);
+  assert.equal(home.featured?.meetup.proposedStart, '2027-01-08T20:00:00.000Z');
+  assert.deepEqual(home.yourMeetups, []);
 });
 
 test('Home counts a recurring meetup once, and offers a date that has no meetup yet', async t => {

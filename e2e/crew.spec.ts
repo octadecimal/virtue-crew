@@ -1098,6 +1098,7 @@ app('Home refreshes time-limited cards without leaving the page', async ({ page,
   await page.goto(app.origin);
   await expect(page.getByRole('link', { name: /Starting soon/ })).toBeVisible();
   await expect(page.getByRole('link', { name: /Expiring soon/ })).toBeVisible();
+  await expect(page.getByRole('region', { name: nextMeetup })).not.toContainText('No upcoming meetups yet');
   await page.clock.runFor(1000);
   replyExpired = true;
   await page.clock.fastForward(10_001);
@@ -1236,6 +1237,23 @@ app('Home keeps the card a member replied to while it changes, and offers the ne
     } })).toBeOK();
     await route.continue();
   }, { times: 1 });
+  const spoken = card.getByRole('status').filter({ hasText: /Awaiting your reply|Your reply/ });
+  await expect(yes).toBeVisible();
+  await expect(spoken).toHaveCount(0);
+  for (const width of [320, 390]) {
+    await viewer.setViewportSize({ width, height: 844 });
+    for (const size of ['32px', '']) {
+      await viewer.evaluate(size => { document.documentElement.style.fontSize = size; }, size);
+      for (const name of ['Yes', 'Maybe', 'No']) {
+        expect(await card.getByRole('button', { name, exact: true }).evaluate(button => {
+          const range = document.createRange();
+          range.selectNodeContents([...button.childNodes].find(node => node.textContent?.trim() && node.nodeType === Node.TEXT_NODE)!);
+          return range.getClientRects().length;
+        }), `${name} stays on one line at ${width}px ${size}`).toBe(1);
+      }
+    }
+  }
+  await expect(yes).not.toHaveAttribute('aria-disabled', 'true');
   await yes.focus();
   await yes.press('Enter');
   await expect(card.getByText('The proposed time changed. Refresh and try again.')).toBeVisible();
@@ -1246,6 +1264,8 @@ app('Home keeps the card a member replied to while it changes, and offers the ne
   await yes.press('Enter');
   await expect(yes).toHaveAttribute('aria-pressed', 'true');
   await expect(viewer.getByText('Reply saved.')).toBeVisible();
+  await expect(card).toContainText('Your reply: Yes');
+  await expect(spoken).toHaveCount(0);
   await expect(yes).toBeFocused();
   await expect(card.getByRole('link', { name: 'Next: Board games' })).toBeVisible();
 
@@ -1296,6 +1316,7 @@ app('Home replies to a series date that has no meetup yet and follows the new me
   const title = card.getByRole('link', { name: 'View Meetup: Weekly walk' });
   const maybe = card.getByRole('button', { name: 'Maybe', exact: true });
   await expect(title).toHaveAttribute('href', /\/meetups\?series=\d+&date=1$/);
+  await expect(maybe).not.toHaveAttribute('aria-disabled', 'true');
   await maybe.focus();
   await maybe.press('Enter');
   await expect(maybe).toHaveAttribute('aria-pressed', 'true');
@@ -1328,6 +1349,14 @@ app('Home points to the members free to call and drops a call button when they s
   await expect(call).toHaveCount(0);
   await expect(list.getByRole('listitem')).toContainText('Not free right now');
   await expect(message).toBeFocused();
+  await setFreeNow(dana, origin, true);
+  await page.reload();
+  await message.focus();
+  await page.evaluate(() => { document.hasFocus = () => false; });
+  await setFreeNow(dana, origin, false);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(list).toHaveCount(0);
+  await expect(page.locator('main')).toBeFocused();
   await setFreeNow(dana, origin, true);
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -15725,4 +15754,64 @@ app('a keyboard-focused message actions button on touch keeps a grouped row\u201
   } finally {
     await mobile.close();
   }
+});
+
+app('Home leaves focus where the member put it and keeps the kept card’s error above its link', async ({ page, app }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const meetup = homeRow({ id: 1, title: 'Coffee and a walk', proposedStart: new Date(Date.now() + 3 * 86_400_000).toISOString(), rsvp: null });
+  let row: Record<string, unknown> = meetup;
+  await page.route('**/api/home', route => route.fulfill({ json: {
+    feed: [], featured: { meetup: row, reason: 'replyNeeded', replyNeeded: 0 }, yourMeetups: [],
+    attention: [], reminders: [], ideasGainingInterest: [],
+  } }));
+  await page.route('**/api/meetups/1/rsvp', route => route.fulfill({ status: 204 }));
+  await page.route('**/api/meetups/1', route => route.fulfill({ status: 500, json: { message: 'Meetup unavailable' } }));
+  await page.goto(app.origin);
+  const card = page.getByRole('region', { name: nextMeetup });
+  const yes = card.getByRole('button', { name: 'Yes', exact: true });
+  await expect(yes).not.toHaveAttribute('aria-disabled', 'true');
+  await yes.focus();
+  await yes.blur();
+  row = { ...meetup, confirmedStart: new Date(Date.now() - 60_000).toISOString(), rsvp: 'yes' };
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(card.getByText('Happening now')).toBeVisible();
+  await expect(card).not.toBeFocused();
+
+  row = meetup;
+  await page.reload();
+  await expect(yes).not.toHaveAttribute('aria-disabled', 'true');
+  await yes.click();
+  const error = card.getByRole('alert');
+  await expect(error).toHaveText('Meetup unavailable');
+  // The press lands on the message, not on the card's link over it.
+  await error.click({ timeout: 5_000 });
+  await expect(page).toHaveURL(`${app.origin}/`);
+});
+
+app('Home keeps private reminders that open and close from the keyboard on a phone', async ({ page, app, context, appBrowser }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await using peer = await appBrowser.newContext();
+  await createViewer(context, peer, origin, 'reminder-peer', 'Reminder Contact');
+  const me: { id: number } = await (await context.request.get(`${origin}/api/me`)).json();
+  const them: { id: number } = await (await peer.request.get(`${origin}/api/me`)).json();
+  await expect(await context.request.post(`${origin}/api/me/connection-reminders`, {
+    headers: { 'X-Reminder-Member-Id': String(me.id) },
+    data: { peerId: them.id, dueAt: Date.now() + 1500, note: 'Check in about the walk' },
+  })).toBeOK();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(origin);
+  const reminders = page.getByRole('region', { name: 'Private Reminders' });
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(reminders).toBeVisible({ timeout: 500 });
+  }).toPass();
+  const link = reminders.getByRole('link', { name: /Connect with Reminder Contact/ });
+  const control = reminders.locator('summary');
+  await expect(link).toHaveCount(0);
+  expect((await boundingBox(control)).height).toBeGreaterThanOrEqual(44);
+  await control.press('Enter');
+  await expect(link).toContainText('Check in about the walk');
+  await control.press('Space');
+  await expect(link).toHaveCount(0);
 });

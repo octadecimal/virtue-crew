@@ -125,15 +125,11 @@ async function homeCards(db: EntityManager, member: Member, now: number, timeZon
     return visible.has(meetup.organizer_id) && (start === null
       ? Date.parse(meetup.end_date) + 2 * day > now : start + meetup.duration_minutes * minute > now);
   } });
-  // A series with no date ahead has its next one only among the dates that have no meetup yet.
-  const ahead = new Set(rows.filter(row => Date.parse(row.confirmedStart ?? row.proposedStart ?? '') > now)
-    .map(row => row.seriesId));
+  // A series' next date may have no meetup yet, even when a later one already does.
   const series = await db.query<(MeetupSeries & { organizer_name: string })[]>(`
     SELECT s.*, m.display_name AS organizer_name FROM meetup_series s JOIN members m ON m.id = s.organizer_id
     WHERE m.active = 1`);
-  for (const one of series) {
-    if (!ahead.has(one.id) && visible.has(one.organizer_id)) rows.push(...await seriesDateRows(db, member, one, now));
-  }
+  rows.push(...await seriesDateRows(db, member, series.filter(one => visible.has(one.organizer_id)), now, 1));
   const { featured, others } = orderHomeMeetups(rows, now, timeZone);
   return { featured, yourMeetups: others.slice(0, 3) };
 }

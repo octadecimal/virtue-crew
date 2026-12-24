@@ -781,16 +781,22 @@ export async function meetupRows(db: EntityManager, member: Member,
 }
 
 // A series' dates that have no meetup yet.
-export async function seriesDateRows(db: EntityManager, member: Member, series: MeetupSeries & { organizer_name: string }, now: number) {
-  const dates = await projectedSeriesDates(db, series, now);
-  const fits = await proposalScheduleFits(db, member, dates.map(({ slot }) => ({ ...slot, id: slot.ordinal })));
-  return dates.map(({ rule, slot }) => ({
+// Up to `count` dates of each series, with the member's free time looked up once for all of them.
+export async function seriesDateRows(db: EntityManager, member: Member, series: (MeetupSeries & { organizer_name: string })[],
+  now: number, count?: number) {
+  const dates = [];
+  for (const one of series) {
+    dates.push(...(await projectedSeriesDates(db, one, now)).slice(0, count)
+      .map(date => ({ ...date, organizerName: one.organizer_name })));
+  }
+  const fits = await proposalScheduleFits(db, member, dates.map(({ slot }, index) => ({ ...slot, id: index })));
+  return dates.map(({ rule, slot, organizerName }, index) => ({
     id: null, title: rule.title, description: rule.description, startDate: slot.start_date, endDate: slot.end_date,
     planningTimeZone: rule.planning_time_zone, durationMinutes: rule.duration_minutes, organizerId: rule.organizer_id,
-    organizerName: series.organizer_name, confirmedStart: null, meetingSpot: rule.meeting_spot, meetingAddress: rule.meeting_address,
+    organizerName, confirmedStart: null, meetingSpot: rule.meeting_spot, meetingAddress: rule.meeting_address,
     meetupType: rule.meetup_type, hasVideoCall: false, proposedStart: new Date(slot.start).toISOString(), proposalVersion: 1,
     seriesId: rule.id, seriesOrdinal: slot.ordinal, seriesFrequency: rule.frequency, seriesAdjusted: slot.adjusted,
-    rsvp: null, proposalFitsSchedule: fits.get(slot.ordinal) ?? null,
+    rsvp: null, proposalFitsSchedule: fits.get(index) ?? null,
   }));
 }
 
@@ -914,7 +920,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
   @Get('series/:seriesId/dates')
   seriesDates(@Req() request: Request, @Param('seriesId') seriesId: string) {
     return this.accounts.asMember(request, async (db, member) =>
-      seriesDateRows(db, member, await activeSeries(db, seriesId), Date.now()));
+      seriesDateRows(db, member, [await activeSeries(db, seriesId)], Date.now()));
   }
 
   @Post('series/:seriesId/dates/:ordinal')

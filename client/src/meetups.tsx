@@ -1474,10 +1474,12 @@ export function RsvpTotals({ title, tally }: { title: string; tally: RsvpCounts 
   </div>;
 }
 
-export function RsvpControls({ meetup, resource: { refresh, refreshing, error }, viewerId, inlineReply, compact = Boolean(inlineReply), pending, onSaved, tally, onMaterialized, onReply }: {
+export function RsvpControls({ meetup, resource: { refresh, refreshing, error }, viewerId, inlineReply, compact = Boolean(inlineReply), quiet, pending, onSaved, tally, onMaterialized, onReply }: {
   meetup: MeetupSummary | ProjectedMeetup; resource: MeetupResource; viewerId: number; inlineReply?: InlineReply; compact?: boolean;
   pending?: State<boolean | undefined>; onSaved?: (answer: Rsvp | null) => void; tally?: RsvpCounts;
   onMaterialized?: (meetupId: number, answer: Rsvp) => void; onReply?: () => void;
+  // Leaves the reply line unannounced, where background refreshes must not be read out.
+  quiet?: boolean;
 }) {
   const { api, showSaveSuccess } = useOutletContext<AppContext>();
   const action = useAction(inlineReply?.state);
@@ -1545,7 +1547,7 @@ export function RsvpControls({ meetup, resource: { refresh, refreshing, error },
         {!compact && label}
       </Button>)}
     </div>
-    {!compact && <p className="hint mt-3" role="status">
+    {!compact && <p className="hint mt-3" role={quiet ? undefined : 'status'}>
       {reply ? 'Your reply: ' + reply : 'Awaiting your reply'}
     </p>}
     <Feedback action={action} className={compact ? `${inlineReply ? 'meetup-inline-feedback col-span-full ' : ''}mt-0 ${action.error ? '' : 'sr-only'}` : ''} />

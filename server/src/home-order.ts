@@ -34,6 +34,8 @@ export function orderHomeMeetups<T extends HomeCandidate>(rows: T[], now: number
   }).sort((a, b) => a.time - b.time || (a.meetup.id ?? 0) - (b.meetup.id ?? 0));
 
   // A series counts once: by a date under way that the member is going to, or else by its next date.
+  // With no next date, an unanswered call under way stays listed.
+  const ahead = new Set(timed.flatMap(row => row.start !== null && row.start > now ? row.meetup.seriesId ?? [] : []));
   const attending = new Map(timed.filter(row => row.underWay && row.step === 0 && row.meetup.seriesId)
     .map(row => [row.meetup.seriesId!, row]));
   const seen = new Set<number>();
@@ -42,7 +44,7 @@ export function orderHomeMeetups<T extends HomeCandidate>(rows: T[], now: number
     if (!series) return row.step !== null;
     if (seen.has(series)) return false;
     const chosen = attending.get(series);
-    if (chosen ? chosen !== row : row.start === null || row.start <= now) return false;
+    if (chosen ? chosen !== row : row.start === null || (row.start <= now && (row.step !== 4 || ahead.has(series)))) return false;
     seen.add(series);
     return row.step !== null;
   });

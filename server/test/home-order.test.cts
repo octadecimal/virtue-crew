@@ -98,3 +98,9 @@ test('a recurring meetup counts once, by its next date', () => {
     assert.equal(order([missed, upcoming]).featured?.meetup, upcoming);
   }
 });
+
+test('an unanswered call under way on the last date of a series stays listed', () => {
+  const last = row({ hours: -0.5, confirmed: true, seriesId: 5 });
+  assert.deepEqual(order([last]), { featured: null, others: [last] });
+  assert.deepEqual(order([row({ hours: -0.5, confirmed: true, rsvp: 'no', seriesId: 6 })]), { featured: null, others: [] });
+});
