@@ -51,6 +51,7 @@ const navigation = [
   { section: 'crew', path: '/crew', label: 'Crew', Icon: UsersRound },
   { section: 'free-time', path: '/free-time', label: 'Free Time', Icon: Clock },
 ];
+const widePages = ['', '/meetups', '/meetups/ideas', '/crew'];
 
 function App() {
   const { search, hash } = useLocation();
@@ -289,6 +290,8 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
   // Profile, Help, About and Admin live behind the avatar, so they mark it and no tab.
   const section = help || about || firstPart === 'admin' ? 'profile' : firstPart;
   const profile = firstPart === 'profile';
+  // Lists, Home, Chat and Admin use the width; forms and reading pages keep their lines short.
+  const wide = section === 'chat' || firstPart === 'admin' || widePages.includes(pathname.replace(/\/+$/, '').toLowerCase());
   // A Profile section is a page of its own, though only the hash changes.
   const page = profile ? pathname + hash : pathname;
   const crew = useResource<CrewPerson[]>('/crew', api);
@@ -448,17 +451,20 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
         main.current?.scrollIntoView();
         focusContent();
       }}>Skip to content</a>
-      <header className="topbar shell-width">
+      {/* The phone header, and from 1024px the side rail. The tab bar below shows exactly when the rail does not. */}
+      <header className="topbar">
         <Brand to="/" />
         <Navigation className="primary-nav" section={section} unreadCount={chat.unreadCount ?? 0} />
-        <Link to="/profile" className="header-profile" aria-label="Your Profile" aria-current={section === 'profile' ? 'page' : undefined}>
+        <Link to="/profile" className="header-profile" aria-label={`Your Profile, ${member.displayName}`}
+          aria-current={section === 'profile' ? 'page' : undefined}>
           <Avatar displayName={member.displayName} photoUrl={member.photoUrl} />
+          <span className="header-profile-name">{member.displayName}</span>
         </Link>
       </header>
-      <main className={`page shell-width${section === 'chat' ? ' chat-page' : ''}`} id="content" tabIndex={-1} ref={main}>
+      <main className={`page shell-width${wide ? '' : ' page-narrow'}${section === 'chat' ? ' chat-page' : ''}`} id="content" tabIndex={-1} ref={main}>
         <Outlet context={context} />
       </main>
-      <Navigation className="mobile-tabbar" section={section} unreadCount={chat.unreadCount ?? 0} mobile />
+      <Navigation className="mobile-tabbar" section={section} unreadCount={chat.unreadCount ?? 0} />
       {saveToast}
       {!betaDismissed && <BetaNotice member={member} onClose={() => {
         setBetaDismissed(true);
@@ -474,14 +480,13 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
   );
 }
 
-function Navigation({ className, mobile, section, unreadCount }: { className: string; mobile?: boolean; section: string; unreadCount: number }) {
+function Navigation({ className, section, unreadCount }: { className: string; section: string; unreadCount: number }) {
   return (
-    <nav className={className} aria-label="Main navigation"
-      onFocus={mobile ? undefined : ({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
+    <nav className={className} aria-label="Main navigation">
       {navigation.map(({ path, section: itemSection, label, Icon }) => (
         <Link key={path} to={path} aria-current={section === itemSection ? 'page' : undefined}
           aria-description={itemSection === 'chat' && unreadCount > 0 ? unreadLabel(unreadCount) : undefined}>
-          {mobile && <Icon size={23} strokeWidth={1.8} aria-hidden="true" />}
+          <Icon size={23} strokeWidth={1.8} aria-hidden="true" />
           <span>{label}</span>
           {itemSection === 'chat' && unreadCount > 0 && <span className="chat-unread-badge nav-unread-badge" aria-hidden="true">
             {unreadCount > 99 ? '99+' : unreadCount}

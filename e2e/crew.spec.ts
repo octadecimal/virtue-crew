@@ -1975,7 +1975,6 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     };
   });
   const smoothScrolls = () => member.evaluate(() => window.chatSmoothScrolls);
-  const shellZoom = () => member.getByRole('main').evaluate(main => main.currentCSSZoom);
 
   async function send(page: Page, body: string, nextLine?: string) {
     const draft = page.getByRole('textbox', { name: 'Message', exact: true });
@@ -2060,7 +2059,6 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     const editor = member.getByRole('textbox', { name: 'Message', exact: true });
     for (const viewport of [{ width: 320, height: 520 }, { width: 1280, height: 800 }, { width: 900, height: 400 }]) {
       await member.setViewportSize(viewport);
-      expect(await shellZoom()).toBeCloseTo(viewport.width >= 760 ? 1.15 : 1, 2);
       await expect(async () => {
         expect(await history.evaluate(timeline => ({
           historyScrolls: timeline.scrollHeight > timeline.clientHeight,
@@ -2069,7 +2067,7 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
         const editorBefore = await editor.boundingBox({ timeout: 500 });
         assert.ok(editorBefore);
         let bottom = viewport.height;
-        if (viewport.width <= 560) {
+        if (viewport.width < 1024) {
           const navBox = await memberNav.boundingBox({ timeout: 500 });
           assert.ok(navBox);
           bottom = navBox.y;
@@ -2170,10 +2168,8 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     await expect(member).toHaveURL(`${app.origin}/chat/dm/${author.id}`);
     await expect(history.getByText('Private reply', { exact: true })).toBeVisible();
     await member.setViewportSize({ width: 1280, height: 800 });
-    expect(await shellZoom()).toBeCloseTo(1.15, 2);
     await memberNav.getByRole('link', { name: 'Meetups', exact: true }).click();
     await expect(member.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
-    expect(await shellZoom()).toBeCloseTo(1.15, 2);
   } finally {
     await Promise.all([adminDevice.close(), memberDevice.close()]);
   }
@@ -5118,7 +5114,7 @@ app('crew profile controls share my selected contact details from the page and c
     await expect(peer.getByRole('link', { name: phone })).toBeVisible();
     await expect(peer.getByRole('link', { name: email })).toHaveCount(0);
 
-    await page.getByRole('link', { name: 'Your Profile', exact: true }).click();
+    await page.getByRole('link', { name: 'Your Profile' }).click();
     await openProfileSection(page, 'Sharing and Privacy');
     await expect(page.getByText('Sharing preview: Visible to Jamie Crew.', { exact: true })).toBeVisible();
     const phoneAudience = page.getByRole('combobox', { name: 'Who can see my phone number?', exact: true });
@@ -6833,7 +6829,7 @@ app('Help is protected and discoverable from Profile on mobile', async ({ app, p
   await expect(help).toBeVisible();
   await expect(page).toHaveTitle('Help & FAQ · Virtue Crew');
   const mainNav = page.getByRole('navigation', { name: 'Main navigation' });
-  const avatar = page.getByRole('banner').getByRole('link', { name: 'Your Profile', exact: true });
+  const avatar = page.getByRole('banner').getByRole('link', { name: 'Your Profile' });
   const profileSections = page.getByRole('navigation', { name: 'Profile sections' });
   await expect(avatar).toHaveAttribute('aria-current', 'page');
   await expect(mainNav.locator('[aria-current]')).toHaveCount(0);
@@ -7385,7 +7381,7 @@ app('an admin can show setup on a completed member’s next app open or sign-in'
     await expect(feedback).toBeVisible();
     await expect(member.getByRole('heading', { name: 'Crew', exact: true })).toBeVisible();
 
-    await member.getByRole('link', { name: 'Your Profile', exact: true }).click();
+    await member.getByRole('link', { name: 'Your Profile' }).click();
     await openProfileSection(member, 'About You');
     await member.getByRole('button', { name: 'Save changes' }).click();
     await expect(member.getByRole('status').filter({ hasText: 'Profile saved.' })).toBeVisible();
@@ -8145,7 +8141,12 @@ app('signed-in header stays visible and its logo opens Home', async ({ app, page
     await skipLink.focus();
     await skipLink.press('Enter');
     await expect(main).toBeFocused();
-    await expect.poll(async () => (await boundingBox(main)).y).toBeGreaterThanOrEqual((await boundingBox(header)).height);
+    // The header is a bar above the page, or from 1024px a rail beside it.
+    const bounds = await boundingBox(header);
+    await expect.poll(async () => {
+      const box = await boundingBox(main);
+      return width < 1024 ? box.y - bounds.height : box.x - bounds.width;
+    }).toBeGreaterThanOrEqual(0);
   }
 
   await header.getByRole('link', { name: /Virtue Crew/ }).click();
@@ -8941,7 +8942,7 @@ app('five destinations on every width and a Profile home behind the avatar', asy
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(app.origin);
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
-  const avatar = page.getByRole('banner').getByRole('link', { name: 'Your Profile', exact: true });
+  const avatar = page.getByRole('banner').getByRole('link', { name: 'Your Profile' });
   const sections = page.getByRole('navigation', { name: 'Profile sections' });
   const tabs = ['Home', 'Meetups', 'Chat', 'Crew', 'Free Time'];
   for (const width of [1440, 390]) {
@@ -9190,7 +9191,7 @@ app('Profile holds a move until an in-flight save finishes', async ({ app, page 
   });
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect.poll(() => Boolean(pending)).toBe(true);
-  await page.getByRole('link', { name: 'Your Profile', exact: true }).click();
+  await page.getByRole('link', { name: 'Your Profile' }).click();
   const dialog = page.getByRole('alertdialog', { name: 'You have unsaved changes' });
   await expect(dialog.getByRole('button', { name: 'Discard changes' })).toBeDisabled();
   await expect(page).toHaveURL(`${app.origin}/profile#privacy`);
@@ -9661,7 +9662,7 @@ app('a Crew card opens a members-only page with their introduction and shared co
   await expect(page.getByRole('heading', { name: username, exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'About Me' })).toHaveCount(0);
 
-  await page.getByRole('link', { name: 'Your Profile', exact: true }).click();
+  await page.getByRole('link', { name: 'Your Profile' }).click();
   await openProfileSection(page, 'About You');
   const aboutMe = page.getByRole('textbox', { name: 'About Me', exact: true });
   await expect(aboutMe).toHaveAccessibleDescription('A short introduction is encouraged but optional. Only crew members can see it.');
@@ -9701,7 +9702,7 @@ app('a Crew card opens a members-only page with their introduction and shared co
   await page.getByRole('link', { name: 'Back to Crew' }).click();
   await expect(page).toHaveURL(`${app.origin}/crew`);
 
-  await page.getByRole('link', { name: 'Your Profile', exact: true }).click();
+  await page.getByRole('link', { name: 'Your Profile' }).click();
   await openProfileSection(page, 'About You');
   await expect(aboutMe).toHaveValue(introduction);
   await aboutMe.clear();
@@ -9770,7 +9771,7 @@ app('profile photos preview, persist across restart, and return to initials when
     const card = page.getByRole('listitem').filter({ hasText: username });
     await expect(card.locator('img')).toHaveAttribute('src', savedUrl);
     await expect.poll(() => card.locator('img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(160);
-    await page.getByRole('link', { name: 'Your Profile', exact: true }).click();
+    await page.getByRole('link', { name: 'Your Profile' }).click();
     await openProfileSection(page, 'About You');
     await expect(profilePhoto.getByRole('button', { name: 'Change photo' })).toBeVisible();
     await profilePhoto.getByRole('button', { name: 'Remove' }).click();
@@ -10088,16 +10089,16 @@ app('signed-in members can read and dismiss the changelog from Profile on deskto
     await expect(admin.getByRole('link', { name: 'Virtue Crew' })).toBeVisible();
     await createViewer(admin, page, app.origin, 'header-release-reader');
     await admin.addStyleTag({ content: '.topbar .brand, .topbar .primary-nav a { letter-spacing: 2.4px; }' });
-    for (const width of [561, 760, 1200, 1201, 1280]) {
+    for (const width of [561, 760, 1023, 1024, 1280]) {
       await admin.setViewportSize({ width, height: 425 });
       const nav = admin.getByRole('navigation', { name: 'Main navigation' });
       const rows = await nav.getByRole('link').evaluateAll(links => links.map(link => link.getBoundingClientRect().top));
-      expect(new Set(rows).size, `Navigation wraps at ${width}px`).toBe(1);
+      expect(new Set(rows).size, `Navigation at ${width}px`).toBe(width < 1024 ? 1 : 5);
       const lastLink = nav.getByRole('link', { name: 'Free Time' });
       const navBox = await boundingBox(nav);
       const avatar = await boundingBox(admin.getByRole('banner').getByRole('link', { name: 'Your Profile' }));
       expect(avatar.x + avatar.width).toBeLessThanOrEqual(width);
-      expect(navBox.x + navBox.width <= avatar.x || navBox.y >= avatar.y + avatar.height,
+      expect(navBox.y >= avatar.y + avatar.height || avatar.y >= navBox.y + navBox.height,
         `Navigation and avatar overlap at ${width}px`).toBe(true);
       await nav.getByRole('link').first().focus();
       await lastLink.focus();
@@ -10312,7 +10313,7 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     await user.getByRole('button', { name: 'Finish Setup', exact: true }).click();
     await expect(user).toHaveURL(`${app.origin}/`);
 
-    await user.getByRole('link', { name: 'Your Profile', exact: true }).click();
+    await user.getByRole('link', { name: 'Your Profile' }).click();
     await user.getByRole('button', { name: 'Sign Out', exact: true }).click();
     await expect(user).toHaveURL(`${app.origin}/login`);
     await signInUser();
@@ -10540,7 +10541,8 @@ app('admin Users pins display names while single-line rows scroll within the pag
     const topbar = await boundingBox(page.getByRole('banner'));
     for (const header of [displayNameHeader, headers.last()]) {
       const bounds = await boundingBox(header);
-      expect(bounds.y).toBeGreaterThanOrEqual(topbar.y + topbar.height);
+      expect(bounds.x).toBeGreaterThanOrEqual(topbar.x + topbar.width);
+      expect(bounds.y).toBeGreaterThanOrEqual(0);
       expect(bounds.y + bounds.height).toBeLessThanOrEqual(height);
       expect(await header.evaluate(element => {
         const { x, y, width, height } = element.getBoundingClientRect();
@@ -12290,7 +12292,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(admin.getByRole('log').getByRole('listitem')).toHaveText([`${displayName} joined the crew.`]);
     await skipOptionalSetup(member, 4);
     await expect(member).toHaveURL(`${app.origin}/`);
-    await member.getByRole('link', { name: 'Your Profile', exact: true }).click();
+    await member.getByRole('link', { name: 'Your Profile' }).click();
     await openProfileSection(member, 'About You');
     await expect(member).toHaveURL(`${app.origin}/profile#about`);
     await expect(nameField).toHaveValue(displayName);
@@ -12714,7 +12716,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await signIn(member, 'e2e-member');
     await expect(member).toHaveURL(`${restarted}${path}`);
     await expect(member.getByRole('heading', { name: meetup })).toBeVisible();
-    await member.getByRole('link', { name: 'Your Profile', exact: true }).click();
+    await member.getByRole('link', { name: 'Your Profile' }).click();
     await openProfileSection(member, 'About You');
     await expect(member.getByLabel('Display name')).toHaveValue(displayName);
     await expect(member.getByRole('checkbox', { name: 'Northwest' })).toBeChecked();
@@ -15209,13 +15211,13 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
     await target.setViewportSize({ width, height: width === 768 ? 1024 : 900 });
     await target.goto(`${origin}/meetups`);
     await expect(target.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
-    expect(await renderedFontSize(target.locator('h1').first())).toBeGreaterThanOrEqual(51);
-    expect(await renderedFontSize(target.locator('.brand').first())).toBeGreaterThanOrEqual(25.5);
+    expect(await renderedFontSize(target.locator('h1').first())).toBe(34);
+    expect(await renderedFontSize(target.locator('.brand').first())).toBe(17);
     const planBtn = target.getByRole('link', { name: 'Plan a Meetup' }).first();
     const planBox = await boundingBox(planBtn);
-    expect(planBox.height).toBeGreaterThanOrEqual(66);
-    expect(await renderedFontSize(planBtn)).toBeGreaterThanOrEqual(15.75);
-    expect((await boundingBox(planBtn.locator('svg').first())).height).toBeGreaterThanOrEqual(24);
+    expect(planBox.height).toBeGreaterThanOrEqual(44);
+    expect(await renderedFontSize(planBtn)).toBe(14);
+    expect((await boundingBox(planBtn.locator('svg').first())).height).toBeGreaterThanOrEqual(16);
     if (width === 768) {
       await target.getByRole('button', { name: /^Reply Needed/ }).click();
       const rsvp = target.locator('.meetup-row .rsvp-option').first();
@@ -15225,41 +15227,40 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
       expect(rsvpBox.height).toBeGreaterThanOrEqual(44);
     }
     if (width === 1440) {
-      expect(await target.evaluate(() => parseFloat(getComputedStyle(document.body).fontSize) * (document.body.currentCSSZoom ?? 1))).toBeCloseTo(18.4, 0);
+      expect(await renderedFontSize(target.locator('body'))).toBe(16);
       const contentWidth = await target.evaluate(() => {
         const shell = document.querySelector('main.shell-width')!;
         const cs = getComputedStyle(shell);
         const rect = shell.getBoundingClientRect();
-        const zoom = shell.currentCSSZoom ?? 1;
-        return rect.width - (parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)) * zoom;
+        return rect.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
       });
-      expect(Math.abs(contentWidth - 1128)).toBeLessThanOrEqual(10);
+      expect(contentWidth).toBeCloseTo(1120, 0);
     }
 
     await target.goto(`${origin}/meetups/${meetup.id}`);
     const meetupDate = target.locator('.meetup-when-where h2');
     await expect(meetupDate).toBeVisible();
     // The date is an ordinary second-level heading, the same size as the others.
-    expect(await renderedFontSize(meetupDate)).toBeGreaterThanOrEqual(24);
+    expect(await renderedFontSize(meetupDate)).toBeGreaterThanOrEqual(16);
     expect(await renderedFontSize(meetupDate))
       .toBe(await renderedFontSize(target.getByRole('heading', { name: 'Who’s Coming', level: 2 })));
     const replyHeading = target.getByRole('heading', { name: 'Can you make it?', level: 3, exact: true });
-    expect(await renderedFontSize(replyHeading)).toBeGreaterThanOrEqual(18.38);
-    expect((await boundingBox(target.locator('.rsvp-detail-option svg').first())).height).toBeGreaterThanOrEqual(26.9);
+    expect(await renderedFontSize(replyHeading)).toBe(width === 768 ? 14 : 16);
+    expect((await boundingBox(target.locator('.rsvp-detail-option svg').first())).height).toBeGreaterThanOrEqual(16);
 
     await target.goto(`${origin}/profile#notifications`);
     const sw = target.locator('.switch').first();
     await expect(sw).toBeVisible();
     const swBox = await boundingBox(sw);
-    expect(swBox.width).toBeGreaterThanOrEqual(64.5);
-    expect(swBox.height).toBeGreaterThanOrEqual(39);
+    expect(swBox.width).toBeGreaterThanOrEqual(43);
+    expect(swBox.height).toBeGreaterThanOrEqual(26);
     expect(await renderedFontSize(target.getByRole('region', { name: 'Notifications' }).getByRole('heading', { level: 2 }).first()))
-      .toBeGreaterThanOrEqual(18.38);
+      .toBeGreaterThanOrEqual(16);
 
     await target.goto(`${origin}/help`);
     const searchInput = target.locator('input.faq-search-input');
     await expect(searchInput).toBeVisible();
-    expect((await boundingBox(searchInput)).height).toBeGreaterThanOrEqual(66);
+    expect((await boundingBox(searchInput)).height).toBeGreaterThanOrEqual(44);
     await searchInput.fill('meetup');
     const clearBtn = target.getByRole('button', { name: 'Clear search', exact: true });
     await expect(clearBtn).toBeVisible();
@@ -15268,21 +15269,21 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
     await target.goto(`${origin}/chat`);
     const chatActions = target.getByRole('button', { name: 'Chat actions', exact: true });
     await expect(chatActions).toBeVisible();
-    expect((await boundingBox(chatActions)).height).toBeGreaterThanOrEqual(66);
+    expect((await boundingBox(chatActions)).height).toBeGreaterThanOrEqual(44);
 
     await target.goto(`${origin}/profile`);
     await target.getByRole('button', { name: /^What’s New/ }).click();
     const changelogDialog = target.getByRole('dialog', { name: 'Changelog' });
     await expect(changelogDialog).toBeVisible();
-    expect(await renderedFontSize(changelogDialog.locator('h2').first())).toBeGreaterThanOrEqual(23.5);
+    expect(await renderedFontSize(changelogDialog.locator('h2').first())).toBe(18);
     const closeChangelog = changelogDialog.getByRole('button', { name: 'Close changelog', exact: true });
     const closeBox = await boundingBox(closeChangelog);
-    expect(closeBox.width).toBeGreaterThanOrEqual(66);
-    expect(closeBox.height).toBeGreaterThanOrEqual(66);
+    expect(closeBox.width).toBeGreaterThanOrEqual(44);
+    expect(closeBox.height).toBeGreaterThanOrEqual(44);
     await target.keyboard.press('Escape');
 
     await target.goto(`${origin}/setup`);
-    expect(await renderedFontSize(target.locator('.setup-header h1'))).toBeGreaterThanOrEqual(43.5);
+    expect(await renderedFontSize(target.locator('.setup-header h1'))).toBeGreaterThanOrEqual(29);
   }
 
   // 200% text size at 390px with no horizontal overflow or clipped text
@@ -15897,7 +15898,7 @@ app('a planning draft survives Free Time and lasts only as long as the signed-in
     await expect(page.getByRole('heading', { name: 'Plan a Meetup', exact: true })).toBeVisible();
   }
   async function signOut() {
-    await page.getByRole('link', { name: 'Your Profile', exact: true }).click();
+    await page.getByRole('link', { name: 'Your Profile' }).click();
     await page.getByRole('button', { name: 'Sign Out', exact: true }).click();
     await expect(page.getByLabel('Username')).toBeVisible();
   }
@@ -16546,4 +16547,50 @@ app('the planning button waits through a retry and always moves focus somewhere 
   await expect(planButton(page)).toHaveAttribute('aria-disabled', 'true');
   release.resolve();
   await expect(planButton(page)).not.toHaveAttribute('aria-disabled', 'true');
+});
+
+app('the side rail takes over from the tab bar at 1024px', async ({ app, page, appBrowser }) => {
+  const { origin } = app;
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await using host = await appBrowser.newContext();
+  await createViewer(page, host, origin, 'rail-host', 'Rail Host');
+  await page.goto(origin);
+  const nav = page.getByRole('navigation', { name: 'Main navigation' });
+  const avatar = page.getByRole('banner').getByRole('link', { name: 'Your Profile' });
+  const main = page.getByRole('main');
+  for (const width of [759, 760, 1023, 1024, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(nav, `navigations at ${width}px`).toHaveCount(1);
+    await expect(nav.getByRole('link')).toHaveText(['Home', 'Meetups', 'Chat', 'Crew', 'Free Time']);
+    const bounds = await boundingBox(nav);
+    const content = await boundingBox(main);
+    if (width < 1024) {
+      expect(bounds.y + bounds.height, `tab bar at ${width}px`).toBeCloseTo(900, 0);
+      expect(content.width).toBeLessThanOrEqual(768);
+    } else {
+      expect(bounds.x + bounds.width, `rail at ${width}px`).toBeLessThanOrEqual(content.x);
+      expect(content.width).toBeLessThanOrEqual(1168);
+      expect((await boundingBox(avatar)).y).toBeGreaterThan(bounds.y + bounds.height);
+    }
+    expect(await main.evaluate(node => node.currentCSSZoom)).toBe(1);
+  }
+
+  // Forms and reading pages keep shorter lines than lists do.
+  await page.goto(`${origin}/help`);
+  await expect.poll(async () => (await boundingBox(main)).width).toBe(768);
+
+  // Keyboard order: skip link, logo, the five destinations, then the member.
+  await page.goto(origin);
+  await expect(main).toBeFocused();
+  await page.setViewportSize({ width: 1024, height: 600 });
+  await page.getByRole('link', { name: 'Skip to content' }).focus();
+  const stops = [page.getByRole('banner').getByRole('link', { name: 'Virtue Crew' }),
+    ...['Home', 'Meetups', 'Chat', 'Crew', 'Free Time'].map(name => nav.getByRole('link', { name, exact: true })), avatar];
+  // At 600px high and 200% text every one can still be reached.
+  await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
+  for (const stop of stops) {
+    await page.keyboard.press('Tab');
+    await expect(stop).toBeFocused();
+    await expect(stop).toBeInViewport({ ratio: 0.99 });
+  }
 });
