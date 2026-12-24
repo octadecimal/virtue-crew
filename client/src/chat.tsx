@@ -2462,6 +2462,8 @@ function ChatLoading() {
 
 
 function editorText(editor: HTMLElement) {
+  // Browsers leave a lone line break behind when the box is cleared.
+  if (editor.innerHTML === '<br>') return '';
   // Browsers leave an extra final line break to display the caret on an empty last line.
   return editor.innerText.replace(/\n\n$/, '\n');
 }

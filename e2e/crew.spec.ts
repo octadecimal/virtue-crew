@@ -3593,14 +3593,15 @@ app('message actions preserve a draft and reconcile older messages after reconne
     await row.getByRole('button', { name: 'Save' }).click();
     await expect(row.getByRole('textbox')).toHaveCount(0);
     await expect(memberPage.getByText('Edited message', { exact: true })).toBeVisible();
-    await expect(memberPage.getByText(/\(Edited\)/)).toBeVisible();
-    expect(Date.parse((await row.locator('time').getAttribute('datetime')) ?? '')).toBeGreaterThan(createdAt);
+    await expect(memberPage.getByText(/ · Edited$/)).toBeVisible();
+    await expect(row.locator('time')).toHaveAttribute('datetime', new Date(createdAt).toISOString());
+    await expect(row.locator('time')).toHaveAttribute('title', /^Sent .+\. Edited .+/);
     await expect(draft).toHaveText('Unsent draft');
     await expect(memberPage.getByRole('listitem').filter({ hasText: 'Newer message 49' })
       .getByRole('button', { name: /Edit message|Delete message/ })).toHaveCount(0);
 
     const moderated = page.getByRole('listitem').filter({ hasText: 'Edited message' });
-    await expect(moderated.getByText(/\(Edited\)/)).toBeVisible();
+    await expect(moderated.getByText(/ · Edited$/)).toBeVisible();
     await expect(moderated.getByRole('button', { name: 'Edit message' })).toHaveCount(0);
     await moderated.hover();
     await moderated.getByRole('button', { name: 'Delete message' }).click();
@@ -3623,7 +3624,7 @@ app('message actions preserve a draft and reconcile older messages after reconne
     await member.setOffline(false);
     const removed = memberPage.getByRole('listitem').filter({ hasText: 'Message Deleted' });
     await expect(removed.getByRole('button', { name: 'Sam' })).toBeVisible();
-    await expect(removed.getByText(/Deleted by .+ · /)).toBeVisible();
+    await expect(removed.getByText(/ · Deleted by .+$/)).toBeVisible();
     await expect(editor).toHaveCount(0);
     await expect(removed.getByRole('button', { name: /Edit message|Delete message/ })).toHaveCount(0);
     const history = memberPage.getByRole('log');
@@ -4008,7 +4009,7 @@ app('desktop chat reactions stay live and show who reacted', async ({ app, page,
     const single = { name: 'Thumbs up, 1 reaction', exact: true };
     await expect(row.getByRole('button', single)).toHaveAttribute('aria-pressed', 'true');
     await expect(own.getByRole('button', single)).toHaveAttribute('aria-pressed', 'false');
-    await expect(row.getByText(/\(Edited\)/)).toHaveCount(0);
+    await expect(row.getByText(/ · Edited$/)).toHaveCount(0);
     await own.getByRole('button', single).click();
     const double = { name: 'Thumbs up, 2 reactions', exact: true };
     await expect(row.getByRole('button', double)).toHaveAttribute('aria-pressed', 'true');
@@ -14508,4 +14509,135 @@ app('device time zone appears only when it differs from the meetup planning zone
   await page.getByLabel('Title', { exact: true }).fill('Zone Test');
   await page.getByLabel('Date', { exact: true }).fill(dateStr);
   await expect(page.locator('article.suggestion p.hint').first()).not.toContainText(/P[SD]T|E[SD]T/);
+});
+
+app('Chat groups one person\u2019s messages, keeps full times, and names the message box', async ({ app, page, context }) => {
+  const origin = await app.configureRoot();
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const me = await (await context.request.get(`${origin}/api/me`)).json();
+  const path = `${origin}/api/chat/crew/messages`;
+  const post = async (body: string, clientId: string, replyToId?: number) => {
+    const response = await context.request.post(path, { data: { body, clientId, replyToId } });
+    await expect(response).toBeOK();
+    return (await response.json()) as { id: number; createdAt: number };
+  };
+  const first = await post('First of a run', 'run-1');
+  await post('Second of a run', 'run-2');
+  await post('A reply in the run', 'run-3', first.id);
+  await post('After the reply', 'run-4');
+  // The server stamps edits with its own clock, so move this one to the next day in transit.
+  await page.route(/\/api\/chat\/crew\/messages(\?.*)?$/, async route => {
+    const response = await route.fetch();
+    const rows: { body: string; createdAt: number; editedAt: number | null }[] = await response.json();
+    await route.fulfill({ response, json: rows.map(row => row.body === 'Second of a run'
+      ? { ...row, editedAt: row.createdAt + 86_400_000 } : row) });
+  });
+  await page.goto(`${origin}/chat`);
+  const history = page.getByRole('log', { name: 'Message history' });
+  const row = (body: string) => history.getByRole('listitem').filter({ has: page.locator('.chat-markdown').getByText(body, { exact: true }) });
+  const sender = (body: string) => row(body).getByRole('button', { name: me.displayName, exact: true });
+  await expect(sender('First of a run')).toBeVisible();
+  await expect(sender('Second of a run')).toHaveCount(0);
+  await expect(sender('A reply in the run')).toBeVisible();
+  await expect(sender('After the reply')).toHaveCount(0);
+
+  const time = row('Second of a run').locator('time');
+  await expect(time.locator('[aria-hidden]')).toHaveText(/^\d{1,2}:\d{2} [AP]M · Edited$/);
+  await expect(time).toHaveAttribute('title', /^Sent \w{3} \d{1,2}, \d{4}.+\. Edited \w{3} \d{1,2}, \d{4}/);
+  await expect(row('First of a run').locator('time [aria-hidden]')).toHaveText(/^\d{1,2}:\d{2} [AP]M$/);
+
+  // A grouped message keeps its own actions.
+  await row('Second of a run').hover();
+  await row('Second of a run').getByRole('button', { name: 'Reply to message' }).click();
+  const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+  await expect(page.getByRole('button', { name: 'Cancel reply' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel reply' }).click();
+
+  // Deleting the first message of a group leaves the name on it and the next one grouped.
+  await expect(await context.request.delete(`${path}/${first.id}`)).toBeOK();
+  await expect(history.getByText('Message Deleted', { exact: true })).toBeVisible();
+  const deleted = history.getByRole('listitem').filter({ has: page.locator('p.chat-message-tombstone') });
+  await expect(deleted.getByRole('button', { name: me.displayName, exact: true })).toBeVisible();
+  await expect(sender('Second of a run')).toHaveCount(0);
+
+  const hint = () => draft.evaluate(node => getComputedStyle(node, '::before').content);
+  const expectHint = async (text: string) => {
+    await expect(draft).toHaveAccessibleName('Message');
+    await expect(draft).toHaveAttribute('aria-placeholder', text);
+    await expect.poll(hint).toContain(text);
+    await expect(draft).toHaveText('');
+    await draft.fill('Typed words');
+    await expect.poll(hint).toBe('none');
+    await expect(draft).toHaveText('Typed words');
+    await draft.fill('');
+    await expect.poll(hint).toContain(text);
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+  };
+  await expectHint('Message the crew');
+  // Only the operator can write announcements.
+  await context.clearCookies();
+  await signInOperator(context, origin);
+  await page.goto(`${origin}/chat/announcements`);
+  await expectHint('Post an announcement');
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await using peer = await page.context().browser()!.newContext();
+  await createViewer(context, peer, origin, 'chat-hint-peer', 'Priya');
+  const priya = await (await peer.request.get(`${origin}/api/me`)).json();
+  await page.goto(`${origin}/chat/dm/${priya.id}`);
+  await expectHint('Message Priya');
+  await draft.fill('Just this');
+  await draft.press('Enter');
+  await expect(history.getByText('Just this', { exact: true })).toBeVisible();
+  const sent = await (await context.request.get(`${origin}/api/chat/dm/${priya.id}/messages`)).json();
+  expect(sent.map((message: { body: string }) => message.body)).toEqual(['Just this']);
+});
+
+app('loading older messages holds the place when the old first message joins a group', async ({ app, page, context }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const me = await (await context.request.get(`${origin}/api/me`)).json();
+  for (let index = 0; index < 60; index++) {
+    await expect(await context.request.post(`${origin}/api/chat/crew/messages`, {
+      data: { body: `Run message ${index}`, clientId: `run-${index}` },
+    })).toBeOK();
+  }
+  await page.goto(`${origin}/chat`);
+  const history = page.getByRole('log', { name: 'Message history' });
+  await expect(history.getByText('Run message 59', { exact: true })).toBeVisible();
+  const oldFirst = history.getByRole('listitem').filter({ has: page.getByText('Run message 10', { exact: true }) });
+  await expect(oldFirst.getByRole('button', { name: me.displayName, exact: true })).toHaveCount(1);
+  await history.evaluate(node => { node.scrollTop = 0; });
+  await expect(page.getByRole('button', { name: 'Jump to bottom' })).toBeVisible();
+  const text = history.getByText('Run message 10', { exact: true });
+  const before = (await boundingBox(text)).y;
+  await page.getByRole('button', { name: 'Load older messages' }).click();
+  await expect(history.getByText('Run message 0', { exact: true })).toBeAttached();
+  await expect(oldFirst.getByRole('button', { name: me.displayName, exact: true })).toHaveCount(0);
+  // The Load older messages button leaves with the last page, so allow only for that.
+  await expect.poll(async () => Math.abs((await boundingBox(text)).y - before)).toBeLessThanOrEqual(1);
+});
+
+app('no Chat reminder shows while typing on a short phone screen', async ({ app, appBrowser }) => {
+  const { origin } = app;
+  const mobile = await appBrowser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 700 } });
+  try {
+    await mobile.addInitScript(() => {
+      Math.random = () => 0;
+      Object.defineProperty(Notification, 'permission', { value: 'granted' });
+    });
+    await expect(await mobile.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await expect(await mobile.request.patch(`${origin}/api/me`, { data: { aboutMe: 'Hello', sobrietyDate: '2020-01-01' } })).toBeOK();
+    const page = await mobile.newPage();
+    await page.goto(`${origin}/chat`);
+    const hint = page.getByText('Press and hold a message for actions.');
+    const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+    await expect(hint).toBeVisible();
+    await page.locator('#root').evaluate(shell => shell.style.setProperty('--chat-viewport-height', '300px'));
+    await draft.focus();
+    await expect(hint).toBeHidden();
+    await draft.blur();
+    await expect(hint).toBeVisible();
+  } finally {
+    await mobile.close();
+  }
 });
