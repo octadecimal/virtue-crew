@@ -18,7 +18,7 @@ export function PublicInformation() {
       <nav aria-label="Virtue Crew information" className="mt-8 flex flex-wrap gap-x-5 gap-y-2 border-t border-border pt-4">
         <NavLink className="text-link" to="/privacy" state={state}>Privacy policy</NavLink>
         <NavLink className="text-link" to="/terms" state={state}>Terms of Service</NavLink>
-        <NavLink className="text-link" to="/account-deletion">Account deletion</NavLink>
+        <NavLink className="text-link" to="/account-deletion" state={state}>Account deletion</NavLink>
         <Link className="text-link" to="/login">Sign in</Link>
       </nav>
     </main>
