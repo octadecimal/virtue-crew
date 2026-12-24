@@ -19,7 +19,7 @@ const messages = {
   schedule: {
     title: 'Review your schedule',
     description: 'Keep your availability up to date so your crew can find meetup times that work for you.',
-    label: 'Review My Free Time',
+    label: 'Review Free Time',
     destination: '/free-time',
   },
   notifications: {

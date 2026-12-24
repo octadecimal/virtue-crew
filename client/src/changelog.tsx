@@ -1,4 +1,4 @@
-import { ExternalLink, X } from 'lucide-react';
+import { ChevronRight, ExternalLink, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { request, useResource, type ResourceRequest } from './api';
 import { dateRange } from './time.ts';
@@ -129,7 +129,7 @@ export function ReleaseUpdate({ paused }: { paused: boolean }) {
   ) : null;
 }
 
-export function HeaderChangelog({ api }: { api: ResourceRequest<ChangelogData> }) {
+export function WhatsNew({ api }: { api: ResourceRequest<ChangelogData> }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -137,13 +137,14 @@ export function HeaderChangelog({ api }: { api: ResourceRequest<ChangelogData> }
 
   return (
     <>
-      <button type="button" className="header-version" aria-label={`Open changelog, version ${appVersion}`}
-        aria-haspopup="dialog" ref={trigger} onClick={() => {
-          dialog.current?.showModal();
-          if (history.current) history.current.scrollTop = 0;
-          setOpen(true);
-        }}>
-        v{appVersion}
+      <button type="button" className="profile-row" aria-haspopup="dialog" ref={trigger} onClick={() => {
+        dialog.current?.showModal();
+        if (history.current) history.current.scrollTop = 0;
+        setOpen(true);
+      }}>
+        <span className="min-w-0 flex-1 font-semibold">What’s New</span>{' '}
+        <span className="text-sm text-muted">v{appVersion}</span>
+        <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
       </button>
       <dialog className="changelog-dialog" ref={dialog} aria-labelledby="header-changelog-title" onClose={(event) => {
         // A queued close event can arrive after the dialog has reopened.

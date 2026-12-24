@@ -26,7 +26,7 @@ export function signInDestination(params: URLSearchParams | null | undefined, me
   const startSetup = (member.setupRequired || member.setupOnNextOpen) && setupRedirect(next);
   if (startSetup) return startSetup;
   const destination = protectedDestination(next);
-  return destination ?? (member.hasEditedProfile ? '/' : '/profile');
+  return destination ?? (member.hasEditedProfile ? '/' : '/profile#about');
 }
 
 export function revealNavigationLink(link: HTMLElement) {
