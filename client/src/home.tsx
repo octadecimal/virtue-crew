@@ -89,7 +89,7 @@ function MeetupComparison({ changes }: { changes: HomeMeetupChange[] }) {
                 break;
             }
             return <div key={side} className="min-w-0">
-              <p className="text-[11px] text-muted">{label}</p>
+              <p className="text-xs text-muted">{label}</p>
               <p className={side === 'before' ? 'text-xs text-muted' : 'text-xs font-semibold'}>{value}</p>
             </div>;
           })}
@@ -107,7 +107,7 @@ function ActivityRow({ item }: { item: HomeDashboard['attention'][number] }) {
       <Icon size={18} aria-hidden="true" />
     </span>
     <div className="min-w-0 flex-1">
-      <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-[11px] text-muted">
+      <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs text-muted">
         <span>{changes ? item.detail ?? label : label}</span>
         <time dateTime={new Date(item.createdAt).toISOString()}>
           {localTimestamp(item.createdAt, { showZone: false })}

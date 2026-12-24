@@ -7,7 +7,8 @@
     color-scheme: dark;
     scroll-padding-bottom: 85px;
     font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-    font-size: 14px;
+    font-size: 16px;
+    --mobile-tabbar-height: 65px;
   }
 
   :root:has(.topbar) {
@@ -20,13 +21,13 @@
 
   h1 {
     @apply break-words font-bold leading-tight;
-    font-size: clamp(28px, 5vw, 34px);
+    font-size: clamp(28px, 5vw, 44px);
     letter-spacing: -1px;
   }
 
   h2 {
     @apply text-base font-bold tracking-tight;
-    font-size: 16px;
+    font-size: clamp(16px, 2.5vw, 21px);
   }
 
   h3 {
@@ -49,7 +50,7 @@
 @layer components {
   .shell-width {
     @apply mx-auto w-full;
-    max-width: 800px;
+    max-width: 1040px;
     padding-inline: 24px;
   }
 
@@ -59,7 +60,7 @@
 
   .brand {
     @apply flex items-center gap-2 whitespace-nowrap font-bold tracking-tight;
-    font-size: 17px;
+    font-size: clamp(17px, 2.5vw, 22px);
   }
 
   .brand-mark {
@@ -73,12 +74,12 @@
   .header-version {
     @apply min-h-8 whitespace-nowrap px-1 hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline;
     color: #898989;
-    font-size: calc(10px / var(--shell-zoom, 1));
+    font-size: calc(12px / var(--shell-zoom, 1));
   }
 
   .tagline {
     @apply min-w-0 text-right leading-tight text-muted;
-    font-size: 11px;
+    font-size: 0.875rem;
     overflow-wrap: anywhere;
   }
 
@@ -91,7 +92,7 @@
   }
 
   .primary-nav a, .subnav a, .subnav button[role="tab"] {
-    @apply flex shrink-0 items-center whitespace-nowrap border-b-2 border-transparent px-0.5 text-xs font-semibold text-muted focus-visible:outline-offset-[-2px];
+    @apply flex shrink-0 items-center whitespace-nowrap border-b-2 border-transparent px-0.5 text-sm font-semibold text-muted focus-visible:outline-offset-[-2px];
   }
 
   .primary-nav a:hover, .subnav a:hover, .subnav button[role="tab"]:hover {
@@ -115,7 +116,7 @@
   }
 
   .setup-reminder h2 {
-    @apply text-[14px];
+    @apply text-base;
   }
 
   .setup-reminder ul {
@@ -123,7 +124,7 @@
   }
 
   .setup-reminder a {
-    @apply grid min-h-[44px] grid-cols-[minmax(0,1fr)_44px] items-center gap-x-2 py-2 text-[13px] font-medium underline underline-offset-2 hover:text-primary;
+    @apply grid min-h-[44px] grid-cols-[minmax(0,1fr)_44px] items-center gap-x-2 py-2 text-sm font-medium underline underline-offset-2 hover:text-primary;
   }
 
   .setup-reminder a svg {
@@ -152,7 +153,7 @@
 
   .auth-page {
     @apply mx-auto w-full px-4 pb-8 pt-7;
-    max-width: 422px;
+    max-width: 550px;
   }
 
   .auth-page .intro {
@@ -161,8 +162,8 @@
 
   .auth-page .login-version {
     @apply text-center text-input;
-    font-size: 9px;
-    line-height: 14px;
+    font-size: 0.75rem;
+    line-height: 1.25rem;
   }
 
   .intro {
@@ -191,7 +192,7 @@
 
   .eyebrow {
     @apply mb-2 font-bold uppercase text-muted;
-    font-size: 10px;
+    font-size: 0.75rem;
     letter-spacing: .13em;
   }
 
@@ -205,7 +206,7 @@
 
   .fact {
     @apply rounded-md border border-border px-2 py-1;
-    font-size: 11px;
+    font-size: 0.75rem;
   }
 
   .panel {
@@ -333,7 +334,7 @@
   }
 
   .chat-unread-badge {
-    @apply inline-flex min-w-[1.25rem] shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-primary px-1.5 text-[0.625rem] font-bold leading-5 text-primary-foreground;
+    @apply inline-flex min-w-[1.25rem] shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-primary px-1.5 text-xs font-bold leading-5 text-primary-foreground;
   }
 
   .primary-nav .nav-unread-badge {
@@ -472,7 +473,7 @@
   }
 
   .chat-roundup-date {
-    @apply flex items-center gap-1.5 px-4 pt-3 text-[10px] font-bold uppercase tracking-widest text-[#e9a45f];
+    @apply flex items-center gap-1.5 px-4 pt-3 text-xs font-bold uppercase tracking-widest text-[#e9a45f];
   }
 
   .chat-roundup-agenda {
@@ -480,11 +481,11 @@
   }
 
   .chat-roundup-heading {
-    @apply mb-1 flex items-center justify-between gap-2 text-[10px] text-[#b8b5ad];
+    @apply mb-1 flex items-center justify-between gap-2 text-xs text-[#b8b5ad];
   }
 
   .chat-roundup-heading h3, .chat-roundup-idea h3 {
-    @apply text-[10px] font-semibold uppercase tracking-wider;
+    @apply text-xs font-semibold uppercase tracking-wider;
   }
 
   .chat-roundup-event {
@@ -500,11 +501,11 @@
   }
 
   .chat-roundup-clock span {
-    @apply block text-[10px] font-normal text-[#b8b5ad];
+    @apply block text-xs font-normal text-[#b8b5ad];
   }
 
   .chat-roundup-event-type {
-    @apply flex items-center gap-1 text-[10px] font-semibold text-[#a9c9ae];
+    @apply flex items-center gap-1 text-xs font-semibold text-[#a9c9ae];
   }
 
   .chat-roundup-event-type.quick {
@@ -512,11 +513,11 @@
   }
 
   .chat-roundup-title {
-    @apply block text-sm font-semibold leading-tight;
+    @apply block text-base font-semibold leading-tight;
   }
 
   .chat-roundup-meta {
-    @apply mt-0.5 block text-[11px] text-[#b8b5ad];
+    @apply mt-0.5 block text-sm text-[#b8b5ad];
   }
 
   .chat-roundup-upcoming {
@@ -536,7 +537,7 @@
   }
 
   .chat-roundup-day span {
-    @apply block text-[10px] font-normal tabular-nums text-[#b8b5ad];
+    @apply block text-xs font-normal tabular-nums text-[#b8b5ad];
   }
 
   .chat-roundup-idea {
@@ -552,11 +553,11 @@
   }
 
   .chat-roundup-footer {
-    @apply flex flex-wrap items-center justify-between gap-x-2 px-4 pb-1 pt-0.5 text-[10px] text-[#b8b5ad];
+    @apply flex flex-wrap items-center justify-between gap-x-2 px-4 pb-1 pt-0.5 text-xs text-[#b8b5ad];
   }
 
   .chat-roundup-footer a {
-    @apply inline-flex items-center gap-1 rounded-sm text-[11px] font-semibold text-[#e9a45f] hover:underline;
+    @apply inline-flex items-center gap-1 rounded-sm text-xs font-semibold text-[#e9a45f] hover:underline;
   }
 
   .chat-roundup-empty {
@@ -620,12 +621,12 @@
   }
 
   .chat-sender .avatar {
-    @apply size-[18px] bg-card text-[9px];
+    @apply size-[22px] bg-card text-xs;
   }
 
   .chat-message time, .chat-message :is(.chat-tip-more, .chat-meetup-date) {
     @apply mt-2 block text-muted/80;
-    font-size: 0.7rem;
+    font-size: 0.875rem;
     line-height: 1.2;
   }
 
@@ -841,6 +842,10 @@
     @apply min-h-[45px];
   }
 
+  .chat-composer-actions > .button {
+    @apply py-2;
+  }
+
   .chat-composer-menu {
     @apply absolute bottom-full left-0 z-[3] mb-1 grid min-w-max gap-1 rounded-lg border border-border bg-card p-1 shadow-lg;
   }
@@ -938,8 +943,10 @@
     @apply size-9 shrink-0 p-0;
   }
 
-  .chat-editor {
+  .control.chat-editor {
     @apply max-h-[160px] overflow-y-auto whitespace-pre-wrap;
+    padding-block: 9px;
+    line-height: 22px;
     overflow-wrap: anywhere;
   }
 
@@ -1012,7 +1019,7 @@
 
   .hint, .feedback, .optional {
     @apply font-normal text-muted;
-    font-size: 12px;
+    font-size: 0.875rem;
   }
 
   .feedback {
@@ -1024,17 +1031,17 @@
   }
 
   .note {
-    @apply rounded-xl bg-secondary px-4 py-3 text-xs text-muted;
+    @apply rounded-xl bg-secondary px-4 py-3 text-sm text-muted;
   }
 
   .empty-state {
     @apply rounded-xl bg-secondary px-3 py-2.5 leading-relaxed text-muted;
-    font-size: 13px;
+    font-size: 0.875rem;
   }
 
   .footer {
     @apply mt-5 border-t border-border pt-3.5 text-muted;
-    font-size: 11px;
+    font-size: 0.875rem;
   }
 
   .footer strong {
@@ -1046,7 +1053,7 @@
   }
 
   .button {
-    @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-center text-xs font-semibold;
+    @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-center text-sm font-semibold;
     touch-action: manipulation;
   }
 
@@ -1093,7 +1100,7 @@
 
   .meetup-action {
     @apply min-w-0 flex-1 gap-1 px-2 font-medium text-muted hover:text-foreground;
-    font-size: 11px;
+    font-size: 0.75rem;
   }
 
   .meetup-tools {
@@ -1109,7 +1116,7 @@
   }
 
   .meetup-tool-actions .button {
-    @apply min-w-0 gap-1.5 border-border bg-secondary/50 px-2 font-medium;
+    @apply min-w-0 gap-1.5 border-border bg-secondary/50 px-1.5 text-xs font-medium sm:px-2 sm:text-sm;
   }
 
   .meetup-tool-actions .button:not(:disabled):hover {
@@ -1198,7 +1205,7 @@
   }
 
   .field {
-    @apply grid min-w-0 content-start gap-1.5 text-[13px] font-semibold;
+    @apply grid min-w-0 content-start gap-1.5 text-sm font-semibold;
   }
 
   .field input, .field textarea, .control {
@@ -1309,12 +1316,12 @@
 
   .setting strong {
     @apply block font-semibold;
-    font-size: 13px;
+    font-size: 1rem;
   }
 
   .setting label span {
     @apply mt-1 block text-muted;
-    font-size: 12px;
+    font-size: 0.875rem;
   }
 
   .switch {
@@ -1397,7 +1404,7 @@
   }
 
   .crew-profile-page {
-    @apply mx-auto max-w-screen-sm;
+    @apply mx-auto max-w-[835px];
   }
 
   .crew-profile-hero {
@@ -1584,7 +1591,7 @@
 
   .response {
     @apply mb-3 mt-1 text-muted;
-    font-size: 12px;
+    font-size: 0.875rem;
   }
 
   .suggestion {
@@ -1725,7 +1732,7 @@
 
   .subnav a, .subnav button[role="tab"] {
     @apply min-h-11 pb-0.5;
-    font-size: 13px;
+    font-size: 0.875rem;
   }
 
   .admin-users-scroll {
@@ -1788,7 +1795,7 @@
 
   .status-badge {
     @apply shrink-0 rounded-full border border-input bg-secondary px-2 py-1 font-semibold capitalize leading-tight;
-    font-size: 10px;
+    font-size: 0.75rem;
   }
 
   .status-active {
@@ -1817,7 +1824,7 @@
 
   .invite-meta {
     @apply mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1 text-muted;
-    font-size: 11px;
+    font-size: 0.875rem;
   }
 
   .invite-meta dt, .invite-meta dd {
@@ -1853,7 +1860,7 @@
   }
 
   .setup-shell {
-    @apply grid max-w-[640px] grid-rows-[auto_minmax(0,1fr)_auto];
+    @apply grid max-w-[835px] grid-rows-[auto_minmax(0,1fr)_auto];
     height: calc(min(100dvh, var(--setup-viewport-height, 100dvh)) / var(--shell-zoom, 1));
     padding-top: env(safe-area-inset-top, 0px);
     padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -1866,12 +1873,12 @@
   }
 
   .setup-header h1 {
-    font-size: clamp(22px, 4vw, 29px);
+    font-size: clamp(22px, 4vw, 38px);
   }
 
   .setup-close {
     @apply min-w-[44px] border-0 bg-transparent px-2 py-1 font-normal text-muted underline-offset-4;
-    font-size: calc(10.5px / var(--shell-zoom, 1));
+    font-size: calc(12px / var(--shell-zoom, 1));
   }
 
   .setup-close:not(:disabled):hover {
@@ -2011,7 +2018,7 @@
 
 @media (min-width: 760px) {
   body {
-    --shell-zoom: 1.5;
+    --shell-zoom: 1.15;
     zoom: var(--shell-zoom);
   }
 
@@ -2023,33 +2030,24 @@
   }
 
   .chat-messages {
-    @apply gap-1;
+    @apply gap-1.5;
   }
 
   .chat-message {
-    @apply px-2 py-1;
-    font-size: 10.5px;
-    line-height: 1.4;
+    @apply px-3 py-2;
   }
 
   .chat-sender, .chat-tip-label {
-    @apply mb-0.5 gap-1;
-    font-size: 10px;
-    line-height: 1.2;
-  }
-
-  .chat-sender .avatar {
-    @apply size-[16px] text-[8px];
+    @apply mb-1 gap-1.5;
   }
 
   .chat-message time, .chat-message :is(.chat-tip-more, .chat-meetup-date) {
-    @apply mt-1;
-    font-size: 8.5px;
+    @apply mt-1.5;
   }
 
-  /* With desktop zoom, this renders a 45px square touch target. */
+  /* With desktop zoom, this renders a 44.85px square touch target. */
   .meetup-row .rsvp-options {
-    --rsvp-target-size: 30px;
+    --rsvp-target-size: 39px;
   }
 
   :root:has(.topbar) {
@@ -2059,7 +2057,7 @@
 
 @media (min-width: 760px) and (pointer: fine) and (not (any-pointer: coarse)) {
   .meetup-row .rsvp-options {
-    --rsvp-target-size: 24px;
+    --rsvp-target-size: 32px;
   }
 }
 
@@ -2110,8 +2108,8 @@
   }
 
   .mobile-tabbar a {
-    @apply relative flex min-h-[49px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-0.5 text-center font-semibold text-muted;
-    font-size: 10px;
+    @apply relative flex min-h-[52px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-0.5 text-center font-semibold text-muted;
+    font-size: 0.75rem;
     line-height: 1.1;
   }
 
@@ -2120,7 +2118,7 @@
   }
 
   .page {
-    padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(var(--mobile-tabbar-height) + 27px + env(safe-area-inset-bottom, 0px));
   }
 
   .admin-users-scroll {
@@ -2214,7 +2212,7 @@
 
   .profile-save {
     @apply inset-x-0 flex-col-reverse gap-0;
-    bottom: calc(61px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--mobile-tabbar-height) + env(safe-area-inset-bottom, 0px));
     width: 100%;
     transform: none;
   }
@@ -2230,11 +2228,11 @@
   }
 
   .save-toast {
-    bottom: calc(61px + 1rem + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--mobile-tabbar-height) + 1rem + env(safe-area-inset-bottom, 0px));
   }
 
   .save-toast.above-bottom-actions {
-    bottom: calc(61px + 4.5rem + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--mobile-tabbar-height) + 4.5rem + env(safe-area-inset-bottom, 0px));
   }
 
   .invite-create, .copy-row {

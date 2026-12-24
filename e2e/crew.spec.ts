@@ -128,7 +128,8 @@ async function checkMeetupReminder(card: Locator, dismiss: Locator, content?: Lo
   }, { dismiss: dismissElement, content: contentElement });
   expect(Math.abs(box.y + box.height / 2 - button.y - button.height / 2)).toBeLessThan(1);
   expect(box.x + box.width - button.x - button.width).toBeLessThan(7 * button.width / 44);
-  expect(size).toEqual({ width: '44px', height: '44px' });
+  expect(parseFloat(size.width)).toBeCloseTo(44, 1);
+  expect(parseFloat(size.height)).toBeCloseTo(44, 1);
   if (text) expect(Math.abs(text.y + text.height / 2 - button.y - button.height / 2)).toBeLessThan(1);
 }
 
@@ -3342,7 +3343,7 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   expect(noTotal.width).toBeCloseTo(yesTotal.width, 0);
   expect(maybeTotal.y).toBeCloseTo(yesTotal.y, 0);
   expect(noTotal.y).toBeCloseTo(yesTotal.y, 0);
-  await expect(totalCells.first()).toHaveCSS('height', '28px');
+  expect(parseFloat(await totalCells.first().evaluate(node => getComputedStyle(node).height))).toBeCloseTo(28, 1);
   await expectBalancedFooter(totals.last());
 
   const member = await peer.newPage();
@@ -5497,7 +5498,7 @@ for (const touch of [false, true]) {
       const draft = page.getByRole('textbox', { name: 'Message', exact: true });
       await expect(draft).toBeVisible();
       const emptyHeight = (await boundingBox(draft)).height;
-      expect(await draft.evaluate(editor => getComputedStyle(editor).height)).toBe('45px');
+      expect(parseFloat(await draft.evaluate(editor => getComputedStyle(editor).height))).toBeCloseTo(45, 1);
       await draft.fill('word '.repeat(touch ? 24 : 42).trim());
       expect((await boundingBox(draft)).height).toBeGreaterThan(emptyHeight);
       await draft.fill('First line\nSecond line\nThird line');
@@ -12516,14 +12517,14 @@ app('installation reminder offers Android steps on Meetups', async ({ app, page 
   const organize = page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Organize a Meetup' });
   expect((await boundingBox(tip)).y).toBeGreaterThan((await boundingBox(organize)).y);
   const metrics = await tip.evaluate(node => ({ padding: getComputedStyle(node).paddingTop, top: node.getBoundingClientRect().top - document.querySelector('main h1')!.getBoundingClientRect().bottom }));
-  expect(parseFloat(metrics.padding)).toBe(7);
+  expect(parseFloat(metrics.padding)).toBe(8);
   expect(metrics.top).toBeGreaterThan(24);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const intro = await boundingBox(page.getByRole('region', { name: 'No upcoming meetups' }));
   expect((await boundingBox(tip)).y - (intro.y + intro.height)).toBeGreaterThanOrEqual(20);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  expect(parseFloat(await tip.evaluate(node => getComputedStyle(node).paddingTop))).toBe(7);
+  expect(parseFloat(await tip.evaluate(node => getComputedStyle(node).paddingTop))).toBe(8);
   const show = tip.getByRole('button', { name: 'You can install Virtue Crew on your device.' });
   await show.focus();
   await show.press('Enter');
@@ -13712,4 +13713,50 @@ app('one-time exceptions save independently, confirm deletion, and expire while 
   await expect(card.getByText('Exceptions temporarily unavailable.')).toBeVisible();
   await expect(card.getByRole('button', { name: 'Save exception', exact: true })).toBeDisabled();
   await expect(card.getByLabel('Start time', { exact: true })).toHaveValue('15:00');
+});
+
+app('readable text renders at least 12px on main screens at 390px', async ({ app, page }) => {
+  const { origin } = app;
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  async function findSmallText(screen: string) {
+    return page.evaluate((label) => {
+      const violations: string[] = [];
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let node: Node | null;
+      while ((node = walker.nextNode())) {
+        if (!node.nodeValue || !node.nodeValue.trim()) continue;
+        const el = node.parentElement;
+        if (!el || el.closest('.sr-only')) continue;
+        const style = getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) === 0) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        const size = parseFloat(style.fontSize) * (el.currentCSSZoom ?? 1);
+        if (size < 12) {
+          violations.push(`${label}: ${el.tagName.toLowerCase()}.${String(el.className).trim().split(/\s+/).slice(0, 2).join('.')} "${node.nodeValue.trim().slice(0, 24)}" = ${size.toFixed(2)}px`);
+        }
+      }
+      return violations;
+    }, screen);
+  }
+
+  await page.goto(`${origin}/login`);
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  expect(await findSmallText('sign-in')).toEqual([]);
+
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  for (const [screen, path] of [
+    ['home', '/'],
+    ['meetups', '/meetups'],
+    ['crew', '/crew'],
+    ['chat', '/chat'],
+    ['free-time', '/availability'],
+    ['profile', '/profile'],
+    ['setup', '/setup'],
+  ] as const) {
+    await page.goto(`${origin}${path}`);
+    await page.waitForLoadState('networkidle');
+    expect(await findSmallText(screen)).toEqual([]);
+  }
 });

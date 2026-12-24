@@ -281,7 +281,7 @@ export function Profile() {
             <h2 className="flex items-center gap-2 text-base font-semibold text-foreground"><Trash2 aria-hidden="true" className="size-4 text-error" />Delete account</h2>
             <div>
               <p id="profile-delete-description">Your account and associated data will be deleted. You’ll review the details and confirm {member.googleLinked && !member.hasPassword ? 'with your connected Google account' : 'with your password'}.</p>
-              <p id="profile-delete-warning" className="mt-1 text-[11px] font-semibold text-error">WARNING: Deleting your account is permanent and cannot be undone.</p>
+              <p id="profile-delete-warning" className="mt-1 text-xs font-semibold text-error">WARNING: Deleting your account is permanent and cannot be undone.</p>
             </div>
             <DeleteAccount member={member} action={deletion} trigger={<Button variant="danger-quiet" disabled={photoBusy || notifications.action.pending}
               aria-describedby="profile-delete-description profile-delete-warning">Delete my account</Button>} />
