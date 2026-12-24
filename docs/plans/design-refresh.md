@@ -247,56 +247,17 @@ Rules:
 
 ### Slice 6: Meetup page
 
-- **Status:** in progress
+- **Status:** merged in #265
 - **Merge:** on green
 - **Depends on:** Slice 4
 
-Picked for a build from merged Plan PR
-<https://github.com/octadecimal/virtue-crew/pull/255>
-(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
+A meetup's page now shows one line for type, length, and organizer, then When and Where in one card, with replies, Calendar, Share, and a ⋯ menu for the other actions. Who's Coming holds the response lists and the organizer's not-replied count, and a meetup without a time asks invitees to add their free time.
 
-Mockup: [Meetup page with and without a time](mockups/design-refresh/6.html)
+Rules:
 
-**Outcome** A meetup page answers when, where, and who before anything else,
-and a meetup with no time yet gives the member something useful to do.
-
-**Changes for members** When and Where always show, even when undecided.
-Calendar and Share appear once you say Yes or Maybe.
-
-The slice covers:
-
-- One line under the title for the type, length, and organizer replaces the
-  four chips. When and Where follow in one card. A missing place reads "Place to
-  be decided", and a virtual meetup says "Online" with its Join button when it
-  can be used. An address still opens the map.
-- When says "proposed" until the organizer confirms.
-- After a reply, a sentence confirms it. For a member who hides their name in
-  response lists, it says they appear as "Crew member".
-- After a Yes or Maybe, Calendar and Share are buttons. With no reply or a No,
-  they are in the ⋯ menu instead. Organizers always see the buttons. Calendar
-  needs a confirmed time, as today. Everyone has the menu, because Copy Link
-  is always in it. Duplicate, edit, and delete are there under their current
-  permissions.
-- Who's Coming lists Going, then Maybe, then Can't Make It, and leaves out empty
-  groups. Names still respect the setting that hides them.
-- The organizer's separate reply totals merge into Who's Coming, where only the
-  organizer sees how many have not replied (decision 8). Confirming,
-  rescheduling, and proposing another time stay as prominent as they are now.
-- A date in a series that nobody has replied to yet uses the same title line and
-  When and Where card.
-- With no time yet, the page shows the date, the place, and one card: "Help
-  Find a Time" with a link to Free Time, or "Your free time is counted" when
-  `freeTimeCounted` is true. It says the organizer sees how many people can
-  come and not their hours. The organizer sees the existing time chooser in
-  place of that card. Replies and Who's Coming appear once there is a time.
-- Series links, welcome note and greetings, photos, feedback, and Meet Again
-  stay.
-
-**Verify** API tests that members other than the organizer never receive the
-number who have not replied, and that nobody receives the identity of someone
-who hides their name. Journeys as an invitee and as an organizer for: no time,
-proposed, confirmed, completed, virtual, a No, and a series date with and
-without replies. An in-person meetup with no place says so in each.
+- Show a meetup's time and place with `WhenWhere` from `client/src/meetup-detail.tsx`, its response lists with `WhosComing`, and its Calendar and Share buttons with `MeetupKeep`.
+- Put less frequent meetup actions in the ⋯ menu (`MeetupActions`). Journeys open it with `openMeetupMenu`.
+- Pass `notReplied` to `WhosComing` only from the organizer's `awaitingReply`, which the server sends to nobody else.
 
 ### Slice 7: Crew
 
@@ -382,7 +343,7 @@ Rules:
 
 ### Slice 11: Plan a Meetup
 
-- **Status:** in progress
+- **Status:** merged in #266
 - **Merge:** on green
 - **Depends on:** Slice 1, Slice 3
 
@@ -390,52 +351,14 @@ Picked for a build from merged Plan PR
 <https://github.com/octadecimal/virtue-crew/pull/255>
 (`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
-Mockup: [Plan a Meetup with and without free time](mockups/design-refresh/11.html)
+Planning a meetup is one short form whose one button names the next step, and rescheduling uses the same time list and button. With no saved free time the time field is open from the start, and a half-finished form survives a trip to Free Time until the session or the page ends. The time options also say whether the organizer has any saved free time.
 
-**Outcome** A member can plan a meetup from one short form that always shows the
-next step, with or without saved free time.
+Rules:
 
-**Changes for members** The form asks what, what day, how long, what time, and
-where. Everything optional is under More Details. One button at the bottom
-proposes the meetup.
-
-The slice covers:
-
-- Length offers 30 minutes, 1 hour, 2 hours, and Other, which takes any length
-  the server accepts.
-- Suggested times are choices in one list, with how many of the crew are free,
-  and "Pick another time" in the same list. "See nearby dates" opens the
-  existing options three days either side.
-- One button stays in view and names the choice: "Propose Sat, Jan 2 · 10:00
-  AM". Before a time is chosen it reads "Pick a Time to Continue" and moves
-  focus to that question. Changing the date or length clears a time that no
-  longer applies and says so.
-- The same button walks through anything else the time needs. For a time outside
-  saved hours, or a repeated clock hour, the question opens under that time and
-  the button moves focus to it until it is answered. For a repeating meetup or a
-  duplicate it reads "Review Dates" or "Review Meetup" and opens today's review,
-  whose own button proposes. The save toast sits above the button.
-- The server adds `hasFreeTime` to the time options, about the organizer only.
-  It separates having no saved free time from having none on this date. On a date
-  with none, the form says so and offers nearby dates and another time.
-- With no saved free time, the time field is open from the start. The form shows
-  how many of the crew are free, and asks the organizer to confirm they are
-  available, as it does today. An offer to add free time follows.
-- Going to Free Time and back keeps the draft. It lives in the signed-in part of
-  the app's memory, never in browser storage, so every way a session ends clears
-  it, and so does reloading. It is kept for that member, and separately for a new
-  meetup, each duplicate, and each activity idea. Proposing the meetup clears it.
-- Place, description, welcome note, and repeat keep their limits and privacy
-  hints. An error in a hidden field opens More Details and moves focus to it.
-- Repeating meetups, duplicates, Meet Again, and starting from an activity idea
-  keep their review steps. Rescheduling uses the same time list and one button,
-  and still shows how it affects replies.
-
-**Verify** Journeys for planning with suggestions, with none, with no free time,
-with a time outside saved hours, on a clock-change day, as a weekly series, from
-an idea, as a duplicate, and as a reschedule. A draft survives the trip to Free
-Time. It is gone after signing out, after an expired session, and when another
-member signs in, and it never appears in a duplicate or an idea.
+- `planStep` in `client/src/meetup-plan.ts` alone decides what the planning button says and does; a new step or acknowledgment goes there, with a unit test.
+- Planning drafts live only in the signed-in shell's `meetupDrafts`, keyed by member and source. Never put them in browser storage, the URL or history state.
+- `hasFreeTime` in the time options describes the organizer only.
+- A screen with a button that stays at the bottom uses `.plan-actions`, which clears the phone tab bar, the save toast and the keyboard.
 
 ### Slice 12: Desktop layout
 

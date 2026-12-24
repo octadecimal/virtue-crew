@@ -37,19 +37,21 @@ export const topics: { id: string; title: string; questions: [id: string, questi
     id: 'meetups', title: 'Meetups', questions: [
       ['create-meetup', 'How do I create a meetup?', <>
         In <HelpLink to="/meetups">Meetups</HelpLink>, choose <HelpLink to="/meetups/new">Plan a Meetup</HelpLink>.
-        Enter the details, choose <strong>In Person</strong> or <strong>Virtual</strong>, and set your dates and duration.
-        Pick a suggested time or use <strong>Choose a time</strong> to check an exact start, then propose it to invite replies.
+        Say what you’re doing, what day, and how long, then pick a suggested time or <strong>Pick another time</strong>.
+        Under <strong>Where?</strong>, choose <strong>In Person</strong> or <strong>Virtual</strong> and add a place for an in-person meetup. Description, welcome note, and repeat are under <strong>More Details</strong>.
+        The button at the bottom proposes the time you chose and invites replies.
       </>],
       ['meetup-rsvp', 'How do I join a meetup or change my reply?', <>
         Open the meetup from <HelpLink to="/meetups">Meetups</HelpLink> and select <strong>Yes</strong>, <strong>Maybe</strong>, or <strong>No</strong> when replies are open.
         You can change your answer there while the meetup still accepts replies. You can respond even if you have no saved free time.
       </>],
       ['propose-confirm-time', 'What’s the difference between proposing and confirming a time?', <>
-        A proposed time is open for the crew to respond to. The organizer can review the replies, choose <strong>Propose another time</strong>,
+        A proposed time is open for the crew to respond to. The organizer can review the replies under <strong>Who’s Coming</strong>, choose <strong>Propose another time</strong>,
         or select <strong>Confirm this time</strong> to set the plan. An RSVP alone doesn’t confirm the meetup.
       </>],
       ['meetup-calendar', 'How do I add a meetup to my calendar?', <>
-        Open a confirmed meetup from <HelpLink to="/meetups">Meetups</HelpLink> and expand <strong>Add to calendar</strong>. Choose <strong>Add to Google Calendar</strong> or download the calendar file
+        Open a confirmed meetup from <HelpLink to="/meetups">Meetups</HelpLink>. After you reply Yes or Maybe, or if you organize it, choose <strong>Calendar</strong>.
+        Otherwise it’s in the <strong>⋯</strong> menu at the top. Choose <strong>Google</strong> or download the calendar file
         for Apple Calendar. Update your calendar copy manually if plans change.
       </>],
       ['join-virtual-meetup', 'How do I join a virtual meetup?', <>

@@ -3,7 +3,7 @@ import { CalendarDays, ChevronRight } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import type { HomeDashboard, HomeMeetupRow, HomeReason } from '../../server/src/home-types';
-import { requestError, useResource, type ApiRequest, type RequestOptions } from './api';
+import { useResource, type ApiRequest, type RequestOptions } from './api';
 import type { AppContext } from './app-types';
 import { CrewRow } from './crew-directory';
 import { useRowHold } from './crew-hold';
