@@ -143,8 +143,13 @@ component alone.
 
 ### Slice 1: Readable text
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 13
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 **Outcome** Phone body text is 16px, secondary text 14px, and nothing is
 smaller than 12px. Desktop body text keeps its current size.
@@ -177,8 +182,13 @@ size. Chat keeps its scroll position and composer above the on-screen keyboard.
 
 ### Slice 2: Five destinations and a Profile home
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 1
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 Mockup: [Profile](mockups/design-refresh/2.html)
 
@@ -227,8 +237,13 @@ the new router. The bio reminder opens About You.
 
 ### Slice 3: Dates and names
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 13
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 **Outcome** Dates are short and consistent, and each action has one name.
 
@@ -264,8 +279,13 @@ names pass.
 
 ### Slice 4: Meetups list
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 1, Slice 3
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 Mockup: [Meetups](mockups/design-refresh/4.html)
 
@@ -317,8 +337,13 @@ empty list.
 
 ### Slice 5: Home
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 4, Slice 7
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 Mockup: [Home on a phone and a desktop](mockups/design-refresh/5.html)
 
@@ -371,8 +396,13 @@ pressed reply.
 
 ### Slice 6: Meetup page
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 4
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 Mockup: [Meetup page with and without a time](mockups/design-refresh/6.html)
 
@@ -419,8 +449,13 @@ without replies. An in-person meetup with no place says so in each.
 
 ### Slice 7: Crew
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 1, Slice 3
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 Mockup: [Crew](mockups/design-refresh/7.html)
 
@@ -454,8 +489,13 @@ below the search.
 
 ### Slice 8: Chat
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 1
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 Mockup: [Chat](mockups/design-refresh/8.html)
 
@@ -491,8 +531,13 @@ review did not cover, at 390px and 1440px.
 
 ### Slice 9: Notifications without the nagging
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 13
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 Mockup: [Setup step and weekly prompt](mockups/design-refresh/9.html)
 
@@ -537,8 +582,13 @@ emulator covers the Android permission request.
 
 ### Slice 10: Setup and the terms gate
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 1
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 Mockup: [Free time step and terms screen](mockups/design-refresh/10.html)
 
@@ -575,8 +625,13 @@ an old version, and a Google-only member who deletes their account from it.
 
 ### Slice 11: Plan a Meetup
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 1, Slice 3
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 Mockup: [Plan a Meetup with and without free time](mockups/design-refresh/11.html)
 
@@ -627,8 +682,13 @@ member signs in, and it never appears in a duplicate or an idea.
 
 ### Slice 12: Desktop layout
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 2, Slice 5
+
+Picked for a build from merged Plan PR
+<https://github.com/octadecimal/virtue-crew/pull/255>
+(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 Mockup: [Desktop Home](mockups/design-refresh/12.html)
 
@@ -660,37 +720,19 @@ photo viewer work. The Android app and touch tablets keep 44px targets.
 
 ### Slice 13: The release branch
 
-- **Status:** proposed
+- **Status:** merged in #256
+- **Merge:** on green
 
-**Outcome** `release/2.0` exists at version 2.0.0. Pull requests into it get the
-same checks as pull requests into `master`, and merging them deploys nothing
-(decisions 11 and 12).
+Started `release/2.0` from the plan's merge commit, at version 2.0.0. CI runs
+for pull requests into `release/*` and pushes to it, and only `master` deploys.
 
-The slice covers:
+Rules:
 
-- Create `release/2.0` from the `master` commit that holds this plan, and give
-  it the same branch protection as `master`: the `Semantic commits` check, up to
-  date before merging, and no force pushes or deletion.
-- `.github/workflows/ci.yml` runs for pull requests into `release/*` and pushes
-  to it, as well as `master`. Today it runs only for `master`, so a slice's pull
-  request would have no checks. The deploy job keeps its `master` condition.
-- The three `package.json` files and the lockfile go to 2.0.0, so local builds
-  show `2.0.0-dev`. CI works its version out from commit subjects, so that change
-  is committed as a breaking change, such as `feat!: start Virtue Crew 2.0`.
-  `scripts/app-version.mts` does not change.
-- `AGENTS.md` says that this plan's slices use `release/2.0` and everything else
-  uses `master`. `docs/operations.md` describes CI and versions on release
-  branches.
-
-After this, builds on the branch count up from 2.0.0 as slices merge, such as
-2.1.0 and 2.2.0. The rollout is a single merge into `master`, so members go from
-the last 1.x version straight to 2.0.0. No other commit in this plan is marked
-as breaking.
-
-**Verify** This slice's own pull request into `release/2.0` runs every CI job
-except the deployment and shows version 2.0.0 with its pull request suffix. The
-push after merging it runs CI, starts no deployment, and reports 2.0.0. A trial
-merge into a scratch copy of `master` also reports 2.0.0.
+- Slices 1 to 12 branch from `release/2.0` and open their pull requests into it.
+- `feat!: start Virtue Crew 2.0` is the plan's only breaking-change commit.
+  Another one would move the version past 2.0.0.
+- The deploy job keeps its `refs/heads/master` condition.
+- `release/2.0` has the same branch protection as `master`.
 
 ### Slice 14: Roll out 2.0
 
