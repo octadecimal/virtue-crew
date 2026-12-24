@@ -487,7 +487,7 @@ Rules:
 
 ### Slice 10: Setup and the terms gate
 
-- **Status:** in progress
+- **Status:** merged in #261
 - **Merge:** on green
 - **Depends on:** Slice 1
 
@@ -495,38 +495,18 @@ Picked for a build from merged Plan PR
 <https://github.com/octadecimal/virtue-crew/pull/255>
 (`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
-Mockup: [Free time step and terms screen](mockups/design-refresh/10.html)
+Merged the two free time setup steps into one, so setup counts eight steps,
+rewrote the terms screen with document rows and account deletion below a
+divider, and put the common United States time zones first by plain name in
+the Time Zone field.
 
-**Outcome** Setup is one step shorter, and the first screens explain themselves
-in the app's own voice (decision 10).
+Rules:
 
-**Changes for members** Free time is one setup step instead of two. The terms
-screen says what you are agreeing to and why.
-
-The slice covers:
-
-- "How your free time works" and "Add your free time" become one step. Stored
-  step numbers stay as they are, and a member who stopped at the removed step
-  resumes at the merged one. Progress counts eight steps.
-- The privacy promise stays beside the hours it describes, and Skip for Now
-  still records that free time was skipped.
-- The terms screen links to the Terms of Service and the Privacy Policy as rows,
-  then Agree and Continue, then Sign Out. Deleting an account moves below a
-  divider as a sentence, with both the delete dialog and the link to the public
-  Account Deletion page. The wording works for someone who never accepted and
-  for someone accepting a new version, and makes no claim about what changed.
-- Reading either document and coming back returns to the same place.
-- The time zone field lists common United States zones first by plain name:
-  Eastern, Central, Mountain, Arizona, Pacific, Alaska, and Hawaii. Arizona is
-  separate because it does not change its clocks. All other zones follow, and
-  each zone is listed once. The saved values do not change, and a member's saved
-  zone is always selected.
-
-**Verify** Journeys for a new account, resuming at each stored step including
-the removed one, closing and resuming, and rerunning setup. The time zone field
-with Arizona, with an older name for a common zone, and with a zone outside the
-United States. The terms screen for a member with no accepted version, one with
-an old version, and a Google-only member who deletes their account from it.
+- Stored setup step numbers never change. `client/src/setup-steps.ts` is the
+  one place that maps a stored step to the shown one; stored 3 and 4 both show
+  the free time step.
+- Take time zone choices from `timeZoneOptions` in `client/src/time.ts`, which
+  lists each zone once and keeps the saved value as it is.
 
 ### Slice 11: Plan a Meetup
 

@@ -242,8 +242,14 @@ function TermsPrompt({ member, setMember }: Pick<AppContext, 'member' | 'setMemb
   const state = { termsReturn: pathname + search + hash };
   return <main className="auth-page">
     <Brand />
-    <Intro title="Terms of service" summary="To help meet app-store requirements, please accept our Terms of Service before continuing." />
-    <p className="text-sm text-muted">Read the <Link className="text-link" to="/terms" state={state}>Terms of service</Link> and <Link className="text-link" to="/privacy" state={state}>Privacy policy</Link>.</p>
+    <Intro title="Before you continue" summary="Please read our terms and privacy policy. They explain how the crew works and how we look after your information." />
+    <ul className="divide-y divide-border rounded-xl border border-border bg-card px-4">
+      {[['/terms', 'Terms of Service'], ['/privacy', 'Privacy Policy']].map(([path, label]) => <li key={path}>
+        <Link className="flex min-h-14 items-center justify-between gap-3 font-semibold" to={path} state={state}>
+          {label}<ChevronRight size={18} className="shrink-0 text-muted" aria-hidden="true" />
+        </Link>
+      </li>)}
+    </ul>
     <div className="mt-4 grid gap-3">
       <Button pending={action.pending} disabled={pending} onClick={() => action.run(async () => {
         const controller = new AbortController();
@@ -253,19 +259,23 @@ function TermsPrompt({ member, setMember }: Pick<AppContext, 'member' | 'setMemb
         if (controller.signal.aborted) return;
         if (!updated || updated.id !== member.id) throw new Error('Your signed-in account changed. Reload and try again.');
         setMember({ ...updated, setupOnNextOpen: member.setupOnNextOpen }, { signedIn: true });
-      })}>Agree and continue</Button>
+      })}>Agree and Continue</Button>
       <Button variant="quiet" pending={logout.pending} disabled={pending} onClick={() => logout.run(async () => {
         await request('/auth/logout', { method: 'POST' }).catch((error) => {
           if (error.status !== 401) throw error;
         });
         await clearDeviceNotifications().catch(() => {});
         setMember(null);
-      })}>Sign out</Button>
-      <DeleteAccount member={member} action={deletion} trigger={<Button variant="danger-quiet" disabled={pending}>Delete my account</Button>} />
-      <Link className="text-link" to="/account-deletion">Account deletion</Link>
+      })}>Sign Out</Button>
     </div>
     <Feedback action={action} />
     <Feedback action={logout} />
+    <div className="mt-10 border-t border-border pt-3 text-sm text-muted">
+      <p>Don’t want to agree? You can{' '}
+        <DeleteAccount member={member} action={deletion} trigger={<button type="button" className="text-link inline-flex min-h-11 items-center disabled:cursor-not-allowed disabled:opacity-60" disabled={pending}>delete your account</button>} />.
+      </p>
+      <p><Link className="text-link inline-flex min-h-11 items-center" to="/account-deletion" state={state}>How account deletion works</Link></p>
+    </div>
   </main>;
 }
 
