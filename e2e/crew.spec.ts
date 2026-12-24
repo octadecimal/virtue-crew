@@ -7108,7 +7108,7 @@ app('the time zone field lists United States zones first and keeps the saved val
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Hear about what matters');
   expect(await (await page.request.get(`${api}/me`)).json()).toMatchObject({ homeTimeZone: 'US/Pacific' });
 
-  await page.goto(`${app.origin}/profile`);
+  await page.goto(`${app.origin}/profile#about`);
   await expect(zone).toHaveValue('US/Pacific');
   await page.getByLabel('About Me', { exact: true }).fill('Untouched zone');
   await page.getByRole('button', { name: 'Save changes' }).click();
@@ -7116,7 +7116,7 @@ app('the time zone field lists United States zones first and keeps the saved val
   expect(await (await page.request.get(`${api}/me`)).json()).toMatchObject({ homeTimeZone: 'US/Pacific', aboutMe: 'Untouched zone' });
 
   app.setMemberValue(username, 'home_time_zone', 'Mars/Olympus_Mons');
-  await page.goto(`${app.origin}/profile`);
+  await page.reload();
   await expect(zone).toHaveValue('Mars/Olympus_Mons');
 });
 
@@ -8387,7 +8387,11 @@ app('Profile holds a move until an in-flight save finishes', async ({ app, page 
   await page.goto(`${app.origin}/profile#privacy`);
   await page.getByRole('textbox', { name: 'Phone number', exact: true }).fill('415-555-0109');
   let pending: Route | undefined;
-  await page.route(me, route => { pending = route; }, { times: 1 });
+  // The app also reads this address in the background, so hold only the save.
+  await page.route(me, async route => {
+    if (route.request().method() === 'PATCH') pending = route;
+    else await route.continue();
+  });
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect.poll(() => Boolean(pending)).toBe(true);
   await page.getByRole('link', { name: 'Your Profile', exact: true }).click();
