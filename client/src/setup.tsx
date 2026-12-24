@@ -29,7 +29,7 @@ const steps: Step[] = [
     id: 4,
     title: 'When are you usually free?',
     summary: 'We use this to suggest meetup times that suit the most people. Your exact hours stay private, and you always choose whether to go.',
-    followUp: 'You can add or change your hours anytime in My Free Time.',
+    followUp: 'You can add or change your hours anytime in Free Time.',
   },
   {
     id: 5,
@@ -133,7 +133,7 @@ export function SetupWizard() {
         <div className="flex items-center justify-between gap-2">
           <Brand />
           {closeDisabled ? <Button variant="setup-close" disabled>Close setup</Button> : (
-            <Link to="/profile" state={params.has('next') ? { setupSearch: params.toString() } : undefined}
+            <Link to="/profile#about" state={params.has('next') ? { setupSearch: params.toString() } : undefined}
               className="button setup-close">Close setup</Link>
           )}
         </div>
@@ -193,7 +193,7 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
         <StepContent data={data} cards />
         {followUp && <p className="subtitle mb-5">{followUp}</p>}
         {finished && <p className="mb-4 text-sm text-muted">
-          Questions? {pending ? 'Help & FAQ' : <Link to="/help" className="text-link">Help & FAQ</Link>} is always in Profile → Account.
+          Questions? {pending ? 'Help & FAQ' : <Link to="/help" className="text-link">Help & FAQ</Link>} is always in your Profile.
           If you open it now, use your browser or device’s Back button to return.
         </p>}
         {step === 4 ? (

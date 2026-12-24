@@ -11,11 +11,11 @@ export const topics: { id: string; title: string; questions: [id: string, questi
   {
     id: 'getting-started', title: 'Getting Started', questions: [
       ['home', 'What can I do from Home?', <>
-        Select the Virtue Crew logo to return to <HelpLink to="/">Home</HelpLink>. You’ll find your next meetup or an invitation,
+        Open <HelpLink to="/">Home</HelpLink> from the navigation, or select the Virtue Crew logo. You’ll find your next meetup or an invitation,
         recent crew activity, and shortcuts to post a quick invite, plan a meetup, or open Chat. Upcoming meetups, reminders, and unread messages appear when there’s something to show.
       </>],
       ['update-profile', 'How do I update my profile?', <>
-        Open <HelpLink to="/profile">Profile</HelpLink> and choose <strong>About you</strong>. You can change your display name,
+        Select your photo at the top to open <HelpLink to="/profile">your Profile</HelpLink>, then choose <HelpLink to="/profile#about">About You</HelpLink>. You can change your display name,
         add an optional photo and bio, or update your meetup areas and time zone. Select <strong>Save changes</strong> when you’re done.
       </>],
       ['install-app', 'How do I install Virtue Crew from my browser?', <>
@@ -59,16 +59,16 @@ export const topics: { id: string; title: string; questions: [id: string, questi
   {
     id: 'making-plans', title: 'Making Plans', questions: [
       ['add-free-time', 'How do I add my free time?', <>
-        Open <HelpLink to="/free-time">My Free Time</HelpLink>. Use <strong>Usual Week</strong> for repeating hours or
+        Open <HelpLink to="/free-time">Free Time</HelpLink>. Use <strong>Usual Week</strong> for repeating hours or
         <strong> Specific Dates</strong> to add an opening on a particular date. Choose <strong>Save free time</strong> when you’re done.
         Your exact hours stay private and help suggest meetup times.
       </>],
       ['unavailable-time', 'How do I mark time when I’ll be unavailable?', <>
-        In <HelpLink to="/free-time">My Free Time</HelpLink>, go to <strong>One-time Exceptions</strong> and choose <strong>Add an Exception</strong>.
+        In <HelpLink to="/free-time">Free Time</HelpLink>, go to <strong>One-time Exceptions</strong> and choose <strong>Add an Exception</strong>.
         Set the dates and times and select <strong>Save exception</strong>. It overrides your repeating hours and specific dates during that window.
       </>],
       ['time-zone', 'Which time zone does Virtue Crew use?', <>
-        <HelpLink to="/free-time">My Free Time</HelpLink> uses the time zone saved under <HelpLink to="/profile">Profile → About you</HelpLink>.
+        <HelpLink to="/free-time">Free Time</HelpLink> uses the time zone saved under <HelpLink to="/profile#about">Profile → About You</HelpLink>.
         New meetup planning defaults to the organizer’s saved zone, and meetup times display in your device’s time zone. The <strong>Time Zone</strong> list starts with the common United States zones by name, such as Pacific or Arizona.
         Changing your saved zone keeps your weekly clock times and the exact moments of your saved one-time openings and meetup proposals.
       </>],
@@ -120,7 +120,7 @@ export const topics: { id: string; title: string; questions: [id: string, questi
         Enter a question and options, then create the poll. People can vote in the conversation, and you can close a poll you made to end voting.
       </>],
       ['available-to-call', 'How do I show when I’m available to call?', <>
-        In <HelpLink to="/profile#privacy">Profile → Privacy</HelpLink>, enable <strong>Show when I’m available to call</strong> and save.
+        In <HelpLink to="/profile#privacy">Profile → Sharing and Privacy</HelpLink>, enable <strong>Show when I’m available to call</strong> and save.
         During your saved free time, <HelpLink to="/crew">Crew</HelpLink> lists you under <strong>Free to Call Now</strong> and your profile shows <strong>Available to call</strong>.
         Your exact hours stay private, and you choose who sees your phone number separately.
       </>],
@@ -139,7 +139,7 @@ export const topics: { id: string; title: string; questions: [id: string, questi
   {
     id: 'privacy-and-safety', title: 'Privacy and Safety', questions: [
       ['profile-visibility', 'Who can see my profile and contact details?', <>
-        Crew members can see your display name, profile photo, and bio. In <HelpLink to="/profile#privacy">Profile → Privacy</HelpLink>, you can
+        Crew members can see your display name, profile photo, and bio. In <HelpLink to="/profile#privacy">Profile → Sharing and Privacy</HelpLink>, you can
         choose separately who sees your optional phone number and email. Read the <HelpLink to="/privacy">Privacy Policy</HelpLink> for more about what Virtue Crew stores and shares.
       </>],
       ['block-member', 'How do I block someone?', <>
@@ -173,7 +173,7 @@ export const topics: { id: string; title: string; questions: [id: string, questi
         then select <strong>Connect Google</strong>. Your profile, crew history, and password sign-in stay with the same account.
       </>],
       ['more-help', 'Where can I get more help?', <>
-        You can find this page under <strong>Crew → Help</strong> or <HelpLink to="/profile#account">Profile → Account</HelpLink>.
+        You can find this page in <HelpLink to="/profile">your Profile</HelpLink>, under <strong>Help and FAQ</strong>. Select your photo at the top to get there.
         For a question about your account or crew access, contact a crew admin.
       </>],
     ],

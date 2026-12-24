@@ -37,7 +37,7 @@ export function FreeTime() {
 
   return (
     <>
-      <Intro title="My Free Time"
+      <Intro title="Free Time"
         summary="Set the hours you’re usually free and add extra windows for specific dates. Meetups use your saved hours to find times that work for the crew.">
         <p className="hint mt-3 flex items-start gap-2">
           <Lock size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-primary" />
