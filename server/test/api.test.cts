@@ -9031,6 +9031,27 @@ test('chat shares a meetup by reference and preserves attachment identity across
   }]);
 });
 
+test('deleting a reply or a poll keeps its group break without exposing what was deleted', async t => {
+  const { call, admin } = await fixture(t);
+  const path = '/chat/crew/messages';
+  const post = (body: object) => call(path, { method: 'POST', cookie: admin, body });
+  const plain = await post({ body: 'Plain words', clientId: 'plain' });
+  const reply = await post({ body: 'A private answer', replyToId: plain.data.id, clientId: 'reply' });
+  const poll = await post({ body: 'A secret question?', pollOptions: ['Yes', 'No'], clientId: 'poll' });
+  assert.ok(!('startsGroup' in reply.data) && !('startsGroup' in poll.data));
+
+  for (const { data } of [plain, reply, poll]) {
+    const removed = await call(`${path}/${data.id}`, { method: 'DELETE', cookie: admin });
+    assert.equal(removed.status, 200);
+    assert.equal(removed.data.startsGroup, data.id === plain.data.id ? undefined : true);
+  }
+  const history = (await call(path, { cookie: admin })).data;
+  const rows = history.filter(row => [plain, reply, poll].some(sent => sent.data.id === row.id)) as (typeof reply.data)[];
+  assert.deepEqual(rows.map(row => [row.startsGroup, row.body, row.replyTo, row.poll]),
+    [[undefined, '', undefined, undefined], [true, '', undefined, undefined], [true, '', undefined, undefined]]);
+  assert.doesNotMatch(JSON.stringify(history), /Plain words|A private answer|A secret question|original_body_hash|isPoll/);
+});
+
 test('chat shares meetup photos by reference and retains report evidence after source removal', async t => {
   const { call, admin, path } = await fixture(t, { operator: true });
   const { cookie: peer } = await register(call, await invite(call, admin), 'shared-photo-peer');
