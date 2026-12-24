@@ -7061,6 +7061,123 @@ test('upgrading a meetup management preview preserves editing provenance and the
   }
 });
 
+test('freeTimeCounted tells only the viewer whether their free time is in the responded count', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-31T18:00:00.000Z') });
+  const { call, admin } = await fixture(t);
+  const join = async (username: string) => (await register(call, await invite(call, admin), username)).cookie;
+  const weekly = await join('counted-weekly');
+  const dated = await join('counted-dated');
+  const excepted = await join('counted-excepted');
+  const outside = await join('counted-outside');
+  const empty = await join('counted-empty');
+  const create = async (title: string, date: string, start?: string) => required((await call('/meetups', {
+    method: 'POST', cookie: admin, body: { title, startDate: date, endDate: date, durationMinutes: 60, ...(start && { start }) },
+  })).data).id;
+  // Monday, November 2 and Monday, November 9 in the legacy Pacific zone.
+  const save = async (cookie: Session, windows: readonly UtcWindow[], rules: object[] = []) => assert.equal(
+    (await call('/me/availability', { method: 'PUT', cookie, body: { windows, weekly: rules } })).status, 204);
+  const monday = { start: '2026-11-02T18:00:00.000Z', end: '2026-11-02T20:00:00.000Z' };
+  const rule = { days: [1], start: '10:00', end: '12:00', exceptions: [] };
+  await save(weekly, [], [{ ...rule, exceptions: [{ date: '2026-11-09', start: null, end: null }] }]);
+  await save(dated, [monday]);
+  await save(excepted, [monday]);
+  assert.equal((await call('/me/availability-exceptions', { method: 'POST', cookie: excepted, body: monday })).status, 201);
+  await save(outside, [{ start: '2026-11-04T18:00:00.000Z', end: '2026-11-04T20:00:00.000Z' }]);
+  await save(admin, [{ start: '2026-11-09T18:00:00.000Z', end: '2026-11-09T20:00:00.000Z' }]);
+  const first = await create('First Monday', '2026-11-02');
+  const second = await create('Second Monday', '2026-11-09');
+  const timed = await create('Already timed', '2026-11-09', '2026-11-09T18:00:00.000Z');
+
+  const viewers = { admin, weekly, dated, excepted, outside, empty };
+  const expected = {
+    [first]: { admin: false, weekly: true, dated: true, excepted: false, outside: false, empty: false },
+    [second]: { admin: true, weekly: false, dated: false, excepted: false, outside: false, empty: false },
+  };
+  for (const meetupId of [first, second]) {
+    let counted = 0;
+    for (const [name, cookie] of Object.entries(viewers)) {
+      const want = expected[meetupId][name as keyof typeof viewers];
+      const listed = required((await call('/meetups', { cookie })).data.find(row => row.id === meetupId));
+      const detail = (await call(`/meetups/${meetupId}`, { cookie })).data;
+      assert.equal(listed.freeTimeCounted, want, `${name} list ${meetupId}`);
+      assert.equal(detail.freeTimeCounted, want, `${name} detail ${meetupId}`);
+      // Another member's free time never appears on a list row.
+      assert.equal('responded' in listed, false);
+      if (want) counted++;
+    }
+    assert.equal((await call(`/meetups/${meetupId}`, { cookie: admin })).data.responded, counted);
+  }
+  assert.equal('freeTimeCounted' in required((await call('/meetups', { cookie: admin })).data.find(row => row.id === timed)), false);
+  assert.equal('freeTimeCounted' in (await call(`/meetups/${timed}`, { cookie: admin })).data, false);
+});
+
+test('freeTimeCounted covers every planned date, home time zones, and a clock-change day', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-31T18:00:00.000Z') });
+  const { call, admin } = await fixture(t);
+  const join = async (username: string, homeTimeZone?: string) => (await call('/auth/register', { method: 'POST', body: {
+    token: await invite(call, admin), username, password: peerPassword, termsVersion, ...(homeTimeZone && { homeTimeZone }),
+  } })).cookie;
+  const save = async (cookie: Session, windows: readonly UtcWindow[], rules: object[] = []) => assert.equal(
+    (await call('/me/availability', { method: 'PUT', cookie, body: { windows, weekly: rules } })).status, 204);
+  const rule = (day: number, start: string, end: string) => [{ days: [day], start, end, exceptions: [] }];
+  const create = async (title: string, startDate: string, endDate = startDate) => required((await call('/meetups', {
+    method: 'POST', cookie: admin, body: { title, startDate, endDate, durationMinutes: 60 },
+  })).data).id;
+  const counted = async (cookie: Session, meetupId: number) => {
+    const listed = required((await call('/meetups', { cookie })).data.find(row => row.id === meetupId));
+    assert.equal((await call(`/meetups/${meetupId}`, { cookie })).data.freeTimeCounted, listed.freeTimeCounted);
+    return listed.freeTimeCounted;
+  };
+
+  const midRange = await join('range-middle');
+  const afterRange = await join('range-after');
+  await save(midRange, [{ start: '2026-11-04T18:00:00.000Z', end: '2026-11-04T20:00:00.000Z' }]);
+  await save(afterRange, [{ start: '2026-11-07T18:00:00.000Z', end: '2026-11-07T20:00:00.000Z' }]);
+  const range = await create('Weekdays', '2026-11-02', '2026-11-06');
+  assert.equal(await counted(midRange, range), true);
+  assert.equal(await counted(afterRange, range), false);
+
+  // Meetups are planned in Pacific time; these weekly hours are Tokyo's.
+  const tokyoInside = await join('tokyo-inside', 'Asia/Tokyo');
+  const tokyoOutside = await join('tokyo-outside', 'Asia/Tokyo');
+  await save(tokyoInside, [], rule(2, '03:00', '05:00')); // Monday in Los Angeles
+  await save(tokyoOutside, [], rule(1, '10:00', '12:00')); // Sunday in Los Angeles
+  const monday = await create('One Monday', '2026-11-09');
+  assert.equal(await counted(tokyoInside, monday), true);
+  assert.equal(await counted(tokyoOutside, monday), false);
+
+  // Clocks fall back on Sunday, November 1, so that date lasts 25 hours and ends at 08:00 UTC.
+  const lastHour = await join('change-last-hour');
+  const nextDay = await join('change-next-day');
+  const weeklyLate = await join('change-weekly');
+  await save(lastHour, [{ start: '2026-11-02T07:00:00.000Z', end: '2026-11-02T08:00:00.000Z' }]);
+  await save(nextDay, [{ start: '2026-11-02T08:00:00.000Z', end: '2026-11-02T09:00:00.000Z' }]);
+  await save(weeklyLate, [], rule(0, '23:00', '23:45'));
+  const changeDay = await create('Clock change', '2026-11-01');
+  assert.equal(await counted(lastHour, changeDay), true);
+  assert.equal(await counted(nextDay, changeDay), false);
+  assert.equal(await counted(weeklyLate, changeDay), true);
+  // Monday morning in Tokyo is still Sunday the 1st in Los Angeles.
+  assert.equal(await counted(tokyoOutside, changeDay), true);
+  assert.equal((await call(`/meetups/${changeDay}`, { cookie: admin })).data.responded, 3);
+});
+
+test('the meetup list says whether a confirmed time awaiting a reply fits saved free time', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-31T18:00:00.000Z') });
+  const { call, admin } = await fixture(t);
+  const invitee = (await register(call, await invite(call, admin), 'confirmed-fit')).cookie;
+  const start = '2026-11-01T19:00:00.000Z';
+  const windows = [{ start, end: '2026-11-01T21:00:00.000Z' }];
+  for (const cookie of [admin, invitee]) {
+    assert.equal((await call('/me/availability', { method: 'PUT', cookie, body: { windows, weekly: [] } })).status, 204);
+  }
+  const event = await call('/meetups', { method: 'POST', cookie: admin,
+    body: { title: 'Settled time', startDate: '2026-11-01', endDate: '2026-11-01', durationMinutes: 60, start },
+  });
+  assert.equal((await call(`/meetups/${event.data.id}/confirm`, { method: 'POST', cookie: admin, body: { proposalVersion: 1 } })).status, 204);
+  assert.equal(required((await call('/meetups', { cookie: invitee })).data.find(row => row.id === event.data.id)).proposalFitsSchedule, true);
+});
+
 test('nearby meetup suggestions rank distinct Pacific days and only show aggregates to the organizer', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-29T05:00:00.000Z') });
   const { call, admin } = await fixture(t);

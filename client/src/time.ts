@@ -181,14 +181,18 @@ export function dateRange(start: string, end: string, { showWeekday = false, now
   return (showWeekday ? calendarWithWeekday : calendar).formatRange(midnight(start), midnight(end));
 }
 
-export function meetupDateTime(instant: string | number | Date, { timeZone = deviceTimeZone(), planningTimeZone, now = new Date() }: {
-  timeZone?: string; planningTimeZone?: string; now?: Date;
+export function meetupDateTime(instant: string | number | Date, {
+  timeZone = deviceTimeZone(), planningTimeZone, now = new Date(), weekdayOnly = false,
+}: {
+  // weekdayOnly is for places that already show the date. A year still needs the full date.
+  timeZone?: string; planningTimeZone?: string; now?: Date; weekdayOnly?: boolean;
 } = {}) {
   const date = new Date(instant);
   const includeYear = shouldShowYear(zonedInput(date, timeZone).date, zonedInput(now, timeZone).date);
   const includeZone = zoneDiffers(planningTimeZone, timeZone);
   const datePart = new Intl.DateTimeFormat('en-US', {
-    timeZone, weekday: 'short', month: 'short', day: 'numeric', ...(includeYear && { year: 'numeric' }),
+    timeZone, weekday: 'short', ...((!weekdayOnly || includeYear) && { month: 'short', day: 'numeric' }),
+    ...(includeYear && { year: 'numeric' }),
   }).format(date);
   const timePart = new Intl.DateTimeFormat('en-US', {
     timeZone, hour: 'numeric', minute: '2-digit', ...(includeZone && { timeZoneName: 'short' }),

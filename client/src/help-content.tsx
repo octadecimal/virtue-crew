@@ -72,8 +72,14 @@ export const topics: { id: string; title: string; questions: [id: string, questi
         New meetup planning defaults to the organizer’s saved zone, and meetup times display in your device’s time zone. The <strong>Time Zone</strong> list starts with the common United States zones by name, such as Pacific or Arizona.
         Changing your saved zone keeps your weekly clock times and the exact moments of your saved one-time openings and meetup proposals.
       </>],
+      ['meetup-list', 'What do the labels on Meetups mean?', <>
+        Each row in <HelpLink to="/meetups">Meetups</HelpLink> says where you stand: <strong>Reply needed</strong>, <strong>Going</strong>, <strong>Maybe</strong>,
+        or <strong>Can’t make it</strong>. Before there is a time, it says <strong>Finding a time</strong> when your free time is counted,
+        <strong> Add free time</strong> when it isn’t, or <strong>Pick a time</strong> if you’re organizing. Choose <strong>Reply Needed</strong> to
+        see whether each time fits your schedule and answer Yes, Maybe, or No from the list.
+      </>],
       ['anyone-free', 'What is Anyone Free?', <>
-        Choose <strong>Anyone Free?</strong> on <HelpLink to="/">Home</HelpLink> or <HelpLink to="/meetups/anyone-free/new">Anyone Free?</HelpLink> in Meetups
+        Choose <strong>Anyone Free?</strong> on <HelpLink to="/">Home</HelpLink> or <HelpLink to="/meetups/anyone-free/new">Anyone Free?</HelpLink> under the list in Meetups
         to invite the crew to get together in the next 24 hours. In-person invites can include a location name, an address, or both.
         Choose a time and select <strong>Post invitation</strong>. See <HelpLink to="/help#interested-invite">how to respond to a quick invite</HelpLink>.
       </>],
