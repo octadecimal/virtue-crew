@@ -1,5 +1,6 @@
 import { Flag, ImagePlus, Share2, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { useLocation, useOutletContext } from 'react-router-dom';
 import { newClientId, requestError, useAction, useResource } from './api';
 import type { AppContext } from './app-types';
@@ -132,8 +133,11 @@ export function MeetupPhotos({ path, meetup, started, resource, focusFallback, o
         onConfirm={reason => deletion.run(async () => {
           try {
             await api(`${path}/photos/${photo.id}`, { method: 'DELETE', body: reason ? { reason } : undefined });
-            setRemovedId(photo.id);
-            if (selection?.id === photo.id) setSelection(null);
+            // Take the photo off the page first, so focus cannot land on a gallery that is about to disappear.
+            flushSync(() => {
+              setRemovedId(photo.id);
+              if (selection?.id === photo.id) setSelection(null);
+            });
             restoreFocus();
             showSaveSuccess('Photo removed.');
           } finally {

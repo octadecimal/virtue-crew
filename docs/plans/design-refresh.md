@@ -286,56 +286,17 @@ pressed reply.
 
 ### Slice 6: Meetup page
 
-- **Status:** in progress
+- **Status:** merged in #265
 - **Merge:** on green
 - **Depends on:** Slice 4
 
-Picked for a build from merged Plan PR
-<https://github.com/octadecimal/virtue-crew/pull/255>
-(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
+A meetup's page now shows one line for type, length, and organizer, then When and Where in one card, with replies, Calendar, Share, and a ⋯ menu for the other actions. Who's Coming holds the response lists and the organizer's not-replied count, and a meetup without a time asks invitees to add their free time.
 
-Mockup: [Meetup page with and without a time](mockups/design-refresh/6.html)
+Rules:
 
-**Outcome** A meetup page answers when, where, and who before anything else,
-and a meetup with no time yet gives the member something useful to do.
-
-**Changes for members** When and Where always show, even when undecided.
-Calendar and Share appear once you say Yes or Maybe.
-
-The slice covers:
-
-- One line under the title for the type, length, and organizer replaces the
-  four chips. When and Where follow in one card. A missing place reads "Place to
-  be decided", and a virtual meetup says "Online" with its Join button when it
-  can be used. An address still opens the map.
-- When says "proposed" until the organizer confirms.
-- After a reply, a sentence confirms it. For a member who hides their name in
-  response lists, it says they appear as "Crew member".
-- After a Yes or Maybe, Calendar and Share are buttons. With no reply or a No,
-  they are in the ⋯ menu instead. Organizers always see the buttons. Calendar
-  needs a confirmed time, as today. Everyone has the menu, because Copy Link
-  is always in it. Duplicate, edit, and delete are there under their current
-  permissions.
-- Who's Coming lists Going, then Maybe, then Can't Make It, and leaves out empty
-  groups. Names still respect the setting that hides them.
-- The organizer's separate reply totals merge into Who's Coming, where only the
-  organizer sees how many have not replied (decision 8). Confirming,
-  rescheduling, and proposing another time stay as prominent as they are now.
-- A date in a series that nobody has replied to yet uses the same title line and
-  When and Where card.
-- With no time yet, the page shows the date, the place, and one card: "Help
-  Find a Time" with a link to Free Time, or "Your free time is counted" when
-  `freeTimeCounted` is true. It says the organizer sees how many people can
-  come and not their hours. The organizer sees the existing time chooser in
-  place of that card. Replies and Who's Coming appear once there is a time.
-- Series links, welcome note and greetings, photos, feedback, and Meet Again
-  stay.
-
-**Verify** API tests that members other than the organizer never receive the
-number who have not replied, and that nobody receives the identity of someone
-who hides their name. Journeys as an invitee and as an organizer for: no time,
-proposed, confirmed, completed, virtual, a No, and a series date with and
-without replies. An in-person meetup with no place says so in each.
+- Show a meetup's time and place with `WhenWhere` from `client/src/meetup-detail.tsx`, its response lists with `WhosComing`, and its Calendar and Share buttons with `MeetupKeep`.
+- Put less frequent meetup actions in the ⋯ menu (`MeetupActions`). Journeys open it with `openMeetupMenu`.
+- Pass `notReplied` to `WhosComing` only from the organizer's `awaitingReply`, which the server sends to nobody else.
 
 ### Slice 7: Crew
 

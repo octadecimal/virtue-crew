@@ -850,6 +850,11 @@ async function openProfileSection(page: Page, name: 'About You' | 'Sharing and P
   await list.getByRole('link', { name, exact: true }).click();
 }
 
+// Opens the ⋯ menu on a meetup's page.
+async function openMeetupMenu(page: Page) {
+  await page.getByRole('button', { name: 'More actions' }).click();
+}
+
 async function createViewer(admin: Page | BrowserContext, viewer: Page | BrowserContext, origin: string, login: string, displayName = login) {
   await expect(await admin.request.post(`${origin}/api/admin/members`, {
     data: { username: login, password, displayName },
@@ -1229,7 +1234,7 @@ app('Home surfaces replies and ranked ideas around the full responsive feed', as
   await replies.getByRole('link', { name: replyTitle }).click();
   await expect(viewer).toHaveURL(`${origin}/meetups/${replyId}`);
   await viewer.getByRole('button', { name: 'Maybe', exact: true }).click();
-  await expect(viewer.getByText('Your reply: Maybe')).toBeVisible();
+  await expect(viewer.getByText('You might make it. The crew can see your reply.')).toBeVisible();
   await viewer.goBack();
   await expect(forYou).toBeVisible();
   await expect(replies).toHaveCount(0);
@@ -1456,7 +1461,7 @@ app('completed meetup feedback is named, editable, removable and private', async
   await page.goto(origin + path);
   await expect(inbox.getByText('A quiet spot to talk.', { exact: true })).toBeVisible();
   await outsider.goto(origin + path);
-  await expect(outsider.getByRole('heading', { name: 'Crew Responses' })).toBeVisible();
+  await expect(outsider.getByRole('heading', { name: 'Who’s Coming' })).toBeVisible();
   await expect(outsider.getByText(/private feedback|A quiet spot to talk\.|Casey Attendee/i)).toHaveCount(0);
   expect((await outsider.request.get(`${api}${path}/feedback`)).status()).toBe(404);
 
@@ -2096,6 +2101,7 @@ app('Announcements joins the conversation order and reserves its composer for th
     const meetupUrl = `${origin}/meetups/${meetupId}`;
     const destination = async (tab: Page) => {
       await tab.goto(meetupUrl);
+      if (tab !== page) await openMeetupMenu(tab);
       await tab.getByRole('button', { name: 'Share to Chat', exact: true }).click();
       return tab.getByRole('combobox', { name: 'Conversation' });
     };
@@ -2359,7 +2365,7 @@ app('Meetups groups recurring dates by series and keeps replies on the displayed
   await expect(weeklyLink).not.toBeFocused();
   await weeklyLink.click();
   await expect(page).toHaveURL(origin + '/meetups/8');
-  const proposedTime = page.locator('section[aria-labelledby="proposed-time-title"]');
+  const proposedTime = page.getByRole('region', { name: 'When and Where' });
   await proposedTime.getByRole('link', { name: 'View series dates' }).click();
   await expect(page).toHaveURL(origin + '/meetups?series=20');
   await page.getByRole('link', { name: 'Show all meetups' }).click();
@@ -2893,6 +2899,7 @@ app('meetup welcome shares arrival directions and arranges a private greeting on
   const noteHeading = 'What to expect / how to find us';
   const directions = 'Look for the blue mug by the patio door.';
   await page.goto(meetup);
+  await openMeetupMenu(page);
   await page.getByRole('button', { name: 'Edit meetup' }).click();
   const edit = page.getByRole('dialog', { name: 'Edit Meetup' });
   await expect(edit.getByLabel(noteHeading)).toBeVisible();
@@ -2903,7 +2910,9 @@ app('meetup welcome shares arrival directions and arranges a private greeting on
   await attendee.goto(meetup);
   await expect(attendee.getByRole('heading', { name: noteHeading })).toBeVisible();
   await expect(attendee.getByText(directions)).toBeVisible();
+  await openMeetupMenu(attendee);
   const calendar = await attendee.getByRole('link', { name: 'Download for Apple Calendar' }).getAttribute('href');
+  await attendee.keyboard.press('Escape');
   expect(decodeURIComponent(calendar ?? '')).not.toContain(directions);
   await expect(attendee.getByText('Reply Yes to ask for a greeting or volunteer.')).toBeVisible();
   await page.getByRole('button', { name: 'Volunteer for this meetup' }).click();
@@ -2928,7 +2937,7 @@ app('meetup welcome shares arrival directions and arranges a private greeting on
     release();
   }
   await expect(attendee.getByText('Your request is sent. A greeting is arranged only after your buddy accepts.')).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Crew Responses' })).not.toContainText('Riley Guest');
+  await expect(page.getByRole('region', { name: 'Who’s Coming' })).not.toContainText('Riley Guest');
   await expect(page.getByRole('button', { name: 'Riley Guest' })).toBeVisible();
   await page.getByRole('button', { name: 'Accept greeting' }).click();
   const attendeeDm = attendee.getByRole('link', { name: /Message / });
@@ -2957,6 +2966,7 @@ app('meetup welcome shares arrival directions and arranges a private greeting on
   await attendee.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await attendee.clock.runFor(1000);
   await expect(attendee.getByRole('heading', { name: 'Want a familiar face?' })).toHaveCount(0);
+  await openMeetupMenu(page);
   await page.getByRole('link', { name: 'Duplicate meetup' }).click();
   await expect(page.getByRole('heading', { name: 'Duplicate Meetup' })).toBeVisible();
   await openMoreDetails(page);
@@ -2974,8 +2984,8 @@ app('copies the canonical meetup link and reports clipboard rejection', async ({
   const meetupUrl = `${origin}/meetups/${id}`;
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
   await page.goto(`${meetupUrl}?from=chat#details`);
-  const share = page.getByRole('group', { name: 'Share', exact: true });
-  const copy = share.getByRole('button', { name: 'Copy link', exact: true });
+  await openMeetupMenu(page);
+  const copy = page.getByRole('button', { name: 'Copy Link', exact: true });
   await expect(copy).toBeVisible();
   await expect(page.getByRole('group', { name: 'Calendar', exact: true })).toHaveCount(0);
   const size = await controlSize(copy);
@@ -3005,6 +3015,7 @@ app('copies the canonical meetup link and reports clipboard rejection', async ({
   await page.evaluate(() => {
     navigator.clipboard.writeText = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); };
   });
+  await openMeetupMenu(page);
   await copy.click();
   await expect(page.getByRole('status').filter({ hasText: 'Copy the URL from your browser’s address bar.' })).toBeVisible();
   await expect(page.getByText('Meetup link copied.')).toHaveCount(0);
@@ -3359,6 +3370,7 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   await using phone = await appBrowser.newPage({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 700 },
     storageState: await peer.storageState() });
   await phone.goto(meetupUrl);
+  await openMeetupMenu(phone);
   const shareBounds = await boundingBox(shareButton(phone));
   expect(shareBounds.x).toBeGreaterThanOrEqual(0);
   expect(shareBounds.x + shareBounds.width).toBeLessThanOrEqual(320);
@@ -10903,33 +10915,33 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
     expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(320);
 
     await link.click();
-    await expect(viewer.getByRole('main').locator('.facts .fact')).toHaveText([
-      'Finding a time', 'In Person', '1 hour together', `${username} is organizing`,
-    ]);
+    await expect(viewer.getByText(`In Person · 1 hour · organized by ${username}`)).toBeVisible();
     const replyGroup = viewer.getByRole('group', { name: 'Can you make it?' });
     const card = viewer.getByRole('region').filter({ has: replyGroup });
     await expect(card).toHaveCSS('border-top-color', 'rgb(59, 59, 59)');
     const cardBox = await boundingBox(card);
-    const responsesBox = await boundingBox(viewer.getByRole('region', { name: 'Crew Responses' }));
+    const responsesBox = await boundingBox(viewer.getByRole('region', { name: 'Who’s Coming' }));
     const freeTime = viewer.getByRole('main').getByRole('link', { name: 'Free Time', exact: true });
     const freeTimeBox = await boundingBox(freeTime);
     expect(freeTimeBox.y).toBeGreaterThanOrEqual(cardBox.y + cardBox.height);
     expect(freeTimeBox.y + freeTimeBox.height).toBeLessThanOrEqual(responsesBox.y);
     expect(freeTimeBox.height).toBeGreaterThanOrEqual(44);
-    const share = card.getByRole('group', { name: 'Share', exact: true });
-    const shareToChat = share.getByRole('button', { name: 'Share to Chat' });
+    // Without a reply, sharing waits in the ⋯ menu.
+    await expect(card.getByRole('button', { name: 'Share to Chat' })).toHaveCount(0);
+    await expect(viewer.getByRole('button', { name: 'Calendar', exact: true })).toHaveCount(0);
+    const more = viewer.getByRole('button', { name: 'More actions' });
+    await more.click();
+    const shareToChat = viewer.getByRole('button', { name: 'Share to Chat' });
     await expect(shareToChat).toBeVisible();
-    const shareBox = await boundingBox(shareToChat);
-    expect(shareBox.height).toBeGreaterThanOrEqual(44);
-    expect(shareBox.y).toBeGreaterThanOrEqual((await boundingBox(card.getByRole('status').filter({ hasText: 'Awaiting your reply' }))).y);
-    await expect(card.getByRole('group', { name: 'Calendar', exact: true })).toHaveCount(0);
+    expect((await boundingBox(shareToChat)).height).toBeGreaterThanOrEqual(44);
     await expect(shareToChat.locator('svg[aria-hidden="true"]')).toBeVisible();
     await shareToChat.click();
     const dialog = viewer.getByRole('dialog', { name: 'Share to Chat' });
     await expect(dialog.getByRole('combobox', { name: 'Conversation' })).toBeFocused();
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await expect(shareToChat).toBeFocused();
-    const copy = share.getByRole('button', { name: 'Copy link' });
+    await expect(more).toBeFocused();
+    await more.click();
+    const copy = viewer.getByRole('button', { name: 'Copy Link' });
     await expect(copy.locator('svg[aria-hidden="true"]')).toBeVisible();
     await viewer.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: app.origin });
     await copy.click();
@@ -10940,8 +10952,11 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
     await viewer.evaluate(() => {
       navigator.clipboard.writeText = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); };
     });
+    await more.click();
     await copy.click();
-    await expect(card.getByText(/Copy the URL from your browser’s address bar/)).toBeVisible();
+    await expect(viewer.getByText(/Copy the URL from your browser’s address bar/)).toBeVisible();
+    await viewer.keyboard.press('Escape');
+    await expect(more).toBeFocused();
     const groupBox = await boundingBox(replyGroup);
     let previousRight = groupBox.x;
     let buttonWidth: number | undefined;
@@ -11022,13 +11037,22 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
 
     await expect(await page.request.post(`${api}/meetups/${id}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
     await viewer.goto(`${app.origin}/meetups/${id}`);
-    const calendar = card.getByRole('group', { name: 'Calendar', exact: true });
+    // The viewer's last reply was taken back, so Calendar is in the menu too.
+    await openMeetupMenu(viewer);
+    await expect(viewer.getByRole('link', { name: 'Add to Google Calendar' })).toBeVisible();
+    await viewer.keyboard.press('Escape');
+    await replyGroup.getByRole('button', { name: 'Yes' }).click();
+    const calendarButton = card.getByRole('button', { name: 'Calendar', exact: true });
+    await calendarButton.click();
     const dateHeading = await boundingBox(card.getByRole('heading', { level: 2 }));
     expect(dateHeading.y).toBeLessThan((await boundingBox(replyGroup)).y);
-    expect((await boundingBox(replyGroup)).y).toBeLessThan((await boundingBox(calendar)).y);
+    expect((await boundingBox(replyGroup)).y).toBeLessThan((await boundingBox(calendarButton)).y);
     const google = card.getByRole('link', { name: 'Add to Google Calendar' });
     const apple = card.getByRole('link', { name: 'Download for Apple Calendar' });
-    await expectMeetupToolsLayout(card, true);
+    for (const control of [calendarButton, google, apple, card.getByRole('button', { name: 'Share to Chat' })]) {
+      await expect(control.locator('svg[aria-hidden="true"]')).toBeVisible();
+      expect((await boundingBox(control)).height).toBeGreaterThanOrEqual(44);
+    }
     await expect(google).toHaveText('Google');
     await expect(apple).toHaveText('Apple / .ics');
     await expect(google).toHaveAttribute('href', /^https:\/\/calendar\.google\.com\/calendar\/render\?/);
@@ -11040,9 +11064,8 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
     const organizerUrl = `${app.origin}/meetups/${id}`;
     await page.goto(organizerUrl);
     const organizer = page.getByRole('main');
-    await expectMeetupToolsLayout(organizer, false);
+    await expect(organizer.getByRole('button', { name: 'Calendar', exact: true })).toBeVisible();
     await expect(organizer.getByRole('button', { name: 'Share to Chat' })).toHaveCount(1);
-    await expect(organizer.getByRole('button', { name: 'Copy link' })).toHaveCount(1);
     await expect(organizer.getByRole('group', { name: 'Can you make it?' }).getByRole('button', { name: 'Yes' }))
       .toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('button', { name: 'Reschedule meetup' })).toBeVisible();
@@ -11051,10 +11074,312 @@ app('mobile meetup rows show the saved RSVP and open details to reply', async ({
     await viewer.reload();
     await expect(viewer.getByRole('heading', { name: title })).toBeVisible();
     await expect(replyGroup).toHaveCount(0);
-    await expectMeetupToolsLayout(viewer.getByRole('main'), true);
+    await expect(viewer.getByRole('button', { name: 'Calendar', exact: true })).toBeVisible();
+    await expect(viewer.getByText(/· Completed/)).toBeVisible();
   } finally {
     await viewer.close();
   }
+});
+
+// One in-person meetup with no place, seen by its organizer and by an invitee.
+async function meetupPagePair(app: AppFixture, page: Page, viewer: Page, options: Record<string, unknown> = {}) {
+  const api = `${app.origin}/api`;
+  await expect(await page.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
+  await createViewer(page, viewer, app.origin, 'page-invitee', 'Page Invitee');
+  const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+  const created = await page.request.post(`${api}/meetups`, {
+    data: { title: 'Plain plan', startDate: date, endDate: date, durationMinutes: 60, ...options },
+  });
+  await expect(created).toBeOK();
+  const { id }: { id: number } = await created.json();
+  return { api, date, id, path: `${app.origin}/meetups/${id}` };
+}
+
+app('a meetup page answers when and where through no time, a proposal, a No, confirmation, and completion', async ({ app, page, appBrowser }) => {
+  const viewer = await appBrowser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const { api, date, id, path } = await meetupPagePair(app, page, viewer);
+  const nowhere = (tab: Page) => tab.getByText('Place to be decided', { exact: true });
+  const card = (tab: Page) => tab.getByRole('region', { name: 'When and Where' });
+  await page.goto(path);
+  await viewer.goto(path);
+
+  // No time yet.
+  await expect(viewer.getByText(`In Person · 1 hour · organized by ${username}`)).toBeVisible();
+  await expect(card(viewer)).toContainText(`Time to come from ${username}`);
+  await expect(nowhere(viewer)).toBeVisible();
+  await expect(card(viewer)).toContainText(`${username} hasn’t added one yet`);
+  const help = viewer.getByRole('region', { name: 'Help Find a Time' });
+  await expect(help).toContainText(`${username} sees how many people can come, not your hours.`);
+  await expect(help.getByRole('link', { name: 'Add My Free Time' })).toHaveAttribute('href', '/free-time');
+  await expect(viewer.getByRole('group', { name: 'Can you make it?' })).toHaveCount(0);
+  await expect(viewer.getByRole('heading', { name: 'Who’s Coming' })).toHaveCount(0);
+  await expect(card(viewer).getByRole('button', { name: 'Share to Chat' })).toHaveCount(0);
+  await expect(card(page)).toContainText('Time to come');
+  await expect(nowhere(page)).toBeVisible();
+  await expect(card(page)).toContainText('You haven’t added one yet');
+  await expect(card(page).getByRole('button', { name: 'Share to Chat' })).toBeVisible();
+  await expect(card(page).getByRole('button', { name: 'Calendar', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Time together, found' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Help Find a Time' })).toHaveCount(0);
+
+  // The organizer's time chooser fits a phone with text at 200%.
+  await page.setViewportSize({ width: 320, height: 700 });
+  // A wide font, as on Linux and Android, leaves the fields the least room.
+  const large = await page.addStyleTag({ content: 'html { font-size: 200% !important; } * { font-family: Verdana, "DejaVu Sans" !important; }' });
+  await expect(page.getByRole('region', { name: 'Time together, found' }).getByLabel('Start time')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await large.evaluate(style => (style as HTMLStyleElement).remove());
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  // The invitee saves free time on that date.
+  await expect(await viewer.request.put(`${api}/me/availability`, {
+    data: { weekly: [], windows: [{ start: `${date}T20:00:00.000Z`, end: `${date}T22:00:00.000Z` }] },
+  })).toBeOK();
+  await viewer.reload();
+  await expect(viewer.getByRole('region', { name: 'Your Free Time Is Counted' })).toBeVisible();
+
+  // A time is proposed while both pages are open.
+  const counted = viewer.getByRole('region', { name: 'Your Free Time Is Counted' });
+  await counted.getByRole('link', { name: 'Free Time', exact: true }).focus();
+  await expect(await page.request.post(`${api}/meetups/${id}/proposal`, { data: {
+    start: `${date}T20:00:00.000Z`, startDate: date, endDate: date, durationMinutes: 60, proposalVersion: 0, acknowledgeAvailability: true,
+  } })).toBeOK();
+  await expect(card(viewer)).toContainText('proposed');
+  await expect(counted).toHaveCount(0);
+  await expect(viewer.getByRole('heading', { level: 1, name: 'Plain plan' })).toBeFocused();
+  await expect(card(page)).toContainText('proposed');
+  await expect(nowhere(viewer)).toBeVisible();
+  await expect(nowhere(page)).toBeVisible();
+  const coming = (tab: Page) => tab.getByRole('region', { name: 'Who’s Coming' });
+  await expect(coming(viewer).getByRole('heading', { level: 3 })).toHaveText([/^Going · 1$/]);
+  await expect(coming(viewer)).not.toContainText('replied');
+  await expect(coming(page)).toContainText('1 member hasn’t replied.');
+  await expect(page.getByRole('button', { name: 'Confirm this time' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Propose another time' })).toBeVisible();
+
+  // A No is confirmed in words, and keeps Calendar and Share in the menu.
+  const reply = (name: string) => viewer.getByRole('button', { name, exact: true });
+  await reply('No').click();
+  await expect(card(viewer).getByRole('status').filter({ hasText: 'You can’t make it. The crew can see your reply.' })).toBeVisible();
+  await expect(card(viewer).getByRole('button', { name: 'Share to Chat' })).toHaveCount(0);
+  await expect(coming(viewer).getByRole('heading', { level: 3 })).toHaveText([/^Going · 1$/, /^Can’t Make It · 1$/]);
+  await expect(coming(page)).toContainText('Everyone has replied.');
+
+  // Calendar and Share move without taking focus from the pressed reply.
+  await reply('Maybe').focus();
+  await reply('Maybe').press('Enter');
+  await expect(card(viewer).getByRole('button', { name: 'Share to Chat' })).toBeVisible();
+  await expect(reply('Maybe')).toBeFocused();
+  await reply('No').press('Enter');
+  await expect(card(viewer).getByRole('button', { name: 'Share to Chat' })).toHaveCount(0);
+  await expect(reply('No')).toBeFocused();
+
+  // A hidden name is said so.
+  await expect(await viewer.request.patch(`${api}/me`, { data: { showMeetupAttendance: false } })).toBeOK();
+  await viewer.reload();
+  await reply('Yes').click();
+  await expect(card(viewer)).toContainText('You’re going. You appear as “Crew member” in response lists.');
+  await expect(coming(viewer)).toContainText('Crew member');
+
+  // Confirmed while open.
+  await reply('Yes').focus();
+  await expect(await page.request.post(`${api}/meetups/${id}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
+  await expect(card(viewer)).not.toContainText('proposed');
+  await expect(card(page)).not.toContainText('proposed');
+  await expect(reply('Yes')).toBeFocused();
+  await expect(card(viewer).getByRole('button', { name: 'Calendar', exact: true })).toBeVisible();
+  await expect(card(page).getByRole('button', { name: 'Calendar', exact: true })).toBeVisible();
+  await expect(nowhere(viewer)).toBeVisible();
+  await expect(nowhere(page)).toBeVisible();
+
+  // It starts while the invitee is on a reply, which goes away.
+  app.setMeetupStart(id, Date.now() + 4_000);
+  await viewer.reload();
+  await reply('Yes').focus();
+  await expect(viewer.getByRole('group', { name: 'Can you make it?' })).toHaveCount(0, { timeout: 15_000 });
+  await expect(viewer.getByRole('heading', { level: 1, name: 'Plain plan' })).toBeFocused();
+
+  app.completeMeetup(id);
+  await viewer.reload();
+  await page.reload();
+  for (const tab of [viewer, page]) {
+    await expect(card(tab)).toContainText('Completed');
+    await expect(nowhere(tab)).toBeVisible();
+    await expect(tab.getByRole('link', { name: 'Meet Again' })).toBeVisible();
+  }
+});
+
+app('a virtual meetup page says Online and offers Join only while the call can be joined', async ({ app, page, appBrowser }) => {
+  const viewer = await appBrowser.newPage({ viewport: { width: 390, height: 844 } });
+  const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+  const { api, id, path } = await meetupPagePair(app, page, viewer, {
+    meetupType: 'virtual', start: `${date}T20:00:00.000Z`, acknowledgeAvailability: true,
+  });
+  // Confirming needs a video call service, which this server has none of, so both pages are sent the confirmed time.
+  const tabs = [viewer, page];
+  for (const tab of tabs) {
+    await tab.route(`${api}/meetups/${id}`, async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), confirmedStart: `${date}T20:00:00.000Z` } });
+    });
+    await tab.clock.install({ time: new Date(`${date}T12:00:00.000Z`) });
+    await tab.goto(path);
+    const card = tab.getByRole('region', { name: 'When and Where' });
+    await expect(card.getByText('Online', { exact: true })).toBeVisible();
+    await expect(card).not.toContainText('proposed');
+    await expect(card).toContainText('The call opens 15 minutes before the meetup and closes one hour after it ends.');
+    await expect(tab.getByText('Place to be decided')).toHaveCount(0);
+    await expect(tab.getByRole('button', { name: 'Join video call' })).toHaveCount(0);
+  }
+  // The pages stay open while the call opens at 19:45 and closes at 22:00.
+  for (const tab of tabs) {
+    const join = tab.getByRole('button', { name: 'Join video call' });
+    await tab.clock.fastForward('07:50:00');
+    await expect(join).toBeEnabled();
+    await tab.clock.fastForward('02:05:00');
+    await expect(join).toBeEnabled();
+    await tab.clock.fastForward('10:00');
+    await expect(join).toHaveCount(0);
+    await expect(tab.getByRole('region', { name: 'When and Where' })).toContainText('The video call has ended.');
+  }
+});
+
+app('a series date uses the same page layout before and after it has replies', async ({ app, page, appBrowser }) => {
+  const viewer = await appBrowser.newPage({ viewport: { width: 390, height: 844 } });
+  const date = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const { api, id } = await meetupPagePair(app, page, viewer, {
+    start: `${date}T20:00:00.000Z`, startDate: date, endDate: date, acknowledgeAvailability: true,
+    recurrence: { key: 'page-series', frequency: 'weekly', endDate: null, acknowledgeDst: true },
+  });
+  const { seriesId }: { seriesId: number } = await (await page.request.get(`${api}/meetups/${id}`)).json();
+  for (const tab of [viewer, page]) {
+    await tab.goto(`${app.origin}/meetups?series=${seriesId}&date=1`);
+    const detail = tab.getByRole('region', { name: 'Plain plan' });
+    await expect(detail).toContainText(`In Person · 1 hour · organized by ${username}`);
+    await expect(detail).toContainText('proposed');
+    await expect(detail.getByText('Place to be decided', { exact: true })).toBeVisible();
+    await expect(detail.getByRole('heading', { level: 3 })).toHaveText(['Plain plan']);
+    const inside = detail.getByRole('heading', { level: 4 });
+    await expect(inside).toHaveCount(2);
+    await expect(inside.last()).toHaveText('Can you make it?');
+    for (const width of [390, 1280]) {
+      await tab.setViewportSize({ width, height: 844 });
+      const sizes = await inside.evaluateAll(headings => headings.map(heading => getComputedStyle(heading).fontSize));
+      expect(new Set(sizes).size).toBe(1);
+    }
+  }
+  await viewer.getByRole('region', { name: 'Plain plan' }).getByRole('button', { name: 'Yes', exact: true }).click();
+  await expect(viewer.getByRole('button', { name: 'Yes', exact: true }).first()).toHaveAttribute('aria-pressed', 'true');
+  const [, second] = await (async () => {
+    const rows: { id: number; seriesOrdinal: number }[] = await (await page.request.get(`${api}/meetups?series=${seriesId}`)).json();
+    return rows.sort((a, b) => a.seriesOrdinal - b.seriesOrdinal);
+  })();
+  for (const tab of [viewer, page]) {
+    await tab.goto(`${app.origin}/meetups/${second.id}`);
+    await expect(tab.getByRole('region', { name: 'When and Where' })).toContainText('proposed');
+    await expect(tab.getByText('Place to be decided', { exact: true })).toBeVisible();
+    await expect(tab.getByRole('region', { name: 'Who’s Coming' })).toContainText('Page Invitee');
+    await expect(tab.getByRole('link', { name: 'View series dates' })).toBeVisible();
+  }
+});
+
+app('the meetup menu and reply buttons work at 320px and with text at 200%', async ({ app, page, appBrowser }) => {
+  const viewer = await appBrowser.newPage({ viewport: { width: 320, height: 700 }, isMobile: true, hasTouch: true });
+  const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+  const { api, id, path } = await meetupPagePair(app, page, viewer, {
+    start: `${date}T20:00:00.000Z`, acknowledgeAvailability: true,
+  });
+  await expect(await page.request.post(`${api}/meetups/${id}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
+  await viewer.goto(path);
+
+  // Every label sits on one line inside its button.
+  const labelsFit = () => viewer.getByRole('group', { name: 'Can you make it?' }).getByRole('button').evaluateAll(buttons =>
+    buttons.map(button => {
+      const text = [...button.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())!;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const lines = range.getClientRects();
+      const box = button.getBoundingClientRect();
+      return lines.length === 1 && lines[0].left >= box.left && lines[0].right <= box.right;
+    }));
+  const noSideScroll = () => viewer.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+  await expect(viewer.getByRole('group', { name: 'Can you make it?' }).getByRole('button')).toHaveCount(3);
+  expect(await labelsFit()).toEqual([true, true, true]);
+  expect(await noSideScroll()).toBe(true);
+
+  const more = viewer.getByRole('button', { name: 'More actions' });
+  const share = viewer.getByRole('button', { name: 'Share to Chat' });
+  async function insideScreen() {
+    for (const item of [share, viewer.getByRole('button', { name: 'Copy Link' }), viewer.getByRole('link', { name: 'Add to Google Calendar' })]) {
+      const box = await boundingBox(item);
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(320);
+    }
+  }
+  await more.focus();
+  await more.press('Enter');
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await insideScreen();
+  await viewer.keyboard.press('Tab');
+  await expect(viewer.getByRole('button', { name: 'Copy Link' })).toBeFocused();
+  await viewer.keyboard.press('Escape');
+  await expect(share).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await more.tap();
+  await viewer.touchscreen.tap(20, 600);
+  await expect(share).toHaveCount(0);
+  await expect(more).toBeFocused();
+
+  // A reply from elsewhere moves Share out of an open menu without losing focus.
+  await more.press('Enter');
+  await share.focus();
+  await expect(await viewer.request.post(`${api}/meetups/${id}/rsvp`, { data: { proposalVersion: 1, answer: 'yes' } })).toBeOK();
+  await expect(viewer.getByRole('region', { name: 'When and Where' }).getByRole('button', { name: 'Share to Chat' })).toBeVisible();
+  await expect(more).toBeFocused();
+  await viewer.keyboard.press('Escape');
+
+  // An open dialog stays through a change.
+  await viewer.getByRole('button', { name: 'Share to Chat' }).click();
+  const dialog = viewer.getByRole('dialog', { name: 'Share to Chat' });
+  await expect(dialog).toBeVisible();
+  await expect(await page.request.patch(`${api}/meetups/${id}`, { data: { meetingSpot: 'North door' } })).toBeOK();
+  await expect(viewer.getByRole('region', { name: 'When and Where' })).toContainText('North door');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  // A Copy Link error goes when focus tabs out of the menu.
+  await viewer.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true,
+    value: { writeText: () => Promise.reject(new Error('Copying is blocked')) } }));
+  await more.click();
+  await viewer.getByRole('button', { name: 'Copy Link' }).click();
+  const copyError = viewer.locator('.meetup-menu').getByText('Could not copy the link', { exact: false });
+  await expect(copyError).toBeVisible();
+  await more.focus();
+  await viewer.keyboard.press('Shift+Tab');
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await more.click();
+  await expect(copyError).toHaveCount(0);
+  await viewer.keyboard.press('Escape');
+
+  // A long name with no spaces wraps under the title.
+  await expect(await page.request.patch(`${api}/me`, { data: { displayName: 'Maximiliana'.repeat(7) } })).toBeOK();
+  await viewer.reload();
+  await expect(viewer.getByText(/organized by Maximiliana/)).toBeVisible();
+  expect(await noSideScroll()).toBe(true);
+
+  await viewer.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+  expect(await labelsFit()).toEqual([true, true, true]);
+  expect(await noSideScroll()).toBe(true);
+  const size = (name: string | RegExp, level: number) => viewer.getByRole('heading', { name, level })
+    .evaluate(heading => parseFloat(getComputedStyle(heading).fontSize));
+  expect(await size('Who’s Coming', 2)).toBe(await size(/^[A-Z][a-z]+day, /, 2));
+  expect(await size('Who’s Coming', 2)).toBeGreaterThanOrEqual(await size('Can you make it?', 3));
+  // After a Yes, Calendar and Share are buttons, and the menu keeps Copy Link.
+  await more.click();
+  const copyBox = await boundingBox(viewer.getByRole('button', { name: 'Copy Link' }));
+  expect(copyBox.x).toBeGreaterThanOrEqual(0);
+  expect(copyBox.x + copyBox.width).toBeLessThanOrEqual(320);
 });
 
 app('duplicating a meetup opens a fresh editable draft and requires a date', async ({ app, page }) => {
@@ -11078,7 +11403,9 @@ app('duplicating a meetup opens a fresh editable draft and requires a date', asy
   const { id } = await created.json();
   await expect(await page.request.post(`${api}/meetups/${id}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
   await page.goto(`${app.origin}/meetups/${id}`);
+  await openMeetupMenu(page);
   await expect(page.getByRole('link', { name: 'Duplicate meetup' })).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('link', { name: 'Meet Again' })).toHaveCount(0);
   const reschedule = page.getByRole('button', { name: 'Reschedule meetup' });
   await expect(reschedule).toBeVisible();
@@ -11088,6 +11415,7 @@ app('duplicating a meetup opens a fresh editable draft and requires a date', asy
   const meetAgain = page.getByRole('link', { name: 'Meet Again', exact: true });
   await expect(meetAgain).toBeVisible();
   await expect(reschedule).toHaveCount(0);
+  await openMeetupMenu(page);
   await page.getByRole('button', { name: 'Edit meetup' }).click();
   const edit = page.getByRole('dialog', { name: 'Edit Meetup' });
   await expect(edit.getByText(/under Reschedule meetup/)).toHaveCount(0);
@@ -11387,7 +11715,7 @@ app('exact meetup time uses the latest full-duration count and returns to the li
     expect((await boundingBox(awaiting)).x).toBeCloseTo((await boundingBox(row.getByText(title, { exact: true }))).x, 1);
   }
   await row.getByRole('link').click();
-  await expect(page.getByRole('heading', { name: 'Replies', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Who’s Coming', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirm this time' })).toHaveClass(/primary/);
   const saved = await (await page.request.get(`${api}/me/availability`)).json();
   await page.getByRole('button', { name: 'Propose another time' }).click();
@@ -11522,6 +11850,7 @@ app('daily dates materialize for advance replies, date-bound chat shares, and ex
   await expect(page.getByRole('button', { name: 'Manage this date' })).toBeVisible();
   expect((await materialized()).map(row => row.rsvp)).toEqual([null, 'maybe', 'yes']);
   await page.getByRole('button', { name: 'Manage this date' }).click();
+  await openMeetupMenu(page);
   await expect(page.getByRole('button', { name: 'Edit meetup' })).toBeVisible();
   const managed = await materialized();
   expect(managed.map(row => row.rsvp)).toEqual([null, 'maybe', 'yes', null]);
@@ -11597,6 +11926,8 @@ app('weekly meetup preview, independent replies, scoped changes, and stopping th
   }
   await page.goto(`${origin}/meetups/${first.id}`);
   const editButton = page.getByRole('button', { name: 'Edit meetup' });
+  const more = page.getByRole('button', { name: 'More actions' });
+  await more.click();
   await editButton.click();
   const edit = page.getByRole('dialog', { name: 'Edit Meetup' });
   await expect(edit.getByRole('radio', { name: 'Only this meetup' })).toBeChecked();
@@ -11613,6 +11944,7 @@ app('weekly meetup preview, independent replies, scoped changes, and stopping th
     await expect(edit.getByText(/Close and reopen this dialog/)).toBeVisible();
     await expect(edit.getByLabel('Title', { exact: true })).toHaveValue('Old draft must not overwrite');
     await edit.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await more.click();
     await editButton.click();
     await expect(edit.getByLabel('Title', { exact: true })).toHaveValue('Changed in another session');
   } finally {
@@ -11621,7 +11953,7 @@ app('weekly meetup preview, independent replies, scoped changes, and stopping th
   await edit.getByLabel('Title', { exact: true }).fill('Just this coffee');
   await edit.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByRole('heading', { name: 'Just this coffee' })).toBeVisible();
-  await expect(editButton).toBeFocused();
+  await expect(more).toBeFocused();
   await page.getByRole('link', { name: 'View series dates' }).click();
   await expect(page.getByRole('link', { name: /Weekly coffee/ })).toHaveCount(2);
   await page.goto(`${origin}/meetups/${second.id}`);
@@ -11637,6 +11969,7 @@ app('weekly meetup preview, independent replies, scoped changes, and stopping th
   await impact.getByRole('button', { name: 'Propose new weekly times' }).click();
   await expect(page).toHaveURL(/\/meetups\?series=\d+$/);
   await page.goto(`${origin}/meetups/${second.id}`);
+  await openMeetupMenu(page);
   await page.getByRole('button', { name: 'Delete meetup' }).click();
   const cancel = page.getByRole('dialog', { name: 'Cancel Meetups' });
   await cancel.getByRole('radio', { name: 'This and following meetups' }).check();
@@ -11682,6 +12015,7 @@ app('virtual meetup fields, confirmation errors, and join retry', async ({ app, 
   await expect(page).toHaveURL(/\/meetups\/\d+$/);
   const meetupUrl = page.url();
   const meetupApi = meetupUrl.replace('/meetups/', '/api/meetups/');
+  await openMeetupMenu(page);
   await page.getByRole('button', { name: 'Edit meetup' }).click();
   const edit = page.getByRole('dialog', { name: 'Edit Meetup' });
   await expectKeyboardDialog(page, edit, edit.getByLabel('Title', { exact: true }));
@@ -11714,14 +12048,17 @@ app('virtual meetup fields, confirmation errors, and join retry', async ({ app, 
   await page.clock.setFixedTime(new Date(start.getTime() - 20 * 60_000));
   await page.reload();
   const join = page.getByRole('button', { name: 'Join video call' });
-  await expect(join).toBeDisabled();
+  await expect(page.getByText('Online', { exact: true })).toBeVisible();
+  await expect(page.getByText(/The call opens 15 minutes before/)).toBeVisible();
+  await expect(join).toHaveCount(0);
   await page.clock.setFixedTime(new Date(start.getTime() - 15 * 60_000));
   await page.reload();
   await expect(join).toBeEnabled();
   const googleLink = page.getByRole('link', { name: 'Add to Google Calendar' });
   const appleLink = page.getByRole('link', { name: 'Download for Apple Calendar' });
   await page.setViewportSize({ width: 390, height: 844 });
-  await expectMeetupToolsLayout(page.getByRole('main'), true);
+  await page.getByRole('button', { name: 'Calendar', exact: true }).click();
+  await expect(googleLink).toBeVisible();
   const google = new URL((await googleLink.getAttribute('href'))!);
   expect(google.searchParams.get('location')).toBe('Virtual');
   expect(google.searchParams.get('details')).toBe(meetupUrl);
@@ -12068,8 +12405,8 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(meetupRow.locator('.meetup-chip')).toHaveText('Maybe');
 
     await admin.goto(`${app.origin}${path}`);
-    await expect(admin.getByText('Awaiting reply').locator('..').getByText('0', { exact: true })).toBeVisible();
-    await expect(admin.getByRole('term').filter({ hasText: /^Maybe$/ }).locator('..').getByText('1', { exact: true })).toBeVisible();
+    await expect(admin.getByText('Everyone has replied.')).toBeVisible();
+    await expect(admin.getByRole('heading', { name: 'Maybe · 1' })).toBeVisible();
     await admin.getByRole('button', { name: 'Propose another time' }).click();
     const alternatives = admin.getByRole('region', { name: 'Selected dates' }).getByRole('radio');
     await expect(alternatives).toHaveCount(1);
@@ -12129,13 +12466,13 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await member.reload();
     await expect(detailReply).toHaveAttribute('aria-pressed', 'false');
     await admin.reload();
-    await expect(admin.getByText('Awaiting reply').locator('..').getByText('1', { exact: true })).toBeVisible();
+    await expect(admin.getByText('1 member hasn’t replied.')).toBeVisible();
     await detailReply.click();
     await expect(detailReply).toHaveAttribute('aria-pressed', 'true');
 
     await admin.reload();
-    await expect(admin.getByText('Awaiting reply').locator('..').getByText('0', { exact: true })).toBeVisible();
-    await expect(admin.getByText('Can’t make it', { exact: true }).locator('..').getByText('1', { exact: true })).toBeVisible();
+    await expect(admin.getByText('Everyone has replied.')).toBeVisible();
+    await expect(admin.getByRole('heading', { name: 'Can’t Make It · 1' })).toBeVisible();
     const proposed = await (await adminDevice.request.get(`${app.origin}/api${path}`)).json();
     const memberList = await memberDevice.newPage();
     await memberList.goto(`${app.origin}/meetups`);
@@ -12166,11 +12503,15 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await confirmation.getByRole('button', { name: 'Confirm this time', exact: true }).click();
     await expect(member.getByText('Coffee shop patio', { exact: true })).toBeVisible();
     await expect(meetupDescription).toBeVisible();
+    // The member said No, so their Calendar is in the menu.
+    await openMeetupMenu(member);
     await expect(member.getByRole('link', { name: 'Add to Google Calendar', exact: true })).toBeVisible();
+    await member.keyboard.press('Escape');
     await expect(listRow(memberList)).not.toContainText('proposed');
     await expect(listRow(reconnectingList)).toContainText('proposed');
     resumeStream.resolve();
     await expect(listRow(reconnectingList)).not.toContainText('proposed');
+    await admin.getByRole('button', { name: 'Calendar', exact: true }).click();
     await expect(admin.getByRole('link', { name: 'Add to Google Calendar', exact: true })).toBeVisible();
     await expect(admin.getByLabel('Meetup link')).toHaveCount(0);
     await expect(admin.getByText('Coffee shop patio', { exact: true })).toBeVisible();
@@ -12823,6 +13164,7 @@ app('creators can reschedule confirmed meetups and admins can edit their details
     await creator.goto(detail);
     await expect(creator.getByRole('heading', { name: title })).toBeVisible();
     const creatorEdit = creator.getByRole('button', { name: 'Edit meetup' });
+    await openMeetupMenu(creator);
     await expect(creatorEdit).toBeVisible();
     await creatorEdit.click();
     const edit = creator.getByRole('dialog', { name: 'Edit Meetup' });
@@ -12846,7 +13188,7 @@ app('creators can reschedule confirmed meetups and admins can edit their details
 
     await viewer.goto(detail);
     await expect(viewer.getByRole('heading', { name: 'Weekend board games' })).toBeVisible();
-    const managementButtons = viewer.getByRole('button', { name: /^(Edit|Delete) meetup$/ });
+    const managementButtons = viewer.getByRole('button', { name: /^(Edit|Delete) meetup$/i });
     await expect(managementButtons).toHaveCount(0);
     const { id: viewerId } = await (await viewer.request.get(`${app.origin}/api/me`)).json();
     for (const isAdmin of [true, false]) {
@@ -12854,7 +13196,9 @@ app('creators can reschedule confirmed meetups and admins can edit their details
       await viewer.getByRole('main').getByRole('link', { name: /Meetups/ }).click();
       await viewer.getByRole('link', { name: /Weekend board games/ }).click();
       await expect(viewer.getByRole('heading', { name: 'Weekend board games' })).toBeVisible();
+      await openMeetupMenu(viewer);
       await expect(managementButtons).toHaveCount(isAdmin ? 2 : 0);
+      await viewer.keyboard.press('Escape');
     }
     await openFreeTime(creator);
     await saveWindow(creator, startDate, '13:00', '14:00');
@@ -12889,6 +13233,7 @@ app('creators can reschedule confirmed meetups and admins can edit their details
       await route.continue();
     }, { times: 1 });
     await confirmation.getByRole('button', { name: 'Confirm this time' }).click();
+    await creator.getByRole('button', { name: 'Calendar', exact: true }).click();
     const calendar = creator.getByRole('link', { name: 'Add to Google Calendar' });
     await expect(calendar).toBeVisible();
     expect(await (await page.request.get(api)).json()).toMatchObject({ meetingSpot: 'Library north doors', meetingAddress: '12 Park Avenue' });
@@ -12897,11 +13242,13 @@ app('creators can reschedule confirmed meetups and admins can edit their details
     expect(decodeURIComponent(download!)).toContain('LOCATION:Library north doors\\, 12 Park Avenue\r\n');
 
     await page.goto(detail);
+    await openMeetupMenu(page);
     await page.getByRole('link', { name: 'Duplicate meetup' }).click();
     await expect(page.getByRole('heading', { name: 'Duplicate Meetup', exact: true })).toBeVisible();
 
     // Another member's details edit updates the creator's confirmed view.
     await page.goto(detail);
+    await openMeetupMenu(page);
     await page.getByRole('button', { name: 'Edit meetup' }).click();
     const adminEdit = page.getByRole('dialog', { name: 'Edit Meetup' });
     await adminEdit.getByLabel('Description').clear();
@@ -12911,12 +13258,16 @@ app('creators can reschedule confirmed meetups and admins can edit their details
     await expect(editedDescription).toHaveCount(0);
     await expect(calendar).toBeVisible();
 
+    await openMeetupMenu(page);
     await page.getByRole('button', { name: 'Edit meetup' }).click();
     await expect(adminEdit.getByText(/under Reschedule meetup/)).toBeVisible();
     await expect(adminEdit.getByLabel('Date', { exact: true })).toHaveCount(0);
     await adminEdit.getByRole('button', { name: 'Cancel' }).click();
     await expect(adminEdit).toBeHidden();
+    // The administrator has not replied, so their Calendar is in the menu.
+    await openMeetupMenu(page);
     await expect(page.getByRole('link', { name: 'Add to Google Calendar' })).toBeVisible();
+    await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: 'Reschedule meetup' })).toHaveCount(0);
     await creator.getByRole('button', { name: 'Reschedule meetup' }).click();
     const reschedule = creator.getByRole('region', { name: 'Reschedule Meetup' });
@@ -12949,11 +13300,13 @@ app('creators can reschedule confirmed meetups and admins can edit their details
     expect(updated).toMatchObject({ startDate: thirdDate, endDate: thirdDate, confirmedStart: null, meetingSpot: 'The park' });
     expect(updated.proposedStart.slice(0, 10)).toBe(thirdDate);
 
+    await openMeetupMenu(page);
     await page.getByRole('button', { name: 'Delete meetup' }).click();
     const deletion = page.getByRole('alertdialog', { name: 'Delete meetup' });
     await expect(deletion.getByText(/Weekend board games/)).toBeVisible();
     await deletion.getByRole('button', { name: 'Cancel' }).click();
     await expect(page.getByRole('heading', { name: 'Weekend board games' })).toBeVisible();
+    await openMeetupMenu(page);
     await page.getByRole('button', { name: 'Delete meetup' }).click();
     await deletion.getByRole('combobox', { name: 'Reason' }).selectOption('account_request');
     await deletion.getByRole('button', { name: 'Delete meetup' }).click();
@@ -14182,17 +14535,16 @@ app('meetup response lists follow the name privacy saved in Profile and setup', 
       data: { answer: 'yes', proposalVersion: 1 },
     })).toBeOK();
     await viewer.goto(path);
-    const responses = viewer.getByRole('region', { name: 'Crew Responses' });
-    const group = (name: string) => responses.locator('div.min-w-0').filter({ has: viewer.getByRole('heading', { name, exact: true }) });
-    await expect(group('Attending').getByRole('listitem')).toHaveText([username, 'Response Viewer']);
-    await expect(group('Maybe').getByText('No replies yet.')).toBeVisible();
-    await expect(group('Can’t').getByText('No replies yet.')).toBeVisible();
+    const responses = viewer.getByRole('region', { name: 'Who’s Coming' });
+    const group = (name: string) => responses.locator('.meetup-who')
+      .filter({ has: viewer.getByRole('heading', { name: new RegExp(`^${name} · `) }) });
+    await expect(group('Going').getByRole('listitem')).toHaveText([username, 'Response Viewer']);
+    // Empty groups are left out.
+    await expect(group('Maybe')).toHaveCount(0);
+    await expect(group('Can’t Make It')).toHaveCount(0);
     await expect(responses.getByRole('link')).toHaveCount(0);
-    const rows = group('Attending').getByRole('listitem');
-    const firstRow = await boundingBox(rows.nth(0));
-    const secondRow = await boundingBox(rows.nth(1));
-    expect.soft(firstRow.height).toBe(28);
-    expect.soft(secondRow.y - firstRow.y - firstRow.height).toBe(4);
+    const rows = group('Going').getByRole('listitem');
+    expect.soft((await boundingBox(rows.nth(0))).height).toBe(44);
     const rsvp = viewer.getByRole('group', { name: 'Can you make it?' });
     for (const width of [320, 390, 1280]) {
       await viewer.setViewportSize({ width, height: 900 });
@@ -14216,7 +14568,7 @@ app('meetup response lists follow the name privacy saved in Profile and setup', 
       await expect(rsvp.getByRole('button', { name: 'Maybe', exact: true })).toHaveAttribute('aria-pressed', 'true');
       await expect(group('Maybe').getByRole('listitem')).toHaveText(['Response Viewer']);
       await rsvp.getByRole('button', { name: 'Yes', exact: true }).click();
-      await expect(group('Attending').getByRole('listitem')).toHaveText([username, 'Response Viewer']);
+      await expect(group('Going').getByRole('listitem')).toHaveText([username, 'Response Viewer']);
     }
     await viewer.setViewportSize({ width: 390, height: 844 });
     await viewer.goto(`${app.origin}/meetups`);
@@ -14225,7 +14577,7 @@ app('meetup response lists follow the name privacy saved in Profile and setup', 
     await viewer.goto(path);
 
     await expect(await viewer.request.patch(`${api}/me`, { data: { aboutMe: 'Meetup profile details' } })).toBeOK();
-    const organizer = group('Attending').getByRole('button', { name: username, exact: true });
+    const organizer = group('Going').getByRole('button', { name: username, exact: true });
     await organizer.click();
     const organizerProfile = viewer.getByRole('dialog', { name: username, exact: true });
     await expect(organizerProfile.getByRole('link', { name: 'Send Private Message' })).toHaveAttribute('href', '/chat/dm/1');
@@ -14236,7 +14588,7 @@ app('meetup response lists follow the name privacy saved in Profile and setup', 
     await viewer.setViewportSize({ width: 390, height: 844 });
     await organizerProfile.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(organizer).toBeFocused();
-    for (const [answer, label] of [['yes', 'Attending'], ['maybe', 'Maybe'], ['no', 'Can’t']] as const) {
+    for (const [answer, label] of [['yes', 'Going'], ['maybe', 'Maybe'], ['no', 'Can’t Make It']] as const) {
       await expect(await viewer.request.post(`${api}/meetups/${meetup.id}/rsvp`, {
         data: { answer, proposalVersion: 1 },
       })).toBeOK();
@@ -14265,15 +14617,15 @@ app('meetup response lists follow the name privacy saved in Profile and setup', 
     await viewer.reload();
     await expect(showName).not.toBeChecked();
     await viewer.goto(path);
-    await expect(group('Attending').getByRole('listitem')).toHaveText(['Crew member', username]);
-    expect((await boundingBox(group('Attending').getByRole('listitem').first())).height).toBe(28);
+    await expect(group('Going').getByRole('listitem')).toHaveText(['Crew member', username]);
+    expect((await boundingBox(group('Going').getByRole('listitem').first())).height).toBe(44);
     await expect(responses.getByRole('button', { name: 'Crew member', exact: true })).toHaveCount(0);
-    for (const [answer, label] of [['maybe', 'Maybe'], ['no', 'Can’t']] as const) {
+    for (const [answer, label] of [['maybe', 'Maybe'], ['no', 'Can’t Make It']] as const) {
       await expect(await viewer.request.post(`${api}/meetups/${meetup.id}/rsvp`, {
         data: { answer, proposalVersion: 1 },
       })).toBeOK();
       await viewer.reload();
-      await expect(group('Attending').getByRole('listitem')).toHaveText([username]);
+      await expect(group('Going').getByRole('listitem')).toHaveText([username]);
       await expect(group(label).getByRole('listitem')).toHaveText(['Crew member']);
       await expect(group(label).getByRole('button')).toHaveCount(0);
       await expect(group(label).getByRole('link')).toHaveCount(0);
@@ -14288,7 +14640,7 @@ app('meetup response lists follow the name privacy saved in Profile and setup', 
     await expect(viewer.getByRole('heading', { name: 'Choose what you share' })).toHaveCount(0);
     expect(await (await viewer.request.get(`${api}/me`)).json()).toMatchObject({ showMeetupAttendance: true });
     await viewer.goto(path);
-    await expect(group('Can’t').getByRole('listitem')).toHaveText(['Response Viewer']);
+    await expect(group('Can’t Make It').getByRole('listitem')).toHaveText(['Response Viewer']);
     await viewer.route(`${api}/meetups/${meetup.id}`, async route => {
       const response = await route.fetch();
       const { attendees, ...legacy } = await response.json();
@@ -14669,10 +15021,10 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
   expect(await renderedFontSize(meetupListLink)).toBe(16);
 
   await page.goto(`${origin}/meetups/${meetup.id}`);
-  const attendeeName = page.getByRole('region', { name: 'Crew Responses' }).getByRole('button', { name: username, exact: true }).first();
+  const attendeeName = page.getByRole('region', { name: 'Who’s Coming' }).getByRole('button', { name: username, exact: true }).first();
   await expect(attendeeName).toBeVisible();
   expect(await renderedFontSize(attendeeName)).toBe(16);
-  expect(await renderedFontSize(page.locator('.meetup-detail-hours'))).toBe(16);
+  expect(await renderedFontSize(page.locator('.meetup-when-where p').first())).toBe(16);
 
   await page.goto(`${origin}/chat`);
   const chatMsg = page.locator('.chat-message').filter({ hasText: 'Readable text message' });
@@ -14731,9 +15083,12 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
     }
 
     await target.goto(`${origin}/meetups/${meetup.id}`);
-    const meetupDate = target.locator('.meetup-detail-date');
+    const meetupDate = target.locator('.meetup-when-where h2');
     await expect(meetupDate).toBeVisible();
-    expect(await renderedFontSize(meetupDate)).toBeGreaterThanOrEqual(33);
+    // The date is an ordinary second-level heading, the same size as the others.
+    expect(await renderedFontSize(meetupDate)).toBeGreaterThanOrEqual(24);
+    expect(await renderedFontSize(meetupDate))
+      .toBe(await renderedFontSize(target.getByRole('heading', { name: 'Who’s Coming', level: 2 })));
     const replyHeading = target.getByRole('heading', { name: 'Can you make it?', level: 3, exact: true });
     expect(await renderedFontSize(replyHeading)).toBeGreaterThanOrEqual(18.38);
     expect((await boundingBox(target.locator('.rsvp-detail-option svg').first())).height).toBeGreaterThanOrEqual(26.9);
@@ -15430,6 +15785,7 @@ app('a planning draft survives Free Time and lasts only as long as the signed-in
   // A duplicate and an idea each keep their own draft.
   await nav.getByRole('link', { name: 'Meetups', exact: true }).click();
   await page.getByRole('main').getByRole('link', { name: /Source meetup/ }).first().click();
+  await openMeetupMenu(page);
   await page.getByRole('link', { name: 'Duplicate meetup' }).click();
   await expect(title).toHaveValue('Source meetup');
   await expect(day).toHaveValue('');
@@ -15452,6 +15808,7 @@ app('a planning draft survives Free Time and lasts only as long as the signed-in
   await expect(title).toHaveValue('Secret draft');
   await nav.getByRole('link', { name: 'Meetups', exact: true }).click();
   await page.getByRole('main').getByRole('link', { name: /Source meetup/ }).first().click();
+  await openMeetupMenu(page);
   await page.getByRole('link', { name: 'Duplicate meetup' }).click();
   await expect(title).toHaveValue('Copied draft');
 

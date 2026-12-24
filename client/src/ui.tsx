@@ -2,7 +2,7 @@ import { useDialogViewport } from './dialog-viewport';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as Switch from '@radix-ui/react-switch';
 import { Check, ChevronRight, Eye, EyeOff, LoaderCircle, X } from 'lucide-react';
-import { forwardRef, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type FocusEvent, type ReactNode } from 'react';
+import { forwardRef, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type FocusEvent, type ReactNode, type RefObject } from 'react';
 import { Link, type To } from 'react-router-dom';
 import { version } from '../../package.json';
 import { useAction } from './api';
@@ -238,11 +238,13 @@ export type ConfirmActionProps = {
   confirmVariant?: string;
   cancelLabel?: string;
   pending?: boolean;
+  // Where focus goes on close when the trigger is no longer showing.
+  returnFocus?: RefObject<HTMLElement>;
 };
 
 export function ConfirmAction({
   children, title, description, fields, onConfirm, action, disabled, triggerLabel, variant = 'quiet',
-  confirmLabel = title, confirmVariant, cancelLabel = 'Cancel', pending = action.pending,
+  confirmLabel = title, confirmVariant, cancelLabel = 'Cancel', pending = action.pending, returnFocus,
 }: ConfirmActionProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [container, setContainer] = useState<HTMLDialogElement | undefined>();
@@ -258,7 +260,11 @@ export function ConfirmAction({
       </AlertDialog.Trigger>
       <AlertDialog.Portal container={container}>
         <AlertDialog.Overlay className="dialog-overlay" />
-        <AlertDialog.Content ref={fields ? viewportRef : undefined} className={`dialog${fields ? ' form-dialog' : ''}`}>
+        <AlertDialog.Content ref={fields ? viewportRef : undefined} className={`dialog${fields ? ' form-dialog' : ''}`}
+          onCloseAutoFocus={returnFocus && (event => {
+            event.preventDefault();
+            returnFocus.current?.focus();
+          })}>
           <AlertDialog.Title asChild><h2>{title}</h2></AlertDialog.Title>
           <AlertDialog.Description className="subtitle">{description}</AlertDialog.Description>
           {fields && <div className="mt-4">{fields}</div>}
