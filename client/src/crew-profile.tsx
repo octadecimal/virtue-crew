@@ -32,29 +32,28 @@ export function useCrewProfile(id: string | number | undefined, api: ApiRequest,
   return resource;
 }
 
-export function CrewContact({ person, directory }: { person: CrewMember; directory?: boolean }) {
-  const linkClass = directory ? 'crew-contact-link' : 'crew-profile-contact-link';
-  const availability = person.availableToChat && (
-    <div className={directory ? 'crew-member-availability' : 'mt-2 text-sm text-success/85'}>
-      <span className="dot" aria-hidden="true" />Available to call
-    </div>
-  );
+export const phoneHref = (phone: string) => `tel:+1${phone.replace(/-/g, '')}`;
+
+function CrewContact({ person }: { person: CrewMember }) {
   return (
     <>
-      {directory && availability}
       {person.phone && (
-        <a className={linkClass} href={`tel:+1${person.phone.replace(/-/g, '')}`}>
+        <a className="crew-profile-contact-link" href={phoneHref(person.phone)}>
           <Phone className="shrink-0 text-muted" size={14} aria-hidden="true" />
-          <span>{!directory && <span className="crew-profile-contact-label">Phone</span>}{person.phone}</span>
+          <span><span className="crew-profile-contact-label">Phone</span>{person.phone}</span>
         </a>
       )}
       {person.email && (
-        <a className={linkClass} href={`mailto:${encodeURIComponent(person.email).replace('%40', '@')}`}>
+        <a className="crew-profile-contact-link" href={`mailto:${encodeURIComponent(person.email).replace('%40', '@')}`}>
           <Mail className="shrink-0 text-muted" size={14} aria-hidden="true" />
-          <span>{!directory && <span className="crew-profile-contact-label">Email</span>}{person.email}</span>
+          <span><span className="crew-profile-contact-label">Email</span>{person.email}</span>
         </a>
       )}
-      {!directory && availability}
+      {person.availableToChat && (
+        <div className="mt-2 text-sm text-success/85">
+          <span className="dot" aria-hidden="true" />Available to call
+        </div>
+      )}
     </>
   );
 }
