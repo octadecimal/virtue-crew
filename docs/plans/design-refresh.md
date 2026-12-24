@@ -227,62 +227,23 @@ Rules:
 
 ### Slice 5: Home
 
-- **Status:** in progress
+- **Status:** merged in #267
 - **Merge:** on green
 - **Depends on:** Slice 4, Slice 7
 
-Picked for a build from merged Plan PR
-<https://github.com/octadecimal/virtue-crew/pull/255>
-(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
+Home opens on the one meetup decision 4 picks, takes Yes, Maybe, and No there,
+and lists up to three others under it. "Call Someone" replaced "Open chat", and
+from 1024px members free to call and Around the Crew form a second column.
 
-Mockup: [Home on a phone and a desktop](mockups/design-refresh/5.html)
+Rules:
 
-**Outcome** Home opens on the one meetup that matters most and lets the member
-reply there (decisions 4, 5, and 6).
-
-**Changes for members** The first card follows one rule and has reply buttons.
-"Call Someone" replaces "Open chat". Meetups you need to know about sit together
-under Your Meetups.
-
-The slice covers:
-
-- The server picks the first card by decision 4 and the meetups under it, and
-  returns them in new fields with the same details as a row from `GET /meetups`: the
-  member's answer, proposal version, organizer, series, planning time zone, and
-  `freeTimeCounted`. A recurring meetup appears once, by the date decision 4 picks.
-  The existing response fields stay for older Android apps.
-- The card says why it is there: "Up Next · Reply Needed", "Up Next · Today",
-  "Up Next", or "Finding a Time". Under (a) it also links to the number of
-  meetups that need a reply.
-- After a reply, the same card stays with the saved answer for the rest of the
-  visit, and offers the next meetup as a link. It never swaps a new meetup under
-  the member's finger. Until the member leaves Home, the card refreshes from
-  `GET /meetups/:id` whenever Home does, so a new time, a confirmation, or the
-  start shows on it. If the meetup is gone, the card says so and offers the next.
-- Answering a proposal that changed meanwhile keeps today's behavior: the card
-  reloads and says so.
-- Call Someone opens `/crew?show=available`, with the number available now when
-  there are any. The member does not count themselves. On desktop, up to four of
-  them are listed beside the meetups with the buttons from slice 7. Both use the
-  crew list the app already loads, refreshed every 30 seconds while Home is
-  visible.
-- Your Meetups shows up to three others with the rows from slice 4 and a See
-  All link. Active quick invites, updates to your meetups, private reminders,
-  ideas, and the tip keep their places. The unread chat line goes, because the
-  Chat tab shows it.
-- Around the Crew uses relative times. A member's own "joined the crew" entry is
-  hidden from them only.
-- From 1024px, two columns: the first card and Your Meetups on the left, members
-  available to call and Around the Crew on the right.
-
-**Verify** API tests for each step of decision 4: tonight's Yes against an
-earlier unanswered proposal, a meetup under way, a Maybe, a No, a recurring
-date, an organizer's own meetup, an unconfirmed proposal whose start has
-passed, a blocked organizer, and nothing upcoming. Journeys for replying from
-the card, replying to a changed proposal, a card whose meetup is confirmed,
-canceled, or starts after the reply, joining a call from the card, and a new
-member's first Home without their own entry. Keyboard focus stays on the
-pressed reply.
+- Home's order lives only in `orderHomeMeetups` in `server/src/home-order.ts`.
+  Read `featured` and `yourMeetups` from `GET /home`; do not pick again on the
+  client.
+- Build meetup rows for other responses with `meetupRows` and `seriesDateRows`
+  in `server/src/meetups.ts`, so they match `GET /meetups`.
+- Home's two columns start at 1024px, set by `desktopLayout` in
+  `client/src/home.tsx` and the matching grid class there.
 
 ### Slice 6: Meetup page
 

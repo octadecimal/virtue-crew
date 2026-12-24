@@ -55,7 +55,7 @@ export type MeetupSummary = {
   seriesOrdinal?: number;
   seriesAdjusted?: boolean;
 };
-type ProjectedMeetup = Omit<MeetupSummary, 'id' | 'seriesId' | 'seriesOrdinal' | 'proposedStart' | 'rsvp'> & {
+export type ProjectedMeetup = Omit<MeetupSummary, 'id' | 'seriesId' | 'seriesOrdinal' | 'proposedStart' | 'rsvp'> & {
   id: null; seriesId: number; seriesOrdinal: number; proposedStart: string; rsvp: null; description?: string | null;
 };
 
@@ -519,9 +519,9 @@ async function materializeDate(api: ApiRequest, meetup: ProjectedMeetup, answer?
   return id;
 }
 
-function ProjectedDateRow({ meetup, resource, memberId, now, onMaterialized }: {
+export function ProjectedDateRow({ meetup, resource, memberId, now, onMaterialized, replies = true }: {
   meetup: ProjectedMeetup; resource: MeetupResource; memberId: number; now: number;
-  onMaterialized?: (meetupId: number, answer: Rsvp) => void;
+  onMaterialized?: (meetupId: number, answer: Rsvp) => void; replies?: boolean;
 }) {
   return <li className="meetup-row">
     <Link className="meetup-link" to={`${seriesPath(meetup.seriesId)}&date=${meetup.seriesOrdinal}`}>
@@ -533,7 +533,7 @@ function ProjectedDateRow({ meetup, resource, memberId, now, onMaterialized }: {
       </span>
       <MeetupStatusChip meetup={meetup} now={now} viewerId={memberId} />
     </Link>
-    {canReplyToMeetup(meetup, now) && <div className="meetup-row-reply">
+    {replies && canReplyToMeetup(meetup, now) && <div className="meetup-row-reply">
       <ScheduleFit fits={meetup.proposalFitsSchedule} />
       <RsvpControls meetup={meetup} resource={resource} viewerId={memberId} compact onMaterialized={onMaterialized} />
     </div>}
@@ -1567,10 +1567,12 @@ export function RsvpTotals({ title, tally }: { title: string; tally: RsvpCounts 
   </div>;
 }
 
-export function RsvpControls({ meetup, resource: { refresh, refreshing, error }, viewerId, inlineReply, compact = Boolean(inlineReply), pending, onSaved, tally, onMaterialized, onReply }: {
+export function RsvpControls({ meetup, resource: { refresh, refreshing, error }, viewerId, inlineReply, compact = Boolean(inlineReply), quiet, pending, onSaved, tally, onMaterialized, onReply }: {
   meetup: MeetupSummary | ProjectedMeetup; resource: MeetupResource; viewerId: number; inlineReply?: InlineReply; compact?: boolean;
   pending?: State<boolean | undefined>; onSaved?: (answer: Rsvp | null) => void; tally?: RsvpCounts;
   onMaterialized?: (meetupId: number, answer: Rsvp) => void; onReply?: () => void;
+  // Leaves the reply line unannounced, where background refreshes must not be read out.
+  quiet?: boolean;
 }) {
   const { api, member, showSaveSuccess } = useOutletContext<AppContext>();
   const action = useAction(inlineReply?.state);
@@ -1637,7 +1639,7 @@ export function RsvpControls({ meetup, resource: { refresh, refreshing, error },
         {!compact && label}
       </Button>)}
     </div>
-    {!compact && <p className="hint mt-3" role="status">
+    {!compact && <p className="hint mt-3" role={quiet ? undefined : 'status'}>
       {meetup.rsvp === null ? 'Awaiting your reply' : `${replySentences[meetup.rsvp]} ${member.showMeetupAttendance === false
         ? 'You appear as “Crew member” in response lists.' : 'The crew can see your reply.'}`}
     </p>}
