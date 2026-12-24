@@ -15464,7 +15464,8 @@ app('a planning draft survives Free Time and lasts only as long as the signed-in
   // A session that ends on its own.
   await fillDraft();
   await page.context().clearCookies();
-  await nav.getByRole('link', { name: 'Free Time', exact: true }).click();
+  // The app may notice on its own and remove the link before it can be clicked.
+  await nav.getByRole('link', { name: 'Free Time', exact: true }).click({ timeout: 5_000 }).catch(() => {});
   await expect(page.getByLabel('Username')).toBeVisible();
   await signIn(page, username);
   await openNew();

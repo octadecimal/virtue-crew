@@ -1950,28 +1950,30 @@ function TimeChooser({ api, path, settings, action, pick, onPick, onSubmit, revi
                     : `Your saved free time has no room for ${durationLabel(durationMinutes)} on ${startDate === endDate ? 'this date' : 'these dates'}. See nearby dates or pick another time.`}</p>}
                 </>}
             </section>
-            <div className="time-option">
-              <label>
-                <input type="radio" name={radios} checked={Boolean(typed)} disabled={action.pending}
-                  onChange={() => choose({ kind: 'other', time: '', occurrence: '' })} />
-                <span className="min-w-0 flex-1 font-semibold">Pick another time</span>
-              </label>
-              {timeFields && <div className="pb-3">{timeFields}</div>}
-            </div>
-            <Button variant="quiet" className="justify-between" aria-expanded={nearbyOpen}
-              onClick={() => setNearbyOpen(!nearbyOpen)}>
-              See nearby dates<ChevronRight size={16} aria-hidden="true" className={`shrink-0 ${nearbyOpen ? 'rotate-90' : ''}`} />
-            </Button>
-            {nearbyOpen && <section aria-label="Nearby Dates" className="grid min-w-0 gap-2" aria-busy={nearby.refreshing || undefined}>
-              <p className="hint relative pr-6">Up to 3 days before or after
-                {nearby.data && !nearby.error && nearby.refreshing && <Spinner className="absolute inset-y-0 right-0 my-auto" />}</p>
-              {nearby.error && <RequestError onRetry={nearby.refresh} pending={nearby.refreshing}>{nearby.error}</RequestError>}
-              {!nearby.data && !nearby.error && <Loading />}
-              {nearby.data && !nearby.error && (nearbySuggestions.length
-                ? nearbySuggestions.map(suggestion => option(suggestion, nearby.data!.total, { nearbyDate: true, stale: nearby.refreshing }))
-                : <p className="note" role="status">{shownProposedStart.current ? 'No other nearby times fit your saved availability for the full meetup.'
-                  : 'No nearby times fit your saved availability for the full meetup.'}</p>)}
-            </section>}
+            {(options.data || options.error || typed) && <>
+              <div className="time-option">
+                <label>
+                  <input type="radio" name={radios} checked={Boolean(typed)} disabled={action.pending}
+                    onChange={() => choose({ kind: 'other', time: '', occurrence: '' })} />
+                  <span className="min-w-0 flex-1 font-semibold">Pick another time</span>
+                </label>
+                {timeFields && <div className="pb-3">{timeFields}</div>}
+              </div>
+              <Button variant="quiet" className="justify-between" aria-expanded={nearbyOpen}
+                onClick={() => setNearbyOpen(!nearbyOpen)}>
+                See nearby dates<ChevronRight size={16} aria-hidden="true" className={`shrink-0 ${nearbyOpen ? 'rotate-90' : ''}`} />
+              </Button>
+              {nearbyOpen && <section aria-label="Nearby Dates" className="grid min-w-0 gap-2" aria-busy={nearby.refreshing || undefined}>
+                <p className="hint relative pr-6">Up to 3 days before or after
+                  {nearby.data && !nearby.error && nearby.refreshing && <Spinner className="absolute inset-y-0 right-0 my-auto" />}</p>
+                {nearby.error && <RequestError onRetry={nearby.refresh} pending={nearby.refreshing}>{nearby.error}</RequestError>}
+                {!nearby.data && !nearby.error && <Loading />}
+                {nearby.data && !nearby.error && (nearbySuggestions.length
+                  ? nearbySuggestions.map(suggestion => option(suggestion, nearby.data!.total, { nearbyDate: true, stale: nearby.refreshing }))
+                  : <p className="note" role="status">{shownProposedStart.current ? 'No other nearby times fit your saved availability for the full meetup.'
+                    : 'No nearby times fit your saved availability for the full meetup.'}</p>)}
+              </section>}
+            </>}
           </>}
       </div>
     </fieldset>
