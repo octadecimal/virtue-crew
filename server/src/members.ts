@@ -497,6 +497,7 @@ export class MemberController {
           share_chat = ?, show_meetup_attendance = ?, areas = ?, sobriety_date = ?, show_sobriety_date = ?, celebrate_sobriety_milestones = ?,
           has_edited_profile = has_edited_profile OR ?,
           setup_step = ?, setup_at_crew_code = ?, setup_required = ?, setup_skipped_free_time = ?, setup_name_pending = ?,
+          notification_prompt_at = COALESCE(?, notification_prompt_at),
           seed_profile_edited = seed_profile_edited OR (is_seeded AND ?), seed_fields = ?
         WHERE id = ? RETURNING *
       `, [display, phone, email, aboutMe, phoneSharing.audience, emailSharing.audience,
@@ -504,6 +505,7 @@ export class MemberController {
         sobrietyDate, showSobrietyDate, celebrateSobriety,
         Number(body.setupStep === 0 || !('setupStep' in body) || 'displayName' in body),
         setupStep, Number(setupAtCrewCode), body.setupStep === 0 ? 0 : member.setup_required, skippedFreeTime, setupNamePending,
+        body.setupStep === 0 ? Date.now() : null,
         Number(changed.length > 0 || phoneSharing.grantsChanged || emailSharing.grantsChanged || 'photo' in body),
         JSON.stringify(untouched.filter(field => !changed.includes(field))), member.id]);
       if (sobrietyDate) await db.query("DELETE FROM member_reminders WHERE member_id = ? AND kind = 'sobriety'", [member.id]);

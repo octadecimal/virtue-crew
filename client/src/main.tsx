@@ -423,7 +423,7 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
         hasSobrietyDate={Boolean(member.sobrietyDate)} focusContent={focusContent} />}
       <TimeZonePrompt member={member} api={api} setMember={setMember} crew={crew} showSaveSuccess={showSaveSuccess}
         paused={member.setupRequired || member.setupOnNextOpen || Boolean(member.setupStep) || member.setupNamePending} />
-      <NotificationPrompt api={api} memberId={member.id} paused={member.setupRequired || member.setupOnNextOpen ||
+      <NotificationPrompt api={api} memberId={member.id} showSaveSuccess={showSaveSuccess} paused={member.setupRequired || member.setupOnNextOpen ||
         (pathname === '/profile' && hash === '#notifications')} />
     </>
   );

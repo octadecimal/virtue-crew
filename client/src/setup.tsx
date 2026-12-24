@@ -7,7 +7,7 @@ import { requireJson, useAction, useResource } from './api';
 import type { AppContext, Member } from './app-types';
 import { crewCode, crewWelcome, StepContent, type StepCopy } from './crew-information';
 import { FreeTimeEditor, type Availability } from './free-time';
-import { notificationSummary, NotificationSettings, useNotifications } from './notifications';
+import { notificationStepHasGuidance, SetupNotifications, useNotifications } from './notifications';
 import { MeetupAreas, profileChanges, profileForm, ProfilePhotoPicker, ProfileTimeZone, SharingFields, type ProfileChanges } from './profile';
 import { photoPrefix } from './profile-photo.ts';
 import { rememberTimeZoneChoice } from './time-zone-prompt';
@@ -64,7 +64,11 @@ const steps: Step[] = [
     title: 'Tell the crew a little about you',
     summary: 'Only crew members can see your bio. You can leave this blank for now. You can add or edit your bio anytime in your Profile Settings.',
   },
-  { id: notificationsStepId, title: 'Notifications', summary: notificationSummary },
+  {
+    id: notificationsStepId,
+    title: 'Hear about what matters',
+    summary: 'Turn on the essentials for this device. Everything else stays off.',
+  },
 ];
 
 const setupFormId = 'setup-step-form';
@@ -183,7 +187,10 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
   const photoAction = useAction();
   const [draftPhoto, setDraftPhoto] = useState<string | null>();
   const [skipping, setSkipping] = useState(false);
+  const [notificationsCustomized, setNotificationsCustomized] = useState(false);
   const pending = save.pending || photoAction.pending || notifications.action.pending || notifications.timingSaving;
+  const finishAsSkip = step === notificationsStepId && !notificationsCustomized &&
+    !notifications.categories.length && !notificationStepHasGuidance(notifications);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -255,7 +262,8 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
                 </section>
               </>
             )}
-            {step === notificationsStepId && <NotificationSettings notifications={notifications} disabled={save.pending || photoAction.pending} />}
+            {step === notificationsStepId && <SetupNotifications notifications={notifications} disabled={save.pending || photoAction.pending}
+              customized={notificationsCustomized} onCustomize={() => setNotificationsCustomized(true)} />}
           </form>
         )}
       </main>
@@ -270,7 +278,7 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
                 void save.run(() => advance({}, step === 4 ? true : undefined)).finally(() => setSkipping(false));
               }}>Skip for now</Button>}
             <Button type="submit" form={setupFormId} pending={save.pending && !skipping} disabled={pending || (step === 4 && !availability.data)}>
-              {finished ? 'Finish setup' : 'Continue'}
+              {finished ? (finishAsSkip ? 'Skip for Now' : 'Finish Setup') : 'Continue'}
             </Button>
           </div>
         </div>
