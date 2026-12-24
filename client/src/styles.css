@@ -2262,12 +2262,12 @@
 
 @media (min-width: 760px) and (pointer: fine) and (not (any-pointer: coarse)) {
   .meetup-row .rsvp-options {
-    --rsvp-target-size: 36px;
+    --rsvp-target-size: 37px;
   }
 
   .chat-meetup-card :is(.rsvp-option, .rsvp-count) {
-    height: 36px;
-    min-height: 36px;
+    height: 37px;
+    min-height: 37px;
   }
 }
 

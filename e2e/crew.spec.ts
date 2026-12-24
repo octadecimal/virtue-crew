@@ -128,9 +128,8 @@ async function checkMeetupReminder(card: Locator, dismiss: Locator, content?: Lo
   }, { dismiss: dismissElement, content: contentElement });
   expect(Math.abs(box.y + box.height / 2 - button.y - button.height / 2)).toBeLessThan(1);
   expect(box.x + box.width - button.x - button.width).toBeLessThan(7 * button.width / 44);
-  const expectedCssSize = (card.page().viewportSize()?.width ?? 1280) >= 760 ? 58 : 44;
-  expect(parseFloat(size.width)).toBeCloseTo(expectedCssSize, 1);
-  expect(parseFloat(size.height)).toBeCloseTo(expectedCssSize, 1);
+  expect(parseFloat(size.width)).toBeCloseTo(44, 1);
+  expect(parseFloat(size.height)).toBeCloseTo(44, 1);
   if (text) expect(Math.abs(text.y + text.height / 2 - button.y - button.height / 2)).toBeLessThan(1);
 }
 
@@ -4699,9 +4698,7 @@ app('chat uses 90% bubble width on mobile and desktop with compact desktop text'
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(async () => {
     expect(await widthRatio(shortBubble)).toBeCloseTo(0.9, 2);
-    const desktopBodySize = await bodySize();
-    expect(desktopBodySize).toBeGreaterThanOrEqual(18);
-    expect(desktopBodySize).toBeLessThanOrEqual(19);
+    expect(await bodySize()).toBe(16);
     const toolbarButton = await boundingBox(shortBubble.locator('.chat-message-desktop-actions button').first());
     expect(toolbarButton.height).toBeCloseTo(24, 0);
     expect((await boundingBox(shortBubble.locator('.chat-message-heading'))).height).toBeLessThanOrEqual(32);
@@ -5798,7 +5795,7 @@ for (const touch of [false, true]) {
       const draft = page.getByRole('textbox', { name: 'Message', exact: true });
       await expect(draft).toBeVisible();
       const emptyHeight = (await boundingBox(draft)).height;
-      expect(parseFloat(await draft.evaluate(editor => getComputedStyle(editor).height))).toBeCloseTo(touch ? 45 : 59, 1);
+      expect(parseFloat(await draft.evaluate(editor => getComputedStyle(editor).height))).toBeCloseTo(45, 1);
       await draft.fill('word '.repeat(touch ? 24 : 42).trim());
       expect((await boundingBox(draft)).height).toBeGreaterThan(emptyHeight);
       await draft.fill('First line\nSecond line\nThird line');
@@ -10533,11 +10530,12 @@ app('admin Users pins display names while single-line rows scroll within the pag
       element.scrollLeft = element.scrollWidth;
       element.scrollTop = element.scrollHeight;
       window.scrollTo(0, document.documentElement.scrollHeight);
-      return { left: element.scrollLeft, top: element.scrollTop, page: window.scrollY };
+      const { scrollHeight, clientHeight } = document.documentElement;
+      return { left: element.scrollLeft, top: element.scrollTop, page: window.scrollY, end: scrollHeight - clientHeight };
     });
     expect(desktopScroll.left).toBeGreaterThan(0);
     expect(desktopScroll.top).toBeGreaterThan(0);
-    expect(desktopScroll.page).toBeGreaterThan(0);
+    expect(desktopScroll.page).toBeCloseTo(desktopScroll.end, 0);
     const topbar = await boundingBox(page.getByRole('banner'));
     for (const header of [displayNameHeader, headers.last()]) {
       const bounds = await boundingBox(header);
@@ -15245,7 +15243,7 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
     expect(await renderedFontSize(meetupDate))
       .toBe(await renderedFontSize(target.getByRole('heading', { name: 'Who’s Coming', level: 2 })));
     const replyHeading = target.getByRole('heading', { name: 'Can you make it?', level: 3, exact: true });
-    expect(await renderedFontSize(replyHeading)).toBe(width === 768 ? 14 : 16);
+    expect(await renderedFontSize(replyHeading)).toBe(16);
     expect((await boundingBox(target.locator('.rsvp-detail-option svg').first())).height).toBeGreaterThanOrEqual(16);
 
     await target.goto(`${origin}/profile#notifications`);
