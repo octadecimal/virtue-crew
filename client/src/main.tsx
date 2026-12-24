@@ -4,7 +4,7 @@ import { App as AndroidApp } from '@capacitor/app';
 import { CalendarDays, ChevronRight, Clock, MessageCircle, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext, useParams } from 'react-router-dom';
+import { createBrowserRouter, Link, Navigate, NavLink, Outlet, Route, RouterProvider, Routes, useLocation, useMatch, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { Admin } from './admin';
 import { request, requestError, useAction, useResource } from './api';
 import type { RequestOptions } from './api';
@@ -596,16 +596,16 @@ if (isAndroid) {
     else void AndroidApp.minimizeApp();
   });
 }
-createRoot(root).render(
-  <BrowserRouter>
-    {isAndroid && <AndroidAppLinks />}
-    <Routes>
-      <Route element={<PublicInformation />}>
-        <Route path="/privacy" element={<PrivacyPolicy />} />
-        <Route path="/terms" element={<TermsOfService />} />
-        <Route path="/account-deletion" element={<AccountDeletion />} />
-      </Route>
-      <Route path="*" element={<App />} />
-    </Routes>
-  </BrowserRouter>,
-);
+// A data router, so that Profile can block moves that would drop unsaved changes. The routes stay in <Routes>.
+const router = createBrowserRouter([{ path: '*', element: <>
+  {isAndroid && <AndroidAppLinks />}
+  <Routes>
+    <Route element={<PublicInformation />}>
+      <Route path="/privacy" element={<PrivacyPolicy />} />
+      <Route path="/terms" element={<TermsOfService />} />
+      <Route path="/account-deletion" element={<AccountDeletion />} />
+    </Route>
+    <Route path="*" element={<App />} />
+  </Routes>
+</> }]);
+createRoot(root).render(<RouterProvider router={router} />);
