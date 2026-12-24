@@ -9634,7 +9634,7 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     await expect(headerVersion).toHaveText(version);
     await expect(main.getByText(version, { exact: true })).toHaveCount(0);
     await crewLink.click();
-    await expect(main.getByText('1 member', { exact: true })).toBeVisible();
+    await expect(main.getByRole('button', { name: 'Everyone · 1', exact: true })).toBeVisible();
     await admin.goBack();
     const section = admin.getByRole('region', { name: 'Users' });
     const newName = section.getByLabel('Display name');
@@ -9648,7 +9648,7 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     await expect(section.getByLabel('Username')).toBeEmpty();
     await expect(section.getByLabel('Password')).toBeEmpty();
     await crewLink.click();
-    await expect(main.getByText('2 members', { exact: true })).toBeVisible();
+    await expect(main.getByRole('button', { name: 'Everyone · 2', exact: true })).toBeVisible();
     await expect(main.getByRole('link', { name: 'Direct Member', exact: true })).toBeVisible();
     await expect(main.getByText('direct-user', { exact: true })).toHaveCount(0);
     await admin.goBack();
@@ -10113,7 +10113,7 @@ app('a reactivated crew member can sign in with their existing admin access', as
     await expect(member.getByText('Admin', { exact: true })).toBeVisible();
 
     await page.getByRole('link', { name: 'Crew', exact: true }).click();
-    await expect(page.getByText('2 members', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Everyone · 2', exact: true })).toBeVisible();
     await user.goto(`${app.origin}/admin/actions`);
     await signIn(user, login);
     await expect(user.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('Step 1 of 8');
@@ -10292,7 +10292,7 @@ app('only root can permanently delete a member after confirmation', async ({ app
     await expect(offlineHistory.getByText('Another group message')).toBeVisible();
     await expect(offlineHistory.getByText('Alex’s group message')).toHaveCount(0);
     await page.getByRole('link', { name: 'Crew', exact: true }).click();
-    await expect(page.getByText('2 members', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Everyone · 2', exact: true })).toBeVisible();
     await expect(page.getByText('Alex', { exact: true })).toHaveCount(0);
   } finally {
     await Promise.all([ordinary.close(), author.close(), offlineViewer.close()]);
