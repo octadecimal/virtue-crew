@@ -1,9 +1,11 @@
 # Design refresh
 
-**Status:** proposed
+**Status:** active
 
 Proposed on Dec 23, 2026, from a design and UX review of the app at `5eb5d8e`.
-Nothing here is authorized yet.
+The user authorized slices 1 to 13 on Dec 23, 2026, and they have merged into
+`release/2.0`. Slice 14, the rollout to members, is not authorized: it waits for
+its gate and for the user's approval of the exact revision.
 
 [Planning index](../plans.md)
 
@@ -74,6 +76,14 @@ roundup cards, or screen readers. Slices that touch those check them.
     2026).
 12. **It ships as Virtue Crew 2.0.0.** The version goes to 2.0.0 at the start of
     the branch (user, Dec 23, 2026).
+13. **Text and layout rules that outlast their slices.** Text uses 16px
+    (`text-base`), 14px (`text-sm`) and 12px (`text-xs`) with a 16px root font
+    size, and never less than 12px. Anything placed above the phone tab bar uses
+    `--mobile-tabbar-height`, not a fixed size. Style rules that apply to a
+    utility class match it by attribute (`[class~="text-sm"]`), because Tailwind
+    copies a rule that names the class into every `@apply` of it (slice 1, #259).
+    `.chat-surface` does not clip its overflow, because the message box menu
+    opens over the reminder on short screens (slice 8, #260).
 
 The slice mockups are revision 3: the screens the user reviewed on Dec 23, 2026,
 without the public count that decision 8 removes, and with a time on Crew
