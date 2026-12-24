@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addDays, dateRange, localTimestamp, meetupDate, meetupHours, sobrietyDuration, zonedInput, zonedInstants } from '../src/time.ts';
+import { addDays, dateRange, localTimestamp, meetupDate, meetupDateTime, meetupHours, relativeTime, shortDate, sobrietyDuration, zonedInput, zonedInstants } from '../src/time.ts';
 
 test('sobriety duration shows only positive calendar units in order', () => {
   const today = new Date(2026, 6, 20, 12);
@@ -62,10 +62,15 @@ test('Las Vegas wall times map to UTC regardless of the browser time zone', () =
   assert.deepEqual(zonedInstants('2026-02-30', '09:00', pacificZone), []);
 });
 
-test('meetup preview date ranges can show short weekdays', () => {
-  assert.equal(dateRange('2026-12-06', '2026-12-06'), 'Dec 6, 2026');
-  assert.equal(dateRange('2026-12-06', '2026-12-06', { showWeekday: true }), 'Sun, Dec 6, 2026');
-  assert.match(dateRange('2026-12-06', '2026-12-07', { showWeekday: true }), /^Sun, Dec 6.*Mon, Dec 7/);
+test('meetup preview date ranges can show short weekdays and omit current year', () => {
+  const now = new Date('2026-07-20T12:00:00Z');
+  assert.equal(dateRange('2026-12-06', '2026-12-06', { now }), 'Dec 6');
+  assert.equal(dateRange('2026-12-06', '2026-12-06', { showWeekday: true, now }), 'Sun, Dec 6');
+  assert.match(dateRange('2026-12-06', '2026-12-07', { showWeekday: true, now }), /^Sun, Dec 6.*Mon, Dec 7/);
+  assert.equal(dateRange('2027-07-01', '2027-07-01', { now }), 'Jul 1, 2027');
+  assert.equal(dateRange('2027-01-02', '2027-01-02', { now: new Date('2026-12-31T20:00:00Z') }), 'Jan 2');
+  assert.equal(dateRange('2026-12-30', '2027-01-02', { now: new Date('2026-12-23T12:00:00Z') }), 'Dec 30 – Jan 2');
+  assert.equal(dateRange('2026-12-30', '2027-01-02', { showWeekday: true, now: new Date('2026-12-23T12:00:00Z') }), 'Wed, Dec 30 – Sat, Jan 2');
 });
 
 test('spring gaps and autumn repeats are represented explicitly', () => {
@@ -81,4 +86,82 @@ test('spring gaps and autumn repeats are represented explicitly', () => {
 test('a chat timestamp can omit the device zone without changing the wall time', () => {
   const instant = '2026-11-15T07:30:00Z';
   assert.ok(localTimestamp(instant).startsWith(localTimestamp(instant, { showZone: false }) + ' '));
+});
+
+test('meetupDateTime omits current year and matching zone, and keeps them when they differ', () => {
+  const previous = process.env.TZ;
+  try {
+    process.env.TZ = pacificZone;
+    const nye = new Date('2026-12-31T20:00:00Z');
+    const jan2 = '2027-01-02T18:00:00Z';
+    assert.equal(meetupDateTime(jan2, { planningTimeZone: pacificZone, now: nye }), 'Sat, Jan 2 · 10:00 AM');
+    assert.equal(meetupDateTime(jan2, { planningTimeZone: easternZone, now: nye }), 'Sat, Jan 2 · 10:00 AM PST');
+    assert.equal(meetupDateTime('2028-01-02T18:00:00Z', { planningTimeZone: pacificZone, now: nye }), 'Sun, Jan 2, 2028 · 10:00 AM');
+    assert.equal(meetupDateTime('2026-06-15T17:00:00Z', { planningTimeZone: pacificZone, now: new Date('2027-01-02T18:00:00Z') }), 'Mon, Jun 15, 2026 · 10:00 AM');
+    assert.equal(meetupDateTime('2027-07-04T17:00:00Z', { planningTimeZone: pacificZone, now: nye }), 'Sun, Jul 4, 2027 · 10:00 AM');
+    assert.equal(meetupDateTime(jan2, { timeZone: easternZone, planningTimeZone: easternZone, now: nye }), 'Sat, Jan 2 · 1:00 PM EST');
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});
+
+test('shortDate omits year for current year and next six months around New Year', () => {
+  const previous = process.env.TZ;
+  try {
+    process.env.TZ = pacificZone;
+    const nye = new Date('2026-12-31T20:00:00Z');
+    assert.equal(shortDate('2026-12-12', { now: nye }), 'Dec 12');
+    assert.equal(shortDate('2027-01-02', { now: nye }), 'Jan 2');
+    assert.equal(shortDate('2027-01-02', { showWeekday: true, now: nye }), 'Sat, Jan 2');
+    assert.equal(shortDate('2027-07-01', { now: nye }), 'Jul 1, 2027');
+    assert.equal(shortDate('2025-12-12', { now: nye }), 'Dec 12, 2025');
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});
+
+test('relativeTime formats each step from Just now to calendar date', () => {
+  const previous = process.env.TZ;
+  try {
+    process.env.TZ = pacificZone;
+    const now = new Date('2026-12-23T22:00:00Z'); // 2:00 PM PST
+    assert.equal(relativeTime('2026-12-23T22:00:05Z', now), 'Just now');
+    assert.equal(relativeTime('2026-12-23T22:00:59Z', now), 'Just now');
+    assert.equal(relativeTime('2026-12-23T21:59:30Z', now), 'Just now');
+    assert.equal(relativeTime('2026-12-23T21:48:00Z', now), '12 min ago');
+    assert.equal(relativeTime('2026-12-23T19:00:00Z', now), '3 hr ago');
+    assert.equal(relativeTime('2026-12-22T20:00:00Z', now), 'Yesterday');
+    assert.equal(relativeTime('2026-12-12T20:00:00Z', now), 'Dec 12');
+    assert.equal(relativeTime('2025-12-12T20:00:00Z', now), 'Dec 12, 2025');
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});
+
+test('meetupHours omits matching zone and shows both zones across clock changes', () => {
+  const previous = process.env.TZ;
+  try {
+    process.env.TZ = pacificZone;
+    assert.match(meetupHours('2026-12-06T18:00:00Z', '2026-12-06T19:00:00Z'), /^10:00\s–\s11:00\sAM$/);
+    assert.match(
+      meetupHours('2026-12-06T18:00:00Z', '2026-12-06T19:00:00Z', pacificZone, { planningTimeZone: easternZone }),
+      /^10:00\s–\s11:00\sAM PST$/,
+    );
+    // Spring forward: 2026-03-08 01:30 PST (09:30Z) to 03:30 PDT (10:30Z)
+    assert.equal(
+      meetupHours('2026-03-08T09:30:00Z', '2026-03-08T10:30:00Z', pacificZone),
+      '1:30 AM PST – 3:30 AM PDT',
+    );
+    // Fall back: 2026-11-01 01:30 PDT (08:30Z) to 01:30 PST (09:30Z)
+    assert.equal(
+      meetupHours('2026-11-01T08:30:00Z', '2026-11-01T09:30:00Z', pacificZone),
+      '1:30 AM PDT – 1:30 AM PST',
+    );
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
 });

@@ -5,7 +5,7 @@ import { useOutletContext } from 'react-router-dom';
 import { useAction, useResource, type ApiRequest } from './api';
 import type { AppContext } from './app-types';
 import { availabilityEndDate, availabilityInput, availabilityWindow, daysOfWeek, displayDays, selectedOccurrence, weeklyOverview, weeklySummary } from './availability.ts';
-import { zonedInput, zonedInstants } from './time.ts';
+import { meetupDateTime, zonedInput, zonedInstants } from './time.ts';
 import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
 const overnightExplanation = 'An earlier end time continues into the next day.';
@@ -279,9 +279,7 @@ function OneTimeExceptions({ api, timeZone }: { api: ApiRequest; timeZone: strin
     });
   }
 
-  const format = (instant: string) => new Intl.DateTimeFormat('en-US', {
-    timeZone, timeZoneName: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit',
-  }).format(new Date(instant));
+  const format = (instant: string) => meetupDateTime(instant, { timeZone, planningTimeZone: timeZone });
 
   return <section className="panel detail-panel" aria-labelledby={titleId}>
     <div className="section-heading"><h2 id={titleId} className="flex items-center gap-2">

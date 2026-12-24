@@ -34,7 +34,7 @@ export const topics: { id: string; title: string; questions: [id: string, questi
   {
     id: 'meetups', title: 'Meetups', questions: [
       ['create-meetup', 'How do I create a meetup?', <>
-        In <HelpLink to="/meetups">Meetups</HelpLink>, choose <HelpLink to="/meetups/new">Organize</HelpLink>.
+        In <HelpLink to="/meetups">Meetups</HelpLink>, choose <HelpLink to="/meetups/new">Plan a Meetup</HelpLink>.
         Enter the details, choose <strong>In Person</strong> or <strong>Virtual</strong>, and set your dates and duration.
         Pick a suggested time or use <strong>Choose a time</strong> to check an exact start, then propose it to invite replies.
       </>],
@@ -73,7 +73,7 @@ export const topics: { id: string; title: string; questions: [id: string, questi
         Changing your saved zone keeps your weekly clock times and the exact moments of your saved one-time openings and meetup proposals.
       </>],
       ['anyone-free', 'What is Anyone Free?', <>
-        Choose <strong>Anyone free?</strong> on <HelpLink to="/">Home</HelpLink> or <HelpLink to="/meetups/anyone-free/new">Quick invite</HelpLink> in Meetups
+        Choose <strong>Anyone Free?</strong> on <HelpLink to="/">Home</HelpLink> or <HelpLink to="/meetups/anyone-free/new">Anyone Free?</HelpLink> in Meetups
         to invite the crew to get together in the next 24 hours. In-person invites can include a location name, an address, or both.
         Choose a time and select <strong>Post invitation</strong>. See <HelpLink to="/help#interested-invite">how to respond to a quick invite</HelpLink>.
       </>],

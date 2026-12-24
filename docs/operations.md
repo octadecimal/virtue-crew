@@ -20,7 +20,7 @@ The organizer or an administrator can choose **Duplicate meetup** to open a draf
 
 Choose **Virtual** when creating a video meetup. Confirming the time creates a private Daily call. Open the meetup in Virtue Crew and choose **Join video call** from 15 minutes before the start until one hour after the scheduled end. The organizer receives Daily’s host controls. Members sign in to Virtue Crew to join, and Daily uses their crew display name in the call. Calendar entries link to the meetup page.
 
-For a video call starting in the next 24 hours, choose **Quick invite → Virtual**. Posting the invite creates a private one-hour call with the same join window. The invite stays available until the call closes. An in-person quick invite closes at its start time.
+For a video call starting in the next 24 hours, choose **Anyone Free? → Virtual**. Posting the invite creates a private one-hour call with the same join window. The invite stays available until the call closes. An in-person quick invite closes at its start time.
 
 Open **Chat** for Crew Chat, Announcements, and your direct messages. Crew Chat stays first. Announcements and direct conversations follow in order of recent message activity. Active members can read, react, and vote in polls. Only the Operator can post announcements, reply to them, edit their own announcements, or close their announcement polls. Select a message author’s avatar or name to see their crew profile without leaving the conversation. Choose **Send Private Message** on a crew profile to open a private conversation. Chat history is stored in SQLite. Socket.IO uses the existing app server and public hostname.
 

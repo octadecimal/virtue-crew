@@ -9,8 +9,7 @@ import { isAndroid, nativeResume, urls } from './native';
 import { photoTypes } from './profile-photo';
 import { PhotoViewer, prepareSharedPhoto } from './shared-photo';
 import { ShareToChatDialog } from './share-to-chat';
-import { localTimestamp } from './time.ts';
-import { Button, Loading, RequestError } from './ui';
+import { Button, Loading, RelativeTime, RequestError } from './ui';
 
 type MeetupPhoto = { id: number; uploaderId: number; displayName: string; createdAt: number; photoUrl: string; canRemove: boolean };
 export type MeetupPhotoCollection = { photosOpen: boolean; ownCount: number; items: MeetupPhoto[] };
@@ -147,7 +146,7 @@ export function MeetupPhotos({ path, meetup, started, resource, focusFallback, o
   return <>{showSection && <section id="meetup-photos" className="panel mt-6" aria-labelledby="meetup-photos-heading">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex items-baseline gap-2.5">
-        <h2 id="meetup-photos-heading" ref={heading} tabIndex={-1}>Meetup photos{occurrenceDate && ` · ${occurrenceDate}`}</h2>
+        <h2 id="meetup-photos-heading" ref={heading} tabIndex={-1}>Meetup Photos{occurrenceDate && ` · ${occurrenceDate}`}</h2>
         {items && <span className="whitespace-nowrap text-xs tabular-nums text-muted">{items.length} / 100</span>}
       </div>
       {data && !closed && <Button ref={addButton} disabled={!canAdd || refreshing || Boolean(error) || setting.pending}
@@ -171,7 +170,7 @@ export function MeetupPhotos({ path, meetup, started, resource, focusFallback, o
             </button>
             <div className="flex flex-wrap items-center justify-between gap-x-2 px-2 py-1">
               <p className="min-w-0 break-words text-sm font-medium">{photo.uploaderId === member.id ? 'You' : photo.displayName}
-                <span className="block text-xs font-normal text-muted">{localTimestamp(photo.createdAt, { showZone: false })}</span></p>
+                <span className="block text-xs font-normal text-muted"><RelativeTime instant={photo.createdAt} /></span></p>
               <div className="ms-auto flex flex-wrap">
                 {photoActions(photo, trigger => setSelection({ id: photo.id, mode: 'report', trigger }))}
               </div>
@@ -196,7 +195,7 @@ export function MeetupPhotos({ path, meetup, started, resource, focusFallback, o
     {selected && selection?.mode === 'view' && <PhotoViewer src={selected.photoUrl} alt="Meetup photo enlarged" onClose={closeSelection}>
       <div className="flex flex-wrap items-center justify-between gap-x-2">
         <p className="min-w-0 break-words text-sm font-medium">{selected.displayName}
-          <span className="block text-xs font-normal text-muted">{localTimestamp(selected.createdAt)}</span></p>
+          <span className="block text-xs font-normal text-muted"><RelativeTime instant={selected.createdAt} /></span></p>
         <div className="ms-auto flex flex-wrap">
           {photoActions(selected, () => setSelection({ ...selection, mode: 'report' }))}
         </div>
