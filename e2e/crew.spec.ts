@@ -936,6 +936,7 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
   await feed.getByRole('link', { name: 'Crew game night' }).click();
   await expect(page).toHaveURL(`${origin}/meetups/ideas/${ideaId}`);
   await expect(page.getByRole('article', { name: 'Crew game night' })).toBeVisible();
+  await expect(page.locator('main')).toBeFocused();
   await brand.press('Enter');
   await expect(page).toHaveURL(`${origin}/`);
   await expectHomeNavigation();
