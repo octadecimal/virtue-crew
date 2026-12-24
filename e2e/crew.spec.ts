@@ -2972,6 +2972,9 @@ for (const touch of [false, true]) {
       await expect(editor).not.toBeFocused();
       await chat.getByRole('navigation', { name: 'Conversations' }).getByRole('link', { name: 'Announcements', exact: true }).click();
       await expect(chat).toHaveURL(`${origin}/chat/announcements`);
+      await expect(editor).toHaveCount(0);
+      await chat.getByRole('navigation', { name: 'Conversations' }).getByRole('link', { name: 'Crew Chat', exact: true }).click();
+      await expect(chat).toHaveURL(`${origin}/chat`);
       await expect(editor).toBeVisible();
       await expect(editor).not.toBeFocused();
     }

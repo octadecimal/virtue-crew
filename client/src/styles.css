@@ -8,7 +8,7 @@
     scroll-padding-bottom: 85px;
     font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
     font-size: 16px;
-    --mobile-tabbar-height: 65px;
+    --mobile-tabbar-height: 67px;
   }
 
   :root:has(.topbar) {
@@ -2109,7 +2109,7 @@
   }
 
   .mobile-tabbar a {
-    @apply relative flex min-h-[52px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-0.5 text-center font-semibold text-muted;
+    @apply relative flex min-h-[54px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-0.5 text-center font-semibold text-muted;
     font-size: 0.75rem;
     line-height: 1.1;
   }
@@ -2124,7 +2124,7 @@
 
   .admin-users-scroll {
     /* Reserve space for the Admin intro and mobile navigation, including wrapped labels. */
-    max-height: min(70dvh, max(10rem, calc(100dvh - 25rem - env(safe-area-inset-bottom, 0px))));
+    max-height: min(70dvh, max(10rem, calc(100dvh - 26.5rem - env(safe-area-inset-bottom, 0px))));
   }
 
   .chat-page {
