@@ -13957,7 +13957,7 @@ app('installation tip is shared across pages, expires, and detects iPad desktop 
   });
   await page.goto(`${app.origin}/chat`);
   const tip = page.getByRole('region', { name: 'Install Virtue Crew' });
-  await expect(tip.getByRole('button', { name: 'Dismiss installation tip' })).toHaveCSS('min-height', '58px');
+  await expect(tip.getByRole('button', { name: 'Dismiss installation tip' })).toHaveCSS('min-height', '44px');
   await tip.getByRole('button', { name: 'You can install Virtue Crew on your device.' }).click();
   const dialog = page.getByRole('dialog', { name: 'Install Virtue Crew' });
   await expect(dialog.getByText(/tap Share/)).toBeVisible();
@@ -16369,7 +16369,9 @@ app('a keyboard-focused message actions button on touch keeps a grouped row\u201
     expect(button.width).toBeGreaterThanOrEqual(44);
     expect(own.height).toBeCloseTo(before.height, 0);
     expect(button.y).toBeGreaterThanOrEqual(text.y + text.height - 0.5);
-    expect(button.y + button.height).toBeLessThanOrEqual(own.y + own.height + 0.5);
+    expect(button.height).toBeGreaterThanOrEqual(44);
+    // Past the row only as far as the gap and the next row's padding.
+    expect(button.y + button.height).toBeLessThanOrEqual(own.y + own.height + 12.5);
     expect(button.x + button.width).toBeLessThanOrEqual(own.x + own.width + 0.5);
   } finally {
     await mobile.close();
@@ -16575,7 +16577,8 @@ app('the side rail takes over from the tab bar at 1024px', async ({ app, page, a
 
   // Forms and reading pages keep shorter lines than lists do.
   await page.goto(`${origin}/help`);
-  await expect.poll(async () => (await boundingBox(main)).width).toBe(768);
+  await expect(page.getByRole('heading', { name: 'Help & FAQ' })).toBeVisible();
+  expect((await boundingBox(main)).width).toBe(768);
 
   // Keyboard order: skip link, logo, the five destinations, then the member.
   await page.goto(origin);

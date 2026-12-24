@@ -905,8 +905,8 @@
     }
 
     .chat-message-footer > .button.chat-message-more:not([hidden]):focus-visible {
-      /* Out of flow, so its 44px move no row. */
-      @apply absolute -bottom-2 right-0 h-[44px] min-h-0;
+      /* Out of flow, so its 44px move no row. They hang into the gap below rather than cover the text. */
+      @apply absolute -bottom-5 right-0 z-[1] h-[44px] min-h-0;
     }
 
     .chat-reaction-options {
