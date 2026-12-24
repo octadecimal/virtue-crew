@@ -176,7 +176,8 @@ test('Google linking ignores a mismatched callback state and waits for explicit 
   });
 
   const loginChallenge = responseFor(page, '/auth/google/challenge');
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await page.goto(origin + '/profile');
+  await page.getByRole('button', { name: 'Sign Out', exact: true }).click();
   await expect(page).toHaveURL(origin + '/login');
   await expectChallenge(page, await loginChallenge, { action: 'login' });
   const login = responseFor(page, '/auth/google/login');
@@ -205,7 +206,8 @@ test.describe('operator account', () => {
     await expect(page.getByText(/Google is connected\. You can also sign in with your username and password/)).toBeVisible();
 
     const loginChallenge = responseFor(page, '/auth/google/challenge');
-    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await page.goto(origin + '/profile');
+    await page.getByRole('button', { name: 'Sign Out', exact: true }).click();
     await expect(page).toHaveURL(origin + '/login');
     await expectChallenge(page, await loginChallenge, { action: 'login' });
     const login = responseFor(page, '/auth/google/login');

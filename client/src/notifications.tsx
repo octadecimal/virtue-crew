@@ -535,8 +535,7 @@ export function NotificationSettings({ notifications, title, disabled, showSaveS
   const busy = disabled || Boolean(loadError) || loading || action.pending;
   const controlsDisabled = busy || timingAction.pending;
   const timingDisabled = busy || Boolean(unavailable) || !categories.length;
-  const GroupHeading = title ? 'h3' : 'h2';
-  const groupIcons = { Chat: MessageCircle, Meetups: CalendarDays, 'Daily Check-in': CalendarCheck, Personal: Users } as const;
+    const groupIcons = { Chat: MessageCircle, Meetups: CalendarDays, 'Daily Check-in': CalendarCheck, Personal: Users } as const;
   const resetDescription = useId();
   const checkinErrorId = useId();
   const quietErrorId = useId();
@@ -552,9 +551,9 @@ export function NotificationSettings({ notifications, title, disabled, showSaveS
   }, [paused, resumeAt]);
 
   return (
-    <section ref={sectionRef} tabIndex={sectionRef ? -1 : undefined} className={title ? 'mt-6' : undefined} aria-labelledby={title ? 'notifications' : 'setup-title'}>
+    <section ref={sectionRef} tabIndex={sectionRef ? -1 : undefined} className={title ? 'intro' : undefined} aria-labelledby={title ? 'notifications' : 'setup-title'}>
       {title && <>
-        <h2 id="notifications" tabIndex={-1}>Notifications</h2>
+        <h1 id="notifications" tabIndex={-1}>Notifications</h1>
         <p className="subtitle mt-2">{notificationSummary}</p>
       </>}
       {unavailable && <div className="note mt-3">
@@ -593,9 +592,9 @@ export function NotificationSettings({ notifications, title, disabled, showSaveS
         {groups.map(([name, settings]) => {
           const Icon = groupIcons[name];
           return <div key={name} role="group" aria-label={name} className="panel mt-6">
-          <GroupHeading className="mb-4 flex items-center gap-2 text-base font-semibold">
+          <h2 className="mb-4 flex items-center gap-2 text-base font-semibold">
             <Icon aria-hidden="true" className="size-4 shrink-0 text-primary" />{name}
-          </GroupHeading>
+          </h2>
           {settings.map(([category, label, description]) => <Fragment key={category}>
             <Setting title={label} description={description} pending={action.pending && category === changedCategory}
               checked={categories.includes(category)} onCheckedChange={enabled => setCategory(category, enabled)}
@@ -624,9 +623,9 @@ export function NotificationSettings({ notifications, title, disabled, showSaveS
         })}
         <div role="group" aria-label="Notification Timing" className="panel mt-6"
           data-release-editing={timingDirty || timingAction.pending || undefined}>
-          <GroupHeading className="mb-4 flex items-center gap-2 text-base font-semibold">
+          <h2 className="mb-4 flex items-center gap-2 text-base font-semibold">
             <Clock aria-hidden="true" className="size-4 shrink-0 text-primary" />Notification Timing
-          </GroupHeading>
+          </h2>
           <div className="space-y-3 border-t border-border [&>.setting]:border-t-0">
             {!categories.length && <p className="pt-4 text-sm">Turn on a notification to set the timing for this device.</p>}
             <Setting title="Quiet Hours" description="Skip alerts during these hours each day." pending={pendingTiming?.quietHours !== undefined && !scheduleFailed}
