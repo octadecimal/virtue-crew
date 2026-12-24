@@ -266,7 +266,7 @@ export function Home() {
             start={callStart} durationMinutes={next.durationMinutes} />}
       </> : <p className="hint mt-2">No upcoming meetups yet. You can make the next plan.</p>}
     </section>}
-    <div className="mb-8 grid grid-cols-3 gap-3">
+    <div className="mb-8 grid grid-cols-[repeat(auto-fit,minmax(5rem,1fr))] gap-3">
       {quickActions.map(({ path, label, Icon }) => <Link key={path} to={path}
         className="button quiet min-w-0 flex-col gap-1 rounded-xl border-border bg-card/60 px-1 hover:bg-secondary min-[561px]:flex-row min-[561px]:gap-2 min-[561px]:px-4">
         <Icon size={18} aria-hidden="true" className="text-primary" />

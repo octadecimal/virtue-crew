@@ -1164,8 +1164,7 @@
   }
 
   .member-actions {
-    @apply grid gap-2;
-    grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr));
+    @apply grid auto-cols-fr grid-flow-col gap-2;
   }
 
   .member-actions > .button {
