@@ -32,7 +32,7 @@ const quickActions = [
 ];
 
 const itemLink = 'text-link font-semibold decoration-transparent hover:decoration-current focus-visible:decoration-current';
-const cardLink = `${itemLink} block min-h-[44px] py-2.5 text-sm leading-snug [overflow-wrap:anywhere]`;
+const cardLink = `${itemLink} block min-h-[44px] py-2.5 text-base leading-snug [overflow-wrap:anywhere]`;
 const desktopLayout = window.matchMedia('(min-width: 760px)');
 
 function subscribeToLayout(update: () => void) {
@@ -89,8 +89,8 @@ function MeetupComparison({ changes }: { changes: HomeMeetupChange[] }) {
                 break;
             }
             return <div key={side} className="min-w-0">
-              <p className="text-xs text-muted">{label}</p>
-              <p className={side === 'before' ? 'text-xs text-muted' : 'text-xs font-semibold'}>{value}</p>
+              <p className="text-sm text-muted">{label}</p>
+              <p className={side === 'before' ? 'text-sm text-muted' : 'text-sm font-semibold'}>{value}</p>
             </div>;
           })}
         </div>
@@ -107,16 +107,16 @@ function ActivityRow({ item }: { item: HomeDashboard['attention'][number] }) {
       <Icon size={18} aria-hidden="true" />
     </span>
     <div className="min-w-0 flex-1">
-      <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs text-muted">
+      <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm text-muted">
         <span>{changes ? item.detail ?? label : label}</span>
         <time dateTime={new Date(item.createdAt).toISOString()}>
           {localTimestamp(item.createdAt, { showZone: false })}
         </time>
       </p>
-      <p className={`${itemLink} mt-1 block text-sm leading-snug`}>{item.title}</p>
+      <p className={`${itemLink} mt-1 block text-base leading-snug`}>{item.title}</p>
       {changes ? <>
         <MeetupComparison changes={changes} />
-        <p className="mt-3 flex items-center gap-1 text-xs font-semibold text-link">
+        <p className="mt-3 flex items-center gap-1 text-sm font-semibold text-link">
           View meetup <ChevronRight size={16} aria-hidden="true" />
         </p>
       </> : item.detail && <p className="hint mt-1 leading-relaxed">{item.kind === 'attendance' ? `${item.detail} said yes` : item.detail}</p>}

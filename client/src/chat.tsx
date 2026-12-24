@@ -1843,7 +1843,7 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
           <strong className="block text-[1em] font-semibold leading-[1.4] tracking-[-0.2px] text-foreground group-hover:underline">{meetup.title}</strong>
           <div id={details}>
             <div className="chat-card-date mt-[5px] text-[0.9em] leading-normal text-foreground"><ChatMeetupTime meetup={meetup} /></div>
-            <div className="mt-[2px] text-[0.8em] leading-normal">{chatMeetupStatus(meetup, now)}</div>
+            <div className="mt-[2px] text-[0.875em] leading-normal">{chatMeetupStatus(meetup, now)}</div>
             {meetup.meetingSpot && <div className="mt-[12px] text-[0.95em] leading-normal text-foreground">{meetup.meetingSpot}</div>}
             {meetup.meetingAddress && <div className={`${meetup.meetingSpot ? 'mt-[2px]' : 'mt-[12px]'} text-[0.8em] leading-[1.6] [overflow-wrap:anywhere]`}>{meetup.meetingAddress}</div>}
           </div>

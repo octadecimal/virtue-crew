@@ -641,7 +641,7 @@ function SeriesDates({ data, zone, future = false, frequency = 'weekly', compact
     {data.customized && <p className="hint">Some dates have individual changes. Review the affected dates before continuing.</p>}
     {outsideAvailability > 0 && <p className="hint">{outsideAvailability} {outsideAvailability === 1 ? 'date is' : 'dates are'} outside your saved availability.</p>}
     {adjusted > 0 && <p className="hint">{adjusted} {adjusted === 1 ? 'date is' : 'dates are'} adjusted for clock changes.</p>}
-    <ul id={list} className="divide-y divide-border text-sm">
+    <ul id={list} className="divide-y divide-border text-base">
       {dates.map((date, index) => <li key={date.id ?? index} className="grid gap-1 py-2">
         <span>{meetupDate(date.start, zone)} · {seriesClock(date.start, zone)}</span>
         {date.canceled && <span className="text-error">Will be canceled</span>}
@@ -1140,7 +1140,7 @@ function MeetupPage({ id }: { id?: string }) {
               <span className="ml-auto rounded-full bg-background px-2 py-0.5 text-xs font-semibold">{attendees[answer].length}</span>
             </div>
             {attendees[answer].length > 0
-              ? <ul className="mt-3 space-y-[4px] text-sm">{attendees[answer].map(({ id, displayName }, index) => <li key={index} className="flex min-h-[28px] items-center break-words">
+              ? <ul className="mt-3 space-y-[4px] text-base">{attendees[answer].map(({ id, displayName }, index) => <li key={index} className="flex min-h-[28px] items-center break-words">
                   {id === undefined ? displayName : <button type="button" className="text-link min-h-[28px] min-w-0 break-words text-left"
                     onClick={event => openProfile({ id, displayName }, event.currentTarget)}>{displayName}</button>}
                 </li>)}</ul>
@@ -1588,8 +1588,8 @@ function meetupEnd(start: string, durationMinutes: number) {
 }
 
 function MeetupTime({ start, end, id }: { start: string; end: string; id?: string }) {
-  return <><h2 id={id} className="text-[22px] leading-tight">{meetupDate(start)}</h2>
-    <p className="subtitle mt-1 text-[16px]">{meetupHours(start, end)}</p></>;
+  return <><h2 id={id} className="meetup-detail-date text-[22px] leading-tight">{meetupDate(start)}</h2>
+    <p className="subtitle meetup-detail-hours mt-1 text-[16px]">{meetupHours(start, end)}</p></>;
 }
 
 function OrganizerTimeChooser({ meetup, path, api, action, refresh, onPropose, onCancel }: {
@@ -1887,7 +1887,7 @@ function Suggestion({ suggestion, total, first, onPropose, action, pendingStart,
   return <article className={`panel suggestion ${first ? 'best-suggestion' : ''}`}>
     {first && <p className="eyebrow col-span-full mb-0">Best overlap</p>}
     <div><h3>{meetupDate(suggestion.start)}</h3>
-      <p className="hint mt-1 text-xs">{meetupHours(suggestion.start, suggestion.end)}</p></div>
+      <p className="hint mt-1">{meetupHours(suggestion.start, suggestion.end)}</p></div>
     <div className="text-right"><strong className="block text-lg leading-none">{suggestion.count}/{total}</strong>
       <span className="hint mt-1 block">free then</span></div>
     {suggestion.impact && <ScheduleChanges impact={suggestion.impact} />}

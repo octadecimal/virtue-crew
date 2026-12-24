@@ -13719,7 +13719,7 @@ app('one-time exceptions save independently, confirm deletion, and expire while 
   await expect(card.getByLabel('Start time', { exact: true })).toHaveValue('15:00');
 });
 
-app('readable text renders at least 12px on main screens at 390px', async ({ app, page }) => {
+app('readable text renders at least 12px on main screens at 390px and scales cleanly across desktop and 200% text', async ({ app, page, appBrowser }) => {
   const { origin } = app;
   await page.setViewportSize({ width: 390, height: 844 });
 
@@ -13745,22 +13745,147 @@ app('readable text renders at least 12px on main screens at 390px', async ({ app
     }, screen);
   }
 
+  const renderedFontSize = (locator: Locator) =>
+    locator.evaluate(el => parseFloat(getComputedStyle(el).fontSize) * (el.currentCSSZoom ?? 1));
+
   await page.goto(`${origin}/login`);
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   expect(await findSmallText('sign-in')).toEqual([]);
+  expect(await page.evaluate(() => parseFloat(getComputedStyle(document.body).fontSize))).toBe(16);
 
   await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await expect(await page.request.put(`${origin}/api/me/availability`, {
+    data: { windows: [{ start: '2099-01-05T17:00:00.000Z', end: '2099-01-05T20:00:00.000Z' }], weekly: [] },
+  })).toBeOK();
+  const created = await page.request.post(`${origin}/api/meetups`, {
+    data: { title: 'Readable Text Meetup', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60 },
+  });
+  await expect(created).toBeOK();
+  const meetup = await created.json();
+  await expect(await page.request.post(`${origin}/api/meetups/${meetup.id}/proposal`, {
+    data: { start: '2099-01-05T18:00:00.000Z', proposalVersion: 0 },
+  })).toBeOK();
+  await expect(await page.request.post(`${origin}/api/meetups/${meetup.id}/rsvp`, {
+    data: { answer: 'yes', proposalVersion: 1 },
+  })).toBeOK();
+  await expect(await page.request.post(`${origin}/api/chat/crew/messages`, {
+    data: { body: 'Readable text message', clientId: randomUUID() },
+  })).toBeOK();
+
   for (const [screen, path] of [
     ['home', '/'],
     ['meetups', '/meetups'],
+    ['meetup-detail', `/meetups/${meetup.id}`],
     ['crew', '/crew'],
     ['chat', '/chat'],
-    ['free-time', '/availability'],
+    ['free-time', '/free-time'],
     ['profile', '/profile'],
     ['setup', '/setup'],
   ] as const) {
     await page.goto(`${origin}${path}`);
     await page.waitForLoadState('networkidle');
     expect(await findSmallText(screen)).toEqual([]);
+    expect(await page.evaluate(() => parseFloat(getComputedStyle(document.body).fontSize))).toBe(16);
+  }
+
+  // Assert 16px body/row titles and 14px secondary lines on named elements at 390px
+  await page.goto(`${origin}/`);
+  const homeMeetupLink = page.getByRole('link', { name: /Readable Text Meetup/ }).last();
+  await expect(homeMeetupLink).toBeVisible();
+  expect(await renderedFontSize(homeMeetupLink)).toBe(16);
+  expect(await renderedFontSize(homeMeetupLink.locator('.hint').first())).toBe(14);
+
+  await page.goto(`${origin}/meetups`);
+  const meetupListLink = page.getByRole('link', { name: /Readable Text Meetup/ }).first();
+  await expect(meetupListLink).toBeVisible();
+  expect(await renderedFontSize(meetupListLink)).toBe(16);
+
+  await page.goto(`${origin}/meetups/${meetup.id}`);
+  const attendeeName = page.getByRole('region', { name: 'Replies' }).getByText(username, { exact: true }).first();
+  await expect(attendeeName).toBeVisible();
+  expect(await renderedFontSize(attendeeName)).toBe(16);
+  expect(await renderedFontSize(page.locator('.meetup-detail-hours'))).toBe(16);
+
+  await page.goto(`${origin}/chat`);
+  const chatMsg = page.locator('.chat-message').filter({ hasText: 'Readable text message' });
+  await expect(chatMsg).toBeVisible();
+  expect(await renderedFontSize(chatMsg.locator('p').first())).toBe(16);
+  expect(await renderedFontSize(chatMsg.locator('time').first())).toBe(14);
+
+  await page.goto(`${origin}/profile`);
+  expect(await renderedFontSize(page.locator('.setting strong').first())).toBe(16);
+  expect(await renderedFontSize(page.locator('.setting label span').first())).toBe(14);
+
+  // Desktop control, heading, and content width checks at 768px (touch) and 1440px
+  await using tabletContext = await appBrowser.newContext({
+    viewport: { width: 768, height: 1024 },
+    hasTouch: true,
+    storageState: await page.context().storageState(),
+  });
+  const tablet = await tabletContext.newPage();
+  for (const width of [768, 1440] as const) {
+    const target = width === 768 ? tablet : page;
+    await target.setViewportSize({ width, height: width === 768 ? 1024 : 900 });
+    await target.goto(`${origin}/meetups`);
+    await expect(target.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
+    expect(await renderedFontSize(target.locator('h1').first())).toBeGreaterThanOrEqual(51);
+    expect(await renderedFontSize(target.locator('.brand').first())).toBeGreaterThanOrEqual(25.5);
+    const planBtn = target.getByRole('link', { name: 'Plan a meetup' }).first();
+    const planBox = await boundingBox(planBtn);
+    expect(planBox.height).toBeGreaterThanOrEqual(66);
+    expect(await renderedFontSize(planBtn)).toBeGreaterThanOrEqual(15.75);
+    expect((await boundingBox(planBtn.locator('svg').first())).height).toBeGreaterThanOrEqual(24);
+    if (width === 768) {
+      const rsvp = target.locator('.meetup-row .rsvp-option').first();
+      if (await rsvp.count()) {
+        const rsvpBox = await boundingBox(rsvp);
+        expect(rsvpBox.width).toBeGreaterThanOrEqual(44);
+        expect(rsvpBox.height).toBeGreaterThanOrEqual(44);
+      }
+    }
+    if (width === 1440) {
+      expect(await target.evaluate(() => parseFloat(getComputedStyle(document.body).fontSize) * (document.body.currentCSSZoom ?? 1))).toBeCloseTo(18.4, 0);
+      const contentWidth = await target.evaluate(() => {
+        const shell = document.querySelector('main.shell-width')!;
+        const cs = getComputedStyle(shell);
+        const rect = shell.getBoundingClientRect();
+        const zoom = shell.currentCSSZoom ?? 1;
+        return rect.width - (parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)) * zoom;
+      });
+      expect(Math.abs(contentWidth - 1128)).toBeLessThanOrEqual(10);
+    }
+
+    await target.goto(`${origin}/profile#notifications`);
+    const sw = target.locator('.switch').first();
+    await expect(sw).toBeVisible();
+    const swBox = await boundingBox(sw);
+    expect(swBox.width).toBeGreaterThanOrEqual(64.5);
+    expect(swBox.height).toBeGreaterThanOrEqual(39);
+
+    await target.goto(`${origin}/setup`);
+    expect(await renderedFontSize(target.locator('.setup-header h1'))).toBeGreaterThanOrEqual(43.5);
+  }
+
+  // 200% text size at 390px with no horizontal overflow or clipped text
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    document.addEventListener('DOMContentLoaded', () => {
+      document.documentElement.style.fontSize = '32px';
+    });
+  });
+  for (const path of ['/', '/meetups', '/crew', '/chat', '/free-time', '/profile', '/setup']) {
+    await page.goto(`${origin}${path}`);
+    await page.waitForLoadState('networkidle');
+    const overflow = await page.evaluate(() => ({
+      doc: document.documentElement.scrollWidth > window.innerWidth,
+      clipped: Array.from(document.querySelectorAll('main :is(h1, h2, p, a, button, label)')).filter(el => {
+        if (el.closest('.subnav, .chat-conversations')) return false;
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.overflowX === 'auto' || cs.overflowX === 'scroll') return false;
+        return el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2;
+      }).map(el => `${el.tagName}.${el.className}: ${el.scrollWidth}>${el.clientWidth}`),
+    }));
+    expect(overflow.doc, `${path} horizontal overflow at 200%`).toBe(false);
+    expect(overflow.clipped, `${path} clipped text at 200%`).toEqual([]);
   }
 });

@@ -21,13 +21,13 @@
 
   h1 {
     @apply break-words font-bold leading-tight;
-    font-size: clamp(28px, 5vw, 44px);
+    font-size: clamp(28px, 5vw, 34px);
     letter-spacing: -1px;
   }
 
   h2 {
     @apply text-base font-bold tracking-tight;
-    font-size: clamp(16px, 2.5vw, 21px);
+    font-size: 16px;
   }
 
   h3 {
@@ -50,7 +50,7 @@
 @layer components {
   .shell-width {
     @apply mx-auto w-full;
-    max-width: 1040px;
+    max-width: 1030px;
     padding-inline: 24px;
   }
 
@@ -60,7 +60,7 @@
 
   .brand {
     @apply flex items-center gap-2 whitespace-nowrap font-bold tracking-tight;
-    font-size: clamp(17px, 2.5vw, 22px);
+    font-size: 17px;
   }
 
   .brand-mark {
@@ -639,7 +639,7 @@
   }
 
   .chat-quote {
-    @apply mb-1 flex w-full items-center gap-2 rounded-md border-l-[3px] border-primary bg-card/60 px-2 py-1 text-left text-xs;
+    @apply mb-1 flex w-full items-center gap-2 rounded-md border-l-[3px] border-primary bg-card/60 px-2 py-1 text-left text-sm;
   }
 
   button.chat-quote {
@@ -1260,7 +1260,7 @@
     @apply pointer-events-none fixed z-[9] mt-0 flex-col-reverse items-start gap-0;
     bottom: 0;
     left: 50%;
-    width: min(calc(100% - 48px), 992px);
+    width: min(calc(100% - 48px), 982px);
     transform: translateX(-50%);
   }
 
@@ -1327,10 +1327,11 @@
   .switch {
     @apply inline-flex h-[26px] w-[43px] shrink-0 cursor-pointer items-center rounded-full border border-input bg-secondary pl-[3px] transition-colors
       data-[state=checked]:border-primary data-[state=checked]:bg-primary disabled:cursor-not-allowed aria-disabled:cursor-not-allowed;
+    --switch-offset: 17px;
   }
 
   .switch-thumb {
-    @apply size-[18px] rounded-full bg-foreground shadow transition-transform data-[state=checked]:translate-x-[17px] data-[state=checked]:bg-primary-foreground;
+    @apply size-[18px] rounded-full bg-foreground shadow transition-transform data-[state=checked]:translate-x-[var(--switch-offset)] data-[state=checked]:bg-primary-foreground;
   }
 
   .crew-summary {
@@ -1874,7 +1875,7 @@
   }
 
   .setup-header h1 {
-    font-size: clamp(22px, 4vw, 38px);
+    font-size: clamp(22px, 4vw, 29px);
   }
 
   .setup-close {
@@ -2023,6 +2024,62 @@
     zoom: var(--shell-zoom);
   }
 
+  /* Desktop-only size corrections for the 1.15x zoom (removed together with --shell-zoom in Slice 12). */
+  h1 {
+    font-size: 44.5px;
+  }
+
+  h2, .crew-member h2, .meetup-detail-hours {
+    font-size: 21px;
+  }
+
+  .brand {
+    font-size: 22.5px;
+  }
+
+  .setup-header h1 {
+    font-size: 38px;
+  }
+
+  .meetup-detail-date {
+    font-size: 29px;
+  }
+
+  .sobriety-count {
+    font-size: 44.5px;
+  }
+
+  .crew-contact-link {
+    font-size: 18.5px;
+  }
+
+  svg.lucide:not(.chat-message-desktop-actions svg),
+  .rsvp-option svg,
+  .rsvp-count svg {
+    zoom: calc(1.5 / var(--shell-zoom));
+  }
+
+  .button:not(.chat-composer .button, .chat-composer-actions .button, .chat-message-desktop-actions .button, .header-version) {
+    min-height: 58px;
+  }
+
+  .switch {
+    height: 34px;
+    width: 57px;
+    padding-left: 4px;
+    --switch-offset: 24px;
+  }
+
+  .switch-thumb {
+    width: 25px;
+    height: 25px;
+  }
+
+  .chat-meetup-card :is(.rsvp-option, .rsvp-count) {
+    height: 39px;
+    min-height: 39px;
+  }
+
   .changelog-dialog {
     width: calc(88vw / var(--shell-zoom));
     height: calc(86dvh / var(--shell-zoom));
@@ -2059,6 +2116,11 @@
 @media (min-width: 760px) and (pointer: fine) and (not (any-pointer: coarse)) {
   .meetup-row .rsvp-options {
     --rsvp-target-size: 32px;
+  }
+
+  .chat-meetup-card :is(.rsvp-option, .rsvp-count) {
+    height: 37px;
+    min-height: 37px;
   }
 }
 

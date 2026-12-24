@@ -157,8 +157,8 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
         {summary.map(({ day, times }) => <tbody key={day} className="border-b border-border last:border-0">
           {times.map(({ start, end, overnight }, index) => <tr key={`${start}/${end}:${index}`}>
             {index === 0 && <th scope="rowgroup" rowSpan={times.length} className="py-2 pr-3 text-left font-semibold">{day}</th>}
-            <td className="py-2 pr-3 text-sm tabular-nums">{start}</td>
-            <td className="py-2 text-sm tabular-nums">{end}{overnight && <span className="text-xs text-muted"> (next day)</span>}</td>
+            <td className="py-2 pr-3 text-base tabular-nums">{start}</td>
+            <td className="py-2 text-base tabular-nums">{end}{overnight && <span className="text-sm text-muted"> (next day)</span>}</td>
           </tr>)}
         </tbody>)}
       </table> : <p className="empty-state mt-3">No weekly hours entered. Add a time under Usual Week to see it here.</p>}
@@ -294,7 +294,7 @@ function OneTimeExceptions({ api, timeZone }: { api: ApiRequest; timeZone: strin
     {data && <>
       {entries.length ? <ul className="mt-3 divide-y divide-border">
         {entries.map(entry => <li key={entry.id} className="flex items-center justify-between gap-3 py-3">
-          <span className="min-w-0 text-sm tabular-nums">{format(entry.start)} – {format(entry.end)}</span>
+          <span className="min-w-0 text-base tabular-nums">{format(entry.start)} – {format(entry.end)}</span>
           <ConfirmAction variant="icon" title="Delete this exception?" confirmLabel="Delete exception"
             description="This time will be available again according to your usual week and specific dates."
             triggerLabel={`Delete exception ${format(entry.start)} to ${format(entry.end)}`} disabled={pending}
