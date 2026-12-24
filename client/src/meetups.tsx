@@ -575,7 +575,7 @@ function ProjectedDateDetail({ meetup, resource, share }: {
     <div className="panel detail-panel attendee-meetup">
       <WhenWhere heading="h4" meetup={meetup} viewerId={member.id} />
       <ScheduleFit fits={meetup.proposalFitsSchedule} />
-      <DetailRsvp meetup={meetup} resource={{ ...resource, refreshing: pending }} />
+      <DetailRsvp heading="h4" meetup={meetup} resource={{ ...resource, refreshing: pending }} />
       <div className="meetup-keep mt-3">
         {(member.id === meetup.organizerId || member.isAdmin) && <Button variant="quiet" onClick={manageDate}
           disabled={pending} pending={manage.pending}>Manage this date</Button>}
@@ -1132,9 +1132,13 @@ function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, err
   const copyLink = useAction();
   const disabled = refreshing || Boolean(error);
   const focusMenu = () => menuButton.current?.focus({ preventScroll: true });
-  function close() {
+  // The menu opens again without an earlier Copy Link error.
+  function dismiss() {
     setOpen(false);
     if (copyLink.error) copyLink.clear();
+  }
+  function close() {
+    dismiss();
     focusMenu();
   }
 
@@ -1143,7 +1147,7 @@ function MeetupActions({ api, meetup, resource: { path, refresh, refreshing, err
   }} onBlur={event => {
     // A press on the backdrop focuses the page around the menu first. Its click then closes the menu.
     const next = event.relatedTarget;
-    if (next && !menu.current?.contains(next) && !next.contains(menu.current)) setOpen(false);
+    if (next && !menu.current?.contains(next) && !next.contains(menu.current)) dismiss();
   }}>
     <Button ref={menuButton} variant="quiet icon" aria-label="More actions" aria-expanded={open} aria-controls={items}
       onClick={() => open ? close() : setOpen(true)}><Ellipsis size={18} aria-hidden="true" /></Button>
@@ -1417,10 +1421,12 @@ function OrganizerProposal({ meetup, action, confirming, choosing, onChoose, onC
   </div>;
 }
 
-function DetailRsvp({ meetup, resource }: { meetup: MeetupSummary | ProjectedMeetup; resource: MeetupResource }) {
+function DetailRsvp({ meetup, resource, heading: Heading = 'h3' }: {
+  meetup: MeetupSummary | ProjectedMeetup; resource: MeetupResource; heading?: 'h3' | 'h4';
+}) {
   const { member } = useOutletContext<AppContext>();
   return <div className="mt-4 border-t border-border pt-4">
-    <h3 id="rsvp-question" className="text-base font-bold">Can you make it?</h3>
+    <Heading id="rsvp-question" className="text-base font-bold">Can you make it?</Heading>
     <RsvpControls meetup={meetup} resource={resource} viewerId={member.id} />
   </div>;
 }

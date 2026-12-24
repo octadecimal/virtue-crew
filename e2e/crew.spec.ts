@@ -11100,6 +11100,14 @@ app('a meetup page answers when and where through no time, a proposal, a No, con
   await expect(page.getByRole('region', { name: 'Time together, found' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Help Find a Time' })).toHaveCount(0);
 
+  // The organizer's time chooser fits a phone with text at 200%.
+  await page.setViewportSize({ width: 320, height: 700 });
+  const large = await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+  await expect(page.getByRole('heading', { name: 'Nearby Dates' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await large.evaluate(style => (style as HTMLStyleElement).remove());
+  await page.setViewportSize({ width: 1280, height: 720 });
+
   // The invitee saves free time on that date.
   await expect(await viewer.request.put(`${api}/me/availability`, {
     data: { weekly: [], windows: [{ start: `${date}T20:00:00.000Z`, end: `${date}T22:00:00.000Z` }] },
@@ -11108,12 +11116,14 @@ app('a meetup page answers when and where through no time, a proposal, a No, con
   await expect(viewer.getByRole('region', { name: 'Your Free Time Is Counted' })).toBeVisible();
 
   // A time is proposed while both pages are open.
-  await viewer.getByRole('link', { name: 'Free Time', exact: true }).last().focus();
+  const counted = viewer.getByRole('region', { name: 'Your Free Time Is Counted' });
+  await counted.getByRole('link', { name: 'Free Time', exact: true }).focus();
   await expect(await page.request.post(`${api}/meetups/${id}/proposal`, { data: {
     start: `${date}T20:00:00.000Z`, startDate: date, endDate: date, durationMinutes: 60, proposalVersion: 0, acknowledgeAvailability: true,
   } })).toBeOK();
   await expect(card(viewer)).toContainText('proposed');
-  await expect(viewer.getByRole('region', { name: 'Your Free Time Is Counted' })).toHaveCount(0);
+  await expect(counted).toHaveCount(0);
+  await expect(viewer.getByRole('heading', { level: 1, name: 'Plain plan' })).toBeFocused();
   await expect(card(page)).toContainText('proposed');
   await expect(nowhere(viewer)).toBeVisible();
   await expect(nowhere(page)).toBeVisible();
@@ -11182,20 +11192,33 @@ app('a virtual meetup page says Online and offers Join only while the call can b
   const { api, id, path } = await meetupPagePair(app, page, viewer, {
     meetupType: 'virtual', start: `${date}T20:00:00.000Z`, acknowledgeAvailability: true,
   });
-  await viewer.route(`${api}/meetups/${id}`, async route => {
-    const response = await route.fetch();
-    await route.fulfill({ response, json: { ...await response.json(), confirmedStart: `${date}T20:00:00.000Z` } });
-  });
-  for (const tab of [viewer, page]) {
-    await tab.clock.setFixedTime(new Date(`${date}T12:00:00.000Z`));
+  // Confirming needs a video call service, which this server has none of, so both pages are sent the confirmed time.
+  const tabs = [viewer, page];
+  for (const tab of tabs) {
+    await tab.route(`${api}/meetups/${id}`, async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), confirmedStart: `${date}T20:00:00.000Z` } });
+    });
+    await tab.clock.install({ time: new Date(`${date}T12:00:00.000Z`) });
     await tab.goto(path);
-    await expect(tab.getByRole('region', { name: 'When and Where' }).getByText('Online', { exact: true })).toBeVisible();
+    const card = tab.getByRole('region', { name: 'When and Where' });
+    await expect(card.getByText('Online', { exact: true })).toBeVisible();
+    await expect(card).not.toContainText('proposed');
+    await expect(card).toContainText('The call opens 15 minutes before the meetup and closes one hour after it ends.');
     await expect(tab.getByText('Place to be decided')).toHaveCount(0);
     await expect(tab.getByRole('button', { name: 'Join video call' })).toHaveCount(0);
   }
-  await viewer.clock.setFixedTime(new Date(`${date}T19:50:00.000Z`));
-  await viewer.reload();
-  await expect(viewer.getByRole('button', { name: 'Join video call' })).toBeEnabled();
+  // The pages stay open while the call opens at 19:45 and closes at 22:00.
+  for (const tab of tabs) {
+    const join = tab.getByRole('button', { name: 'Join video call' });
+    await tab.clock.fastForward('07:50:00');
+    await expect(join).toBeEnabled();
+    await tab.clock.fastForward('02:05:00');
+    await expect(join).toBeEnabled();
+    await tab.clock.fastForward('10:00');
+    await expect(join).toHaveCount(0);
+    await expect(tab.getByRole('region', { name: 'When and Where' })).toContainText('The video call has ended.');
+  }
 });
 
 app('a series date uses the same page layout before and after it has replies', async ({ app, page, appBrowser }) => {
@@ -11213,8 +11236,15 @@ app('a series date uses the same page layout before and after it has replies', a
     await expect(detail).toContainText(`In Person · 1 hour · organized by ${username}`);
     await expect(detail).toContainText('proposed');
     await expect(detail.getByText('Place to be decided', { exact: true })).toBeVisible();
-    const sizes = await tab.getByRole('heading', { level: 3 }).evaluateAll(headings => headings.map(heading => getComputedStyle(heading).fontSize));
-    expect(new Set(sizes).size).toBe(1);
+    await expect(detail.getByRole('heading', { level: 3 })).toHaveText(['Plain plan']);
+    const inside = detail.getByRole('heading', { level: 4 });
+    await expect(inside).toHaveCount(2);
+    await expect(inside.last()).toHaveText('Can you make it?');
+    for (const width of [390, 1280]) {
+      await tab.setViewportSize({ width, height: 844 });
+      const sizes = await inside.evaluateAll(headings => headings.map(heading => getComputedStyle(heading).fontSize));
+      expect(new Set(sizes).size).toBe(1);
+    }
   }
   await viewer.getByRole('region', { name: 'Plain plan' }).getByRole('button', { name: 'Yes', exact: true }).click();
   await expect(viewer.getByRole('button', { name: 'Yes', exact: true }).first()).toHaveAttribute('aria-pressed', 'true');
@@ -11295,9 +11325,33 @@ app('the meetup menu and reply buttons work at 320px and with text at 200%', asy
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
 
+  // A Copy Link error goes when focus tabs out of the menu.
+  await viewer.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true,
+    value: { writeText: () => Promise.reject(new Error('Copying is blocked')) } }));
+  await more.click();
+  await viewer.getByRole('button', { name: 'Copy Link' }).click();
+  const copyError = viewer.locator('.meetup-menu').getByText('Could not copy the link', { exact: false });
+  await expect(copyError).toBeVisible();
+  await more.focus();
+  await viewer.keyboard.press('Shift+Tab');
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await more.click();
+  await expect(copyError).toHaveCount(0);
+  await viewer.keyboard.press('Escape');
+
+  // A long name with no spaces wraps under the title.
+  await expect(await page.request.patch(`${api}/me`, { data: { displayName: 'Maximiliana'.repeat(7) } })).toBeOK();
+  await viewer.reload();
+  await expect(viewer.getByText(/organized by Maximiliana/)).toBeVisible();
+  expect(await noSideScroll()).toBe(true);
+
   await viewer.addStyleTag({ content: 'html { font-size: 200% !important; }' });
   expect(await labelsFit()).toEqual([true, true, true]);
   expect(await noSideScroll()).toBe(true);
+  const size = (name: string | RegExp, level: number) => viewer.getByRole('heading', { name, level })
+    .evaluate(heading => parseFloat(getComputedStyle(heading).fontSize));
+  expect(await size('Who’s Coming', 2)).toBe(await size(/^[A-Z][a-z]+day, /, 2));
+  expect(await size('Who’s Coming', 2)).toBeGreaterThanOrEqual(await size('Can you make it?', 3));
   // After a Yes, Calendar and Share are buttons, and the menu keeps Copy Link.
   await more.click();
   const copyBox = await boundingBox(viewer.getByRole('button', { name: 'Copy Link' }));

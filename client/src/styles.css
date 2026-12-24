@@ -27,7 +27,6 @@
 
   h2 {
     @apply text-base font-bold tracking-tight;
-    font-size: 16px;
   }
 
   h3 {
@@ -261,7 +260,7 @@
   }
 
   .subtitle {
-    @apply mt-2 max-w-[53ch] leading-relaxed text-muted;
+    @apply mt-2 max-w-[53ch] break-words leading-relaxed text-muted;
   }
 
   .facts {
@@ -1113,11 +1112,11 @@
   }
 
   .section-heading {
-    @apply mb-1 flex items-baseline justify-between gap-3;
+    @apply mb-1 flex flex-wrap items-baseline justify-between gap-x-3;
   }
 
   .section-heading > .hint {
-    @apply shrink-0 text-right;
+    @apply ml-auto text-right;
   }
 
   .hint, .feedback, .optional {
