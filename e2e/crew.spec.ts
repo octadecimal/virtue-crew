@@ -8011,6 +8011,7 @@ app('bulk notification controls save grouped preferences in Profile and setup', 
   await expect(setupSecondCheckIn).toBeDisabled();
   await quiet.click();
   await expect(timingSaved).toBeVisible();
+  await toast.getByRole('button', { name: 'Dismiss notification' }).click();
   await quiet.click();
   await expect(timingSaved).toBeVisible();
   await page.reload();
