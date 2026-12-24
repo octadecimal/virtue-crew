@@ -45,3 +45,7 @@ test('drafts are kept apart for each member, new meetup, duplicate and activity 
     meetupDraftKey(1, { idea: 5 }), meetupDraftKey(2, { idea: 5 })];
   assert.equal(new Set(keys).size, keys.length);
 });
+
+test('a retry in progress waits instead of asking again', () => {
+  assert.equal(step({ checking: true, failed: true }).kind, 'wait');
+});

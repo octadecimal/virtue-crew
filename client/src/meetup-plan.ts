@@ -57,8 +57,8 @@ export function planStep(state: PlanState, name: (start: string) => string): Pla
   const label = state.review === 'dates' ? 'Review Dates' : state.review === 'meetup' ? 'Review Meetup'
     : `Propose ${name(state.start!)}`;
   if (state.needsOccurrence) return { label, kind: 'ask', question: 'occurrence' };
-  if (state.failed) return { label, kind: 'ask', question: 'retry' };
   if (state.checking) return { label, kind: 'wait' };
+  if (state.failed) return { label, kind: 'ask', question: 'retry' };
   if (state.needsAcknowledgment) return { label, kind: 'ask', question: 'acknowledgment' };
   return { label, kind: state.review ? 'review' : 'propose' };
 }

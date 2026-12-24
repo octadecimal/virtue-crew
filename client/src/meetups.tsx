@@ -1165,7 +1165,7 @@ function MeetupPage({ id }: { id?: string }) {
         <ConfirmedMeetup path={path} meetup={meetup} start={confirmed} api={api} replyResource={replyResource}
           isOrganizer={isOrganizer} shareTools={shareTools} seriesLink={seriesLink} />
         {isOrganizer && !completed && !seriesStarted && <div className="mt-4">
-          {!choosingReplacement.get() ? <Button variant="quiet" onClick={() => choosingReplacement.set(true)}>Reschedule meetup</Button>
+          {!choosingReplacement.get() ? <Button variant="quiet" data-replace-time onClick={() => choosingReplacement.set(true)}>Reschedule meetup</Button>
             : <OrganizerTimeChooser key={meetup.proposalVersion} meetup={meetup} path={path} api={api}
                 action={update} refresh={refresh} onPropose={proposeTime} onCancel={() => choosingReplacement.set(false)} />}
           <Feedback action={update} />
@@ -1489,7 +1489,7 @@ function OrganizerMeetup({ path, meetup, action, confirming, choosingReplacement
       </div>
       {replyResource && <DetailRsvp meetup={meetup} resource={replyResource} />}
       {!seriesStarted && <div className="mt-4 flex flex-wrap gap-2">
-        {!showChooser && <Button variant="quiet" onClick={() => choosingReplacement.set(true)}>Propose another time</Button>}
+        {!showChooser && <Button variant="quiet" data-replace-time onClick={() => choosingReplacement.set(true)}>Propose another time</Button>}
         <ConfirmAction title="Confirm this time" variant="primary" action={action} pending={confirming}
         onConfirm={() => {
           const spot = meetingSpot.trim() || null;
@@ -1682,10 +1682,19 @@ function OrganizerTimeChooser({ meetup, path, api, action, refresh, onPropose, o
     durationMinutes: Number(duration), planningTimeZone: meetup.planningTimeZone,
   };
   const heading = useId();
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    // Opening the chooser removes the button that was pressed, so focus moves here.
+    if (onCancel && document.activeElement === document.body) title.current?.focus();
+  }, []);
+  function cancel() {
+    flushSync(() => onCancel!());
+    document.querySelector<HTMLElement>('[data-replace-time]')?.focus();
+  }
   return <section className="results space-y-4" aria-labelledby={heading} data-plan data-release-editing={Boolean(currentStart || pick) || undefined}>
     <div className="section-heading">
-      <h2 id={heading}>{meetup.confirmedStart ? 'Reschedule Meetup' : currentStart ? 'Replace the Proposal' : 'Time together, found'}</h2>
-      {onCancel && <Button variant="quiet" disabled={action.pending} onClick={onCancel}>Cancel</Button>}
+      <h2 id={heading} ref={title} tabIndex={-1}>{meetup.confirmedStart ? 'Reschedule Meetup' : currentStart ? 'Replace the Proposal' : 'Time together, found'}</h2>
+      {onCancel && <Button variant="quiet" disabled={action.pending} onClick={cancel}>Cancel</Button>}
     </div>
     {meetup.confirmedStart && <p className="hint">Proposing another time reopens the meetup for replies.</p>}
     <MeetupTimeZone zone={meetup.planningTimeZone} />
@@ -1768,9 +1777,11 @@ function TimeChooser({ api, path, settings, action, pick, onPick, onSubmit, revi
   const body = { ...settings, proposalVersion };
   const options = useTimeOptions<TimeSuggestions>(path, api, hasSettings ? body : null);
   const noFreeTime = options.data?.hasFreeTime === false;
-  const [nearbyOpen, setNearbyOpen] = useState(pick?.kind === 'listed' && pick.nearby);
+  const nearbyPicked = pick?.kind === 'listed' && Boolean(pick.nearby);
+  const [nearbyOpen, setNearbyOpen] = useState(nearbyPicked);
+  // A chosen nearby time stays checked against its list while that list is closed.
   const nearby = useTimeOptions<{ suggestions: MeetupSuggestion[]; total: number }>(path, api,
-    hasSettings && nearbyOpen && !noFreeTime ? { ...body, nearby: true } : null);
+    hasSettings && (nearbyOpen || nearbyPicked) && !noFreeTime ? { ...body, nearby: true } : null);
   const proposedStart = durationMinutes === currentDuration ? currentStart : undefined;
   const shownProposedStart = useRef(proposedStart);
   if (!nearby.refreshing) shownProposedStart.current = proposedStart;
@@ -1792,8 +1803,10 @@ function TimeChooser({ api, path, settings, action, pick, onPick, onSubmit, revi
   // A listed time belongs to the day and length it was listed for.
   const [cleared, setCleared] = useState(false);
   const listFor = pick?.kind === 'listed' ? (pick.nearby ? nearby : options) : undefined;
-  const gone = pick?.kind === 'listed' && Boolean(listFor?.data && !listFor.refreshing && !listFor.error
-    && !listFor.data.suggestions.some(suggestion => suggestion.start === pick.start));
+  // The list as shown: nearby dates leave out the time the meetup already has.
+  const shownList = pick?.kind === 'listed' && pick.nearby ? nearbySuggestions : options.data?.suggestions;
+  const gone = pick?.kind === 'listed' && (noFreeTime || Boolean(listFor?.data && !listFor.refreshing && !listFor.error
+    && !shownList?.some(suggestion => suggestion.start === pick.start)));
   const shownDay = useRef(startDate);
   useEffect(() => {
     const dayChanged = shownDay.current !== startDate;
@@ -1839,8 +1852,13 @@ function TimeChooser({ api, path, settings, action, pick, onPick, onSubmit, revi
     else if (missing === 'length') askAt(form?.querySelector<HTMLElement>('[data-question="length"] input[type="number"]'));
     else if (missing === 'occurrence') askAt(within('select'));
     else if (missing === 'acknowledgment') askAt(within('input[type="checkbox"]'));
-    else if (missing === 'retry') askAt(within('.text-error + button'));
-    else askAt((typed ? within('input[type="time"]') : within('input[type="radio"]')) ?? question.current);
+    else if (missing === 'retry') {
+      // More than one request can have failed. Go to the one behind the chosen time.
+      if (listed?.nearby) flushSync(() => setNearbyOpen(true));
+      const failed = !listed ? '[data-time-fields]' : `[aria-label="${listed.nearby ? 'Nearby Dates' : 'Selected dates'}"]`;
+      askAt(within(`${failed} .text-error + button`));
+    }
+    else askAt(within(`input[type="${typed ? 'time' : 'radio'}"]:not(:disabled)`) ?? question.current);
   }
   function press() {
     if (blocked) return;
@@ -1885,7 +1903,7 @@ function TimeChooser({ api, path, settings, action, pick, onPick, onSubmit, revi
   if (preview.data && !preview.refreshing) shownPreview.current = previewBody;
   const shown = shownPreview.current;
   const shownEnd = shown && new Date(Date.parse(shown.start) + shown.durationMinutes * 60_000).toISOString();
-  const timeFields = typed && <div className="grid min-w-0 gap-3">
+  const timeFields = typed && <div className="grid min-w-0 gap-3" data-time-fields>
     {startDate !== endDate && <Field label="Start date" type="date" min={startDate} max={endDate}
       value={date} disabled={action.pending} onChange={event => type({ date: event.target.value })} />}
     <Field label="Start time" type="time" value={typed.time} disabled={action.pending}

@@ -36,7 +36,7 @@ export const topics: { id: string; title: string; questions: [id: string, questi
       ['create-meetup', 'How do I create a meetup?', <>
         In <HelpLink to="/meetups">Meetups</HelpLink>, choose <HelpLink to="/meetups/new">Plan a Meetup</HelpLink>.
         Say what you’re doing, what day, and how long, then pick a suggested time or <strong>Pick another time</strong>.
-        Choose <strong>In Person</strong> or <strong>Virtual</strong> under <strong>Where?</strong>, and add anything else under <strong>More Details</strong>.
+        Under <strong>Where?</strong>, choose <strong>In Person</strong> or <strong>Virtual</strong> and add a place for an in-person meetup. Description, welcome note, and repeat are under <strong>More Details</strong>.
         The button at the bottom proposes the time you chose and invites replies.
       </>],
       ['meetup-rsvp', 'How do I join a meetup or change my reply?', <>

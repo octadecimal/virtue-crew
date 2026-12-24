@@ -11116,7 +11116,7 @@ app('duplicating a meetup opens a fresh editable draft and requires a date', asy
   await draftDate.fill(newDate);
   await pickListedTime(page);
   await page.getByRole('button', { name: 'See nearby dates' }).click();
-  await expect(nearby).toBeVisible();
+  await expect(nearby.getByRole('radio').first()).toBeEnabled();
   await page.getByLabel('What are we doing?', { exact: true }).fill('Another coffee');
   await page.getByLabel('Location name', { exact: true }).fill('  Library  ');
   await page.getByLabel('Location address', { exact: true }).fill('  12 Park Avenue  ');
@@ -15439,6 +15439,15 @@ app('a planning draft survives Free Time and lasts only as long as the signed-in
   await page.getByRole('link', { name: 'Create Meetup from Idea' }).click();
   await expect(title).toHaveValue('Idea picnic');
   await expect(day).toHaveValue('');
+  await day.fill(date);
+  await openMoreDetails(page);
+  await description.fill('Bring a blanket');
+  await nav.getByRole('link', { name: 'Free Time', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Free Time', exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(title).toHaveValue('Idea picnic');
+  await expect(day).toHaveValue(date);
+  await expect(description).toHaveValue('Bring a blanket');
   await openNew();
   await expect(title).toHaveValue('Secret draft');
   await nav.getByRole('link', { name: 'Meetups', exact: true }).click();
@@ -15855,4 +15864,115 @@ app('a keyboard-focused message actions button on touch keeps a grouped row\u201
   } finally {
     await mobile.close();
   }
+});
+
+const planDay = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+const planWindow = (offset: number) => ({ start: `${planDay(offset)}T20:00:00.000Z`, end: `${planDay(offset)}T21:00:00.000Z` });
+
+async function planningWithFreeTime(page: Page, origin: string, windows: { start: string; end: string }[]) {
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await expect(await page.request.put(`${origin}/api/me/availability`, { data: { weekly: [], windows } })).toBeOK();
+}
+
+app('a nearby time stays chosen with the list closed, and is dropped when no free time is left', async ({ app, page }) => {
+  const { origin } = app;
+  await planningWithFreeTime(page, origin, [planWindow(7)]);
+  await page.goto(`${origin}/meetups/new`);
+  await page.getByLabel('What are we doing?', { exact: true }).fill('Nearby choice');
+  await page.getByLabel('What day?', { exact: true }).fill(planDay(8));
+  const toggle = page.getByRole('button', { name: 'See nearby dates' });
+  await toggle.click();
+  await page.getByRole('region', { name: 'Nearby Dates' }).getByRole('radio').check();
+  await toggle.click();
+  await expect(page.getByRole('region', { name: 'Nearby Dates' })).toHaveCount(0);
+  await expect(planButton(page)).toHaveText(/^Propose /);
+  await expect(planButton(page)).not.toHaveAttribute('aria-disabled', 'true');
+
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Free Time', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Free Time', exact: true })).toBeVisible();
+  await expect(await page.request.put(`${origin}/api/me/availability`, { data: { weekly: [], windows: [] } })).toBeOK();
+  await page.goBack();
+  await expect(page.getByText('The time you picked no longer applies. Pick a time again.')).toBeVisible();
+  await expect(planButton(page)).toHaveText('Pick a Time to Continue');
+  await planButton(page).click();
+  await expect(page.getByLabel('Start time', { exact: true })).toBeFocused();
+});
+
+app('rescheduling drops a time that leaves the list, and keeps focus on the chooser and its button', async ({ app, page }) => {
+  const { origin } = app;
+  const api = `${origin}/api`;
+  await planningWithFreeTime(page, origin, [planWindow(7)]);
+  const created = await page.request.post(`${api}/meetups`, { data: { title: 'Move me', meetupType: 'inPerson',
+    startDate: planDay(7), endDate: planDay(7), durationMinutes: 60, start: planWindow(7).start } });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  await page.goto(`${origin}/meetups/${id}`);
+  const propose = page.getByRole('button', { name: 'Propose another time' });
+  const heading = page.getByRole('heading', { name: 'Replace the Proposal' });
+  await propose.click();
+  await expect(heading).toBeFocused();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(propose).toBeFocused();
+
+  await propose.click();
+  await page.getByLabel('What day?', { exact: true }).fill(planDay(9));
+  await page.getByRole('radio', { name: '30 min', exact: true }).check({ force: true });
+  await page.getByRole('button', { name: 'See nearby dates' }).click();
+  await page.getByRole('region', { name: 'Nearby Dates' }).getByRole('radio').first().check();
+  await expect(planButton(page)).toHaveText(/^Propose /);
+  await page.getByRole('radio', { name: '1 hour', exact: true }).check({ force: true });
+  await expect(page.getByText('The time you picked no longer applies. Pick a time again.')).toBeVisible();
+  await expect(planButton(page)).toHaveText('Pick a Time to Continue');
+
+  await expect(await page.request.post(`${api}/meetups/${id}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
+  await page.reload();
+  const reschedule = page.getByRole('button', { name: 'Reschedule meetup' });
+  await reschedule.click();
+  await expect(page.getByRole('heading', { name: 'Reschedule Meetup' })).toBeFocused();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(reschedule).toBeFocused();
+});
+
+app('the planning button waits through a retry and always moves focus somewhere useful', async ({ app, page }) => {
+  const { origin } = app;
+  await planningWithFreeTime(page, origin, [planWindow(7)]);
+  await page.goto(`${origin}/meetups/new`);
+  await page.getByLabel('What are we doing?', { exact: true }).fill('Slow list');
+  const date = page.getByLabel('What day?', { exact: true });
+  await date.fill(planDay(7));
+  const listed = page.getByRole('region', { name: 'Selected dates' }).getByRole('radio');
+  await expect(listed).toBeEnabled();
+
+  let release = Promise.withResolvers<void>();
+  await page.route('**/api/meetups/time-options', async route => {
+    await release.promise;
+    await route.continue();
+  });
+  await date.fill(planDay(8));
+  await expect(listed).toBeDisabled();
+  await planButton(page).click();
+  await expect(page.getByRole('radio', { name: 'Pick another time' })).toBeFocused();
+  release.resolve();
+  await expect(listed).toHaveCount(0);
+  await page.unroute('**/api/meetups/time-options');
+
+  const fail = (route: Route) => route.fulfill({ status: 500, json: { message: 'No times right now.' } });
+  await page.route('**/api/meetups/time-options', fail);
+  await date.fill(planDay(9));
+  await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(1);
+  await typeTime(page, '14:00');
+  const retries = page.getByRole('button', { name: 'Try again' });
+  await expect(retries).toHaveCount(2);
+  await planButton(page).click();
+  await expect(retries.last()).toBeFocused();
+  release = Promise.withResolvers<void>();
+  await page.unroute('**/api/meetups/time-options', fail);
+  await page.route('**/api/meetups/time-options', async route => {
+    await release.promise;
+    await route.continue();
+  });
+  await retries.last().click();
+  await expect(planButton(page)).toHaveAttribute('aria-disabled', 'true');
+  release.resolve();
+  await expect(planButton(page)).not.toHaveAttribute('aria-disabled', 'true');
 });

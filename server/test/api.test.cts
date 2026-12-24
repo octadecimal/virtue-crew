@@ -7237,6 +7237,22 @@ test('time options say whether the organizer has any saved free time, and nothin
   assert.equal((await save(admin, [window('2026-11-12')])).status, 204);
   assert.equal((await call('/me/availability-exceptions', { method: 'POST', cookie: admin, body: window('2026-11-12') })).status, 201);
   assert.equal((await hasFreeTime()).hasFreeTime, false);
+
+  assert.equal((await call('/me/availability', { method: 'PUT', cookie: admin,
+    body: { windows: [], weekly: [{ days: [1], start: '09:00', end: '10:00', exceptions: [] }] } })).status, 204);
+  assert.equal((await hasFreeTime()).hasFreeTime, true);
+  const created = await call('/meetups', { method: 'POST', cookie: admin, body: { ...draft, title: 'Flag check',
+    meetupType: 'inPerson', start: '2026-11-04T20:00:00.000Z', acknowledgeAvailability: true } });
+  assert.equal(created.status, 201);
+  const reschedule = async () => {
+    const response = await call(`/meetups/${(created.data as { id: number }).id}/time-options`,
+      { method: 'POST', cookie: admin, body: { ...draft, proposalVersion: 1 } });
+    assert.equal(response.status, 200);
+    return (response.data as { hasFreeTime: boolean }).hasFreeTime;
+  };
+  assert.equal(await reschedule(), true);
+  assert.equal((await save(admin, [])).status, 204);
+  assert.equal(await reschedule(), false);
 });
 
 test('nearby suggestions follow a draft schedule and can be used to create and reschedule a meetup', async t => {
