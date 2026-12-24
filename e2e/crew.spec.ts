@@ -910,9 +910,9 @@ app('Home groups activity at device-local midnight without moving the mobile ide
   const activity = page.getByRole('region', { name: 'Around the Crew' });
   const ideas = activity.getByRole('heading', { name: 'Ideas gaining interest' });
   await expect(activity.getByRole('separator').or(activity.locator('time')).or(ideas)).toHaveText([
-    'Dec 5, 2026, 12:30 AM', 'Dec 5, 2026, 12:00 AM',
-    'Yesterday', 'Dec 4, 2026, 11:59 PM', 'Ideas gaining interest', 'Dec 4, 2026, 3:59 PM',
-    'December 3, 2026', 'Dec 3, 2026, 4:01 PM',
+    '30 min ago', '1 hr ago',
+    'Yesterday', 'Yesterday', 'Ideas gaining interest', 'Yesterday',
+    'Dec 3', 'Dec 3',
   ]);
 });
 
@@ -1268,7 +1268,7 @@ app('private connection reminders open from profiles and survive opening a due D
   await expect(await travel.request.post(`${api}/auth/login`, { data: { username, password } })).toBeOK();
   await travel.goto(`${origin}/crew/my-reminders`);
   await expect(travel.getByRole('article').locator('time')).toHaveAttribute('datetime', expectedInstant);
-  await expect(travel.getByRole('article').locator('time')).toContainText('4:30 AM EST');
+  await expect(travel.getByRole('article').locator('time')).toContainText('Sun, Nov 3, 2030 · 4:30 AM');
   await peer.goto(`${origin}/crew/my-reminders`);
   await expect(peer.getByText('You have no reminders.', { exact: false })).toBeVisible();
 
@@ -3202,7 +3202,7 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   } })).toBeOK();
   const date = updatedCard.locator('time');
   const proposedStatus = updatedCard.getByText('Proposed', { exact: true });
-  await expect(date).toHaveText('Sat, Jan 3, 2099, 10:00 AM PST');
+  await expect(date).toHaveText('Sat, Jan 3, 2099 · 10:00 AM');
   await expect(date).toHaveAttribute('datetime', proposed);
   await expect(proposedStatus).toBeVisible();
   await expect(updatedCard).not.toContainText('View Meetup');
@@ -6037,7 +6037,7 @@ app('Meetups keeps the list visible and the profile reminder can be dismissed fo
   const reminder = page.getByRole('region', { name: 'Finish setting up your account' });
   const name = reminder.getByRole('link', { name: 'Add your display name in Profile' });
   const schedule = page.getByRole('link', { name: 'Set up My Free Time', exact: true });
-  const organize = page.getByRole('link', { name: 'Plan a Meetup', exact: true });
+  const organize = page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Plan a Meetup', exact: true });
   const meetup = page.getByRole('link', { name: /Schedule gate meetup/ });
   const meetups = page.getByRole('navigation').getByRole('link', { name: 'Meetups', exact: true });
   async function returnToMeetups() {
@@ -6286,7 +6286,7 @@ app('Meetups stays usable during a delayed or failed schedule check', async ({ a
   await page.goto(`${app.origin}/meetups`);
   await signIn(page, username);
   const schedule = page.getByRole('link', { name: 'Set up My Free Time', exact: true });
-  const organize = page.locator('main').getByRole('link', { name: 'Plan a Meetup', exact: true });
+  const organize = page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Plan a Meetup', exact: true });
   const emptyList = page.getByRole('region', { name: 'No upcoming meetups' });
   try {
     await requested.promise;
@@ -8423,7 +8423,7 @@ app('sobriety privacy saves in Profile and setup, and Crew can open the celebrat
   try {
     await createViewer(page, peer, origin, 'sobriety-viewer');
     await peer.goto(`${origin}/crew/1`);
-    await expect(peer.getByText('Sober since February 29, 2020')).toBeVisible();
+    await expect(peer.getByText('Sober since Feb 29, 2020')).toBeVisible();
     await expect(await page.request.patch(`${api}/me`, { data: { setupStep: 6, homeTimeZone: pacificZone } })).toBeOK();
     await page.goto(`${origin}/setup`);
     await expect(page.getByRole('heading', { name: 'Choose what you share' })).toBeVisible();
@@ -12513,7 +12513,7 @@ app('installation reminder offers Android steps on Meetups', async ({ app, page 
   await expect(tip.getByText('You can install Virtue Crew on your device.')).toBeVisible();
   await checkMeetupReminder(tip, tip.getByRole('button', { name: 'Dismiss installation tip' }), tip.getByRole('button', { name: 'You can install Virtue Crew on your device.' }));
   await expect(page.getByText(/Install and create shortcut/)).toBeHidden();
-  const organize = page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Organize a Meetup' });
+  const organize = page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Plan a Meetup' });
   expect((await boundingBox(tip)).y).toBeGreaterThan((await boundingBox(organize)).y);
   const metrics = await tip.evaluate(node => ({ padding: getComputedStyle(node).paddingTop, top: node.getBoundingClientRect().top - document.querySelector('main h1')!.getBoundingClientRect().bottom }));
   expect(parseFloat(metrics.padding)).toBe(7);
