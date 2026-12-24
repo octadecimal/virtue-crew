@@ -9,7 +9,7 @@ import { EventEmitter } from 'node:events';
 import type { EntityManager } from 'typeorm';
 import { recordActivity, removalReason } from './admin-activity';
 import { ideaForConversion, linkIdeaMeetup } from './activity-ideas';
-import { activeAvailability, availableMembers, bestDailySuggestion, fullDurationMembers, meetupSuggestions, proposalScheduleFits, suggestionDetails } from './availability';
+import { activeAvailability, availableMembers, bestDailySuggestion, fullDurationMembers, hasFreeTime, meetupSuggestions, proposalScheduleFits, suggestionDetails } from './availability';
 import { Accounts, type Member } from './auth';
 import { ChatNotices, hasAttendanceNotice } from './chat';
 import { createDailyRoom, dailyJoinUrl, deleteDailyRooms } from './daily';
@@ -724,7 +724,8 @@ async function nearbySuggestions(db: EntityManager, organizer: number, schedule:
   })) };
 }
 
-async function timeOptions(db: EntityManager, organizer: number, schedule: MeetupSchedule, body: Record<string, unknown>, meetup?: Meetup) {
+async function timeOptions(db: EntityManager, member: Member, schedule: MeetupSchedule, body: Record<string, unknown>, meetup?: Meetup) {
+  const organizer = member.id;
   const nearby = requestsNearby(body);
   if (body.start !== undefined) {
     const window = proposalWindow(schedule, body.start, nearby);
@@ -738,7 +739,7 @@ async function timeOptions(db: EntityManager, organizer: number, schedule: Meetu
   const responded = availableMembers(schedules, bounds).size;
   const suggestions = await meetupSuggestions(schedules, bounds, organizer, duration, Date.now(), responded);
   return {
-    total, responded, suggestions: suggestions
+    total, responded, hasFreeTime: await hasFreeTime(db, member, Date.now()), suggestions: suggestions
       .filter(row => Date.parse(row.start) !== currentTime(meetup) || schedule.duration_minutes !== meetup?.duration_minutes)
       .map(row => ({ ...row, impact: evaluate({ start: Date.parse(row.start), end: Date.parse(row.end) }).preview.impact })),
   };
@@ -1087,7 +1088,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
   availableTimes(@Req() request: Request, @Body() raw: unknown) {
     return this.accounts.asMember(request, async (db, member) => {
       const body = object(raw);
-      return timeOptions(db, member.id, meetupSchedule(body, member), body);
+      return timeOptions(db, member, meetupSchedule(body, member), body);
     });
   }
 
@@ -1098,7 +1099,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       const meetup = await findMeetup(db, meetupId);
       const body = object(raw);
       requireOrganizerVersion(meetup, member, body.proposalVersion);
-      return timeOptions(db, member.id, meetupSchedule(body, member, meetup), body, meetup);
+      return timeOptions(db, member, meetupSchedule(body, member, meetup), body, meetup);
     });
   }
 

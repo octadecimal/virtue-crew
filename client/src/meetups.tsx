@@ -1,7 +1,8 @@
 import { useDialogViewport } from './dialog-viewport';
 import { useHookstate, type State } from '@hookstate/core';
-import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, Check, ChevronRight, Clock, Copy, Ellipsis, Lightbulb, MessageCircle, Pencil, Plus, Trash2, X, Zap } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, ChevronRight, Clock, Copy, Ellipsis, Lightbulb, MessageCircle, Pencil, Plus, Trash2, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type MutableRefObject, type ReactNode, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { Link, Navigate, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import {
   meetupDescriptionMaxLength, meetupWelcomeNoteMaxLength, type MeetupType, type WelcomePerson, type WelcomeState,
@@ -18,6 +19,7 @@ import { AddToCalendar } from './add-to-calendar';
 import type { CalendarEvent } from './calendar';
 import { HelpFindTime, MeetupKeep, useFocusRescue, WhenWhere, WhosComing } from './meetup-detail';
 import { MeetupFeedback } from './meetup-feedback';
+import { meetupDraftKey, meetupLengths, planStep, type MeetupDraftValues, type MeetupForm, type PlanQuestion, type TimePick } from './meetup-plan.ts';
 import { MeetupPhotos, type MeetupPhotoCollection } from './meetup-photos';
 import { JoinVideoCall, MeetupDateBlock, MeetupStatusChip, MeetupTypeSelector, meetupTypeLabels } from './meetup-format';
 import {
@@ -60,7 +62,7 @@ type ProjectedMeetup = Omit<MeetupSummary, 'id' | 'seriesId' | 'seriesOrdinal' |
 type ScheduleImpact = { gained: number; lost: number; retainedYes: number; replyAgainYes: number; replyAgain: number };
 type TimePreview = { total: number; count: number; organizerFits: boolean; impact: ScheduleImpact | null };
 type MeetupSuggestion = { start: string; end: string; count: number; impact?: ScheduleImpact | null };
-type TimeSuggestions = { total: number; responded: number; suggestions: MeetupSuggestion[] };
+type TimeSuggestions = { total: number; responded: number; hasFreeTime: boolean; suggestions: MeetupSuggestion[] };
 type MeetupDetails = MeetupSummary & {
   description: string | null; welcomeNote: string | null; canManage: boolean; photosOpen: boolean;
   attendees?: Record<Rsvp, { id?: number; displayName: string }[]>;
@@ -79,11 +81,6 @@ export type MeetupResource = Pick<ReturnType<typeof useResource>, 'refresh' | 'r
 type MeetupAction = ReturnType<typeof useAction>;
 type ReplyFocus = MutableRefObject<{ meetupId: number; answer: string } | null>;
 type InlineReply = { state: State<ActionStatus | undefined>; focus: ReplyFocus };
-type MeetupForm = {
-  title: string; description: string; welcomeNote: string; meetingSpot: string; meetingAddress: string;
-  meetupType: MeetupType; date: string; durationMinutes: string;
-};
-
 export function useMeetupEvents(refresh: (meetupId?: string) => void, memberId: number, id?: string, enabled = true) {
   useEffect(() => {
     if (!enabled) return;
@@ -726,43 +723,64 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
   idea?: { id: number; title: string; description: string | null; interestCount: number; disabled: boolean; refresh: () => void };
   children?: ReactNode;
 }) {
-  const { api, member, showSaveSuccess } = useOutletContext<AppContext>();
+  const { api, member, showSaveSuccess, meetupDrafts } = useOutletContext<AppContext>();
   const [planningTimeZone] = useState(member.homeTimeZone);
-  const [initial] = useState<MeetupForm>(() => ({
-    title: idea?.title ?? source?.title ?? '', description: idea?.description ?? source?.description ?? '', welcomeNote: '',
-    meetingSpot: source?.meetingSpot ?? '', meetingAddress: source?.meetingAddress ?? '', meetupType: source?.meetupType ?? 'inPerson',
-    date: source || idea ? '' : zonedInput(Date.now(), planningTimeZone).date,
-    durationMinutes: String(source?.durationMinutes ?? 60),
-  }));
-  const form = useHookstate(() => ({ ...initial }));
+  const [initial] = useState<MeetupDraftValues>(() => {
+    const durationMinutes = source?.durationMinutes ?? 60;
+    return {
+      form: {
+        title: idea?.title ?? source?.title ?? '', description: idea?.description ?? source?.description ?? '', welcomeNote: '',
+        meetingSpot: source?.meetingSpot ?? '', meetingAddress: source?.meetingAddress ?? '', meetupType: source?.meetupType ?? 'inPerson',
+        date: source || idea ? '' : zonedInput(Date.now(), planningTimeZone).date, durationMinutes: String(durationMinutes),
+      },
+      otherLength: !meetupLengths.some(([minutes]) => minutes === durationMinutes),
+      repeat: 'none', ends: 'never', endDate: '', more: false,
+    };
+  });
+  const storeKey = meetupDraftKey(member.id, { duplicate: source?.id, idea: idea?.id });
+  const [values, setValues] = useState(() => meetupDrafts.get(storeKey) ?? initial);
+  const { form, repeat, ends, endDate, pick, more, otherLength } = values;
+  const update = useCallback((patch: Partial<MeetupDraftValues>) => setValues(previous => ({ ...previous, ...patch })), []);
+  const change = (patch: Partial<MeetupForm>) => setValues(previous => ({ ...previous, form: { ...previous.form, ...patch } }));
+  const onPick = useCallback((pick?: TimePick) => update({ pick }), [update]);
+  const edited = JSON.stringify({ ...values, more: false }) !== JSON.stringify(initial);
+  const proposed = useRef(false);
+  useEffect(() => {
+    if (proposed.current) return;
+    if (edited) meetupDrafts.set(storeKey, values);
+    else meetupDrafts.delete(storeKey);
+  }, [meetupDrafts, storeKey, values, edited]);
   const action = useAction();
   const navigate = useNavigate();
   const formElement = useRef<HTMLFormElement>(null);
+  const details = useRef<HTMLDivElement>(null);
+  const detailsId = useId();
   const choiceTrigger = useRef<HTMLElement | null>(null);
   const creationKeys = useRef(new Map<string, string>());
-  const [repeat, setRepeat] = useState<'none' | SeriesFrequency>('none');
   const frequency = repeat === 'none' ? undefined : repeat;
-  const [ends, setEnds] = useState<'never' | 'date'>('never');
-  const [endDate, setEndDate] = useState('');
   const [choice, setChoice] = useState<ScheduleChoice>();
+  // The title and start the server says are already taken.
+  const [collision, setCollision] = useState<string>();
   const [duplicate, setDuplicate] = useState(false);
   const [dst, setDst] = useState(false);
   const settings = {
-    startDate: form.date.get(), endDate: form.date.get(),
-    durationMinutes: Number(form.durationMinutes.get()), planningTimeZone,
+    startDate: form.date, endDate: form.date,
+    durationMinutes: Number(form.durationMinutes), planningTimeZone,
   };
   const recurrence = { frequency, endDate: ends === 'date' ? endDate : null };
-  const values = form.get({ noproxy: true });
+  const virtual = form.meetupType === 'virtual';
   const draft = {
-    title: values.title.trim(), description: values.description.trim() || null, meetupType: values.meetupType,
-    welcomeNote: values.welcomeNote.trim() || null,
-    meetingSpot: values.meetupType === 'inPerson' ? values.meetingSpot.trim() || null : null,
-    meetingAddress: values.meetupType === 'inPerson' ? values.meetingAddress.trim() || null : null,
+    title: form.title.trim(), description: form.description.trim() || null, meetupType: form.meetupType,
+    welcomeNote: form.welcomeNote.trim() || null,
+    meetingSpot: virtual ? null : form.meetingSpot.trim() || null,
+    meetingAddress: virtual ? null : form.meetingAddress.trim() || null,
     ...settings,
   };
   const preview = useTimeOptions<SeriesPreview>('/meetups/series-preview', api,
     frequency && choice ? { ...draft, ...choice, recurrence } : null);
-  const editing = Boolean(frequency) || action.pending || JSON.stringify(values) !== JSON.stringify(initial);
+  const collisionKey = (start: string) => JSON.stringify([draft.title, start]);
+  const collided = Boolean(choice && collision === collisionKey(choice.start));
+  const disabled = action.pending || Boolean(choice);
 
   function create(selection: ScheduleChoice, acknowledgeDuplicate = false) {
     if (idea?.disabled) return;
@@ -780,6 +798,8 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
       }
       try {
         const { id, seriesId } = requireJson(await api<{ id: number; seriesId?: number }>('/meetups', { method: 'POST', body }));
+        proposed.current = true;
+        meetupDrafts.delete(storeKey);
         if (idea) {
           showSaveSuccess('Meetup created from idea.');
           navigate(`/meetups/${id}`, { replace: true });
@@ -789,6 +809,8 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
         }
       } catch (error) {
         if (requestError(error).code === 'meetup-duplicate') {
+          setCollision(collisionKey(selection.start));
+          setDuplicate(false);
           if (frequency) preview.refresh();
           else setChoice(selection);
         }
@@ -798,10 +820,20 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
     });
   }
 
-  function review(selection: ScheduleChoice) {
-    if (idea?.disabled || !formElement.current?.reportValidity()) return;
+  // Opens More Details for a field it hides, then shows the browser's message on the first invalid field.
+  function reportInvalid() {
+    const invalid = formElement.current?.querySelector<HTMLInputElement>('input:invalid, textarea:invalid, select:invalid');
+    if (!invalid) return false;
+    if (details.current?.contains(invalid)) flushSync(() => update({ more: true }));
+    invalid.reportValidity();
+    return true;
+  }
+
+  function submit(selection: ScheduleChoice) {
+    if (idea?.disabled || reportInvalid()) return;
     choiceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (frequency) setChoice(selection);
+    action.clear();
+    if (frequency || source || collision === collisionKey(selection.start)) setChoice(selection);
     else create(selection);
   }
 
@@ -819,33 +851,61 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
       <Intro title={meetAgain ? 'Meet Again' : source ? 'Duplicate Meetup' : 'Plan a Meetup'}
         summary={meetAgain ? 'Review the copied details, then choose a new date and propose a time.'
           : source ? 'Choose a new date and review the details before creating the meetup.'
-          : 'Choose a date and a duration. Suggestions use the crew’s saved free time.'} />
+          : undefined} />
       {idea && <p className="panel mb-4">From an activity idea · {idea.interestCount} interested.
         Members reply to your proposed time separately.</p>}
       {children}
-      <form ref={formElement} className="grid gap-4" onSubmit={event => event.preventDefault()}
-        data-release-editing={editing || undefined}>
-        <fieldset className="grid min-w-0 gap-4" disabled={idea?.disabled}>
-          <MeetupFields form={form} disabled={action.pending || Boolean(choice)} />
-          {!idea && <div className={`grid gap-3${frequency ? ' sm:grid-cols-2' : ''}`}>
-            <Field as="select" label="Repeat" value={repeat} disabled={action.pending || Boolean(choice)}
-              onChange={event => setRepeat(event.target.value as typeof repeat)}>
-              <option value="none">Does not repeat</option>
-              <option value="weekly">Weekly</option>
-              <option value="daily">Daily</option>
-            </Field>
-            {frequency && <Field as="select" label="Ends" value={ends} disabled={action.pending || Boolean(choice)}
-              onChange={event => setEnds(event.target.value === 'date' ? 'date' : 'never')}>
-              <option value="never">Never</option>
-              <option value="date">On date</option>
-            </Field>}
-            {frequency && ends === 'date' && <Field label="Series end date" type="date" required value={endDate}
-              disabled={action.pending || Boolean(choice)} onChange={event => setEndDate(event.target.value)} />}
-          </div>}
-          {frequency && <p className="hint">Browse dates eight weeks ahead. Reply and confirm separately for each date. The crew gets one invitation.</p>}
-          <div className={choice ? 'hidden' : 'contents'}>
-            <TimeChooser api={api} path="/meetups/time-options" settings={settings} action={action} onPropose={review} seriesFrequency={frequency} />
-          </div>
+      <form ref={formElement} data-plan onSubmit={event => event.preventDefault()}
+        data-release-editing={Boolean(frequency) || action.pending || edited || undefined}>
+        <fieldset className="flex min-w-0 flex-col gap-4" disabled={idea?.disabled}>
+          <Field label="What are we doing?" name="title" required maxLength={120} disabled={disabled} value={form.title}
+            onChange={event => change({ title: event.target.value })} />
+          <WhenFields date={form.date} duration={form.durationMinutes} other={otherLength} disabled={disabled}
+            onDate={date => change({ date })} onDuration={(durationMinutes, otherLength) =>
+              setValues(previous => ({ ...previous, otherLength, form: { ...previous.form, durationMinutes } }))} />
+          <TimeChooser api={api} path="/meetups/time-options" settings={settings} action={action} onSubmit={submit}
+            pick={pick} onPick={onPick} seriesFrequency={frequency} disabled={idea?.disabled} reviewing={Boolean(choice)} showFeedback
+            review={start => frequency ? 'dates' : source || collision === collisionKey(start) ? 'meetup' : undefined}>
+            <div className="grid min-w-0 gap-2">
+              <MeetupTypeSelector label="Where?" disabled={disabled} value={form.meetupType} onChange={meetupType => change({ meetupType })} />
+              {virtual ? <p className="hint">A private video link is created when you confirm a time.</p>
+                : <LocationFields spot={form.meetingSpot} address={form.meetingAddress} disabled={disabled}
+                  spotPlaceholder="Add a place, or decide later"
+                  onSpot={meetingSpot => change({ meetingSpot })} onAddress={meetingAddress => change({ meetingAddress })} />}
+            </div>
+            <div className="min-w-0">
+              <button type="button" className="plan-more" aria-expanded={more} aria-controls={detailsId}
+                onClick={() => update({ more: !more })}>
+                <span className="min-w-0">
+                  <span className="block font-semibold">More Details</span>
+                  <span className="hint block">{idea ? 'Description and welcome note' : 'Description, welcome note, repeat'}</span>
+                </span>
+                <ChevronRight size={18} aria-hidden="true" className={`shrink-0 ${more ? 'rotate-90' : ''}`} />
+              </button>
+              <div id={detailsId} ref={details} hidden={!more}>
+                <div className="grid min-w-0 gap-4 pt-4">
+                  <DescriptionField value={form.description} disabled={disabled} onChange={description => change({ description })} />
+                  <WelcomeNoteField value={form.welcomeNote} disabled={disabled} onChange={welcomeNote => change({ welcomeNote })} />
+                  {!idea && <div className={`grid gap-3${frequency ? ' sm:grid-cols-2' : ''}`}>
+                    <Field as="select" label="Repeat" value={repeat} disabled={disabled}
+                      onChange={event => update({ repeat: event.target.value as typeof repeat })}>
+                      <option value="none">Does not repeat</option>
+                      <option value="weekly">Weekly</option>
+                      <option value="daily">Daily</option>
+                    </Field>
+                    {frequency && <Field as="select" label="Ends" value={ends} disabled={disabled}
+                      onChange={event => update({ ends: event.target.value === 'date' ? 'date' : 'never' })}>
+                      <option value="never">Never</option>
+                      <option value="date">On date</option>
+                    </Field>}
+                    {frequency && ends === 'date' && <Field label="Series end date" type="date" required min={form.date} value={endDate}
+                      disabled={disabled} onChange={event => update({ endDate: event.target.value })} />}
+                  </div>}
+                  {frequency && <p className="hint">Browse dates eight weeks ahead. Reply and confirm separately for each date. The crew gets one invitation.</p>}
+                </div>
+              </div>
+            </div>
+          </TimeChooser>
           {frequency && choice && <SeriesReview title={`Review ${frequency === 'daily' ? 'Daily' : 'Weekly'} Dates`}>
             <p className="font-semibold">Every {frequency === 'daily' ? 'day' : new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: planningTimeZone })
               .format(new Date(choice.start))} at {seriesClock(choice.start, planningTimeZone)} · {planningTimeZone}</p>
@@ -862,16 +922,22 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
                 || (Boolean(preview.data?.duplicate) && !duplicate)}
                 pending={action.pending || preview.refreshing} onClick={() => create(choice, duplicate)}>Propose {frequency} meetups</Button>
             </div>
+            <Feedback action={action} />
           </SeriesReview>}
-          {!frequency && choice && <SeriesReview title="Review Duplicate Meetup">
-            <DuplicateAcknowledgment checked={duplicate} setChecked={setDuplicate} disabled={action.pending} />
+          {!frequency && choice && <SeriesReview title={collided ? 'Review Duplicate Meetup' : 'Review Meetup'}>
+            <p className="break-words font-semibold">{draft.title}</p>
+            <p>{meetupDateTime(choice.start, { planningTimeZone })} · {durationLabel(settings.durationMinutes)}</p>
+            <p className="hint break-words">{virtual ? meetupTypeLabels.virtual
+              : [draft.meetingSpot, draft.meetingAddress].filter(Boolean).join(', ') || 'No place yet'}</p>
+            {collided && <DuplicateAcknowledgment checked={duplicate} setChecked={setDuplicate} disabled={action.pending} />}
             <div className="flex flex-wrap gap-2">
               <Button variant="quiet" disabled={action.pending} onClick={resetChoice}>Choose another time</Button>
-              <Button disabled={action.pending || !duplicate} pending={action.pending} onClick={() => create(choice, true)}>Propose this time</Button>
+              <Button disabled={action.pending || (collided && !duplicate)} pending={action.pending}
+                onClick={() => create(choice, collided)}>Propose this time</Button>
             </div>
+            <Feedback action={action} />
           </SeriesReview>}
         </fieldset>
-        <Feedback action={action} />
       </form>
     </>
   );
@@ -893,36 +959,72 @@ function MeetupFields({ form, disabled, scheduled, future }: {
     <Field label="Title" name="title" required maxLength={120} disabled={disabled} value={form.title.get()}
       onChange={(event) => form.title.set(event.target.value)} />
     {!future && <MeetupTypeSelector disabled={disabled} value={form.meetupType.get()} onChange={type => form.meetupType.set(type)} />}
-    <Field as="textarea" label="Description" name="description" optional rows={4} maxLength={meetupDescriptionMaxLength}
-      className="resize-y" disabled={disabled} value={form.description.get()}
-      onChange={(event) => form.description.set(event.target.value)} />
+    <DescriptionField value={form.description.get()} disabled={disabled} onChange={value => form.description.set(value)} />
     {future || form.meetupType.get() === 'inPerson'
-      ? <>
-        <Field label="Location name" name="meetingSpot" optional maxLength={200} disabled={disabled} value={form.meetingSpot.get()}
-          onChange={(event) => form.meetingSpot.set(event.target.value)} />
-        <Field label="Location address" name="meetingAddress" optional maxLength={200} disabled={disabled} value={form.meetingAddress.get()}
-          hint={future ? 'Location details apply to in-person dates.' : undefined}
-          onChange={(event) => form.meetingAddress.set(event.target.value)} />
-      </>
+      ? <LocationFields spot={form.meetingSpot.get()} address={form.meetingAddress.get()} disabled={disabled}
+        addressHint={future ? 'Location details apply to in-person dates.' : undefined}
+        onSpot={value => form.meetingSpot.set(value)} onAddress={value => form.meetingAddress.set(value)} />
       : <p className="hint">A private video link is created when you confirm a time.</p>}
-    <Field as="textarea" label={welcomeNoteLabel} name="welcomeNote" optional rows={4} maxLength={meetupWelcomeNoteMaxLength}
-      hint="Visible to everyone who can open this meetup, including before they RSVP. Keep personal details out of this note."
-      className="resize-y" disabled={disabled} value={form.welcomeNote.get()}
-      onChange={event => form.welcomeNote.set(event.target.value)} />
-    {!scheduled && <ScheduleFields date={form.date.get()} duration={form.durationMinutes.get()} disabled={disabled}
-      onDate={date => form.date.set(date)} onDuration={duration => form.durationMinutes.set(duration)} />}
+    <WelcomeNoteField value={form.welcomeNote.get()} disabled={disabled} onChange={value => form.welcomeNote.set(value)} />
+    {!scheduled && <>
+      <Field label="Date" name="date" type="date" required disabled={disabled} value={form.date.get()}
+        onChange={event => form.date.set(event.target.value)} />
+      <Field label="Duration (minutes)" name="durationMinutes" type="number" required min={1} max={1440} step={1}
+        disabled={disabled} value={form.durationMinutes.get()} onChange={event => form.durationMinutes.set(event.target.value)} />
+    </>}
   </>;
 }
 
-function ScheduleFields({ date, duration, disabled, onDate, onDuration }: {
-  date: string; duration: string; disabled?: boolean;
-  onDate: (date: string) => void; onDuration: (duration: string) => void;
+function DescriptionField({ value, disabled, onChange }: { value: string; disabled?: boolean; onChange: (value: string) => void }) {
+  return <Field as="textarea" label="Description" name="description" optional rows={4} maxLength={meetupDescriptionMaxLength}
+    className="resize-y" disabled={disabled} value={value} onChange={event => onChange(event.target.value)} />;
+}
+
+function LocationFields({ spot, address, disabled, spotPlaceholder, addressHint, onSpot, onAddress }: {
+  spot: string; address: string; disabled?: boolean; spotPlaceholder?: string; addressHint?: string;
+  onSpot: (value: string) => void; onAddress: (value: string) => void;
 }) {
   return <>
-    <Field label="Date" name="date" type="date" required disabled={disabled} value={date}
-      onChange={event => onDate(event.target.value)} />
-    <Field label="Duration (minutes)" name="durationMinutes" type="number" required min={1} max={1440} step={1}
-      disabled={disabled} value={duration} onChange={event => onDuration(event.target.value)} />
+    <Field label="Location name" name="meetingSpot" optional maxLength={200} disabled={disabled} value={spot}
+      placeholder={spotPlaceholder} onChange={event => onSpot(event.target.value)} />
+    <Field label="Location address" name="meetingAddress" optional maxLength={200} disabled={disabled} value={address}
+      hint={addressHint} onChange={event => onAddress(event.target.value)} />
+  </>;
+}
+
+function WelcomeNoteField({ value, disabled, onChange }: { value: string; disabled?: boolean; onChange: (value: string) => void }) {
+  return <Field as="textarea" label={welcomeNoteLabel} name="welcomeNote" optional rows={4} maxLength={meetupWelcomeNoteMaxLength}
+    hint="Visible to everyone who can open this meetup, including before they RSVP. Keep personal details out of this note."
+    className="resize-y" disabled={disabled} value={value} onChange={event => onChange(event.target.value)} />;
+}
+
+// The day and length questions of the planning form.
+function WhenFields({ date, duration, other, disabled, onDate, onDuration }: {
+  date: string; duration: string; other: boolean; disabled?: boolean;
+  onDate: (date: string) => void; onDuration: (duration: string, other: boolean) => void;
+}) {
+  const name = useId();
+  const lengths = [...meetupLengths.map(([minutes, label]) => [String(minutes), label] as const), ['other', 'Other'] as const];
+  return <>
+    <div data-question="day" className="min-w-0">
+      <Field label="What day?" name="date" type="date" required disabled={disabled} value={date}
+        onChange={event => onDate(event.target.value)} />
+    </div>
+    <div data-question="length" className="grid min-w-0 gap-2">
+      <fieldset disabled={disabled} className="min-w-0">
+        <legend className="mb-1.5 text-xs font-semibold">How long?</legend>
+        <div className="flex flex-wrap gap-2">
+          {lengths.map(([value, label]) => <label key={value} className="plan-length">
+            <input className="peer sr-only" type="radio" name={name} value={value}
+              checked={other ? value === 'other' : value === duration}
+              onChange={() => onDuration(value === 'other' ? duration : value, value === 'other')} />
+            <span className="button w-full">{label}</span>
+          </label>)}
+        </div>
+      </fieldset>
+      {other && <Field label="Duration (minutes)" name="durationMinutes" type="number" required min={1} max={1440} step={1}
+        disabled={disabled} value={duration} onChange={event => onDuration(event.target.value, true)} />}
+    </div>
   </>;
 }
 
@@ -1071,7 +1173,7 @@ function MeetupPage({ id }: { id?: string }) {
           onChoose={() => choosingReplacement.set(true)} onConfirm={confirmTime} />}
       </section>
       {isOrganizer && confirmed && !completed && !seriesStarted && !choosingReplacement.get() && <div className="mt-4">
-        <Button variant="quiet" onClick={() => choosingReplacement.set(true)}>Reschedule meetup</Button>
+        <Button variant="quiet" data-replace-time onClick={() => choosingReplacement.set(true)}>Reschedule meetup</Button>
       </div>}
       {choosingTime && <div className="mt-4">
         <OrganizerTimeChooser key={scheduleKey} meetup={meetup} path={path} api={api} action={update} refresh={refresh}
@@ -1396,7 +1498,7 @@ function OrganizerProposal({ meetup, action, confirming, choosing, onChoose, onC
   return <div className="mt-4 border-t border-border pt-4" data-release-editing={editing || undefined}>
     {Boolean(meetup.rsvpTally?.awaitingReply) && <p className="hint mb-3">Waiting for the crew to respond. Give everyone a day or two to reply before confirming.</p>}
     <div className="flex flex-wrap gap-2">
-      {!choosing && <Button variant="quiet" onClick={onChoose}>Propose another time</Button>}
+      {!choosing && <Button variant="quiet" data-replace-time onClick={onChoose}>Propose another time</Button>}
       <ConfirmAction title="Confirm this time" variant="primary" action={action} pending={confirming}
         onConfirm={() => {
           const spot = meetingSpot.trim() || null;
@@ -1554,7 +1656,10 @@ function OrganizerTimeChooser({ meetup, path, api, action, refresh, onPropose, o
 }) {
   const currentStart = meetup.confirmedStart ?? meetup.proposedStart;
   const [date, setDate] = useState(meetup.startDate);
-  const [duration, setDuration] = useState(String(meetup.durationMinutes));
+  const [{ duration, otherLength }, setLength] = useState(() => ({
+    duration: String(meetup.durationMinutes), otherLength: !meetupLengths.some(([minutes]) => minutes === meetup.durationMinutes),
+  }));
+  const [pick, setPick] = useState<TimePick>();
   const [scope, setScope] = useState<SeriesScope>('one');
   const [choice, setChoice] = useState<ScheduleChoice>();
   const choiceTrigger = useRef<HTMLElement | null>(null);
@@ -1563,29 +1668,36 @@ function OrganizerTimeChooser({ meetup, path, api, action, refresh, onPropose, o
     durationMinutes: Number(duration), planningTimeZone: meetup.planningTimeZone,
   };
   const heading = useId();
-  return <section className="results space-y-4" aria-labelledby={heading} data-release-editing={Boolean(currentStart) || undefined}>
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    // Opening the chooser removes the button that was pressed, so focus moves here.
+    if (onCancel && document.activeElement === document.body) title.current?.focus();
+  }, []);
+  function cancel() {
+    flushSync(() => onCancel!());
+    document.querySelector<HTMLElement>('[data-replace-time]')?.focus();
+  }
+  return <section className="results space-y-4" aria-labelledby={heading} data-plan data-release-editing={Boolean(currentStart || pick) || undefined}>
     <div className="section-heading">
-      <h2 id={heading}>{meetup.confirmedStart ? 'Reschedule Meetup' : currentStart ? 'Replace the Proposal' : 'Time together, found'}</h2>
-      {onCancel && <Button variant="quiet" disabled={action.pending} onClick={onCancel}>Cancel</Button>}
+      <h2 id={heading} ref={title} tabIndex={-1}>{meetup.confirmedStart ? 'Reschedule Meetup' : currentStart ? 'Replace the Proposal' : 'Time together, found'}</h2>
+      {onCancel && <Button variant="quiet" disabled={action.pending} onClick={cancel}>Cancel</Button>}
     </div>
     {meetup.confirmedStart && <p className="hint">Proposing another time reopens the meetup for replies.</p>}
     <MeetupTimeZone zone={meetup.planningTimeZone} />
     {meetup.series && <ScopeFields scope={scope} disabled={action.pending}
       setScope={value => { setScope(value); setChoice(undefined); action.clear(); }} />}
-    {currentStart && <div className="grid gap-3 sm:grid-cols-2">
-      <ScheduleFields date={date} duration={duration} disabled={action.pending || Boolean(choice)}
-        onDate={setDate} onDuration={setDuration} />
-    </div>}
-    <div className={choice ? 'hidden' : 'contents'}>
-      <TimeChooser api={api} path={`${path}/time-options`} settings={settings} action={action}
-        proposalVersion={meetup.proposalVersion} currentStart={scope === 'future' ? undefined : currentStart}
-        currentDuration={meetup.durationMinutes} availabilityOptional={Boolean(meetup.seriesId)} seriesFrequency={scope === 'future' ? meetup.seriesFrequency ?? 'weekly' : undefined}
-        onPropose={selection => {
-          if (!meetup.series) return onPropose(selection, settings);
-          choiceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-          setChoice(selection);
-        }} />
-    </div>
+    {currentStart && <WhenFields date={date} duration={duration} other={otherLength} disabled={action.pending || Boolean(choice)}
+      onDate={setDate} onDuration={(duration, otherLength) => setLength({ duration, otherLength })} />}
+    <TimeChooser api={api} path={`${path}/time-options`} settings={settings} action={action} pick={pick} onPick={setPick}
+      proposalVersion={meetup.proposalVersion} currentStart={scope === 'future' ? undefined : currentStart}
+      currentDuration={meetup.durationMinutes} availabilityOptional={Boolean(meetup.seriesId)}
+      seriesFrequency={scope === 'future' ? meetup.seriesFrequency ?? 'weekly' : undefined}
+      review={meetup.series ? () => 'dates' : undefined} reviewing={Boolean(choice)}
+      onSubmit={selection => {
+        if (!meetup.series) return onPropose(selection, settings);
+        choiceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        setChoice(selection);
+      }} />
     {choice && <SeriesRescheduleReview key={meetup.series?.revision} api={api} path={path} meetup={meetup} scope={scope}
       choice={choice} settings={settings} action={action} onPropose={onPropose} refresh={refresh}
       onBack={() => {
@@ -1626,52 +1738,254 @@ function SeriesRescheduleReview({ api, path, meetup, scope, choice, settings, ac
 
 type TimeChooserProps = {
   api: ApiRequest; path: string; settings: ScheduleSettings; action: MeetupAction;
-  onPropose: (choice: ScheduleChoice) => void; currentStart?: string | null; currentDuration?: number;
+  pick?: TimePick; onPick: (pick?: TimePick) => void;
+  onSubmit: (choice: ScheduleChoice) => void;
+  // Which review, if any, stands between this start and proposing it.
+  review?: (start: string) => 'dates' | 'meetup' | undefined;
+  reviewing?: boolean; disabled?: boolean; showFeedback?: boolean; children?: ReactNode;
+  currentStart?: string | null; currentDuration?: number;
   proposalVersion?: number; seriesFrequency?: SeriesFrequency; availabilityOptional?: boolean;
 };
 
-const timeTabs = ['Suggested times', 'Choose a time'] as const;
+// Brings a question into view, clear of the button that stays at the bottom, then focuses it.
+function askAt(element: HTMLElement | null | undefined) {
+  element?.scrollIntoView({ block: 'center' });
+  element?.focus({ preventScroll: true });
+}
 
-function TimeChooser({ api, path, settings, action, onPropose, currentStart, currentDuration, proposalVersion, seriesFrequency, availabilityOptional = Boolean(seriesFrequency) }: TimeChooserProps) {
-  const [tab, selectTab] = useState(0);
-  const [pendingChoice, setPendingChoice] = useState<ScheduleChoice>();
-  const group = useRef<HTMLDivElement>(null);
-  const id = useId();
-  const { startDate, endDate, durationMinutes } = settings;
-  const hasSettings = Boolean(startDate && endDate && Number.isInteger(durationMinutes) && durationMinutes >= 1 && durationMinutes <= 1440);
+// The time question, followed by `children` and the one button that says and does what comes next.
+function TimeChooser({ api, path, settings, action, pick, onPick, onSubmit, review, reviewing, disabled, showFeedback, children,
+  currentStart, currentDuration, proposalVersion, seriesFrequency, availabilityOptional = Boolean(seriesFrequency) }: TimeChooserProps) {
+  const { startDate, endDate, durationMinutes, planningTimeZone } = settings;
+  const hasDate = Boolean(startDate && endDate);
+  const validLength = Number.isInteger(durationMinutes) && durationMinutes >= 1 && durationMinutes <= 1440;
+  const hasSettings = hasDate && validLength;
   const body = { ...settings, proposalVersion };
-  function propose(choice: ScheduleChoice) {
-    setPendingChoice(choice);
-    onPropose(choice);
+  const options = useTimeOptions<TimeSuggestions>(path, api, hasSettings ? body : null);
+  const noFreeTime = options.data?.hasFreeTime === false;
+  const nearbyPicked = pick?.kind === 'listed' && Boolean(pick.nearby);
+  const [nearbyOpen, setNearbyOpen] = useState(nearbyPicked);
+  // A chosen nearby time stays checked against its list while that list is closed.
+  const nearby = useTimeOptions<{ suggestions: MeetupSuggestion[]; total: number }>(path, api,
+    hasSettings && (nearbyOpen || nearbyPicked) && !noFreeTime ? { ...body, nearby: true } : null);
+  const proposedStart = durationMinutes === currentDuration ? currentStart : undefined;
+  const shownProposedStart = useRef(proposedStart);
+  if (!nearby.refreshing) shownProposedStart.current = proposedStart;
+  const nearbySuggestions = nearby.data?.suggestions.filter(suggestion => suggestion.start !== shownProposedStart.current) ?? [];
+
+  const typed: Extract<TimePick, { kind: 'other' }> | undefined = pick?.kind === 'other' ? pick
+    : noFreeTime ? { kind: 'other', time: '', occurrence: '' } : undefined;
+  const date = typed?.date && typed.date >= startDate && typed.date <= endDate ? typed.date : startDate;
+  const instants = typed?.time && hasSettings ? zonedInstants(date, typed.time, planningTimeZone) : [];
+  const ambiguous = !seriesFrequency && instants.length > 1;
+  const instant = ambiguous ? instants.find(value => value === typed?.occurrence) : instants[0];
+  const unchanged = Boolean(instant) && instant === currentStart && durationMinutes === currentDuration;
+  const previewBody = instant && !unchanged ? { ...body, start: instant } : null;
+  const preview = useTimeOptions<TimePreview>(path, api, previewBody);
+  const previewKey = previewBody ? JSON.stringify(previewBody) : undefined;
+  const acknowledged = Boolean(previewKey) && typed?.acknowledged === previewKey;
+  const needsAcknowledgment = Boolean(preview.data && !availabilityOptional && !preview.data.organizerFits);
+
+  // A listed time belongs to the day and length it was listed for.
+  const [cleared, setCleared] = useState(false);
+  const listFor = pick?.kind === 'listed' ? (pick.nearby ? nearby : options) : undefined;
+  // The list as shown: nearby dates leave out the time the meetup already has.
+  const shownList = pick?.kind === 'listed' && pick.nearby ? nearbySuggestions : options.data?.suggestions;
+  const gone = pick?.kind === 'listed' && (noFreeTime || Boolean(listFor?.data && !listFor.refreshing && !listFor.error
+    && !shownList?.some(suggestion => suggestion.start === pick.start)));
+  const shownDay = useRef(startDate);
+  useEffect(() => {
+    const dayChanged = shownDay.current !== startDate;
+    shownDay.current = startDate;
+    if (gone || (dayChanged && pick?.kind === 'listed')) {
+      onPick(undefined);
+      setCleared(true);
+    } else if (dayChanged && startDate && pick?.kind === 'other' && pick.time
+      && !zonedInstants(startDate, pick.time, planningTimeZone).length) {
+      onPick({ ...pick, time: '', occurrence: '' });
+      setCleared(true);
+    }
+  }, [startDate, gone]);
+  useEffect(() => {
+    // Saying you are available covers one time only.
+    if (typed?.acknowledged && typed.acknowledged !== previewKey) onPick({ ...typed, acknowledged: undefined });
+  }, [previewKey]);
+
+  const choose = (next: TimePick) => {
+    setCleared(false);
+    action.clear();
+    onPick(next);
+  };
+  const type = (patch: Partial<Extract<TimePick, { kind: 'other' }>>) => typed && choose({ ...typed, ...patch });
+
+  const listed = pick?.kind === 'listed' && !gone ? pick : undefined;
+  const start = listed?.start ?? (typed && !unchanged ? instant ?? (ambiguous ? instants[0] : undefined) : undefined);
+  const step = planStep({
+    review: start ? review?.(start) : undefined, hasDate, validLength, start,
+    checking: listed ? Boolean(listFor?.refreshing) : Boolean(previewBody) && (preview.refreshing || (!preview.data && !preview.error)),
+    failed: listed ? Boolean(listFor?.error) : Boolean(preview.error),
+    needsOccurrence: !listed && ambiguous && !instant,
+    needsAcknowledgment: !listed && needsAcknowledgment && !acknowledged,
+  }, chosen => meetupDateTime(chosen, { planningTimeZone }));
+  const blocked = action.pending || disabled || step.kind === 'wait';
+
+  const question = useRef<HTMLFieldSetElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  function ask(missing: PlanQuestion) {
+    const form = bar.current?.closest('[data-plan]');
+    const within = (selector: string) => question.current?.querySelector<HTMLElement>(selector);
+    if (missing === 'day') askAt(form?.querySelector<HTMLElement>('[data-question="day"] input'));
+    else if (missing === 'length') askAt(form?.querySelector<HTMLElement>('[data-question="length"] input[type="number"]'));
+    else if (missing === 'occurrence') askAt(within('select'));
+    else if (missing === 'acknowledgment') askAt(within('input[type="checkbox"]'));
+    else if (missing === 'retry') {
+      // More than one request can have failed. Go to the one behind the chosen time.
+      if (listed?.nearby) flushSync(() => setNearbyOpen(true));
+      const failed = !listed ? '[data-time-fields]' : `[aria-label="${listed.nearby ? 'Nearby Dates' : 'Selected dates'}"]`;
+      askAt(within(`${failed} .text-error + button`));
+    }
+    else askAt(within(`input[type="${typed ? 'time' : 'radio'}"]:not(:disabled)`) ?? question.current);
   }
+  function press() {
+    if (blocked) return;
+    if (step.kind === 'ask') return ask(step.question);
+    if (listed) onSubmit({ start: listed.start, ...(listed.nearby && { nearby: true }) });
+    else if (instant) onSubmit({ start: instant,
+      ...(!availabilityOptional && !preview.data?.organizerFits && { acknowledgeAvailability: true }) });
+  }
+
+  // The save toast sits above the button, whatever height its label wraps to.
+  useEffect(() => {
+    const element = bar.current!;
+    const root = document.documentElement.style;
+    const observer = new ResizeObserver(() => root.setProperty('--plan-actions-height', `${element.offsetHeight}px`));
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      root.removeProperty('--plan-actions-height');
+    };
+  }, []);
+
+  const radios = useId();
+  const option = (suggestion: MeetupSuggestion, total: number, { nearbyDate = false, best = false, stale = false }) => {
+    const impact = `${radios}-${suggestion.start}-impact`;
+    return <div className="time-option" key={suggestion.start}>
+      <label>
+        <input type="radio" name={radios} checked={listed?.start === suggestion.start} disabled={action.pending || stale}
+          aria-describedby={suggestion.impact ? impact : undefined}
+          onChange={() => choose({ kind: 'listed', start: suggestion.start, nearby: nearbyDate })} />
+        <span className="min-w-0 flex-1">
+          <span className="block font-semibold">{nearbyDate && `${meetupDate(suggestion.start)} · `}
+            {meetupHours(suggestion.start, suggestion.end, undefined, { planningTimeZone })}</span>
+          {best && <span className="hint block">Best for the crew</span>}
+        </span>
+        <span className={`meetup-chip ${best ? 'go' : 'wait'}`}>{suggestion.count} of {total} free</span>
+      </label>
+      {suggestion.impact && <div id={impact} className="pb-3"><ScheduleChanges impact={suggestion.impact} /></div>}
+    </div>;
+  };
+
+  const shownPreview = useRef(previewBody);
+  if (preview.data && !preview.refreshing) shownPreview.current = previewBody;
+  const shown = shownPreview.current;
+  const shownEnd = shown && new Date(Date.parse(shown.start) + shown.durationMinutes * 60_000).toISOString();
+  const timeFields = typed && <div className="grid min-w-0 gap-3" data-time-fields>
+    {startDate !== endDate && <Field label="Start date" type="date" min={startDate} max={endDate}
+      value={date} disabled={action.pending} onChange={event => type({ date: event.target.value })} />}
+    <Field label="Start time" type="time" value={typed.time} disabled={action.pending}
+      onChange={event => type({ time: event.target.value })} />
+    {instants.length > 1 && seriesFrequency && <p className="hint">This time occurs twice when the clocks change. {frequencyLabel(seriesFrequency)} meetups use the earlier time.</p>}
+    {ambiguous && <Field as="select" label="Time occurrence" value={instant ?? ''} disabled={action.pending}
+      onChange={event => type({ occurrence: event.target.value })} hint="This time occurs twice when the clocks change.">
+      <option value="">Choose an occurrence</option>
+      {instants.map((value, index) => <option value={value} key={value}>
+        {index === 0 ? 'First' : 'Second'} · {new Intl.DateTimeFormat('en-US', {
+          timeZone: planningTimeZone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+        }).format(new Date(value))}
+      </option>)}
+    </Field>}
+    {hasSettings && typed.time && !instants.length && <p className="note" role="status">Choose a time that exists on this date.</p>}
+    {unchanged && <p className="hint" role="status">This time is already scheduled.</p>}
+    {previewBody && !preview.error && !preview.data && preview.refreshing && <Loading />}
+    {preview.error && <RequestError onRetry={preview.refresh} pending={preview.refreshing}>{preview.error}</RequestError>}
+    {preview.data && !preview.error && <div className="panel" role="status">
+      {shown && shownEnd && <p className="hint mb-2">{meetupDate(shown.start, shown.planningTimeZone)} · {
+        meetupHours(shown.start, shownEnd, shown.planningTimeZone)
+      }</p>}
+      <p className="font-semibold">{preview.data.count} of {preview.data.total} available for the full {durationLabel(shown?.durationMinutes ?? durationMinutes)}</p>
+      {!noFreeTime && <p className="hint mt-1">{preview.data.organizerFits ? 'Fits your saved availability.'
+        : 'Your saved availability doesn’t cover the full meetup.'}</p>}
+      {preview.data.impact && <ScheduleChanges impact={preview.data.impact} />}
+    </div>}
+    {needsAcknowledgment && !preview.error && <label className="flex items-start gap-2">
+      <input type="checkbox" className="mt-1" checked={acknowledged} disabled={action.pending || preview.refreshing}
+        onChange={event => type({ acknowledged: event.target.checked ? previewKey : undefined })} />
+      <span>I’m available for this meetup. Keep my saved free time as is.</span>
+    </label>}
+  </div>;
+
   return <>
-    <div className="subnav" role="tablist" aria-label="Meetup time" ref={group}>
-      {timeTabs.map((label, index) => <button key={label} type="button" role="tab" id={`${id}-tab-${index}`}
-        aria-selected={index === tab} aria-controls={`${id}-panel-${index}`} tabIndex={index === tab ? 0 : -1}
-        onClick={() => selectTab(index)} onKeyDown={event => {
-          const positions = { ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 };
-          const next = positions[event.key as keyof typeof positions];
-          if (typeof next !== 'number') return;
-          event.preventDefault();
-          selectTab(next);
-          group.current?.querySelectorAll('button')[next]?.focus();
-        }}>{label}</button>)}
-    </div>
-    <div role="tabpanel" id={`${id}-panel-0`} aria-labelledby={`${id}-tab-0`} hidden={tab !== 0} tabIndex={0}>
-      {tab === 0 && (hasSettings ? <>
-        <section aria-label="Selected dates">
-          <SuggestedTimes path={path} api={api} body={body} action={action} currentStart={currentStart}
-            pendingStart={pendingChoice?.nearby ? undefined : pendingChoice?.start} onPropose={start => propose({ start })} />
-        </section>
-        <NearbySuggestions path={path} api={api} body={body} action={action}
-          proposedStart={durationMinutes === currentDuration ? currentStart : undefined}
-          pendingStart={pendingChoice?.nearby ? pendingChoice.start : undefined} onPropose={start => propose({ start, nearby: true })} />
-      </> : <p className="hint">Enter a meetup date and duration to see suggested times.</p>)}
-    </div>
-    <div role="tabpanel" id={`${id}-panel-1`} aria-labelledby={`${id}-tab-1`} hidden={tab !== 1} tabIndex={0}>
-      {tab === 1 && <ExactTime path={path} api={api} body={body} action={action}
-        currentStart={currentStart} currentDuration={currentDuration} onPropose={propose}
-        hasSettings={hasSettings} seriesFrequency={seriesFrequency} availabilityOptional={availabilityOptional} pendingStart={pendingChoice?.nearby ? undefined : pendingChoice?.start} />}
+    <fieldset ref={question} className="min-w-0" tabIndex={-1} hidden={reviewing}>
+      <legend className="mb-1.5 text-xs font-semibold">What time?</legend>
+      <div className="grid min-w-0 gap-3">
+        <p className="note empty:sr-only" role="status">{cleared && 'The time you picked no longer applies. Pick a time again.'}</p>
+        {!hasSettings ? <p className="hint">Choose a day and a length to see times.</p>
+          : noFreeTime ? <>
+            {timeFields}
+            <div className="plan-offer">
+              <Clock size={20} aria-hidden="true" className="shrink-0 text-primary" />
+              <div className="min-w-0">
+                <p className="font-semibold">Want suggestions?</p>
+                <p className="hint">Add your free time and we’ll find when most of the crew can come.</p>
+                <Link to="/free-time" className="text-link inline-flex min-h-11 items-center">Add My Free Time</Link>
+              </div>
+            </div>
+          </> : <>
+            <section aria-label="Selected dates" className="grid min-w-0 gap-2" aria-busy={(options.data && options.refreshing) || undefined}>
+              {options.error ? <RequestError onRetry={options.refresh} pending={options.refreshing}>{options.error}</RequestError>
+                : !options.data ? <Loading />
+                : <>
+                  <p className="hint relative pr-6">{options.refreshing && <Spinner className="absolute inset-y-0 right-0 my-auto" />}
+                    {options.data.responded} of {options.data.total} have free time in this date range</p>
+                  {options.data.suggestions.map((suggestion, index) =>
+                    option(suggestion, options.data!.total, { best: index === 0, stale: options.refreshing }))}
+                  {!options.data.suggestions.length && <p className="note">{currentStart
+                    ? 'No other times on the selected dates fit your saved availability.'
+                    : `Your saved free time has no room for ${durationLabel(durationMinutes)} on ${startDate === endDate ? 'this date' : 'these dates'}. See nearby dates or pick another time.`}</p>}
+                </>}
+            </section>
+            {(options.data || options.error || typed) && <>
+              <div className="time-option">
+                <label>
+                  <input type="radio" name={radios} checked={Boolean(typed)} disabled={action.pending}
+                    onChange={() => choose({ kind: 'other', time: '', occurrence: '' })} />
+                  <span className="min-w-0 flex-1 font-semibold">Pick another time</span>
+                </label>
+                {timeFields && <div className="pb-3">{timeFields}</div>}
+              </div>
+              <Button variant="quiet" className="justify-between" aria-expanded={nearbyOpen}
+                onClick={() => setNearbyOpen(!nearbyOpen)}>
+                See nearby dates<ChevronRight size={16} aria-hidden="true" className={`shrink-0 ${nearbyOpen ? 'rotate-90' : ''}`} />
+              </Button>
+              {nearbyOpen && <section aria-label="Nearby Dates" className="grid min-w-0 gap-2" aria-busy={nearby.refreshing || undefined}>
+                <p className="hint relative pr-6">Up to 3 days before or after
+                  {nearby.data && !nearby.error && nearby.refreshing && <Spinner className="absolute inset-y-0 right-0 my-auto" />}</p>
+                {nearby.error && <RequestError onRetry={nearby.refresh} pending={nearby.refreshing}>{nearby.error}</RequestError>}
+                {!nearby.data && !nearby.error && <Loading />}
+                {nearby.data && !nearby.error && (nearbySuggestions.length
+                  ? nearbySuggestions.map(suggestion => option(suggestion, nearby.data!.total, { nearbyDate: true, stale: nearby.refreshing }))
+                  : <p className="note" role="status">{shownProposedStart.current ? 'No other nearby times fit your saved availability for the full meetup.'
+                    : 'No nearby times fit your saved availability for the full meetup.'}</p>)}
+              </section>}
+            </>}
+          </>}
+      </div>
+    </fieldset>
+    {children}
+    <div className="plan-actions" ref={bar} hidden={reviewing}>
+      {showFeedback && !reviewing && <Feedback action={action} className="empty:sr-only" />}
+      <Button className="w-full" aria-disabled={blocked || undefined} pending={action.pending || step.kind === 'wait'}
+        onClick={press}>{step.label}</Button>
     </div>
   </>;
 }
@@ -1689,96 +2003,6 @@ function useTimeOptions<T>(path: string, api: ApiRequest, body: object | null) {
   if (!body || previous.current?.path !== path) previous.current = undefined;
   if (result.data && !result.refreshing) previous.current = { path, data: result.data };
   return { ...result, data: result.data ?? (result.refreshing ? previous.current?.data ?? null : null) };
-}
-
-type SuggestionActions = { action: MeetupAction; onPropose: (start: string) => void; pendingStart?: string; refreshing?: boolean };
-type OptionsBody = ScheduleSettings & { proposalVersion?: number };
-
-function SuggestedTimes({ path, api, body, action, currentStart, onPropose, pendingStart }: SuggestionActions & {
-  path: string; api: ApiRequest; body: OptionsBody; currentStart?: string | null;
-}) {
-  const { data, error, refresh, refreshing } = useTimeOptions<TimeSuggestions>(path, api, body);
-  if (error) return <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>;
-  if (!data) return <Loading />;
-  return <>
-    <p className="response relative pr-6" aria-busy={refreshing || undefined}><span className="dot" aria-hidden="true" />
-      {refreshing && <Spinner className="absolute inset-y-0 right-0 my-auto" />}
-      {data.responded} of {data.total} have free time in this date range</p>
-    {data.suggestions.length
-      ? <Suggestions suggestions={data.suggestions} total={data.total} planningTimeZone={body.planningTimeZone} action={action} onPropose={onPropose} pendingStart={pendingStart} refreshing={refreshing} />
-      : <p className="note">{currentStart ? 'No other times on the selected dates fit your saved availability.'
-        : 'Add enough free time for the full meetup on these dates to see suggestions.'}</p>}
-  </>;
-}
-
-function ExactTime({ path, api, body, hasSettings, currentStart, currentDuration, action, onPropose, pendingStart, seriesFrequency, availabilityOptional }: Pick<TimeChooserProps, 'onPropose' | 'action' | 'seriesFrequency' | 'availabilityOptional'> & {
-  path: string; api: ApiRequest; body: OptionsBody; hasSettings: boolean; currentStart?: string | null; currentDuration?: number; pendingStart?: string;
-}) {
-  const { startDate, endDate, durationMinutes, planningTimeZone } = body;
-  const [date, setDate] = useState(startDate);
-  const [time, setTime] = useState('');
-  const [occurrence, setOccurrence] = useState('');
-  const chosenDate = date >= startDate && date <= endDate ? date : startDate;
-  const instants = hasSettings && time ? zonedInstants(chosenDate, time, planningTimeZone) : [];
-  const start = !seriesFrequency && instants.length > 1 ? instants.find(instant => instant === occurrence) : instants[0];
-  const unchanged = start && start === currentStart && durationMinutes === currentDuration;
-  const preview = start && !unchanged ? { ...body, start } : null;
-  return <div className="grid gap-3" data-release-editing={Boolean(time) || undefined}>
-    {startDate !== endDate && <Field label="Start date" type="date" min={startDate} max={endDate}
-      value={chosenDate} disabled={action.pending} onChange={event => setDate(event.target.value)} />}
-    <Field label="Start time" type="time" value={time} onChange={event => setTime(event.target.value)} disabled={action.pending} />
-    {instants.length > 1 && seriesFrequency && <p className="hint">This time occurs twice when the clocks change. {frequencyLabel(seriesFrequency)} meetups use the earlier time.</p>}
-    {instants.length > 1 && !seriesFrequency && <Field as="select" label="Time occurrence" value={start ?? ''} disabled={action.pending}
-      onChange={event => setOccurrence(event.target.value)} hint="This time occurs twice when the clocks change.">
-      <option value="">Choose an occurrence</option>
-      {instants.map((instant, index) => <option value={instant} key={instant}>
-        {index === 0 ? 'First' : 'Second'} · {new Intl.DateTimeFormat('en-US', {
-          timeZone: planningTimeZone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
-        }).format(new Date(instant))}
-      </option>)}
-    </Field>}
-    {hasSettings && time && !instants.length && <p className="note" role="status">Choose a time that exists on this date.</p>}
-    {unchanged && <p className="hint" role="status">This time is already scheduled.</p>}
-    {!hasSettings && <p className="hint">Enter a meetup date and duration to check the time.</p>}
-    <ExactPreview path={path} api={api} preview={preview} duration={durationMinutes} proposing={Boolean(preview && action.pending && pendingStart === preview.start)}
-      action={action} onPropose={onPropose} availabilityOptional={availabilityOptional} />
-  </div>;
-}
-
-function ExactPreview({ path, api, preview, duration, action, onPropose, proposing, availabilityOptional }: Pick<TimeChooserProps, 'onPropose' | 'action' | 'availabilityOptional'> & {
-  path: string; api: ApiRequest; preview: (OptionsBody & { start: string }) | null; duration: number; proposing: boolean;
-}) {
-  const { data, error, refresh, refreshing } = useTimeOptions<TimePreview>(path, api, preview);
-  const previewKey = preview ? JSON.stringify(preview) : undefined;
-  const [acknowledgement, setAcknowledgement] = useState({ key: previewKey, checked: false });
-  if (acknowledgement.key !== previewKey) setAcknowledgement({ key: previewKey, checked: false });
-  const acknowledged = acknowledgement.key === previewKey && acknowledgement.checked;
-  const ready = preview && !refreshing && !error && data && (availabilityOptional || data.organizerFits || acknowledged);
-  const shownPreview = useRef(preview);
-  if (data && !refreshing) shownPreview.current = preview;
-  const shown = shownPreview.current;
-  const end = shown && new Date(Date.parse(shown.start) + shown.durationMinutes * 60_000).toISOString();
-  return <>
-    {preview && !error && !data && refreshing && <Loading />}
-    {error && <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>}
-    {data && !error && <div className="panel" role="status">
-      {shown && end && <p className="hint mb-2">{meetupDate(shown.start, shown.planningTimeZone)} · {
-        meetupHours(shown.start, end, shown.planningTimeZone)
-      }</p>}
-      <p className="font-semibold">{data.count} of {data.total} available for the full {durationLabel(shown?.durationMinutes ?? duration)}</p>
-      <p className="hint mt-1">{data.organizerFits ? 'Fits your saved availability.'
-        : 'Your saved availability doesn’t cover the full meetup.'}</p>
-      {data.impact && <ScheduleChanges impact={data.impact} />}
-    </div>}
-    {data && !error && !availabilityOptional && !data.organizerFits && <label className="flex items-start gap-2">
-      <input type="checkbox" className="mt-1" checked={acknowledged} disabled={action.pending || refreshing}
-        onChange={event => setAcknowledgement({ key: previewKey, checked: event.target.checked })} />
-      <span>I’m available for this meetup. Keep my saved free time as is.</span>
-    </label>}
-    <Button className="w-full" disabled={!ready || action.pending} pending={Boolean(data && !error && refreshing) || proposing} onClick={() => {
-      if (ready) onPropose({ start: preview.start, ...(!availabilityOptional && !data.organizerFits && { acknowledgeAvailability: true }) });
-    }}>Propose this time</Button>
-  </>;
 }
 
 function ScheduleChanges({ impact }: { impact: ScheduleImpact }) {
@@ -1809,47 +2033,4 @@ function ScheduleChanges({ impact }: { impact: ScheduleImpact }) {
       {impact.replyAgain} {impact.replyAgain === 1 ? 'person' : 'people'}
     </strong> will need to reply in total</p>
   </div>;
-}
-
-function NearbySuggestions({ path, api, body, action, onPropose, proposedStart, pendingStart }: SuggestionActions & {
-  path: string; api: ApiRequest; body: OptionsBody; proposedStart?: string | null;
-}) {
-  const { data, error, refresh, refreshing } = useTimeOptions<{ suggestions: MeetupSuggestion[]; total: number }>(path, api, { ...body, nearby: true });
-  const shownProposedStart = useRef(proposedStart);
-  if (!refreshing) shownProposedStart.current = proposedStart;
-  const suggestions = data?.suggestions.filter(suggestion => suggestion.start !== shownProposedStart.current) ?? [];
-  const heading = useId();
-  return <section className="results mt-5" aria-labelledby={heading} aria-busy={refreshing || undefined}>
-    <div className="section-heading relative pr-6"><h2 id={heading}>Nearby Dates</h2>
-      {data && !error && refreshing && <Spinner className="absolute inset-y-0 right-0 my-auto" />}
-      <span className="hint">Up to 3 days before or after</span></div>
-    {error && <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>}
-    {!data && !error && <Loading />}
-    {data && !error && (suggestions.length
-      ? <Suggestions suggestions={suggestions} total={data.total} planningTimeZone={body.planningTimeZone} action={action} onPropose={onPropose} pendingStart={pendingStart} refreshing={refreshing} />
-      : <p className="note" role="status">{shownProposedStart.current ? 'No other nearby times fit your saved availability for the full meetup.'
-        : 'No nearby times fit your saved availability for the full meetup.'}</p>)}
-  </section>;
-}
-
-function Suggestions({ suggestions, total, planningTimeZone, action, onPropose, pendingStart, refreshing }: SuggestionActions & { suggestions: MeetupSuggestion[]; total: number; planningTimeZone: string }) {
-  return <div className="grid gap-2.5">{suggestions.map((suggestion, index) =>
-    <Suggestion key={suggestion.start} suggestion={suggestion} first={index === 0}
-      total={total} planningTimeZone={planningTimeZone} action={action} onPropose={onPropose} pendingStart={pendingStart} refreshing={refreshing} />)}</div>;
-}
-
-function Suggestion({ suggestion, total, first, planningTimeZone, onPropose, action, pendingStart, refreshing }: SuggestionActions & { suggestion: MeetupSuggestion; total: number; first: boolean; planningTimeZone: string }) {
-  return <article className={`panel suggestion ${first ? 'best-suggestion' : ''}`}>
-    {first && <p className="eyebrow col-span-full mb-0">Best overlap</p>}
-    <div><h3>{meetupDate(suggestion.start)}</h3>
-      <p className="hint mt-1">{meetupHours(suggestion.start, suggestion.end, undefined, { planningTimeZone })}</p></div>
-    <div className="text-right"><strong className="block text-lg leading-none">{suggestion.count}/{total}</strong>
-      <span className="hint mt-1 block">free then</span></div>
-    {suggestion.impact && <ScheduleChanges impact={suggestion.impact} />}
-    <div className="suggestion-actions">
-      <p className="hint">Includes your availability</p>
-      <Button variant="quiet" className="w-full" disabled={action.pending || refreshing}
-        pending={action.pending && pendingStart === suggestion.start} onClick={() => { if (!refreshing) onPropose(suggestion.start); }}>Propose this time</Button>
-    </div>
-  </article>;
 }
