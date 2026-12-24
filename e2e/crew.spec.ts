@@ -9160,7 +9160,7 @@ app('a newer release waits for unsaved edits and open dialogs, then refreshes th
   let changelog = releases.slice(-1);
   await page.route('**/api/changelog', route => route.fulfill({ json: changelog }));
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
-  const url = `${app.origin}/profile?from=update#details`;
+  const url = `${app.origin}/profile?from=update#about`;
   const update = page.getByRole('dialog', { name: 'A new version is available' });
   const initialCheck = page.waitForResponse('**/api/changelog', { timeout: 5_000 });
   await page.goto(url);
