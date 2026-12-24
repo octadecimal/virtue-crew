@@ -870,7 +870,7 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
           <div className={choice ? 'hidden' : 'contents'}>
             <TimeChooser api={api} path="/meetups/time-options" settings={settings} action={action} onPropose={review} seriesFrequency={frequency} />
           </div>
-          {frequency && choice && <SeriesReview title={`Review ${frequency} dates`}>
+          {frequency && choice && <SeriesReview title={`Review ${frequency === 'daily' ? 'Daily' : 'Weekly'} Dates`}>
             <p className="font-semibold">Every {frequency === 'daily' ? 'day' : new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: planningTimeZone })
               .format(new Date(choice.start))} at {seriesClock(choice.start, planningTimeZone)} · {planningTimeZone}</p>
             <p className="hint">{recurrence.endDate ? `Ends ${dateRange(recurrence.endDate, recurrence.endDate)}` : 'No end date'}</p>
@@ -887,7 +887,7 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
                 pending={action.pending || preview.refreshing} onClick={() => create(choice, duplicate)}>Propose {frequency} meetups</Button>
             </div>
           </SeriesReview>}
-          {!frequency && choice && <SeriesReview title="Review duplicate meetup">
+          {!frequency && choice && <SeriesReview title="Review Duplicate Meetup">
             <DuplicateAcknowledgment checked={duplicate} setChecked={setDuplicate} disabled={action.pending} />
             <div className="flex flex-wrap gap-2">
               <Button variant="quiet" disabled={action.pending} onClick={resetChoice}>Choose another time</Button>
@@ -1610,7 +1610,7 @@ function OrganizerTimeChooser({ meetup, path, api, action, refresh, onPropose, o
   const heading = useId();
   return <section className="results space-y-4" aria-labelledby={heading} data-release-editing={Boolean(currentStart) || undefined}>
     <div className="section-heading">
-      <h2 id={heading}>{meetup.confirmedStart ? 'Reschedule Meetup' : currentStart ? 'Replace the proposal' : 'Time together, found'}</h2>
+      <h2 id={heading}>{meetup.confirmedStart ? 'Reschedule Meetup' : currentStart ? 'Replace the Proposal' : 'Time together, found'}</h2>
       {onCancel && <Button variant="quiet" disabled={action.pending} onClick={onCancel}>Cancel</Button>}
     </div>
     {meetup.confirmedStart && <p className="hint">Proposing another time reopens the meetup for replies.</p>}
@@ -1652,7 +1652,7 @@ function SeriesRescheduleReview({ api, path, meetup, scope, choice, settings, ac
   const preview = useTimeOptions<SeriesPreview>(`${path}/series-preview`, api, {
     operation: 'reschedule', ...settings, ...choice, ...seriesFields(meetup, scope),
   });
-  return <SeriesReview title="Review date and reply changes">
+  return <SeriesReview title="Review Date and Reply Changes">
     {preview.data && <SeriesDates data={preview.data} zone={meetup.planningTimeZone} frequency={meetup.seriesFrequency} future={future} />}
     {preview.error && <SeriesPreviewError preview={preview} refreshMeetup={refresh} />}
     {future && <>

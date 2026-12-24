@@ -44,7 +44,7 @@ export function MeetupFeedback({ path, organizer, expected, proposalVersion }: {
   if (data.role === 'pending') return <p className="hint mt-5">Private feedback opens when the meetup ends.</p>;
   if (data.role === 'attendee') return <AttendeeSection path={`${path}/feedback`} organizer={organizer} initial={data} proposalVersion={proposalVersion} />;
   return <section className="panel mt-5" aria-labelledby="private-feedback-title">
-    <h2 id="private-feedback-title">Private feedback ({data.entries.length})</h2>
+    <h2 id="private-feedback-title">Private Feedback ({data.entries.length})</h2>
     <p className="subtitle mt-1">Each entry is visible only to you and its author.</p>
     {data.entries.length ? <ul className="mt-4 grid gap-3">
       {data.entries.map(entry => <li key={entry.authorId} className="min-w-0 rounded-xl border border-border bg-card p-4">
@@ -93,7 +93,7 @@ function AttendeeSection({ path, organizer, initial, proposalVersion }: { path: 
   const canSubmit = initial.canWrite && (entry !== null || attended) && Boolean(draft.workedWell.trim() || draft.couldImprove.trim());
   const showForm = initial.canWrite && (!entry || editing);
   return <section className="panel mt-5" aria-labelledby="private-feedback-title">
-    <h2 id="private-feedback-title" ref={heading} tabIndex={-1}>{entry ? 'Your private feedback' : 'Private feedback'}</h2>
+    <h2 id="private-feedback-title" ref={heading} tabIndex={-1}>{entry ? 'Your Private Feedback' : 'Private Feedback'}</h2>
     {entry ? <p className="subtitle mt-1">Shared with {organizer} as {entry.authorName}. Only you and {organizer} can read it in Virtue Crew.</p>
       : <p className="subtitle mt-1">Help {organizer} make the next meetup better.</p>}
     {initial.blocked && <p className="note mt-3">You can’t send or edit feedback while either of you has blocked the other.</p>}

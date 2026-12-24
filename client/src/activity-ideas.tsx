@@ -77,7 +77,7 @@ export function ActivityIdeaDetail() {
   const { data, error, refresh, refreshing } = useActivityIdea(id ?? null);
   return <>
     <Link to={activityIdeasPath + (data && data.state !== 'open' ? '?closed=1' : '')} className="back-link">← Activity Ideas</Link>
-    <Intro title="Activity idea" />
+    <Intro title="Activity Idea" />
     {error && <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>}
     {!data && !error && <Loading />}
     {data && <IdeaCard idea={data} refresh={refresh} disabled={refreshing || Boolean(error)} />}

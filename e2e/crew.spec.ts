@@ -1327,7 +1327,7 @@ app('completed meetup feedback is named, editable, removable and private', async
 
   await attendee.route(`${api}${path}/feedback`, route => route.fulfill({ json: { role: 'pending', retryAfterMs: 150 } }), { times: 1 });
   await attendee.goto(origin + path);
-  const form = attendee.getByRole('region', { name: 'Private feedback', exact: true });
+  const form = attendee.getByRole('region', { name: 'Private Feedback', exact: true });
   await expect(form.getByText('Shared with Jordan Host, the organizer')).toBeVisible();
   await expect(form.getByText(/Your name, Casey Attendee, will appear.*even if you hide your name/)).toBeVisible();
   const answer = form.getByRole('textbox', { name: 'What worked well?' });
@@ -1357,12 +1357,12 @@ app('completed meetup feedback is named, editable, removable and private', async
   await expect(attended).toBeChecked();
   await send.click();
 
-  const saved = attendee.getByRole('region', { name: 'Your private feedback' });
+  const saved = attendee.getByRole('region', { name: 'Your Private Feedback' });
   await expect(saved.getByText('A quiet spot to talk.', { exact: true })).toBeVisible();
   await expect(saved.getByRole('heading')).toBeFocused();
   await expect(attendee.getByRole('status').filter({ hasText: 'Private feedback sent.' })).toBeVisible();
   await page.goto(origin + path);
-  const inbox = page.getByRole('region', { name: 'Private feedback (1)' });
+  const inbox = page.getByRole('region', { name: 'Private Feedback (1)' });
   await expect(inbox.getByRole('heading', { name: 'Casey Attendee' })).toBeVisible();
   await expect(inbox.getByText('A quiet spot to talk.', { exact: true })).toBeVisible();
   await expect(inbox.getByRole('button')).toHaveCount(0);
@@ -1378,7 +1378,7 @@ app('completed meetup feedback is named, editable, removable and private', async
   await expect(await page.request.post(`${api}/meetups/${nextId}/confirm`, { data: { proposalVersion: 1 } })).toBeOK();
   app.completeMeetup(nextId);
   await page.goto(`${origin}/meetups/${nextId}`);
-  await expect(page.getByRole('region', { name: 'Private feedback (0)' }).getByText('No feedback yet.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Private Feedback (0)' }).getByText('No feedback yet.')).toBeVisible();
   await page.goto(origin + path);
   await expect(inbox.getByText('A quiet spot to talk.', { exact: true })).toBeVisible();
   await outsider.goto(origin + path);
@@ -1419,7 +1419,7 @@ app('completed meetup feedback is named, editable, removable and private', async
   await expect(answer).toHaveValue('');
   await expect(form.getByRole('textbox', { name: 'What could improve?' })).toHaveValue('');
   await page.reload();
-  await expect(page.getByRole('region', { name: 'Private feedback (0)' }).getByText('No feedback yet.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Private Feedback (0)' }).getByText('No feedback yet.')).toBeVisible();
 });
 
 app('member reminders stay available after configuration and are acknowledged once', async ({ page, app, appBrowser }) => {
@@ -10540,7 +10540,7 @@ app('daily dates materialize for advance replies, date-bound chat shares, and ex
   await page.getByRole('tab', { name: 'Choose a time' }).click();
   await page.getByLabel('Start time', { exact: true }).fill('09:00');
   await page.getByRole('button', { name: 'Propose this time' }).click();
-  const review = page.getByRole('region', { name: 'Review daily dates' });
+  const review = page.getByRole('region', { name: 'Review Daily Dates' });
   await expect(review.getByText(/Every day at 9 AM/)).toBeVisible();
   await expect(review.getByRole('listitem')).toHaveCount(3);
   await expect(review.getByText('5 dates are outside your saved availability.')).toBeVisible();
@@ -10662,7 +10662,7 @@ app('daily dates materialize for advance replies, date-bound chat shares, and ex
   }).format(photoStart);
   app.setMeetupStart(rowsAfterShare[2].id, photoStart);
   await page.goto(`${origin}/meetups/${rowsAfterShare[2].id}#meetup-photos`);
-  await expect(page.getByRole('region', { name: `Meetup photos · ${photoDate}` })).toBeVisible();
+  await expect(page.getByRole('region', { name: `Meetup Photos · ${photoDate}` })).toBeVisible();
 });
 
 app('weekly meetup preview, independent replies, scoped changes, and stopping the remaining dates', async ({ app, page, appBrowser }) => {
@@ -10684,7 +10684,7 @@ app('weekly meetup preview, independent replies, scoped changes, and stopping th
   await page.getByRole('tab', { name: 'Choose a time' }).click();
   await page.getByLabel('Start time', { exact: true }).fill('09:00');
   await page.getByRole('button', { name: 'Propose this time' }).click();
-  const review = page.getByRole('region', { name: 'Review weekly dates' });
+  const review = page.getByRole('region', { name: 'Review Weekly Dates' });
   await expect(review.getByText(/Every .* at 9 AM/)).toBeVisible();
   await expect(review.getByRole('listitem')).toHaveCount(3);
   const save = review.getByRole('button', { name: 'Propose weekly meetups' });
@@ -10753,12 +10753,12 @@ app('weekly meetup preview, independent replies, scoped changes, and stopping th
   await expect(page.getByRole('link', { name: /Weekly coffee/ })).toHaveCount(2);
   await page.goto(`${origin}/meetups/${second.id}`);
   await page.getByRole('button', { name: 'Propose another time' }).click();
-  const replacement = page.getByRole('region', { name: 'Replace the proposal' });
+  const replacement = page.getByRole('region', { name: 'Replace the Proposal' });
   await replacement.getByRole('radio', { name: 'This and following meetups' }).check();
   await replacement.getByRole('tab', { name: 'Choose a time' }).click();
   await replacement.getByLabel('Start time', { exact: true }).fill('10:00');
   await replacement.getByRole('button', { name: 'Propose this time' }).click();
-  const impact = replacement.getByRole('region', { name: 'Review date and reply changes' });
+  const impact = replacement.getByRole('region', { name: 'Review Date and Reply Changes' });
   await expect(impact.getByText('2 upcoming dates and future weekly meetups')).toBeVisible();
   await expect(impact.getByText(/0 Yes replies kept/)).toHaveCount(2);
   await impact.getByRole('checkbox', { name: /clock changes/ }).check();
@@ -11365,7 +11365,7 @@ app('meetup photos appear on an open detail page when the confirmed start arrive
   await expect(created).toBeOK();
   const { id } = await created.json();
   const detail = `${app.origin}/meetups/${id}`;
-  const gallery = page.getByRole('region', { name: 'Meetup photos' });
+  const gallery = page.getByRole('region', { name: 'Meetup Photos' });
   await page.goto(detail);
   await expect(page.getByRole('heading', { name: 'Photo start' })).toBeVisible();
   await expect(gallery).toHaveCount(0);
@@ -11396,7 +11396,7 @@ app('a meetup photo selected as browser focus returns is kept during gallery ref
   app.setMeetupStart(id, Date.now() - 60_000);
   const photos = `${app.origin}/api/meetups/${id}/photos`;
   await page.goto(`${app.origin}/meetups/${id}`);
-  const gallery = page.getByRole('region', { name: 'Meetup photos' });
+  const gallery = page.getByRole('region', { name: 'Meetup Photos' });
   await gallery.getByRole('button', { name: 'Add photo' }).click();
   const dialog = page.getByRole('dialog', { name: 'Add photos' });
   const choose = dialog.getByRole('button', { name: 'Choose photos' });
@@ -11449,14 +11449,14 @@ app('shared meetup photos require consent and support crew viewing, retries, rep
   await uploader.setViewportSize({ width: 390, height: 700 });
   await uploader.goto(detail);
   await expect(uploader.getByRole('heading', { name: 'Trail photos' })).toBeVisible();
-  await expect(uploader.getByRole('region', { name: 'Meetup photos' })).toHaveCount(0);
+  await expect(uploader.getByRole('region', { name: 'Meetup Photos' })).toHaveCount(0);
   await organizer.goto(detail);
   const enable = organizer.getByRole('button', { name: 'Enable photo sharing' });
   await expect(enable).toBeEnabled();
   await enable.click();
   await expect(organizer.locator('.save-toast')).toContainText('Photo sharing enabled.');
 
-  const gallery = uploader.getByRole('region', { name: 'Meetup photos' });
+  const gallery = uploader.getByRole('region', { name: 'Meetup Photos' });
   await expect(gallery.getByText('Crew-wide · Includes non-attendees and future members')).toBeVisible();
   const add = gallery.getByRole('button', { name: 'Add photo' });
   await add.click();
@@ -11527,7 +11527,7 @@ app('shared meetup photos require consent and support crew viewing, retries, rep
   await expect(gallery.getByText('Uploads closed')).toBeVisible();
   await expect(add).toHaveCount(0);
   await expect(trigger).toBeVisible();
-  const organizerGallery = organizer.getByRole('region', { name: 'Meetup photos' });
+  const organizerGallery = organizer.getByRole('region', { name: 'Meetup Photos' });
   const organizerPhotos = organizerGallery.getByRole('button', { name: /View photo/ });
   await expect(organizerPhotos).toHaveCount(2);
   await secondPhoto.click();
@@ -11583,7 +11583,7 @@ app('meetup photo uploads bound the queue and retry only failed files', async ({
     })).toBeOK();
   }
   await page.goto(path);
-  const gallery = page.getByRole('region', { name: 'Meetup photos' });
+  const gallery = page.getByRole('region', { name: 'Meetup Photos' });
   await gallery.getByRole('button', { name: 'Add photo' }).click();
   const fileInput = page.locator('dialog input[type=file]');
   await expect(fileInput).toHaveAttribute('multiple', '');
@@ -11649,7 +11649,7 @@ app('rescheduling during a meetup photo batch keeps failed files available to re
   app.setMeetupStart(id, Date.now() - 60_000);
   await expect(await page.request.patch(meetup, { data: { photosOpen: true } })).toBeOK();
   await page.goto(`${app.origin}/meetups/${id}`);
-  const gallery = page.getByRole('region', { name: 'Meetup photos' });
+  const gallery = page.getByRole('region', { name: 'Meetup Photos' });
   await gallery.getByRole('button', { name: 'Add photo' }).click();
   const upload = page.getByRole('dialog', { name: 'Add photos' });
   const bytes = await readFile(join(__dirname, '../client/public/icons/virtue-crew-starburst-32.png'));
@@ -11754,7 +11754,7 @@ app('a meetup photo shares to Crew and direct chat and follows source removal', 
   await expect(uploaded).toBeOK();
   const { id: photoId } = await uploaded.json();
   await page.goto(app.origin + path);
-  const gallery = page.getByRole('region', { name: 'Meetup photos' });
+  const gallery = page.getByRole('region', { name: 'Meetup Photos' });
   const share = gallery.getByRole('button', { name: 'Share to Chat' });
   const picker = page.getByRole('dialog', { name: 'Share to Chat' });
   await share.click();
@@ -11850,9 +11850,9 @@ app('a meetup photo shares to Crew and direct chat and follows source removal', 
   await expect(card(peer).getByText('Photo unavailable')).toBeVisible();
   await expect(card(peer).getByRole('img')).toHaveCount(0);
   await card(peer).getByRole('link', { name: 'View meetup photos' }).click();
-  const peerGallery = peer.getByRole('region', { name: 'Meetup photos' });
+  const peerGallery = peer.getByRole('region', { name: 'Meetup Photos' });
   await expect(peerGallery).toBeVisible();
-  await expect(peerGallery.getByRole('heading', { name: 'Meetup photos' })).toBeFocused();
+  await expect(peerGallery.getByRole('heading', { name: 'Meetup Photos' })).toBeFocused();
   await expect(await peer.request.post(app.origin + '/api' + path + '/photos', {
     data: { photo: bytes.toString('base64'), consent: true, clientId: 'before-account-deletion' },
   })).toBeOK();
@@ -11861,7 +11861,7 @@ app('a meetup photo shares to Crew and direct chat and follows source removal', 
   await expect(page.getByRole('dialog', { name: 'Photo viewer' })).toBeVisible();
   await expect(await peer.request.delete(app.origin + '/api/me', { data: { currentPassword: password } })).toBeOK();
   await expect(page.getByRole('dialog', { name: 'Photo viewer' })).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Meetup photos' }).getByRole('button', { name: /^View photo/ })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Meetup Photos' }).getByRole('button', { name: /^View photo/ })).toHaveCount(0);
 });
 
 app('removing the final closed-collection photo restores focus outside the hidden gallery', async ({ app, page, appBrowser }) => {
@@ -11887,7 +11887,7 @@ app('removing the final closed-collection photo restores focus outside the hidde
   await uploader.getByRole('button', { name: 'View photo 1 by Last Photo Owner' }).click();
   await uploader.getByRole('dialog', { name: 'Photo viewer' }).getByRole('button', { name: 'Remove photo' }).click();
   await uploader.getByRole('alertdialog', { name: 'Remove your photo?' }).getByRole('button', { name: 'Remove photo' }).click();
-  await expect(uploader.getByRole('region', { name: 'Meetup photos' })).toHaveCount(0);
+  await expect(uploader.getByRole('region', { name: 'Meetup Photos' })).toHaveCount(0);
   await expect(uploader.getByRole('link', { name: '← Meetups', exact: true })).toBeFocused();
 });
 
@@ -11905,7 +11905,7 @@ app('full meetup photo collections preserve the gallery and disable adding', asy
     })),
   } }));
   await page.goto(`${app.origin}/meetups/${id}`);
-  const gallery = page.getByRole('region', { name: 'Meetup photos' });
+  const gallery = page.getByRole('region', { name: 'Meetup Photos' });
   await expect(gallery.getByText('100 / 100', { exact: true })).toBeVisible();
   await expect(gallery.getByRole('button', { name: 'Add photo' })).toBeDisabled();
   await expect(gallery.getByText(/100-photo limit/)).toBeVisible();
@@ -13714,21 +13714,32 @@ app('one-time exceptions save independently, confirm deletion, and expire while 
   await expect(card.getByLabel('Start time', { exact: true })).toHaveValue('15:00');
 });
 
-app('Home relative times update while the page stays open', async ({ page, app }) => {
+app('Home relative times update while the page stays open and on resume', async ({ page, app }) => {
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.clock.install({ time: new Date('2026-12-05T09:00:00Z') });
+  let feed = [{
+    key: 'meetup-1', kind: 'meetup', createdAt: Date.parse('2026-12-05T08:59:50Z'),
+    href: '/meetups/1', title: 'Morning walk', detail: null,
+  }];
   await page.route('**/api/home', route => route.fulfill({ json: {
-    feed: [{
-      key: 'meetup-1', kind: 'meetup', createdAt: Date.parse('2026-12-05T08:59:50Z'),
-      href: '/meetups/1', title: 'Morning walk', detail: null,
-    }],
-    upcoming: [], invitation: null, comingUp: [], attention: [], reminders: [], awaitingReply: [], ideasGainingInterest: [],
+    feed, upcoming: [], invitation: null, comingUp: [], attention: [], reminders: [], awaitingReply: [], ideasGainingInterest: [],
   } }));
   await page.goto(app.origin);
-  const time = page.getByRole('region', { name: 'Around the Crew' }).locator('time');
-  await expect(time).toHaveText('Just now');
+  const times = page.getByRole('region', { name: 'Around the Crew' }).locator('time');
+  await expect(times).toHaveText(['Just now']);
   await page.clock.runFor(60_000);
-  await expect(time).toHaveText('1 min ago');
+  await expect(times).toHaveText(['1 min ago']);
+
+  feed = [
+    {
+      key: 'meetup-2', kind: 'meetup', createdAt: Date.parse('2026-12-05T10:30:00Z'),
+      href: '/meetups/2', title: 'Late morning coffee', detail: null,
+    },
+    ...feed,
+  ];
+  await page.clock.setFixedTime(new Date('2026-12-05T11:00:00Z'));
+  await page.evaluate(() => window.dispatchEvent(new Event('virtue-crew:android-resume')));
+  await expect(times).toHaveText(['30 min ago', '2 hr ago']);
 });
 
 app('device time zone appears only when it differs from the meetup planning zone', async ({ app, page, appBrowser }) => {
