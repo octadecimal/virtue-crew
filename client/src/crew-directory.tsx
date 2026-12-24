@@ -132,7 +132,7 @@ export function CrewDirectory() {
   );
 }
 
-function CrewRow({ person, viewerId, free }: { person: CrewMember; viewerId: number; free?: boolean }) {
+export function CrewRow({ person, viewerId, free }: { person: CrewMember; viewerId: number; free?: boolean }) {
   const own = person.id === viewerId;
   return (
     <li className="crew-member" data-member={person.id}>

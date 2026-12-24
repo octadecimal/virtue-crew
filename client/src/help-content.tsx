@@ -11,8 +11,10 @@ export const topics: { id: string; title: string; questions: [id: string, questi
   {
     id: 'getting-started', title: 'Getting Started', questions: [
       ['home', 'What can I do from Home?', <>
-        Open <HelpLink to="/">Home</HelpLink> from the navigation, or select the Virtue Crew logo. You’ll find your next meetup or an invitation,
-        recent crew activity, and shortcuts to post a quick invite, plan a meetup, or open Chat. Upcoming meetups, reminders, and unread messages appear when there’s something to show.
+        Open <HelpLink to="/">Home</HelpLink> from the navigation, or select the Virtue Crew logo. The first card shows what matters most: a meetup you said Yes or Maybe to
+        that is under way or starts within 24 hours, otherwise the soonest one that needs your reply, then the soonest one you’re going to, then one still finding a time. You can reply with
+        Yes, Maybe, or No right there. Below it are shortcuts to post a quick invite, plan a meetup, or <strong>Call Someone</strong> who’s free now, followed by <strong>Your Meetups</strong>,
+        private reminders, and recent crew activity. On a wide screen, members available to call are listed beside your meetups.
       </>],
       ['update-profile', 'How do I update my profile?', <>
         Select your photo at the top to open <HelpLink to="/profile">your Profile</HelpLink>, then choose <HelpLink to="/profile#about">About You</HelpLink>. You can change your display name,

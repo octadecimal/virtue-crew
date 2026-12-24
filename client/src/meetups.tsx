@@ -49,7 +49,7 @@ export type MeetupSummary = {
   seriesOrdinal?: number;
   seriesAdjusted?: boolean;
 };
-type ProjectedMeetup = Omit<MeetupSummary, 'id' | 'seriesId' | 'seriesOrdinal' | 'proposedStart' | 'rsvp'> & {
+export type ProjectedMeetup = Omit<MeetupSummary, 'id' | 'seriesId' | 'seriesOrdinal' | 'proposedStart' | 'rsvp'> & {
   id: null; seriesId: number; seriesOrdinal: number; proposedStart: string; rsvp: null; description?: string | null;
 };
 
@@ -518,9 +518,9 @@ async function materializeDate(api: ApiRequest, meetup: ProjectedMeetup, answer?
   return id;
 }
 
-function ProjectedDateRow({ meetup, resource, memberId, now, onMaterialized }: {
+export function ProjectedDateRow({ meetup, resource, memberId, now, onMaterialized, replies = true }: {
   meetup: ProjectedMeetup; resource: MeetupResource; memberId: number; now: number;
-  onMaterialized?: (meetupId: number, answer: Rsvp) => void;
+  onMaterialized?: (meetupId: number, answer: Rsvp) => void; replies?: boolean;
 }) {
   return <li className="meetup-row">
     <Link className="meetup-link" to={`${seriesPath(meetup.seriesId)}&date=${meetup.seriesOrdinal}`}>
@@ -532,7 +532,7 @@ function ProjectedDateRow({ meetup, resource, memberId, now, onMaterialized }: {
       </span>
       <MeetupStatusChip meetup={meetup} now={now} viewerId={memberId} />
     </Link>
-    {canReplyToMeetup(meetup, now) && <div className="meetup-row-reply">
+    {replies && canReplyToMeetup(meetup, now) && <div className="meetup-row-reply">
       <ScheduleFit fits={meetup.proposalFitsSchedule} />
       <RsvpControls meetup={meetup} resource={resource} viewerId={memberId} compact onMaterialized={onMaterialized} />
     </div>}

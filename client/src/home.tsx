@@ -1,15 +1,14 @@
-import { CalendarDays, CalendarPlus, CalendarX, ChevronDown, ChevronRight, CircleCheck, Clock, Lightbulb, Megaphone, MessageCircle, Sparkles, UserRoundPlus, UsersRound } from 'lucide-react';
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { CalendarDays, CalendarPlus, CalendarX, ChevronDown, ChevronRight, CircleCheck, Clock, Lightbulb, Megaphone, Phone, Sparkles, UserRoundPlus, UsersRound } from 'lucide-react';
+import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
-import type { HomeDashboard, HomeMeetup, HomeMeetupChange } from '../../server/src/home-types';
+import type { HomeDashboard, HomeMeetupChange } from '../../server/src/home-types';
 import { activityIdeasPath } from './activity-ideas';
 import { dailyTip, homeTipDate } from './daily-tips';
 import { TipContent } from './daily-tip-content';
 import { useResource } from './api';
 import type { AppContext } from './app-types';
-import { unreadLabel } from './chat';
 import { myRemindersPath } from './connection-reminders';
-import { JoinVideoCall } from './meetup-format';
+import { FreeToCall, HomeCard, otherMeetups, useCrewRefresh, useHomeCard, YourMeetups } from './home-meetups';
 import { useMeetupEvents } from './meetups';
 import { LegalFooter } from './legal-footer';
 import { isAndroid, nativeResume } from './native';
@@ -28,23 +27,16 @@ const activityLabels = {
 const quickActions = [
   { path: '/meetups/anyone-free/new', label: 'Anyone Free?', Icon: UsersRound },
   { path: '/meetups/new', label: 'Plan a Meetup', Icon: CalendarPlus },
-  { path: '/chat', label: 'Open chat', Icon: MessageCircle },
+  { path: '/crew?show=available', label: 'Call Someone', Icon: Phone },
 ];
 
 const itemLink = 'text-link font-semibold decoration-transparent hover:decoration-current focus-visible:decoration-current';
 const cardLink = `${itemLink} block min-h-[44px] py-2.5 text-base leading-snug [overflow-wrap:anywhere]`;
-const desktopLayout = window.matchMedia('(min-width: 760px)');
+const desktopLayout = window.matchMedia('(min-width: 1024px)');
 
 function subscribeToLayout(update: () => void) {
   desktopLayout.addEventListener('change', update);
   return () => desktopLayout.removeEventListener('change', update);
-}
-
-function MeetupTime({ meetup }: { meetup: HomeMeetup }) {
-  if (meetup.start === null) return <>{dateRange(meetup.startDate, meetup.endDate)} · Time to come</>;
-  return <>{!meetup.confirmed && 'Proposed · '}<time dateTime={new Date(meetup.start).toISOString()}>
-    {meetupDateTime(meetup.start, { planningTimeZone: meetup.planningTimeZone })}
-  </time></>;
 }
 
 const changeLabels = { time: 'Time', dates: 'Date range', location: 'Location', format: 'Format', duration: 'Duration' };
@@ -122,22 +114,13 @@ function ActivityRow({ item }: { item: HomeDashboard['attention'][number] }) {
   </Link></li>;
 }
 
-function MeetupRows({ meetups }: { meetups: HomeMeetup[] }) {
-  return <ul className="divide-y divide-border/60">{meetups.map(meetup => <li key={meetup.id}>
-    <Link to={`/meetups/${meetup.id}`} className={`${cardLink} flex items-center justify-between gap-2`}>
-      <span className="min-w-0">{meetup.title}<span className="hint mt-0.5 block font-normal"><MeetupTime meetup={meetup} /></span></span>
-      <ChevronRight size={16} className="shrink-0 text-muted" aria-hidden="true" />
-    </Link>
-  </li>)}</ul>;
-}
-
 function HomeDisclosure({ id, title, desktop, children }: { id: string; title: string; desktop: boolean; children: ReactNode }) {
   return <section aria-labelledby={id}>
     <details open={desktop} className="group">
       <summary className="flex min-h-[44px] cursor-pointer list-none items-center [&::-webkit-details-marker]:hidden">
-        <h3 id={id} className="flex w-full items-center justify-between gap-2">
+        <h2 id={id} className="flex w-full items-center justify-between gap-2">
           {title}<ChevronDown size={16} className="shrink-0 text-muted group-open:rotate-180" aria-hidden="true" />
-        </h3>
+        </h2>
       </summary>
       {children}
     </details>
@@ -145,7 +128,7 @@ function HomeDisclosure({ id, title, desktop, children }: { id: string; title: s
 }
 
 export function Home() {
-  const { api, chat, member } = useOutletContext<AppContext>();
+  const { api, chat, crew, member } = useOutletContext<AppContext>();
   const [tipDate, setTipDate] = useState(() => homeTipDate(new Date()));
   useEffect(() => {
     const update = () => setTipDate(homeTipDate(new Date()));
@@ -154,23 +137,30 @@ export function Home() {
     return () => { window.clearInterval(timer); window.removeEventListener('focus', update); };
   }, []);
   const tip = dailyTip(tipDate);
-  const { data, error, refresh, refreshing } = useResource<HomeDashboard>('/home', chat.chatApi);
+  const { data, error, refresh: refreshHome, refreshing } = useResource<HomeDashboard>('/home', chat.chatApi);
   const desktop = useSyncExternalStore(subscribeToLayout, () => desktopLayout.matches);
-  const next = data?.upcoming[0] ?? data?.invitation;
-  const callStart = next?.meetupType === 'virtual' && next.confirmed === 1 && next.hasVideoCall === 1 ? next.start : null;
-  const callEnd = next && callStart !== null ? callStart + next.durationMinutes * 60_000 : 0;
+  const card = useHomeCard(data, api);
+  const refreshCard = card.detail.refresh;
+  // The kept card refreshes whenever Home does.
+  const refresh = useCallback(() => { refreshHome(); refreshCard(); }, [refreshHome, refreshCard]);
+  const cardRow = card.row;
+  useCrewRefresh(crew.refresh);
   useMeetupEvents(refresh, member.id);
   useEffect(refresh, [chat.historyRevision, refresh]);
   useEffect(() => {
     if (!data) return;
     const now = Date.now();
-    const deadlines = [...data.comingUp, ...data.awaitingReply].map(meetup => meetup.start ?? 0)
-      .concat(callEnd, data.ideasGainingInterest.map(idea => idea.expiresAt));
+    // Meetups start, end, and come within a day; the server then picks again.
+    const deadlines = [...(data.featured ? [data.featured.meetup] : []), ...data.yourMeetups, ...(cardRow ? [cardRow] : [])]
+      .flatMap(meetup => {
+        const start = Date.parse(meetup.confirmedStart ?? meetup.proposedStart ?? '');
+        return [start - 86_400_000, start, start + meetup.durationMinutes * 60_000];
+      }).concat(data.ideasGainingInterest.map(idea => idea.expiresAt));
     const nextDeadline = Math.min(...deadlines.filter(time => time > now));
     if (!Number.isFinite(nextDeadline)) return;
     const timer = window.setTimeout(refresh, Math.min(nextDeadline - now, 2_147_483_647));
     return () => window.clearTimeout(timer);
-  }, [callEnd, data, refresh]);
+  }, [cardRow, data, refresh]);
   useEffect(() => {
     const events = ['activity-ideas', 'attendance', 'boundaries', 'announcements', 'quick-invites', 'change', 'message', 'reconnect'];
     for (const event of events) chat.updates.addEventListener(event, refresh);
@@ -182,10 +172,10 @@ export function Home() {
       if (isAndroid) window.removeEventListener(nativeResume, refresh);
     };
   }, [chat.updates, refresh]);
-  const awaitingReply = data?.awaitingReply ?? [];
-  const comingUp = data?.comingUp ?? [];
   const ideas = data?.ideasGainingInterest ?? [];
-  const unread = chat.unreadCount ?? 0;
+  const free = crew.error ? 0 : crew.data?.filter(person => person.availableToChat && person.id !== member.id && !person.blocked).length ?? 0;
+  const others = data ? otherMeetups(data, cardRow) : undefined;
+  const resource = { refresh, refreshing, error };
   const reminders = data?.reminders ?? [];
   const attention = data?.attention ?? [];
   const expandedKeys = new Set(attention.filter(item => item.changes?.length).map(item => item.key));
@@ -195,35 +185,18 @@ export function Home() {
   yesterday.setDate(today.getDate() - 1);
   const todayLabel = today.toDateString();
   const yesterdayLabel = yesterday.toDateString();
-  const forYou = (awaitingReply.length > 0 || comingUp.length > 0 || reminders.length > 0 || unread > 0) &&
-    <section className="min-w-0" aria-labelledby="home-for-you">
-      <h2 id="home-for-you" className="mb-3">For You</h2>
-      <div className="panel divide-y divide-border/60 [&>section+section]:pt-3 [&>section:not(:last-child)]:pb-3">
-        {awaitingReply.length > 0 && <section aria-labelledby="home-replies">
-          <h3 id="home-replies" className="mb-1 flex items-center gap-2 text-primary">
-            <CircleCheck size={16} className="shrink-0" aria-hidden="true" /> Awaiting Your Reply
-          </h3>
-          <MeetupRows meetups={awaitingReply} />
-        </section>}
-        {comingUp.length > 0 && <HomeDisclosure id="home-coming-up" title="Coming Up" desktop={desktop}>
-          <MeetupRows meetups={comingUp.slice(0, 3)} />
-          {comingUp.length > 3 && <Link to="/meetups" className={`${cardLink} flex items-center gap-1 border-t border-border/60`}>
-            View all meetups <ChevronRight size={16} className="shrink-0" aria-hidden="true" />
-          </Link>}
-        </HomeDisclosure>}
-        {(reminders.length > 0 || unread > 0) && <HomeDisclosure id="home-reminders" title="Reminders & Chat" desktop={desktop}>
-          <ul className="divide-y divide-border/60">
-            {reminders.map(reminder => <li key={reminder.id}>
-              <Link to={myRemindersPath} className={cardLink}>
-                Connect with {reminder.displayName}
-                {reminder.note && <span className="hint mt-0.5 block font-normal">{reminder.note}</span>}
-              </Link>
-            </li>)}
-            {unread > 0 && <li><Link to="/chat" className={`${cardLink} flex items-center`}>{unreadLabel(unread)}</Link></li>}
-          </ul>
-        </HomeDisclosure>}
-      </div>
-    </section>;
+  const remindersCard = reminders.length > 0 && <div className="panel">
+    <HomeDisclosure id="home-reminders" title="Private Reminders" desktop={desktop}>
+      <ul className="divide-y divide-border/60">
+        {reminders.map(reminder => <li key={reminder.id}>
+          <Link to={myRemindersPath} className={cardLink}>
+            Connect with {reminder.displayName}
+            {reminder.note && <span className="hint mt-0.5 block font-normal">{reminder.note}</span>}
+          </Link>
+        </li>)}
+      </ul>
+    </HomeDisclosure>
+  </div>;
   const ideasCard = ideas.length > 0 && <section className="min-w-0" aria-labelledby="home-ideas">
     <h2 id="home-ideas" className="mb-3">Ideas Gaining Interest</h2>
     <div className="panel">
@@ -243,45 +216,32 @@ export function Home() {
     <Intro title="Home" summary="Good to see you. Here’s what’s happening around the crew." />
     {error && <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>}
     {!data && !error && <Loading />}
-    {data && <section className="panel detail-panel relative isolate mb-4 border-primary/25 bg-gradient-to-br from-primary/[0.06] to-card"
-      aria-labelledby="home-next-meetup">
-      <h2 id="home-next-meetup" className="flex items-center gap-2 text-xs font-semibold text-primary">
-        <CalendarDays size={16} aria-hidden="true" />
-        {data.upcoming.length || !next ? 'Your Next Meetup' : 'You’re invited'}
-      </h2>
-      {next ? <>
-        <div className="mt-3 flex items-center justify-between gap-3">
-          <div className="min-w-0 [overflow-wrap:anywhere]">
-            <h3 className="text-lg font-semibold leading-snug tracking-tight">
-              <Link to={`/meetups/${next.id}`} className="next-meetup-link" aria-label={`View Meetup: ${next.title}`}>{next.title}</Link>
-            </h3>
-            <p className="mt-1 text-sm"><MeetupTime meetup={next} /></p>
-            <p className="hint mt-1">{next.meetupType === 'virtual' ? 'Online'
-              : [next.meetingSpot, next.meetingAddress].filter(Boolean).join(' · ') || 'Location to be decided'}</p>
-          </div>
-          <ChevronRight size={17} className="shrink-0 text-primary" aria-hidden="true" />
+    <div className="grid items-start gap-6 min-[1024px]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6">
+        {data && <HomeCard card={card} next={others?.next} resource={resource} />}
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(5rem,1fr))] gap-3">
+          {quickActions.map(({ path, label, Icon }) => <Link key={path} to={path}
+            className="button quiet min-w-0 flex-col gap-1 rounded-xl border-border bg-card/60 px-1 hover:bg-secondary min-[561px]:flex-row min-[561px]:gap-2 min-[561px]:px-4">
+            <Icon size={18} aria-hidden="true" className="shrink-0 text-primary" />
+            <span className="min-w-0 text-center">
+              {label}
+              {Icon === Phone && free > 0 && <span className="block text-xs font-medium text-success">{free} free now</span>}
+            </span>
+          </Link>)}
         </div>
-        {callStart !== null && callEnd > Date.now() &&
-          <JoinVideoCall key={`${next.id}:${callStart}`} compact api={api} path={`/meetups/${next.id}`}
-            start={callStart} durationMinutes={next.durationMinutes} />}
-      </> : <p className="hint mt-2">No upcoming meetups yet. You can make the next plan.</p>}
-    </section>}
-    <div className="mb-8 grid grid-cols-[repeat(auto-fit,minmax(5rem,1fr))] gap-3">
-      {quickActions.map(({ path, label, Icon }) => <Link key={path} to={path}
-        className="button quiet min-w-0 flex-col gap-1 rounded-xl border-border bg-card/60 px-1 hover:bg-secondary min-[561px]:flex-row min-[561px]:gap-2 min-[561px]:px-4">
-        <Icon size={18} aria-hidden="true" className="text-primary" />
-        <span>{label}</span>
-      </Link>)}
-    </div>
-    <AnyoneFree />
-    {attention.length > 0 && <section className="mb-8" aria-labelledby="home-attention">
-      <h2 id="home-attention" className="mb-1">Updates to Your Meetups</h2>
-      <p className="hint mb-3">See recent confirmations, changes, and cancellations for meetups you organized or said yes to.</p>
-      <ul className="grid gap-2">{attention.map(item => <ActivityRow key={item.key} item={item} />)}</ul>
-    </section>}
-    <div className={`grid items-start gap-6 ${forYou || ideasCard ? 'min-[760px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : ''}`}>
-      {!desktop && forYou}
-      <section className="min-w-0" aria-labelledby="home-feed">
+        <div className="empty:hidden [&>*]:mb-0"><AnyoneFree /></div>
+        {attention.length > 0 && <section aria-labelledby="home-attention">
+          <h2 id="home-attention" className="mb-1">Updates to Your Meetups</h2>
+          <p className="hint mb-3">See recent confirmations, changes, and cancellations for meetups you organized or said yes to.</p>
+          <ul className="grid gap-2">{attention.map(item => <ActivityRow key={item.key} item={item} />)}</ul>
+        </section>}
+        {others && <YourMeetups rows={others.rows} resource={resource} />}
+        {remindersCard}
+        {desktop && ideasCard}
+      </div>
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6">
+        {desktop && <FreeToCall />}
+        <section className="min-w-0" aria-labelledby="home-feed">
         <h2 id="home-feed" className="mb-3">Around the Crew</h2>
         {feed.length > 0 && <ul className="grid gap-3">{feed.flatMap((item, index) => {
           const date = new Date(item.createdAt);
@@ -306,9 +266,7 @@ export function Home() {
         </div>}
         {!desktop && feed.length === 0 && ideasCard && <div className="mt-6">{ideasCard}</div>}
       </section>
-      {desktop && (forYou || ideasCard) && <aside className="grid min-w-0 gap-6" aria-label="Your plans and reminders">
-        {forYou}{ideasCard}
-      </aside>}
+      </div>
     </div>
     <section className="panel mt-8" aria-labelledby="home-tip">
       <h2 id="home-tip" className="flex items-center gap-2 text-sm text-primary"><Lightbulb size={17} aria-hidden="true" /> Today’s Crew Tip</h2>

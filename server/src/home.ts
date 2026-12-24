@@ -1,13 +1,16 @@
 import { Controller, Get, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import type { EntityManager } from 'typeorm';
-import { Accounts } from './auth';
+import { Accounts, type Member } from './auth';
 import { requireCurrentMember } from './chat';
 import { connectionReminders } from './connection-reminders';
 import { homeActivityWindow } from './home-meetup-changes';
-import type { HomeActivity, HomeDashboard, HomeMeetup, HomeMeetupChange } from './home-types';
+import { orderHomeMeetups } from './home-order';
+import type { HomeActivity, HomeDashboard, HomeMeetup, HomeMeetupChange, HomeMeetupRow } from './home-types';
 import { blockedPair } from './member-boundaries';
-import { legacyTimeZone, minute, utcDate, zonedDate, zonedTime } from './schedule';
+import type { MeetupSeries } from './meetup-series';
+import { meetupRows, seriesDateRows } from './meetups';
+import { day, legacyTimeZone, minute, utcDate, zonedDate, zonedTime } from './schedule';
 
 const visibleMembers = `WITH bounds(viewer, now, since) AS (VALUES (?, ?, ?)),
   visible AS (SELECT m.id, m.display_name, m.show_meetup_attendance, m.celebrate_sobriety_milestones, m.sobriety_date
@@ -53,6 +56,7 @@ async function homeFeed(db: EntityManager, bounds: number[]) {
     FROM chat_messages c JOIN visible author ON author.id = c.sender_id CROSS JOIN bounds b
     WHERE c.created_at BETWEEN b.since AND b.now AND c.member_low IS NULL AND c.member_high IS NULL AND c.deleted_at IS NULL
       AND (c.kind = 'member-joined' OR (c.kind = 'message' AND (c.announcement = 1 OR c.sobriety_milestone_day IS NOT NULL)))
+      AND NOT (c.kind = 'member-joined' AND c.sender_id = b.viewer)
       AND (c.sobriety_milestone_day IS NULL OR (author.celebrate_sobriety_milestones = 1 AND author.sobriety_date IS NOT NULL))
     UNION ALL
     SELECT 'meetup-' || m.id, CASE WHEN i.id IS NULL THEN 'meetup' ELSE 'idea-converted' END,
@@ -111,6 +115,29 @@ function homeMeetups(db: EntityManager, bounds: number[], today: string,
   scope === 'unanswered' ? [...bounds, today, invitationId] : [...bounds, today]);
 }
 
+// The first card and the meetups under it, as rows Meetups lists.
+async function homeCards(db: EntityManager, member: Member, now: number, timeZone: string) {
+  const visible = new Set((await db.query<{ id: number }[]>(`${visibleMembers} SELECT id FROM visible`,
+    [member.id, now, now])).map(row => row.id));
+  const rows: HomeMeetupRow[] = await meetupRows(db, member, { include: meetup => {
+    const start = meetup.confirmed_start ?? meetup.proposed_start;
+    // A day of slack covers every planning zone for a meetup with no time.
+    return visible.has(meetup.organizer_id) && (start === null
+      ? Date.parse(meetup.end_date) + 2 * day > now : start + meetup.duration_minutes * minute > now);
+  } });
+  // A series with no date ahead has its next one only among the dates that have no meetup yet.
+  const ahead = new Set(rows.filter(row => Date.parse(row.confirmedStart ?? row.proposedStart ?? '') > now)
+    .map(row => row.seriesId));
+  const series = await db.query<(MeetupSeries & { organizer_name: string })[]>(`
+    SELECT s.*, m.display_name AS organizer_name FROM meetup_series s JOIN members m ON m.id = s.organizer_id
+    WHERE m.active = 1`);
+  for (const one of series) {
+    if (!ahead.has(one.id) && visible.has(one.organizer_id)) rows.push(...await seriesDateRows(db, member, one, now));
+  }
+  const { featured, others } = orderHomeMeetups(rows, now, timeZone);
+  return { featured, yourMeetups: others.slice(0, 3) };
+}
+
 @Controller('home')
 export class HomeController {
   constructor(private readonly accounts: Accounts) {}
@@ -142,7 +169,7 @@ export class HomeController {
         AND EXISTS (SELECT 1 FROM home_meetup_change_recipients r WHERE r.change_id = c.id AND r.member_id = b.viewer)
         ORDER BY createdAt DESC, c.id DESC LIMIT 3`, bounds);
       const reminders = await connectionReminders(db, member.id, undefined, now);
-      return { feed, upcoming, invitation, awaitingReply, comingUp, ideasGainingInterest, reminders,
+      return { ...await homeCards(db, member, now, timeZone), feed, upcoming, invitation, awaitingReply, comingUp, ideasGainingInterest, reminders,
         attention: attention.map(({ changesJson, ...activity }) => changesJson === null ? activity
           : { ...activity, changes: JSON.parse(changesJson) as HomeMeetupChange[] }),
       };

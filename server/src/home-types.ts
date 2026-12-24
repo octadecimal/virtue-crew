@@ -1,4 +1,5 @@
 import type { MeetupType } from './meetup-limits';
+import type { HomeReason } from './home-order';
 
 type HomeChangeDates = { startDate: string; endDate: string };
 type HomeChangeTime = { start: number; status: 'confirmed' | 'proposed'; planningTimeZone?: string } | HomeChangeDates;
@@ -36,7 +37,22 @@ export type HomeMeetup = {
   hasVideoCall: number;
 };
 
+export type { HomeReason };
+
+// A row as `GET /meetups` returns it, or, for a series date that has no meetup yet, as the series dates do.
+export type HomeMeetupRow = {
+  id: number | null; title: string; startDate: string; endDate: string; durationMinutes: number; planningTimeZone: string;
+  organizerId: number; organizerName: string; confirmedStart: string | null; proposedStart: string | null;
+  meetingSpot: string | null; meetingAddress: string | null; meetupType: MeetupType; hasVideoCall: boolean;
+  proposalVersion: number; rsvp: 'yes' | 'maybe' | 'no' | null; proposalFitsSchedule: boolean | null;
+  freeTimeCounted?: boolean; rsvpTally?: { canMakeIt: number; maybe: number; cantMakeIt: number };
+  seriesId?: number; seriesOrdinal?: number | null; seriesFrequency?: 'daily' | 'weekly' | null; seriesAdjusted?: boolean;
+};
+
 export type HomeDashboard = {
+  // The first card, and up to three other meetups under it.
+  featured: { meetup: HomeMeetupRow; reason: HomeReason; replyNeeded: number } | null;
+  yourMeetups: HomeMeetupRow[];
   feed: HomeActivity[];
   upcoming: HomeMeetup[];
   invitation: HomeMeetup | null;
