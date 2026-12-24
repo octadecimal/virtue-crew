@@ -11124,7 +11124,8 @@ app('a meetup page answers when and where through no time, a proposal, a No, con
 
   // The organizer's time chooser fits a phone with text at 200%.
   await page.setViewportSize({ width: 320, height: 700 });
-  const large = await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+  // A wide font, as on Linux and Android, leaves the fields the least room.
+  const large = await page.addStyleTag({ content: 'html { font-size: 200% !important; } * { font-family: Verdana, "DejaVu Sans" !important; }' });
   await expect(page.getByRole('region', { name: 'Time together, found' }).getByLabel('Start time')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await large.evaluate(style => (style as HTMLStyleElement).remove());

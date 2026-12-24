@@ -1886,7 +1886,7 @@
   }
 
   .plan-offer {
-    @apply flex gap-3 rounded-xl border border-dashed border-border p-4;
+    @apply flex gap-3 break-words rounded-xl border border-dashed border-border p-4;
   }
 
   .schedule-impact-metric {

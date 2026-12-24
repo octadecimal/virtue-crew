@@ -1889,7 +1889,7 @@ function TimeChooser({ api, path, settings, action, pick, onPick, onSubmit, revi
   if (preview.data && !preview.refreshing) shownPreview.current = previewBody;
   const shown = shownPreview.current;
   const shownEnd = shown && new Date(Date.parse(shown.start) + shown.durationMinutes * 60_000).toISOString();
-  const timeFields = typed && <div className="grid min-w-0 gap-3" data-time-fields>
+  const timeFields = typed && <div className="grid grid-cols-1 min-w-0 gap-3" data-time-fields>
     {startDate !== endDate && <Field label="Start date" type="date" min={startDate} max={endDate}
       value={date} disabled={action.pending} onChange={event => type({ date: event.target.value })} />}
     <Field label="Start time" type="time" value={typed.time} disabled={action.pending}
@@ -1927,7 +1927,7 @@ function TimeChooser({ api, path, settings, action, pick, onPick, onSubmit, revi
   return <>
     <fieldset ref={question} className="min-w-0" tabIndex={-1} hidden={reviewing}>
       <legend className="mb-1.5 text-xs font-semibold">What time?</legend>
-      <div className="grid min-w-0 gap-3">
+      <div className="grid grid-cols-1 min-w-0 gap-3">
         <p className="note empty:sr-only" role="status">{cleared && 'The time you picked no longer applies. Pick a time again.'}</p>
         {!hasSettings ? <p className="hint">Choose a day and a length to see times.</p>
           : noFreeTime ? <>
