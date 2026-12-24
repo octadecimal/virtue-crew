@@ -7696,23 +7696,42 @@ app('a Crew hold ends with the use of a row and never offers a stale call', asyn
     await regrouped();
   }
 
-  await test.step('members added, removed, and renamed leave the row in use where it is', async () => {
+  await test.step('members added and renamed during a hold leave the row in use where it is', async () => {
     await message.focus();
     const before = await boundingBox(message);
     await crewPeer(context, zoe, origin, 'zoe', 'Aaron Zed', { free: true });
-    const { id: danaId } = await (await dana.request.get(`${origin}/api/me`)).json() as { id: number };
     await expect(await zoe.request.patch(`${origin}/api/me`, { data: { displayName: 'Zed Aaron' } })).toBeOK();
     await refresh();
     await expect(everyone.getByRole('listitem').last()).toContainText('Zed Aaron');
-    await expect(await page.request.patch(`${origin}/api/admin/members/${danaId}`, { data: { active: false } })).toBeOK();
-    await refresh();
-    await expect(main.getByRole('link', { name: 'Dana Brooks' })).toHaveCount(0);
     await expect(message).toBeFocused();
     expect(await boundingBox(message)).toEqual(before);
     await expect(main.getByRole('status')).toHaveText('');
     await message.blur();
-    await expect(free).toHaveText([/Zed Aaron/]);
+    await expect(free).toHaveText([/Dana Brooks/, /Zed Aaron/]);
     await expect(main.getByRole('status')).toHaveText('');
+  });
+
+  await test.step('a later match empties a stale search result without reading it out', async () => {
+    const search = main.getByRole('searchbox', { name: 'Search the Crew' });
+    await search.fill('quill');
+    await expect(main.getByRole('status')).toHaveText('No members match “quill”.');
+    await expect(await zoe.request.patch(`${origin}/api/me`, { data: { displayName: 'Quill Aaron' } })).toBeOK();
+    await refresh();
+    await expect(main.getByRole('listitem')).toHaveText([/Quill Aaron/]);
+    await expect(main.getByRole('status')).toHaveText('');
+    await search.clear();
+  });
+
+  await test.step('removing the member whose row has focus moves focus to the page and ends the hold', async () => {
+    const removed = freeList.getByRole('link', { name: 'Message Quill Aaron' });
+    await removed.focus();
+    await setFreeNow(dana, origin, false);
+    const { id } = await (await zoe.request.get(`${origin}/api/me`)).json() as { id: number };
+    await expect(await page.request.patch(`${origin}/api/admin/members/${id}`, { data: { active: false } })).toBeOK();
+    await refresh();
+    await expect(main).toBeFocused();
+    await expect(main.locator(`li[data-member="${id}"]`)).toHaveCount(0);
+    await expect(main.getByRole('heading', { name: 'Free to Call Now' })).toHaveCount(0);
   });
 
   await test.step('a member who blocks the viewer loses the row buttons, and the row still opens', async () => {
@@ -7729,6 +7748,113 @@ app('a Crew hold ends with the use of a row and never offers a stale call', asyn
   });
 });
 
+app('a Crew press holds until its click has had time to land, with any number of fingers', async ({ app, page, context, appBrowser }) => {
+  test.setTimeout(90_000);
+  const { origin } = app;
+  await page.clock.install();
+  // Keep the directory's refresh at hand, to run it inside the wait after a release.
+  await page.addInitScript(() => {
+    const interval = window.setInterval.bind(window);
+    const ticks: (() => void)[] = [];
+    Object.assign(window, {
+      crewTick: () => ticks.forEach(tick => tick()),
+      setInterval: (run: () => void, ms?: number) => {
+        if (ms === 30_000) ticks.push(run);
+        return interval(run, ms);
+      },
+    });
+  });
+  await page.goto(`${origin}/crew`);
+  await signIn(page, username);
+  await using dana = await appBrowser.newContext();
+  await using alex = await appBrowser.newContext();
+  await crewPeer(context, dana, origin, 'dana', 'Dana Brooks', { free: true });
+  await crewPeer(context, alex, origin, 'alex', 'Alex Kim');
+  await page.reload();
+
+  const main = page.getByRole('main');
+  const free = main.getByRole('list', { name: 'Free to Call Now' }).getByRole('listitem');
+  const row = main.getByRole('listitem').filter({ hasText: 'Alex Kim' });
+  const message = main.getByRole('link', { name: 'Message Alex Kim' });
+  async function refresh() {
+    const loaded = page.waitForResponse(`${origin}/api/crew`);
+    await page.evaluate(() => (window as unknown as { crewTick(): void }).crewTick());
+    await loaded;
+  }
+  async function swapWhileHeld() {
+    await setFreeNow(dana, origin, false);
+    await setFreeNow(alex, origin, true);
+    await refresh();
+    await expect(free).toHaveText([/Dana Brooks.*Not free right now/]);
+  }
+  async function reset() {
+    await setFreeNow(dana, origin, true);
+    await setFreeNow(alex, origin, false);
+    await refresh();
+    await page.clock.runFor(500);
+    await expect(free).toHaveText([/Dana Brooks/]);
+  }
+  await expect(free).toHaveText([/Dana Brooks/]);
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+
+  await test.step('a focus change and a refresh inside the wait leave the rows', async () => {
+    await row.dispatchEvent('touchstart');
+    await swapWhileHeld();
+    await row.dispatchEvent('touchend');
+    await message.focus();
+    await message.blur();
+    await page.clock.runFor(100);
+    await expect(free).toHaveText([/Dana Brooks/]);
+    await expect(await dana.request.patch(`${origin}/api/me`, { data: { displayName: 'Dana Fields' } })).toBeOK();
+    await refresh();
+    await expect(free).toHaveText([/Dana Fields/]);
+    await page.clock.runFor(500);
+    await expect(free).toHaveText([/Alex Kim/]);
+    await expect(await dana.request.patch(`${origin}/api/me`, { data: { displayName: 'Dana Brooks' } })).toBeOK();
+    await reset();
+  });
+
+  await test.step('a new press inside the wait starts over', async () => {
+    await row.dispatchEvent('touchstart');
+    await swapWhileHeld();
+    await row.dispatchEvent('touchend');
+    await page.clock.runFor(200);
+    await row.dispatchEvent('touchstart');
+    await page.clock.runFor(500);
+    await expect(free).toHaveText([/Dana Brooks/]);
+    await row.dispatchEvent('touchend');
+    await page.clock.runFor(500);
+    await expect(free).toHaveText([/Alex Kim/]);
+    await reset();
+  });
+
+  await test.step('a canceled press ends without the wait', async () => {
+    await row.dispatchEvent('touchstart');
+    await swapWhileHeld();
+    await row.dispatchEvent('touchcancel');
+    await page.clock.runFor(10);
+    await expect(free).toHaveText([/Alex Kim/]);
+    await reset();
+  });
+
+  await test.step('two fingers on one row end the press when the last one lifts', async () => {
+    const touch = (type: string, fingers: number[]) => row.evaluate((target, { type, fingers }) => {
+      target.dispatchEvent(new TouchEvent(type, {
+        bubbles: true, touches: fingers.map(identifier => new Touch({ identifier, target })),
+      }));
+    }, { type, fingers });
+    await touch('touchstart', [1]);
+    await touch('touchstart', [1, 2]);
+    await swapWhileHeld();
+    await touch('touchend', [2]);
+    await page.clock.runFor(500);
+    await expect(free).toHaveText([/Dana Brooks/]);
+    await touch('touchend', []);
+    await page.clock.runFor(500);
+    await expect(free).toHaveText([/Alex Kim/]);
+  });
+});
+
 app('the Crew search text clears its icon on wider screens', async ({ app, page }) => {
   await page.goto(`${app.origin}/crew`);
   await signIn(page, username);
@@ -7740,7 +7866,6 @@ app('the Crew search text clears its icon on wider screens', async ({ app, page 
       const text = input.getBoundingClientRect().left + parseFloat(getComputedStyle(input).paddingLeft) * input.currentCSSZoom;
       return text - icon.right;
     });
-    console.log("GAP", width, await search.evaluate(i => { const s = i.parentElement!.querySelector("svg")!; const a = s.getBoundingClientRect(), b = i.getBoundingClientRect(); return JSON.stringify([a.left, a.width, b.left, b.width, getComputedStyle(i).paddingLeft, i.currentCSSZoom, s.currentCSSZoom, getComputedStyle(s).left]); }));
     expect(gap).toBeGreaterThanOrEqual(8);
   }
 });

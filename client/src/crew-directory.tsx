@@ -10,7 +10,7 @@ import { Avatar, Button, Loading, RequestError } from './ui';
 const memberCount = (count: number) => `${count} ${count === 1 ? 'member' : 'members'}`;
 
 export function CrewDirectory() {
-  const { member, crew } = useOutletContext<AppContext>();
+  const { member, crew, focusContent } = useOutletContext<AppContext>();
   const { data, error, refresh } = crew;
   const [params, setParams] = useSearchParams();
   const onlyFree = params.get('show') === 'available';
@@ -27,9 +27,14 @@ export function CrewDirectory() {
 
   useLayoutEffect(() => {
     if (!data) return;
-    const inUse = held();
     const active = document.activeElement as HTMLElement | null;
-    const row = active && rowsElement.current?.contains(active) ? active.closest('li') : null;
+    let row = active && rowsElement.current?.contains(active) ? active.closest('li') : null;
+    // The focused row's member has left. Move focus to the page before the row goes, which also ends the hold.
+    if (row && !data.some(person => person.id === Number(row!.dataset.member))) {
+      focusContent();
+      row = null;
+    }
+    const inUse = held();
     focused.current = row ? { member: row.dataset.member!, control: active!.dataset.control! } : undefined;
     setPlacement(shown => placeCrew(data, member.id, inUse ? shown : undefined));
   }, [data, member.id, query, onlyFree, releases, held, rowsElement]);
@@ -45,13 +50,12 @@ export function CrewDirectory() {
   }, [placement, rowsElement]);
 
   const placed = placement?.ids.flatMap(id => placement.people.get(id) ?? []) ?? [];
-  const present = (person: CrewMember) => !placement!.left.has(person.id);
   const free = placed.filter(person => placement!.free.has(person.id));
   const freeShown = free.filter(person => matchesName(person.displayName, query));
   const restShown = onlyFree ? []
     : placed.filter(person => !placement!.free.has(person.id) && matchesName(person.displayName, query));
-  const shownCount = [...freeShown, ...restShown].filter(present).length;
-  const nobodyFree = Boolean(placement) && onlyFree && !free.some(present);
+  const shownCount = freeShown.length + restShown.length;
+  const nobodyFree = Boolean(placement) && onlyFree && free.length === 0;
   const emptyMessage = nobodyFree ? 'Nobody is free to call right now.'
     : placement && shownCount === 0 ? `No ${onlyFree ? 'free ' : ''}members match “${query.trim()}”.` : '';
 
@@ -60,9 +64,14 @@ export function CrewDirectory() {
   const announced = useRef(asked);
   const [announcement, setAnnouncement] = useState('');
   useEffect(() => {
-    if (announced.current === asked) return;
-    announced.current = asked;
-    setAnnouncement(emptyMessage || memberCount(shownCount));
+    const result = emptyMessage || memberCount(shownCount);
+    if (announced.current === asked) {
+      // A refresh changed the result: drop the old words, which reads out nothing.
+      setAnnouncement(said => said === result ? said : '');
+    } else {
+      announced.current = asked;
+      setAnnouncement(result);
+    }
   }, [placement]);
 
   function showOnlyFree(next: boolean) {
@@ -104,15 +113,13 @@ export function CrewDirectory() {
         {freeShown.length > 0 && <>
           <h2 className="crew-group crew-group-free" id="crew-free"><span className="dot" aria-hidden="true" />Free to Call Now</h2>
           <ul className="crew-list" aria-labelledby="crew-free">
-            {freeShown.map(person => <CrewRow key={person.id} person={person} viewerId={member.id} free
-              gone={!present(person)} />)}
+            {freeShown.map(person => <CrewRow key={person.id} person={person} viewerId={member.id} free />)}
           </ul>
         </>}
         {restShown.length > 0 && <>
           <h2 className="crew-group" id="crew-everyone">Everyone</h2>
           <ul className="crew-list" aria-labelledby="crew-everyone">
-            {restShown.map(person => <CrewRow key={person.id} person={person} viewerId={member.id}
-              gone={!present(person)} />)}
+            {restShown.map(person => <CrewRow key={person.id} person={person} viewerId={member.id} />)}
           </ul>
         </>}
       </div>
@@ -125,11 +132,10 @@ export function CrewDirectory() {
   );
 }
 
-// A row whose member left stays, unseen, so the rows in use do not move up.
-function CrewRow({ person, viewerId, free, gone }: { person: CrewMember; viewerId: number; free?: boolean; gone?: boolean }) {
+function CrewRow({ person, viewerId, free }: { person: CrewMember; viewerId: number; free?: boolean }) {
   const own = person.id === viewerId;
   return (
-    <li className={`crew-member${gone ? ' invisible' : ''}`} data-member={person.id}>
+    <li className="crew-member" data-member={person.id}>
       <span className="relative">
         <Avatar displayName={person.displayName} photoUrl={person.photoUrl} lazy />
         {free && person.availableToChat && <span className="crew-member-dot" aria-hidden="true" />}
