@@ -104,6 +104,7 @@ export const topics: { id: string; title: string; questions: [id: string, questi
       ['find-chat', 'Where are Crew Chat, Announcements, and direct messages?', <>
         <HelpLink to="/chat">Chat</HelpLink> contains Crew Chat, <HelpLink to="/chat/announcements">Announcements</HelpLink>, and your direct conversations.
         Crew Chat is for the group, and the Operator writes announcements. See <HelpLink to="/help#private-message">how to start a private conversation</HelpLink>.
+        Each message shows the time it was sent; point at that time to see the full date and when it was edited or deleted.
       </>],
       ['greet-chat', 'What can I say in Crew Chat?', <>
         Say hello in <HelpLink to="/chat">Crew Chat</HelpLink> and share an activity you’d enjoy doing with the crew.

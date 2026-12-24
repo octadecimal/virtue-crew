@@ -379,7 +379,7 @@ below the search.
 
 ### Slice 8: Chat
 
-- **Status:** in progress
+- **Status:** merged in #260
 - **Merge:** on green
 - **Depends on:** Slice 1
 
@@ -387,37 +387,14 @@ Picked for a build from merged Plan PR
 <https://github.com/octadecimal/virtue-crew/pull/255>
 (`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
-Mockup: [Chat](mockups/design-refresh/8.html)
+Chat lost its outer cards, the message box carries a hint that names the conversation, and messages from one person within five minutes share one name and photo. A message shows its sent time, with Edited or Deleted by and no second time, and the full dates on hover and for screen readers. All five chat reminders sit above the conversation and hide while typing on a short phone screen.
 
-**Outcome** Chat uses the full width, and the message box says what it is for.
+Rules:
 
-**Changes for members** Messages sit directly on the page instead of in a card
-inside a card. Times under messages are short.
-
-The slice covers:
-
-- The outer cards go. Conversations are a scrolling row on phones, with New
-  Message always in view, and stay a side list on desktop.
-- The empty message box reads "Message the crew", "Message Priya", or "Post an
-  announcement". It is a hint, not content: it never becomes part of a draft,
-  and the box keeps its accessible name.
-- A message shows only the time it was sent, because the divider gives the day.
-  "Edited" or "Deleted by Priya" follows without a time, since that can be a
-  later day. The full dates, including when it was edited or deleted, are
-  available on hover and to screen readers.
-- Messages from one person within five minutes share one name and photo. A new
-  day, the New Messages line, a system message, a reply, or a poll starts a new
-  group. Each message keeps its own actions and reactions.
-- All five chat reminders share one place above the conversation instead of
-  inside it: install, notifications, bio, sober date, and the press-and-hold
-  hint. The rule that hides them while the on-screen keyboard is open moves with
-  them.
-
-**Verify** Journeys for drafts, mentions, editing, replies, reactions, polls,
-photos, the New Messages line, and loading older messages, with the scroll
-position held. A message edited the next day keeps its sent time. No reminder
-shows while typing on a phone. Direct messages and announcements, which the
-review did not cover, at 390px and 1440px.
+- Grouping lives in `joinsPreviousGroup` in `client/src/chat-grouping.ts`; it depends only on author, send times and what sits between two rows, so edits and deletions never regroup messages (the server sends `startsGroup` on a removed reply or poll).
+- Put a chat reminder directly in `.chat-main`, outside `.chat-surface`, and add its selector to the rule that hides reminders while typing.
+- `.chat-surface` must not clip its overflow: the composer menu opens over the reminder on short screens.
+- Prepending history can remove the old first row's heading, so scroll anchoring for older pages holds that row's bottom edge.
 
 ### Slice 9: Notifications without the nagging
 

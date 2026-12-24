@@ -231,7 +231,7 @@
   }
 
   .contextual-reminder {
-    @apply grid grid-cols-[minmax(0,1fr)_44px] items-start gap-3 p-5;
+    @apply grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 p-5;
   }
 
   :is(.setup-reminder, .contextual-reminder) .button.icon {
@@ -277,12 +277,16 @@
     @apply col-span-1 col-start-1 row-start-2;
   }
 
-  .chat-surface > .contextual-reminder {
+  .chat-main > .contextual-reminder {
     @apply shrink-0 items-center gap-1 px-2 py-0 pl-3 text-xs;
   }
 
-  .chat-surface > .contextual-reminder > .button.icon {
+  .chat-main > .contextual-reminder > .button.icon {
     @apply size-[44px] min-h-[44px];
+  }
+
+  .chat-main > .chat-action-hint button, .chat-main > .contextual-reminder button.text-link {
+    @apply min-h-[44px] min-w-[44px];
   }
 
   #root:has(> .chat-page) {
@@ -310,7 +314,7 @@
   }
 
   .chat-conversations {
-    @apply flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overscroll-contain rounded-xl border border-border bg-card p-2;
+    @apply flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overscroll-contain border-r border-border p-1 pr-2;
   }
 
   .chat-conversations a {
@@ -428,8 +432,12 @@
     @apply mt-0 max-h-[25dvh] overflow-auto;
   }
 
+  .chat-main {
+    @apply flex min-h-0 min-w-0 flex-col gap-2;
+  }
+
   .chat-surface {
-    @apply relative flex min-h-0 flex-col gap-2 overflow-hidden p-3;
+    @apply relative flex min-h-0 min-w-0 flex-1 flex-col gap-2;
   }
 
   .chat-timeline {
@@ -597,6 +605,24 @@
     @apply self-end rounded-bl-xl rounded-br-sm bg-primary/15;
   }
 
+  .chat-message-grouped {
+    @apply -mt-1;
+  }
+
+  /* A grouped row has no name, so its actions share the sent time's line. The negative margins keep
+     that line's height, and the row's, the same as without them. */
+  .chat-message-footer {
+    @apply relative flex items-end gap-2;
+  }
+
+  .chat-message-footer > time {
+    @apply min-w-0;
+  }
+
+  .chat-message-footer > .chat-message-desktop-actions {
+    @apply -my-[7px] -mr-1;
+  }
+
   .chat-join-notice {
     @apply max-w-[90%] self-center rounded-full bg-secondary px-3 py-1 text-center text-xs text-muted;
     overflow-wrap: anywhere;
@@ -683,11 +709,12 @@
   .chat-message-desktop-actions {
     @apply ml-auto flex shrink-0 gap-0.5 rounded-lg border border-border/60 bg-card/70 p-0.5 opacity-0;
     zoom: calc(1 / var(--shell-zoom, 1));
+    @apply pointer-events-none;
   }
 
   .chat-message:hover .chat-message-desktop-actions,
   .chat-message:focus-within .chat-message-desktop-actions {
-    @apply opacity-100;
+    @apply pointer-events-auto opacity-100;
   }
 
   .chat-message-desktop-actions .button {
@@ -817,6 +844,10 @@
       @apply not-sr-only size-[44px] shrink-0 p-0;
     }
 
+    .chat-message-footer > .button.chat-message-more:not([hidden]):focus-visible {
+      @apply absolute -bottom-2 right-0 h-[1.875rem] min-h-0;
+    }
+
     .chat-reaction-options {
       @apply justify-between;
     }
@@ -830,7 +861,7 @@
     }
 
     .chat-action-hint {
-      @apply flex flex-wrap items-center justify-between gap-x-2 text-xs text-muted;
+      @apply flex shrink-0 flex-wrap items-center justify-between gap-x-2 px-1 text-xs text-muted;
     }
   }
 
@@ -856,11 +887,11 @@
   }
 
   .chat-composer-menu {
-    @apply absolute bottom-full left-0 z-[3] mb-1 grid min-w-max gap-1 rounded-lg border border-border bg-card p-1 shadow-lg;
+    @apply absolute bottom-full left-0 z-[3] mb-1 grid w-max max-w-[calc(100vw-32px)] gap-1 rounded-lg border border-border bg-card p-1 shadow-lg;
   }
 
   .chat-composer-menu .button {
-    @apply justify-start border-transparent;
+    @apply justify-start whitespace-normal border-transparent text-left;
   }
 
   .chat-poll-form fieldset {
@@ -953,10 +984,18 @@
   }
 
   .control.chat-editor {
-    @apply max-h-[160px] overflow-y-auto whitespace-pre-wrap;
+    @apply relative max-h-[160px] overflow-y-auto whitespace-pre-wrap;
     padding-block: 9px;
-    line-height: 22px;
+    line-height: 1.375;
     overflow-wrap: anywhere;
+  }
+
+  /* Drawn out of flow, so the hint moves neither the caret nor the box. Hidden while an IME composes. */
+  .chat-editor[data-empty]:not([data-release-editing])::before {
+    content: attr(data-placeholder);
+    /* The empty alternative keeps the drawn hint from being read as message text. */
+    content: attr(data-placeholder) / '';
+    @apply pointer-events-none absolute block max-w-[calc(100%-1.5rem)] truncate text-muted;
   }
 
   .chat-mention {
@@ -2151,7 +2190,7 @@
   .button.icon:not(.rsvp-option),
   :is(.setup-reminder, .contextual-reminder, .weekly-row, .window-row) .button.icon,
   .meetup-reminders > :is(.contextual-reminder, .setup-reminder) > .button.icon,
-  .chat-surface > .contextual-reminder > .button.icon,
+  .chat-main > .contextual-reminder > .button.icon,
   .changelog-close,
   .button:is([class~="size-11"], [class~="w-11"], [class~="!min-w-11"]):not(.rsvp-option) {
     width: 58px;
@@ -2350,7 +2389,7 @@
   }
 
   @container chat-viewport (max-height: 22rem) {
-    .chat-page:has(.chat-editor:focus) .chat-surface > .contextual-reminder,
+    .chat-page:has(.chat-editor:focus) .chat-main > :is(.contextual-reminder, .chat-action-hint),
     .chat-page:has(.chat-editor:focus) + .mobile-tabbar {
       display: none;
     }
@@ -2382,11 +2421,11 @@
   }
 
   .chat-conversation-strip {
-    @apply flex-row items-center gap-1 rounded-xl border border-border bg-card p-1;
+    @apply flex-row items-center gap-1 border-b border-border pb-1;
   }
 
   .chat-conversations {
-    @apply min-w-0 flex-row overflow-x-auto overflow-y-hidden rounded-none border-0 bg-transparent p-0;
+    @apply min-w-0 flex-row overflow-x-auto overflow-y-hidden border-0 p-0;
   }
 
   .chat-conversation-strip .chat-new-message {
