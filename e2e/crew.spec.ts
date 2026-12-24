@@ -128,7 +128,9 @@ async function checkMeetupReminder(card: Locator, dismiss: Locator, content?: Lo
   }, { dismiss: dismissElement, content: contentElement });
   expect(Math.abs(box.y + box.height / 2 - button.y - button.height / 2)).toBeLessThan(1);
   expect(box.x + box.width - button.x - button.width).toBeLessThan(7 * button.width / 44);
-  expect(size).toEqual({ width: '44px', height: '44px' });
+  const expectedCssSize = (card.page().viewportSize()?.width ?? 1280) >= 760 ? 58 : 44;
+  expect(parseFloat(size.width)).toBeCloseTo(expectedCssSize, 1);
+  expect(parseFloat(size.height)).toBeCloseTo(expectedCssSize, 1);
   if (text) expect(Math.abs(text.y + text.height / 2 - button.y - button.height / 2)).toBeLessThan(1);
 }
 
@@ -820,7 +822,7 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
     }
     expect(first.height).toBeGreaterThanOrEqual(44);
     expect(first.x).toBeCloseTo(content.x);
-    expect(last.x + last.width).toBeCloseTo(content.x + content.width);
+    expect(last.x + last.width).toBeCloseTo(content.x + content.width, 1);
   }
 
   await expectHomeNavigation();
@@ -836,6 +838,7 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
   await expect(nav.getByRole('link', { name: 'Meetups', exact: true })).toHaveAttribute('aria-current', 'page');
   await page.getByRole('link', { name: '← Meetups' }).click();
   await expect(page).toHaveURL(`${origin}/meetups`);
+  await expect(page.locator('main')).toBeFocused();
   await brand.press('Enter');
   await expect(page).toHaveURL(`${origin}/`);
   await expectHomeNavigation();
@@ -1827,7 +1830,7 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     const editor = member.getByRole('textbox', { name: 'Message', exact: true });
     for (const viewport of [{ width: 320, height: 520 }, { width: 1280, height: 800 }, { width: 900, height: 400 }]) {
       await member.setViewportSize(viewport);
-      expect(await shellZoom()).toBe(viewport.width >= 760 ? 1.5 : 1);
+      expect(await shellZoom()).toBeCloseTo(viewport.width >= 760 ? 1.15 : 1, 2);
       await expect(async () => {
         expect(await history.evaluate(timeline => ({
           historyScrolls: timeline.scrollHeight > timeline.clientHeight,
@@ -1937,10 +1940,10 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     await expect(member).toHaveURL(`${app.origin}/chat/dm/${author.id}`);
     await expect(history.getByText('Private reply', { exact: true })).toBeVisible();
     await member.setViewportSize({ width: 1280, height: 800 });
-    expect(await shellZoom()).toBe(1.5);
+    expect(await shellZoom()).toBeCloseTo(1.15, 2);
     await memberNav.getByRole('link', { name: 'Meetups', exact: true }).click();
     await expect(member.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
-    expect(await shellZoom()).toBe(1.5);
+    expect(await shellZoom()).toBeCloseTo(1.15, 2);
   } finally {
     await Promise.all([adminDevice.close(), memberDevice.close()]);
   }
@@ -2971,6 +2974,9 @@ for (const touch of [false, true]) {
       await expect(editor).not.toBeFocused();
       await chat.getByRole('navigation', { name: 'Conversations' }).getByRole('link', { name: 'Announcements', exact: true }).click();
       await expect(chat).toHaveURL(`${origin}/chat/announcements`);
+      await expect(editor).toHaveCount(0);
+      await chat.getByRole('navigation', { name: 'Conversations' }).getByRole('link', { name: 'Crew Chat', exact: true }).click();
+      await expect(chat).toHaveURL(`${origin}/chat`);
       await expect(editor).toBeVisible();
       await expect(editor).not.toBeFocused();
     }
@@ -3210,7 +3216,7 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   const fontSize = (element: Element) => parseFloat(getComputedStyle(element).fontSize);
   const messageFontSize = await date.evaluate(node => parseFloat(getComputedStyle(node.closest('.chat-message')!).fontSize));
   expect(await date.evaluate(fontSize)).toBeCloseTo(messageFontSize * 0.9, 2);
-  expect(await proposedStatus.evaluate(fontSize)).toBeCloseTo(messageFontSize * 0.8, 2);
+  expect(await proposedStatus.evaluate(fontSize)).toBeCloseTo(messageFontSize * 0.875, 2);
   await source.goto(meetupUrl);
   await shareToCrew();
   await expect(updatedCard).toHaveCount(2);
@@ -3342,7 +3348,7 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   expect(noTotal.width).toBeCloseTo(yesTotal.width, 0);
   expect(maybeTotal.y).toBeCloseTo(yesTotal.y, 0);
   expect(noTotal.y).toBeCloseTo(yesTotal.y, 0);
-  await expect(totalCells.first()).toHaveCSS('height', '28px');
+  expect(parseFloat(await totalCells.first().evaluate(node => getComputedStyle(node).height))).toBeCloseTo(37, 1);
   await expectBalancedFooter(totals.last());
 
   const member = await peer.newPage();
@@ -4396,7 +4402,7 @@ app('chat uses 90% bubble width on mobile and desktop with compact desktop text'
   await expect(async () => {
     expect(await widthRatio(shortBubble)).toBeCloseTo(0.9, 2);
     expect(await widthRatio(longBubble)).toBeCloseTo(0.9, 2);
-    expect(await bodySize()).toBe(14);
+    expect(await bodySize()).toBe(16);
     expect(await shortBubble.locator('.chat-message-heading').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   }).toPass({ timeout: 5000 });
 
@@ -4404,8 +4410,8 @@ app('chat uses 90% bubble width on mobile and desktop with compact desktop text'
   await expect(async () => {
     expect(await widthRatio(shortBubble)).toBeCloseTo(0.9, 2);
     const desktopBodySize = await bodySize();
-    expect(desktopBodySize).toBeGreaterThanOrEqual(15);
-    expect(desktopBodySize).toBeLessThanOrEqual(16);
+    expect(desktopBodySize).toBeGreaterThanOrEqual(18);
+    expect(desktopBodySize).toBeLessThanOrEqual(19);
     const toolbarButton = await boundingBox(shortBubble.locator('.chat-message-desktop-actions button').first());
     expect(toolbarButton.height).toBeCloseTo(24, 0);
     expect((await boundingBox(shortBubble.locator('.chat-message-heading'))).height).toBeLessThanOrEqual(32);
@@ -5497,7 +5503,7 @@ for (const touch of [false, true]) {
       const draft = page.getByRole('textbox', { name: 'Message', exact: true });
       await expect(draft).toBeVisible();
       const emptyHeight = (await boundingBox(draft)).height;
-      expect(await draft.evaluate(editor => getComputedStyle(editor).height)).toBe('45px');
+      expect(parseFloat(await draft.evaluate(editor => getComputedStyle(editor).height))).toBeCloseTo(touch ? 45 : 59, 1);
       await draft.fill('word '.repeat(touch ? 24 : 42).trim());
       expect((await boundingBox(draft)).height).toBeGreaterThan(emptyHeight);
       await draft.fill('First line\nSecond line\nThird line');
@@ -6829,7 +6835,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
         getComputedStyle(paragraph).getPropertyValue(key), property));
     }
     await expect(independence).toHaveCSS('font-size', await page.evaluate(() =>
-      `${parseFloat(getComputedStyle(document.documentElement).fontSize) * 0.8125}px`));
+      `${parseFloat(getComputedStyle(document.documentElement).fontSize) * 0.875}px`));
     await expect(independence).toHaveCSS('font-weight', '700');
     await stayConnected.scrollIntoViewIfNeeded();
     await expect(stayConnected).toBeInViewport({ ratio: 1 });
@@ -7619,6 +7625,7 @@ app('notification switches request permission only when enabled and save device 
   await page.evaluate(() => { window.allowPush = true; });
   const saved = page.getByRole('status').filter({ hasText: 'Notification settings saved.' });
   await page.setViewportSize({ width: 390, height: 844 });
+  await direct.scrollIntoViewIfNeeded();
   const directBounds = await boundingBox(direct);
   const reminderBounds = await boundingBox(reminders);
   try {
@@ -9172,8 +9179,8 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     const loginVersion = admin.getByText(version, { exact: true });
     await expect(loginVersion).toBeVisible();
     await expect(loginVersion).toHaveCSS('text-align', 'center');
-    await expect(loginVersion).toHaveCSS('font-size', '9px');
-    await expect(loginVersion).toHaveCSS('line-height', '14px');
+    await expect(loginVersion).toHaveCSS('font-size', '12px');
+    await expect(loginVersion).toHaveCSS('line-height', '20px');
     await expect(loginVersion).toHaveCSS('color', 'rgb(128, 128, 128)');
     await signIn(admin, username);
     await expect(admin.getByRole('banner').getByText('One day at a time, together.', { exact: true })).toBeVisible();
@@ -9383,7 +9390,7 @@ app('admin Users pins display names while single-line rows scroll within the pag
         bodyFont: Number.parseFloat(getComputedStyle(row[11]).fontSize),
       };
     });
-    expect(metrics.widths).toEqual(Array(22).fill(98));
+    expect(metrics.widths).toEqual(Array(22).fill(112));
     expect(Math.max(...metrics.renderedWidths) - Math.min(...metrics.renderedWidths)).toBeLessThan(0.5);
     expect(metrics.headerFont).toBeLessThan(metrics.bodyFont);
   }
@@ -9730,7 +9737,7 @@ app('admin Actions opens from legacy links and lets admins search and filter col
     expect(layout.map(group => group.controls.length)).toEqual([3, 4, 2]);
     for (const { controls, left, right, overflow } of layout) {
       expect(controls[0].left).toBeCloseTo(left);
-      expect(controls[controls.length - 1].right).toBeCloseTo(right);
+      expect(controls[controls.length - 1].right).toBeCloseTo(right, 1);
       expect(overflow).toBe(0);
       for (const control of controls) {
         expect(control.top).toBeCloseTo(controls[0].top);
@@ -10529,7 +10536,7 @@ app('exact meetup time uses the latest full-duration count and returns to the li
   await expect(awaiting).toBeVisible();
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
-    expect((await boundingBox(awaiting)).x).toBe((await boundingBox(row.getByText(title, { exact: true }))).x);
+    expect((await boundingBox(awaiting)).x).toBeCloseTo((await boundingBox(row.getByText(title, { exact: true }))).x, 1);
   }
   await row.getByRole('link').click();
   await expect(page.getByRole('heading', { name: 'Replies', exact: true })).toBeVisible();
@@ -11130,7 +11137,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     try {
       const desktopMember = await desktop.newPage();
       await desktopMember.goto(`${app.origin}/meetups`);
-      await expectCompactReplies(desktopMember, 30, 36);
+      await expectCompactReplies(desktopMember, 30, 37);
     } finally {
       await desktop.close();
     }
@@ -11141,7 +11148,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     const meetupTitle = meetupLink.getByText(meetup, { exact: true });
     const fit = meetupRow.getByText('Fits your schedule', { exact: true });
     await expect(fit).toBeVisible();
-    expect((await boundingBox(fit)).x).toBe((await boundingBox(meetupTitle)).x);
+    expect((await boundingBox(fit)).x).toBeCloseTo((await boundingBox(meetupTitle)).x, 1);
     await expect(fit).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     const replies = [
       meetupRow.getByRole('button', { name: 'Yes', exact: true }),
@@ -11201,7 +11208,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
       await expect(reply).toHaveCSS('color', neutralColor);
       await expect(reply).toHaveCSS('border-top-width', '0px');
       await expect(reply).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      await expect(reply.locator('svg')).toHaveCSS('width', '18px');
+      expect(parseFloat(await reply.locator('svg').evaluate(node => getComputedStyle(node).width))).toBeCloseTo(18, 1);
     }
     await replies[1].click();
     await expect(replies[0]).toHaveAttribute('aria-pressed', 'false');
@@ -11238,7 +11245,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(mismatch).toBeVisible();
     const mismatchBox = await boundingBox(mismatch);
     const rowBox = await boundingBox(meetupRow);
-    expect(mismatchBox.x).toBe((await boundingBox(meetupTitle)).x);
+    expect(mismatchBox.x).toBeCloseTo((await boundingBox(meetupTitle)).x, 1);
     expect(mismatchBox.x + mismatchBox.width).toBeLessThan(rowBox.x + rowBox.width);
     await expect(mismatch).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     for (const name of ['Yes', 'Maybe', 'No']) {
@@ -12534,14 +12541,14 @@ app('installation reminder offers Android steps on Meetups', async ({ app, page 
   const organize = page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Plan a Meetup' });
   expect((await boundingBox(tip)).y).toBeGreaterThan((await boundingBox(organize)).y);
   const metrics = await tip.evaluate(node => ({ padding: getComputedStyle(node).paddingTop, top: node.getBoundingClientRect().top - document.querySelector('main h1')!.getBoundingClientRect().bottom }));
-  expect(parseFloat(metrics.padding)).toBe(7);
+  expect(parseFloat(metrics.padding)).toBe(8);
   expect(metrics.top).toBeGreaterThan(24);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const intro = await boundingBox(page.getByRole('region', { name: 'No Upcoming Meetups' }));
   expect((await boundingBox(tip)).y - (intro.y + intro.height)).toBeGreaterThanOrEqual(20);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  expect(parseFloat(await tip.evaluate(node => getComputedStyle(node).paddingTop))).toBe(7);
+  expect(parseFloat(await tip.evaluate(node => getComputedStyle(node).paddingTop))).toBe(8);
   const show = tip.getByRole('button', { name: 'You can install Virtue Crew on your device.' });
   await show.focus();
   await show.press('Enter');
@@ -12571,7 +12578,7 @@ app('installation tip is shared across pages, expires, and detects iPad desktop 
   });
   await page.goto(`${app.origin}/chat`);
   const tip = page.getByRole('region', { name: 'Install Virtue Crew' });
-  await expect(tip.getByRole('button', { name: 'Dismiss installation tip' })).toHaveCSS('min-height', '44px');
+  await expect(tip.getByRole('button', { name: 'Dismiss installation tip' })).toHaveCSS('min-height', '58px');
   await tip.getByRole('button', { name: 'You can install Virtue Crew on your device.' }).click();
   const dialog = page.getByRole('dialog', { name: 'Install Virtue Crew' });
   await expect(dialog.getByText(/tap Share/)).toBeVisible();
@@ -13127,7 +13134,7 @@ app('quick invites share from chat and invite details and respect live access an
       lineHeight: parseFloat(getComputedStyle(node).lineHeight),
       message: parseFloat(getComputedStyle(node.closest('.chat-message')!).fontSize),
     }));
-    expect(sizes.line).toBeCloseTo(sizes.message * 0.8, 2);
+    expect(sizes.line).toBeCloseTo(sizes.message * 0.875, 2);
     expect(sizes.lineHeight).toBeCloseTo(sizes.line * 1.5, 2);
     const [lineBox, detailsBox] = await Promise.all([boundingBox(line), boundingBox(line.locator('..'))]);
     expect(lineBox.x).toBeGreaterThanOrEqual(detailsBox.x);
@@ -13732,6 +13739,250 @@ app('one-time exceptions save independently, confirm deletion, and expire while 
   await expect(card.getByLabel('Start time', { exact: true })).toHaveValue('15:00');
 });
 
+app('readable text renders at least 12px on main screens at 390px and scales cleanly across desktop and 200% text', async ({ app, page, appBrowser }) => {
+  test.setTimeout(180_000);
+  const { origin } = app;
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  async function findSmallText(screen: string) {
+    return page.evaluate((label) => {
+      const violations: string[] = [];
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let node: Node | null;
+      while ((node = walker.nextNode())) {
+        if (!node.nodeValue || !node.nodeValue.trim()) continue;
+        const el = node.parentElement;
+        if (!el || el.closest('.sr-only')) continue;
+        const style = getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) === 0) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        const size = parseFloat(style.fontSize) * (el.currentCSSZoom ?? 1);
+        if (size < 12) {
+          violations.push(`${label}: ${el.tagName.toLowerCase()}.${String(el.className).trim().split(/\s+/).slice(0, 2).join('.')} "${node.nodeValue.trim().slice(0, 24)}" = ${size.toFixed(2)}px`);
+        }
+      }
+      return violations;
+    }, screen);
+  }
+
+  const renderedFontSize = (locator: Locator) =>
+    locator.evaluate(el => parseFloat(getComputedStyle(el).fontSize) * (el.currentCSSZoom ?? 1));
+
+  await page.goto(`${origin}/login`);
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  expect(await findSmallText('sign-in')).toEqual([]);
+  expect(await page.evaluate(() => parseFloat(getComputedStyle(document.body).fontSize))).toBe(16);
+
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await expect(await page.request.put(`${origin}/api/me/availability`, {
+    data: { windows: [{ start: '2099-01-05T17:00:00.000Z', end: '2099-01-05T20:00:00.000Z' }], weekly: [] },
+  })).toBeOK();
+  const created = await page.request.post(`${origin}/api/meetups`, {
+    data: { title: 'Readable Text Meetup', startDate: '2099-01-05', endDate: '2099-01-05', durationMinutes: 60 },
+  });
+  await expect(created).toBeOK();
+  const meetup = await created.json();
+  await expect(await page.request.post(`${origin}/api/meetups/${meetup.id}/proposal`, {
+    data: { start: '2099-01-05T18:00:00.000Z', proposalVersion: 0 },
+  })).toBeOK();
+  await expect(await page.request.post(`${origin}/api/meetups/${meetup.id}/rsvp`, {
+    data: { answer: 'yes', proposalVersion: 1 },
+  })).toBeOK();
+  await expect(await page.request.post(`${origin}/api/chat/crew/messages`, {
+    data: { body: 'Readable text message', clientId: randomUUID() },
+  })).toBeOK();
+  await expect(await page.request.post(`${origin}/api/meetups`, {
+    data: { title: 'Second Readable Meetup', startDate: '2099-01-06', endDate: '2099-01-06', durationMinutes: 60 },
+  })).toBeOK();
+
+  for (const [screen, path] of [
+    ['home', '/'],
+    ['meetups', '/meetups'],
+    ['meetup-detail', `/meetups/${meetup.id}`],
+    ['crew', '/crew'],
+    ['chat', '/chat'],
+    ['free-time', '/free-time'],
+    ['profile', '/profile'],
+    ['setup', '/setup'],
+  ] as const) {
+    await page.goto(`${origin}${path}`);
+    await page.waitForLoadState('networkidle');
+    expect(await findSmallText(screen)).toEqual([]);
+    expect(await page.evaluate(() => parseFloat(getComputedStyle(document.body).fontSize))).toBe(16);
+  }
+
+  // Assert 16px body/row titles and 14px secondary lines on named elements at 390px
+  await page.goto(`${origin}/`);
+  const homeUpdates = page.getByRole('region', { name: 'Updates to Your Meetups' });
+  await expect(homeUpdates).toBeVisible();
+  expect(await renderedFontSize(homeUpdates.locator('p').filter({ hasText: /^Readable Text Meetup$/ }))).toBe(16);
+  expect(await renderedFontSize(homeUpdates.locator('time').first())).toBe(14);
+  const aroundCrewLink = page.getByRole('region', { name: 'Around the Crew' }).getByRole('link').first();
+  await expect(aroundCrewLink).toBeVisible();
+  expect(await renderedFontSize(aroundCrewLink)).toBe(16);
+
+  await page.goto(`${origin}/meetups`);
+  const meetupListLink = page.getByRole('link', { name: /Readable Text Meetup/ }).first();
+  await expect(meetupListLink).toBeVisible();
+  expect(await renderedFontSize(meetupListLink)).toBe(16);
+
+  await page.goto(`${origin}/meetups/${meetup.id}`);
+  const attendeeName = page.getByRole('region', { name: 'Crew Responses' }).getByRole('button', { name: username, exact: true }).first();
+  await expect(attendeeName).toBeVisible();
+  expect(await renderedFontSize(attendeeName)).toBe(16);
+  expect(await renderedFontSize(page.locator('.meetup-detail-hours'))).toBe(16);
+
+  await page.goto(`${origin}/chat`);
+  const chatMsg = page.locator('.chat-message').filter({ hasText: 'Readable text message' });
+  await expect(chatMsg).toBeVisible();
+  expect(await renderedFontSize(chatMsg.locator('p').first())).toBe(16);
+  expect(await renderedFontSize(chatMsg.locator('time').first())).toBe(14);
+
+  await page.goto(`${origin}/profile#notifications`);
+  await expect(page.locator('.setting strong').first()).toBeVisible();
+  expect(await renderedFontSize(page.locator('.setting strong').first())).toBe(16);
+  expect(await renderedFontSize(page.locator('.setting label span').first())).toBe(14);
+
+  // Desktop control, heading, and content width checks at 768px (touch) and 1440px
+  await using tabletContext = await appBrowser.newContext({
+    viewport: { width: 768, height: 1024 },
+    hasTouch: true,
+    storageState: await page.context().storageState(),
+  });
+  const tablet = await tabletContext.newPage();
+  for (const width of [768, 1440] as const) {
+    const target = width === 768 ? tablet : page;
+    await target.setViewportSize({ width, height: width === 768 ? 1024 : 900 });
+    await target.goto(`${origin}/meetups`);
+    await expect(target.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
+    expect(await renderedFontSize(target.locator('h1').first())).toBeGreaterThanOrEqual(51);
+    expect(await renderedFontSize(target.locator('.brand').first())).toBeGreaterThanOrEqual(25.5);
+    const planBtn = target.getByRole('link', { name: 'Plan a Meetup' }).first();
+    const planBox = await boundingBox(planBtn);
+    expect(planBox.height).toBeGreaterThanOrEqual(66);
+    expect(await renderedFontSize(planBtn)).toBeGreaterThanOrEqual(15.75);
+    expect((await boundingBox(planBtn.locator('svg').first())).height).toBeGreaterThanOrEqual(24);
+    if (width === 768) {
+      const rsvp = target.locator('.meetup-row .rsvp-option').first();
+      await expect(rsvp).toBeVisible();
+      const rsvpBox = await boundingBox(rsvp);
+      expect(rsvpBox.width).toBeGreaterThanOrEqual(44);
+      expect(rsvpBox.height).toBeGreaterThanOrEqual(44);
+    }
+    if (width === 1440) {
+      expect(await target.evaluate(() => parseFloat(getComputedStyle(document.body).fontSize) * (document.body.currentCSSZoom ?? 1))).toBeCloseTo(18.4, 0);
+      const contentWidth = await target.evaluate(() => {
+        const shell = document.querySelector('main.shell-width')!;
+        const cs = getComputedStyle(shell);
+        const rect = shell.getBoundingClientRect();
+        const zoom = shell.currentCSSZoom ?? 1;
+        return rect.width - (parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)) * zoom;
+      });
+      expect(Math.abs(contentWidth - 1128)).toBeLessThanOrEqual(10);
+    }
+
+    await target.goto(`${origin}/meetups/${meetup.id}`);
+    const meetupDate = target.locator('.meetup-detail-date');
+    await expect(meetupDate).toBeVisible();
+    expect(await renderedFontSize(meetupDate)).toBeGreaterThanOrEqual(33);
+    const replyHeading = target.getByRole('heading', { name: 'Can you make it?', level: 3, exact: true });
+    expect(await renderedFontSize(replyHeading)).toBeGreaterThanOrEqual(18.38);
+    expect((await boundingBox(target.locator('.rsvp-detail-option svg').first())).height).toBeGreaterThanOrEqual(26.9);
+
+    await target.goto(`${origin}/profile#notifications`);
+    const sw = target.locator('.switch').first();
+    await expect(sw).toBeVisible();
+    const swBox = await boundingBox(sw);
+    expect(swBox.width).toBeGreaterThanOrEqual(64.5);
+    expect(swBox.height).toBeGreaterThanOrEqual(39);
+    expect(await renderedFontSize(target.locator('h3').first())).toBeGreaterThanOrEqual(18.38);
+
+    await target.goto(`${origin}/help`);
+    const searchInput = target.locator('input.faq-search-input');
+    await expect(searchInput).toBeVisible();
+    expect((await boundingBox(searchInput)).height).toBeGreaterThanOrEqual(66);
+    await searchInput.fill('meetup');
+    const clearBtn = target.getByRole('button', { name: 'Clear search', exact: true });
+    await expect(clearBtn).toBeVisible();
+    expect((await boundingBox(clearBtn)).height).toBeLessThanOrEqual((await boundingBox(searchInput)).height);
+
+    await target.goto(`${origin}/chat`);
+    const chatActions = target.getByRole('button', { name: 'Chat actions', exact: true });
+    await expect(chatActions).toBeVisible();
+    expect((await boundingBox(chatActions)).height).toBeGreaterThanOrEqual(66);
+
+    await target.getByRole('button', { name: /Open changelog/i }).click();
+    const changelogDialog = target.getByRole('dialog', { name: 'Changelog' });
+    await expect(changelogDialog).toBeVisible();
+    expect(await renderedFontSize(changelogDialog.locator('h2').first())).toBeGreaterThanOrEqual(23.5);
+    const closeChangelog = changelogDialog.getByRole('button', { name: 'Close changelog', exact: true });
+    const closeBox = await boundingBox(closeChangelog);
+    expect(closeBox.width).toBeGreaterThanOrEqual(66);
+    expect(closeBox.height).toBeGreaterThanOrEqual(66);
+    await target.keyboard.press('Escape');
+
+    await target.goto(`${origin}/setup`);
+    expect(await renderedFontSize(target.locator('.setup-header h1'))).toBeGreaterThanOrEqual(43.5);
+  }
+
+  // 200% text size at 390px with no horizontal overflow or clipped text
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    document.addEventListener('DOMContentLoaded', () => {
+      document.documentElement.style.fontSize = '32px';
+    });
+  });
+  for (const path of ['/', '/meetups', '/crew', '/chat', '/free-time', '/profile', '/setup']) {
+    await page.goto(`${origin}${path}`);
+    await page.waitForLoadState('networkidle');
+    const overflow = await page.evaluate(() => ({
+      doc: document.documentElement.scrollWidth > window.innerWidth,
+      clipped: Array.from(document.querySelectorAll('main :is(h1, h2, p, a, button, label)')).filter(el => {
+        if (el.closest('.subnav, .chat-conversations, [hidden], .chat-message-desktop-actions')) return false;
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0' || cs.overflowX === 'auto' || cs.overflowX === 'scroll') return false;
+        return el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2;
+      }).map(el => `${el.tagName}.${el.className}: ${el.scrollWidth}>${el.clientWidth}`),
+    }));
+    expect(overflow.doc, `${path} horizontal overflow at 200%`).toBe(false);
+    expect(overflow.clipped, `${path} clipped text at 200%`).toEqual([]);
+  }
+});
+
+app('bottom safe-area inset is counted once for the save bar and toast above the mobile tab bar', async ({ app, page }) => {
+  const { origin } = app;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${origin}/profile`);
+  const tabbar = page.locator('.mobile-tabbar');
+  await expect(tabbar).toBeVisible();
+  const baseTabbarBox = await boundingBox(tabbar);
+
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34 } });
+
+  const nameField = page.getByLabel('Display name', { exact: true });
+  await expect(nameField).toBeVisible();
+  await nameField.fill('Safe Area Test');
+
+  const saveBar = page.locator('.profile-save');
+  await expect(saveBar).toBeVisible();
+  const tabbarBox = await boundingBox(tabbar);
+  const paddingBottom = await tabbar.evaluate((el) => Number.parseFloat(getComputedStyle(el).paddingBottom));
+  expect(paddingBottom).toBeGreaterThanOrEqual(34);
+  expect(tabbarBox.height - baseTabbarBox.height).toBeCloseTo(34, 0);
+
+  const saveBox = await boundingBox(saveBar);
+  expect(Math.abs((saveBox.y + saveBox.height) - tabbarBox.y)).toBeLessThanOrEqual(1);
+
+  await saveBar.getByRole('button', { name: 'Save changes', exact: true }).click();
+  const toast = page.locator('.save-toast');
+  await expect(toast).toBeVisible();
+  const toastBox = await boundingBox(toast);
+  expect(tabbarBox.y - (toastBox.y + toastBox.height)).toBeCloseTo(72, 0);
+});
+
 async function mockWebPush(page: Page, options: {
   permission?: NotificationPermission;
   requestResult?: NotificationPermission;
@@ -14182,7 +14433,6 @@ app('profile notification settings offers Turn On the Essentials above the full 
   await expect(page.getByRole('switch', { name: 'Direct messages' })).toBeChecked();
   await expect(page.getByRole('switch', { name: 'Daily check-in reminders' })).toBeChecked();
 });
-
 app('Home relative times update while the page stays open and on resume', async ({ page, app }) => {
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.clock.install({ time: new Date('2026-12-05T09:00:00Z') });

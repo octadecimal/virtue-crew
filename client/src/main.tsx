@@ -393,6 +393,27 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
     };
   }, [section]);
 
+  useEffect(() => {
+    if (setup) return;
+    const tabbar = document.querySelector<HTMLElement>('.mobile-tabbar');
+    if (!tabbar) return;
+    const update = () => {
+      const height = tabbar.getBoundingClientRect().height;
+      if (height > 0) {
+        document.documentElement.style.setProperty('--mobile-tabbar-height', `${height}px`);
+      } else {
+        document.documentElement.style.removeProperty('--mobile-tabbar-height');
+      }
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(tabbar, { box: 'border-box' });
+    return () => {
+      observer.disconnect();
+      document.documentElement.style.removeProperty('--mobile-tabbar-height');
+    };
+  }, [setup]);
+
   const context: AppContext = { member, setMember, api, crew, chat, focusContent, showSaveSuccess };
   const releaseUpdate = !isAndroid && <ReleaseUpdate paused={setup} />;
   const saveToast = <SaveToast notice={notice} onDismiss={onDismiss} aboveBottomActions={setup || section === 'profile'} />;

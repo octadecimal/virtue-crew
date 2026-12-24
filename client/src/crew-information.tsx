@@ -129,7 +129,7 @@ export function StepContent({ data, nested = false, cards = false }: { data: Ste
         {independence && (
           <>
             <hr className="my-4 border-border" />
-            <p className="subtitle mt-3 text-[0.8125rem] font-bold leading-5">{independence}</p>
+            <p className="subtitle mt-3 text-sm font-bold leading-5">{independence}</p>
           </>
         )}
       </div>

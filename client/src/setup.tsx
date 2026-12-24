@@ -249,7 +249,7 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
                       value={form.aboutMe.get()} disabled={pending} onChange={(event) => form.aboutMe.set(event.target.value)} />
                     <ProfilePhotoPicker displayName={member.displayName} savedPhoto={member.photoUrl}
                       draftPhoto={draftPhoto} setDraftPhoto={setDraftPhoto} photoAction={photoAction} disabled={pending}>
-                      <p className="mt-2 text-xs text-muted">
+                      <p className="mt-2 text-sm text-muted">
                         A photo helps the crew put a face to your name and makes introductions feel more personal. It’s encouraged and completely optional.
                         If you don’t have a photo, we’ll show your initials. You can add or change your photo anytime in your Profile Settings.
                       </p>

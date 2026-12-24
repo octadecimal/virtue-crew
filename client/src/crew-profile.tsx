@@ -35,7 +35,7 @@ export function useCrewProfile(id: string | number | undefined, api: ApiRequest,
 export function CrewContact({ person, directory }: { person: CrewMember; directory?: boolean }) {
   const linkClass = directory ? 'crew-contact-link' : 'crew-profile-contact-link';
   const availability = person.availableToChat && (
-    <div className={directory ? 'crew-member-availability' : 'mt-2 text-xs text-success/85'}>
+    <div className={directory ? 'crew-member-availability' : 'mt-2 text-sm text-success/85'}>
       <span className="dot" aria-hidden="true" />Available to call
     </div>
   );
@@ -96,7 +96,7 @@ function SobrietyCard({ date }: { date: string }) {
       <ul className="my-3 grid auto-cols-fr grid-flow-col divide-x divide-border text-center">
         {units.map(([unit, value]) => (
           <li key={unit}>
-            <span className="block text-[34px] font-semibold leading-none tabular-nums">{value}</span>
+            <span className="sobriety-count block text-[34px] font-semibold leading-none tabular-nums">{value}</span>
             <span className="mt-1 block text-xs text-muted">{unit}{value === 1 ? '' : 's'}</span>
           </li>
         ))}

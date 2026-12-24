@@ -201,7 +201,7 @@ export function NotificationPrompt({ api, memberId, paused, showSaveSuccess }: {
       onCancel={event => { if (enableAction.pending) event.preventDefault(); }}>
       {promptMode.canEnable ? <>
         <h2 id="notification-prompt-title" className="text-lg font-semibold">Want a heads-up when plans change?</h2>
-        <p id="notification-prompt-copy" className="mt-2 text-sm text-muted">
+        <p id="notification-prompt-copy" className="mt-2 text-base text-muted">
           Get messages to you, meetup plans, and reminders on this device. Everything else stays off.
         </p>
         <Feedback action={enableAction} className="empty:mt-0 empty:min-h-0" />
@@ -604,7 +604,7 @@ export function NotificationSettings({ notifications, title, disabled, showSaveS
           </Fragment>)}
           {name === 'Chat' && showSaveSuccess && <ChatSoundsSetting disabled={disabled} showSaveSuccess={showSaveSuccess} />}
           {name === 'Daily Check-in' && <div role="group" aria-label="Check-in Times" aria-busy={Boolean(pendingTiming?.checkinTimes && !scheduleFailed) || undefined} className="space-y-2">
-            <p className="relative pr-6 text-[13px] font-semibold">Check-in Times
+            <p className="relative pr-6 text-sm font-semibold">Check-in Times
               {pendingTiming?.checkinTimes && !scheduleFailed && <Spinner className="absolute inset-y-0 right-0 my-auto" />}
             </p>
             {checkinEnabled && <p className="hint">Choose two different times in this device’s local time.</p>}
@@ -645,7 +645,7 @@ export function NotificationSettings({ notifications, title, disabled, showSaveS
             {quietError && <p id={quietErrorId} className="text-sm text-error" role="alert">{quietError}</p>}
             <div role="group" aria-label="Pause Notifications" className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
-                <p className="mr-auto text-[13px] font-semibold">Pause Notifications</p>
+                <p className="mr-auto text-sm font-semibold">Pause Notifications</p>
                 <Button variant="quiet" className="w-fit shrink-0" pending={pendingTiming?.pauseHours === 1} disabled={timingDisabled || timingAction.pending}
                   onClick={() => saveTiming({ pauseHours: 1 }, 'Notifications paused.')}>1 Hour</Button>
                 <Button variant="quiet" className="w-fit shrink-0" pending={pendingTiming?.pauseHours === 24} disabled={timingDisabled || timingAction.pending}

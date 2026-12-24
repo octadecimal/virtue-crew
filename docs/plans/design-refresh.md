@@ -143,7 +143,7 @@ component alone.
 
 ### Slice 1: Readable text
 
-- **Status:** in progress
+- **Status:** merged in #259
 - **Merge:** on green
 - **Depends on:** Slice 13
 
@@ -151,34 +151,23 @@ Picked for a build from merged Plan PR
 <https://github.com/octadecimal/virtue-crew/pull/255>
 (`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
-**Outcome** Phone body text is 16px, secondary text 14px, and nothing is
-smaller than 12px. Desktop body text keeps its current size.
+The root font size is now `16px` (`--shell-zoom` `1.15` on desktop with a
+`1030px` shell width), all sub-`12px` styles in `styles.css` and TSX classes
+were raised to the `16px`/`14px`/`12px` scale, and mobile tab bar offsets share
+`--mobile-tabbar-height`. Headings and `--rsvp-target-size` were scaled up for
+the lower desktop zoom, and a browser journey verifies that no visible text on
+the main screens renders below `12px` at `390px`.
 
-**Changes for members** Text across the app is noticeably larger on phones.
+Rules:
 
-The slice covers:
-
-- The root font size goes from 14px to 16px. `--shell-zoom` goes from 1.5 to
-  1.15, so 16px body text renders at 18.4px on desktop, as it does today. The
-  shell's maximum width goes from 800px to 1040px, so the page stays about as
-  wide. Slice 12 removes the zoom.
-- Body copy, message text, row titles, and form controls use 16px. Hints,
-  times, and secondary lines use 14px. Tab labels, chips, and badges use 12px.
-- The hard-coded sizes below 12px in `styles.css` and in `text-[…px]` classes
-  move to that scale. Sizes set in `px` would shrink on desktop with the lower
-  zoom, so headings, icons, and `--rsvp-target-size` are raised to render at
-  least as large as they do now.
-- Fixed heights that hold text grow with it: the tab bar and the offsets that
-  assume it is 61px tall, the topbar, dialogs, the setup shell, and the chat
-  viewport.
-
-**Verify** Measured sizes on Home, Meetups, a meetup, Crew, Chat, Free Time,
-Profile, setup, and sign-in at 390px, with nothing under 12px. At 1440px, body
-text measures within 1px of the previous build, no text or button is smaller
-than before, and the content is as wide to within 10px. Reply buttons on a
-touch tablet stay at least 44px. Nothing is cut off at 320px or at 200% text
-size. Chat keeps its scroll position and composer above the on-screen keyboard.
-`npm test`, the build, and the journeys that assert sizes or positions pass.
+- Use the `16px` (`text-base`), `14px` (`text-sm`), `12px` (`text-xs`) scale
+  with the `16px` root font size; keep all visible text at least `12px`
+  (`0.75rem`).
+- Use `--mobile-tabbar-height` for offsets above the mobile tab bar instead of
+  hard-coded `61px` literals.
+- Keep `--shell-zoom: 1.15` on desktop (`>= 760px`) until Slice 12 removes it,
+  and use `toBeCloseTo` for CSS pixel assertions affected by `1.15` zoom
+  rounding.
 
 ### Slice 2: Five destinations and a Profile home
 

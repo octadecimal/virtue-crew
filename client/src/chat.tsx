@@ -1843,9 +1843,9 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
           <strong className="block text-[1em] font-semibold leading-[1.4] tracking-[-0.2px] text-foreground group-hover:underline">{meetup.title}</strong>
           <div id={details}>
             <div className="chat-card-date mt-[5px] text-[0.9em] leading-normal text-foreground"><ChatMeetupTime meetup={meetup} /></div>
-            <div className="mt-[2px] text-[0.8em] leading-normal">{chatMeetupStatus(meetup, now)}</div>
+            <div className="mt-[2px] text-[0.875em] leading-normal">{chatMeetupStatus(meetup, now)}</div>
             {meetup.meetingSpot && <div className="mt-[12px] text-[0.95em] leading-normal text-foreground">{meetup.meetingSpot}</div>}
-            {meetup.meetingAddress && <div className={`${meetup.meetingSpot ? 'mt-[2px]' : 'mt-[12px]'} text-[0.8em] leading-[1.6] [overflow-wrap:anywhere]`}>{meetup.meetingAddress}</div>}
+            {meetup.meetingAddress && <div className={`${meetup.meetingSpot ? 'mt-[2px]' : 'mt-[12px]'} text-[0.875em] leading-[1.6] [overflow-wrap:anywhere]`}>{meetup.meetingAddress}</div>}
           </div>
         </div>
       </Link>
@@ -1905,10 +1905,10 @@ function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
         <strong className="block text-[1em] font-semibold leading-[1.4] tracking-[-0.2px] text-foreground group-hover:underline">{invite.title}</strong>
         <div id={details}>
           <div className="chat-card-date mt-[5px] text-[0.9em] leading-normal text-foreground"><InvitationTime startsAt={invite.startsAt} /></div>
-          <div className="mt-[2px] text-[0.8em] leading-normal">Quick invite{invite.meetupType === 'virtual' && ' · Virtual'} · {active ? `${active.interestCount + 1} interested` : 'Completed'}</div>
+          <div className="mt-[2px] text-[0.875em] leading-normal">Quick invite{invite.meetupType === 'virtual' && ' · Virtual'} · {active ? `${active.interestCount + 1} interested` : 'Completed'}</div>
           {active?.meetupType === 'inPerson' && <>
             {active.location && <div className="mt-[12px] text-[0.95em] leading-normal text-foreground">{active.location}</div>}
-            {active.locationAddress && <div className={`${active.location ? 'mt-[2px]' : 'mt-[12px]'} text-[0.8em] leading-[1.6] [overflow-wrap:anywhere]`}>{active.locationAddress}</div>}
+            {active.locationAddress && <div className={`${active.location ? 'mt-[2px]' : 'mt-[12px]'} text-[0.875em] leading-[1.6] [overflow-wrap:anywhere]`}>{active.locationAddress}</div>}
           </>}
         </div>
       </div>

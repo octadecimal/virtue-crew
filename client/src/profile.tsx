@@ -281,7 +281,7 @@ export function Profile() {
             <h2 className="flex items-center gap-2 text-base font-semibold text-foreground"><Trash2 aria-hidden="true" className="size-4 text-error" />Delete account</h2>
             <div>
               <p id="profile-delete-description">Your account and associated data will be deleted. You’ll review the details and confirm {member.googleLinked && !member.hasPassword ? 'with your connected Google account' : 'with your password'}.</p>
-              <p id="profile-delete-warning" className="mt-1 text-[11px] font-semibold text-error">WARNING: Deleting your account is permanent and cannot be undone.</p>
+              <p id="profile-delete-warning" className="mt-1 text-sm font-semibold text-error">WARNING: Deleting your account is permanent and cannot be undone.</p>
             </div>
             <DeleteAccount member={member} action={deletion} trigger={<Button variant="danger-quiet" disabled={photoBusy || notifications.action.pending}
               aria-describedby="profile-delete-description profile-delete-warning">Delete my account</Button>} />
@@ -404,7 +404,7 @@ export function MeetupAreas({ form, disabled }: { form: ProfileForm; disabled: b
   return (
     <fieldset className="col-span-full" aria-describedby="area-help" disabled={disabled}>
       <legend className="text-xs font-semibold">Preferred meetup areas <span className="optional">Optional</span></legend>
-      <div className="mt-2 grid grid-cols-2 gap-2">
+      <div className="mt-2 grid grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))] gap-2">
         {areas.map((area) => (
           <label key={area} className="area-option">
             <input type="checkbox" checked={form.areas.get().includes(area)} onChange={(event) => {
