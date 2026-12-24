@@ -69,7 +69,7 @@ export const topics: { id: string; title: string; questions: [id: string, questi
       </>],
       ['time-zone', 'Which time zone does Virtue Crew use?', <>
         <HelpLink to="/free-time">Free Time</HelpLink> uses the time zone saved under <HelpLink to="/profile#about">Profile → About You</HelpLink>.
-        New meetup planning defaults to the organizer’s saved zone, and meetup times display in your device’s time zone.
+        New meetup planning defaults to the organizer’s saved zone, and meetup times display in your device’s time zone. The <strong>Time Zone</strong> list starts with the common United States zones by name, such as Pacific or Arizona.
         Changing your saved zone keeps your weekly clock times and the exact moments of your saved one-time openings and meetup proposals.
       </>],
       ['anyone-free', 'What is Anyone Free?', <>

@@ -161,7 +161,7 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
             <td className="py-2 text-base tabular-nums">{end}{overnight && <span className="text-sm text-muted"> (next day)</span>}</td>
           </tr>)}
         </tbody>)}
-      </table> : <p className="empty-state mt-3">No weekly hours entered. Add a time under Usual Week to see it here.</p>}
+      </table> : <p className="empty-state mt-3">No weekly hours entered. Add a time under {inSetup ? 'Every Week' : 'Usual Week'} to see it here.</p>}
     </section>
   );
 
@@ -172,11 +172,11 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
         <section className="panel detail-panel" aria-labelledby="weekly-title">
           <div className="section-heading">
             <h2 id="weekly-title" className="flex items-center gap-2">
-              <CalendarSync size={19} className="text-primary" aria-hidden="true" />Usual Week
+              <CalendarSync size={19} className="text-primary" aria-hidden="true" />{inSetup ? 'Every Week' : 'Usual Week'}
             </h2>
           </div>
           <p className="hint mb-3">
-            {!inSetup && 'Add times that repeat each week. '}
+            {inSetup ? 'The same hours, repeating. ' : 'Add times that repeat each week. '}
             Free on Tuesday from 9–11 am and 6–8 pm? Add two weekly windows and select Tuesday in each.
           </p>
           <div className="mb-3" role="group" aria-labelledby={templatesId}>
@@ -200,10 +200,10 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
         <section className="panel detail-panel" aria-labelledby="one-time-title">
           <div className="section-heading">
             <h2 id="one-time-title" className="flex items-center gap-2">
-              <CalendarPlus size={19} className="text-primary" aria-hidden="true" />Specific Dates
+              <CalendarPlus size={19} className="text-primary" aria-hidden="true" />{inSetup ? 'Just One Day' : 'Specific Dates'}
             </h2>
           </div>
-          <p className="hint mb-3">Add an opening for a particular date.</p>
+          <p className="hint mb-3">{inSetup ? 'Like this Saturday afternoon.' : 'Add an opening for a particular date.'}</p>
           <div className="grid">
             {windows.map((row, index) => <WindowRow key={row.id.get()} row={row} index={index} disabled={save.pending} timeZone={inputTimeZone}
               remove={() => windows.set((current) => current.filter((item) => item.id !== row.id.get()))} />)}

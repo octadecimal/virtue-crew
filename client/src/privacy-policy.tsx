@@ -1,8 +1,9 @@
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { privacyEmail } from './public-information';
 import { Intro } from './ui';
 
 export function PrivacyPolicy() {
+  const { state } = useLocation();
   return (
     <article>
       <Intro title="Privacy policy"
@@ -78,7 +79,7 @@ export function PrivacyPolicy() {
             <p>Contact a crew administrator if you have a privacy concern or want to deactivate your account. You can permanently delete your own account from Profile using your current password or by verifying your connected Google account if you only use Google. Operator-managed accounts must be handled by the operator. Deactivation signs you out, blocks sign-in, and hides your profile from the crew. Your data stays in the app, and your Crew Chat messages, announcements, and meetup photos can still be seen.</p>
             <p>You or the crew’s operator can permanently delete your account. This removes its profile, availability, RSVPs, sessions, push data, access links tied to the account, and your Crew Chat messages, announcements, and meetup photo uploads from the live database. It deletes entire direct conversations with you, including the other person’s messages, for both people. It also removes meetups you organized, including everyone’s RSVPs and photos for those meetups.</p>
             <p>Recent activity log entries, including display names they already recorded and the deletion itself, remain until each entry’s 90-day retention period ends. Submitted reports and their evidence also stay available to crew administrators until 90 days after submission.</p>
-            <p>See <Link to="/account-deletion" className="text-link">how to delete your account</Link> if you can’t sign in or want more details.</p>
+            <p>See <Link to="/account-deletion" state={state} className="text-link">how to delete your account</Link> if you can’t sign in or want more details.</p>
           </div>
           <div className="space-y-1">
             <h3>Backups</h3>

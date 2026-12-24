@@ -419,11 +419,13 @@ function ContactField({ field, form, disabled, hint }: { field: ContactFieldName
 
 export function ProfileTimeZone({ form, disabled }: { form: ProfileForm; disabled: boolean }) {
   const selected = form.homeTimeZone.get();
-  const zones = useMemo(() => timeZoneOptions(selected), [selected]);
+  const { common, other } = useMemo(() => timeZoneOptions(selected), [selected]);
   return <Field as="select" label="Time Zone" name="homeTimeZone" value={selected} disabled={disabled}
     onChange={event => form.homeTimeZone.set(event.target.value)}
     hint="Weekly hours follow this time zone and keep the same clock times when you change it.">
-    {zones.map(zone => <option key={zone} value={zone}>{zone}</option>)}
+    {[['United States', common], ['All Other Zones', other]].map(([group, zones]) => <optgroup key={group as string} label={group as string}>
+      {(zones as typeof common).map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+    </optgroup>)}
   </Field>;
 }
 
