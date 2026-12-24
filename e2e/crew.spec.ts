@@ -6837,7 +6837,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
   const featureHeadings = features.getByRole('heading', { level: 3 });
   await expect(featureHeadings).toHaveText(['Stay Connected', 'Meetups', 'Chat', 'Reach Out', 'Privacy']);
   const stayConnected = features.getByText('Staying connected is one of the most important parts of recovery. Virtue Crew helps us keep in touch and support each other in staying sober.', { exact: true });
-  const reachOut = features.getByText('Need someone to talk to? Open Crew and look for members with the ‘Available to call’ badge.', { exact: true });
+  const reachOut = features.getByText('Need someone to talk to? Open Crew to see who is free to call now.', { exact: true });
   const privacy = features.getByText('You choose how much to share. Keep your phone number and email private, or share them with selected members or the whole crew.', { exact: true });
   await expect(features.getByRole('link')).toHaveCount(0);
   await expect(features.getByRole('button')).toHaveCount(0);
@@ -7313,7 +7313,181 @@ app('the Setup Wizard preloads a profile photo and saves changes when the bio st
   expect(await profile()).toMatchObject({ photoUrl: null, aboutMe: '' });
 });
 
-app('mobile Crew cards fit shared contact details and call availability without hidden rows', async ({ app, page, appBrowser: browser }) => {
+async function setFreeNow(client: BrowserContext, origin: string, free: boolean) {
+  const now = Date.now();
+  await expect(await client.request.put(`${origin}/api/me/availability`, {
+    data: { weekly: [], windows: free ? [{ start: new Date(now - 60_000).toISOString(), end: new Date(now + 600_000).toISOString() }] : [] },
+  })).toBeOK();
+}
+
+async function crewPeer(admin: BrowserContext, peer: BrowserContext, origin: string, login: string, displayName: string,
+  { free = false, phone = '' } = {}) {
+  await createViewer(admin, peer, origin, login, displayName);
+  await expect(await peer.request.patch(`${origin}/api/me`, {
+    data: { shareChat: true, phone, phoneAudience: phone ? 'everyone' : 'onlyMe' },
+  })).toBeOK();
+  await setFreeNow(peer, origin, free);
+}
+
+app('Crew lists members free to call first, searches names, and keeps its filter in the address', async ({ app, page, context, appBrowser }) => {
+  test.setTimeout(90_000);
+  const { origin } = app;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${origin}/crew`);
+  await signIn(page, username);
+  await expect(await page.request.patch(`${origin}/api/me`, { data: { shareChat: true } })).toBeOK();
+  await setFreeNow(context, origin, true);
+
+  await using dana = await appBrowser.newContext();
+  await using luis = await appBrowser.newContext();
+  await using bea = await appBrowser.newContext();
+  await using others = await appBrowser.newContext();
+  await crewPeer(context, dana, origin, 'dana', 'Dana Brooks', { free: true, phone: '415-555-0106' });
+  await crewPeer(context, luis, origin, 'luis', 'Luis Ortega', { free: true });
+  await crewPeer(context, bea, origin, 'bea', 'Bea Blocked', { free: true, phone: '415-555-0107' });
+  for (const [login, name] of [['alex', 'Alex Kim'], ['jordan', 'Jordan Lee'], ['nia', 'Nia Okafor'], ['priya', 'Priya Shah']]) {
+    await crewPeer(context, others, origin, login!, name!);
+  }
+  const me: { id: number } = await (await page.request.get(`${origin}/api/me`)).json();
+  const blocked: { id: number } = await (await bea.request.get(`${origin}/api/me`)).json();
+  await expect(await page.request.put(`${origin}/api/me/blocks/${blocked.id}`, { data: { ownerId: me.id } })).toBeOK();
+  await page.reload();
+
+  const main = page.getByRole('main');
+  const freeList = main.getByRole('list', { name: 'Free to Call Now' });
+  const everyone = main.getByRole('list', { name: 'Everyone' });
+  await expect(freeList.getByRole('listitem')).toHaveText([/Dana Brooks.*Available to call/, /Luis Ortega.*Message to set up a call/]);
+  await expect(freeList.getByRole('link', { name: 'Call Dana Brooks' })).toHaveAttribute('href', 'tel:+14155550106');
+  await expect(freeList.getByRole('link', { name: 'Message Dana Brooks' })).toBeVisible();
+  await expect(freeList.getByRole('link', { name: 'Message Luis Ortega' })).toBeVisible();
+  await expect(freeList.getByRole('link', { name: 'Call Luis Ortega' })).toHaveCount(0);
+  await expect(everyone.getByRole('listitem')).toHaveCount(6);
+  await expect(everyone.getByRole('link', { name: 'Message Alex Kim' })).toBeVisible();
+  const own = everyone.getByRole('listitem').filter({ hasText: 'You' });
+  await expect(own.getByRole('link')).toHaveCount(1);
+  const blockedRow = everyone.getByRole('listitem').filter({ hasText: 'Bea Blocked' });
+  await expect(blockedRow.getByRole('link')).toHaveCount(1);
+  await expect(main.getByRole('link', { name: /^Call / })).toHaveCount(1);
+
+  // At least six rows fit on the first screen below the search.
+  const tabbar = await boundingBox(page.locator('.mobile-tabbar'));
+  const sixth = await boundingBox(main.getByRole('listitem').nth(5));
+  expect(sixth.y + sixth.height).toBeLessThanOrEqual(tabbar.y);
+
+  const search = main.getByRole('searchbox', { name: 'Search the Crew' });
+  await search.fill('  bROO ');
+  await expect(main.getByRole('listitem')).toHaveText([/Dana Brooks/]);
+  await expect(main.getByRole('status').filter({ hasText: '1 member' })).toHaveCount(1);
+  await search.fill('zed');
+  await expect(main.getByRole('status').filter({ hasText: 'No members match “zed”.' })).toBeVisible();
+  await expect(main.getByRole('listitem')).toHaveCount(0);
+  await search.clear();
+
+  const all = main.getByRole('button', { name: 'Everyone · 8', exact: true });
+  const freeFilter = main.getByRole('button', { name: 'Free to Call 2', exact: true });
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  await freeFilter.click();
+  await expect(page).toHaveURL(`${origin}/crew?show=available`);
+  await expect(freeFilter).toHaveAttribute('aria-pressed', 'true');
+  await expect(everyone).toHaveCount(0);
+  await expect(main.getByRole('listitem')).toHaveCount(2);
+  await page.goBack();
+  await expect(page).toHaveURL(`${origin}/crew`);
+  await expect(everyone).toBeVisible();
+  await page.goForward();
+  await page.reload();
+  await expect(freeFilter).toHaveAttribute('aria-pressed', 'true');
+
+  await freeList.getByRole('listitem').first().click({ position: { x: 8, y: 8 } });
+  await expect(page.getByRole('heading', { name: 'Dana Brooks', exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(`${origin}/crew?show=available`);
+  await freeList.getByRole('link', { name: 'Message Luis Ortega' }).click();
+  await expect(page).toHaveURL(/[/]chat[/]dm[/]\d+$/);
+
+  await context.clearCookies();
+  await page.goto(`${origin}/crew?show=available`);
+  await signIn(page, username);
+  await expect(page).toHaveURL(`${origin}/crew?show=available`);
+  await expect(freeList.getByRole('listitem')).toHaveCount(2);
+});
+
+app('Crew says when nobody is free to call and offers Anyone Free?', async ({ app, page }) => {
+  await page.goto(`${app.origin}/crew?show=available`);
+  await signIn(page, username);
+  const main = page.getByRole('main');
+  await expect(main.getByRole('status').filter({ hasText: 'Nobody is free to call right now.' })).toBeVisible();
+  await expect(main.getByRole('listitem')).toHaveCount(0);
+  await expect(main.getByRole('link', { name: 'Anyone Free?', exact: true })).toHaveAttribute('href', '/meetups/anyone-free/new');
+  await main.getByRole('button', { name: 'Everyone · 1', exact: true }).click();
+  await expect(main.getByRole('listitem')).toHaveText([/You/]);
+  await expect(main.getByRole('heading', { name: 'Free to Call Now' })).toHaveCount(0);
+  await expect(main.getByRole('link', { name: 'Anyone Free?', exact: true })).toHaveCount(0);
+});
+
+app('a Crew refresh keeps focus, search, filter, and the row under a finger in place', async ({ app, page, context, appBrowser }) => {
+  test.setTimeout(90_000);
+  const { origin } = app;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.install();
+  await page.goto(`${origin}/crew`);
+  await signIn(page, username);
+  await using dana = await appBrowser.newContext();
+  await using alex = await appBrowser.newContext();
+  await crewPeer(context, dana, origin, 'dana', 'Dana Brooks', { free: true, phone: '415-555-0106' });
+  await crewPeer(context, alex, origin, 'alex', 'Alex Kim');
+  await page.reload();
+
+  const main = page.getByRole('main');
+  const freeList = main.getByRole('list', { name: 'Free to Call Now' });
+  const everyone = main.getByRole('list', { name: 'Everyone' });
+  const search = main.getByRole('searchbox', { name: 'Search the Crew' });
+  async function refresh(danaFree: boolean, alexFree: boolean) {
+    await setFreeNow(dana, origin, danaFree);
+    await setFreeNow(alex, origin, alexFree);
+    const loaded = page.waitForResponse(`${origin}/api/crew`);
+    await page.clock.fastForward(30_000);
+    await loaded;
+    await expect(main.getByRole('button', { name: `Free to Call ${Number(danaFree) + Number(alexFree)}` })).toBeVisible();
+  }
+  await expect(freeList.getByRole('listitem')).toHaveText([/Dana Brooks/]);
+
+  // The focused member would move up a group, and the one above them down.
+  const message = everyone.getByRole('link', { name: 'Message Alex Kim' });
+  await message.focus();
+  const before = await boundingBox(message);
+  await refresh(false, true);
+  await expect(message).toBeFocused();
+  expect(await boundingBox(message)).toEqual(before);
+  await expect(freeList.getByRole('listitem')).toHaveText([/Dana Brooks.*Not free right now/]);
+
+  // Away from the rows, the next refresh regroups and leaves the search as it was.
+  await search.fill('a');
+  await expect(freeList.getByRole('listitem')).toHaveText([/Alex Kim/]);
+  await refresh(true, false);
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('a');
+  await expect(freeList.getByRole('listitem')).toHaveText([/Dana Brooks/]);
+  await search.clear();
+
+  // A finger holds a row that nothing has focused.
+  await search.blur();
+  const row = everyone.getByRole('listitem').filter({ hasText: 'Alex Kim' });
+  await row.dispatchEvent('touchstart');
+  const held = await boundingBox(row);
+  await refresh(false, true);
+  expect(await boundingBox(row)).toEqual(held);
+  await row.dispatchEvent('touchend');
+  await refresh(false, true);
+  await expect(freeList.getByRole('listitem')).toHaveText([/Alex Kim/]);
+
+  await main.getByRole('button', { name: 'Free to Call 1' }).click();
+  await refresh(true, true);
+  await expect(page).toHaveURL(`${origin}/crew?show=available`);
+  await expect(freeList.getByRole('listitem')).toHaveCount(2);
+});
+
+app('mobile Crew rows fit a long name and call button without hinting at hidden contacts', async ({ app, page, appBrowser: browser }) => {
   await page.goto(`${app.origin}/crew`);
   await signIn(page, username);
   await expect(page.getByRole('heading', { name: 'Crew', exact: true })).toBeVisible();
@@ -7335,8 +7509,9 @@ app('mobile Crew cards fit shared contact details and call availability without 
     const name = viewer.getByRole('link', { name: displayName, exact: true });
     const card = viewer.getByRole('listitem').filter({ has: name });
     const callBadge = card.getByText('Available to call', { exact: true });
-    const phoneRow = card.getByRole('link', { name: phone });
-    const emailRow = card.getByRole('link', { name: email });
+    const messageToCall = card.getByText('Message to set up a call', { exact: true });
+    const call = card.getByRole('link', { name: `Call ${displayName}` });
+    const message = card.getByRole('link', { name: `Message ${displayName}` });
     for (const phoneAudience of ['everyone', 'onlyMe']) {
       for (const emailAudience of ['everyone', 'onlyMe']) {
         for (const shareChat of [true, false]) {
@@ -7346,22 +7521,18 @@ app('mobile Crew cards fit shared contact details and call availability without 
           await viewer.goto(`${app.origin}/crew`);
           await expect(name).toBeVisible();
           await expect(card.locator('.avatar')).toHaveCSS('width', '44px');
-          if (shareChat) await expect(callBadge).toBeVisible();
-          else await expect(callBadge).toHaveCount(0);
-
-          if (phoneAudience === 'everyone') await expect(phoneRow).toHaveAttribute('href', 'tel:+14155550106');
-          else await expect(phoneRow).toHaveCount(0);
-          if (emailAudience === 'everyone') await expect(emailRow).toHaveAttribute('href', `mailto:${email}`);
-          else await expect(emailRow).toHaveCount(0);
-          if (phoneAudience === 'everyone' && emailAudience === 'everyone') {
-            const phoneBox = await boundingBox(phoneRow);
-            const emailBox = await boundingBox(emailRow);
-            expect(phoneBox.height).toBeGreaterThanOrEqual(44);
-            expect(emailBox.height).toBeGreaterThanOrEqual(44);
-            expect(phoneBox.y + phoneBox.height).toBeLessThanOrEqual(emailBox.y);
-            expect(emailBox.x).toBe(phoneBox.x);
-            expect(emailBox.width).toBe(phoneBox.width);
-          }
+          await expect(callBadge).toHaveCount(shareChat && phoneAudience === 'everyone' ? 1 : 0);
+          await expect(messageToCall).toHaveCount(shareChat && phoneAudience === 'onlyMe' ? 1 : 0);
+          if (shareChat && phoneAudience === 'everyone') {
+            await expect(call).toHaveAttribute('href', 'tel:+14155550106');
+            const callBox = await boundingBox(call);
+            const messageBox = await boundingBox(message);
+            expect(callBox.height).toBeGreaterThanOrEqual(44);
+            expect(callBox.x + callBox.width).toBeLessThanOrEqual(messageBox.x);
+          } else await expect(call).toHaveCount(0);
+          expect((await boundingBox(message)).height).toBeGreaterThanOrEqual(44);
+          await expect(card).not.toContainText(phone);
+          await expect(card).not.toContainText(email);
           await expect(card.getByText(/hidden|not shared/i)).toHaveCount(0);
           const cardBox = await boundingBox(card);
           expect(cardBox.x).toBeGreaterThanOrEqual(0);
@@ -8396,7 +8567,8 @@ app('profile contact selections stay private until saved and apply independently
     await expect(maya.getByRole('link', { name: phone })).toHaveAttribute('href', 'tel:+14155550106');
     await expect(maya.getByRole('link', { name: email })).toHaveCount(0);
     await jordan.goto(`${app.origin}/crew`);
-    const owner = jordan.getByRole('listitem').filter({ has: jordan.getByRole('link', { name: username }) });
+    await jordan.getByRole('link', { name: username, exact: true }).click();
+    const owner = jordan.getByRole('main');
     await expect(owner.getByRole('link', { name: email })).toHaveAttribute('href', `mailto:${email}`);
     await expect(owner.getByRole('link', { name: phone })).toHaveCount(0);
     await expect(owner.getByText(/hidden|not shared/i)).toHaveCount(0);
@@ -8651,8 +8823,8 @@ app('profile email can be shared with Crew, hidden, and cleared', async ({ app, 
   const viewer = await browser.newPage({ viewport: { width: 320, height: 800 } });
   try {
     await createViewer(page, viewer, app.origin, 'crew-viewer', 'Crew Viewer');
-    await viewer.goto(`${app.origin}/crew`);
-    const link = viewer.getByRole('link', { name: address, exact: true });
+    await viewer.goto(`${app.origin}/crew/1`);
+    const link = viewer.getByRole('link', { name: address });
     await expect(link).toHaveAttribute('href', `mailto:Crew%3Ftag%232%25%2Bmeetup@${domain}`);
     expect(await link.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
 
@@ -8660,7 +8832,7 @@ app('profile email can be shared with Crew, hidden, and cleared', async ({ app, 
     await save.click();
     await expect(saved).toBeVisible();
     await viewer.reload();
-    await expect(viewer.getByText('2 members', { exact: true })).toBeVisible();
+    await expect(viewer.getByRole('heading', { name: username, exact: true })).toBeVisible();
     await expect(link).toHaveCount(0);
   } finally {
     await viewer.close();
@@ -8709,20 +8881,6 @@ app('a Crew card opens a members-only page with their introduction and shared co
     await expect(page).toHaveURL(`${app.origin}/crew/1`);
     await page.getByRole('link', { name: 'Back to Crew' }).click();
     await expect(card).toBeVisible();
-
-    await card.evaluate(element => {
-      element.addEventListener('click', event => {
-        const anchor = (event.target as Element).closest('a');
-        if (!anchor || !['tel:', 'mailto:'].includes(anchor.protocol)) return;
-        event.preventDefault();
-        element.dataset.clickedContact = anchor.getAttribute('href')!;
-      });
-    });
-    await card.getByRole('link', { name: '415-555-0106' }).click();
-    await expect(card).toHaveAttribute('data-clicked-contact', 'tel:+14155550106');
-    await card.getByRole('link', { name: 'crew.member@example.com' }).click();
-    await expect(card).toHaveAttribute('data-clicked-contact', 'mailto:crew.member@example.com');
-    await expect(page).toHaveURL(`${app.origin}/crew`);
   }
   await profile.focus();
   await page.keyboard.press('Enter');
@@ -11063,6 +11221,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(member.getByRole('checkbox', { name: 'Summerlin' })).toBeChecked();
     await expect(member.getByRole('checkbox', { name: 'Virtual' })).toBeChecked();
     await admin.goto(`${app.origin}/crew`);
+    await admin.getByRole('link', { name: displayName, exact: true }).click();
     await expect(admin.getByRole('link', { name: '415-555-0106' })).toHaveAttribute('href', 'tel:+14155550106');
     await openProfileTab(member, 'Privacy');
     await sharing.selectOption('onlyMe');
@@ -11072,8 +11231,8 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await admin.goto(`${app.origin}/crew`);
     await expect(admin.getByText(displayName, { exact: true })).toBeVisible();
     await expect(admin.getByRole('main').getByText('e2e-member', { exact: true })).toHaveCount(0);
-    const memberCard = admin.getByRole('listitem').filter({ has: admin.getByRole('link', { name: displayName, exact: true }) });
-    await expect(memberCard.getByText('Available to call', { exact: true })).toHaveCount(0);
+    await expect(admin.getByRole('button', { name: 'Free to Call 0', exact: true })).toBeVisible();
+    await expect(admin.getByRole('main').getByRole('list', { name: 'Free to Call Now' })).toHaveCount(0);
     const crew: { displayName: string }[] = await (await adminDevice.request.get(`${app.origin}/api/crew`)).json();
     expect(crew.find(person => person.displayName === displayName)).toMatchObject({ phone: null, availableToChat: false });
     expect(JSON.stringify(crew)).not.toContain('Northwest');
