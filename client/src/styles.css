@@ -222,7 +222,7 @@
   }
 
   .contextual-reminder {
-    @apply grid grid-cols-[minmax(0,1fr)_44px] items-start gap-3 p-5;
+    @apply grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 p-5;
   }
 
   :is(.setup-reminder, .contextual-reminder) .button.icon {
@@ -600,9 +600,18 @@
     @apply -mt-1;
   }
 
-  /* A grouped row has no name, so its actions sit over the row's top edge and never move its text. */
-  .chat-message-grouped > .chat-message-heading {
-    @apply absolute right-1 -top-3;
+  /* A grouped row has no name, so its actions share the sent time's line. The negative margins keep
+     that line's height, and the row's, the same as without them. */
+  .chat-message-footer {
+    @apply relative flex items-end gap-2;
+  }
+
+  .chat-message-footer > time {
+    @apply min-w-0;
+  }
+
+  .chat-message-footer > .chat-message-desktop-actions {
+    @apply -my-[7px] -mr-1;
   }
 
   .chat-join-notice {
@@ -691,11 +700,12 @@
   .chat-message-desktop-actions {
     @apply ml-auto flex shrink-0 gap-0.5 rounded-lg border border-border/60 bg-card/70 p-0.5 opacity-0;
     zoom: calc(1 / var(--shell-zoom, 1));
+    @apply pointer-events-none;
   }
 
   .chat-message:hover .chat-message-desktop-actions,
   .chat-message:focus-within .chat-message-desktop-actions {
-    @apply opacity-100;
+    @apply pointer-events-auto opacity-100;
   }
 
   .chat-message-desktop-actions .button {
@@ -825,6 +835,10 @@
       @apply not-sr-only size-[44px] shrink-0 p-0;
     }
 
+    .chat-message-footer > .button.chat-message-more:not([hidden]):focus-visible {
+      @apply absolute -bottom-2 right-0 h-[1.875rem] min-h-0;
+    }
+
     .chat-reaction-options {
       @apply justify-between;
     }
@@ -864,11 +878,11 @@
   }
 
   .chat-composer-menu {
-    @apply absolute bottom-full left-0 z-[3] mb-1 grid min-w-max gap-1 rounded-lg border border-border bg-card p-1 shadow-lg;
+    @apply absolute bottom-full left-0 z-[3] mb-1 grid w-max max-w-[calc(100vw-32px)] gap-1 rounded-lg border border-border bg-card p-1 shadow-lg;
   }
 
   .chat-composer-menu .button {
-    @apply justify-start border-transparent;
+    @apply justify-start whitespace-normal border-transparent text-left;
   }
 
   .chat-poll-form fieldset {
@@ -963,7 +977,7 @@
   .control.chat-editor {
     @apply relative max-h-[160px] overflow-y-auto whitespace-pre-wrap;
     padding-block: 9px;
-    line-height: 22px;
+    line-height: 1.375;
     overflow-wrap: anywhere;
   }
 

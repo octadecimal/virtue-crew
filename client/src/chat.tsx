@@ -72,6 +72,7 @@ type Message = {
   reactions?: Reaction[];
   poll?: Poll;
   replyTo?: ReplyQuote;
+  startsGroup?: true;
   kind?: 'sobriety-celebration' | 'system';
 };
 type SystemNotice = Pick<Message, 'id' | 'displayName' | 'createdAt'> & {
@@ -2084,6 +2085,7 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
   const heading = useId();
   const excerpt = useId();
   const quoteExcerpt = useId();
+  const headingRow = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     if (active === 'edit') {
@@ -2096,7 +2098,7 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
       const target = [trigger.current, more.current, picker.current, sender.current, systemSender.current]
         .find(element => element?.getClientRects().length);
       trigger.current = null;
-      target?.focus({ preventScroll: true });
+      (target ?? headingRow.current?.closest('li'))?.focus({ preventScroll: true });
     }
   }, [active]);
 
@@ -2104,8 +2106,8 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
     if (chip.current && !chip.current.isConnected) {
       chip.current = null;
       if (document.activeElement === document.body) {
-        [more.current, picker.current, sender.current].find(element => element?.getClientRects().length)
-          ?.focus({ preventScroll: true });
+        ([more.current, picker.current, sender.current].find(element => element?.getClientRects().length)
+          ?? headingRow.current?.closest('li'))?.focus({ preventScroll: true });
       }
     }
   }, [reactions]);
@@ -2268,6 +2270,25 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
     const reaction = reactions?.find(group => group.emoji === emoji);
     return reaction ? [{ ...reaction, label, selected: reaction.members.some(member => member.memberId === viewerId) }] : [];
   });
+  const actions = actionable && (
+    <>
+      <div className="chat-message-desktop-actions" hidden={active === 'edit'}>
+        {!blocked && <Button ref={picker} variant="quiet" aria-label="Add reaction" title="Add reaction" aria-haspopup="dialog"
+          onClick={event => open('picker', event.currentTarget)}><SmilePlus aria-hidden="true" /></Button>}
+        {canReply && <Button variant="quiet" aria-label="Reply to message" title="Reply to message" disabled={sending}
+          onClick={reply}><Reply aria-hidden="true" /></Button>}
+        {canEdit && <Button ref={editButton} variant="quiet" aria-label="Edit message" title="Edit message"
+          onClick={event => open('edit', event.currentTarget)}><Pencil aria-hidden="true" /></Button>}
+        {canDelete && <Button variant="danger-quiet" aria-label="Delete message" title="Delete message"
+          onClick={event => open('delete', event.currentTarget)}><Trash2 aria-hidden="true" /></Button>}
+        <Button variant="quiet" aria-label="Message actions" title="Message actions"
+          aria-haspopup="dialog" onClick={event => open('sheet', event.currentTarget)}><Ellipsis aria-hidden="true" /></Button>
+      </div>
+      <Button ref={more} className="chat-message-more" variant="quiet" aria-label="Message actions" hidden={active === 'edit'}
+        aria-haspopup="dialog" onClick={event => open('sheet', event.currentTarget)}><Ellipsis aria-hidden="true" /></Button>
+    </>
+  );
+  const sentTime = <ChatMessageTime sentAt={createdAt} editedAt={editedAt} deletedAt={deletedAt} deletedByName={deletedByName} />;
   const cancel = (
     <Button ref={back} variant="quiet" disabled={pending} onClick={close}>
       {viewing ? 'Close' : 'Cancel'}
@@ -2278,29 +2299,14 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
       className={`chat-message${owned && !celebration ? ' own-message' : ''}${grouped ? ' chat-message-grouped' : ''}${actionable ? ' chat-message-actionable' : ''}${sheet ? ' chat-message-selected' : ''}${highlighted ? ' chat-message-highlighted' : ''}`}
       onPointerDown={startHold} onPointerMove={moveHold} onPointerUp={finishHold} onPointerCancel={stopHold}
       onContextMenu={event => { if (gesture.current || sheet) event.preventDefault(); }}>
-      <div className="chat-message-heading">
+      <div ref={headingRow} className="chat-message-heading">
         {grouped ? <span className="sr-only">{displayName}</span>
           : celebration ? <strong ref={systemSender} tabIndex={-1}>{displayName}</strong> : <button ref={sender} type="button" className="chat-sender" aria-haspopup="dialog"
           onClick={event => onAuthor({ id: senderId, displayName, trigger: event.currentTarget })}>
           <Avatar displayName={displayName} photoUrl={photo} lazy />
           <strong>{displayName}</strong>
         </button>}
-        {actionable && <>
-          <div className="chat-message-desktop-actions" hidden={active === 'edit'}>
-            {!blocked && <Button ref={picker} variant="quiet" aria-label="Add reaction" title="Add reaction" aria-haspopup="dialog"
-              onClick={event => open('picker', event.currentTarget)}><SmilePlus aria-hidden="true" /></Button>}
-            {canReply && <Button variant="quiet" aria-label="Reply to message" title="Reply to message" disabled={sending}
-              onClick={reply}><Reply aria-hidden="true" /></Button>}
-            {canEdit && <Button ref={editButton} variant="quiet" aria-label="Edit message" title="Edit message"
-              onClick={event => open('edit', event.currentTarget)}><Pencil aria-hidden="true" /></Button>}
-            {canDelete && <Button variant="danger-quiet" aria-label="Delete message" title="Delete message"
-              onClick={event => open('delete', event.currentTarget)}><Trash2 aria-hidden="true" /></Button>}
-            <Button variant="quiet" aria-label="Message actions" title="Message actions"
-              aria-haspopup="dialog" onClick={event => open('sheet', event.currentTarget)}><Ellipsis aria-hidden="true" /></Button>
-          </div>
-          <Button ref={more} className="chat-message-more" variant="quiet" aria-label="Message actions" hidden={active === 'edit'}
-            aria-haspopup="dialog" onClick={event => open('sheet', event.currentTarget)}><Ellipsis aria-hidden="true" /></Button>
-        </>}
+        {!grouped && actions}
       </div>
       {actionable && replyTo && (replyTo.deleted ? (
         <div className="chat-quote"><ChatQuoteText quote={replyTo} /></div>
@@ -2337,7 +2343,7 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
       </>}
       {!deletedAt && attachmentCard}
       {actionable && poll && <ChatPollCard poll={poll} blocked={blocked} owned={owned && canPost} onChange={optionId => changePoll(id, optionId)} />}
-      <ChatMessageTime sentAt={createdAt} editedAt={editedAt} deletedAt={deletedAt} deletedByName={deletedByName} />
+      {grouped ? <div className="chat-message-footer">{sentTime}{actions}</div> : sentTime}
       {actionable && groups.length > 0 && (
         <div className="chat-reaction-chips" role="group" aria-label="Reactions">
           {groups.map(({ emoji, label, members, selected }) => (
@@ -2462,8 +2468,8 @@ function ChatLoading() {
 
 
 function editorText(editor: HTMLElement) {
-  // Browsers leave a lone line break behind when the box is cleared.
-  if (editor.innerHTML === '<br>') return '';
+  // A lone line break, which browsers leave after deleting, draws as an empty box.
+  if (editor.innerText === '\n') return '';
   // Browsers leave an extra final line break to display the caret on an empty last line.
   return editor.innerText.replace(/\n\n$/, '\n');
 }

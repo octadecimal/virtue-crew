@@ -2028,6 +2028,7 @@ app('Announcements joins the conversation order and reserves its composer for th
     await expect(postingNotice).toHaveCount(0);
     await expect(viewerComposer).toHaveCount(0);
     await expect(row.getByRole('button', { name: 'Reply to message' })).toHaveCount(0);
+    await row.hover();
     await row.getByRole('button', { name: 'Add reaction' }).click();
     await viewer.getByRole('button', { name: 'Thumbs up', exact: true }).click();
     await expect(row.getByRole('button', { name: 'Thumbs up, 1 reaction', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -3554,7 +3555,8 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   const readOnlyTotals = page.getByRole('group', { name: `RSVP totals for ${title}` });
   await expect(readOnlyTotals).toHaveCount(2);
   await expect(readOnlyTotals.first().getByRole('listitem').filter({ hasText: 'Yes: 1' })).toBeVisible();
-  const pastCard = details.getByRole('log').getByRole('link', { name: title, exact: true }).last().locator('..');
+  // The "is attending" notice links to the meetup by the same name, so look inside the cards.
+  const pastCard = details.getByRole('log').locator('.chat-meetup-card').getByRole('link', { name: title, exact: true }).last().locator('..');
   await expect(pastCard).toHaveCSS('padding-bottom', '16px');
   await member.clock.runFor(60 * 60_000 - 1);
   await expect(pastCard.getByText('Confirmed', { exact: true })).toBeVisible();
@@ -11947,6 +11949,7 @@ app('a meetup photo shares to Crew and direct chat and follows source removal', 
   expect(parseFloat(dimensions.radius)).toBeGreaterThan(0);
   expect(dimensions.right).toBeLessThanOrEqual(390);
   const message = peer.locator('.chat-message').filter({ has: card(peer) });
+  await message.hover();
   await message.getByRole('button', { name: 'Message actions' }).click();
   await peer.getByRole('dialog', { name: 'Message Actions' }).getByRole('button', { name: 'Report' }).click();
   const report = peer.getByRole('dialog', { name: 'Report Message' });
@@ -12587,6 +12590,7 @@ app('members can block, mute, and report a selected private message', async ({ p
   const muted = await otherTab.request.get(mutePath);
   await expect(muted).toBeOK();
   expect(await muted.json()).toMatchObject({ muted: true, blocked: true });
+  await page.getByRole('log').getByRole('listitem').filter({ hasText: 'One selected message' }).hover();
   await page.getByRole('button', { name: 'Message actions' }).click();
   await page.getByRole('button', { name: 'Report', exact: true }).click();
   await expect(page.getByRole('dialog').getByText(/90 days/)).toBeVisible();
@@ -14610,15 +14614,15 @@ app('Chat groups one person\u2019s messages, keeps full times, and names the mes
     return (await response.json()) as { id: number; createdAt: number };
   };
   const first = await post('First of a run', 'run-1');
-  await post('Second of a run', 'run-2');
-  await post('A reply in the run', 'run-3', first.id);
+  const second = await post('Second of a run', 'run-2');
+  const answer = await post('A reply in the run', 'run-3', first.id);
   await post('After the reply', 'run-4');
   // The server stamps edits with its own clock, so move this one to the next day in transit.
   await page.route(/\/api\/chat\/crew\/messages(\?.*)?$/, async route => {
     const response = await route.fetch();
     const rows: { body: string; createdAt: number; editedAt: number | null }[] = await response.json();
     await route.fulfill({ response, json: rows.map(row => row.body === 'Second of a run'
-      ? { ...row, editedAt: row.createdAt + 86_400_000 } : row) });
+      ? { ...row, editedAt: row.createdAt + 25 * 3_600_000 } : row) });
   });
   await page.goto(`${origin}/chat`);
   const history = page.getByRole('log', { name: 'Message history' });
@@ -14629,9 +14633,22 @@ app('Chat groups one person\u2019s messages, keeps full times, and names the mes
   await expect(sender('A reply in the run')).toBeVisible();
   await expect(sender('After the reply')).toHaveCount(0);
 
+  // A grouped message still names its author for screen readers.
+  await expect(row('Second of a run').locator('.chat-message-heading .sr-only')).toHaveText(me.displayName);
+  const expected = await page.evaluate(sentAt => {
+    const full = (instant: number) => new Intl.DateTimeFormat('en-US', {
+      month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit',
+    }).format(instant);
+    return {
+      clock: new Date(sentAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
+      details: `Sent ${full(sentAt)}. Edited ${full(sentAt + 25 * 3_600_000)}`,
+    };
+  }, second.createdAt);
   const time = row('Second of a run').locator('time');
-  await expect(time.locator('[aria-hidden]')).toHaveText(/^\d{1,2}:\d{2} [AP]M · Edited$/);
-  await expect(time).toHaveAttribute('title', /^Sent \w{3} \d{1,2}, \d{4}.+\. Edited \w{3} \d{1,2}, \d{4}/);
+  await expect(time.locator('[aria-hidden]')).toHaveText(`${expected.clock} · Edited`);
+  await expect(time.locator('.sr-only')).toHaveText(expected.details);
+  await expect(time).toHaveAttribute('title', expected.details);
+  await expect(time).toHaveAttribute('datetime', new Date(second.createdAt).toISOString());
   await expect(row('First of a run').locator('time [aria-hidden]')).toHaveText(/^\d{1,2}:\d{2} [AP]M$/);
 
   // A grouped row's hover actions take no room, so its text starts at the top even on a narrow screen.
@@ -14647,10 +14664,15 @@ app('Chat groups one person\u2019s messages, keeps full times, and names the mes
   await expect(page.getByRole('button', { name: 'Cancel reply' })).toBeVisible();
   await page.getByRole('button', { name: 'Cancel reply' }).click();
 
+  // Deleting a reply keeps the group break it made.
+  await expect(await context.request.delete(`${path}/${answer.id}`)).toBeOK();
+  await expect(history.locator(`[data-message-id="${answer.id}"]`).getByText('Message Deleted', { exact: true })).toBeVisible();
+  await expect(history.locator(`[data-message-id="${answer.id}"] .chat-sender`)).toBeVisible();
+
   // Deleting the first message of a group leaves the name on it and the next one grouped.
   await expect(await context.request.delete(`${path}/${first.id}`)).toBeOK();
-  await expect(history.getByText('Message Deleted', { exact: true })).toBeVisible();
-  const deleted = history.getByRole('listitem').filter({ has: page.locator('p.chat-message-tombstone') });
+  const deleted = history.locator(`[data-message-id="${first.id}"]`);
+  await expect(deleted.getByText('Message Deleted', { exact: true })).toBeVisible();
   await expect(deleted.getByRole('button', { name: me.displayName, exact: true })).toBeVisible();
   await expect(sender('Second of a run')).toHaveCount(0);
 
@@ -14679,6 +14701,23 @@ app('Chat groups one person\u2019s messages, keeps full times, and names the mes
   const priya = await (await peer.request.get(`${origin}/api/me`)).json();
   await page.goto(`${origin}/chat/dm/${priya.id}`);
   await expectHint('Message Priya');
+  const expectFits = async () => {
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(draft).toBeInViewport({ ratio: 1 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
+  };
+  await expectFits();
+  await page.goto(`${origin}/chat/announcements`);
+  await expect(history).toBeVisible();
+  await context.clearCookies();
+  await signInOperator(context, origin);
+  await page.reload();
+  await expectFits();
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${origin}/chat/dm/${priya.id}`);
   await draft.fill('Just this');
   await draft.press('Enter');
   await expect(history.getByText('Just this', { exact: true })).toBeVisible();
@@ -14731,6 +14770,131 @@ app('no Chat reminder shows while typing on a short phone screen', async ({ app,
     await expect(hint).toBeHidden();
     await draft.blur();
     await expect(hint).toBeVisible();
+
+    await page.locator('#root').evaluate(shell => shell.style.removeProperty('--chat-viewport-height'));
+    await expect(await mobile.request.patch(`${origin}/api/me`, { data: { aboutMe: '' } })).toBeOK();
+    await page.getByRole('button', { name: 'Got it', exact: true }).click();
+    await page.reload();
+    const bio = page.getByRole('region', { name: 'Add a bio' });
+    await expect(bio).toBeVisible();
+    await page.locator('#root').evaluate(shell => shell.style.setProperty('--chat-viewport-height', '300px'));
+    await draft.focus();
+    await expect(bio).toBeHidden();
+    await draft.blur();
+    await expect(bio).toBeVisible();
+  } finally {
+    await mobile.close();
+  }
+});
+
+app('a grouped message\u2019s actions stay inside its own row, and deleting it keeps focus there', async ({ app, page, context }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  for (const [index, body] of ['Message A', 'Message B', 'Message C'].entries()) {
+    await expect(await context.request.post(`${origin}/api/chat/crew/messages`, { data: { body, clientId: `own-${index}` } })).toBeOK();
+  }
+  await page.goto(`${origin}/chat`);
+  const history = page.getByRole('log', { name: 'Message history' });
+  const row = (body: string) => history.getByRole('listitem').filter({ has: page.locator('.chat-markdown').getByText(body, { exact: true }) });
+  await expect(row('Message C')).toBeVisible();
+  const actions = (body: string) => row(body).locator('.chat-message-desktop-actions');
+  const height = (await boundingBox(row('Message B'))).height;
+
+  // The bottom right corner of one message never belongs to the next one.
+  const first = await boundingBox(row('Message A'));
+  await page.mouse.move(first.x + first.width - 4, first.y + first.height - 4);
+  await expect(actions('Message A')).toHaveCSS('opacity', '1');
+  await expect(actions('Message B')).toHaveCSS('opacity', '0');
+  await expect(actions('Message B')).toHaveCSS('pointer-events', 'none');
+
+  for (const width of [1280, 800]) {
+    await page.setViewportSize({ width, height: 720 });
+    await row('Message B').hover();
+    await expect(actions('Message B')).toHaveCSS('opacity', '1');
+    const [bar, own, text, time] = await Promise.all([actions('Message B'), row('Message B'),
+      row('Message B').locator('.chat-markdown'), row('Message B').locator('time [aria-hidden]')].map(boundingBox));
+    expect(bar.y).toBeGreaterThanOrEqual(own.y);
+    expect(bar.y + bar.height).toBeLessThanOrEqual(own.y + own.height + 0.5);
+    expect(bar.x + bar.width).toBeLessThanOrEqual(own.x + own.width + 0.5);
+    expect(bar.y).toBeGreaterThanOrEqual(text.y + text.height - 0.5);
+    expect(bar.x).toBeGreaterThanOrEqual(time.x + time.width);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+  expect((await boundingBox(row('Message B'))).height).toBeCloseTo(height, 0);
+
+  // Deleting a grouped message leaves focus on its row, which has no name button.
+  const id = await row('Message C').getAttribute('data-message-id');
+  await row('Message C').getByRole('button', { name: 'Delete message' }).focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('alertdialog', { name: 'Delete message?' }).getByRole('button', { name: 'Delete message' }).click();
+  const removed = history.locator(`[data-message-id="${id}"]`);
+  await expect(removed.getByText('Message Deleted', { exact: true })).toBeVisible();
+  await expect(removed).toBeFocused();
+});
+
+app('the message box, its menu, and reminders hold at large text and desktop widths', async ({ app, page, context }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await expect(await context.request.patch(`${origin}/api/me`, { data: { aboutMe: '' } })).toBeOK();
+  await page.addInitScript(() => {
+    Math.random = () => 0;
+    Object.defineProperty(Notification, 'permission', { value: 'granted' });
+  });
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await page.goto(`${origin}/chat`);
+  const reminder = page.locator('.chat-main > .contextual-reminder');
+  await expect(reminder).toBeVisible();
+  const card = await boundingBox(reminder);
+  const close = await boundingBox(reminder.getByRole('button', { name: /^Dismiss/ }));
+  expect(close.x + close.width).toBeLessThanOrEqual(card.x + card.width);
+
+  // A line break left after deleting looks empty, so the hint returns.
+  const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+  await expect(draft).toHaveCSS('line-height', '22px');
+  await draft.click();
+  await page.keyboard.press('Shift+Enter');
+  await expect(draft).not.toHaveAttribute('data-empty');
+  await page.keyboard.press('Backspace');
+  await expect(draft).toHaveAttribute('data-empty');
+
+  await page.addStyleTag({ content: 'html { font-size: 32px !important; }' });
+  const lines = await draft.evaluate(node => ({ height: parseFloat(getComputedStyle(node).lineHeight), font: parseFloat(getComputedStyle(node).fontSize) }));
+  expect(lines.height).toBeGreaterThanOrEqual(lines.font * 1.2);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Chat actions' }).click();
+  const menu = await boundingBox(page.locator('.chat-composer-menu'));
+  expect(menu.x).toBeGreaterThanOrEqual(0);
+  expect(menu.x + menu.width).toBeLessThanOrEqual(390);
+  for (const name of ['Create Poll', 'Share a Meetup or Invite', 'Upload Image']) {
+    const button = page.getByRole('button', { name, exact: true });
+    expect(await button.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+  }
+});
+
+app('a keyboard-focused message actions button on touch keeps a grouped row\u2019s size and text', async ({ app, appBrowser }) => {
+  const { origin } = app;
+  const mobile = await appBrowser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  try {
+    await expect(await mobile.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    const long = 'A grouped message that is long enough to wrap onto a second line on a phone screen';
+    for (const [index, body] of ['Before', long].entries()) {
+      await expect(await mobile.request.post(`${origin}/api/chat/crew/messages`, { data: { body, clientId: `touch-${index}` } })).toBeOK();
+    }
+    const page = await mobile.newPage();
+    await page.goto(`${origin}/chat`);
+    const row = page.getByRole('log').getByRole('listitem').filter({ has: page.getByText(long, { exact: true }) });
+    const before = await boundingBox(row);
+    const more = row.getByRole('button', { name: 'Message actions' });
+    await page.keyboard.press('Shift');
+    await more.focus();
+    const button = await boundingBox(more);
+    const text = await boundingBox(row.locator('.chat-markdown'));
+    const own = await boundingBox(row);
+    expect(button.width).toBeGreaterThanOrEqual(44);
+    expect(own.height).toBeCloseTo(before.height, 0);
+    expect(button.y).toBeGreaterThanOrEqual(text.y + text.height - 0.5);
+    expect(button.y + button.height).toBeLessThanOrEqual(own.y + own.height + 0.5);
+    expect(button.x + button.width).toBeLessThanOrEqual(own.x + own.width + 0.5);
   } finally {
     await mobile.close();
   }

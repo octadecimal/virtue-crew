@@ -463,7 +463,7 @@ Chat lost its outer cards, the message box carries a hint that names the convers
 
 Rules:
 
-- Grouping lives in `joinsPreviousGroup` in `client/src/chat-grouping.ts`; it depends only on author, send times and what sits between two rows, so edits and deletions never regroup messages.
+- Grouping lives in `joinsPreviousGroup` in `client/src/chat-grouping.ts`; it depends only on author, send times and what sits between two rows, so edits and deletions never regroup messages (the server sends `startsGroup` on a removed reply or poll).
 - Put a chat reminder directly in `.chat-main`, outside `.chat-surface`, and add its selector to the rule that hides reminders while typing.
 - `.chat-surface` must not clip its overflow: the composer menu opens over the reminder on short screens.
 - Prepending history can remove the old first row's heading, so scroll anchoring for older pages holds that row's bottom edge.

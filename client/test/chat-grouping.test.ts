@@ -37,3 +37,9 @@ test('editing or deleting the first message of a group leaves the group as it wa
   assert.equal(joinsPreviousGroup(edited, next(), false), true);
   assert.equal(joinsPreviousGroup(deleted, next(), false), true);
 });
+
+test('a deleted reply or poll still starts its group', () => {
+  // The server drops the quote and the poll on deletion and only says the row started a group.
+  const deleted = next({ deletedAt: at(17, 19), startsGroup: true });
+  assert.equal(joinsPreviousGroup(first, deleted, false), false);
+});
