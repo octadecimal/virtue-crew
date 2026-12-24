@@ -1,7 +1,7 @@
 import { useDialogViewport } from './dialog-viewport';
 import { useHookstate, type State } from '@hookstate/core';
 import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, Check, ChevronRight, HelpCircle, Clock, Copy, Lightbulb, MessageCircle, Pencil, Plus, Trash2, X, Zap } from 'lucide-react';
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MutableRefObject, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type MutableRefObject, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import {
   meetupDescriptionMaxLength, meetupWelcomeNoteMaxLength, type MeetupType, type WelcomePerson, type WelcomeState,
@@ -174,7 +174,9 @@ function FreeTimeReminder({ card, afterCard, dismiss }: { card: boolean; afterCa
   );
 }
 
-export function useMeetupNow(meetups: MeetupSummary | MeetupSummary[] | null) {
+type ScheduledMeetup = Pick<MeetupSummary, 'confirmedStart' | 'proposedStart' | 'durationMinutes'>;
+
+export function useMeetupNow(meetups: ScheduledMeetup | ScheduledMeetup[] | null) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!meetups) return;
@@ -239,7 +241,9 @@ function MeetupList() {
   const selectedDate = projections.find(meetup => String(meetup.seriesOrdinal) === dateOrdinal);
   const selectedMeetup = dateOrdinal === null ? undefined : data?.find(meetup => String(meetup.seriesOrdinal) === dateOrdinal);
   const seriesFrequency = data?.[0]?.seriesFrequency ?? projections[0]?.seriesFrequency;
-  const now = useMeetupNow(data);
+  // Projected dates start too. The list is memoized so the timer is not restarted by every render.
+  const scheduled = useMemo(() => resource.data && [...resource.data.meetups, ...resource.data.projections], [resource.data]);
+  const now = useMeetupNow(scheduled);
   const quickInviteHistory = useQuickInviteHistory(api, chat, !seriesId);
   const quickInvites = useActiveQuickInvites(api, chat, !seriesId, quickInviteHistory.refresh);
   const empty = data?.length === 0 && !projections.length && !error;
@@ -495,7 +499,7 @@ export function MeetupRow({ meetup, memberId, now, highlight = false, historySta
       <MeetupStatusChip meetup={meetup} now={now} viewerId={memberId} />
     </Link>
     {meetup.hasVideoCall && meetup.confirmedStart && <JoinVideoCall key={meetup.confirmedStart} compact api={api} path={path}
-      start={Date.parse(meetup.confirmedStart)} durationMinutes={meetup.durationMinutes} />}
+      start={Date.parse(meetup.confirmedStart)} durationMinutes={meetup.durationMinutes} label={`Join call for ${meetup.title}`} />}
     {reply && canReplyToMeetup(meetup, now) && <div className="meetup-row-reply">
       {showFit && <ScheduleFit fits={meetup.proposalFitsSchedule} />}
       <RsvpControls meetup={meetup} resource={reply.resource} viewerId={memberId} inlineReply={reply.inlineReply}
@@ -528,10 +532,10 @@ function ProjectedDateRow({ meetup, resource, memberId, now, onMaterialized }: {
       </span>
       <MeetupStatusChip meetup={meetup} now={now} viewerId={memberId} />
     </Link>
-    <div className="meetup-row-reply">
+    {canReplyToMeetup(meetup, now) && <div className="meetup-row-reply">
       <ScheduleFit fits={meetup.proposalFitsSchedule} />
       <RsvpControls meetup={meetup} resource={resource} viewerId={memberId} compact onMaterialized={onMaterialized} />
-    </div>
+    </div>}
   </li>;
 }
 

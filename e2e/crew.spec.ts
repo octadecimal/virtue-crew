@@ -2223,11 +2223,12 @@ app('a virtual meetup keeps a separate Join button on its row while the call can
   await page.goto(origin + '/meetups');
   const card = page.locator('#meetup-row-1');
   const details = card.getByRole('link', { name: /Virtual meetup/ });
-  const join = card.getByRole('button', { name: 'Join call' });
+  const join = card.getByRole('button', { name: 'Join call for Virtual meetup', exact: true });
   await expect(details).toHaveAttribute('href', '/meetups/1');
-  await expect(join).toHaveCount(0);
+  await expect(card.getByRole('button')).toHaveCount(0);
   await page.clock.runFor(1_000);
   await expect(join).toBeEnabled();
+  await expect(join).toHaveText('Join call');
   await expectJoinFillsCard(card, join);
   await details.focus();
   await page.keyboard.press('Tab');
@@ -2392,6 +2393,29 @@ app('Meetups says when no meetup needs a reply', async ({ app, page }) => {
   await page.getByRole('button', { name: 'Reply Needed 0' }).click();
   await expect(page.getByText('No meetups need your reply.')).toBeVisible();
   await expect(page.getByRole('region', { name: 'This Week', exact: true })).toHaveCount(0);
+});
+
+app('a series date that starts while its list is open drops its reply buttons', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
+  const { id: viewerId } = await (await page.request.get(origin + '/api/me')).json();
+  const start = new Date('2026-12-05T20:00:00Z');
+  await page.clock.install({ time: start.getTime() - 60_000 });
+  await page.clock.pauseAt(start.getTime() - 10_000);
+  await page.route(/\/api\/meetups\?series=10$/, route => route.fulfill({ json: [] }));
+  await page.route(/\/api\/meetups\/series\/10\/dates$/, route => route.fulfill({ json: [{
+    id: null, seriesId: 10, seriesOrdinal: 3, seriesFrequency: 'daily', title: 'Projected coffee',
+    organizerId: viewerId + 1, organizerName: 'Jordan', meetupType: 'inPerson',
+    startDate: '2026-12-05', endDate: '2026-12-05', planningTimeZone: pacificZone,
+    confirmedStart: null, proposedStart: start.toISOString(), proposalVersion: 1, rsvp: null,
+    proposalFitsSchedule: true, durationMinutes: 60, meetingSpot: null, meetingAddress: null,
+  }] }));
+  await page.goto(origin + '/meetups?series=10');
+  const replies = page.getByRole('group', { name: 'Reply to Projected coffee' });
+  await expect(replies).toBeVisible();
+  await page.clock.runFor(10_001);
+  await expect(replies).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Upcoming Dates' }).locator('.meetup-chip')).toHaveText('Proposal time passed');
 });
 
 app('a meetup that starts while the list is open stops asking for a reply', async ({ app, page }) => {

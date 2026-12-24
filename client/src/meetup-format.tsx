@@ -67,8 +67,10 @@ export function MeetupTypeSelector({ value, onChange, disabled }: {
   </fieldset>;
 }
 
-export function JoinVideoCall({ api, path, start, durationMinutes, disabled, hint, compact }: {
+export function JoinVideoCall({ api, path, start, durationMinutes, disabled, hint, compact, label }: {
   api: ApiRequest; path: string; start: number; durationMinutes: number; disabled?: boolean; hint?: string; compact?: boolean;
+  // Names the button where several calls can be listed together. Start it with the visible text.
+  label?: string;
 }) {
   const { member } = useOutletContext<AppContext>();
   const action = useAction();
@@ -92,7 +94,7 @@ export function JoinVideoCall({ api, path, start, durationMinutes, disabled, hin
   if (compact && !canJoin) return null;
   return <div className="mt-4">
     <Button className={compact ? 'z-10 w-full whitespace-nowrap' : 'w-full'} disabled={disabled || action.pending || !canJoin}
-      pending={action.pending} aria-describedby={compact ? undefined : hintId} onClick={() => action.run(async () => {
+      pending={action.pending} aria-label={label} aria-describedby={compact ? undefined : hintId} onClick={() => action.run(async () => {
         const { url } = requireJson(await api<{ url: string }>(`${path}/join`, {
           method: 'POST', headers: { 'X-Chat-Member-Id': String(member.id) },
         }));
