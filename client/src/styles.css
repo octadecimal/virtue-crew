@@ -2064,9 +2064,12 @@
   }
 
   :is(.chat-composer, .chat-composer-actions) > .button,
-  .chat-message-desktop-actions .button,
-  .header-version {
+  .chat-message-desktop-actions .button {
     min-height: 0;
+  }
+
+  .chat-meetup-card .pl-\[30px\] {
+    padding-left: calc(18px * 1.5 / var(--shell-zoom) + 12px);
   }
 
   :is(.chat-composer, .chat-composer-actions) > .button {
@@ -2232,6 +2235,7 @@
 
   .member-actions > .button {
     @apply flex-col gap-1.5 px-1;
+    overflow-wrap: anywhere;
   }
 
   .chat-layout {

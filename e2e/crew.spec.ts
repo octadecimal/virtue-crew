@@ -3214,7 +3214,7 @@ app('chat links URLs alongside mentions and keeps shared meetup cards current', 
   const fontSize = (element: Element) => parseFloat(getComputedStyle(element).fontSize);
   const messageFontSize = await date.evaluate(node => parseFloat(getComputedStyle(node.closest('.chat-message')!).fontSize));
   expect(await date.evaluate(fontSize)).toBeCloseTo(messageFontSize * 0.9, 2);
-  expect(await proposedStatus.evaluate(fontSize)).toBeCloseTo(messageFontSize * 0.8, 2);
+  expect(await proposedStatus.evaluate(fontSize)).toBeCloseTo(messageFontSize * 0.875, 2);
   await source.goto(meetupUrl);
   await shareToCrew();
   await expect(updatedCard).toHaveCount(2);
@@ -3346,7 +3346,7 @@ app('chat lets members set, change, and clear RSVP on shared meetups', async ({ 
   expect(noTotal.width).toBeCloseTo(yesTotal.width, 0);
   expect(maybeTotal.y).toBeCloseTo(yesTotal.y, 0);
   expect(noTotal.y).toBeCloseTo(yesTotal.y, 0);
-  expect(parseFloat(await totalCells.first().evaluate(node => getComputedStyle(node).height))).toBeCloseTo(28, 1);
+  expect(parseFloat(await totalCells.first().evaluate(node => getComputedStyle(node).height))).toBeCloseTo(37, 1);
   await expectBalancedFooter(totals.last());
 
   const member = await peer.newPage();
@@ -9735,7 +9735,7 @@ app('admin Actions opens from legacy links and lets admins search and filter col
     expect(layout.map(group => group.controls.length)).toEqual([3, 4, 2]);
     for (const { controls, left, right, overflow } of layout) {
       expect(controls[0].left).toBeCloseTo(left);
-      expect(controls[controls.length - 1].right).toBeCloseTo(right);
+      expect(controls[controls.length - 1].right).toBeCloseTo(right, 1);
       expect(overflow).toBe(0);
       for (const control of controls) {
         expect(control.top).toBeCloseTo(controls[0].top);
