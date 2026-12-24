@@ -1,8 +1,9 @@
 import { MessageCircle, Phone, Search } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import type { AppContext, CrewMember } from './app-types';
-import { matchesName, placeCrew, type CrewPlacement } from './crew-list';
+import { useRowHold } from './crew-hold';
+import { matchesName, placeCrew } from './crew-list';
 import { phoneHref } from './crew-profile';
 import { Avatar, Button, Loading, RequestError } from './ui';
 
@@ -14,9 +15,9 @@ export function CrewDirectory() {
   const [params, setParams] = useSearchParams();
   const onlyFree = params.get('show') === 'available';
   const [query, setQuery] = useState('');
-  const [placement, setPlacement] = useState<CrewPlacement>();
-  const lists = useRef<HTMLDivElement>(null);
-  const pressed = useRef(false);
+  const [placement, setPlacement] = useState(() => data ? placeCrew(data, member.id) : undefined);
+  const { ref: rows, element: rowsElement, held, releases } = useRowHold();
+  const focused = useRef<{ member: string; control: string }>();
 
   useEffect(() => {
     refresh();
@@ -26,9 +27,43 @@ export function CrewDirectory() {
 
   useLayoutEffect(() => {
     if (!data) return;
-    const inUse = pressed.current || Boolean(lists.current?.contains(document.activeElement));
+    const inUse = held();
+    const active = document.activeElement as HTMLElement | null;
+    const row = active && rowsElement.current?.contains(active) ? active.closest('li') : null;
+    focused.current = row ? { member: row.dataset.member!, control: active!.dataset.control! } : undefined;
     setPlacement(shown => placeCrew(data, member.id, inUse ? shown : undefined));
-  }, [data, member.id, query, onlyFree]);
+  }, [data, member.id, query, onlyFree, releases, held, rowsElement]);
+
+  // A row that changes group is drawn again, so hand it back the focus it had.
+  useLayoutEffect(() => {
+    const last = focused.current;
+    if (!last || document.activeElement !== document.body) return;
+    const row = rowsElement.current?.querySelector(`li[data-member="${last.member}"]`);
+    (row?.querySelector<HTMLElement>(`[data-control="${last.control}"]`) ?? row?.querySelector<HTMLElement>('a'))
+      ?.focus({ preventScroll: true });
+    focused.current = undefined;
+  }, [placement, rowsElement]);
+
+  const placed = placement?.ids.flatMap(id => placement.people.get(id) ?? []) ?? [];
+  const present = (person: CrewMember) => !placement!.left.has(person.id);
+  const free = placed.filter(person => placement!.free.has(person.id));
+  const freeShown = free.filter(person => matchesName(person.displayName, query));
+  const restShown = onlyFree ? []
+    : placed.filter(person => !placement!.free.has(person.id) && matchesName(person.displayName, query));
+  const shownCount = [...freeShown, ...restShown].filter(present).length;
+  const nobodyFree = Boolean(placement) && onlyFree && !free.some(present);
+  const emptyMessage = nobodyFree ? 'Nobody is free to call right now.'
+    : placement && shownCount === 0 ? `No ${onlyFree ? 'free ' : ''}members match “${query.trim()}”.` : '';
+
+  // Read a count out only after the member searches or filters, not after a background refresh.
+  const asked = `${onlyFree} ${query}`;
+  const announced = useRef(asked);
+  const [announcement, setAnnouncement] = useState('');
+  useEffect(() => {
+    if (announced.current === asked) return;
+    announced.current = asked;
+    setAnnouncement(emptyMessage || memberCount(shownCount));
+  }, [placement]);
 
   function showOnlyFree(next: boolean) {
     if (next === onlyFree) return;
@@ -39,24 +74,11 @@ export function CrewDirectory() {
     });
   }
 
-  const release = () => { pressed.current = false; };
-
   if (error) return <RequestError onRetry={refresh}>{error}</RequestError>;
   if (!data) return <Loading />;
   if (data.length === 0) {
     return <p className="empty-state">No crew members to show yet. Members will appear here as they join.</p>;
   }
-
-  const people = new Map(data.map(person => [person.id, person]));
-  const placed = (placement?.ids ?? []).flatMap(id => people.get(id) ?? []);
-  const free = placed.filter(person => placement!.free.has(person.id));
-  const freeShown = free.filter(person => matchesName(person.displayName, query));
-  const restShown = onlyFree ? []
-    : placed.filter(person => !placement!.free.has(person.id) && matchesName(person.displayName, query));
-  const shownCount = freeShown.length + restShown.length;
-  const nobodyFree = Boolean(placement) && onlyFree && free.length === 0;
-  const emptyMessage = nobodyFree ? 'Nobody is free to call right now.'
-    : placement && shownCount === 0 ? `No ${onlyFree ? 'free ' : ''}members match “${query.trim()}”.` : '';
 
   return (
     <>
@@ -75,31 +97,22 @@ export function CrewDirectory() {
           </span>
         </Button>
       </div>
-      <div role="status">
-        {emptyMessage
-          ? <p className="empty-state">{emptyMessage}</p>
-          : <span className="sr-only">{memberCount(shownCount)}</span>}
-      </div>
+      <p role="status" className="sr-only">{announcement}</p>
+      {emptyMessage && <p className="empty-state">{emptyMessage}</p>}
       {nobodyFree && <Link to="/meetups/anyone-free/new" className="button primary mt-3">Anyone Free?</Link>}
-      <div ref={lists}
-        onPointerDown={event => {
-          if (event.pointerType !== 'mouse') return;
-          pressed.current = true;
-          window.addEventListener('pointerup', release, { once: true });
-        }}
-        onTouchStart={() => { pressed.current = true; }}
-        onTouchEnd={event => { pressed.current = event.touches.length > 0; }}
-        onTouchCancel={event => { pressed.current = event.touches.length > 0; }}>
+      <div ref={rows}>
         {freeShown.length > 0 && <>
           <h2 className="crew-group crew-group-free" id="crew-free"><span className="dot" aria-hidden="true" />Free to Call Now</h2>
           <ul className="crew-list" aria-labelledby="crew-free">
-            {freeShown.map(person => <CrewRow key={person.id} person={person} viewerId={member.id} free />)}
+            {freeShown.map(person => <CrewRow key={person.id} person={person} viewerId={member.id} free
+              gone={!present(person)} />)}
           </ul>
         </>}
         {restShown.length > 0 && <>
           <h2 className="crew-group" id="crew-everyone">Everyone</h2>
           <ul className="crew-list" aria-labelledby="crew-everyone">
-            {restShown.map(person => <CrewRow key={person.id} person={person} viewerId={member.id} />)}
+            {restShown.map(person => <CrewRow key={person.id} person={person} viewerId={member.id}
+              gone={!present(person)} />)}
           </ul>
         </>}
       </div>
@@ -112,17 +125,18 @@ export function CrewDirectory() {
   );
 }
 
-function CrewRow({ person, viewerId, free }: { person: CrewMember; viewerId: number; free?: boolean }) {
+// A row whose member left stays, unseen, so the rows in use do not move up.
+function CrewRow({ person, viewerId, free, gone }: { person: CrewMember; viewerId: number; free?: boolean; gone?: boolean }) {
   const own = person.id === viewerId;
   return (
-    <li className="crew-member">
+    <li className={`crew-member${gone ? ' invisible' : ''}`} data-member={person.id}>
       <span className="relative">
         <Avatar displayName={person.displayName} photoUrl={person.photoUrl} lazy />
         {free && person.availableToChat && <span className="crew-member-dot" aria-hidden="true" />}
       </span>
       <div className="crew-member-text">
         <p className="crew-member-name">
-          <Link className="crew-member-link" to={`/crew/${person.id}`}>{person.displayName}</Link>
+          <Link className="crew-member-link" to={`/crew/${person.id}`} data-control="profile">{person.displayName}</Link>
           {own && <span className="hint ml-1.5 font-normal">You</span>}
         </p>
         {free && <p className="crew-member-detail">
@@ -130,15 +144,32 @@ function CrewRow({ person, viewerId, free }: { person: CrewMember; viewerId: num
         </p>}
       </div>
       {!own && !person.blocked && <span className="crew-member-actions">
-        {free && person.phone && <a className="button icon crew-action crew-call" href={phoneHref(person.phone)}
-          aria-label={`Call ${person.displayName}`} title="Call">
-          <Phone size={19} aria-hidden="true" />
-        </a>}
-        <Link className="button icon crew-action" to={`/chat/dm/${person.id}`}
-          aria-label={`Message ${person.displayName}`} title="Message">
-          <MessageCircle size={19} aria-hidden="true" />
-        </Link>
+        {free && person.availableToChat && person.phone && <RowAction>
+          <a className="button icon crew-action crew-call" href={phoneHref(person.phone)} data-control="call"
+            aria-label={`Call ${person.displayName}`} title="Call">
+            <Phone size={19} aria-hidden="true" />
+          </a>
+        </RowAction>}
+        <RowAction>
+          <Link className="button icon crew-action" to={`/chat/dm/${person.id}`} data-control="message"
+            aria-label={`Message ${person.displayName}`} title="Message">
+            <MessageCircle size={19} aria-hidden="true" />
+          </Link>
+        </RowAction>
       </span>}
     </li>
   );
+}
+
+// Keeps focus in the row when a refresh takes this control away.
+function RowAction({ children }: { children: ReactNode }) {
+  const slot = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const node = slot.current!;
+    return () => {
+      if (!node.contains(document.activeElement)) return;
+      node.closest('li')?.querySelector<HTMLElement>('[data-control="profile"]')?.focus({ preventScroll: true });
+    };
+  }, []);
+  return <span ref={slot} className="contents">{children}</span>;
 }

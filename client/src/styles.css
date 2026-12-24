@@ -2107,6 +2107,11 @@
     font-size: 44.5px;
   }
 
+  /* The enlarged search icon needs more room before the text. */
+  .crew-search > .control {
+    padding-left: 52px;
+  }
+
   svg.lucide:not(.chat-message-desktop-actions svg),
   .rsvp-option svg,
   .rsvp-detail-option svg,
