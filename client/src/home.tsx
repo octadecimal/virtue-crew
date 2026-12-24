@@ -14,12 +14,12 @@ import { useMeetupEvents } from './meetups';
 import { LegalFooter } from './legal-footer';
 import { isAndroid, nativeResume } from './native';
 import { AnyoneFree } from './spontaneous';
-import { dateRange, durationLabel, localTimestamp, meetupDateTime, relativeTime, shortDate } from './time';
-import { Intro, Loading, RequestError } from './ui';
+import { dateRange, durationLabel, meetupDateTime, shortDate } from './time';
+import { Intro, Loading, RelativeTime, RequestError } from './ui';
 
 const activityLabels = {
   member: ['New member', UserRoundPlus], meetup: ['New meetup', CalendarDays],
-  invitation: ['Anyone free?', UsersRound], attendance: ['RSVPs', CircleCheck],
+  invitation: ['Anyone Free?', UsersRound], attendance: ['RSVPs', CircleCheck],
   'meetup-updated': ['Meetup update', Clock], 'meetup-canceled': ['Meetup canceled', CalendarX],
   idea: ['Activity idea', Lightbulb], 'idea-converted': ['Meetup from an idea', Lightbulb],
   announcement: ['Announcement', Megaphone], milestone: ['Crew celebration', Sparkles],
@@ -66,7 +66,7 @@ function MeetupComparison({ changes }: { changes: HomeMeetupChange[] }) {
                   if (side === 'after' && time.status === 'proposed') label = 'New proposal';
                   value = <>{side === 'before' && time.status === 'proposed' && 'Proposed · '}
                     <time dateTime={new Date(time.start).toISOString()}>
-                      {meetupDateTime(time.start)}
+                      {meetupDateTime(time.start, { planningTimeZone: time.planningTimeZone })}
                     </time></>;
                 } else {
                   value = <>{dateRange(time.startDate, time.endDate)} · Time to come</>;
@@ -109,9 +109,7 @@ function ActivityRow({ item }: { item: HomeDashboard['attention'][number] }) {
     <div className="min-w-0 flex-1">
       <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-[11px] text-muted">
         <span>{changes ? item.detail ?? label : label}</span>
-        <time dateTime={new Date(item.createdAt).toISOString()} title={localTimestamp(item.createdAt)}>
-          {relativeTime(item.createdAt)}
-        </time>
+        <RelativeTime instant={item.createdAt} />
       </p>
       <p className={`${itemLink} mt-1 block text-sm leading-snug`}>{item.title}</p>
       {changes ? <>
@@ -199,21 +197,21 @@ export function Home() {
   const yesterdayLabel = yesterday.toDateString();
   const forYou = (awaitingReply.length > 0 || comingUp.length > 0 || reminders.length > 0 || unread > 0) &&
     <section className="min-w-0" aria-labelledby="home-for-you">
-      <h2 id="home-for-you" className="mb-3">For you</h2>
+      <h2 id="home-for-you" className="mb-3">For You</h2>
       <div className="panel divide-y divide-border/60 [&>section+section]:pt-3 [&>section:not(:last-child)]:pb-3">
         {awaitingReply.length > 0 && <section aria-labelledby="home-replies">
           <h3 id="home-replies" className="mb-1 flex items-center gap-2 text-primary">
-            <CircleCheck size={16} className="shrink-0" aria-hidden="true" /> Awaiting your reply
+            <CircleCheck size={16} className="shrink-0" aria-hidden="true" /> Awaiting Your Reply
           </h3>
           <MeetupRows meetups={awaitingReply} />
         </section>}
-        {comingUp.length > 0 && <HomeDisclosure id="home-coming-up" title="Coming up" desktop={desktop}>
+        {comingUp.length > 0 && <HomeDisclosure id="home-coming-up" title="Coming Up" desktop={desktop}>
           <MeetupRows meetups={comingUp.slice(0, 3)} />
           {comingUp.length > 3 && <Link to="/meetups" className={`${cardLink} flex items-center gap-1 border-t border-border/60`}>
             View all meetups <ChevronRight size={16} className="shrink-0" aria-hidden="true" />
           </Link>}
         </HomeDisclosure>}
-        {(reminders.length > 0 || unread > 0) && <HomeDisclosure id="home-reminders" title="Reminders & chat" desktop={desktop}>
+        {(reminders.length > 0 || unread > 0) && <HomeDisclosure id="home-reminders" title="Reminders & Chat" desktop={desktop}>
           <ul className="divide-y divide-border/60">
             {reminders.map(reminder => <li key={reminder.id}>
               <Link to={myRemindersPath} className={cardLink}>
@@ -227,7 +225,7 @@ export function Home() {
       </div>
     </section>;
   const ideasCard = ideas.length > 0 && <section className="min-w-0" aria-labelledby="home-ideas">
-    <h2 id="home-ideas" className="mb-3">Ideas gaining interest</h2>
+    <h2 id="home-ideas" className="mb-3">Ideas Gaining Interest</h2>
     <div className="panel">
       <ul className="divide-y divide-border/60">
         {ideas.map(idea => <li key={idea.id}>
@@ -249,7 +247,7 @@ export function Home() {
       aria-labelledby="home-next-meetup">
       <h2 id="home-next-meetup" className="flex items-center gap-2 text-xs font-semibold text-primary">
         <CalendarDays size={16} aria-hidden="true" />
-        {data.upcoming.length || !next ? 'Your next meetup' : 'You’re invited'}
+        {data.upcoming.length || !next ? 'Your Next Meetup' : 'You’re invited'}
       </h2>
       {next ? <>
         <div className="mt-3 flex items-center justify-between gap-3">
@@ -277,7 +275,7 @@ export function Home() {
     </div>
     <AnyoneFree />
     {attention.length > 0 && <section className="mb-8" aria-labelledby="home-attention">
-      <h2 id="home-attention" className="mb-1">Updates to your meetups</h2>
+      <h2 id="home-attention" className="mb-1">Updates to Your Meetups</h2>
       <p className="hint mb-3">See recent confirmations, changes, and cancellations for meetups you organized or said yes to.</p>
       <ul className="grid gap-2">{attention.map(item => <ActivityRow key={item.key} item={item} />)}</ul>
     </section>}
@@ -313,7 +311,7 @@ export function Home() {
       </aside>}
     </div>
     <section className="panel mt-8" aria-labelledby="home-tip">
-      <h2 id="home-tip" className="flex items-center gap-2 text-sm text-primary"><Lightbulb size={17} aria-hidden="true" /> Today’s crew tip</h2>
+      <h2 id="home-tip" className="flex items-center gap-2 text-sm text-primary"><Lightbulb size={17} aria-hidden="true" /> Today’s Crew Tip</h2>
       <TipContent tip={tip} />
     </section>
     <LegalFooter />

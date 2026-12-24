@@ -137,8 +137,8 @@ export function useQuickInviteHistory(api: ApiRequest, notifications: Invitation
   return useInvitationResource<ArchivedInvitation[]>(enabled ? quickInviteEndpoint + '/history' : null, api, notifications);
 }
 
-export function InvitationTime({ startsAt }: { startsAt: number | string }) {
-  return <time dateTime={new Date(startsAt).toISOString()}>{meetupDateTime(startsAt)}</time>;
+export function InvitationTime({ startsAt, planningTimeZone }: { startsAt: number | string; planningTimeZone?: string }) {
+  return <time dateTime={new Date(startsAt).toISOString()}>{meetupDateTime(startsAt, { planningTimeZone })}</time>;
 }
 
 export function AnyoneFree() {
@@ -412,7 +412,7 @@ function InvitationDetail({ id }: { id: string }) {
           shareButton.current?.focus({ preventScroll: true });
         }} />}
         {active.roster && <section className="mt-6" aria-labelledby="interested-crew">
-          <h2 id="interested-crew">Interested crew</h2>
+          <h2 id="interested-crew">Interested Crew</h2>
           {active.roster.length > 0 ? <ul className="mt-2 divide-y divide-border">
             {active.roster.map(person => <li key={person.id} className="flex items-center justify-between gap-2 py-1">
               <span className="min-w-0 break-words">{person.displayName}</span>
@@ -478,7 +478,7 @@ function EditQuickInvite({ path, original, refresh, checkingAccess, loadError, r
   return <dialog className="dialog form-dialog" ref={element => { dialog.current = element; viewportRef(element); }}
     aria-labelledby="edit-quick-invite-title" onClose={onClose} data-release-editing
     onCancel={event => { if (action.pending) event.preventDefault(); }}>
-    <h2 id="edit-quick-invite-title">Edit quick invite</h2>
+    <h2 id="edit-quick-invite-title">Edit Quick Invite</h2>
     <form className="mt-4 grid gap-4" onSubmit={submit}>
       <div className={checkingAccess ? 'hidden' : 'contents'}>
         <QuickInviteFields zone={zone} disabled={action.pending} initial={initial} />

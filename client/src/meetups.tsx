@@ -318,7 +318,7 @@ function MeetupList() {
       <MeetupSections />
       {!seriesId && <QuickInviteList invites={quickInvites} />}
       <section aria-labelledby="planned-meetups-title">
-        <h2 className="mb-3" id="planned-meetups-title">Planned meetups</h2>
+        <h2 className="mb-3" id="planned-meetups-title">Planned Meetups</h2>
         {seriesId && <div className="mb-4 flex flex-wrap items-center gap-3">
           <span className="fact">{seriesFrequency ? `${frequencyLabel(seriesFrequency)} series` : 'Meetup series'}</span>
           <Link to="/meetups" className="text-link">Show all meetups</Link>
@@ -335,7 +335,7 @@ function MeetupList() {
             <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-secondary text-primary">
               <CalendarDays size={20} aria-hidden="true" />
             </div>
-            <h3 className="text-base font-bold tracking-tight" id="empty-meetups-title">No upcoming meetups</h3>
+            <h3 className="text-base font-bold tracking-tight" id="empty-meetups-title">No Upcoming Meetups</h3>
           </div>
           <p className="subtitle mt-1">A little time together starts with an idea. Make a plan or suggest something for the crew.</p>
           <div className="mt-4 grid grid-cols-2 gap-2">
@@ -353,7 +353,7 @@ function MeetupList() {
         {selectedDate && <ProjectedDateDetail meetup={selectedDate} resource={resource}
           share={() => setSharing(selectedDate)} />}
         {dateOrdinal !== null && data && !error && !selectedDate && !selectedMeetup && <p className="panel mb-5">This date is unavailable.</p>}
-        {seriesId && !seriesHistory && dateOrdinal === null && <MeetupGroup key={seriesId} title="Upcoming dates"
+        {seriesId && !seriesHistory && dateOrdinal === null && <MeetupGroup key={seriesId} title="Upcoming Dates"
           meetups={chronological} projections={projections} {...groupProps} collapse
           onMaterialized={(meetupId, answer) => { advanceFocus.current = { meetupId, answer }; }} />}
         {!seriesId && <MeetupGroup title="Upcoming Meetups" meetups={remaining} {...groupProps}
@@ -361,7 +361,7 @@ function MeetupList() {
         {quickInviteHistory.error && <RequestError onRetry={quickInviteHistory.refresh} pending={quickInviteHistory.refreshing}>
           {quickInviteHistory.error}
         </RequestError>}
-        {dateOrdinal === null && <MeetupGroup title={seriesId ? 'Past dates' : 'Meetup History'} meetups={seriesId ? past : oneDatePerSeries(past)}
+        {dateOrdinal === null && <MeetupGroup title={seriesId ? 'Past Dates' : 'Meetup History'} meetups={seriesId ? past : oneDatePerSeries(past)}
           {...groupProps} proposedId={undefined} history={history} completedInvites={quickInviteHistory.data ?? []} />}
       </section>
     </>
@@ -1126,7 +1126,7 @@ function MeetupPage({ id }: { id?: string }) {
       {completed && <MeetupFeedback key={meetup.proposalVersion} path={path} organizer={meetup.organizerName} proposalVersion={meetup.proposalVersion}
         expected={isOrganizer || meetup.rsvp === 'yes' || meetup.rsvp === 'maybe'} />}
       {attendees && <section className="mt-6" aria-labelledby="meetup-responses-title">
-        <h2 id="meetup-responses-title">Crew responses</h2>
+        <h2 id="meetup-responses-title">Crew Responses</h2>
         <p className="hint mt-1">For the current meetup time.</p>
         <div className="mt-3 grid gap-3 sm:grid-cols-3">
           {([
@@ -1231,7 +1231,7 @@ function CancelSeriesMeetup({ api, meetup, path, refresh, isOrganizer, onClose }
 
   return <dialog className="dialog form-dialog" aria-labelledby={heading} ref={element => { dialog.current = element; viewportRef(element); }}
     onClose={onClose} onCancel={event => { if (action.pending) event.preventDefault(); }}>
-    <h2 id={heading}>Cancel meetups</h2>
+    <h2 id={heading}>Cancel Meetups</h2>
     <form className="mt-4 grid gap-3" onSubmit={event => {
       event.preventDefault();
       if (!preview.data || preview.refreshing || preview.error) return;
@@ -1350,7 +1350,7 @@ function EditMeetup({ api, meetup, path, refresh, completed, onClose }: {
 
   return <dialog className="dialog form-dialog" ref={element => { dialog.current = element; viewportRef(element); }} aria-labelledby="edit-meetup-title" onClose={onClose}
     onCancel={(event) => { if (action.pending) event.preventDefault(); }}>
-    <h2 id="edit-meetup-title">Edit meetup</h2>
+    <h2 id="edit-meetup-title">Edit Meetup</h2>
     <form className="mt-4 grid gap-4" onSubmit={submit}>
       {meetup.series && <>
         <p><span className="fact">{frequencyLabel(meetup.seriesFrequency)} series</span></p>
@@ -1451,7 +1451,7 @@ function OrganizerMeetup({ path, meetup, action, confirming, choosingReplacement
 function InviteeMeetup({ meetup, replyResource, shareTools, seriesLink }: {
   meetup: MeetupDetails; replyResource?: MeetupResource; shareTools: MeetupShareTools; seriesLink: ReactNode;
 }) {
-  if (!meetup.proposedStart) return <section className="panel"><h2>Finding a time</h2>
+  if (!meetup.proposedStart) return <section className="panel"><h2>Finding a Time</h2>
     <p className="hint mt-2">{meetup.organizerName} hasn’t proposed a time yet.</p>
     <MeetupTools {...shareTools} />
   </section>;
@@ -1610,7 +1610,7 @@ function OrganizerTimeChooser({ meetup, path, api, action, refresh, onPropose, o
   const heading = useId();
   return <section className="results space-y-4" aria-labelledby={heading} data-release-editing={Boolean(currentStart) || undefined}>
     <div className="section-heading">
-      <h2 id={heading}>{meetup.confirmedStart ? 'Reschedule meetup' : currentStart ? 'Replace the proposal' : 'Time together, found'}</h2>
+      <h2 id={heading}>{meetup.confirmedStart ? 'Reschedule Meetup' : currentStart ? 'Replace the proposal' : 'Time together, found'}</h2>
       {onCancel && <Button variant="quiet" disabled={action.pending} onClick={onCancel}>Cancel</Button>}
     </div>
     {meetup.confirmedStart && <p className="hint">Proposing another time reopens the meetup for replies.</p>}
@@ -1750,7 +1750,7 @@ function SuggestedTimes({ path, api, body, action, currentStart, onPropose, pend
       {refreshing && <Spinner className="absolute inset-y-0 right-0 my-auto" />}
       {data.responded} of {data.total} have free time in this date range</p>
     {data.suggestions.length
-      ? <Suggestions suggestions={data.suggestions} total={data.total} action={action} onPropose={onPropose} pendingStart={pendingStart} refreshing={refreshing} />
+      ? <Suggestions suggestions={data.suggestions} total={data.total} planningTimeZone={body.planningTimeZone} action={action} onPropose={onPropose} pendingStart={pendingStart} refreshing={refreshing} />
       : <p className="note">{currentStart ? 'No other times on the selected dates fit your saved availability.'
         : 'Add enough free time for the full meetup on these dates to see suggestions.'}</p>}
   </>;
@@ -1871,23 +1871,23 @@ function NearbySuggestions({ path, api, body, action, onPropose, proposedStart, 
     {error && <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>}
     {!data && !error && <Loading />}
     {data && !error && (suggestions.length
-      ? <Suggestions suggestions={suggestions} total={data.total} action={action} onPropose={onPropose} pendingStart={pendingStart} refreshing={refreshing} />
+      ? <Suggestions suggestions={suggestions} total={data.total} planningTimeZone={body.planningTimeZone} action={action} onPropose={onPropose} pendingStart={pendingStart} refreshing={refreshing} />
       : <p className="note" role="status">{shownProposedStart.current ? 'No other nearby times fit your saved availability for the full meetup.'
         : 'No nearby times fit your saved availability for the full meetup.'}</p>)}
   </section>;
 }
 
-function Suggestions({ suggestions, total, action, onPropose, pendingStart, refreshing }: SuggestionActions & { suggestions: MeetupSuggestion[]; total: number }) {
+function Suggestions({ suggestions, total, planningTimeZone, action, onPropose, pendingStart, refreshing }: SuggestionActions & { suggestions: MeetupSuggestion[]; total: number; planningTimeZone: string }) {
   return <div className="grid gap-2.5">{suggestions.map((suggestion, index) =>
     <Suggestion key={suggestion.start} suggestion={suggestion} first={index === 0}
-      total={total} action={action} onPropose={onPropose} pendingStart={pendingStart} refreshing={refreshing} />)}</div>;
+      total={total} planningTimeZone={planningTimeZone} action={action} onPropose={onPropose} pendingStart={pendingStart} refreshing={refreshing} />)}</div>;
 }
 
-function Suggestion({ suggestion, total, first, onPropose, action, pendingStart, refreshing }: SuggestionActions & { suggestion: MeetupSuggestion; total: number; first: boolean }) {
+function Suggestion({ suggestion, total, first, planningTimeZone, onPropose, action, pendingStart, refreshing }: SuggestionActions & { suggestion: MeetupSuggestion; total: number; first: boolean; planningTimeZone: string }) {
   return <article className={`panel suggestion ${first ? 'best-suggestion' : ''}`}>
     {first && <p className="eyebrow col-span-full mb-0">Best overlap</p>}
     <div><h3>{meetupDate(suggestion.start)}</h3>
-      <p className="hint mt-1 text-xs">{meetupHours(suggestion.start, suggestion.end)}</p></div>
+      <p className="hint mt-1 text-xs">{meetupHours(suggestion.start, suggestion.end, undefined, { planningTimeZone })}</p></div>
     <div className="text-right"><strong className="block text-lg leading-none">{suggestion.count}/{total}</strong>
       <span className="hint mt-1 block">free then</span></div>
     {suggestion.impact && <ScheduleChanges impact={suggestion.impact} />}

@@ -126,6 +126,9 @@ export function dateRange(start: string, end: string, { showWeekday = false, now
   const nowDate = zonedInput(now, deviceTimeZone()).date;
   const includeYear = shouldShowYear(start, nowDate) || shouldShowYear(end, nowDate);
   if (!includeYear) {
+    if (start.slice(0, 4) !== end.slice(0, 4)) {
+      return `${shortDate(start, { showWeekday, now })} – ${shortDate(end, { showWeekday, now })}`;
+    }
     return new Intl.DateTimeFormat('en-US', {
       timeZone: 'UTC', month: 'short', day: 'numeric', ...(showWeekday && { weekday: 'short' }),
     }).formatRange(midnight(start), midnight(end));
@@ -151,7 +154,7 @@ export function meetupDateTime(instant: string | number | Date, { timeZone = dev
 export function relativeTime(instant: string | number | Date, now = new Date()) {
   const date = new Date(instant);
   const diffMs = +now - +date;
-  if (diffMs >= 0 && diffMs < 60_000) return 'Just now';
+  if (diffMs > -60_000 && diffMs < 60_000) return 'Just now';
   if (diffMs >= 0 && diffMs < 3_600_000) return `${Math.floor(diffMs / 60_000)} min ago`;
   const zone = deviceTimeZone();
   const targetDay = zonedInput(date, zone).date;

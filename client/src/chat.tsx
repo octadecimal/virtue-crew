@@ -507,7 +507,7 @@ function conversationTime(stamp: number) {
   const date = new Date(stamp);
   return date.toDateString() === new Date().toDateString()
     ? date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
-    : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    : shortDate(date);
 }
 
 function ChatChoiceDialog({ title, onClose, busy, className, headerClose, children }: {
@@ -671,8 +671,8 @@ function ChatMeetupPicker({ api, share, onClose }: { api: ApiRequest; share: Sha
           ? 'No meetups or quick invites found.' : 'No upcoming meetups or quick invites.'}</p>}
       {(inviteMatches.length > 0 || meetupMatches.length > 0) &&
         <fieldset disabled={action.pending} className="chat-choices my-0 p-1" aria-label="Available meetups and invites">
-          {inviteMatches.length > 0 && <div className="space-y-2" role="group" aria-label="Quick invites">
-            <h3>Quick invites</h3>
+          {inviteMatches.length > 0 && <div className="space-y-2" role="group" aria-label="Quick Invites">
+            <h3>Quick Invites</h3>
             {inviteMatches.map(invite => (
               <label key={invite.id} className="chat-meetup-choice">
                 <input type="radio" name="meetup" disabled={invitations.refreshing} checked={selected === `invite-${invite.id}`}
@@ -688,8 +688,8 @@ function ChatMeetupPicker({ api, share, onClose }: { api: ApiRequest; share: Sha
               </label>
             ))}
           </div>}
-          {meetupMatches.length > 0 && <div className="space-y-2" role="group" aria-label="Planned meetups">
-            <h3>Planned meetups</h3>
+          {meetupMatches.length > 0 && <div className="space-y-2" role="group" aria-label="Planned Meetups">
+            <h3>Planned Meetups</h3>
             {meetupMatches.map(meetup => (
               <label key={meetup.id} className="chat-meetup-choice">
                 <input type="radio" name="meetup" disabled={refreshing} checked={selected === `meetup-${meetup.id}`}
@@ -1819,7 +1819,7 @@ function chatMeetupStatus(meetup: MeetupSummary, now: number) {
 
 function ChatMeetupTime({ meetup }: { meetup: MeetupSummary }) {
   const start = meetup.confirmedStart ?? meetup.proposedStart;
-  return start ? <InvitationTime startsAt={start} />
+  return start ? <InvitationTime startsAt={start} planningTimeZone={meetup.planningTimeZone} />
     : <span className="chat-meetup-date">{dateRange(meetup.startDate, meetup.endDate, { showWeekday: true })}</span>;
 }
 
@@ -2343,7 +2343,7 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
             if (clickedBackdrop) close();
           }}>
           {sheet ? <div className="chat-action-sheet-header">
-            <h2 id={heading}>Message actions</h2>
+            <h2 id={heading}>Message Actions</h2>
             <Button ref={back} variant="quiet" className="chat-action-sheet-close" aria-label="Close" title="Close" onClick={close}>
               <X aria-hidden="true" />
             </Button>

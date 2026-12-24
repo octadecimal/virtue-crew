@@ -1843,8 +1843,8 @@ test('Home shows recent public activity and keeps attendance and personal plans 
   const revisedHome = await home(viewer);
   assert.equal(revisedHome.attention[0].href, path);
   assert.deepEqual(revisedHome.attention[0].changes, [
-    { field: 'time', before: { start: Date.parse('2027-01-01T20:00:00Z'), status: 'confirmed' },
-      after: { start: Date.parse('2027-01-02T20:00:00Z'), status: 'proposed' } },
+    { field: 'time', before: { start: Date.parse('2027-01-01T20:00:00Z'), status: 'confirmed', planningTimeZone: 'America/Los_Angeles' },
+      after: { start: Date.parse('2027-01-02T20:00:00Z'), status: 'proposed', planningTimeZone: 'America/Los_Angeles' } },
     { field: 'duration', before: 60, after: 90 },
   ]);
   assert.deepEqual(revisedHome.attention[1], location);

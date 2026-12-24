@@ -69,6 +69,8 @@ test('meetup preview date ranges can show short weekdays and omit current year',
   assert.match(dateRange('2026-12-06', '2026-12-07', { showWeekday: true, now }), /^Sun, Dec 6.*Mon, Dec 7/);
   assert.equal(dateRange('2027-07-01', '2027-07-01', { now }), 'Jul 1, 2027');
   assert.equal(dateRange('2027-01-02', '2027-01-02', { now: new Date('2026-12-31T20:00:00Z') }), 'Jan 2');
+  assert.equal(dateRange('2026-12-30', '2027-01-02', { now: new Date('2026-12-23T12:00:00Z') }), 'Dec 30 – Jan 2');
+  assert.equal(dateRange('2026-12-30', '2027-01-02', { showWeekday: true, now: new Date('2026-12-23T12:00:00Z') }), 'Wed, Dec 30 – Sat, Jan 2');
 });
 
 test('spring gaps and autumn repeats are represented explicitly', () => {
@@ -125,6 +127,8 @@ test('relativeTime formats each step from Just now to calendar date', () => {
   try {
     process.env.TZ = pacificZone;
     const now = new Date('2026-12-23T22:00:00Z'); // 2:00 PM PST
+    assert.equal(relativeTime('2026-12-23T22:00:05Z', now), 'Just now');
+    assert.equal(relativeTime('2026-12-23T22:00:59Z', now), 'Just now');
     assert.equal(relativeTime('2026-12-23T21:59:30Z', now), 'Just now');
     assert.equal(relativeTime('2026-12-23T21:48:00Z', now), '12 min ago');
     assert.equal(relativeTime('2026-12-23T19:00:00Z', now), '3 hr ago');
