@@ -19,7 +19,8 @@ import { ChatMessageBody, ChatMessagePreview, type ChatProfileTrigger } from './
 import { ChatRoundup } from './chat-roundup';
 import { listenForChatSoundGestures } from './chat-sounds';
 import { CrewProfileDialog } from './crew-profile';
-import { canReplyToMeetup, meetupHistoryStatus, RsvpControls, RsvpTotals, seriesPath, useMeetupEvents, useMeetupNow, type MeetupResource, type MeetupSummary } from './meetups';
+import { canReplyToMeetup, meetupHistoryStatus } from './meetup-status.ts';
+import { RsvpControls, RsvpTotals, seriesPath, useMeetupEvents, useMeetupNow, type MeetupResource, type MeetupSummary } from './meetups';
 import { ModerationReason, reportEvidence } from './moderation';
 import { pushUnavailable } from './notifications';
 import { useReminderDismissal } from './reminders';

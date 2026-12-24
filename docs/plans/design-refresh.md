@@ -212,61 +212,18 @@ Rules:
 
 ### Slice 4: Meetups list
 
-- **Status:** in progress
+- **Status:** merged in #264
 - **Merge:** on green
 - **Depends on:** Slice 1, Slice 3
 
-Picked for a build from merged Plan PR
-<https://github.com/octadecimal/virtue-crew/pull/255>
-(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
+Meetups is one list in date order, grouped into This Week and Later, where each row has a date block, a short time line, and one status chip, with All, Reply Needed, and Going filters and "Anyone Free?" under the list. The server now tells the viewer, as `freeTimeCounted`, whether their free time is counted for a meetup without a time, and the "next confirmed" card is gone.
 
-Mockup: [Meetups](mockups/design-refresh/4.html)
+Rules:
 
-**Outcome** Every row on Meetups shows when it is and where the member stands.
-
-**Changes for members** Meetups is one list in date order, with date blocks,
-status chips, and filters. The separate "next confirmed" card goes away.
-
-The slice covers:
-
-- Rows show a date block, the title, a short time line, and one chip. The line
-  says "proposed" until a time is confirmed, so a chip never makes a proposal
-  look settled. Recurring meetups say how often they repeat.
-- The chip follows this order:
-
-  | Meetup | Chip |
-  | --- | --- |
-  | In the past | Its current history label |
-  | Confirmed and under way | Happening now |
-  | Started, but never confirmed | Proposal time passed |
-  | No time, and you organize it | Pick a time |
-  | No time, and `freeTimeCounted` is true | Finding a time |
-  | No time, and it does not | Add free time |
-  | Has a time, and you have not replied | Reply needed |
-  | Has a time, and you have | Going, Maybe, or Can't make it |
-
-- The server adds `freeTimeCounted` to a meetup without a time, in both
-  `GET /meetups` and `GET /meetups/:id`. It is true when the viewer is one of
-  the members the existing `responded` number counts: they have any free time
-  within the meetup's dates, after exceptions. It is about the viewer only.
-- Filters for All, Reply Needed, and Going with counts, as toggle buttons. Going
-  includes Maybe. Under Reply Needed, rows also show whether the time fits the
-  member's free time and the Yes, Maybe, and No buttons, so replying from the
-  list still takes one tap. A meetup that has started never asks for a reply,
-  because the server refuses it.
-- Groups for This Week (the next seven days, counting today) and Later.
-- A virtual meetup whose call can be joined keeps its Join button on its row.
-- Quick invites, the Activity Ideas tab, series views, the reminders under the
-  list, and Meetup History stay. "Anyone Free?" moves to a row under the list.
-- A row that changes after a reply stays in place until the member leaves the
-  page or changes the filter, and focus stays on it.
-
-**Verify** Unit tests for each chip and both groups, including a meetup under
-way with no reply, one that crosses midnight, and one dated in another time
-zone. API tests that `freeTimeCounted` follows weekly hours, one-time hours,
-and exceptions, matches `responded`, and never describes another member.
-Journeys for replying under the filter, a series row, the join button, and an
-empty list.
+- Use `meetupStatusChip(meetup, now, viewerId)` from `client/src/meetup-status.ts` for where a member stands on a meetup, and `canReplyToMeetup` and `meetupHistoryStatus` for whether it still takes a reply. Pass `now` in so a meetup that starts while a page is open updates.
+- Use `meetupDay`, `meetupTimeLine`, `compareMeetupDates`, `groupMeetupsByWeek`, and `matchesMeetupFilter` from the same file for list order, time lines, This Week and Later, and filters. Pass the viewer's time zone in.
+- Show chips with `MeetupStatusChip` and date blocks with `MeetupDateBlock` from `client/src/meetup-format.tsx`, and whole rows with `MeetupRow` from `client/src/meetups.tsx`.
+- Read `freeTimeCounted` for the viewer's own free time on a meetup without a time. It is absent once a meetup has a time.
 
 ### Slice 5: Home
 

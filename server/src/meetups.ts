@@ -218,9 +218,8 @@ function meetupSummary(meetup: Meetup) {
   };
 }
 
-function inviteeProposal(meetup: Meetup, memberId: number) {
-  if ((meetup.organizer_id === memberId && meetup.series_id === null) || meetup.confirmed_start !== null || meetup.proposed_start === null) return [];
-  const start = meetup.proposed_start;
+function inviteeProposal(meetup: Meetup, memberId: number, start = meetup.confirmed_start === null ? meetup.proposed_start : null) {
+  if ((meetup.organizer_id === memberId && meetup.series_id === null) || start === null) return [];
   return [{ id: meetup.id, start, end: start + meetup.duration_minutes * minute }];
 }
 
@@ -695,6 +694,18 @@ async function checkOneSeriesCollision(db: EntityManager, meetup: Meetup, series
   }
 }
 
+// The viewer's part of the `responded` count, for meetups that have no time yet. One schedule read covers them all.
+async function viewerFreeTime(db: EntityManager, member: Member, meetups: Meetup[]) {
+  if (!meetups.length) return new Set<number>();
+  const ranges = meetups.map(({ id, start_date, end_date, planning_time_zone }) => (
+    { id, bounds: dateBounds(start_date, end_date, planning_time_zone) }
+  ));
+  const schedules = await activeAvailability(db, [member], {
+    start: Math.min(...ranges.map(range => range.bounds.start)), end: Math.max(...ranges.map(range => range.bounds.end)),
+  });
+  return new Set(ranges.filter(({ bounds }) => availableMembers(schedules, bounds).has(member.id)).map(range => range.id));
+}
+
 async function nearbySuggestions(db: EntityManager, organizer: number, schedule: MeetupSchedule, meetup?: Meetup) {
   const now = Date.now();
   const duration = schedule.duration_minutes * minute;
@@ -860,8 +871,11 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
         ${seriesId === undefined ? '' : 'WHERE m.series_id = ?'}
         ORDER BY m.start_date, m.id
       `, [member.id, ...(seriesId === undefined ? [] : [id(seriesId)])]);
-      const fits = await proposalScheduleFits(db, member, rows.flatMap(row => inviteeProposal(row, member.id)));
       const now = Date.now();
+      // A confirmed time can still await this member's reply, so the list compares it with their free time too.
+      const fits = await proposalScheduleFits(db, member, rows.flatMap(row => inviteeProposal(row, member.id,
+        row.confirmed_start !== null && row.confirmed_start > now ? row.confirmed_start : undefined)));
+      const counted = await viewerFreeTime(db, member, rows.filter(row => currentTime(row) === null));
       const scheduled = rows.filter(row => {
         const start = row.confirmed_start ?? row.proposed_start;
         return start !== null && start + row.duration_minutes * minute > now;
@@ -870,6 +884,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       return rows.map(row => {
         const tally = counts.get(row.id);
         return { ...meetupSummary(row), rsvp: row.rsvp, proposalFitsSchedule: fits.get(row.id) ?? null,
+          ...(currentTime(row) === null && { freeTimeCounted: counted.has(row.id) }),
           ...(tally && { rsvpTally: tally }) };
       });
     });
@@ -1362,6 +1377,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
         ? await meetupSuggestions(schedules, bounds, memberId, meetup.duration_minutes * minute, Date.now(), available.size)
         : [],
       responded: available.size,
+      ...(currentTime(meetup) === null && { freeTimeCounted: available.has(memberId) }),
       total,
       rsvp,
       proposalFitsSchedule,
