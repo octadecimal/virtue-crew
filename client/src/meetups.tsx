@@ -307,10 +307,10 @@ function MeetupList() {
         <Intro title="Meetups"
           summary="Plan something ahead, or see who’s free today." />
         <section className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:shrink-0 sm:flex-wrap" aria-label="Meetup actions">
-          <Link to="/meetups/new" className="button primary whitespace-nowrap">
+          <Link to="/meetups/new" className="button primary">
             <Plus size={16} aria-hidden="true" />Plan a Meetup
           </Link>
-          <Link to="/meetups/anyone-free/new" className="button quiet whitespace-nowrap">
+          <Link to="/meetups/anyone-free/new" className="button quiet">
             <Zap size={16} aria-hidden="true" />Anyone Free?
           </Link>
         </section>

@@ -404,7 +404,7 @@ export function MeetupAreas({ form, disabled }: { form: ProfileForm; disabled: b
   return (
     <fieldset className="col-span-full" aria-describedby="area-help" disabled={disabled}>
       <legend className="text-xs font-semibold">Preferred meetup areas <span className="optional">Optional</span></legend>
-      <div className="mt-2 grid grid-cols-2 gap-2">
+      <div className="mt-2 grid grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))] gap-2">
         {areas.map((area) => (
           <label key={area} className="area-option">
             <input type="checkbox" checked={form.areas.get().includes(area)} onChange={(event) => {

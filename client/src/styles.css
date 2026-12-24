@@ -2053,14 +2053,24 @@
     font-size: 18.5px;
   }
 
-  svg.lucide:not(.chat-message-desktop-actions svg),
+  svg.lucide:not(.chat-message-desktop-actions svg, .chat-composer svg),
   .rsvp-option svg,
   .rsvp-count svg {
     zoom: calc(1.5 / var(--shell-zoom));
   }
 
-  .button:not(.chat-composer .button, .chat-composer-actions .button, .chat-message-desktop-actions .button, .header-version) {
+  .button {
     min-height: 58px;
+  }
+
+  :is(.chat-composer, .chat-composer-actions) > .button,
+  .chat-message-desktop-actions .button,
+  .header-version {
+    min-height: 0;
+  }
+
+  :is(.chat-composer, .chat-composer-actions) > .button {
+    min-height: 45px;
   }
 
   .switch {

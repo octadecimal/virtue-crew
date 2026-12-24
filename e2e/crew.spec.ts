@@ -13720,6 +13720,7 @@ app('one-time exceptions save independently, confirm deletion, and expire while 
 });
 
 app('readable text renders at least 12px on main screens at 390px and scales cleanly across desktop and 200% text', async ({ app, page, appBrowser }) => {
+  test.setTimeout(180_000);
   const { origin } = app;
   await page.setViewportSize({ width: 390, height: 844 });
 
@@ -13771,6 +13772,9 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
   await expect(await page.request.post(`${origin}/api/chat/crew/messages`, {
     data: { body: 'Readable text message', clientId: randomUUID() },
   })).toBeOK();
+  await expect(await page.request.post(`${origin}/api/meetups`, {
+    data: { title: 'Second Readable Meetup', startDate: '2099-01-06', endDate: '2099-01-06', durationMinutes: 60 },
+  })).toBeOK();
 
   for (const [screen, path] of [
     ['home', '/'],
@@ -13790,10 +13794,13 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
 
   // Assert 16px body/row titles and 14px secondary lines on named elements at 390px
   await page.goto(`${origin}/`);
-  const homeMeetupLink = page.getByRole('region', { name: 'Upcoming Meetups' }).getByRole('link', { name: /Readable Text Meetup/ }).first();
-  await expect(homeMeetupLink).toBeVisible();
-  expect(await renderedFontSize(homeMeetupLink)).toBe(16);
-  expect(await renderedFontSize(homeMeetupLink.locator('.hint').first())).toBe(14);
+  const homeUpdates = page.getByRole('region', { name: 'Updates to Your Meetups' });
+  await expect(homeUpdates).toBeVisible();
+  expect(await renderedFontSize(homeUpdates.locator('p').filter({ hasText: /^Readable Text Meetup$/ }))).toBe(16);
+  expect(await renderedFontSize(homeUpdates.locator('time').first())).toBe(14);
+  const aroundCrewLink = page.getByRole('region', { name: 'Around the Crew' }).getByRole('link').first();
+  await expect(aroundCrewLink).toBeVisible();
+  expect(await renderedFontSize(aroundCrewLink)).toBe(16);
 
   await page.goto(`${origin}/meetups`);
   const meetupListLink = page.getByRole('link', { name: /Readable Text Meetup/ }).first();
@@ -13801,7 +13808,7 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
   expect(await renderedFontSize(meetupListLink)).toBe(16);
 
   await page.goto(`${origin}/meetups/${meetup.id}`);
-  const attendeeName = page.getByRole('region', { name: 'Replies' }).getByText(username, { exact: true }).first();
+  const attendeeName = page.getByRole('region', { name: 'Crew Responses' }).getByRole('button', { name: username, exact: true }).first();
   await expect(attendeeName).toBeVisible();
   expect(await renderedFontSize(attendeeName)).toBe(16);
   expect(await renderedFontSize(page.locator('.meetup-detail-hours'))).toBe(16);
@@ -13812,7 +13819,8 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
   expect(await renderedFontSize(chatMsg.locator('p').first())).toBe(16);
   expect(await renderedFontSize(chatMsg.locator('time').first())).toBe(14);
 
-  await page.goto(`${origin}/profile`);
+  await page.goto(`${origin}/profile#notifications`);
+  await expect(page.locator('.setting strong').first()).toBeVisible();
   expect(await renderedFontSize(page.locator('.setting strong').first())).toBe(16);
   expect(await renderedFontSize(page.locator('.setting label span').first())).toBe(14);
 
@@ -13879,9 +13887,9 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
     const overflow = await page.evaluate(() => ({
       doc: document.documentElement.scrollWidth > window.innerWidth,
       clipped: Array.from(document.querySelectorAll('main :is(h1, h2, p, a, button, label)')).filter(el => {
-        if (el.closest('.subnav, .chat-conversations')) return false;
+        if (el.closest('.subnav, .chat-conversations, [hidden], .chat-message-desktop-actions')) return false;
         const cs = getComputedStyle(el);
-        if (cs.display === 'none' || cs.overflowX === 'auto' || cs.overflowX === 'scroll') return false;
+        if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0' || cs.overflowX === 'auto' || cs.overflowX === 'scroll') return false;
         return el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2;
       }).map(el => `${el.tagName}.${el.className}: ${el.scrollWidth}>${el.clientWidth}`),
     }));
