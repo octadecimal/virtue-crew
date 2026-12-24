@@ -411,7 +411,7 @@ without replies. An in-person meetup with no place says so in each.
 
 ### Slice 7: Crew
 
-- **Status:** in progress
+- **Status:** merged in #262
 - **Merge:** on green
 - **Depends on:** Slice 1, Slice 3
 
@@ -419,35 +419,18 @@ Picked for a build from merged Plan PR
 <https://github.com/octadecimal/virtue-crew/pull/255>
 (`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
-Mockup: [Crew](mockups/design-refresh/7.html)
+Crew lists the members free to call first, then everyone in compact rows with
+message buttons, with a name search and a Free to Call filter at
+`/crew?show=available`. The directory moved to
+`client/src/crew-directory.tsx`, and a refresh holds rows in place while one has
+focus or is being touched.
 
-**Outcome** Members who can take a call are the first thing on Crew, one tap
-from calling (decision 7).
+Rules:
 
-**Changes for members** Crew starts with who is free to call now, then everyone
-in compact rows. There is a search and a Free to Call filter.
-
-The slice covers:
-
-- The directory moves from `main.tsx` to its own file.
-- Free to Call Now lists other members with `availableToChat`. A call button
-  shows when their number is shared with the viewer, and a message button always
-  shows. Without a number the row reads "Message to set up a call".
-- Everyone is a compact row with a photo, name, and message button. Tapping the
-  row opens the profile, which keeps the phone and email that leave the list.
-  The viewer's own row says "You" and has no buttons.
-- Search matches names as you type and says when nothing matches. The filter
-  shows its count, and `/crew?show=available` opens Crew with it on. When nobody
-  is available, that view says so and offers Anyone Free?.
-- Neither the page nor the server's response says how long someone is free.
-- Blocked members look and behave as they do now, with no contact buttons.
-- The list still refreshes every 30 seconds without moving focus or the row
-  being tapped.
-
-**Verify** Journeys for a member available with a number, available without one,
-available but blocked, and nobody available. The API test that covers crew
-fields still shows no hours. At 390px at least six rows fit on the first screen
-below the search.
+- Link to `/crew?show=available` to show only the members free to call.
+- Build call links with `phoneHref` from `client/src/crew-profile.tsx`, and show
+  one only when the server returned a phone number.
+- Name the row buttons `Call <name>` and `Message <name>`, as Crew does.
 
 ### Slice 8: Chat
 
