@@ -1516,7 +1516,7 @@
   }
 
   .meetup-chip {
-    @apply ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-bold;
+    @apply ml-auto inline-flex max-w-full shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-center text-xs font-bold;
   }
 
   .meetup-chip.need {
@@ -1572,11 +1572,11 @@
   }
 
   .meetup-anyone-free {
-    @apply mb-6 flex min-h-11 items-center gap-3 rounded-xl border border-dashed border-border p-3 hover:border-primary;
+    @apply mb-6 flex min-h-11 items-center gap-[12px] rounded-xl border border-dashed border-border p-[12px] hover:border-primary;
   }
 
   .meetup-anyone-free-icon {
-    @apply grid size-11 shrink-0 place-items-center rounded-full bg-[#3a2a18] text-primary;
+    @apply grid size-[44px] shrink-0 place-items-center rounded-full bg-[#3a2a18] text-primary;
   }
 
   .next-meetup-link {
