@@ -8,7 +8,7 @@
     scroll-padding-bottom: 85px;
     font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
     font-size: 16px;
-    --mobile-tabbar-height: 67px;
+    --mobile-tabbar-height: calc(67px + env(safe-area-inset-bottom, 0px));
   }
 
   :root:has(.topbar) {
@@ -72,7 +72,7 @@
   }
 
   .header-version {
-    @apply min-h-[38px] whitespace-nowrap px-1 hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline;
+    @apply min-h-[39px] whitespace-nowrap px-1 hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline;
     color: #898989;
     font-size: calc(12px / var(--shell-zoom, 1));
   }
@@ -2029,8 +2029,25 @@
     font-size: 44.5px;
   }
 
-  h2, .crew-member h2, .meetup-detail-hours {
+  h2:not(.text-xs, .text-sm), h2.text-base, .crew-member h2, .meetup-detail-hours {
     font-size: 21px;
+  }
+
+  :where(h3:not(.eyebrow, .text-xs, .text-sm)) {
+    font-size: 16.5px;
+  }
+
+  h2.text-lg,
+  h3.text-lg {
+    font-size: 20.6px;
+  }
+
+  h3.text-base {
+    font-size: 18.5px;
+  }
+
+  h4.text-xl {
+    font-size: 23px;
   }
 
   .brand {
@@ -2053,9 +2070,10 @@
     font-size: 18.5px;
   }
 
-  svg.lucide:not(.chat-message-desktop-actions svg, .chat-composer svg),
+  svg.lucide:not(.chat-message-desktop-actions svg),
   .rsvp-option svg,
-  .rsvp-count svg {
+  .rsvp-count svg,
+  input[type="checkbox"] {
     zoom: calc(1.5 / var(--shell-zoom));
   }
 
@@ -2063,17 +2081,70 @@
     min-height: 58px;
   }
 
+  .button.icon,
+  :is(.setup-reminder, .contextual-reminder, .weekly-row, .window-row) .button.icon,
+  .meetup-reminders > :is(.contextual-reminder, .setup-reminder) > .button.icon,
+  .chat-surface > .contextual-reminder > .button.icon,
+  .changelog-close,
+  .button:is(.size-11, .w-11, .\!min-w-11) {
+    width: 58px;
+    height: 58px;
+    min-width: 58px;
+    min-height: 58px;
+  }
+
+  div:has(> .faq-search-input) > .button.icon {
+    width: 48px;
+    height: 48px;
+    min-width: 48px;
+    min-height: 48px;
+  }
+
+  .save-toast .button.icon {
+    width: 44px;
+    height: 58px;
+    min-width: 44px;
+    min-height: 58px;
+  }
+
+  .button.crew-profile-block,
+  .chat-poll-footer > .button {
+    min-height: 44px;
+  }
+
+  .subnav :is(a, button[role="tab"]) {
+    min-height: 51px;
+  }
+
+  input:not([type="checkbox"], [type="radio"]),
+  select,
+  textarea,
+  .field input,
+  .field textarea,
+  .window-row .field input,
+  .window-row select,
+  .weekly-row .field input,
+  .weekly-row select,
+  .control {
+    min-height: 59px;
+  }
+
+  .field textarea,
+  textarea.control {
+    min-height: 135px;
+  }
+
   :is(.chat-composer, .chat-composer-actions) > .button,
+  .chat-editor {
+    min-height: 59px;
+  }
+
   .chat-message-desktop-actions .button {
     min-height: 0;
   }
 
   .chat-meetup-card .pl-\[30px\] {
     padding-left: calc(18px * 1.5 / var(--shell-zoom) + 12px);
-  }
-
-  :is(.chat-composer, .chat-composer-actions) > .button {
-    min-height: 45px;
   }
 
   .switch {
@@ -2194,7 +2265,7 @@
   }
 
   .page {
-    padding-bottom: calc(var(--mobile-tabbar-height) + 27px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(var(--mobile-tabbar-height) + 27px);
   }
 
   .admin-users-scroll {
@@ -2289,7 +2360,7 @@
 
   .profile-save {
     @apply inset-x-0 flex-col-reverse gap-0;
-    bottom: calc(var(--mobile-tabbar-height) + env(safe-area-inset-bottom, 0px));
+    bottom: var(--mobile-tabbar-height);
     width: 100%;
     transform: none;
   }
@@ -2305,11 +2376,11 @@
   }
 
   .save-toast {
-    bottom: calc(var(--mobile-tabbar-height) + 1rem + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--mobile-tabbar-height) + 1rem);
   }
 
   .save-toast.above-bottom-actions {
-    bottom: calc(var(--mobile-tabbar-height) + 4.5rem + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--mobile-tabbar-height) + 4.5rem);
   }
 
   .invite-create, .copy-row {

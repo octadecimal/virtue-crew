@@ -407,7 +407,7 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
     };
     update();
     const observer = new ResizeObserver(update);
-    observer.observe(tabbar);
+    observer.observe(tabbar, { box: 'border-box' });
     return () => {
       observer.disconnect();
       document.documentElement.style.removeProperty('--mobile-tabbar-height');

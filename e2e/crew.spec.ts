@@ -5501,7 +5501,7 @@ for (const touch of [false, true]) {
       const draft = page.getByRole('textbox', { name: 'Message', exact: true });
       await expect(draft).toBeVisible();
       const emptyHeight = (await boundingBox(draft)).height;
-      expect(parseFloat(await draft.evaluate(editor => getComputedStyle(editor).height))).toBeCloseTo(45, 1);
+      expect(parseFloat(await draft.evaluate(editor => getComputedStyle(editor).height))).toBeCloseTo(touch ? 45 : 59, 1);
       await draft.fill('word '.repeat(touch ? 24 : 42).trim());
       expect((await boundingBox(draft)).height).toBeGreaterThan(emptyHeight);
       await draft.fill('First line\nSecond line\nThird line');
@@ -13132,7 +13132,7 @@ app('quick invites share from chat and invite details and respect live access an
       lineHeight: parseFloat(getComputedStyle(node).lineHeight),
       message: parseFloat(getComputedStyle(node.closest('.chat-message')!).fontSize),
     }));
-    expect(sizes.line).toBeCloseTo(sizes.message * 0.8, 2);
+    expect(sizes.line).toBeCloseTo(sizes.message * 0.875, 2);
     expect(sizes.lineHeight).toBeCloseTo(sizes.line * 1.5, 2);
     const [lineBox, detailsBox] = await Promise.all([boundingBox(line), boundingBox(line.locator('..'))]);
     expect(lineBox.x).toBeGreaterThanOrEqual(detailsBox.x);
@@ -13863,11 +13863,10 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
     expect((await boundingBox(planBtn.locator('svg').first())).height).toBeGreaterThanOrEqual(24);
     if (width === 768) {
       const rsvp = target.locator('.meetup-row .rsvp-option').first();
-      if (await rsvp.count()) {
-        const rsvpBox = await boundingBox(rsvp);
-        expect(rsvpBox.width).toBeGreaterThanOrEqual(44);
-        expect(rsvpBox.height).toBeGreaterThanOrEqual(44);
-      }
+      await expect(rsvp).toBeVisible();
+      const rsvpBox = await boundingBox(rsvp);
+      expect(rsvpBox.width).toBeGreaterThanOrEqual(44);
+      expect(rsvpBox.height).toBeGreaterThanOrEqual(44);
     }
     if (width === 1440) {
       expect(await target.evaluate(() => parseFloat(getComputedStyle(document.body).fontSize) * (document.body.currentCSSZoom ?? 1))).toBeCloseTo(18.4, 0);
@@ -13887,6 +13886,31 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
     const swBox = await boundingBox(sw);
     expect(swBox.width).toBeGreaterThanOrEqual(64.5);
     expect(swBox.height).toBeGreaterThanOrEqual(39);
+    expect(await renderedFontSize(target.locator('h3').first())).toBeGreaterThanOrEqual(18.38);
+
+    await target.goto(`${origin}/help`);
+    const searchInput = target.locator('input.faq-search-input');
+    await expect(searchInput).toBeVisible();
+    expect((await boundingBox(searchInput)).height).toBeGreaterThanOrEqual(66);
+    await searchInput.fill('meetup');
+    const clearBtn = target.getByRole('button', { name: 'Clear search', exact: true });
+    await expect(clearBtn).toBeVisible();
+    expect((await boundingBox(clearBtn)).height).toBeLessThanOrEqual((await boundingBox(searchInput)).height);
+
+    await target.goto(`${origin}/chat`);
+    const chatActions = target.getByRole('button', { name: 'Chat actions', exact: true });
+    await expect(chatActions).toBeVisible();
+    expect((await boundingBox(chatActions)).height).toBeGreaterThanOrEqual(66);
+
+    await target.getByRole('button', { name: /Open changelog/i }).click();
+    const changelogDialog = target.getByRole('dialog', { name: 'Changelog' });
+    await expect(changelogDialog).toBeVisible();
+    expect(await renderedFontSize(changelogDialog.locator('h2').first())).toBeGreaterThanOrEqual(23.5);
+    const closeChangelog = changelogDialog.getByRole('button', { name: 'Close changelog', exact: true });
+    const closeBox = await boundingBox(closeChangelog);
+    expect(closeBox.width).toBeGreaterThanOrEqual(66);
+    expect(closeBox.height).toBeGreaterThanOrEqual(66);
+    await target.keyboard.press('Escape');
 
     await target.goto(`${origin}/setup`);
     expect(await renderedFontSize(target.locator('.setup-header h1'))).toBeGreaterThanOrEqual(43.5);
@@ -13914,6 +13938,39 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
     expect(overflow.doc, `${path} horizontal overflow at 200%`).toBe(false);
     expect(overflow.clipped, `${path} clipped text at 200%`).toEqual([]);
   }
+});
+
+app('bottom safe-area inset is counted once for the save bar and toast above the mobile tab bar', async ({ app, page }) => {
+  const { origin } = app;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${origin}/profile`);
+  const tabbar = page.locator('.mobile-tabbar');
+  await expect(tabbar).toBeVisible();
+  const baseTabbarBox = await boundingBox(tabbar);
+
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34 } });
+
+  const nameField = page.getByLabel('Display name', { exact: true });
+  await expect(nameField).toBeVisible();
+  await nameField.fill('Safe Area Test');
+
+  const saveBar = page.locator('.profile-save');
+  await expect(saveBar).toBeVisible();
+  const tabbarBox = await boundingBox(tabbar);
+  const paddingBottom = await tabbar.evaluate((el) => Number.parseFloat(getComputedStyle(el).paddingBottom));
+  expect(paddingBottom).toBeGreaterThanOrEqual(34);
+  expect(tabbarBox.height - baseTabbarBox.height).toBeCloseTo(34, 0);
+
+  const saveBox = await boundingBox(saveBar);
+  expect(Math.abs((saveBox.y + saveBox.height) - tabbarBox.y)).toBeLessThanOrEqual(1);
+
+  await saveBar.getByRole('button', { name: 'Save changes', exact: true }).click();
+  const toast = page.locator('.save-toast');
+  await expect(toast).toBeVisible();
+  const toastBox = await boundingBox(toast);
+  expect(tabbarBox.y - (toastBox.y + toastBox.height)).toBeCloseTo(72, 0);
 });
 
 async function mockWebPush(page: Page, options: {

@@ -152,7 +152,7 @@ Picked for a build from merged Plan PR
 (`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
 The root font size is now `16px` (`--shell-zoom` `1.15` on desktop with a
-`1040px` shell width), all sub-`12px` styles in `styles.css` and TSX classes
+`1030px` shell width), all sub-`12px` styles in `styles.css` and TSX classes
 were raised to the `16px`/`14px`/`12px` scale, and mobile tab bar offsets share
 `--mobile-tabbar-height`. Headings and `--rsvp-target-size` were scaled up for
 the lower desktop zoom, and a browser journey verifies that no visible text on
