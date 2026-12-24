@@ -171,7 +171,7 @@ Rules:
 
 ### Slice 2: Five destinations and a Profile home
 
-- **Status:** in progress
+- **Status:** merged in #263
 - **Merge:** on green
 - **Depends on:** Slice 1
 
@@ -179,50 +179,21 @@ Picked for a build from merged Plan PR
 <https://github.com/octadecimal/virtue-crew/pull/255>
 (`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
 
-Mockup: [Profile](mockups/design-refresh/2.html)
+Every screen now has the same five destinations (Home, Meetups, Chat, Crew,
+Free Time), and Profile, Help, About, Admin, What's New, and Sign Out open
+from the member's avatar. Profile is a list whose sections are hashes on
+`/profile`, and the app uses a data router so unsaved changes also hold Back.
 
-**Outcome** The same five destinations appear on every screen, and everything
-about the member and the app lives behind their avatar (decision 3).
+Rules:
 
-**Changes for members** Home is now a tab. Profile, Help, About, and Admin open
-from the avatar at the top. The version and the tagline leave the header.
-
-The slice covers:
-
-- Phone tabs and the desktop navigation show Home, Meetups, Chat, Crew, and
-  Free Time, with the unread count on Chat. "My Free Time" becomes "Free Time"
-  everywhere, including the page title, Help, and reminders.
-- The header shows the logo and the member's avatar, labelled "Your Profile".
-  On `/profile`, `/help`, `/crew/about`, `/setup` links, and `/admin/*` the
-  avatar is marked current and no tab is.
-- `/profile` becomes a list: About You, Sharing and Privacy, Notifications,
-  Account, then Help and FAQ, About and the Crew Code, What's New with the
-  version, and Sign Out. Admins also see Admin.
-- Each existing Profile section opens on its own from the list and has a way
-  back. Sections stay hashes on `/profile`, so sign-in redirects, the pause on
-  the notification prompt, and old links keep working. Opening one adds a
-  history entry, so Back returns to the list.
-- About You, now shown at `/profile`, gets `#about`. The links that mean it use
-  that hash: the bio and display name reminders, the first sign-in, and Help.
-- Unsaved changes still stop a member from leaving a section, now including the
-  way back to the list, other pages, and Back in the browser and on Android.
-  React Router can only block Back from a data router, so `main.tsx` replaces
-  `<BrowserRouter>` with `createBrowserRouter` and one catch-all route around
-  the existing `<Routes>`. The routes themselves do not change.
-- The save toast clears the bottom buttons only in sections that have them.
-- Crew keeps The Crew and My Reminders. Help and About leave its sub-navigation.
-- Admin keeps its own sections and stays hidden from members who are not admins.
-  Server checks do not change.
-- Setup's Close button still leads somewhere sensible, and its "Help & FAQ is
-  in Profile → Account" text matches the new place.
-
-**Verify** Keyboard and screen reader names for the tabs and avatar. Every old
-URL opens the right content, and a notification link to
-`/profile#notifications` opens that section. Editing a name and pressing Back
-asks about unsaved changes. A member who is not an admin sees no Admin row.
-Android Back returns from a section to the list, then to the previous screen.
-Android app links, public pages, and sign-in with a `next` address still work on
-the new router. The bio reminder opens About You.
+- The hash on `/profile` names the open section, and an unknown or missing one
+  shows the list. Link to a section by its hash (`#about`, `#privacy`,
+  `#notifications`, `#account`), and write no other hash to that address.
+- `main.tsx` uses `createBrowserRouter` with one catch-all route. Add routes
+  inside its `<Routes>`; hold a move away from unsaved changes with
+  `useBlocker` and `beforeunload`.
+- The avatar, not a tab, is current on Profile, Help, About, and Admin pages.
+  New account or app pages go in the Profile list, not the navigation.
 
 ### Slice 3: Dates and names
 

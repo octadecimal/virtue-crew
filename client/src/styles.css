@@ -55,7 +55,7 @@
   }
 
   .topbar {
-    @apply sticky top-0 z-10 grid min-h-16 grid-cols-[auto_minmax(0,max-content)_minmax(8rem,1fr)] items-center gap-x-4 border-b border-border bg-background;
+    @apply sticky top-0 z-10 grid min-h-16 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-4 border-b border-border bg-background;
   }
 
   .brand {
@@ -67,20 +67,29 @@
     @apply grid size-7 shrink-0 place-items-center rounded-full bg-secondary text-lg leading-none;
   }
 
-  .header-brand {
-    @apply flex items-center gap-1;
+  .header-profile {
+    @apply grid size-[44px] place-items-center justify-self-end rounded-full;
   }
 
-  .header-version {
-    @apply min-h-[39px] whitespace-nowrap px-1 hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline;
-    color: #898989;
-    font-size: calc(12px / var(--shell-zoom, 1));
+  .header-profile .avatar {
+    @apply size-[36px];
   }
 
-  .tagline {
-    @apply min-w-0 text-right leading-tight text-muted;
-    font-size: 0.875rem;
-    overflow-wrap: anywhere;
+  .header-profile[aria-current] {
+    @apply outline outline-2 -outline-offset-2 outline-primary;
+  }
+
+  /* The focus ring has to stay visible around the current page's ring. */
+  .header-profile:focus-visible {
+    @apply outline-offset-2 outline-ring;
+  }
+
+  .profile-list {
+    @apply divide-y divide-border overflow-hidden rounded-xl border border-border bg-card;
+  }
+
+  .profile-row {
+    @apply flex min-h-14 w-full items-center gap-3 px-3.5 py-2 text-left hover:bg-secondary focus-visible:-outline-offset-2;
   }
 
   .primary-nav {
@@ -2056,24 +2065,11 @@
 }
 
 @media (min-width: 1201px) {
-  .header-brand, .header-brand .brand {
-    align-items: baseline;
-  }
-
-  .header-brand .brand-mark {
-    align-self: center;
-  }
-
-  .header-version {
-    /* Keep the larger hit area from shifting the baseline-aligned brand row. */
-    margin-block: -.5rem;
-  }
-
   .primary-nav a {
     border-bottom-width: 0;
   }
 
-  .primary-nav a > span:first-child, .tagline {
+  .primary-nav a > span:first-child {
     /* Align the smaller text optically with the brand's baseline. */
     transform: translateY(3px);
   }
@@ -2285,7 +2281,7 @@
   }
 
   .topbar {
-    @apply grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0;
+    @apply grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0;
     padding-inline: 16px;
   }
 
@@ -2293,8 +2289,8 @@
     @apply col-span-full row-start-2 min-h-10;
   }
 
-  .tagline {
-    @apply col-start-2 row-start-1;
+  .header-profile {
+    @apply col-start-2 row-start-1 my-1;
   }
 }
 
@@ -2311,7 +2307,7 @@
   }
 
   .topbar {
-    @apply min-h-[60px] grid-cols-[auto_minmax(0,1fr)] gap-3;
+    @apply min-h-[60px] grid-cols-[minmax(0,1fr)_auto] gap-3;
   }
 
   .primary-nav {
@@ -2327,7 +2323,8 @@
 
   .mobile-tabbar a {
     @apply relative flex min-h-[54px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-0.5 text-center font-semibold text-muted;
-    font-size: 0.75rem;
+    /* Text grows with the browser setting as far as five labels fit side by side. */
+    font-size: min(0.75rem, 4.4vw);
     line-height: 1.1;
   }
 
