@@ -2024,29 +2024,30 @@
     zoom: var(--shell-zoom);
   }
 
+  /* Match utility classes by attribute here: Tailwind copies a rule that names a utility into every @apply of it. */
   /* Desktop-only size corrections for the 1.15x zoom (removed together with --shell-zoom in Slice 12). */
   h1 {
     font-size: 44.5px;
   }
 
-  h2:not(.text-xs, .text-sm), h2.text-base, .crew-member h2, .meetup-detail-hours {
+  h2:not(:where([class~="text-xs"], [class~="text-sm"])), h2[class~="text-base"], .crew-member h2, .meetup-detail-hours {
     font-size: 21px;
   }
 
-  :where(h3:not(.eyebrow, .text-xs, .text-sm)) {
+  h3:not(:where(.eyebrow, [class~="text-xs"], [class~="text-sm"])) {
     font-size: 16.5px;
   }
 
-  h2.text-lg,
-  h3.text-lg {
+  h2[class~="text-lg"],
+  h3[class~="text-lg"] {
     font-size: 20.6px;
   }
 
-  h3.text-base {
+  h3[class~="text-base"] {
     font-size: 18.5px;
   }
 
-  h4.text-xl {
+  h4[class~="text-xl"] {
     font-size: 23px;
   }
 
@@ -2072,8 +2073,9 @@
 
   svg.lucide:not(.chat-message-desktop-actions svg),
   .rsvp-option svg,
+  .rsvp-detail-option svg,
   .rsvp-count svg,
-  input[type="checkbox"] {
+  input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"]) {
     zoom: calc(1.5 / var(--shell-zoom));
   }
 
@@ -2081,12 +2083,16 @@
     min-height: 58px;
   }
 
+  .text-link[class~="min-h-[28px]"] {
+    min-height: 37px;
+  }
+
   .button.icon:not(.rsvp-option),
   :is(.setup-reminder, .contextual-reminder, .weekly-row, .window-row) .button.icon,
   .meetup-reminders > :is(.contextual-reminder, .setup-reminder) > .button.icon,
   .chat-surface > .contextual-reminder > .button.icon,
   .changelog-close,
-  .button:is(.size-11, .w-11, .\!min-w-11):not(.rsvp-option) {
+  .button:is([class~="size-11"], [class~="w-11"], [class~="!min-w-11"]):not(.rsvp-option) {
     width: 58px;
     height: 58px;
     min-width: 58px;

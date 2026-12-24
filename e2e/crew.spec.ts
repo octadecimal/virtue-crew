@@ -13881,6 +13881,14 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
       expect(Math.abs(contentWidth - 1128)).toBeLessThanOrEqual(10);
     }
 
+    await target.goto(`${origin}/meetups/${meetup.id}`);
+    const meetupDate = target.locator('.meetup-detail-date');
+    await expect(meetupDate).toBeVisible();
+    expect(await renderedFontSize(meetupDate)).toBeGreaterThanOrEqual(33);
+    const replyHeading = target.getByRole('heading', { name: 'Can you make it?', level: 3, exact: true });
+    expect(await renderedFontSize(replyHeading)).toBeGreaterThanOrEqual(18.38);
+    expect((await boundingBox(target.locator('.rsvp-detail-option svg').first())).height).toBeGreaterThanOrEqual(26.9);
+
     await target.goto(`${origin}/profile#notifications`);
     const sw = target.locator('.switch').first();
     await expect(sw).toBeVisible();
