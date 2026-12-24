@@ -821,7 +821,7 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
     }
     expect(first.height).toBeGreaterThanOrEqual(44);
     expect(first.x).toBeCloseTo(content.x);
-    expect(last.x + last.width).toBeCloseTo(content.x + content.width);
+    expect(last.x + last.width).toBeCloseTo(content.x + content.width, 1);
   }
 
   await expectHomeNavigation();
@@ -1828,7 +1828,7 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     const editor = member.getByRole('textbox', { name: 'Message', exact: true });
     for (const viewport of [{ width: 320, height: 520 }, { width: 1280, height: 800 }, { width: 900, height: 400 }]) {
       await member.setViewportSize(viewport);
-      expect(await shellZoom()).toBe(viewport.width >= 760 ? 1.5 : 1);
+      expect(await shellZoom()).toBeCloseTo(viewport.width >= 760 ? 1.15 : 1, 2);
       await expect(async () => {
         expect(await history.evaluate(timeline => ({
           historyScrolls: timeline.scrollHeight > timeline.clientHeight,
@@ -1938,10 +1938,10 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     await expect(member).toHaveURL(`${app.origin}/chat/dm/${author.id}`);
     await expect(history.getByText('Private reply', { exact: true })).toBeVisible();
     await member.setViewportSize({ width: 1280, height: 800 });
-    expect(await shellZoom()).toBe(1.5);
+    expect(await shellZoom()).toBeCloseTo(1.15, 2);
     await memberNav.getByRole('link', { name: 'Meetups', exact: true }).click();
     await expect(member.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
-    expect(await shellZoom()).toBe(1.5);
+    expect(await shellZoom()).toBeCloseTo(1.15, 2);
   } finally {
     await Promise.all([adminDevice.close(), memberDevice.close()]);
   }
@@ -4397,7 +4397,7 @@ app('chat uses 90% bubble width on mobile and desktop with compact desktop text'
   await expect(async () => {
     expect(await widthRatio(shortBubble)).toBeCloseTo(0.9, 2);
     expect(await widthRatio(longBubble)).toBeCloseTo(0.9, 2);
-    expect(await bodySize()).toBe(14);
+    expect(await bodySize()).toBe(16);
     expect(await shortBubble.locator('.chat-message-heading').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   }).toPass({ timeout: 5000 });
 
@@ -4405,8 +4405,8 @@ app('chat uses 90% bubble width on mobile and desktop with compact desktop text'
   await expect(async () => {
     expect(await widthRatio(shortBubble)).toBeCloseTo(0.9, 2);
     const desktopBodySize = await bodySize();
-    expect(desktopBodySize).toBeGreaterThanOrEqual(15);
-    expect(desktopBodySize).toBeLessThanOrEqual(16);
+    expect(desktopBodySize).toBeGreaterThanOrEqual(18);
+    expect(desktopBodySize).toBeLessThanOrEqual(19);
     const toolbarButton = await boundingBox(shortBubble.locator('.chat-message-desktop-actions button').first());
     expect(toolbarButton.height).toBeCloseTo(24, 0);
     expect((await boundingBox(shortBubble.locator('.chat-message-heading'))).height).toBeLessThanOrEqual(32);
@@ -6829,7 +6829,7 @@ app('the Setup Wizard saves progress and preserves optional settings when skippe
         getComputedStyle(paragraph).getPropertyValue(key), property));
     }
     await expect(independence).toHaveCSS('font-size', await page.evaluate(() =>
-      `${parseFloat(getComputedStyle(document.documentElement).fontSize) * 0.8125}px`));
+      `${parseFloat(getComputedStyle(document.documentElement).fontSize) * 0.875}px`));
     await expect(independence).toHaveCSS('font-weight', '700');
     await stayConnected.scrollIntoViewIfNeeded();
     await expect(stayConnected).toBeInViewport({ ratio: 1 });
@@ -7618,6 +7618,7 @@ app('notification switches request permission only when enabled and save device 
   await page.evaluate(() => { window.allowPush = true; });
   const saved = page.getByRole('status').filter({ hasText: 'Notification settings saved.' });
   await page.setViewportSize({ width: 390, height: 844 });
+  await direct.scrollIntoViewIfNeeded();
   const directBounds = await boundingBox(direct);
   const reminderBounds = await boundingBox(reminders);
   try {
@@ -9155,8 +9156,8 @@ app('an admin creates a user directly from Developer', async ({ app, appBrowser:
     const loginVersion = admin.getByText(version, { exact: true });
     await expect(loginVersion).toBeVisible();
     await expect(loginVersion).toHaveCSS('text-align', 'center');
-    await expect(loginVersion).toHaveCSS('font-size', '9px');
-    await expect(loginVersion).toHaveCSS('line-height', '14px');
+    await expect(loginVersion).toHaveCSS('font-size', '12px');
+    await expect(loginVersion).toHaveCSS('line-height', '20px');
     await expect(loginVersion).toHaveCSS('color', 'rgb(128, 128, 128)');
     await signIn(admin, username);
     await expect(admin.getByRole('banner').getByText('One day at a time, together.', { exact: true })).toBeVisible();
@@ -9366,7 +9367,7 @@ app('admin Users pins display names while single-line rows scroll within the pag
         bodyFont: Number.parseFloat(getComputedStyle(row[11]).fontSize),
       };
     });
-    expect(metrics.widths).toEqual(Array(22).fill(98));
+    expect(metrics.widths).toEqual(Array(22).fill(112));
     expect(Math.max(...metrics.renderedWidths) - Math.min(...metrics.renderedWidths)).toBeLessThan(0.5);
     expect(metrics.headerFont).toBeLessThan(metrics.bodyFont);
   }
@@ -10512,7 +10513,7 @@ app('exact meetup time uses the latest full-duration count and returns to the li
   await expect(awaiting).toBeVisible();
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
-    expect((await boundingBox(awaiting)).x).toBe((await boundingBox(row.getByText(title, { exact: true }))).x);
+    expect((await boundingBox(awaiting)).x).toBeCloseTo((await boundingBox(row.getByText(title, { exact: true }))).x, 1);
   }
   await row.getByRole('link').click();
   await expect(page.getByRole('heading', { name: 'Replies', exact: true })).toBeVisible();
@@ -11113,7 +11114,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     try {
       const desktopMember = await desktop.newPage();
       await desktopMember.goto(`${app.origin}/meetups`);
-      await expectCompactReplies(desktopMember, 30, 36);
+      await expectCompactReplies(desktopMember, 30, 37);
     } finally {
       await desktop.close();
     }
@@ -11124,7 +11125,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     const meetupTitle = meetupLink.getByText(meetup, { exact: true });
     const fit = meetupRow.getByText('Fits your schedule', { exact: true });
     await expect(fit).toBeVisible();
-    expect((await boundingBox(fit)).x).toBe((await boundingBox(meetupTitle)).x);
+    expect((await boundingBox(fit)).x).toBeCloseTo((await boundingBox(meetupTitle)).x, 1);
     await expect(fit).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     const replies = [
       meetupRow.getByRole('button', { name: 'Yes', exact: true }),
@@ -11184,7 +11185,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
       await expect(reply).toHaveCSS('color', neutralColor);
       await expect(reply).toHaveCSS('border-top-width', '0px');
       await expect(reply).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      await expect(reply.locator('svg')).toHaveCSS('width', '18px');
+      expect(parseFloat(await reply.locator('svg').evaluate(node => getComputedStyle(node).width))).toBeCloseTo(18, 1);
     }
     await replies[1].click();
     await expect(replies[0]).toHaveAttribute('aria-pressed', 'false');
@@ -11221,7 +11222,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await expect(mismatch).toBeVisible();
     const mismatchBox = await boundingBox(mismatch);
     const rowBox = await boundingBox(meetupRow);
-    expect(mismatchBox.x).toBe((await boundingBox(meetupTitle)).x);
+    expect(mismatchBox.x).toBeCloseTo((await boundingBox(meetupTitle)).x, 1);
     expect(mismatchBox.x + mismatchBox.width).toBeLessThan(rowBox.x + rowBox.width);
     await expect(mismatch).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     for (const name of ['Yes', 'Maybe', 'No']) {

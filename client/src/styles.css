@@ -12,7 +12,7 @@
   }
 
   :root:has(.topbar) {
-    scroll-padding-top: 60px;
+    scroll-padding-top: 84px;
   }
 
   body {
@@ -72,7 +72,7 @@
   }
 
   .header-version {
-    @apply min-h-8 whitespace-nowrap px-1 hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline;
+    @apply min-h-[38px] whitespace-nowrap px-1 hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline;
     color: #898989;
     font-size: calc(12px / var(--shell-zoom, 1));
   }
@@ -1260,7 +1260,7 @@
     @apply pointer-events-none fixed z-[9] mt-0 flex-col-reverse items-start gap-0;
     bottom: 0;
     left: 50%;
-    width: min(calc(100% - 48px), 752px);
+    width: min(calc(100% - 48px), 992px);
     transform: translateX(-50%);
   }
 
@@ -1739,6 +1739,7 @@
     @apply relative mt-2 max-w-full overflow-auto overscroll-x-contain;
     /* Leave room for the app header and bottom spacing when the page scrolls to the bottom. */
     max-height: calc(min(70dvh, 100dvh - 16rem) / var(--shell-zoom, 1));
+    scroll-padding-left: 9rem;
   }
 
   .admin-users-table {
