@@ -7212,6 +7212,49 @@ test('nearby meetup suggestions rank distinct Pacific days and only show aggrega
   ] });
 });
 
+test('time options say whether the organizer has any saved free time, and nothing about anyone else', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-01T08:30:00.000Z') });
+  const { call, admin } = await fixture(t);
+  const peer = (await register(call, await invite(call, admin), 'free-time-flag-peer')).cookie;
+  const window = (date: string) => ({ start: `${date}T20:00:00.000Z`, end: `${date}T22:00:00.000Z` });
+  const draft = { startDate: '2026-11-04', endDate: '2026-11-04', durationMinutes: 60, planningTimeZone: legacyTimeZone };
+  const save = (cookie: string | undefined, windows: object[]) => call('/me/availability', { method: 'PUT', cookie, body: { windows, weekly: [] } });
+  const hasFreeTime = async () => {
+    const response = await call('/meetups/time-options', { method: 'POST', cookie: admin, body: draft });
+    assert.equal(response.status, 200);
+    return (response.data as { hasFreeTime: boolean; suggestions: unknown[] });
+  };
+  assert.equal((await save(peer, [window('2026-11-04')])).status, 204);
+  assert.equal((await hasFreeTime()).hasFreeTime, false);
+
+  assert.equal((await save(admin, [window('2026-11-12')])).status, 204);
+  assert.deepEqual(await hasFreeTime().then(({ hasFreeTime, suggestions }) => ({ hasFreeTime, suggestions })),
+    { hasFreeTime: true, suggestions: [] });
+
+  assert.equal((await save(admin, [window('2026-10-30')])).status, 204);
+  assert.equal((await hasFreeTime()).hasFreeTime, false);
+
+  assert.equal((await save(admin, [window('2026-11-12')])).status, 204);
+  assert.equal((await call('/me/availability-exceptions', { method: 'POST', cookie: admin, body: window('2026-11-12') })).status, 201);
+  assert.equal((await hasFreeTime()).hasFreeTime, false);
+
+  assert.equal((await call('/me/availability', { method: 'PUT', cookie: admin,
+    body: { windows: [], weekly: [{ days: [1], start: '09:00', end: '10:00', exceptions: [] }] } })).status, 204);
+  assert.equal((await hasFreeTime()).hasFreeTime, true);
+  const created = await call('/meetups', { method: 'POST', cookie: admin, body: { ...draft, title: 'Flag check',
+    meetupType: 'inPerson', start: '2026-11-04T20:00:00.000Z', acknowledgeAvailability: true } });
+  assert.equal(created.status, 201);
+  const reschedule = async () => {
+    const response = await call(`/meetups/${(created.data as { id: number }).id}/time-options`,
+      { method: 'POST', cookie: admin, body: { ...draft, proposalVersion: 1 } });
+    assert.equal(response.status, 200);
+    return (response.data as { hasFreeTime: boolean }).hasFreeTime;
+  };
+  assert.equal(await reschedule(), true);
+  assert.equal((await save(admin, [])).status, 204);
+  assert.equal(await reschedule(), false);
+});
+
 test('nearby suggestions follow a draft schedule and can be used to create and reschedule a meetup', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-01T08:30:00.000Z') });
   const { call, admin } = await fixture(t);

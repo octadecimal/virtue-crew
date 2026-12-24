@@ -1,6 +1,7 @@
 import type { ApiRequest, useResource } from './api';
 
 import type { useChatConnection } from './chat';
+import type { MeetupDrafts } from './meetup-plan';
 
 export type ContactAudience = 'everyone' | 'selected' | 'onlyMe';
 
@@ -64,4 +65,6 @@ export interface AppContext {
   chat: ReturnType<typeof useChatConnection>;
   focusContent: () => void;
   showSaveSuccess: (message: string) => void;
+  // Unsent meetup plans, which last only as long as this signed-in session.
+  meetupDrafts: MeetupDrafts;
 }

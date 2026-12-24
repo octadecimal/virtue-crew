@@ -206,6 +206,14 @@ export async function proposalScheduleFits(db: EntityManager, member: WeeklyReco
   return fits;
 }
 
+// Saved free time that is still to come, on any date. Weekly hours always come round again.
+export async function hasFreeTime(db: EntityManager, member: WeeklyRecord, now: number) {
+  const schedule = (await activeAvailability(db, [member], { start: now, end: Number.MAX_SAFE_INTEGER })).get(member.id)!;
+  return schedule.weekly.length > 0 || subtractExceptions(
+    schedule.dated.map(({ start, end }) => ({ start: Math.max(start, now), end })), schedule.exceptions,
+  ).length > 0;
+}
+
 export function availableMembers(schedules: Schedules, bounds: Window) {
   return new Set(windowsDuring(schedules, bounds).keys());
 }

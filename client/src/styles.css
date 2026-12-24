@@ -100,15 +100,15 @@
     @apply min-h-8;
   }
 
-  .primary-nav a, .subnav a, .subnav button[role="tab"] {
+  .primary-nav a, .subnav a {
     @apply flex shrink-0 items-center whitespace-nowrap border-b-2 border-transparent px-0.5 text-sm font-semibold text-muted focus-visible:outline-offset-[-2px];
   }
 
-  .primary-nav a:hover, .subnav a:hover, .subnav button[role="tab"]:hover {
+  .primary-nav a:hover, .subnav a:hover {
     @apply text-foreground;
   }
 
-  .primary-nav a[aria-current], .subnav a[aria-current], .subnav button[aria-selected="true"] {
+  .primary-nav a[aria-current], .subnav a[aria-current] {
     @apply border-primary text-primary;
   }
 
@@ -1761,25 +1761,78 @@
     @apply border-t border-border pt-5;
   }
 
-  .response {
-    @apply mb-3 mt-1 text-muted;
-    font-size: 0.875rem;
-  }
-
-  .suggestion {
-    @apply grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3.5 gap-y-2;
-  }
-
   .best-suggestion {
     @apply border-primary bg-secondary;
   }
 
-  .suggestion .eyebrow {
-    margin-bottom: 0;
+  /* The planning form's one button stays in view under the questions. */
+  .plan-actions {
+    @apply sticky bottom-0 z-[5] grid gap-2 bg-background py-2;
   }
 
-  .suggestion-actions {
-    @apply col-span-full grid gap-2;
+  .plan-actions[hidden] {
+    display: none;
+  }
+
+  html:has(.plan-actions:not([hidden])) {
+    scroll-padding-bottom: calc(var(--plan-actions-height, 0px) + 1rem);
+  }
+
+  html:has(.plan-actions:not([hidden])) .save-toast {
+    bottom: calc(var(--plan-actions-height, 0px) + 0.5rem);
+  }
+
+  .plan-length {
+    @apply flex min-w-0 flex-auto cursor-pointer;
+  }
+
+  .plan-length > span {
+    @apply border-input bg-card text-muted;
+  }
+
+  .plan-length > input:checked + span {
+    @apply border-primary bg-primary text-primary-foreground;
+  }
+
+  .plan-length > input:focus-visible + span {
+    @apply outline outline-2 outline-ring;
+  }
+
+  .plan-length > input:disabled + span {
+    @apply cursor-not-allowed opacity-60;
+  }
+
+  /* The planning questions read the same, whether a question is a field or a group. */
+  [data-plan] legend {
+    @apply text-sm;
+  }
+
+  .time-option {
+    @apply min-w-0 rounded-xl border border-border bg-card px-3;
+  }
+
+  .time-option:has(> label > input:checked) {
+    @apply border-primary;
+  }
+
+  .time-option > label {
+    @apply flex min-h-[56px] cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 py-2;
+  }
+
+  .time-option > label > input {
+    @apply size-5 shrink-0 accent-primary;
+  }
+
+  .time-option > label > input + span {
+    flex-basis: 8rem;
+  }
+
+  .plan-more {
+    @apply flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-left;
+  }
+
+  .plan-offer {
+    @apply flex gap-3 rounded-xl border border-dashed border-border p-4;
   }
 
   .schedule-impact-metric {
@@ -1902,7 +1955,7 @@
     @apply relative mb-4 flex gap-x-[0.9375rem] overflow-x-auto overflow-y-hidden border-b border-border;
   }
 
-  .subnav a, .subnav button[role="tab"] {
+  .subnav a {
     @apply min-h-11 pb-0.5;
     font-size: 0.875rem;
   }
@@ -2259,7 +2312,7 @@
     min-height: 44px;
   }
 
-  .subnav :is(a, button[role="tab"]) {
+  .subnav a {
     min-height: 51px;
   }
 
@@ -2527,6 +2580,18 @@
     bottom: calc(var(--mobile-tabbar-height) + 1rem);
   }
 
+  .plan-actions {
+    bottom: var(--mobile-tabbar-height);
+  }
+
+  html:has(.plan-actions:not([hidden])) {
+    scroll-padding-bottom: calc(var(--mobile-tabbar-height) + var(--plan-actions-height, 0px) + 1rem);
+  }
+
+  html:has(.plan-actions:not([hidden])) .save-toast {
+    bottom: calc(var(--mobile-tabbar-height) + var(--plan-actions-height, 0px) + 0.5rem);
+  }
+
   .save-toast.above-bottom-actions {
     bottom: calc(var(--mobile-tabbar-height) + 4.5rem);
   }
@@ -2612,3 +2677,16 @@
 .meetup-photo-thumbnail { @apply block w-full bg-card; }
 .meetup-photo-thumbnail:focus-visible { outline-offset: -3px; }
 .meetup-photo-thumbnail img { display: block; width: 100%; aspect-ratio: 2 / 1; object-fit: contain; }
+
+/* The button gives its room back while a phone keyboard is open, and on very short screens. */
+@media (pointer: coarse) {
+  [data-plan]:has(:is(input:not([type="radio"], [type="checkbox"], [type="date"], [type="time"]), textarea):focus) .plan-actions {
+    position: static;
+  }
+}
+
+@media (max-height: 500px) {
+  .plan-actions {
+    position: static;
+  }
+}

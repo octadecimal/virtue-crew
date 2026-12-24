@@ -23,6 +23,7 @@ import { Home } from './home';
 import { Expenses } from './expenses';
 import { MemberReminder } from './member-reminder';
 import { Meetup, Meetups, NewMeetup } from './meetups';
+import type { MeetupDrafts } from './meetup-plan';
 import { NewSpontaneous, Spontaneous } from './spontaneous';
 import { ActivityIdeaDetail, ActivityIdeas, SuggestActivity } from './activity-ideas';
 import { isAndroid, nativeResume, openExternalAnchor } from './native';
@@ -292,6 +293,8 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
   const page = profile ? pathname + hash : pathname;
   const crew = useResource<CrewPerson[]>('/crew', api);
   const chat = useChatConnection({ member, setMember, api, crew }, !setup);
+  // Held here so that every way a session ends, and a reload, clears them.
+  const [meetupDrafts] = useState<MeetupDrafts>(() => new Map());
   const [betaDismissed, setBetaDismissed] = useState(true); // Keep the notice available for a future beta launch.
   const { notice, showSaveSuccess, onDismiss, setNotice } = useSaveToast();
   const main = useRef<HTMLElement>(null);
@@ -430,7 +433,7 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
     };
   }, [setup]);
 
-  const context: AppContext = { member, setMember, api, crew, chat, focusContent, showSaveSuccess };
+  const context: AppContext = { member, setMember, api, crew, chat, focusContent, showSaveSuccess, meetupDrafts };
   const releaseUpdate = !isAndroid && <ReleaseUpdate paused={setup} />;
   const saveToast = <SaveToast notice={notice} onDismiss={onDismiss}
     aboveBottomActions={setup || (profile && (hash === '#about' || hash === '#privacy'))} />;
