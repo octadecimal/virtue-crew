@@ -1964,8 +1964,9 @@ test('Home lists all visible upcoming meetups alongside the personal hero', asyn
   assert.deepEqual(data.comingUp.map(row => row.confirmed), [0, 0, 1, 0, 0, 0]);
   assert.deepEqual(data.comingUp.find(row => row.id === undated), {
     id: undated, title: 'Time TBD', start: null, durationMinutes: 60, confirmed: 0, startDate: tomorrow, endDate: tomorrow,
-    meetingSpot: null, meetingAddress: null, meetupType: 'inPerson', hasVideoCall: 0,
+    planningTimeZone: 'America/Los_Angeles', meetingSpot: null, meetingAddress: null, meetupType: 'inPerson', hasVideoCall: 0,
   });
+  assert.ok(data.upcoming.every(row => typeof row.planningTimeZone === 'string' && row.planningTimeZone.length > 0));
   assert.deepEqual(data.awaitingReply?.map(row => row.id), [noAnswer]);
 
   const revisedDb = await openDatabase(path);

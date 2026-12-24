@@ -677,7 +677,7 @@ app('travel keeps schedule inputs in the saved zone until it is changed in Profi
     await expect(datedWindow.getByLabel('From')).toHaveValue('12:00');
     const options = viewer.waitForRequest(`${api}/meetups/time-options`);
     await viewer.goto(`${app.origin}/meetups/new`);
-    await expect(viewer.getByRole('heading', { name: 'New meetup' })).toBeVisible();
+    await expect(viewer.getByRole('heading', { name: 'Plan a Meetup' })).toBeVisible();
     await expect(viewer.getByLabel('Planning Time Zone')).toHaveCount(0);
     expect((await options).postDataJSON()).toMatchObject({ planningTimeZone: 'America/New_York' });
     await viewer.goto(`${app.origin}/meetups/${id}`);
@@ -795,7 +795,7 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
   const brand = page.getByRole('banner').getByRole('link', { name: 'Virtue Crew', exact: true });
   const home = page.getByRole('heading', { name: 'Home', exact: true });
-  const actions = ['Anyone free?', 'Plan a meetup', 'Open chat'].map(name => page.getByRole('link', { name, exact: true }));
+  const actions = ['Anyone Free?', 'Plan a Meetup', 'Open chat'].map(name => page.getByRole('link', { name, exact: true }));
   const next = page.getByRole('region', { name: 'Your next meetup' });
 
   async function expectHomeNavigation() {
@@ -824,14 +824,14 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
   }
 
   await expectHomeNavigation();
-  await expect(page.getByRole('heading', { name: 'Around the crew' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Around the Crew' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Browse meetups' })).toBeVisible();
   await expect(page.getByRole('complementary', { name: 'Your plans and reminders' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Ideas gaining interest' })).toHaveCount(0);
-  expect((await boundingBox(page.getByRole('region', { name: 'Around the crew' }))).width)
+  expect((await boundingBox(page.getByRole('region', { name: 'Around the Crew' }))).width)
     .toBeCloseTo((await boundingBox(next)).width, 0);
   await expectQuickActions('row');
-  await page.getByRole('link', { name: 'Plan a meetup' }).click();
+  await page.getByRole('link', { name: 'Plan a Meetup' }).click();
   await expect(page).toHaveURL(`${origin}/meetups/new`);
   await expect(nav.getByRole('link', { name: 'Meetups', exact: true })).toHaveAttribute('aria-current', 'page');
   await page.getByRole('link', { name: '← Meetups' }).click();
@@ -839,7 +839,7 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
   await brand.press('Enter');
   await expect(page).toHaveURL(`${origin}/`);
   await expectHomeNavigation();
-  await expect(page.getByRole('link', { name: 'Anyone free?', exact: true })).toHaveAttribute('href', '/meetups/anyone-free/new');
+  await expect(page.getByRole('link', { name: 'Anyone Free?', exact: true })).toHaveAttribute('href', '/meetups/anyone-free/new');
   const date = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
   const response = await page.request.post(`${origin}/api/meetups`, { data: {
     title: 'Coffee at the library', startDate: date, endDate: date, durationMinutes: 60, meetingSpot: 'Library lobby',
@@ -854,7 +854,7 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
   await expect(ideaResponse).toBeOK();
   const { id: ideaId } = await ideaResponse.json() as { id: number };
   await page.reload();
-  const feed = page.getByRole('region', { name: 'Around the crew' });
+  const feed = page.getByRole('region', { name: 'Around the Crew' });
   const forYou = page.getByRole('region', { name: 'For you' });
   const comingUp = forYou.getByRole('region', { name: 'Coming up' });
   await expect(next).toContainText('Library lobby');
@@ -879,7 +879,7 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
   await comingUp.locator('summary').press('Enter');
   await expect(comingUp.getByRole('link', { name: 'Coffee at the library' })).toHaveAttribute('href', `/meetups/${id}`);
   await expect(comingUp).toContainText('Proposed');
-  await expect(comingUp).toContainText('Time to be decided');
+  await expect(comingUp).toContainText('Time to come');
   await feed.getByRole('link', { name: 'Crew game night' }).click();
   await expect(page).toHaveURL(`${origin}/meetups/ideas/${ideaId}`);
   await expect(page.getByRole('article', { name: 'Crew game night' })).toBeVisible();
@@ -907,7 +907,7 @@ app('Home groups activity at device-local midnight without moving the mobile ide
     ideasGainingInterest: [{ id: 1, title: 'Crew game night', interestCount: 2, expiresAt: Date.parse('2026-12-06T09:00:00Z') }],
   } }));
   await page.goto(app.origin);
-  const activity = page.getByRole('region', { name: 'Around the crew' });
+  const activity = page.getByRole('region', { name: 'Around the Crew' });
   const ideas = activity.getByRole('heading', { name: 'Ideas gaining interest' });
   await expect(activity.getByRole('separator').or(activity.locator('time')).or(ideas)).toHaveText([
     'Dec 5, 2026, 12:30 AM', 'Dec 5, 2026, 12:00 AM',
@@ -1088,7 +1088,7 @@ app('Home surfaces replies and ranked ideas around the full responsive feed', as
   const comingUp = forYou.getByRole('region', { name: 'Coming up' });
   const reminders = forYou.getByRole('region', { name: 'Reminders & chat' });
   const ideas = viewer.getByRole('region', { name: 'Ideas gaining interest' });
-  const feed = viewer.getByRole('region', { name: 'Around the crew' });
+  const feed = viewer.getByRole('region', { name: 'Around the Crew' });
   const feedItems = feed.getByRole('listitem').filter({ has: viewer.locator('time') });
   await expect(viewer.getByRole('region', { name: 'You’re invited' }).getByRole('link')).toHaveAttribute('href', `/meetups/${heroId}`);
   await expect(replies.getByRole('link', { name: 'The first invitation' })).toHaveCount(0);
@@ -1104,7 +1104,7 @@ app('Home surfaces replies and ranked ideas around the full responsive feed', as
   expect(desktopFeed.length).toBeGreaterThanOrEqual(4);
   for (const width of [1024, 760]) {
     await viewer.setViewportSize({ width, height: 800 });
-    const feedHeading = await boundingBox(feed.getByRole('heading', { name: 'Around the crew' }));
+    const feedHeading = await boundingBox(feed.getByRole('heading', { name: 'Around the Crew' }));
     const sidebarHeading = await boundingBox(forYou.getByRole('heading', { name: 'For you' }));
     expect(Math.abs(sidebarHeading.y - feedHeading.y)).toBeLessThanOrEqual(1);
     const firstFeedPanel = await boundingBox(feed.locator('.panel').first());
@@ -2052,7 +2052,7 @@ app('Meetups offers shortcuts only when no upcoming meetups are loaded', async (
   const card = page.getByRole('region', { name: 'No upcoming meetups' });
   await page.goto(origin + '/meetups');
   await expect(card).toBeVisible();
-  await expect(card.getByRole('link', { name: 'Organize a meetup' })).toHaveAttribute('href', '/meetups/new');
+  await expect(card.getByRole('link', { name: 'Plan a Meetup' })).toHaveAttribute('href', '/meetups/new');
   await expect(card.getByRole('link', { name: 'Suggest an activity idea' })).toHaveAttribute('href', '/meetups/ideas/new');
   await expect(page.getByRole('region', { name: 'Meetup History' })).toContainText('Past meetup');
   response = 'empty';
@@ -2498,13 +2498,13 @@ app('daily roundup links empty groups to creation forms and keeps older history 
   });
   await page.goto(`${origin}/chat`);
   const card = page.getByRole('article', { name: 'Crew roundup for Sunday, March 14' });
-  const plan = card.getByRole('link', { name: 'Plan a meetup' });
+  const plan = card.getByRole('link', { name: 'Plan a Meetup' });
   const suggest = card.getByRole('link', { name: 'Suggest an activity' });
   await expect(card).toBeVisible();
   await expect(card).toHaveCount(1);
-  await expect(card.getByRole('region', { name: 'Happening today' })
+  await expect(card.getByRole('region', { name: 'Happening Today' })
     .getByText('No upcoming plans. Get the crew together.', { exact: true })).toBeVisible();
-  const ideas = card.getByRole('region', { name: 'Activity ideas' });
+  const ideas = card.getByRole('region', { name: 'Activity Ideas' });
   await expect(ideas.getByRole('link', { name: 'Suggest an activity' })).toBeVisible();
   await expect(ideas.getByRole('heading')).toHaveCount(0);
   for (const link of [plan, suggest]) {
@@ -2570,15 +2570,15 @@ app('daily roundup shows compact upcoming meetups only on today cards and soften
 
   const pastCard = page.getByRole('article', { name: 'Crew roundup for Saturday, March 13' });
   await expect(pastCard).toBeVisible();
-  await expect(pastCard.getByRole('region', { name: 'Plans that day' })
+  await expect(pastCard.getByRole('region', { name: 'Plans That Day' })
     .getByText('No plans in this roundup.', { exact: true })).toBeVisible();
-  await expect(pastCard.getByRole('region', { name: 'Upcoming meetups' })).toHaveCount(0);
+  await expect(pastCard.getByRole('region', { name: 'Upcoming Meetups' })).toHaveCount(0);
 
   const todayCard = page.getByRole('article', { name: 'Crew roundup for Sunday, March 14' });
   await expect(todayCard).toBeVisible();
-  const happeningToday = todayCard.getByRole('region', { name: 'Happening today' });
-  const upcomingRegion = todayCard.getByRole('region', { name: 'Upcoming meetups' });
-  const ideasRegion = todayCard.getByRole('region', { name: 'Activity ideas' });
+  const happeningToday = todayCard.getByRole('region', { name: 'Happening Today' });
+  const upcomingRegion = todayCard.getByRole('region', { name: 'Upcoming Meetups' });
+  const ideasRegion = todayCard.getByRole('region', { name: 'Activity Ideas' });
 
   await expect(happeningToday.getByText('Nothing planned for today.', { exact: true })).toBeVisible();
   await expect(happeningToday.getByText('Times in Pacific')).toHaveCount(0);
@@ -2587,7 +2587,7 @@ app('daily roundup shows compact upcoming meetups only on today cards and soften
 
   const sectionOrder = await todayCard.locator('section').evaluateAll(nodes =>
     nodes.map(node => node.getAttribute('aria-label')));
-  expect(sectionOrder).toEqual(['Happening today', 'Upcoming meetups', 'Activity ideas']);
+  expect(sectionOrder).toEqual(['Happening Today', 'Upcoming Meetups', 'Activity Ideas']);
 
   const quickRow = upcomingRegion.getByRole('link', { name: /Morning walk/ });
   await expect(quickRow).toHaveAttribute('href', '/meetups/anyone-free/201');
@@ -6037,7 +6037,7 @@ app('Meetups keeps the list visible and the profile reminder can be dismissed fo
   const reminder = page.getByRole('region', { name: 'Finish setting up your account' });
   const name = reminder.getByRole('link', { name: 'Add your display name in Profile' });
   const schedule = page.getByRole('link', { name: 'Set up My Free Time', exact: true });
-  const organize = page.getByRole('link', { name: 'Organize a Meetup', exact: true });
+  const organize = page.getByRole('link', { name: 'Plan a Meetup', exact: true });
   const meetup = page.getByRole('link', { name: /Schedule gate meetup/ });
   const meetups = page.getByRole('navigation').getByRole('link', { name: 'Meetups', exact: true });
   async function returnToMeetups() {
@@ -6110,7 +6110,7 @@ app('Meetups keeps the list visible and the profile reminder can be dismissed fo
   await expect(organize).toBeVisible();
   await expect(schedule).toHaveCount(0);
   await organize.click();
-  await expect(page.getByRole('heading', { name: 'New meetup' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Plan a Meetup' })).toBeVisible();
   await expect(reminder).toHaveCount(0);
   await page.getByLabel('Title', { exact: true }).fill('Schedule gate meetup');
   await page.getByLabel('Date', { exact: true }).fill(later);
@@ -6164,7 +6164,7 @@ app('the Meetups free-time reminder returns after 24 hours and leaves the setup 
   await expect(reminder).toHaveCount(0);
   await expect(setupLink).toBeVisible();
   await expect(setupLink).toBeFocused();
-  await expect(page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Organize a Meetup' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Plan a Meetup' })).toBeVisible();
 
   await page.clock.setFixedTime(start + 24 * 60 * 60 * 1000 - 60_000);
   await page.reload();
@@ -6286,7 +6286,7 @@ app('Meetups stays usable during a delayed or failed schedule check', async ({ a
   await page.goto(`${app.origin}/meetups`);
   await signIn(page, username);
   const schedule = page.getByRole('link', { name: 'Set up My Free Time', exact: true });
-  const organize = page.locator('main').getByRole('link', { name: 'Organize a Meetup', exact: true });
+  const organize = page.locator('main').getByRole('link', { name: 'Plan a Meetup', exact: true });
   const emptyList = page.getByRole('region', { name: 'No upcoming meetups' });
   try {
     await requested.promise;
@@ -7539,7 +7539,7 @@ app('installed Android shows native notification help without browser installati
   });
 
   await page.goto(`${app.origin}/meetups`);
-  await expect(page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Organize a Meetup' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Plan a Meetup' })).toBeVisible();
   const install = page.getByRole('region', { name: 'Install Virtue Crew' });
   await expect(install).toHaveCount(0);
   await page.goto(`${app.origin}/chat`);
@@ -10694,8 +10694,8 @@ app('weekly meetup preview, independent replies, scoped changes, and stopping th
   await expect(page).toHaveURL(/\/meetups\?series=\d+$/);
   const planned = page.getByRole('region', { name: 'Planned meetups', exact: true });
   await expect(planned.getByRole('link', { name: 'Show all meetups' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Quick invites', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('link', { name: 'Quick invite', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Quick Invites', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Anyone Free?', exact: true })).toBeVisible();
   const seriesId = new URL(page.url()).searchParams.get('series');
   const projections = await (await page.request.get(`${origin}/api/meetups/series/${seriesId}/dates`)).json() as
     { seriesOrdinal: number; proposedStart: string; proposalVersion: number; durationMinutes: number }[];
@@ -10781,7 +10781,7 @@ app('virtual meetup fields, confirmation errors, and join retry', async ({ app, 
   const { origin } = app;
   await page.goto(`${origin}/meetups/new`);
   await signIn(page, username);
-  await expect(page.getByRole('heading', { name: 'New meetup' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Plan a Meetup' })).toBeVisible();
   const start = new Date(Date.now() + 24 * 60 * 60_000);
   start.setUTCHours(20, 0, 0, 0);
   const end = new Date(start.getTime() + 30 * 60_000);
@@ -11012,7 +11012,7 @@ app('two devices coordinate a meetup and keep their data after replacement', asy
     await member.goto(`${app.origin}/meetups`);
     const meetupLink = member.getByRole('link', { name: new RegExp(meetup) });
     const meetupRow = member.getByRole('listitem').filter({ has: meetupLink });
-    const waiting = meetupRow.getByText('Waiting for a proposed time', { exact: true });
+    const waiting = meetupRow.getByText('Time to come', { exact: true });
     await expect(waiting).toHaveCSS('border-top-width', '1px');
     expect((await boundingBox(waiting)).x).toBe((await boundingBox(meetupLink.getByText(meetup, { exact: true }))).x);
     await expect(meetupRow.getByRole('button')).toHaveCount(0);
@@ -12688,8 +12688,8 @@ app('Meetup actions fit their labels on desktop and fill the content width on mo
   const heading = page.getByRole('heading', { name: 'Meetups', exact: true });
   const summary = page.locator('main .intro .subtitle');
   const actions = page.getByRole('region', { name: 'Meetup actions' });
-  const organize = actions.getByRole('link', { name: 'Organize a Meetup', exact: true });
-  const quickInvite = actions.getByRole('link', { name: 'Quick invite', exact: true });
+  const organize = actions.getByRole('link', { name: 'Plan a Meetup', exact: true });
+  const quickInvite = actions.getByRole('link', { name: 'Anyone Free?', exact: true });
 
   for (const width of [1280, 728, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
@@ -12769,11 +12769,11 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
   await createViewer(page, viewer, app.origin, 'anyone-free-viewer', 'Private Responder');
   await expect(await viewer.request.patch(`${api}/me`, { data: { showMeetupAttendance: false } })).toBeOK();
   await page.goto(`${app.origin}/meetups`);
-  const quickInvite = page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Quick invite' });
+  const quickInvite = page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Anyone Free?' });
   await expect(quickInvite).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Quick invites', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Quick Invites', exact: true })).toHaveCount(0);
   await quickInvite.click();
-  await expect(page.getByRole('heading', { name: 'Quick invite', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Anyone Free?', exact: true })).toBeVisible();
   await page.getByLabel('Invitation').fill('Coffee in an hour?');
   const start = await page.evaluate(() => {
     const local = new Date(Date.now() + 3_600_000);
@@ -12833,7 +12833,7 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(invitation);
 
   await viewer.goto(`${app.origin}/meetups`);
-  const quickInvites = viewer.getByRole('region', { name: 'Quick invites', exact: true });
+  const quickInvites = viewer.getByRole('region', { name: 'Quick Invites', exact: true });
   const plannedMeetups = viewer.getByRole('region', { name: 'Planned meetups', exact: true });
   const plannedTitle = viewer.getByRole('heading', { name: 'Coffee and a Walk', exact: true });
   await expect(quickInvites.locator(plannedTitle)).toHaveCount(0);
@@ -12900,7 +12900,7 @@ app('quick invites offer the shared virtual call controls', async ({ app, page }
   await page.goto(`${app.origin}/meetups`);
   await signIn(page, username);
   await page.clock.setFixedTime(new Date('2026-12-06T07:30:00Z'));
-  await page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Quick invite' }).click();
+  await page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Anyone Free?' }).click();
   const start = page.getByLabel('Start time');
   await expect(start).toHaveValue('2026-12-05T23:30');
   await start.fill('2026-12-05T23:35');
@@ -13473,7 +13473,7 @@ app('empty Meetups recovers and shortcuts navigate without creating data', async
   }
   const meetupsBefore = await (await page.request.get(origin + '/api/meetups')).json();
   const ideasBefore = await (await page.request.get(origin + '/api/activity-ideas')).json();
-  await card.getByRole('link', { name: 'Organize a meetup' }).click();
+  await card.getByRole('link', { name: 'Plan a Meetup' }).click();
   await expect(page).toHaveURL(origin + '/meetups/new');
   await page.goto(origin + '/meetups');
   await card.getByRole('link', { name: 'Suggest an activity idea' }).click();

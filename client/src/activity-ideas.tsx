@@ -5,6 +5,7 @@ import { meetupDescriptionMaxLength } from '../../server/src/meetup-limits';
 import { useAction, useResource } from './api';
 import type { AppContext } from './app-types';
 import { isAndroid, nativeResume } from './native';
+import { shortDate } from './time';
 import { Button, ConfirmAction, Field, Intro, Loading, RequestError } from './ui';
 
 export const activityIdeasPath = '/meetups/ideas';
@@ -142,9 +143,7 @@ function IdeaCard({ idea, refresh, disabled }: { idea: ActivityIdea; refresh: ()
     <h3 className="mt-1">{idea.title}</h3>
     {idea.description && <p className="mt-2 whitespace-pre-wrap">{idea.description}</p>}
     <p className="hint mt-2">{idea.authorName ? `Suggested by ${idea.authorName}` : 'Suggested by a crew member'}
-      {open && <> · Closes <time dateTime={expiry.toISOString()}>{expiry.toLocaleDateString(undefined, {
-        month: 'short', day: 'numeric', year: 'numeric',
-      })}</time></>}
+      {open && <> · Closes <time dateTime={expiry.toISOString()}>{shortDate(expiry)}</time></>}
     </p>
     {open && idea.volunteerName && <p className="mt-2">{idea.volunteerName} offered to organize.</p>}
     <div className="mt-3 flex flex-wrap items-center gap-2">

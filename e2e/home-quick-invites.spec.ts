@@ -26,8 +26,8 @@ test('Home shows active quick invites and removes canceled invites', async ({ pa
     const member = await (await page.request.get(`${origin}/api/me`)).json();
     await expect(await page.request.post(`${origin}/api/auth/terms`, { data: { version: '2026-12-04', memberId: member.id } })).toBeOK();
     await page.goto(origin);
-    const panel = page.getByRole('region', { name: 'Quick invites', exact: true });
-    await expect(page.getByRole('heading', { name: 'Around the crew' })).toBeVisible();
+    const panel = page.getByRole('region', { name: 'Quick Invites', exact: true });
+    await expect(page.getByRole('heading', { name: 'Around the Crew' })).toBeVisible();
     await expect(panel).toHaveCount(0);
     const created = await page.request.post(`${origin}/api/spontaneous`, {
       data: { clientId: 'home-invite', title: 'Coffee on Home', startsAt: Date.now() + 3_600_000, locationAddress: '10 Park Avenue' },

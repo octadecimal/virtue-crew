@@ -14,7 +14,7 @@ import { useMeetupEvents } from './meetups';
 import { LegalFooter } from './legal-footer';
 import { isAndroid, nativeResume } from './native';
 import { AnyoneFree } from './spontaneous';
-import { dateRange, durationLabel, localTimestamp } from './time';
+import { dateRange, durationLabel, localTimestamp, meetupDateTime, relativeTime, shortDate } from './time';
 import { Intro, Loading, RequestError } from './ui';
 
 const activityLabels = {
@@ -26,8 +26,8 @@ const activityLabels = {
 } as const;
 
 const quickActions = [
-  { path: '/meetups/anyone-free/new', label: 'Anyone free?', Icon: UsersRound },
-  { path: '/meetups/new', label: 'Plan a meetup', Icon: CalendarPlus },
+  { path: '/meetups/anyone-free/new', label: 'Anyone Free?', Icon: UsersRound },
+  { path: '/meetups/new', label: 'Plan a Meetup', Icon: CalendarPlus },
   { path: '/chat', label: 'Open chat', Icon: MessageCircle },
 ];
 
@@ -41,9 +41,9 @@ function subscribeToLayout(update: () => void) {
 }
 
 function MeetupTime({ meetup }: { meetup: HomeMeetup }) {
-  if (meetup.start === null) return <>{dateRange(meetup.startDate, meetup.endDate)} · Time to be decided</>;
+  if (meetup.start === null) return <>{dateRange(meetup.startDate, meetup.endDate)} · Time to come</>;
   return <>{!meetup.confirmed && 'Proposed · '}<time dateTime={new Date(meetup.start).toISOString()}>
-    {localTimestamp(meetup.start, { showWeekday: true })}
+    {meetupDateTime(meetup.start, { planningTimeZone: meetup.planningTimeZone })}
   </time></>;
 }
 
@@ -66,10 +66,10 @@ function MeetupComparison({ changes }: { changes: HomeMeetupChange[] }) {
                   if (side === 'after' && time.status === 'proposed') label = 'New proposal';
                   value = <>{side === 'before' && time.status === 'proposed' && 'Proposed · '}
                     <time dateTime={new Date(time.start).toISOString()}>
-                      {localTimestamp(time.start, { showWeekday: true })}
+                      {meetupDateTime(time.start)}
                     </time></>;
                 } else {
-                  value = <>{dateRange(time.startDate, time.endDate)} · Time to be decided</>;
+                  value = <>{dateRange(time.startDate, time.endDate)} · Time to come</>;
                 }
                 break;
               }
@@ -109,8 +109,8 @@ function ActivityRow({ item }: { item: HomeDashboard['attention'][number] }) {
     <div className="min-w-0 flex-1">
       <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-[11px] text-muted">
         <span>{changes ? item.detail ?? label : label}</span>
-        <time dateTime={new Date(item.createdAt).toISOString()}>
-          {localTimestamp(item.createdAt, { showZone: false })}
+        <time dateTime={new Date(item.createdAt).toISOString()} title={localTimestamp(item.createdAt)}>
+          {relativeTime(item.createdAt)}
         </time>
       </p>
       <p className={`${itemLink} mt-1 block text-sm leading-snug`}>{item.title}</p>
@@ -284,14 +284,14 @@ export function Home() {
     <div className={`grid items-start gap-6 ${forYou || ideasCard ? 'min-[760px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : ''}`}>
       {!desktop && forYou}
       <section className="min-w-0" aria-labelledby="home-feed">
-        <h2 id="home-feed" className="mb-3">Around the crew</h2>
+        <h2 id="home-feed" className="mb-3">Around the Crew</h2>
         {feed.length > 0 && <ul className="grid gap-3">{feed.flatMap((item, index) => {
           const date = new Date(item.createdAt);
           const day = date.toDateString();
           const previous = feed[index - 1];
           const label = !previous || day === new Date(previous.createdAt).toDateString() ? ''
             : day === todayLabel ? 'Today' : day === yesterdayLabel ? 'Yesterday'
-              : date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+              : shortDate(date);
           return [
             label && <li key={`date-${item.key}`} className="home-date-divider" role="separator" aria-label={label}>{label}</li>,
             <ActivityRow key={item.key} item={item} />,

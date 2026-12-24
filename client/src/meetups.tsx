@@ -23,7 +23,7 @@ import { isAndroid, nativeResume, urls } from './native';
 import { useRandomReminder, useReminderDismissal } from './reminders';
 import { ShareToChatDialog } from './share-to-chat';
 import { QuickInviteList, InvitationTime, quickInvitePath, useActiveQuickInvites, useQuickInviteHistory, type ArchivedInvitation } from './spontaneous';
-import { canonicalTimeZone, dateRange, durationLabel, localTimestamp, meetupDate, meetupHours, zonedInput, zonedInstants } from './time.ts';
+import { canonicalTimeZone, dateRange, durationLabel, meetupDate, meetupDateTime, meetupHours, zonedInput, zonedInstants } from './time.ts';
 import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError, Spinner, useSaveToast } from './ui';
 
 type Rsvp = 'yes' | 'maybe' | 'no';
@@ -307,11 +307,11 @@ function MeetupList() {
         <Intro title="Meetups"
           summary="Plan something ahead, or see who’s free today." />
         <section className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:shrink-0 sm:flex-wrap" aria-label="Meetup actions">
-          <Link to="/meetups/new" className="button primary whitespace-nowrap" aria-label="Organize a Meetup">
-            <Plus size={16} aria-hidden="true" />Organize
+          <Link to="/meetups/new" className="button primary whitespace-nowrap">
+            <Plus size={16} aria-hidden="true" />Plan a Meetup
           </Link>
           <Link to="/meetups/anyone-free/new" className="button quiet whitespace-nowrap">
-            <Zap size={16} aria-hidden="true" />Quick invite
+            <Zap size={16} aria-hidden="true" />Anyone Free?
           </Link>
         </section>
       </div>
@@ -339,7 +339,7 @@ function MeetupList() {
           </div>
           <p className="subtitle mt-1">A little time together starts with an idea. Make a plan or suggest something for the crew.</p>
           <div className="mt-4 grid grid-cols-2 gap-2">
-            <Link to="/meetups/new" className="button primary w-full"><Plus size={16} aria-hidden="true" />Organize a meetup</Link>
+            <Link to="/meetups/new" className="button primary w-full"><Plus size={16} aria-hidden="true" />Plan a Meetup</Link>
             <Link to={activityIdeasPath + '/new'} className="button quiet w-full"><Lightbulb size={16} aria-hidden="true" />Suggest an activity idea</Link>
           </div>
         </section>}
@@ -395,7 +395,7 @@ function NextConfirmedMeetup({ meetup, start, api }: { meetup: MeetupSummary; st
         <Link to={path} className="next-meetup-link" aria-label={`View Meetup: ${meetup.title}`}>
           <h4 className="mt-2 text-xl font-semibold">{meetup.title}</h4>
         </Link>
-        <p className="mt-2 font-semibold">{meetupDate(start)} · {meetupHours(start, end)}</p>
+        <p className="mt-2 font-semibold">{meetupDate(start)} · {meetupHours(start, end, undefined, { planningTimeZone: meetup.planningTimeZone })}</p>
         <p className="subtitle mt-1">{[meetupTypeLabels[meetup.meetupType], meetup.meetingSpot, meetup.meetingAddress].filter(Boolean).join(' · ')}</p>
         {meetup.seriesId && <div className="flex flex-wrap items-center gap-x-2">
           <span className="schedule-fit">Recurs {frequencyLabel(meetup.seriesFrequency)}</span>
@@ -504,7 +504,7 @@ function MeetupRow({ meetup, resource, memberId, now, highlight, historyStatus, 
   const series = grouped ? meetup.seriesId : undefined;
   const awaiting = !historyStatus && meetup.organizerId === memberId && start && !meetup.confirmedStart;
   const showFit = canReply && !meetup.confirmedStart && (meetup.seriesId || meetup.organizerId !== memberId);
-  const status = historyStatus ? historyLabels[historyStatus] : !start ? 'Waiting for a proposed time' : awaiting ? 'Awaiting replies' : null;
+  const status = historyStatus ? historyLabels[historyStatus] : !start ? 'Time to come' : awaiting ? 'Awaiting replies' : null;
   const scrollableStatus = Boolean(series && (status || showFit));
   return <li id={`meetup-row-${meetup.id}`} className={`panel meetup-row${highlight ? ' best-suggestion' : ''}`}
     onFocus={retain ? () => retain(meetup.id) : undefined}
@@ -523,7 +523,7 @@ function MeetupRow({ meetup, resource, memberId, now, highlight, historyStatus, 
         </strong>
         <span className="hint mt-1 block">
           {meetup.confirmedStart ? 'Confirmed · ' : meetup.proposedStart && 'Proposed · '}
-          {start ? localTimestamp(start, { showWeekday: true }) : dateRange(meetup.startDate, meetup.endDate, { showWeekday: true })}
+          {start ? meetupDateTime(start, { planningTimeZone: meetup.planningTimeZone }) : dateRange(meetup.startDate, meetup.endDate, { showWeekday: true })}
           {' · '}{durationLabel(meetup.durationMinutes)}
           {' · '}{meetupTypeLabels[meetup.meetupType]}
         </span>
@@ -561,7 +561,7 @@ function ProjectedDateRow({ meetup, resource, memberId, onMaterialized }: {
       <span className="avatar"><CalendarDays size={17} aria-hidden="true" /></span>
       <span className="min-w-0 break-words">
         <strong className="block font-semibold">{meetup.title}</strong>
-        <span className="hint mt-1 block">{localTimestamp(meetup.proposedStart, { showWeekday: true })} · {durationLabel(meetup.durationMinutes)}</span>
+        <span className="hint mt-1 block">{meetupDateTime(meetup.proposedStart, { planningTimeZone: meetup.planningTimeZone })} · {durationLabel(meetup.durationMinutes)}</span>
         {meetup.seriesAdjusted && <span className="hint mt-1 block">Time adjusted for a clock change.</span>}
       </span>
       <ChevronRight size={17} className="ml-auto shrink-0 text-muted meetup-reply-chevron" aria-hidden="true" />
@@ -596,7 +596,7 @@ function ProjectedDateDetail({ meetup, resource, share }: {
   return <section className="panel detail-panel grid gap-3 mb-5" aria-labelledby={heading}>
     <h3 id={heading}>{meetup.title}</h3>
     {meetup.description && <p className="whitespace-pre-wrap break-words">{meetup.description}</p>}
-    <MeetupTime start={meetup.proposedStart} end={meetupEnd(meetup.proposedStart, meetup.durationMinutes)} />
+    <MeetupTime start={meetup.proposedStart} end={meetupEnd(meetup.proposedStart, meetup.durationMinutes)} planningTimeZone={meetup.planningTimeZone} />
     <p className="subtitle break-words">{[meetupTypeLabels[meetup.meetupType], meetup.meetingSpot, meetup.meetingAddress].filter(Boolean).join(' · ')}</p>
     {meetup.seriesAdjusted && <p className="hint">Time adjusted for a clock change.</p>}
     <ScheduleFit fits={meetup.proposalFitsSchedule} />
@@ -840,7 +840,7 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
   return (
     <>
       <Link to={idea ? activityIdeasPath : '/meetups'} className="back-link">← {idea ? 'Activity Ideas' : 'Meetups'}</Link>
-      <Intro title={meetAgain ? 'Meet Again' : source ? 'Duplicate Meetup' : 'New meetup'}
+      <Intro title={meetAgain ? 'Meet Again' : source ? 'Duplicate Meetup' : 'Plan a Meetup'}
         summary={meetAgain ? 'Review the copied details, then choose a new date and propose a time.'
           : source ? 'Choose a new date and review the details before creating the meetup.'
           : 'Choose a date and a duration. Suggestions use the crew’s saved free time.'} />
@@ -1414,7 +1414,7 @@ function OrganizerMeetup({ path, meetup, action, confirming, choosingReplacement
       {meetup.rsvpTally.awaitingReply > 0 && <p className="hint mt-3">Waiting for the crew to respond. Give everyone a day or two to reply before confirming.</p>}
       <div className="mt-6">
         <p className="eyebrow">Proposed time</p>
-        <MeetupTime start={meetup.proposedStart} end={meetupEnd(meetup.proposedStart, meetup.durationMinutes)} />
+        <MeetupTime start={meetup.proposedStart} end={meetupEnd(meetup.proposedStart, meetup.durationMinutes)} planningTimeZone={meetup.planningTimeZone} />
         {seriesLink}
       </div>
       {replyResource && <DetailRsvp meetup={meetup} resource={replyResource} />}
@@ -1458,7 +1458,7 @@ function InviteeMeetup({ meetup, replyResource, shareTools, seriesLink }: {
 
   return <section className="panel detail-panel attendee-meetup" aria-labelledby="proposed-time-title">
     <p className="eyebrow">Proposed time</p>
-    <MeetupTime start={meetup.proposedStart} end={meetupEnd(meetup.proposedStart, meetup.durationMinutes)} id="proposed-time-title" />
+    <MeetupTime start={meetup.proposedStart} end={meetupEnd(meetup.proposedStart, meetup.durationMinutes)} id="proposed-time-title" planningTimeZone={meetup.planningTimeZone} />
     <ScheduleFit fits={meetup.proposalFitsSchedule} />
     {seriesLink && <div>{seriesLink}</div>}
     {replyResource && <DetailRsvp meetup={meetup} resource={replyResource} />}
@@ -1587,9 +1587,9 @@ function meetupEnd(start: string, durationMinutes: number) {
   return new Date(Date.parse(start) + durationMinutes * 60_000).toISOString();
 }
 
-function MeetupTime({ start, end, id }: { start: string; end: string; id?: string }) {
+function MeetupTime({ start, end, id, planningTimeZone }: { start: string; end: string; id?: string; planningTimeZone?: string }) {
   return <><h2 id={id} className="text-[22px] leading-tight">{meetupDate(start)}</h2>
-    <p className="subtitle mt-1 text-[16px]">{meetupHours(start, end)}</p></>;
+    <p className="subtitle mt-1 text-[16px]">{meetupHours(start, end, undefined, { planningTimeZone })}</p></>;
 }
 
 function OrganizerTimeChooser({ meetup, path, api, action, refresh, onPropose, onCancel }: {
@@ -1915,7 +1915,7 @@ function ConfirmedMeetup({ path, meetup, start, api, replyResource, isOrganizer,
     <section className={`panel detail-panel ${isOrganizer ? 'best-suggestion' : 'attendee-meetup'}`}
       aria-labelledby={isOrganizer ? undefined : 'confirmed-time-title'}>
       <p className="eyebrow">Confirmed time</p>
-      <MeetupTime start={start} end={end} id={isOrganizer ? undefined : 'confirmed-time-title'} />
+      <MeetupTime start={start} end={end} id={isOrganizer ? undefined : 'confirmed-time-title'} planningTimeZone={meetup.planningTimeZone} />
       {seriesLink}
       {meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
       {meetup.meetingAddress && <p className="mt-1 break-words">

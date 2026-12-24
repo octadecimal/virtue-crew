@@ -98,6 +98,7 @@ function homeMeetups(db: EntityManager, bounds: number[], today: string,
   return db.query<HomeMeetup[]>(`${visibleMembers}
     SELECT m.id, m.title, COALESCE(m.confirmed_start, m.proposed_start) AS start, m.duration_minutes AS durationMinutes,
       m.confirmed_start IS NOT NULL AS confirmed, m.start_date AS startDate, m.end_date AS endDate,
+      m.planning_time_zone AS planningTimeZone,
       m.meeting_spot AS meetingSpot, m.meeting_address AS meetingAddress, m.meetup_type AS meetupType,
       COALESCE(m.daily_room_name, '') <> '' AND COALESCE(m.daily_room_url, '') <> '' AS hasVideoCall
     FROM meetups m JOIN visible organizer ON organizer.id = m.organizer_id CROSS JOIN bounds b

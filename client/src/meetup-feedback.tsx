@@ -3,7 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import { meetupFeedbackMaxLength } from '../../server/src/meetup-limits.ts';
 import { requireJson, useAction, useResource, type RequestOptions } from './api';
 import type { AppContext } from './app-types';
-import { localTimestamp } from './time.ts';
+import { localTimestamp, relativeTime } from './time.ts';
 import { Button, ConfirmAction, Feedback, Field, Loading, RequestError } from './ui';
 
 type Entry = {
@@ -18,7 +18,7 @@ const emptyDraft = { workedWell: '', couldImprove: '' };
 function Answers({ entry }: { entry: Entry }) {
   const updated = entry.updatedAt !== entry.createdAt;
   return <>
-    <p className="hint mt-1">{updated ? 'Updated ' : ''}<time dateTime={entry.updatedAt}>{localTimestamp(entry.updatedAt)}</time></p>
+    <p className="hint mt-1">{updated ? 'Updated ' : ''}<time dateTime={entry.updatedAt} title={localTimestamp(entry.updatedAt)}>{relativeTime(entry.updatedAt)}</time></p>
     <dl className="mt-3 grid gap-3">
       {prompts.map(([field, label]) => entry[field] && <div key={field}>
         <dt className="font-semibold">{label}</dt>

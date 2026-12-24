@@ -8,7 +8,7 @@ import { useDialogViewport } from './dialog-viewport';
 import { JoinVideoCall, MeetupTools, MeetupTypeSelector, meetupTypeLabels } from './meetup-format';
 import { nativeResume, urls } from './native';
 import { ShareToChatDialog } from './share-to-chat';
-import { deviceTimeZone, localTimestamp, zonedInput, zonedInstants } from './time';
+import { deviceTimeZone, meetupDateTime, zonedInput, zonedInstants } from './time';
 import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError, Spinner } from './ui';
 
 export const quickInvitePath = '/meetups/anyone-free';
@@ -138,7 +138,7 @@ export function useQuickInviteHistory(api: ApiRequest, notifications: Invitation
 }
 
 export function InvitationTime({ startsAt }: { startsAt: number | string }) {
-  return <time dateTime={new Date(startsAt).toISOString()}>{localTimestamp(startsAt, { showWeekday: true })}</time>;
+  return <time dateTime={new Date(startsAt).toISOString()}>{meetupDateTime(startsAt)}</time>;
 }
 
 export function AnyoneFree() {
@@ -153,7 +153,7 @@ export function QuickInviteList({ invites }: { invites: ReturnType<typeof useAct
 
   return <section className={error ? 'mb-6' : 'panel mb-6'} aria-labelledby="quick-invites-title">
     <h2 id="quick-invites-title" className="mb-2 flex items-center gap-2">
-      <Zap size={18} className="text-primary" aria-hidden="true" />Quick invites
+      <Zap size={18} className="text-primary" aria-hidden="true" />Quick Invites
       {refreshing && <Spinner />}
     </h2>
     {error ? <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>
@@ -245,7 +245,7 @@ export function NewSpontaneous() {
 
   return <>
     {back}
-    <Intro title="Quick invite" summary="Invite the crew to get together in the next 24 hours." />
+    <Intro title="Anyone Free?" summary="Invite the crew to get together in the next 24 hours." />
     <form className="panel detail-panel grid gap-4" onSubmit={submit} onChange={() => setEditing(true)}
       data-release-editing={editing || action.pending || undefined}>
       <QuickInviteFields zone={zone} disabled={action.pending} />

@@ -5,11 +5,10 @@ import { requireJson, useAction, useResource } from './api';
 import type { ApiRequest } from './api';
 import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
 import { RemindToConnect } from './connection-reminders';
-import { sobrietyDuration } from './time';
+import { shortDate, sobrietyDuration } from './time';
 import { Avatar, Button, ConfirmAction, Feedback, Loading, RequestError, SaveToast, Setting, type useSaveToast } from './ui';
 
 const contactLabels = [['phone', 'phone number'], ['email', 'email address']] as const;
-const sobrietyDateFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', dateStyle: 'long' });
 type ContactGrants = Partial<Record<typeof contactLabels[number][0], boolean>>;
 type CrewProfile = CrewMember & { contactSharing?: ContactGrants };
 type CrewProfileDetailsProps = Pick<AppContext, 'showSaveSuccess'> & {
@@ -89,7 +88,7 @@ export function CrewProfileDetails({ person, heading: Heading = 'h2', api, viewe
 
 function SobrietyCard({ date }: { date: string }) {
   const units = sobrietyDuration(date);
-  const sinceDate = <>Sober since <time dateTime={date}>{sobrietyDateFormat.format(new Date(date))}</time></>;
+  const sinceDate = <>Sober since <time dateTime={date}>{shortDate(date)}</time></>;
   if (!units.length) return <p className="text-center">{sinceDate}</p>;
 
   return (

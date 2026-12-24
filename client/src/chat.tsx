@@ -28,7 +28,7 @@ import { PhotoViewer, prepareSharedPhoto } from './shared-photo';
 import { photoTypes } from './profile-photo';
 import type { ChatAttachment } from './share-to-chat';
 import { InvitationTime, quickInviteEndpoint, quickInvitePath, useActiveQuickInvites, useQuickInviteCards, type Invitation } from './spontaneous';
-import { dateRange, localTimestamp } from './time.ts';
+import { dateRange, localTimestamp, shortDate } from './time.ts';
 import { Avatar, Button, ConfirmAction, Feedback, Loading, openDialogs, RequestError, Spinner, useSaveToast } from './ui';
 
 const pageSize = 50;
@@ -1727,7 +1727,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                 const attendingMemberId = message.kind === 'meetup-attendance' ? message.memberId : undefined;
                 const label = previous && day === new Date(previous.createdAt).toDateString() ? ''
                   : day === todayLabel ? 'Today' : day === yesterdayLabel ? 'Yesterday'
-                    : date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+                    : shortDate(date);
                 return <Fragment key={message.id}>
                   {label && <li className="chat-date-divider" role="separator" aria-label={label}>{label}</li>}
                   {dividerId === message.id && <li className="chat-unread-divider" role="separator" aria-label="New Messages">New Messages</li>}

@@ -29,6 +29,7 @@ export type HomeMeetup = {
   confirmed: number;
   startDate: string;
   endDate: string;
+  planningTimeZone: string;
   meetingSpot: string | null;
   meetingAddress: string | null;
   meetupType: MeetupType;

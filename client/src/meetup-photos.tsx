@@ -9,7 +9,7 @@ import { isAndroid, nativeResume, urls } from './native';
 import { photoTypes } from './profile-photo';
 import { PhotoViewer, prepareSharedPhoto } from './shared-photo';
 import { ShareToChatDialog } from './share-to-chat';
-import { localTimestamp } from './time.ts';
+import { localTimestamp, relativeTime } from './time.ts';
 import { Button, Loading, RequestError } from './ui';
 
 type MeetupPhoto = { id: number; uploaderId: number; displayName: string; createdAt: number; photoUrl: string; canRemove: boolean };
@@ -171,7 +171,7 @@ export function MeetupPhotos({ path, meetup, started, resource, focusFallback, o
             </button>
             <div className="flex flex-wrap items-center justify-between gap-x-2 px-2 py-1">
               <p className="min-w-0 break-words text-sm font-medium">{photo.uploaderId === member.id ? 'You' : photo.displayName}
-                <span className="block text-xs font-normal text-muted">{localTimestamp(photo.createdAt, { showZone: false })}</span></p>
+                <span className="block text-xs font-normal text-muted"><time dateTime={new Date(photo.createdAt).toISOString()} title={localTimestamp(photo.createdAt)}>{relativeTime(photo.createdAt)}</time></span></p>
               <div className="ms-auto flex flex-wrap">
                 {photoActions(photo, trigger => setSelection({ id: photo.id, mode: 'report', trigger }))}
               </div>
@@ -196,7 +196,7 @@ export function MeetupPhotos({ path, meetup, started, resource, focusFallback, o
     {selected && selection?.mode === 'view' && <PhotoViewer src={selected.photoUrl} alt="Meetup photo enlarged" onClose={closeSelection}>
       <div className="flex flex-wrap items-center justify-between gap-x-2">
         <p className="min-w-0 break-words text-sm font-medium">{selected.displayName}
-          <span className="block text-xs font-normal text-muted">{localTimestamp(selected.createdAt)}</span></p>
+          <span className="block text-xs font-normal text-muted"><time dateTime={new Date(selected.createdAt).toISOString()} title={localTimestamp(selected.createdAt)}>{relativeTime(selected.createdAt)}</time></span></p>
         <div className="ms-auto flex flex-wrap">
           {photoActions(selected, () => setSelection({ ...selection, mode: 'report' }))}
         </div>
