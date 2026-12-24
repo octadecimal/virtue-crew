@@ -838,6 +838,7 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
   await expect(nav.getByRole('link', { name: 'Meetups', exact: true })).toHaveAttribute('aria-current', 'page');
   await page.getByRole('link', { name: '← Meetups' }).click();
   await expect(page).toHaveURL(`${origin}/meetups`);
+  await expect(page.locator('main')).toBeFocused();
   await brand.press('Enter');
   await expect(page).toHaveURL(`${origin}/`);
   await expectHomeNavigation();
