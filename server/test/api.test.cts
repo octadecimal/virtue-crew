@@ -1351,6 +1351,59 @@ test('meetup attending lists expose only sanitized names for the organizer and a
   }
 });
 
+test('the not-replied count reaches only the organizer, and hidden names reach nobody', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-01T18:00:00Z') });
+  const { call, admin } = await fixture(t);
+  const join = async (username: string, displayName: string) =>
+    (await register(call, await invite(call, admin), username, displayName)).cookie;
+  const organizer = await join('plan-organizer', 'Plan Organizer');
+  const invitee = await join('plan-invitee', 'Plan Invitee');
+  const hidden = await join('quiet-person', 'Quiet Person');
+  assert.equal((await call('/me', { method: 'PATCH', cookie: hidden, body: { showMeetupAttendance: false } })).status, 200);
+
+  const plan = { startDate: '2027-01-02', endDate: '2027-01-02', durationMinutes: 60,
+    start: '2027-01-02T20:00:00.000Z', acknowledgeAvailability: true };
+  const single = await call('/meetups', { method: 'POST', cookie: organizer, body: { ...plan, title: 'Once' } });
+  assert.equal(single.status, 201, JSON.stringify(single.data));
+  const repeated = await call('/meetups', { method: 'POST', cookie: organizer, body: { ...plan, title: 'Weekly',
+    recurrence: { key: 'privacy-weekly', endDate: null, acknowledgeDst: true } } });
+  assert.equal(repeated.status, 201, JSON.stringify(repeated.data));
+  const seriesId = recurrenceId(repeated.data);
+  const occurrence = required((await seriesDates(call, invitee, seriesId)).find(date => date.id !== null));
+  const ids = [single.data.id, occurrence.id!];
+  for (const id of ids) {
+    const rsvp = await call(`/meetups/${id}/rsvp`, { method: 'POST', cookie: hidden, body: { answer: 'yes', proposalVersion: 1 } });
+    assert.equal(rsvp.status, 204, JSON.stringify(rsvp.data));
+  }
+
+  const paths = ['/meetups', `/meetups?series=${seriesId}`, seriesDatesPath(seriesId), '/home', ...ids.map(id => `/meetups/${id}` as const)] as const;
+  async function check() {
+    for (const [viewer, cookie] of [['organizer', organizer], ['invitee', invitee], ['admin', admin]] as const) {
+      for (const path of paths) {
+        const response = await call(path, { cookie });
+        assert.equal(response.status, 200);
+        const body = JSON.stringify(response.data);
+        assert.doesNotMatch(body, /Quiet Person|quiet-person/, `${viewer} ${path}`);
+        // Home also has a list of meetups under the name awaitingReply. Only a count is private.
+        if (viewer !== 'organizer') assert.doesNotMatch(body, /"awaitingReply":\d/, `${viewer} ${path}`);
+      }
+    }
+    for (const id of ids) {
+      const detail = (await call(`/meetups/${id}`, { cookie: organizer })).data;
+      assert.equal(typeof detail.rsvpTally?.awaitingReply, 'number');
+      assert.deepEqual(required(detail.attendees).yes.filter(person => person.id === undefined), [{ displayName: 'Crew member' }]);
+      for (const cookie of [invitee, admin]) {
+        assert.equal(Object.hasOwn((await call(`/meetups/${id}`, { cookie })).data, 'rsvpTally'), false);
+      }
+    }
+  }
+  await check();
+  for (const id of ids) {
+    assert.equal((await call(`/meetups/${id}/confirm`, { method: 'POST', cookie: organizer, body: { proposalVersion: 1 } })).status, 204);
+  }
+  await check();
+});
+
 async function seedLegacyAdmin(db: import('typeorm').DataSource) {
   const { username, password } = adminCredentials;
   await db.query('INSERT INTO members(username, password_hash, display_name, is_admin) VALUES (?, ?, ?, 1)',
