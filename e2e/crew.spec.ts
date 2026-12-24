@@ -13849,6 +13849,33 @@ app('setup notifications handles essentials, customize, already enabled, and dev
     } finally { await context.close(); }
   }
 
+  // 1c. Delayed /status on an already-enabled device does not steal focus from Finish Setup.
+  {
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      await mockWebPush(page, { permission: 'granted', hasSubscription: true });
+      await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+      await expect(await page.request.patch(`${origin}/api/me`, { data: { setupStep: 8 } })).toBeOK();
+      const releaseStatus = Promise.withResolvers<void>();
+      const statusStarted = Promise.withResolvers<void>();
+      await page.route('**/api/notifications/status', async route => {
+        statusStarted.resolve();
+        await releaseStatus.promise;
+        await route.fulfill({ json: { categories: essentials } });
+      });
+
+      await page.goto(`${origin}/setup`);
+      await statusStarted.promise;
+      const heading = page.getByRole('heading', { name: 'Hear about what matters', level: 1 });
+      await heading.focus();
+      releaseStatus.resolve();
+      await expect(page.getByText('The essentials are on')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Finish Setup', exact: true })).toBeVisible();
+      expect(await heading.evaluate(node => node === document.activeElement)).toBe(true);
+    } finally { await context.close(); }
+  }
+
   // 2. Permission refused on prompt (with recovery once granted), failed request (with retry & succeed), blocked beforehand, unsupported, and occupied.
   for (const scenario of ['refused', 'failed', 'blocked', 'unsupported', 'occupied'] as const) {
     const context = await browser.newContext();
@@ -13881,13 +13908,19 @@ app('setup notifications handles essentials, customize, already enabled, and dev
       if (scenario === 'refused') {
         await expect(page.getByRole('button', { name: 'Skip for Now', exact: true })).toBeVisible();
         await page.getByRole('button', { name: 'Turn On the Essentials', exact: true }).click();
-        await expect(page.getByRole('alert')).toContainText(/Notifications are blocked/);
+        const guidance = page.getByRole('alert');
+        await expect(guidance).toContainText(/Notifications are blocked/);
+        expect(await guidance.evaluate(node => node === document.activeElement)).toBe(true);
         await expect(page.getByRole('button', { name: 'Finish Setup', exact: true })).toBeVisible();
-        // When permission changes to granted, Try again restores the essentials card and lets the member turn them on.
+        // When permission changes to granted, Try again clears the old refusal message, restores focus, and lets the member turn them on.
         await page.route('**/api/notifications/preferences', route => route.fulfill({ json: { categories: essentials } }));
         await page.evaluate(() => { Object.defineProperty(Notification, 'permission', { value: 'granted', configurable: true }); });
         await page.getByRole('button', { name: 'Try again', exact: true }).click();
-        await page.getByRole('button', { name: 'Turn On the Essentials', exact: true }).click();
+        const turnOn = page.getByRole('button', { name: 'Turn On the Essentials', exact: true });
+        await expect(turnOn).toBeVisible();
+        await expect(page.getByText(/Notifications are blocked/)).toHaveCount(0);
+        expect(await turnOn.evaluate(node => node === document.activeElement)).toBe(true);
+        await turnOn.click();
         await expect(page.getByText('The essentials are on')).toBeVisible();
         await page.getByRole('button', { name: 'Finish Setup', exact: true }).click();
       } else if (scenario === 'failed') {
@@ -14080,12 +14113,56 @@ withApp('weekly notification prompt handles essentials, retry, profile sync, and
       await expect(prompt).toBeHidden();
     } finally { await context.close(); }
   }
+
+  // 5. Navigating to /profile#notifications (paused) while saving prevents prompt from reopening on return Home.
+  {
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      await mockWebPush(page, { permission: 'default', requestResult: 'granted' });
+      await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+      await page.route('**/api/notifications/prompt', route => route.fulfill({ json: { show: !promptSaved } }));
+      let promptSaved = false;
+      const saveStarted = Promise.withResolvers<void>();
+      const releaseSave = Promise.withResolvers<void>();
+      await page.route('**/api/notifications/preferences', async route => {
+        saveStarted.resolve();
+        await releaseSave.promise;
+        promptSaved = true;
+        await route.fulfill({ json: { categories: essentials } });
+      });
+
+      await page.goto(`${origin}/profile#notifications`);
+      await page.getByRole('link', { name: 'Virtue Crew' }).click();
+      await expect(page).toHaveURL(`${origin}/`);
+      const prompt = page.getByRole('dialog', { name: 'Want a heads-up when plans change?' });
+      await expect(prompt).toBeVisible();
+      await prompt.getByRole('button', { name: 'Turn On the Essentials', exact: true }).click();
+      await saveStarted.promise;
+      await page.goBack();
+      await expect(page).toHaveURL(`${origin}/profile#notifications`);
+      releaseSave.resolve();
+      await expect(page.locator('.save-toast').getByRole('status')).toHaveText('Notification settings saved.');
+      await page.goForward();
+      await expect(page).toHaveURL(`${origin}/`);
+      await expect(prompt).toHaveCount(0);
+    } finally { await context.close(); }
+  }
 });
 
 app('profile notification settings offers Turn On the Essentials above the full list', async ({ app, page }) => {
   await mockWebPush(page, { permission: 'granted', hasSubscription: true });
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
-  await page.route('**/api/notifications/status', route => route.fulfill({ json: { categories: ['checkin'] } }));
+  let holdStatus = false;
+  const statusStarted = Promise.withResolvers<void>();
+  const releaseStatus = Promise.withResolvers<void>();
+  await page.route('**/api/notifications/status', async route => {
+    if (holdStatus) {
+      statusStarted.resolve();
+      await releaseStatus.promise;
+    }
+    await route.fulfill({ json: { categories: ['checkin'] } });
+  });
   await page.route('**/api/notifications/preferences', async route => {
     const body = route.request().postDataJSON() as { category: string; enabled: boolean };
     expect(body.category).toBe('essentials');
@@ -14094,7 +14171,14 @@ app('profile notification settings offers Turn On the Essentials above the full 
   });
 
   await page.goto(`${app.origin}/profile#notifications`);
+  await expect(page.getByRole('switch', { name: 'Daily check-in reminders' })).toBeChecked();
+  holdStatus = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await statusStarted.promise;
   await page.getByRole('button', { name: 'Turn On the Essentials', exact: true }).click();
+  await expect(page.getByRole('switch', { name: 'Direct messages' })).toBeChecked();
+  releaseStatus.resolve();
+  await page.waitForTimeout(100);
   await expect(page.getByRole('switch', { name: 'Direct messages' })).toBeChecked();
   await expect(page.getByRole('switch', { name: 'Daily check-in reminders' })).toBeChecked();
 });

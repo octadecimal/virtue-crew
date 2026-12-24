@@ -65,10 +65,17 @@ export function NotificationPrompt({ api, memberId, paused, showSaveSuccess }: {
   const [promptMode, setPromptMode] = useState<{ canEnable: boolean }>({ canEnable: false });
   const [promptOpen, setPromptOpen] = useState(false);
 
+  const canShowPrompt = () => document.visibilityState === 'visible' && !document.querySelector(automaticDialogBlockers);
+
+  useEffect(() => {
+    if (paused) setPromptOpen(false);
+    return () => setPromptOpen(false);
+  }, [paused]);
+
   useEffect(() => {
     const node = dialog.current;
     if (!node || paused || !promptOpen) return;
-    if (!node.open) node.showModal();
+    if (!node.open && canShowPrompt()) node.showModal();
   }, [paused, promptOpen]);
 
   useEffect(() => {
@@ -138,6 +145,8 @@ export function NotificationPrompt({ api, memberId, paused, showSaveSuccess }: {
         prompt.claimed = false;
         enableAction.clear();
         setPromptOpen(true);
+      } else if (promptOpen && !node.open && canShow()) {
+        node.showModal();
       }
     };
     const observer = new MutationObserver(check);
@@ -179,6 +188,7 @@ export function NotificationPrompt({ api, memberId, paused, showSaveSuccess }: {
           body: { subscription: subscription.toJSON(), category: 'essentials', enabled: true, timeZone: deviceTimeZone() },
         }));
       }
+      setPromptOpen(false);
       dialog.current?.close();
       showSaveSuccess?.('Notification settings saved.');
       window.dispatchEvent(new Event(notificationsUpdatedEvent));
@@ -281,6 +291,7 @@ export function useNotifications(api: ApiRequest, memberId: number, showSaveSucc
   const [loadError, setLoadError] = useState('');
   const [revision, setRevision] = useState(0);
   const [retrying, setRetrying] = useState(false);
+  const saveRevision = useRef(0);
   const [changedPreference, setChangedPreference] = useState<{ category: NotificationPreference; enabled: boolean }>();
   const feedbackCategory = useRef<NotificationPreference>();
   const change = useAction();
@@ -319,10 +330,11 @@ export function useNotifications(api: ApiRequest, memberId: number, showSaveSucc
     if (!active || webUnavailable) return;
     const controller = new AbortController();
     const { signal } = controller;
+    const startedSaveRevision = saveRevision.current;
     async function load() {
       if (isAndroid) {
         const settings = await loadAndroidPreferences<NotificationCategory>(api, memberId, signal);
-        if (!signal.aborted && settings) {
+        if (!signal.aborted && startedSaveRevision === saveRevision.current && settings) {
           setAndroid({ ...settings.status, permissionWarning: settings.permissionWarning });
           setCategories(settings.categories);
           setTiming(settings.status.timing ?? defaultTiming);
@@ -339,7 +351,7 @@ export function useNotifications(api: ApiRequest, memberId: number, showSaveSucc
         method: 'POST', body: { endpoint: subscription.endpoint }, signal,
       })) : { categories: [] };
       if (occupied) throw new Error('Notifications on this browser are registered to another session. Sign out of that session to use this device.');
-      if (signal.aborted) return;
+      if (signal.aborted || startedSaveRevision !== saveRevision.current) return;
       setDevice({ publicKey, registration, subscription });
       setCategories(Notification.permission === 'granted' ? categories : []);
       setTiming(timing ?? defaultTiming);
@@ -380,6 +392,7 @@ export function useNotifications(api: ApiRequest, memberId: number, showSaveSucc
 
   function setCategory(category: NotificationPreference, enabled: boolean) {
     if (!device && !android) return;
+    saveRevision.current++;
     change.run(async () => {
       setChangedPreference({ category, enabled });
       function confirmPreferenceSave(categories: NotificationCategory[]) {
@@ -466,6 +479,7 @@ export function useNotifications(api: ApiRequest, memberId: number, showSaveSucc
     canDisableUnavailable: Boolean(android?.bindingId),
     retrying,
     retry() {
+      change.clear();
       setRetrying(true);
       setRevision(value => value + 1);
     },
@@ -665,13 +679,18 @@ export function SetupNotifications({ notifications, disabled, customized, onCust
 }) {
   const { categories, setCategory, changedPreference, action, unavailable, loadError, loading, retry, retrying, permissionWarning } = notifications;
   const browserDenied = !isAndroid && !unavailable && window.Notification?.permission === 'denied';
+  const denied = Boolean(permissionWarning || browserDenied);
   const busy = disabled || loading || action.pending;
   const essentialsPending = action.pending && changedPreference?.category === 'essentials';
   const allEssentialsOn = essentialCategories.every(category => categories.includes(category));
   const settingsRef = useRef<HTMLElement>(null);
   const statusHeadingRef = useRef<HTMLParagraphElement>(null);
+  const guidanceRef = useRef<HTMLParagraphElement>(null);
+  const essentialsButtonRef = useRef<HTMLButtonElement>(null);
   const wasCustomized = useRef(customized);
-  const previousCount = useRef(categories.length);
+  const wasDenied = useRef(denied);
+  const focusAfterSave = useRef(false);
+  const focusAfterRetry = useRef(false);
 
   useEffect(() => {
     if (customized && !wasCustomized.current) settingsRef.current?.focus();
@@ -679,11 +698,22 @@ export function SetupNotifications({ notifications, disabled, customized, onCust
   }, [customized]);
 
   useEffect(() => {
-    if (!customized && categories.length > 0 && previousCount.current === 0) {
-      statusHeadingRef.current?.focus();
+    if (focusAfterSave.current && !action.pending) {
+      focusAfterSave.current = false;
+      if (!customized && categories.length > 0) statusHeadingRef.current?.focus();
     }
-    previousCount.current = categories.length;
-  }, [customized, categories.length]);
+  }, [action.pending, customized, categories.length]);
+
+  useEffect(() => {
+    if (denied && !wasDenied.current) {
+      guidanceRef.current?.focus();
+    } else if (!denied && wasDenied.current && focusAfterRetry.current) {
+      focusAfterRetry.current = false;
+      if (categories.length > 0) statusHeadingRef.current?.focus();
+      else essentialsButtonRef.current?.focus();
+    }
+    wasDenied.current = denied;
+  }, [denied, categories.length]);
 
   if (customized) return <NotificationSettings notifications={notifications} disabled={disabled} sectionRef={settingsRef} />;
 
@@ -703,15 +733,18 @@ export function SetupNotifications({ notifications, disabled, customized, onCust
           </ol>
         </>}
       </div>}
-      {(permissionWarning || browserDenied) && <div className="mt-3">
-        <p role="alert" className="note">{permissionWarning || deniedGuidance()}</p>
-        <Button className="mt-2" variant="quiet" disabled={retrying} pending={retrying} onClick={retry}>Try again</Button>
+      {denied && <div className="mt-3">
+        <p ref={guidanceRef} tabIndex={-1} role="alert" className="note">{permissionWarning || deniedGuidance()}</p>
+        <Button className="mt-2" variant="quiet" disabled={retrying} pending={retrying} onClick={() => {
+          focusAfterRetry.current = true;
+          retry();
+        }}>Try again</Button>
       </div>}
       {loadError && <div className="mt-3">
         <p role="alert" className="text-error">{loadError}</p>
         <Button className="mt-2" variant="quiet" disabled={retrying} pending={retrying} onClick={retry}>Try again</Button>
       </div>}
-      {!unavailable && !loadError && !permissionWarning && !browserDenied && (
+      {!unavailable && !loadError && !denied && (
         categories.length > 0 ? (
           <div className="panel mt-3 grid gap-3">
             <div className="flex items-start gap-3">
@@ -728,8 +761,11 @@ export function SetupNotifications({ notifications, disabled, customized, onCust
               </div>
             </div>
             {!allEssentialsOn && <>
-              <Button className="w-full" pending={essentialsPending} disabled={busy}
-                onClick={() => setCategory('essentials', true)}>
+              <Button ref={essentialsButtonRef} className="w-full" pending={essentialsPending} disabled={busy}
+                onClick={() => {
+                  focusAfterSave.current = true;
+                  setCategory('essentials', true);
+                }}>
                 <Bell aria-hidden="true" className="size-4 shrink-0" />Turn On the Essentials
               </Button>
               <Feedback action={action} className="empty:mt-0 empty:min-h-0" />
@@ -761,8 +797,11 @@ export function SetupNotifications({ notifications, disabled, customized, onCust
                 <p className="text-sm text-muted">Before meetups you’re going to</p>
               </div>
             </div>
-            <Button className="mt-2 w-full" pending={essentialsPending} disabled={busy}
-              onClick={() => setCategory('essentials', true)}>
+            <Button ref={essentialsButtonRef} className="mt-2 w-full" pending={essentialsPending} disabled={busy}
+              onClick={() => {
+                focusAfterSave.current = true;
+                setCategory('essentials', true);
+              }}>
               <Bell aria-hidden="true" className="size-4 shrink-0" />Turn On the Essentials
             </Button>
             <Feedback action={action} className="empty:mt-0 empty:min-h-0" />
