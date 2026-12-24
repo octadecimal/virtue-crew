@@ -12946,7 +12946,7 @@ app('Quick invite invites the crew, supports private interest and manual DMs, an
   await viewer.goto(`${app.origin}/meetups`);
   const quickInvites = viewer.getByRole('region', { name: 'Quick Invites', exact: true });
   const plannedMeetups = viewer.getByRole('region', { name: 'Planned Meetups', exact: true });
-  const plannedTitle = viewer.getByRole('heading', { name: 'Coffee and a Walk', exact: true });
+  const plannedTitle = viewer.getByText('Coffee and a Walk', { exact: true });
   await expect(quickInvites.locator(plannedTitle)).toHaveCount(0);
   await expect(plannedMeetups.locator(plannedTitle)).toBeVisible();
   await quickInvites.getByRole('link', { name: /Coffee in an hour/ }).click();
