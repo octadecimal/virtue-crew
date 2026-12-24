@@ -116,7 +116,7 @@ export const topics: { id: string; title: string; questions: [id: string, questi
         <p><strong>Press and hold</strong> to open <strong>Message actions</strong>, just like pressing and holding the message bubble.</p>
       </>],
       ['private-message', 'How do I start a private conversation?', <>
-        Open a <HelpLink to="/crew">crew profile</HelpLink> and choose <strong>Send Private Message</strong> when available.
+        On <HelpLink to="/crew">Crew</HelpLink>, select the message button beside a name. You can also open their profile and choose <strong>Send Private Message</strong> when available.
       </>],
       ['chat-mention', 'How do I mention someone?', <>
         In Crew Chat or when writing an announcement, type <strong>@</strong> followed by part of the person’s name or handle.
@@ -129,7 +129,13 @@ export const topics: { id: string; title: string; questions: [id: string, questi
       </>],
       ['available-to-call', 'How do I show when I’m available to call?', <>
         In <HelpLink to="/profile#privacy">Profile → Sharing and Privacy</HelpLink>, enable <strong>Show when I’m available to call</strong> and save.
-        The crew can see an <strong>Available to call</strong> badge during your saved free time. Your exact hours stay private, and you choose who sees your phone number separately.
+        During your saved free time, <HelpLink to="/crew">Crew</HelpLink> lists you under <strong>Free to Call Now</strong> and your profile shows <strong>Available to call</strong>.
+        Your exact hours stay private, and you choose who sees your phone number separately.
+      </>],
+      ['find-someone-to-call', 'How do I find someone to call?', <>
+        <HelpLink to="/crew">Crew</HelpLink> starts with the members who are <strong>Free to Call Now</strong>. Select the phone button to call, or the message button to set up a call when they
+        haven’t shared a number with you. Use the search to find a name, or <strong>Free to Call</strong> to show only those members.
+        Select a row to open the profile, with any phone number and email they share.
       </>],
       ['connection-reminders', 'How do I set a reminder to check in with someone?', <>
         On their <HelpLink to="/crew">crew profile</HelpLink>, choose <strong>Remind me to connect</strong>, set a due date and time, and optionally add a note.
