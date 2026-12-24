@@ -8260,6 +8260,9 @@ app('five destinations on every width and a Profile home behind the avatar', asy
   const memberSections = member.getByRole('navigation', { name: 'Profile sections' });
   await expect(memberSections.getByRole('link', { name: 'Account', exact: true })).toBeVisible();
   await expect(memberSections.getByRole('link', { name: 'Admin', exact: true })).toHaveCount(0);
+  await member.goto(`${app.origin}/admin`);
+  await expect(member.getByRole('heading', { level: 1, name: 'Admin access required' })).toBeVisible();
+  await expect(member.getByRole('navigation', { name: 'Admin sections' })).toHaveCount(0);
 
   // A notification link opens its section, also for a member who has to sign in first.
   await expect(await member.request.post(`${app.origin}/api/auth/logout`)).toBeOK();
@@ -8359,6 +8362,71 @@ app('unsaved Profile changes block Back and every other way out until saved or d
   await expect(page).toHaveURL(`${app.origin}/profile`);
   await page.goBack();
   await expect(page).toHaveURL(`${app.origin}/free-time`);
+
+  // Forward is held the same way: leave About You for Home, come back, and edit.
+  await page.getByRole('banner').getByRole('link', { name: 'Your Profile' }).click();
+  await openProfileSection(page, 'About You');
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Home', exact: true }).click();
+  await page.goBack();
+  await expect(page).toHaveURL(`${app.origin}/profile#about`);
+  await name.fill('Forward draft');
+  await page.evaluate(() => history.forward());
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(page).toHaveURL(`${app.origin}/profile#about`);
+  await expect(name).toHaveValue('Forward draft');
+  await page.evaluate(() => history.forward());
+  await dialog.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(page).toHaveURL(`${app.origin}/`);
+});
+
+app('the unsaved changes question keeps focus on the new page when leaving and returns it when staying', async ({ app, page }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const main = page.getByRole('main');
+  const tabs = page.getByRole('navigation', { name: 'Main navigation' });
+  const avatar = page.getByRole('banner').getByRole('link', { name: 'Your Profile' });
+  const name = page.getByRole('textbox', { name: 'Display name' });
+  const dialog = page.getByRole('alertdialog', { name: 'You have unsaved changes' });
+  // The dialog hands focus back a tick after it closes, so let that happen before looking.
+  const settle = () => page.evaluate(() => new Promise(resolve => setTimeout(resolve, 100)));
+  const leave = async (link: Locator, answer: string, destination: string, draft: string) => {
+    await page.goto(`${app.origin}/profile#about`);
+    await name.fill(draft);
+    await link.click();
+    await dialog.getByRole('button', { name: answer }).click();
+    await expect(page).toHaveURL(app.origin + destination);
+    await expect(dialog).toHaveCount(0);
+    await settle();
+    await expect(main).toBeFocused();
+  };
+
+  await leave(tabs.getByRole('link', { name: 'Home', exact: true }), 'Discard changes', '/', 'Discarded');
+  await leave(tabs.getByRole('link', { name: 'Meetups', exact: true }), 'Save and continue', '/meetups', 'Saved name');
+  await leave(avatar, 'Discard changes', '/profile', 'Discarded again');
+
+  await page.goto(`${app.origin}/profile#about`);
+  await name.fill('Staying');
+  const home = tabs.getByRole('link', { name: 'Home', exact: true });
+  await home.click();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).toHaveCount(0);
+  await settle();
+  await expect(home).toBeFocused();
+});
+
+app('Profile notifications name the page, and the setup step keeps its own title', async ({ app, page }) => {
+  await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${app.origin}/crew`);
+  await page.getByRole('banner').getByRole('link', { name: 'Your Profile' }).click();
+  await openProfileSection(page, 'Notifications');
+  await expect(page).toHaveTitle('Notifications · Virtue Crew');
+  await page.goto(`${app.origin}/crew`);
+  await page.goto(`${app.origin}/profile#notifications`);
+  await expect(page).toHaveTitle('Notifications · Virtue Crew');
+  await expect(await page.request.patch(`${app.origin}/api/me`, { data: { setupStep: 8 } })).toBeOK();
+  await page.goto(`${app.origin}/setup`);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Hear about what matters');
+  await expect(page).toHaveTitle('Hear about what matters · Virtue Crew');
 });
 
 app('profile treats an explicitly accepted setup name as an unsaved edit', async ({ app, page }) => {

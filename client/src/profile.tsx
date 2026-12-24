@@ -84,6 +84,7 @@ export function Profile() {
   const location = useLocation();
   const section = profileSection(location.hash);
   const beforeQuestion = useRef<Element | null>(null);
+  const stayed = useRef(false);
   const formElement = useRef<HTMLFormElement>(null);
   const form = useHookstate(profileForm(member));
   const [initial, setInitial] = useState(() => profileForm(member));
@@ -121,6 +122,8 @@ export function Profile() {
     if (blocker.state === 'blocked' && !dirty && !photoBusy) blocker.proceed();
   }, [blocker, dirty, photoBusy]);
   useEffect(() => { save.clear(); }, [section]);
+  // The other sections are named by their Intro. This one's heading belongs to the settings setup shares.
+  useEffect(() => { if (section === 'notifications') document.title = 'Notifications · Virtue Crew'; }, [section]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -244,14 +247,18 @@ export function Profile() {
         {section === 'account' && <LegalFooter />}
       </>}
       <AlertDialog.Root open={blocker.state === 'blocked' && dirty} onOpenChange={(open) => {
-        if (!open && !save.pending) blocker.reset?.();
+        if (open || save.pending) return;
+        stayed.current = true;
+        blocker.reset?.();
       }}>
         <AlertDialog.Portal>
           <AlertDialog.Overlay className="dialog-overlay" />
           <AlertDialog.Content className="dialog" onEscapeKeyDown={(event) => { if (save.pending) event.preventDefault(); }}
-            onOpenAutoFocus={() => { beforeQuestion.current = document.activeElement; }}
+            onOpenAutoFocus={() => { beforeQuestion.current = document.activeElement; stayed.current = false; }}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
+              // Leaving has already moved focus to the new page, so leave it there.
+              if (!stayed.current) return;
               // Back to the control that asked to leave, when staying left it on the page.
               const previous = beforeQuestion.current;
               if (previous instanceof HTMLElement && previous.isConnected && previous !== document.body) previous.focus({ preventScroll: true });
