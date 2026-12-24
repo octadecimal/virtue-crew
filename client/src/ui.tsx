@@ -20,7 +20,8 @@ export function Brand({ to }: { to?: To }) {
 }
 
 export function TopicNavigation({ label, topics }: { label: string; topics: readonly { id: string; title: string }[] }) {
-  return <nav aria-label={label} className="mb-6 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
+  // Two or three columns, and one when large text leaves no room for two.
+  return <nav aria-label={label} className="mb-6 grid grid-cols-[repeat(auto-fit,minmax(min(100%,max(8rem,30%)),1fr))] gap-x-4 gap-y-1">
     {topics.map(({ id, title }) => <Link key={id} to={{ hash: '#' + id }}
       className="flex min-h-[44px] items-center justify-between gap-2 rounded-sm py-2 text-sm font-medium text-muted hover:text-primary">
       {title}<ChevronRight size={14} className="shrink-0" aria-hidden="true" />

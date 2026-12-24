@@ -362,41 +362,18 @@ Rules:
 
 ### Slice 12: Desktop layout
 
-- **Status:** in progress
+- **Status:** merged in #268
 - **Merge:** on green
 - **Depends on:** Slice 2, Slice 5
 
-Picked for a build from merged Plan PR
-<https://github.com/octadecimal/virtue-crew/pull/255>
-(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
+From 1024px the five destinations and the member sit in a side rail; below that the phone header and tab bar serve every width, with content at most 720px wide. The desktop zoom is gone, content beside the rail grows to 1120px, and forms and reading pages stay at 720px.
 
-Mockup: [Desktop Home](mockups/design-refresh/12.html)
+Rules:
 
-**Outcome** Desktop uses its width: a side rail, wider content, and no zoom
-(decision 9).
-
-**Changes for members** On a computer, the navigation moves to the left side and
-pages show more at once. Text is 16px, a little smaller than it is now.
-
-The slice covers:
-
-- From 1024px, a side rail with the five destinations and the member at the
-  bottom. Below that, the phone header and tab bar, with content centered and at
-  most 720px wide. The top navigation goes away, and the spacing that clears
-  the phone tab bar applies at every width that shows it.
-- `--shell-zoom` and every calculation that uses it are removed, including the
-  viewport handling for dialogs, setup, and chat.
-- Content grows to at most 1120px. Forms and reading pages stay narrower so
-  lines remain comfortable.
-- Home uses the wider area for its two columns, which start at the same 1024px.
-- Dialogs, toasts, menus, the photo viewer, and the skip link are placed for the
-  rail.
-
-**Verify** Every main screen at 768, 1023, 1024, 1440, and 1920px, and at
-1440px with browser zoom at 200%, which falls back to the tab bar. At 1440×900,
-Home shows the first card, Your Meetups, members available to call, and at least
-three activity items without scrolling. Chat's scrolling, mention list, and
-photo viewer work. The Android app and touch tablets keep 44px targets.
+- `--shell-zoom` no longer exists (this replaces slice 1's rule about it). Write sizes as they should render, with no zoom correction.
+- The layout switches at 1024px only: rail styles use `(min-width: 1024px)`, and anything that clears the phone tab bar uses `not all and (min-width: 1024px)`, so no width has two navigations or none. Narrower breakpoints in `styles.css` are about the width of the content.
+- A page is 1120px wide only when `Shell` in `client/src/main.tsx` marks it `wide` (`widePages`, Chat, Admin); every other signed-in page is 720px.
+- Small controls take 44px taps through the `(pointer: coarse)` rule in `styles.css`, at every width.
 
 ### Slice 13: The release branch
 

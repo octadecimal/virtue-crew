@@ -221,7 +221,7 @@ export function Home() {
         {data && <HomeCard card={card} next={others?.next} resource={resource} />}
         <div className="grid grid-cols-[repeat(auto-fit,minmax(5rem,1fr))] gap-3">
           {quickActions.map(({ path, label, Icon }) => <Link key={path} to={path}
-            className="button quiet min-w-0 flex-col gap-1 rounded-xl border-border bg-card/60 px-1 hover:bg-secondary min-[561px]:flex-row min-[561px]:gap-2 min-[561px]:px-4">
+            className="button quiet min-w-0 flex-col gap-1 rounded-xl border-border bg-card/60 px-1 hover:bg-secondary min-[561px]:flex-row min-[561px]:gap-2 min-[561px]:px-4 min-[1024px]:flex-col min-[1024px]:gap-1 min-[1024px]:px-1 min-[1200px]:flex-row min-[1200px]:gap-2 min-[1200px]:px-4">
             <Icon size={18} aria-hidden="true" className="shrink-0 text-primary" />
             <span className="min-w-0 text-center">
               {label}

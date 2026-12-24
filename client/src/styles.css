@@ -6,6 +6,7 @@
   :root {
     color-scheme: dark;
     scroll-padding-bottom: 85px;
+    --rail-width: min(14.5rem, 30vw);
     font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
     font-size: 16px;
     --mobile-tabbar-height: calc(67px + env(safe-area-inset-bottom, 0px));
@@ -21,7 +22,8 @@
 
   h1 {
     @apply break-words font-bold leading-tight;
-    font-size: clamp(28px, 5vw, 34px);
+    /* Grows with the text setting, as far as a long word still fits a small phone. */
+    font-size: min(clamp(1.75rem, 5vw, 2.125rem), 12vw);
     letter-spacing: -1px;
   }
 
@@ -47,14 +49,19 @@
 }
 
 @layer components {
+  /* 720px of content below the rail's width, and 1120px beside it. */
   .shell-width {
     @apply mx-auto w-full;
-    max-width: 1030px;
-    padding-inline: 24px;
+    max-width: calc(720px + 48px);
+    padding-left: max(24px, env(safe-area-inset-left));
+    padding-right: max(24px, env(safe-area-inset-right));
   }
 
   .topbar {
-    @apply sticky top-0 z-10 grid min-h-16 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-4 border-b border-border bg-background;
+    @apply sticky top-0 z-10 mx-auto grid min-h-[60px] w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-border bg-background;
+    max-width: calc(720px + 48px);
+    padding-left: max(24px, env(safe-area-inset-left));
+    padding-right: max(24px, env(safe-area-inset-right));
   }
 
   .brand {
@@ -68,6 +75,10 @@
 
   .header-profile {
     @apply grid size-[44px] place-items-center justify-self-end rounded-full;
+  }
+
+  .header-profile-name {
+    @apply hidden;
   }
 
   .header-profile .avatar {
@@ -92,22 +103,18 @@
   }
 
   .primary-nav {
-    @apply relative flex h-full items-stretch gap-x-[0.9375rem] overflow-x-auto overflow-y-hidden;
+    @apply hidden;
   }
 
-  .primary-nav a {
-    @apply min-h-8;
-  }
-
-  .primary-nav a, .subnav a {
+  .subnav a {
     @apply flex shrink-0 items-center whitespace-nowrap border-b-2 border-transparent px-0.5 text-sm font-semibold text-muted focus-visible:outline-offset-[-2px];
   }
 
-  .primary-nav a:hover, .subnav a:hover {
+  .subnav a:hover {
     @apply text-foreground;
   }
 
-  .primary-nav a[aria-current], .subnav a[aria-current] {
+  .subnav a[aria-current] {
     @apply border-primary text-primary;
   }
 
@@ -208,8 +215,8 @@
 
   .meetup-menu-items {
     @apply absolute right-0 top-full z-30 mt-1 flex flex-col gap-1 overflow-y-auto rounded-xl border border-border bg-card p-1 shadow-xl;
-    width: min(14rem, calc(100vw / var(--shell-zoom, 1) - 2rem));
-    max-height: calc(65dvh / var(--shell-zoom, 1));
+    width: min(14rem, calc(100vw - 2rem));
+    max-height: 65dvh;
   }
 
   .meetup-menu-items[hidden] {
@@ -345,7 +352,7 @@
 
   #root:has(> .chat-page) {
     @apply grid grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden;
-    height: calc(min(100dvh, var(--chat-viewport-height, 100dvh)) / var(--shell-zoom, 1));
+    height: min(100dvh, var(--chat-viewport-height, 100dvh));
     container: chat-viewport / size;
     padding-top: env(safe-area-inset-top, 0px);
     padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -356,7 +363,7 @@
   }
 
   .chat-layout {
-    @apply grid h-full grid-cols-[minmax(0,1.25fr)_minmax(0,3fr)] gap-3;
+    @apply grid h-full grid-cols-[minmax(min(12rem,35%),1.25fr)_minmax(0,3fr)] gap-3;
   }
 
   .chat-sidebar {
@@ -405,7 +412,7 @@
   }
 
   .primary-nav .nav-unread-badge {
-    @apply ml-1;
+    @apply ml-auto;
   }
 
   .mobile-tabbar .nav-unread-badge {
@@ -414,10 +421,10 @@
 
   .dialog.form-dialog {
     @apply overscroll-contain;
-    top: calc((var(--dialog-viewport-top, 0px) + var(--dialog-viewport-height, 100dvh) / 2) / var(--shell-zoom, 1));
+    top: calc(var(--dialog-viewport-top, 0px) + var(--dialog-viewport-height, 100dvh) / 2);
     bottom: auto;
     margin: 0 auto;
-    max-height: calc((var(--dialog-viewport-height, 100dvh) - 2rem) / var(--shell-zoom, 1));
+    max-height: calc(var(--dialog-viewport-height, 100dvh) - 2rem);
     transform: translate(-50%, -50%);
     overflow-y: auto;
     scroll-padding-bottom: 6rem;
@@ -648,7 +655,7 @@
   }
 
   .chat-roundup a {
-    min-height: calc(44px / var(--shell-zoom, 1));
+    min-height: 44px;
   }
 
   .chat-roundup a:is(:hover, :focus-visible) .chat-roundup-title {
@@ -666,7 +673,7 @@
   /* A grouped row has no name, so its actions share the sent time's line. The negative margins keep
      that line's height, and the row's, the same as without them. */
   .chat-message-footer {
-    @apply relative flex items-end gap-2;
+    @apply relative flex flex-wrap items-end gap-2;
   }
 
   .chat-message-footer > time {
@@ -762,7 +769,6 @@
 
   .chat-message-desktop-actions {
     @apply ml-auto flex shrink-0 gap-0.5 rounded-lg border border-border/60 bg-card/70 p-0.5 opacity-0;
-    zoom: calc(1 / var(--shell-zoom, 1));
     @apply pointer-events-none;
   }
 
@@ -790,7 +796,7 @@
 
   .chat-message-edit textarea {
     @apply w-full resize-y;
-    font-size: max(1em, calc(16px / var(--shell-zoom, 1)));
+    font-size: max(1em, 16px);
   }
 
   .chat-message-form-actions {
@@ -924,7 +930,9 @@
   }
 
   .chat-composer {
-    @apply grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-2 border-t border-border pt-2;
+    @apply z-[2] grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-2 border-t border-border pt-2;
+    /* The menu measures itself against the conversation, not the window. */
+    container-type: inline-size;
   }
 
   .chat-composer-actions {
@@ -941,7 +949,7 @@
   }
 
   .chat-composer-menu {
-    @apply absolute bottom-full left-0 z-[3] mb-1 grid w-max max-w-[calc(100vw-32px)] gap-1 rounded-lg border border-border bg-card p-1 shadow-lg;
+    @apply absolute bottom-full left-0 z-[3] mb-1 grid w-max max-w-[100cqw] gap-1 rounded-lg border border-border bg-card p-1 shadow-lg;
   }
 
   .chat-composer-menu .button {
@@ -1049,7 +1057,7 @@
     content: attr(data-placeholder);
     /* The empty alternative keeps the drawn hint from being read as message text. */
     content: attr(data-placeholder) / '';
-    @apply pointer-events-none absolute block max-w-[calc(100%-1.5rem)] truncate text-muted;
+    @apply pointer-events-none absolute top-1/2 block max-w-[calc(100%-1.5rem)] -translate-y-1/2 truncate text-muted;
   }
 
   .chat-mention {
@@ -1161,6 +1169,10 @@
 
   .button > svg {
     @apply shrink-0;
+  }
+
+  .reminder-card {
+    max-width: 720px;
   }
 
   .reminder-form {
@@ -1362,7 +1374,7 @@
     @apply pointer-events-none fixed z-[9] mt-0 flex-col-reverse items-start gap-0;
     bottom: 0;
     left: 50%;
-    width: min(calc(100% - 48px), 982px);
+    width: min(calc(100% - 48px), 720px);
     transform: translateX(-50%);
   }
 
@@ -1385,7 +1397,7 @@
   }
 
   .profile-photo {
-    @apply flex items-center gap-3;
+    @apply flex flex-wrap items-center gap-3;
   }
 
   .profile-photo-actions {
@@ -2002,7 +2014,7 @@
   .admin-users-scroll {
     @apply relative mt-2 max-w-full overflow-auto overscroll-x-contain;
     /* Leave room for the app header and bottom spacing when the page scrolls to the bottom. */
-    max-height: calc(min(70dvh, 100dvh - 16rem) / var(--shell-zoom, 1));
+    max-height: min(70dvh, 100dvh - 16rem);
     scroll-padding-left: 9rem;
   }
 
@@ -2125,8 +2137,8 @@
   }
 
   .setup-shell {
-    @apply grid max-w-[835px] grid-rows-[auto_minmax(0,1fr)_auto];
-    height: calc(min(100dvh, var(--setup-viewport-height, 100dvh)) / var(--shell-zoom, 1));
+    @apply grid grid-rows-[auto_minmax(0,1fr)_auto];
+    height: min(100dvh, var(--setup-viewport-height, 100dvh));
     padding-top: env(safe-area-inset-top, 0px);
     padding-bottom: env(safe-area-inset-bottom, 0px);
     padding-left: max(24px, env(safe-area-inset-left));
@@ -2138,12 +2150,12 @@
   }
 
   .setup-header h1 {
-    font-size: clamp(22px, 4vw, 29px);
+    font-size: min(clamp(1.375rem, 4vw, 1.8125rem), 11vw);
   }
 
   .setup-close {
     @apply min-w-[44px] border-0 bg-transparent px-2 py-1 font-normal text-muted underline-offset-4;
-    font-size: calc(12px / var(--shell-zoom, 1));
+    font-size: 0.75rem;
   }
 
   .setup-close:not(:disabled):hover {
@@ -2193,8 +2205,8 @@
 
   .changelog-dialog {
     @apply fixed inset-0 m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-md overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-xl;
-    max-width: calc(360px / var(--shell-zoom, 1));
-    max-height: calc(min(72dvh, 600px) / var(--shell-zoom, 1));
+    max-width: 360px;
+    max-height: min(72dvh, 600px);
   }
 
   .changelog-dialog[open] {
@@ -2235,206 +2247,27 @@
   }
 }
 
-@media (min-width: 1201px) {
-  .primary-nav a {
-    border-bottom-width: 0;
-  }
-
-  .primary-nav a > span:first-child {
-    /* Align the smaller text optically with the brand's baseline. */
-    transform: translateY(3px);
-  }
-
-  .primary-nav a[aria-current] {
-    @apply shadow-[inset_0_-2px_0] shadow-primary;
-  }
-}
-
 @media (min-width: 760px) {
-  body {
-    --shell-zoom: 1.15;
-    zoom: var(--shell-zoom);
-  }
-
-  /* Match utility classes by attribute here: Tailwind copies a rule that names a utility into every @apply of it. */
-  /* Desktop-only size corrections for the 1.15x zoom (removed together with --shell-zoom in Slice 12). */
-  h1 {
-    font-size: 44.5px;
-  }
-
-  h2:not(:where([class~="text-xs"], [class~="text-sm"])), h2[class~="text-base"] {
-    font-size: 21px;
-  }
-
-  h3:not(:where(.eyebrow, [class~="text-xs"], [class~="text-sm"])) {
-    font-size: 16.5px;
-  }
-
-  h2[class~="text-lg"],
-  h3[class~="text-lg"] {
-    font-size: 20.6px;
-  }
-
-  h3[class~="text-base"] {
-    font-size: 18.5px;
-  }
-
-  h4[class~="text-xl"] {
-    font-size: 23px;
-  }
-
-  .brand {
-    font-size: 22.5px;
-  }
-
-  .setup-header h1 {
-    font-size: 38px;
-  }
-
-  .sobriety-count {
-    font-size: 44.5px;
-  }
-
-  /* The enlarged search icon needs more room before the text. */
-  .crew-search > .control {
-    padding-left: 52px;
-  }
-
-  svg.lucide:not(.chat-message-desktop-actions svg),
-  .rsvp-option svg,
-  .rsvp-detail-option svg,
-  .rsvp-count svg,
-  input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"]) {
-    zoom: calc(1.5 / var(--shell-zoom));
-  }
-
-  .button:not(.rsvp-option, .rsvp-count) {
-    min-height: 58px;
-  }
-
-  .text-link[class~="min-h-[28px]"] {
-    min-height: 37px;
-  }
-
-  .button.icon:not(.rsvp-option),
-  :is(.setup-reminder, .contextual-reminder, .weekly-row, .window-row) .button.icon,
-  .meetup-reminders > :is(.contextual-reminder, .setup-reminder) > .button.icon,
-  .chat-main > .contextual-reminder > .button.icon,
-  .changelog-close,
-  .button:is([class~="size-11"], [class~="w-11"], [class~="!min-w-11"]):not(.rsvp-option) {
-    width: 58px;
-    height: 58px;
-    min-width: 58px;
-    min-height: 58px;
-  }
-
-  div:has(> .faq-search-input) > .button.icon {
-    width: 48px;
-    height: 48px;
-    min-width: 48px;
-    min-height: 48px;
-  }
-
-  .save-toast .button.icon {
-    width: 44px;
-    height: 58px;
-    min-width: 44px;
-    min-height: 58px;
-  }
-
-  .button.crew-profile-block,
-  .chat-poll-footer > .button {
-    min-height: 44px;
-  }
-
-  .subnav a {
-    min-height: 51px;
-  }
-
-  input:not([type="checkbox"], [type="radio"]),
-  select,
-  textarea,
-  .field input,
-  .field textarea,
-  .window-row .field input,
-  .window-row select,
-  .weekly-row .field input,
-  .weekly-row select,
-  .control {
-    min-height: 59px;
-  }
-
-  .field textarea,
-  textarea.control {
-    min-height: 135px;
-  }
-
-  :is(.chat-composer, .chat-composer-actions) > .button,
-  .chat-editor {
-    min-height: 59px;
-  }
-
-  .chat-message-desktop-actions .button {
-    min-height: 0;
-  }
-
-  .chat-meetup-card .pl-\[30px\] {
-    padding-left: calc(18px * 1.5 / var(--shell-zoom) + 12px);
-  }
-
-  .switch {
-    height: 34px;
-    width: 57px;
-    padding-left: 4px;
-    --switch-offset: 24px;
-  }
-
-  .switch-thumb {
-    width: 25px;
-    height: 25px;
-  }
-
-  .chat-meetup-card :is(.rsvp-option, .rsvp-count) {
-    height: 39px;
-    min-height: 39px;
-  }
-
   .changelog-dialog {
-    width: calc(88vw / var(--shell-zoom));
-    height: calc(86dvh / var(--shell-zoom));
+    width: 88vw;
+    height: 86dvh;
     max-width: none;
     max-height: none;
   }
 
-  .chat-messages {
-    @apply gap-1.5;
-  }
-
-  .chat-message {
-    @apply px-3 py-2;
-  }
-
-  .chat-sender, .chat-tip-label {
-    @apply mb-1 gap-1.5;
-  }
-
-  .chat-message time, .chat-message :is(.chat-tip-more, .chat-meetup-date) {
-    @apply mt-1.5;
-  }
-
-  /* With desktop zoom, this renders a 44.85px square touch target. */
   .meetup-row .rsvp-options {
-    --rsvp-target-size: 39px;
+    --rsvp-target-size: 44px;
   }
 
-  :root:has(.topbar) {
-    scroll-padding-top: 6rem;
+  .chat-meetup-card :is(.rsvp-option, .rsvp-count) {
+    height: 44px;
+    min-height: 44px;
   }
 }
 
 @media (min-width: 760px) and (pointer: fine) and (not (any-pointer: coarse)) {
   .meetup-row .rsvp-options {
-    --rsvp-target-size: 32px;
+    --rsvp-target-size: 37px;
   }
 
   .chat-meetup-card :is(.rsvp-option, .rsvp-count) {
@@ -2443,49 +2276,121 @@
   }
 }
 
-@media (min-width: 561px) and (max-width: 1200px) {
+/* Controls drawn smaller than a finger still take a finger-sized tap at every width. */
+@media (pointer: coarse) {
+  .button.icon:not(.rsvp-option),
+  .changelog-close,
+  .button.crew-profile-block,
+  .chat-poll-footer > .button,
+  .chat-photo-close,
+  .reminder-close,
+  .chat-reply-draft .button,
+  .welcome-profile,
+  .subnav a {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .chat-photo-close {
+    display: grid;
+    place-items: center;
+  }
+
+  .subnav a {
+    justify-content: center;
+  }
+
+  .switch::after {
+    content: '';
+    position: absolute;
+    inset: -10px -2px;
+  }
+}
+
+/* From tablets up, section headings stay a step above body text, and card titles never pass them.
+   Match utility classes by attribute: Tailwind copies a rule that names a utility into every @apply of it. */
+@media (min-width: 760px) {
+  h2:not(:where([class~="text-xs"], [class~="text-sm"])), h2[class~="text-base"] {
+    font-size: 1.125rem;
+  }
+
+  h3:not(:where(.eyebrow, [class~="text-xs"], [class~="text-sm"], [class~="text-base"], [class~="text-lg"])) {
+    font-size: 1rem;
+  }
+}
+
+/* The side rail. Everything that belongs to the phone tab bar is in the complement of this query, below. */
+@media (min-width: 1024px) {
   :root:has(.topbar) {
-    scroll-padding-top: 6rem;
+    scroll-padding-block: 1rem;
   }
 
   .topbar {
-    @apply grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0;
-    padding-inline: 16px;
+    @apply fixed inset-y-0 left-0 right-auto m-0 flex max-w-none flex-col items-stretch gap-1 overflow-y-auto overscroll-contain border-b-0 border-r bg-card;
+    width: var(--rail-width);
+    padding: max(1rem, env(safe-area-inset-top)) 0.75rem max(1rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left));
+  }
+
+  .topbar .brand {
+    @apply mb-3 shrink-0 flex-wrap whitespace-normal px-2;
+    font-size: 1.0625rem;
   }
 
   .primary-nav {
-    @apply col-span-full row-start-2 min-h-10;
+    @apply flex shrink-0 flex-col gap-1;
+  }
+
+  .primary-nav a {
+    @apply flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-3 py-2 text-base font-semibold text-muted hover:bg-secondary hover:text-foreground focus-visible:-outline-offset-2;
+  }
+
+  .primary-nav a > svg {
+    @apply size-5 shrink-0;
+  }
+
+  .primary-nav a[aria-current] {
+    @apply bg-primary/10 text-primary;
   }
 
   .header-profile {
-    @apply col-start-2 row-start-1 my-1;
+    @apply mt-auto flex h-auto min-h-[52px] w-full shrink-0 items-center gap-3 justify-self-auto rounded-lg p-2 text-sm font-semibold hover:bg-secondary;
+  }
+
+  .header-profile-name {
+    @apply block min-w-0 break-words;
+  }
+
+  /* Centered in what the rail leaves. */
+  .page {
+    --page-width: calc(1120px + 48px);
+    width: min(var(--page-width), 100% - var(--rail-width));
+    max-width: none;
+    margin-left: calc(var(--rail-width) + max(0px, (100% - var(--rail-width) - var(--page-width)) / 2));
+    margin-right: 0;
+    /* The rail already clears the left safe area. */
+    padding-left: 24px;
+  }
+
+  .page.page-narrow {
+    --page-width: calc(720px + 48px);
+  }
+
+  #root:has(> .chat-page) {
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .profile-save {
+    left: calc(var(--rail-width) + (100% - var(--rail-width)) / 2);
+    width: min(calc(100% - var(--rail-width) - 48px), 720px);
   }
 }
 
-@media (min-width: 760px) and (max-width: 1200px) {
-  :root:has(.topbar) {
-    scroll-padding-top: 9rem;
-  }
-}
-
-@media (max-width: 560px) {
-  .shell-width {
-    padding-left: max(16px, env(safe-area-inset-left));
-    padding-right: max(16px, env(safe-area-inset-right));
-  }
-
-  .topbar {
-    @apply min-h-[60px] grid-cols-[minmax(0,1fr)_auto] gap-3;
-  }
-
-  .primary-nav {
-    display: none;
-  }
-
+/* The phone header and tab bar. */
+@media not all and (min-width: 1024px) {
   .mobile-tabbar {
     @apply fixed inset-x-0 bottom-0 z-10 flex border-t border-border bg-card pt-1.5 shadow-xl;
-    padding-left: max(16px, env(safe-area-inset-left));
-    padding-right: max(16px, env(safe-area-inset-right));
+    padding-left: max(16px, env(safe-area-inset-left), calc((100% - 720px) / 2));
+    padding-right: max(16px, env(safe-area-inset-right), calc((100% - 720px) / 2));
     padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px));
   }
 
@@ -2526,6 +2431,37 @@
 
   #root:has(> .chat-page) {
     padding-bottom: 0;
+  }
+
+  .profile-save {
+    bottom: var(--mobile-tabbar-height);
+  }
+
+  .save-toast {
+    bottom: calc(var(--mobile-tabbar-height) + 1rem);
+  }
+
+  .plan-actions {
+    bottom: var(--mobile-tabbar-height);
+  }
+
+  html:has(.plan-actions:not([hidden])) {
+    scroll-padding-bottom: calc(var(--mobile-tabbar-height) + var(--plan-actions-height, 0px) + 1rem);
+  }
+
+  html:has(.plan-actions:not([hidden])) .save-toast {
+    bottom: calc(var(--mobile-tabbar-height) + var(--plan-actions-height, 0px) + 0.5rem);
+  }
+
+  .save-toast.above-bottom-actions {
+    bottom: calc(var(--mobile-tabbar-height) + 4.5rem);
+  }
+}
+
+@media (max-width: 560px) {
+  .shell-width, .topbar {
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
   }
 
   .intro {
@@ -2596,7 +2532,6 @@
 
   .profile-save {
     @apply inset-x-0 flex-col-reverse gap-0;
-    bottom: var(--mobile-tabbar-height);
     width: 100%;
     transform: none;
   }
@@ -2609,26 +2544,6 @@
 
   .profile-save .feedback {
     @apply w-full bg-background px-4;
-  }
-
-  .save-toast {
-    bottom: calc(var(--mobile-tabbar-height) + 1rem);
-  }
-
-  .plan-actions {
-    bottom: var(--mobile-tabbar-height);
-  }
-
-  html:has(.plan-actions:not([hidden])) {
-    scroll-padding-bottom: calc(var(--mobile-tabbar-height) + var(--plan-actions-height, 0px) + 1rem);
-  }
-
-  html:has(.plan-actions:not([hidden])) .save-toast {
-    bottom: calc(var(--mobile-tabbar-height) + var(--plan-actions-height, 0px) + 0.5rem);
-  }
-
-  .save-toast.above-bottom-actions {
-    bottom: calc(var(--mobile-tabbar-height) + 4.5rem);
   }
 
   .invite-create, .copy-row {
@@ -2698,7 +2613,7 @@
 .chat-photo-draft img { max-width: 100px; max-height: 100px; object-fit: contain; }
 .chat-photo-button { touch-action: manipulation; }
 .chat-photo-button img { max-width: min(100%, 320px); max-height: 240px; object-fit: contain; }
-.chat-photo-viewer { zoom: calc(1 / var(--shell-zoom, 1)); position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; overflow: hidden; }
+.chat-photo-viewer { position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; overflow: hidden; }
 .chat-photo-viewer[open] { display: flex; align-items: center; justify-content: center; }
 .chat-photo-viewer::backdrop { background: rgba(0, 0, 0, .85); }
 .chat-photo-viewer img { max-width: 90vw; max-height: 90dvh; width: auto; height: auto; object-fit: contain; }
