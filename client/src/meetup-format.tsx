@@ -48,11 +48,11 @@ export function MeetupTools({ calendar, calendarNote, shareActions, shareFeedbac
   </footer>;
 }
 
-export function MeetupTypeSelector({ value, onChange, disabled }: {
-  value: MeetupType; onChange: (type: MeetupType) => void; disabled?: boolean;
+export function MeetupTypeSelector({ value, onChange, disabled, label = 'Meetup Type' }: {
+  value: MeetupType; onChange: (type: MeetupType) => void; disabled?: boolean; label?: string;
 }) {
   return <fieldset disabled={disabled} className="min-w-0">
-    <legend className="mb-1.5 text-xs font-semibold">Meetup Type</legend>
+    <legend className="mb-1.5 text-xs font-semibold">{label}</legend>
     <div className="grid w-full grid-cols-2 rounded-lg border border-input bg-card p-0.5">
       {(['inPerson', 'virtual'] as const).map(type => <label key={type} className="min-w-0">
         <input className="peer sr-only" type="radio" name="meetupType" value={type}
