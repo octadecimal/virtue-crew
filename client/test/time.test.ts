@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addDays, dateRange, localTimestamp, meetupDate, meetupDateTime, meetupHours, relativeTime, shortDate, sobrietyDuration, zonedInput, zonedInstants } from '../src/time.ts';
+import { addDays, canonicalTimeZone, dateRange, localTimestamp, meetupDate, meetupDateTime, meetupHours, relativeTime, shortDate, sobrietyDuration, timeZoneOptions, zonedInput, zonedInstants } from '../src/time.ts';
 
 test('sobriety duration shows only positive calendar units in order', () => {
   const today = new Date(2026, 6, 20, 12);
@@ -160,6 +160,41 @@ test('meetupHours omits matching zone and shows both zones across clock changes'
       meetupHours('2026-11-01T08:30:00Z', '2026-11-01T09:30:00Z', pacificZone),
       '1:30 AM PDT – 1:30 AM PST',
     );
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});
+
+test('time zone choices put common United States zones first by plain name and list each zone once', () => {
+  const { common, other } = timeZoneOptions('America/Phoenix');
+  assert.deepEqual(common.map(({ label }) => label), ['Eastern', 'Central', 'Mountain', 'Arizona', 'Pacific', 'Alaska', 'Hawaii']);
+  assert.deepEqual(common.find(({ label }) => label === 'Arizona'), { value: 'America/Phoenix', label: 'Arizona' });
+  const values = [...common, ...other].map(({ value }) => value);
+  assert.equal(new Set(values.map(canonicalTimeZone)).size, values.length);
+  assert.ok(other.some(({ value }) => value === 'UTC'));
+});
+
+test('a saved time zone keeps its saved value under an older name or outside the United States', () => {
+  for (const [saved, label] of [['US/Pacific', 'Pacific'], ['US/Arizona', 'Arizona'], ['US/Hawaii', 'Hawaii']]) {
+    const { common, other } = timeZoneOptions(saved);
+    assert.equal(common.find(option => option.label === label)?.value, saved);
+    assert.equal([...common, ...other].filter(({ value }) => canonicalTimeZone(value) === canonicalTimeZone(saved)).length, 1);
+  }
+  for (const saved of ['America/Indianapolis', 'America/Indiana/Indianapolis', 'Europe/London', 'Asia/Kolkata']) {
+    const { common, other } = timeZoneOptions(saved);
+    assert.deepEqual([...common, ...other].filter(({ value }) => canonicalTimeZone(value) === canonicalTimeZone(saved)),
+      [{ value: saved, label: saved }]);
+  }
+});
+
+test('a device that reports an older zone name adds no duplicate', () => {
+  const previous = process.env.TZ;
+  try {
+    process.env.TZ = 'US/Pacific';
+    const { common, other } = timeZoneOptions('America/Chicago');
+    assert.deepEqual([...common, ...other].filter(({ value }) => canonicalTimeZone(value) === 'America/Los_Angeles'),
+      [{ value: 'America/Los_Angeles', label: 'Pacific' }]);
   } finally {
     if (previous === undefined) delete process.env.TZ;
     else process.env.TZ = previous;

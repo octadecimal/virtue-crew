@@ -2,8 +2,34 @@ export const deviceTimeZone = () => Intl.DateTimeFormat().resolvedOptions().time
 export const canonicalTimeZone = (timeZone: string) => new Intl.DateTimeFormat('en', { timeZone }).resolvedOptions().timeZone;
 const supportedTimeZones = Intl.supportedValuesOf('timeZone');
 
+const commonUsTimeZones = [
+  ['America/New_York', 'Eastern'], ['America/Chicago', 'Central'], ['America/Denver', 'Mountain'],
+  ['America/Phoenix', 'Arizona'], ['America/Los_Angeles', 'Pacific'], ['America/Anchorage', 'Alaska'],
+  ['Pacific/Honolulu', 'Hawaii'],
+] as const;
+// Some engines report an older name as it is, so canonicalizing alone would list a zone twice.
+const olderTimeZoneNames: Record<string, string> = {
+  'US/Eastern': 'America/New_York', 'US/Central': 'America/Chicago', 'US/Mountain': 'America/Denver',
+  'US/Arizona': 'America/Phoenix', 'US/Pacific': 'America/Los_Angeles', 'US/Alaska': 'America/Anchorage',
+  'US/Hawaii': 'Pacific/Honolulu', 'America/Indiana/Indianapolis': 'America/Indianapolis',
+};
+const timeZoneIdentity = (zone: string) => canonicalTimeZone(olderTimeZoneNames[zone] ?? zone);
+
 export function timeZoneOptions(selected: string) {
-  return [...new Set(['UTC', deviceTimeZone(), selected, ...supportedTimeZones])].sort();
+  const values = new Map<string, string>();
+  for (const zone of [...commonUsTimeZones.map(([id]) => id), ...supportedTimeZones, 'UTC', deviceTimeZone()]) {
+    const identity = timeZoneIdentity(zone);
+    if (!values.has(identity)) values.set(identity, zone);
+  }
+  // The saved value stays as it is, so opening a form never rewrites it.
+  values.set(timeZoneIdentity(selected), selected);
+  const common = commonUsTimeZones.map(([id, label]) => {
+    const identity = timeZoneIdentity(id);
+    const value = values.get(identity)!;
+    values.delete(identity);
+    return { value, label: label as string };
+  });
+  return { common, other: [...values.values()].sort().map(value => ({ value, label: value })) };
 }
 
 const calendarOptions: Intl.DateTimeFormatOptions = {
