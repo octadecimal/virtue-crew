@@ -2,11 +2,12 @@ import { useDialogViewport } from './dialog-viewport';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as Switch from '@radix-ui/react-switch';
 import { Check, ChevronRight, Eye, EyeOff, LoaderCircle, X } from 'lucide-react';
-import { forwardRef, useCallback, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef, type FocusEvent, type ReactNode } from 'react';
+import { forwardRef, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type FocusEvent, type ReactNode } from 'react';
 import { Link, type To } from 'react-router-dom';
 import { version } from '../../package.json';
 import { useAction } from './api';
-import { isAndroid, urls } from './native';
+import { isAndroid, nativeResume, urls } from './native';
+import { localTimestamp, relativeTime } from './time';
 
 export const appVersion = import.meta.env.VITE_APP_VERSION || `${version}-dev`;
 export const formEditing = '[data-release-editing]';
@@ -305,4 +306,45 @@ export function CopyLink({ label, url, message, autoFocus, rows, onCopied }: Cop
       <Feedback action={action} />
     </>
   );
+}
+
+const relativeListeners = new Set<() => void>();
+let relativeTimer: ReturnType<typeof setInterval> | undefined;
+let relativeNow = Date.now();
+
+function refreshRelativeTime() {
+  relativeNow = Date.now();
+  for (const notify of relativeListeners) notify();
+}
+
+function handleRelativeVisibility() {
+  if (!document.hidden) refreshRelativeTime();
+}
+
+function subscribeRelativeTime(listener: () => void) {
+  relativeListeners.add(listener);
+  if (relativeListeners.size === 1) {
+    relativeNow = Date.now();
+    relativeTimer = setInterval(refreshRelativeTime, 60_000);
+    document.addEventListener('visibilitychange', handleRelativeVisibility);
+    window.addEventListener(nativeResume, refreshRelativeTime);
+  }
+  return () => {
+    relativeListeners.delete(listener);
+    if (relativeListeners.size === 0) {
+      if (relativeTimer !== undefined) {
+        clearInterval(relativeTimer);
+        relativeTimer = undefined;
+      }
+      document.removeEventListener('visibilitychange', handleRelativeVisibility);
+      window.removeEventListener(nativeResume, refreshRelativeTime);
+    }
+  };
+}
+
+export function RelativeTime({ instant }: { instant: string | number | Date }) {
+  const now = useSyncExternalStore(subscribeRelativeTime, () => relativeNow);
+  const date = new Date(instant);
+  const current = +date > now ? Date.now() : now;
+  return <time dateTime={date.toISOString()} title={localTimestamp(date)}>{relativeTime(date, new Date(current))}</time>;
 }

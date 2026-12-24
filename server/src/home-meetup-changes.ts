@@ -19,6 +19,7 @@ type MeetupPlan = {
   meetup_type: MeetupType;
   meeting_spot: string | null;
   meeting_address: string | null;
+  planning_time_zone?: string;
 };
 
 const changeDates = (plan: MeetupPlan) => ({ startDate: plan.start_date, endDate: plan.end_date });
@@ -26,8 +27,9 @@ const changeLocation = (plan: MeetupPlan) => plan.meetup_type === 'virtual' ? nu
   : { spot: plan.meeting_spot, address: plan.meeting_address };
 
 function changeTime(plan: MeetupPlan): Extract<HomeMeetupChange, { field: 'time' }>['before'] {
-  if (plan.confirmed_start !== null) return { start: plan.confirmed_start, status: 'confirmed' };
-  if (plan.proposed_start !== null) return { start: plan.proposed_start, status: 'proposed' };
+  const zone = plan.planning_time_zone ? { planningTimeZone: plan.planning_time_zone } : {};
+  if (plan.confirmed_start !== null) return { start: plan.confirmed_start, status: 'confirmed', ...zone };
+  if (plan.proposed_start !== null) return { start: plan.proposed_start, status: 'proposed', ...zone };
   return changeDates(plan);
 }
 

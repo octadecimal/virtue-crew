@@ -1,7 +1,7 @@
 import type { MeetupType } from './meetup-limits';
 
 type HomeChangeDates = { startDate: string; endDate: string };
-type HomeChangeTime = { start: number; status: 'confirmed' | 'proposed' } | HomeChangeDates;
+type HomeChangeTime = { start: number; status: 'confirmed' | 'proposed'; planningTimeZone?: string } | HomeChangeDates;
 type HomeChangeLocation = { spot: string | null; address: string | null } | null;
 
 export type HomeMeetupChange =
@@ -29,6 +29,7 @@ export type HomeMeetup = {
   confirmed: number;
   startDate: string;
   endDate: string;
+  planningTimeZone: string;
   meetingSpot: string | null;
   meetingAddress: string | null;
   meetupType: MeetupType;

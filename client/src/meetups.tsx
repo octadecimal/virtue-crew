@@ -23,7 +23,7 @@ import { isAndroid, nativeResume, urls } from './native';
 import { useRandomReminder, useReminderDismissal } from './reminders';
 import { ShareToChatDialog } from './share-to-chat';
 import { QuickInviteList, InvitationTime, quickInvitePath, useActiveQuickInvites, useQuickInviteHistory, type ArchivedInvitation } from './spontaneous';
-import { canonicalTimeZone, dateRange, durationLabel, localTimestamp, meetupDate, meetupHours, zonedInput, zonedInstants } from './time.ts';
+import { canonicalTimeZone, dateRange, durationLabel, meetupDate, meetupDateTime, meetupHours, zonedInput, zonedInstants } from './time.ts';
 import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError, Spinner, useSaveToast } from './ui';
 
 type Rsvp = 'yes' | 'maybe' | 'no';
@@ -307,18 +307,18 @@ function MeetupList() {
         <Intro title="Meetups"
           summary="Plan something ahead, or see who’s free today." />
         <section className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:shrink-0 sm:flex-wrap" aria-label="Meetup actions">
-          <Link to="/meetups/new" className="button primary whitespace-nowrap" aria-label="Organize a Meetup">
-            <Plus size={16} aria-hidden="true" />Organize
+          <Link to="/meetups/new" className="button primary whitespace-nowrap">
+            <Plus size={16} aria-hidden="true" />Plan a Meetup
           </Link>
           <Link to="/meetups/anyone-free/new" className="button quiet whitespace-nowrap">
-            <Zap size={16} aria-hidden="true" />Quick invite
+            <Zap size={16} aria-hidden="true" />Anyone Free?
           </Link>
         </section>
       </div>
       <MeetupSections />
       {!seriesId && <QuickInviteList invites={quickInvites} />}
       <section aria-labelledby="planned-meetups-title">
-        <h2 className="mb-3" id="planned-meetups-title">Planned meetups</h2>
+        <h2 className="mb-3" id="planned-meetups-title">Planned Meetups</h2>
         {seriesId && <div className="mb-4 flex flex-wrap items-center gap-3">
           <span className="fact">{seriesFrequency ? `${frequencyLabel(seriesFrequency)} series` : 'Meetup series'}</span>
           <Link to="/meetups" className="text-link">Show all meetups</Link>
@@ -335,11 +335,11 @@ function MeetupList() {
             <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-secondary text-primary">
               <CalendarDays size={20} aria-hidden="true" />
             </div>
-            <h3 className="text-base font-bold tracking-tight" id="empty-meetups-title">No upcoming meetups</h3>
+            <h3 className="text-base font-bold tracking-tight" id="empty-meetups-title">No Upcoming Meetups</h3>
           </div>
           <p className="subtitle mt-1">A little time together starts with an idea. Make a plan or suggest something for the crew.</p>
           <div className="mt-4 grid grid-cols-2 gap-2">
-            <Link to="/meetups/new" className="button primary w-full"><Plus size={16} aria-hidden="true" />Organize a meetup</Link>
+            <Link to="/meetups/new" className="button primary w-full"><Plus size={16} aria-hidden="true" />Plan a Meetup</Link>
             <Link to={activityIdeasPath + '/new'} className="button quiet w-full"><Lightbulb size={16} aria-hidden="true" />Suggest an activity idea</Link>
           </div>
         </section>}
@@ -353,7 +353,7 @@ function MeetupList() {
         {selectedDate && <ProjectedDateDetail meetup={selectedDate} resource={resource}
           share={() => setSharing(selectedDate)} />}
         {dateOrdinal !== null && data && !error && !selectedDate && !selectedMeetup && <p className="panel mb-5">This date is unavailable.</p>}
-        {seriesId && !seriesHistory && dateOrdinal === null && <MeetupGroup key={seriesId} title="Upcoming dates"
+        {seriesId && !seriesHistory && dateOrdinal === null && <MeetupGroup key={seriesId} title="Upcoming Dates"
           meetups={chronological} projections={projections} {...groupProps} collapse
           onMaterialized={(meetupId, answer) => { advanceFocus.current = { meetupId, answer }; }} />}
         {!seriesId && <MeetupGroup title="Upcoming Meetups" meetups={remaining} {...groupProps}
@@ -361,7 +361,7 @@ function MeetupList() {
         {quickInviteHistory.error && <RequestError onRetry={quickInviteHistory.refresh} pending={quickInviteHistory.refreshing}>
           {quickInviteHistory.error}
         </RequestError>}
-        {dateOrdinal === null && <MeetupGroup title={seriesId ? 'Past dates' : 'Meetup History'} meetups={seriesId ? past : oneDatePerSeries(past)}
+        {dateOrdinal === null && <MeetupGroup title={seriesId ? 'Past Dates' : 'Meetup History'} meetups={seriesId ? past : oneDatePerSeries(past)}
           {...groupProps} proposedId={undefined} history={history} completedInvites={quickInviteHistory.data ?? []} />}
       </section>
     </>
@@ -395,7 +395,7 @@ function NextConfirmedMeetup({ meetup, start, api }: { meetup: MeetupSummary; st
         <Link to={path} className="next-meetup-link" aria-label={`View Meetup: ${meetup.title}`}>
           <h4 className="mt-2 text-xl font-semibold">{meetup.title}</h4>
         </Link>
-        <p className="mt-2 font-semibold">{meetupDate(start)} · {meetupHours(start, end)}</p>
+        <p className="mt-2 font-semibold">{meetupDate(start)} · {meetupHours(start, end, undefined, { planningTimeZone: meetup.planningTimeZone })}</p>
         <p className="subtitle mt-1">{[meetupTypeLabels[meetup.meetupType], meetup.meetingSpot, meetup.meetingAddress].filter(Boolean).join(' · ')}</p>
         {meetup.seriesId && <div className="flex flex-wrap items-center gap-x-2">
           <span className="schedule-fit">Recurs {frequencyLabel(meetup.seriesFrequency)}</span>
@@ -504,7 +504,7 @@ function MeetupRow({ meetup, resource, memberId, now, highlight, historyStatus, 
   const series = grouped ? meetup.seriesId : undefined;
   const awaiting = !historyStatus && meetup.organizerId === memberId && start && !meetup.confirmedStart;
   const showFit = canReply && !meetup.confirmedStart && (meetup.seriesId || meetup.organizerId !== memberId);
-  const status = historyStatus ? historyLabels[historyStatus] : !start ? 'Waiting for a proposed time' : awaiting ? 'Awaiting replies' : null;
+  const status = historyStatus ? historyLabels[historyStatus] : !start ? 'Time to come' : awaiting ? 'Awaiting replies' : null;
   const scrollableStatus = Boolean(series && (status || showFit));
   return <li id={`meetup-row-${meetup.id}`} className={`panel meetup-row${highlight ? ' best-suggestion' : ''}`}
     onFocus={retain ? () => retain(meetup.id) : undefined}
@@ -523,7 +523,7 @@ function MeetupRow({ meetup, resource, memberId, now, highlight, historyStatus, 
         </strong>
         <span className="hint mt-1 block">
           {meetup.confirmedStart ? 'Confirmed · ' : meetup.proposedStart && 'Proposed · '}
-          {start ? localTimestamp(start, { showWeekday: true }) : dateRange(meetup.startDate, meetup.endDate, { showWeekday: true })}
+          {start ? meetupDateTime(start, { planningTimeZone: meetup.planningTimeZone }) : dateRange(meetup.startDate, meetup.endDate, { showWeekday: true })}
           {' · '}{durationLabel(meetup.durationMinutes)}
           {' · '}{meetupTypeLabels[meetup.meetupType]}
         </span>
@@ -561,7 +561,7 @@ function ProjectedDateRow({ meetup, resource, memberId, onMaterialized }: {
       <span className="avatar"><CalendarDays size={17} aria-hidden="true" /></span>
       <span className="min-w-0 break-words">
         <strong className="block font-semibold">{meetup.title}</strong>
-        <span className="hint mt-1 block">{localTimestamp(meetup.proposedStart, { showWeekday: true })} · {durationLabel(meetup.durationMinutes)}</span>
+        <span className="hint mt-1 block">{meetupDateTime(meetup.proposedStart, { planningTimeZone: meetup.planningTimeZone })} · {durationLabel(meetup.durationMinutes)}</span>
         {meetup.seriesAdjusted && <span className="hint mt-1 block">Time adjusted for a clock change.</span>}
       </span>
       <ChevronRight size={17} className="ml-auto shrink-0 text-muted meetup-reply-chevron" aria-hidden="true" />
@@ -596,7 +596,7 @@ function ProjectedDateDetail({ meetup, resource, share }: {
   return <section className="panel detail-panel grid gap-3 mb-5" aria-labelledby={heading}>
     <h3 id={heading}>{meetup.title}</h3>
     {meetup.description && <p className="whitespace-pre-wrap break-words">{meetup.description}</p>}
-    <MeetupTime start={meetup.proposedStart} end={meetupEnd(meetup.proposedStart, meetup.durationMinutes)} />
+    <MeetupTime start={meetup.proposedStart} end={meetupEnd(meetup.proposedStart, meetup.durationMinutes)} planningTimeZone={meetup.planningTimeZone} />
     <p className="subtitle break-words">{[meetupTypeLabels[meetup.meetupType], meetup.meetingSpot, meetup.meetingAddress].filter(Boolean).join(' · ')}</p>
     {meetup.seriesAdjusted && <p className="hint">Time adjusted for a clock change.</p>}
     <ScheduleFit fits={meetup.proposalFitsSchedule} />
@@ -840,7 +840,7 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
   return (
     <>
       <Link to={idea ? activityIdeasPath : '/meetups'} className="back-link">← {idea ? 'Activity Ideas' : 'Meetups'}</Link>
-      <Intro title={meetAgain ? 'Meet Again' : source ? 'Duplicate Meetup' : 'New meetup'}
+      <Intro title={meetAgain ? 'Meet Again' : source ? 'Duplicate Meetup' : 'Plan a Meetup'}
         summary={meetAgain ? 'Review the copied details, then choose a new date and propose a time.'
           : source ? 'Choose a new date and review the details before creating the meetup.'
           : 'Choose a date and a duration. Suggestions use the crew’s saved free time.'} />
@@ -870,7 +870,7 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
           <div className={choice ? 'hidden' : 'contents'}>
             <TimeChooser api={api} path="/meetups/time-options" settings={settings} action={action} onPropose={review} seriesFrequency={frequency} />
           </div>
-          {frequency && choice && <SeriesReview title={`Review ${frequency} dates`}>
+          {frequency && choice && <SeriesReview title={`Review ${frequency === 'daily' ? 'Daily' : 'Weekly'} Dates`}>
             <p className="font-semibold">Every {frequency === 'daily' ? 'day' : new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: planningTimeZone })
               .format(new Date(choice.start))} at {seriesClock(choice.start, planningTimeZone)} · {planningTimeZone}</p>
             <p className="hint">{recurrence.endDate ? `Ends ${dateRange(recurrence.endDate, recurrence.endDate)}` : 'No end date'}</p>
@@ -887,7 +887,7 @@ function MeetupDraft({ source, meetAgain, idea, children }: {
                 pending={action.pending || preview.refreshing} onClick={() => create(choice, duplicate)}>Propose {frequency} meetups</Button>
             </div>
           </SeriesReview>}
-          {!frequency && choice && <SeriesReview title="Review duplicate meetup">
+          {!frequency && choice && <SeriesReview title="Review Duplicate Meetup">
             <DuplicateAcknowledgment checked={duplicate} setChecked={setDuplicate} disabled={action.pending} />
             <div className="flex flex-wrap gap-2">
               <Button variant="quiet" disabled={action.pending} onClick={resetChoice}>Choose another time</Button>
@@ -1126,7 +1126,7 @@ function MeetupPage({ id }: { id?: string }) {
       {completed && <MeetupFeedback key={meetup.proposalVersion} path={path} organizer={meetup.organizerName} proposalVersion={meetup.proposalVersion}
         expected={isOrganizer || meetup.rsvp === 'yes' || meetup.rsvp === 'maybe'} />}
       {attendees && <section className="mt-6" aria-labelledby="meetup-responses-title">
-        <h2 id="meetup-responses-title">Crew responses</h2>
+        <h2 id="meetup-responses-title">Crew Responses</h2>
         <p className="hint mt-1">For the current meetup time.</p>
         <div className="mt-3 grid gap-3 sm:grid-cols-3">
           {([
@@ -1231,7 +1231,7 @@ function CancelSeriesMeetup({ api, meetup, path, refresh, isOrganizer, onClose }
 
   return <dialog className="dialog form-dialog" aria-labelledby={heading} ref={element => { dialog.current = element; viewportRef(element); }}
     onClose={onClose} onCancel={event => { if (action.pending) event.preventDefault(); }}>
-    <h2 id={heading}>Cancel meetups</h2>
+    <h2 id={heading}>Cancel Meetups</h2>
     <form className="mt-4 grid gap-3" onSubmit={event => {
       event.preventDefault();
       if (!preview.data || preview.refreshing || preview.error) return;
@@ -1350,7 +1350,7 @@ function EditMeetup({ api, meetup, path, refresh, completed, onClose }: {
 
   return <dialog className="dialog form-dialog" ref={element => { dialog.current = element; viewportRef(element); }} aria-labelledby="edit-meetup-title" onClose={onClose}
     onCancel={(event) => { if (action.pending) event.preventDefault(); }}>
-    <h2 id="edit-meetup-title">Edit meetup</h2>
+    <h2 id="edit-meetup-title">Edit Meetup</h2>
     <form className="mt-4 grid gap-4" onSubmit={submit}>
       {meetup.series && <>
         <p><span className="fact">{frequencyLabel(meetup.seriesFrequency)} series</span></p>
@@ -1414,7 +1414,7 @@ function OrganizerMeetup({ path, meetup, action, confirming, choosingReplacement
       {meetup.rsvpTally.awaitingReply > 0 && <p className="hint mt-3">Waiting for the crew to respond. Give everyone a day or two to reply before confirming.</p>}
       <div className="mt-6">
         <p className="eyebrow">Proposed time</p>
-        <MeetupTime start={meetup.proposedStart} end={meetupEnd(meetup.proposedStart, meetup.durationMinutes)} />
+        <MeetupTime start={meetup.proposedStart} end={meetupEnd(meetup.proposedStart, meetup.durationMinutes)} planningTimeZone={meetup.planningTimeZone} />
         {seriesLink}
       </div>
       {replyResource && <DetailRsvp meetup={meetup} resource={replyResource} />}
@@ -1451,14 +1451,14 @@ function OrganizerMeetup({ path, meetup, action, confirming, choosingReplacement
 function InviteeMeetup({ meetup, replyResource, shareTools, seriesLink }: {
   meetup: MeetupDetails; replyResource?: MeetupResource; shareTools: MeetupShareTools; seriesLink: ReactNode;
 }) {
-  if (!meetup.proposedStart) return <section className="panel"><h2>Finding a time</h2>
+  if (!meetup.proposedStart) return <section className="panel"><h2>Finding a Time</h2>
     <p className="hint mt-2">{meetup.organizerName} hasn’t proposed a time yet.</p>
     <MeetupTools {...shareTools} />
   </section>;
 
   return <section className="panel detail-panel attendee-meetup" aria-labelledby="proposed-time-title">
     <p className="eyebrow">Proposed time</p>
-    <MeetupTime start={meetup.proposedStart} end={meetupEnd(meetup.proposedStart, meetup.durationMinutes)} id="proposed-time-title" />
+    <MeetupTime start={meetup.proposedStart} end={meetupEnd(meetup.proposedStart, meetup.durationMinutes)} id="proposed-time-title" planningTimeZone={meetup.planningTimeZone} />
     <ScheduleFit fits={meetup.proposalFitsSchedule} />
     {seriesLink && <div>{seriesLink}</div>}
     {replyResource && <DetailRsvp meetup={meetup} resource={replyResource} />}
@@ -1587,9 +1587,9 @@ function meetupEnd(start: string, durationMinutes: number) {
   return new Date(Date.parse(start) + durationMinutes * 60_000).toISOString();
 }
 
-function MeetupTime({ start, end, id }: { start: string; end: string; id?: string }) {
+function MeetupTime({ start, end, id, planningTimeZone }: { start: string; end: string; id?: string; planningTimeZone?: string }) {
   return <><h2 id={id} className="meetup-detail-date text-[22px] leading-tight">{meetupDate(start)}</h2>
-    <p className="subtitle meetup-detail-hours mt-1 text-[16px]">{meetupHours(start, end)}</p></>;
+    <p className="subtitle meetup-detail-hours mt-1 text-[16px]">{meetupHours(start, end, undefined, { planningTimeZone })}</p></>;
 }
 
 function OrganizerTimeChooser({ meetup, path, api, action, refresh, onPropose, onCancel }: {
@@ -1610,7 +1610,7 @@ function OrganizerTimeChooser({ meetup, path, api, action, refresh, onPropose, o
   const heading = useId();
   return <section className="results space-y-4" aria-labelledby={heading} data-release-editing={Boolean(currentStart) || undefined}>
     <div className="section-heading">
-      <h2 id={heading}>{meetup.confirmedStart ? 'Reschedule meetup' : currentStart ? 'Replace the proposal' : 'Time together, found'}</h2>
+      <h2 id={heading}>{meetup.confirmedStart ? 'Reschedule Meetup' : currentStart ? 'Replace the Proposal' : 'Time together, found'}</h2>
       {onCancel && <Button variant="quiet" disabled={action.pending} onClick={onCancel}>Cancel</Button>}
     </div>
     {meetup.confirmedStart && <p className="hint">Proposing another time reopens the meetup for replies.</p>}
@@ -1652,7 +1652,7 @@ function SeriesRescheduleReview({ api, path, meetup, scope, choice, settings, ac
   const preview = useTimeOptions<SeriesPreview>(`${path}/series-preview`, api, {
     operation: 'reschedule', ...settings, ...choice, ...seriesFields(meetup, scope),
   });
-  return <SeriesReview title="Review date and reply changes">
+  return <SeriesReview title="Review Date and Reply Changes">
     {preview.data && <SeriesDates data={preview.data} zone={meetup.planningTimeZone} frequency={meetup.seriesFrequency} future={future} />}
     {preview.error && <SeriesPreviewError preview={preview} refreshMeetup={refresh} />}
     {future && <>
@@ -1750,7 +1750,7 @@ function SuggestedTimes({ path, api, body, action, currentStart, onPropose, pend
       {refreshing && <Spinner className="absolute inset-y-0 right-0 my-auto" />}
       {data.responded} of {data.total} have free time in this date range</p>
     {data.suggestions.length
-      ? <Suggestions suggestions={data.suggestions} total={data.total} action={action} onPropose={onPropose} pendingStart={pendingStart} refreshing={refreshing} />
+      ? <Suggestions suggestions={data.suggestions} total={data.total} planningTimeZone={body.planningTimeZone} action={action} onPropose={onPropose} pendingStart={pendingStart} refreshing={refreshing} />
       : <p className="note">{currentStart ? 'No other times on the selected dates fit your saved availability.'
         : 'Add enough free time for the full meetup on these dates to see suggestions.'}</p>}
   </>;
@@ -1871,23 +1871,23 @@ function NearbySuggestions({ path, api, body, action, onPropose, proposedStart, 
     {error && <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>}
     {!data && !error && <Loading />}
     {data && !error && (suggestions.length
-      ? <Suggestions suggestions={suggestions} total={data.total} action={action} onPropose={onPropose} pendingStart={pendingStart} refreshing={refreshing} />
+      ? <Suggestions suggestions={suggestions} total={data.total} planningTimeZone={body.planningTimeZone} action={action} onPropose={onPropose} pendingStart={pendingStart} refreshing={refreshing} />
       : <p className="note" role="status">{shownProposedStart.current ? 'No other nearby times fit your saved availability for the full meetup.'
         : 'No nearby times fit your saved availability for the full meetup.'}</p>)}
   </section>;
 }
 
-function Suggestions({ suggestions, total, action, onPropose, pendingStart, refreshing }: SuggestionActions & { suggestions: MeetupSuggestion[]; total: number }) {
+function Suggestions({ suggestions, total, planningTimeZone, action, onPropose, pendingStart, refreshing }: SuggestionActions & { suggestions: MeetupSuggestion[]; total: number; planningTimeZone: string }) {
   return <div className="grid gap-2.5">{suggestions.map((suggestion, index) =>
     <Suggestion key={suggestion.start} suggestion={suggestion} first={index === 0}
-      total={total} action={action} onPropose={onPropose} pendingStart={pendingStart} refreshing={refreshing} />)}</div>;
+      total={total} planningTimeZone={planningTimeZone} action={action} onPropose={onPropose} pendingStart={pendingStart} refreshing={refreshing} />)}</div>;
 }
 
-function Suggestion({ suggestion, total, first, onPropose, action, pendingStart, refreshing }: SuggestionActions & { suggestion: MeetupSuggestion; total: number; first: boolean }) {
+function Suggestion({ suggestion, total, first, planningTimeZone, onPropose, action, pendingStart, refreshing }: SuggestionActions & { suggestion: MeetupSuggestion; total: number; first: boolean; planningTimeZone: string }) {
   return <article className={`panel suggestion ${first ? 'best-suggestion' : ''}`}>
     {first && <p className="eyebrow col-span-full mb-0">Best overlap</p>}
     <div><h3>{meetupDate(suggestion.start)}</h3>
-      <p className="hint mt-1">{meetupHours(suggestion.start, suggestion.end)}</p></div>
+      <p className="hint mt-1">{meetupHours(suggestion.start, suggestion.end, undefined, { planningTimeZone })}</p></div>
     <div className="text-right"><strong className="block text-lg leading-none">{suggestion.count}/{total}</strong>
       <span className="hint mt-1 block">free then</span></div>
     {suggestion.impact && <ScheduleChanges impact={suggestion.impact} />}
@@ -1915,7 +1915,7 @@ function ConfirmedMeetup({ path, meetup, start, api, replyResource, isOrganizer,
     <section className={`panel detail-panel ${isOrganizer ? 'best-suggestion' : 'attendee-meetup'}`}
       aria-labelledby={isOrganizer ? undefined : 'confirmed-time-title'}>
       <p className="eyebrow">Confirmed time</p>
-      <MeetupTime start={start} end={end} id={isOrganizer ? undefined : 'confirmed-time-title'} />
+      <MeetupTime start={start} end={end} id={isOrganizer ? undefined : 'confirmed-time-title'} planningTimeZone={meetup.planningTimeZone} />
       {seriesLink}
       {meetup.meetingSpot && <p className="mt-3 break-words">{meetup.meetingSpot}</p>}
       {meetup.meetingAddress && <p className="mt-1 break-words">

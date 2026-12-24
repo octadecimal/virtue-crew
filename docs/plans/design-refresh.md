@@ -226,45 +226,18 @@ the new router. The bio reminder opens About You.
 
 ### Slice 3: Dates and names
 
-- **Status:** in progress
+- **Status:** merged in #257
 - **Merge:** on green
 - **Depends on:** Slice 13
 
-Picked for a build from merged Plan PR
-<https://github.com/octadecimal/virtue-crew/pull/255>
-(`734744ad445f552a2bcf3a2d582968e5912e4a55`) on Dec 23, 2026.
+Added short date/time and relative-time helpers in `client/src/time.ts` (omitting the current year, the next six months around New Year, and matching time zones), added `planningTimeZone` to Home's meetups on the server, and updated member-facing date displays, action names ("Plan a Meetup", "Anyone Free?"), title-case headings, and "Time to come" labels across the client, Help, `docs/operations.md`, and E2E tests.
 
-**Outcome** Dates are short and consistent, and each action has one name.
+Rules:
 
-**Changes for members** "Sat, Jan 2 · 10:00 AM" replaces "Sat, Jan 2, 2027,
-10:00 AM PST". "Plan a Meetup" and "Anyone Free?" are the names everywhere.
-
-The slice covers:
-
-- Shared helpers in `client/src/time.ts` for a meetup's date and time, a date
-  without a time, and a relative time: "Just now", "12 min ago", "3 hr ago",
-  "Yesterday", then "Dec 12". The exact time stays in the `time` element and
-  its tooltip.
-- The year appears only when it differs from the current one. Around the new
-  year, dates within the next six months leave it out.
-- The time zone appears only when a meetup's planning zone, or the zone being
-  chosen, differs from the device's. Admin, reports, exports, notifications,
-  and the picker for a repeated clock hour keep full dates and zones. Home's
-  meetups gain `planningTimeZone` from the server so the rule works there.
-- "Plan a Meetup" replaces Organize, New meetup, and Plan a meetup. "Anyone
-  Free?" replaces Quick invite as the action and page name. The invitations
-  themselves are still called quick invites. Help, the daily tips, and
-  `docs/operations.md` match.
-- Title case for headings, including "Around the Crew", "Upcoming Meetups", and
-  the roundup card's section names. Sentences and questions stay as they are.
-- "Time to come" replaces "Time to be decided" and "Waiting for a proposed
-  time" when a meetup has a date but no time.
-
-**Verify** Unit tests for the helpers: another year, New Year's Eve looking at
-January, a device zone that differs from the planning zone, both clock changes,
-and each relative step. A search of `client/src` finds no button, link, or page
-title called Organize, New meetup, or Quick invite. The journeys that use those
-names pass.
+- Use `meetupDateTime` from `client/src/time.ts` for meetup/invite/reminder date+time lines (`Sat, Jan 2 · 10:00 AM`), passing `planningTimeZone` so the zone appears only when it differs from the device's.
+- Use `shortDate` and `dateRange` from `client/src/time.ts` for dates without a time, and `relativeTime` (with `title={localTimestamp(...)}` on the `<time>` element) for activity/photo/feedback timestamps.
+- Use `meetupDate` and `meetupHours` (passing `planningTimeZone` to `meetupHours`) for meetup detail headers and time previews; keep `localTimestamp` for Admin, reports, exports, notifications, and repeated clock-hour pickers.
+- Call the actions/pages `Plan a Meetup` and `Anyone Free?`, and use `Time to come` when a meetup has a date without a time.
 
 ### Slice 4: Meetups list
 
