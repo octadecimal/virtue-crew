@@ -529,55 +529,30 @@ of members free to call.
 
 ### Slice 5: Meetups and Crew on wide screens
 
-- **Status:** authorized on Dec 24, 2026
+- **Status:** merged in #278
 - **Merge:** on green
 - **Touches:** `client/src/meetups.tsx`, `client/src/crew-directory.tsx`, `client/src/home.tsx`, `client/src/media-query.ts`, `client/src/styles.css`, `client/src/help-content.tsx`, `e2e/crew.spec.ts`, `docs/operations.md`
 
-Mockup: [Meetups and Crew on wide screens](mockups/chat-and-wide-screens/5.html)
+From 1024px, Meetups shows Anyone Free?, unread Crew Chat messages, and reminders in
+a column beside the list, and Crew shows its search beside its filters and its members
+in columns. Narrower screens and Home did not change.
 
-See `?view=meetups` and `?view=crew`.
+Rules:
 
-**Outcome** Meetups and Crew fit more on a wide screen, with less empty space
-between a name and its buttons.
-
-**Changes for members** From 1024px, Anyone Free?, unread Crew Chat messages, and
-reminders sit beside the meetups list. Crew has its search beside the filters and
-shows members in columns. Narrower screens do not change.
-
-The slice covers:
-
-- A shared width check in a new `client/src/media-query.ts`, taken from
-  `client/src/home.tsx`, which then uses it. It stays in px, as Home's is today, and
-  Home does not change. The `rem` widths below are column widths, not width checks, so
-  they do follow larger text.
-- Meetups in two columns from 1024px, as Home has (decision 3): quick invites,
-  meetups, and Meetup History on the left, and a side column on the right, 21rem
-  wide but never more than two fifths of the page, so large text leaves room for the
-  list. The heading, Plan a Meetup, and tabs stay above both. The page keeps its
-  1,168px limit.
-- The side column: the Anyone Free? card, then Crew Chat, then reminders. Crew Chat
-  shows when it does today: with unread messages, but not when viewing one series or
-  when there are no meetups at all. The column stays in view while the list scrolls.
-  Anyone Free? stays one link with the same name and description, drawn with a "Send
-  a Quick Invite" button.
-- The same columns when viewing one series, and when there are no meetups. Below
-  1024px, everything keeps today's order.
-- Crew's search beside its filters from 1024px, wrapping when text is large.
-- From 1024px, members in as many equal columns as fit, at least 21rem each and
-  17rem for members free to call, and one column when text is too large for two.
-  This applies only to the Crew page. Home uses the same rows and stays a single
-  column. Rows read left to right in today's order.
-- Row behavior as today: a refresh does not move a row that has focus or is being
-  pressed, in any column.
-
-**Verify** Update the journey "Plan a Meetup sits beside the Meetups heading and
-Anyone Free sits under the list": at 1280px Anyone Free? is beside the list, and at
-728px and below it is under it. A new journey checks that Crew shows three columns
-at 1440px, two at 1024px, one at 768px, and one at 1440px with 200% text. It also
-checks that Tab moves in reading order. Run the journeys for meetup filters and
-history, series, install and bio reminders, Crew search and filters, Crew refreshes
-with focus and presses, long names on phones, and Home's two columns. Check Meetups
-with no meetups, with a reminder, and with unread messages by hand.
+- Use `useMinWidth(px)` and `wideWindow` (1024) from `client/src/media-query.ts` for
+  width checks in React. Do not add another `matchMedia` for width.
+- Meetups' side column is `min(21rem, 40%)`. Reminders keep one wrapper at every width,
+  because moving them in the React tree would close their open dialogs. Other parts that
+  hold state and change place at 1024px need the same care.
+- Crew's wide styles are scoped to `.crew-tools`, `.crew-columns`, and `.crew-table`, so
+  Home's rows, which use the same `CrewRow`, keep their look. `column` is passed only on
+  the Crew page.
+- Initials are tinted with `avatarTint(id)` from `client/src/avatar-tint.ts`. Its class
+  names are in the Tailwind `safelist`, because the source scan cannot find them.
+- Controls are 40px only under `(pointer: fine) and (not (any-pointer: coarse))`. Touch
+  screens keep 44px at every width.
+- `.section-tabs` sets the spacing of the tabs on Meetups, Activity Ideas, The Crew, and
+  My Reminders. Keep it on all four so the heading does not jump between tabs.
 
 ### Slice 6: New logo and icons
 
