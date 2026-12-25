@@ -9,7 +9,7 @@ await writeMarkIcon(icon('install-maskable-512'), 512, 512 * 0.58, { corner: 0 }
 // The iPhone rounds the corners itself.
 await writeMarkIcon(icon('starburst-180'), 180, 180 * 0.68, { corner: 0 });
 // The browser tab and the browser notification show these as they are, on light or dark.
-// The mark is larger at 16px, where a shrunken 32px icon is dim.
+// The mark is larger at 16px, where a shrunken 32px icon is dim. Chrome shrinks the 32px icon anyway.
 await writeMarkIcon(icon('starburst-16'), 16, 16 * 0.86, { corner: 4 });
 await writeMarkIcon(icon('starburst-32'), 32, 32 * 0.78, { corner: 7 });
 await writeMarkIcon(icon('starburst-192'), 192, 192 * 0.68, { corner: 42 });
