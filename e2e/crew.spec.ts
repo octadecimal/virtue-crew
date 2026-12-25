@@ -1524,7 +1524,7 @@ app('private connection reminders open from profiles and survive opening a due D
     data: { body: 'Hello from the crew', clientId: 'connection-reminder-dm' },
   })).toBeOK();
   await page.getByRole('link', { name: 'Send Private Message' }).click();
-  await page.getByRole('log').getByRole('button', { name: 'Reminder Contact', exact: true }).click();
+  await page.getByRole('log').getByRole('button', { name: 'View Reminder Contact’s profile', exact: true }).click();
   const popup = page.getByRole('dialog', { name: 'Reminder Contact', exact: true });
   await popup.getByRole('button', { name: action }).click();
   await expect(popup.getByRole('heading', { name: 'Edit reminder for Reminder Contact' })).toBeVisible();
