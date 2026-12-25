@@ -59,9 +59,9 @@ async function checkIcon(file: URL, size: number, drawing: number, backing: numb
 const icon = (name: string) => new URL(`icons/virtue-crew-${name}.png`, publicDirectory);
 
 for (const [size, purpose, name, drawing] of [
-  [192, 'any', 'install-192', 0.68],
-  [512, 'any', 'install-512', 0.68],
-  [512, 'maskable', 'install-maskable-512', 0.58],
+  [192, 'any', 'install-192', 0.86],
+  [512, 'any', 'install-512', 0.86],
+  [512, 'maskable', 'install-maskable-512', 0.75],
 ] as const) {
   test(`${size}px ${purpose} install icon is the mark on an opaque dark square`, async () => {
     const entry = manifest.icons.find(icon => icon.sizes === `${size}x${size}` && icon.purpose === purpose);
@@ -86,7 +86,7 @@ test('512px maskable install icon keeps the mark inside the safe circle', async 
 
 test('the iPhone icon is the mark on an opaque dark square', async () => {
   assert.match(page, /<link rel="apple-touch-icon" sizes="180x180" href="\/icons\/virtue-crew-starburst-180\.png\?v=3" \/>/);
-  await checkIcon(icon('starburst-180'), 180, 0.68, dark);
+  await checkIcon(icon('starburst-180'), 180, 0.86, dark);
   assert.equal((await sharp(fileURLToPath(icon('starburst-180'))).stats()).isOpaque, true);
 });
 
@@ -110,10 +110,10 @@ test('the browser badge is the white mark on nothing', async () => {
 
 for (const [name, size, drawing, backing, colors] of [
   ...([['mdpi', 48], ['hdpi', 72], ['xhdpi', 96], ['xxhdpi', 144], ['xxxhdpi', 192]] as const).flatMap(([density, size]) => [
-    [`mipmap-${density}/ic_launcher`, size, 0.68, dark] as const,
-    [`mipmap-${density}/ic_launcher_round`, size, 0.58, dark] as const,
+    [`mipmap-${density}/ic_launcher`, size, 0.86, dark] as const,
+    [`mipmap-${density}/ic_launcher_round`, size, 0.86, dark] as const,
   ]),
-  ['mipmap-xxxhdpi/ic_launcher_foreground', 432, 42 / 108, clear],
+  ['mipmap-xxxhdpi/ic_launcher_foreground', 432, 62 / 108, clear],
   ['drawable-xxxhdpi/splash_starburst', 1152, 210 / 288, clear],
   ['drawable-xxxhdpi/ic_notification', 96, 1, clear, [white, white]],
 ] as const) {
