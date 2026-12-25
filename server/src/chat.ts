@@ -68,6 +68,8 @@ interface Message {
   deletedByName: string | null;
   mentions?: Mention[];
   replyTo?: ReplyQuote;
+  // Set on a removed reply or poll, whose quote and options are gone, so clients keep its group break.
+  startsGroup?: true;
 }
 
 const reactionEmojis = ['👍', '❤️', '😂', '🎉', '😮', '🙏'] as const;
@@ -83,6 +85,7 @@ type MessageRow = Omit<Message, 'kind' | 'mentions' | 'photoUrl' | 'meetupId' | 
   photoMeetupStart?: number | null;
   photoMeetupId?: number | null; photoMeetupTitle?: string | null; liveMeetupPhoto?: number | null;
   replyToId: number | null;
+  isPoll?: number | null;
   quoteName?: string | null; quoteExcerpt?: string; quoteEditedAt?: number | null; quotePhotoUrl?: string | null;
 };
 
@@ -93,6 +96,7 @@ const messageFields = `c.id, c.sender_id AS senderId, c.body, c.created_at AS cr
   c.shared_meetup_photo_id, c.shared_photo_meetup_id, shared_meetup.id AS photoMeetupId, shared_meetup.title AS photoMeetupTitle, shared_photo.id AS liveMeetupPhoto,
   shared_meetup.confirmed_start AS photoMeetupStart,
   c.reaction_revision AS reactionRevision, c.reply_to_id AS replyToId,
+  c.original_body_hash LIKE 'poll:%' AS isPoll,
   CASE WHEN tip.id IS NOT NULL THEN 'Daily Tip'
     WHEN q.sobriety_milestone_day IS NOT NULL THEN 'Crew celebration' ELSE qm.display_name END AS quoteName,
   q.edited_at AS quoteEditedAt,
@@ -210,7 +214,7 @@ async function findMessage(db: EntityManager, messageId: number, thread: Partici
 }
 
 function toMessage({ mentions_json, photoUrl, shared_meetup_id, shared_spontaneous_id, reactionRevision, replyToId, quoteName, quoteExcerpt, quoteEditedAt, celebration,
-  quotePhotoUrl, shared_meetup_photo_id, shared_photo_meetup_id: _sourceMeetupId, photoMeetupId, photoMeetupTitle, liveMeetupPhoto, photoMeetupStart = null,
+  quotePhotoUrl, isPoll, shared_meetup_photo_id, shared_photo_meetup_id: _sourceMeetupId, photoMeetupId, photoMeetupTitle, liveMeetupPhoto, photoMeetupStart = null,
   ...rest }: MessageRow, thread: Participants): Message {
   const photoStarted = meetupPhotosStarted(photoMeetupStart);
   const message: Message = { ...rest, ...(photoUrl ? { photoUrl } : {}),
@@ -222,7 +226,8 @@ function toMessage({ mentions_json, photoUrl, shared_meetup_id, shared_spontaneo
       photoUrl: photoStarted && liveMeetupPhoto != null && photoMeetupId != null ? meetupPhotoUrl(photoMeetupId, liveMeetupPhoto) : null,
       ...(!photoStarted && liveMeetupPhoto != null && photoMeetupStart !== null && { availableAt: photoMeetupStart }),
     } } : {}),
-    ...(shared_spontaneous_id !== null && rest.deletedAt === null ? { quickInviteId: shared_spontaneous_id } : {}) };
+    ...(shared_spontaneous_id !== null && rest.deletedAt === null ? { quickInviteId: shared_spontaneous_id } : {}),
+    ...(rest.deletedAt !== null && (replyToId || isPoll) ? { startsGroup: true as const } : {}) };
   if (replyToId && message.deletedAt === null) {
     message.replyTo = quoteName == null ? { id: replyToId, deleted: true } : {
       id: replyToId, deleted: false, displayName: quoteName, excerpt: quoteExcerpt ?? '', editedAt: quoteEditedAt ?? null,

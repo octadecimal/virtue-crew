@@ -65,7 +65,7 @@ function HelpQuestion({ id, question, answer }: { id: string; question: string; 
   return <div className="flex items-start gap-1">
     <details className="min-w-0 flex-1">
       <summary id={id} className="cursor-pointer scroll-mt-4 rounded-sm py-3 font-semibold hover:text-primary">{question}</summary>
-      <div className="space-y-2 pb-3 text-sm leading-relaxed text-muted">
+      <div className="space-y-2 pb-3 text-base leading-relaxed text-muted">
         {answer}
         <Feedback action={copyLink} className="empty:hidden" />
       </div>

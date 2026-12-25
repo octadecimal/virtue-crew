@@ -9,7 +9,7 @@ import { EventEmitter } from 'node:events';
 import type { EntityManager } from 'typeorm';
 import { recordActivity, removalReason } from './admin-activity';
 import { ideaForConversion, linkIdeaMeetup } from './activity-ideas';
-import { activeAvailability, availableMembers, bestDailySuggestion, fullDurationMembers, meetupSuggestions, proposalScheduleFits, suggestionDetails } from './availability';
+import { activeAvailability, availableMembers, bestDailySuggestion, fullDurationMembers, hasFreeTime, meetupSuggestions, proposalScheduleFits, suggestionDetails } from './availability';
 import { Accounts, type Member } from './auth';
 import { ChatNotices, hasAttendanceNotice } from './chat';
 import { createDailyRoom, dailyJoinUrl, deleteDailyRooms } from './daily';
@@ -195,6 +195,8 @@ async function rsvpCounts(db: EntityManager, meetupIds: number[]) {
   return new Map(counts.map(({ id, ...tally }) => [id, tally]));
 }
 
+type Rsvp = 'yes' | 'maybe' | 'no';
+
 function meetupSummary(meetup: Meetup) {
   return {
     id: meetup.id,
@@ -218,9 +220,8 @@ function meetupSummary(meetup: Meetup) {
   };
 }
 
-function inviteeProposal(meetup: Meetup, memberId: number) {
-  if ((meetup.organizer_id === memberId && meetup.series_id === null) || meetup.confirmed_start !== null || meetup.proposed_start === null) return [];
-  const start = meetup.proposed_start;
+function inviteeProposal(meetup: Meetup, memberId: number, start = meetup.confirmed_start === null ? meetup.proposed_start : null) {
+  if ((meetup.organizer_id === memberId && meetup.series_id === null) || start === null) return [];
   return [{ id: meetup.id, start, end: start + meetup.duration_minutes * minute }];
 }
 
@@ -695,6 +696,18 @@ async function checkOneSeriesCollision(db: EntityManager, meetup: Meetup, series
   }
 }
 
+// The viewer's part of the `responded` count, for meetups that have no time yet. One schedule read covers them all.
+async function viewerFreeTime(db: EntityManager, member: Member, meetups: Meetup[]) {
+  if (!meetups.length) return new Set<number>();
+  const ranges = meetups.map(({ id, start_date, end_date, planning_time_zone }) => (
+    { id, bounds: dateBounds(start_date, end_date, planning_time_zone) }
+  ));
+  const schedules = await activeAvailability(db, [member], {
+    start: Math.min(...ranges.map(range => range.bounds.start)), end: Math.max(...ranges.map(range => range.bounds.end)),
+  });
+  return new Set(ranges.filter(({ bounds }) => availableMembers(schedules, bounds).has(member.id)).map(range => range.id));
+}
+
 async function nearbySuggestions(db: EntityManager, organizer: number, schedule: MeetupSchedule, meetup?: Meetup) {
   const now = Date.now();
   const duration = schedule.duration_minutes * minute;
@@ -713,7 +726,8 @@ async function nearbySuggestions(db: EntityManager, organizer: number, schedule:
   })) };
 }
 
-async function timeOptions(db: EntityManager, organizer: number, schedule: MeetupSchedule, body: Record<string, unknown>, meetup?: Meetup) {
+async function timeOptions(db: EntityManager, member: Member, schedule: MeetupSchedule, body: Record<string, unknown>, meetup?: Meetup) {
+  const organizer = member.id;
   const nearby = requestsNearby(body);
   if (body.start !== undefined) {
     const window = proposalWindow(schedule, body.start, nearby);
@@ -727,10 +741,64 @@ async function timeOptions(db: EntityManager, organizer: number, schedule: Meetu
   const responded = availableMembers(schedules, bounds).size;
   const suggestions = await meetupSuggestions(schedules, bounds, organizer, duration, Date.now(), responded);
   return {
-    total, responded, suggestions: suggestions
+    total, responded, hasFreeTime: await hasFreeTime(db, member, Date.now()), suggestions: suggestions
       .filter(row => Date.parse(row.start) !== currentTime(meetup) || schedule.duration_minutes !== meetup?.duration_minutes)
       .map(row => ({ ...row, impact: evaluate({ start: Date.parse(row.start), end: Date.parse(row.end) }).preview.impact })),
   };
+}
+
+// The rows Meetups lists. Home builds its meetups from these too, so the two always agree.
+export async function meetupRows(db: EntityManager, member: Member,
+  { seriesId, include }: { seriesId?: string; include?: (meetup: Meetup) => boolean } = {}) {
+  const saved = await db.query<(Meetup & { rsvp: Rsvp | null })[]>(`
+    SELECT m.*, organizer.display_name AS organizer_name, s.frequency AS series_frequency,
+      COALESCE(r.answer, CASE WHEN m.series_id IS NULL AND m.organizer_id = viewer.id THEN 'yes' END) AS rsvp
+    FROM meetups m JOIN members organizer ON organizer.id = m.organizer_id
+    LEFT JOIN meetup_series s ON s.id = m.series_id
+    JOIN members viewer ON viewer.id = ?
+    LEFT JOIN meetup_rsvps r ON r.meetup_id = m.id AND r.member_id = viewer.id
+      AND r.proposal_version = m.proposal_version
+      AND COALESCE(m.confirmed_start, m.proposed_start) IS NOT NULL
+    ${seriesId === undefined ? '' : 'WHERE m.series_id = ?'}
+    ORDER BY m.start_date, m.id
+  `, [member.id, ...(seriesId === undefined ? [] : [id(seriesId)])]);
+  const rows = include ? saved.filter(include) : saved;
+  const now = Date.now();
+  // A confirmed time can still await this member's reply, so the list compares it with their free time too.
+  const fits = await proposalScheduleFits(db, member, rows.flatMap(row => inviteeProposal(row, member.id,
+    row.confirmed_start !== null && row.confirmed_start > now ? row.confirmed_start : undefined)));
+  const counted = await viewerFreeTime(db, member, rows.filter(row => currentTime(row) === null));
+  const scheduled = rows.filter(row => {
+    const start = row.confirmed_start ?? row.proposed_start;
+    return start !== null && start + row.duration_minutes * minute > now;
+  });
+  const counts = await rsvpCounts(db, scheduled.map(row => row.id));
+  return rows.map(row => {
+    const tally = counts.get(row.id);
+    return { ...meetupSummary(row), rsvp: row.rsvp, proposalFitsSchedule: fits.get(row.id) ?? null,
+      ...(currentTime(row) === null && { freeTimeCounted: counted.has(row.id) }),
+      ...(tally && { rsvpTally: tally }) };
+  });
+}
+
+// A series' dates that have no meetup yet.
+// Up to `count` dates of each series, with the member's free time looked up once for all of them.
+export async function seriesDateRows(db: EntityManager, member: Member, series: (MeetupSeries & { organizer_name: string })[],
+  now: number, count?: number) {
+  const dates = [];
+  for (const one of series) {
+    dates.push(...(await projectedSeriesDates(db, one, now)).slice(0, count)
+      .map(date => ({ ...date, organizerName: one.organizer_name })));
+  }
+  const fits = await proposalScheduleFits(db, member, dates.map(({ slot }, index) => ({ ...slot, id: index })));
+  return dates.map(({ rule, slot, organizerName }, index) => ({
+    id: null, title: rule.title, description: rule.description, startDate: slot.start_date, endDate: slot.end_date,
+    planningTimeZone: rule.planning_time_zone, durationMinutes: rule.duration_minutes, organizerId: rule.organizer_id,
+    organizerName, confirmedStart: null, meetingSpot: rule.meeting_spot, meetingAddress: rule.meeting_address,
+    meetupType: rule.meetup_type, hasVideoCall: false, proposedStart: new Date(slot.start).toISOString(), proposalVersion: 1,
+    seriesId: rule.id, seriesOrdinal: slot.ordinal, seriesFrequency: rule.frequency, seriesAdjusted: slot.adjusted,
+    rsvp: null, proposalFitsSchedule: fits.get(index) ?? null,
+  }));
 }
 
 @Injectable()
@@ -847,49 +915,13 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
 
   @Get()
   meetups(@Req() request: Request, @Query('series') seriesId?: string) {
-    return this.accounts.asMember(request, async (db, member) => {
-      const rows = await db.query<(Meetup & { rsvp: string | null })[]>(`
-        SELECT m.*, organizer.display_name AS organizer_name, s.frequency AS series_frequency,
-          COALESCE(r.answer, CASE WHEN m.series_id IS NULL AND m.organizer_id = viewer.id THEN 'yes' END) AS rsvp
-        FROM meetups m JOIN members organizer ON organizer.id = m.organizer_id
-        LEFT JOIN meetup_series s ON s.id = m.series_id
-        JOIN members viewer ON viewer.id = ?
-        LEFT JOIN meetup_rsvps r ON r.meetup_id = m.id AND r.member_id = viewer.id
-          AND r.proposal_version = m.proposal_version
-          AND COALESCE(m.confirmed_start, m.proposed_start) IS NOT NULL
-        ${seriesId === undefined ? '' : 'WHERE m.series_id = ?'}
-        ORDER BY m.start_date, m.id
-      `, [member.id, ...(seriesId === undefined ? [] : [id(seriesId)])]);
-      const fits = await proposalScheduleFits(db, member, rows.flatMap(row => inviteeProposal(row, member.id)));
-      const now = Date.now();
-      const scheduled = rows.filter(row => {
-        const start = row.confirmed_start ?? row.proposed_start;
-        return start !== null && start + row.duration_minutes * minute > now;
-      });
-      const counts = await rsvpCounts(db, scheduled.map(row => row.id));
-      return rows.map(row => {
-        const tally = counts.get(row.id);
-        return { ...meetupSummary(row), rsvp: row.rsvp, proposalFitsSchedule: fits.get(row.id) ?? null,
-          ...(tally && { rsvpTally: tally }) };
-      });
-    });
+    return this.accounts.asMember(request, (db, member) => meetupRows(db, member, { seriesId }));
   }
 
   @Get('series/:seriesId/dates')
   seriesDates(@Req() request: Request, @Param('seriesId') seriesId: string) {
-    return this.accounts.asMember(request, async (db, member) => {
-      const series = await activeSeries(db, seriesId);
-      const dates = await projectedSeriesDates(db, series, Date.now());
-      const fits = await proposalScheduleFits(db, member, dates.map(({ slot }) => ({ ...slot, id: slot.ordinal })));
-      return dates.map(({ rule, slot }) => ({
-        id: null, title: rule.title, description: rule.description, startDate: slot.start_date, endDate: slot.end_date,
-        planningTimeZone: rule.planning_time_zone, durationMinutes: rule.duration_minutes, organizerId: rule.organizer_id,
-        organizerName: series.organizer_name, confirmedStart: null, meetingSpot: rule.meeting_spot, meetingAddress: rule.meeting_address,
-        meetupType: rule.meetup_type, hasVideoCall: false, proposedStart: new Date(slot.start).toISOString(), proposalVersion: 1,
-        seriesId: rule.id, seriesOrdinal: slot.ordinal, seriesFrequency: rule.frequency, seriesAdjusted: slot.adjusted,
-        rsvp: null, proposalFitsSchedule: fits.get(slot.ordinal) ?? null,
-      }));
-    });
+    return this.accounts.asMember(request, async (db, member) =>
+      seriesDateRows(db, member, [await activeSeries(db, seriesId)], Date.now()));
   }
 
   @Post('series/:seriesId/dates/:ordinal')
@@ -1072,7 +1104,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
   availableTimes(@Req() request: Request, @Body() raw: unknown) {
     return this.accounts.asMember(request, async (db, member) => {
       const body = object(raw);
-      return timeOptions(db, member.id, meetupSchedule(body, member), body);
+      return timeOptions(db, member, meetupSchedule(body, member), body);
     });
   }
 
@@ -1083,7 +1115,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       const meetup = await findMeetup(db, meetupId);
       const body = object(raw);
       requireOrganizerVersion(meetup, member, body.proposalVersion);
-      return timeOptions(db, member.id, meetupSchedule(body, member, meetup), body, meetup);
+      return timeOptions(db, member, meetupSchedule(body, member, meetup), body, meetup);
     });
   }
 
@@ -1362,6 +1394,7 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
         ? await meetupSuggestions(schedules, bounds, memberId, meetup.duration_minutes * minute, Date.now(), available.size)
         : [],
       responded: available.size,
+      ...(currentTime(meetup) === null && { freeTimeCounted: available.has(memberId) }),
       total,
       rsvp,
       proposalFitsSchedule,

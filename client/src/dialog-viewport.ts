@@ -23,7 +23,7 @@ export function useDialogViewport() {
         const footer = element.querySelector('.dialog-actions');
         if (footer) {
           const overlap = focused.getBoundingClientRect().bottom - footer.getBoundingClientRect().top;
-          if (overlap > 0) element.scrollTop += overlap / (Number(getComputedStyle(document.body).zoom) || 1);
+          if (overlap > 0) element.scrollTop += overlap;
         }
       });
     };

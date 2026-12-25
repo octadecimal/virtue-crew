@@ -8,7 +8,7 @@ import { useDialogViewport } from './dialog-viewport';
 import { JoinVideoCall, MeetupTools, MeetupTypeSelector, meetupTypeLabels } from './meetup-format';
 import { nativeResume, urls } from './native';
 import { ShareToChatDialog } from './share-to-chat';
-import { deviceTimeZone, localTimestamp, zonedInput, zonedInstants } from './time';
+import { deviceTimeZone, meetupDateTime, zonedInput, zonedInstants } from './time';
 import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError, Spinner } from './ui';
 
 export const quickInvitePath = '/meetups/anyone-free';
@@ -137,8 +137,8 @@ export function useQuickInviteHistory(api: ApiRequest, notifications: Invitation
   return useInvitationResource<ArchivedInvitation[]>(enabled ? quickInviteEndpoint + '/history' : null, api, notifications);
 }
 
-export function InvitationTime({ startsAt }: { startsAt: number | string }) {
-  return <time dateTime={new Date(startsAt).toISOString()}>{localTimestamp(startsAt, { showWeekday: true })}</time>;
+export function InvitationTime({ startsAt, planningTimeZone }: { startsAt: number | string; planningTimeZone?: string }) {
+  return <time dateTime={new Date(startsAt).toISOString()}>{meetupDateTime(startsAt, { planningTimeZone })}</time>;
 }
 
 export function AnyoneFree() {
@@ -153,7 +153,7 @@ export function QuickInviteList({ invites }: { invites: ReturnType<typeof useAct
 
   return <section className={error ? 'mb-6' : 'panel mb-6'} aria-labelledby="quick-invites-title">
     <h2 id="quick-invites-title" className="mb-2 flex items-center gap-2">
-      <Zap size={18} className="text-primary" aria-hidden="true" />Quick invites
+      <Zap size={18} className="text-primary" aria-hidden="true" />Quick Invites
       {refreshing && <Spinner />}
     </h2>
     {error ? <RequestError onRetry={refresh} pending={refreshing}>{error}</RequestError>
@@ -245,7 +245,7 @@ export function NewSpontaneous() {
 
   return <>
     {back}
-    <Intro title="Quick invite" summary="Invite the crew to get together in the next 24 hours." />
+    <Intro title="Anyone Free?" summary="Invite the crew to get together in the next 24 hours." />
     <form className="panel detail-panel grid gap-4" onSubmit={submit} onChange={() => setEditing(true)}
       data-release-editing={editing || action.pending || undefined}>
       <QuickInviteFields zone={zone} disabled={action.pending} />
@@ -412,7 +412,7 @@ function InvitationDetail({ id }: { id: string }) {
           shareButton.current?.focus({ preventScroll: true });
         }} />}
         {active.roster && <section className="mt-6" aria-labelledby="interested-crew">
-          <h2 id="interested-crew">Interested crew</h2>
+          <h2 id="interested-crew">Interested Crew</h2>
           {active.roster.length > 0 ? <ul className="mt-2 divide-y divide-border">
             {active.roster.map(person => <li key={person.id} className="flex items-center justify-between gap-2 py-1">
               <span className="min-w-0 break-words">{person.displayName}</span>
@@ -478,7 +478,7 @@ function EditQuickInvite({ path, original, refresh, checkingAccess, loadError, r
   return <dialog className="dialog form-dialog" ref={element => { dialog.current = element; viewportRef(element); }}
     aria-labelledby="edit-quick-invite-title" onClose={onClose} data-release-editing
     onCancel={event => { if (action.pending) event.preventDefault(); }}>
-    <h2 id="edit-quick-invite-title">Edit quick invite</h2>
+    <h2 id="edit-quick-invite-title">Edit Quick Invite</h2>
     <form className="mt-4 grid gap-4" onSubmit={submit}>
       <div className={checkingAccess ? 'hidden' : 'contents'}>
         <QuickInviteFields zone={zone} disabled={action.pending} initial={initial} />

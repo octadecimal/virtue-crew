@@ -1,8 +1,9 @@
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { privacyEmail } from './public-information';
 import { Intro } from './ui';
 
 export function TermsOfService() {
+  const { state } = useLocation();
   return (
     <article>
       <Intro title="Terms of Service"
@@ -32,7 +33,7 @@ export function TermsOfService() {
         </section>
         <section className="space-y-2">
           <h2 className="text-primary">Privacy and deletion</h2>
-          <p>Our <Link to="/privacy" className="text-link">Privacy Policy</Link> explains what information the service handles, how sharing works, and how long certain records may remain. Deleting an account removes data described in that policy from the live database, but reports, activity records, or backups may remain for the periods described there. Deletion cannot remove copies others already made. See <Link to="/account-deletion" className="text-link">Account deletion</Link> for instructions.</p>
+          <p>Our <Link to="/privacy" state={state} className="text-link">Privacy Policy</Link> explains what information the service handles, how sharing works, and how long certain records may remain. Deleting an account removes data described in that policy from the live database, but reports, activity records, or backups may remain for the periods described there. Deletion cannot remove copies others already made. See <Link to="/account-deletion" state={state} className="text-link">Account deletion</Link> for instructions.</p>
         </section>
         <section className="space-y-2">
           <h2 className="text-primary">Meetups and third-party services</h2>

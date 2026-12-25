@@ -1351,6 +1351,59 @@ test('meetup attending lists expose only sanitized names for the organizer and a
   }
 });
 
+test('the not-replied count reaches only the organizer, and hidden names reach nobody', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-01T18:00:00Z') });
+  const { call, admin } = await fixture(t);
+  const join = async (username: string, displayName: string) =>
+    (await register(call, await invite(call, admin), username, displayName)).cookie;
+  const organizer = await join('plan-organizer', 'Plan Organizer');
+  const invitee = await join('plan-invitee', 'Plan Invitee');
+  const hidden = await join('quiet-person', 'Quiet Person');
+  assert.equal((await call('/me', { method: 'PATCH', cookie: hidden, body: { showMeetupAttendance: false } })).status, 200);
+
+  const plan = { startDate: '2027-01-02', endDate: '2027-01-02', durationMinutes: 60,
+    start: '2027-01-02T20:00:00.000Z', acknowledgeAvailability: true };
+  const single = await call('/meetups', { method: 'POST', cookie: organizer, body: { ...plan, title: 'Once' } });
+  assert.equal(single.status, 201, JSON.stringify(single.data));
+  const repeated = await call('/meetups', { method: 'POST', cookie: organizer, body: { ...plan, title: 'Weekly',
+    recurrence: { key: 'privacy-weekly', endDate: null, acknowledgeDst: true } } });
+  assert.equal(repeated.status, 201, JSON.stringify(repeated.data));
+  const seriesId = recurrenceId(repeated.data);
+  const occurrence = required((await seriesDates(call, invitee, seriesId)).find(date => date.id !== null));
+  const ids = [single.data.id, occurrence.id!];
+  for (const id of ids) {
+    const rsvp = await call(`/meetups/${id}/rsvp`, { method: 'POST', cookie: hidden, body: { answer: 'yes', proposalVersion: 1 } });
+    assert.equal(rsvp.status, 204, JSON.stringify(rsvp.data));
+  }
+
+  const paths = ['/meetups', `/meetups?series=${seriesId}`, seriesDatesPath(seriesId), '/home', ...ids.map(id => `/meetups/${id}` as const)] as const;
+  async function check() {
+    for (const [viewer, cookie] of [['organizer', organizer], ['invitee', invitee], ['admin', admin]] as const) {
+      for (const path of paths) {
+        const response = await call(path, { cookie });
+        assert.equal(response.status, 200);
+        const body = JSON.stringify(response.data);
+        assert.doesNotMatch(body, /Quiet Person|quiet-person/, `${viewer} ${path}`);
+        // Home also has a list of meetups under the name awaitingReply. Only a count is private.
+        if (viewer !== 'organizer') assert.doesNotMatch(body, /"awaitingReply":\d/, `${viewer} ${path}`);
+      }
+    }
+    for (const id of ids) {
+      const detail = (await call(`/meetups/${id}`, { cookie: organizer })).data;
+      assert.equal(typeof detail.rsvpTally?.awaitingReply, 'number');
+      assert.deepEqual(required(detail.attendees).yes.filter(person => person.id === undefined), [{ displayName: 'Crew member' }]);
+      for (const cookie of [invitee, admin]) {
+        assert.equal(Object.hasOwn((await call(`/meetups/${id}`, { cookie })).data, 'rsvpTally'), false);
+      }
+    }
+  }
+  await check();
+  for (const id of ids) {
+    assert.equal((await call(`/meetups/${id}/confirm`, { method: 'POST', cookie: organizer, body: { proposalVersion: 1 } })).status, 204);
+  }
+  await check();
+});
+
 async function seedLegacyAdmin(db: import('typeorm').DataSource) {
   const { username, password } = adminCredentials;
   await db.query('INSERT INTO members(username, password_hash, display_name, is_admin) VALUES (?, ?, ?, 1)',
@@ -1843,8 +1896,8 @@ test('Home shows recent public activity and keeps attendance and personal plans 
   const revisedHome = await home(viewer);
   assert.equal(revisedHome.attention[0].href, path);
   assert.deepEqual(revisedHome.attention[0].changes, [
-    { field: 'time', before: { start: Date.parse('2027-01-01T20:00:00Z'), status: 'confirmed' },
-      after: { start: Date.parse('2027-01-02T20:00:00Z'), status: 'proposed' } },
+    { field: 'time', before: { start: Date.parse('2027-01-01T20:00:00Z'), status: 'confirmed', planningTimeZone: 'America/Los_Angeles' },
+      after: { start: Date.parse('2027-01-02T20:00:00Z'), status: 'proposed', planningTimeZone: 'America/Los_Angeles' } },
     { field: 'duration', before: 60, after: 90 },
   ]);
   assert.deepEqual(revisedHome.attention[1], location);
@@ -1869,6 +1922,163 @@ test('Home shows recent public activity and keeps attendance and personal plans 
   assert.equal((await call('/admin/members/4', { method: 'PATCH', cookie: admin, body: { active: false } })).status, 200);
   assert.equal((await call('/home', { cookie: hidden })).status, 401);
   assert.ok((await home(viewer)).feed.every(row => row.href !== '/crew/4'));
+});
+
+test('Home picks the first card by one rule and lists the other meetups with their Meetups rows', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-01T18:00:00Z') });
+  const { call, admin } = await fixture(t, { operator: true });
+  const viewer = required((await register(call, await invite(call, admin), 'rule-viewer', 'Rule Viewer')).cookie);
+  assert.equal((await call('/me', { method: 'PATCH', cookie: viewer, body: { displayName: 'Rule Viewer', setupStep: 0 } })).status, 200);
+  const home = async (cookie = viewer) => {
+    const { status, data } = await call('/home', { cookie });
+    assert.equal(status, 200);
+    return data;
+  };
+  const plan = async (title: string, start: string, body: Record<string, unknown> = {}, cookie = admin) => {
+    const date = new Date(Date.parse(start) - 8 * 60 * minute).toISOString().slice(0, 10);
+    const { status, data } = await call('/meetups', { method: 'POST', cookie, body: {
+      title, startDate: date, endDate: date, durationMinutes: 60, start, acknowledgeAvailability: true, ...body,
+    } });
+    assert.equal(status, 201);
+    return data.id;
+  };
+  const reply = async (id: number, answer: string, cookie = viewer) => {
+    assert.equal((await call(`/meetups/${id}/rsvp`, { method: 'POST', cookie, body: { proposalVersion: 1, answer } })).status, 204);
+  };
+  const titles = async () => {
+    const data = await home();
+    return [data.featured && [data.featured.meetup.title, data.featured.reason], data.yourMeetups.map(row => row.title)];
+  };
+
+  assert.deepEqual(await titles(), [null, []]);
+
+  const next = await plan('Next week', '2027-01-09T19:00:00Z');
+  const soon = await plan('Soon unanswered', '2027-01-02T00:00:00Z');
+  const tonight = await plan('Tonight', '2027-01-02T03:00:00Z');
+  await reply(tonight, 'yes');
+  assert.deepEqual(await titles(), [['Tonight', 'today'], ['Soon unanswered', 'Next week']]);
+  assert.equal((await home()).featured?.replyNeeded, 2);
+  await reply(tonight, 'maybe');
+  assert.deepEqual((await titles())[0], ['Tonight', 'today']);
+  await reply(tonight, 'no');
+  assert.deepEqual(await titles(), [['Soon unanswered', 'replyNeeded'], ['Next week']]);
+  await reply(soon, 'no');
+  await reply(next, 'maybe');
+  assert.deepEqual(await titles(), [['Next week', 'upNext'], []]);
+  assert.equal((await home()).featured?.meetup.rsvp, 'maybe');
+
+  // The organizer starts with a Yes to their own meetup.
+  const own = await plan('My own plan', '2027-01-01T23:00:00Z', {}, viewer);
+  assert.deepEqual(await titles(), [['My own plan', 'today'], ['Next week']]);
+  assert.equal((await home()).featured?.meetup.organizerId, (await call('/me', { cookie: viewer })).data.id);
+
+  // Each new field is the row Meetups lists.
+  const rows = (await call('/meetups', { cookie: viewer })).data;
+  const shown = await home();
+  assert.deepEqual(shown.featured?.meetup, rows.find(row => row.id === own));
+  assert.deepEqual(shown.yourMeetups, [rows.find(row => row.id === next)]);
+
+  // Installed Android apps read every earlier field.
+  assert.deepEqual(Object.keys(shown).sort(), ['attention', 'awaitingReply', 'comingUp', 'featured', 'feed',
+    'ideasGainingInterest', 'invitation', 'reminders', 'upcoming', 'yourMeetups']);
+  assert.deepEqual(Object.keys(shown.upcoming[0]).sort(), ['confirmed', 'durationMinutes', 'endDate', 'hasVideoCall', 'id',
+    'meetingAddress', 'meetingSpot', 'meetupType', 'planningTimeZone', 'start', 'startDate', 'title']);
+
+  // A member's own arrival is news to everyone but them.
+  const joined = (data: typeof shown) => data.feed.filter(row => row.kind === 'member').map(row => row.title);
+  assert.ok(!joined(shown).includes('Rule Viewer joined the crew'));
+  assert.ok(joined(await home(admin)).includes('Rule Viewer joined the crew'));
+
+  // An unconfirmed proposal counts only until its start.
+  t.mock.timers.setTime(Date.parse('2027-01-01T23:00:00Z'));
+  assert.deepEqual(await titles(), [['Next week', 'upNext'], []]);
+
+  // Once confirmed, a meetup counts while it is under way.
+  const live = await plan('Under way', '2027-01-02T01:00:00Z');
+  assert.equal((await call(`/meetups/${live}/confirm`, { method: 'POST', cookie: admin, body: { proposalVersion: 1 } })).status, 204);
+  await reply(live, 'yes');
+  t.mock.timers.setTime(Date.parse('2027-01-02T01:30:00Z'));
+  assert.deepEqual(await titles(), [['Under way', 'today'], ['Next week']]);
+  t.mock.timers.setTime(Date.parse('2027-01-02T02:00:00Z'));
+  assert.deepEqual(await titles(), [['Next week', 'upNext'], []]);
+
+  // A meetup with no time comes last of all, with whether the member's free time is counted.
+  assert.equal((await call(`/meetups/${next}`, { method: 'DELETE', cookie: admin })).status, 204);
+  const { status, data: untimed } = await call('/meetups', { method: 'POST', cookie: admin, body: {
+    title: 'No time yet', startDate: '2027-01-12', endDate: '2027-01-12', durationMinutes: 60,
+  } });
+  assert.equal(status, 201);
+  const finding = async (counted: boolean) => {
+    const { featured } = await home();
+    assert.deepEqual([featured?.meetup.id, featured?.reason, featured?.meetup.freeTimeCounted], [untimed.id, 'findingTime', counted]);
+    assert.deepEqual(featured?.meetup, (await call('/meetups', { cookie: viewer })).data.find(row => row.id === untimed.id));
+  };
+  await finding(false);
+  assert.equal((await call('/me/availability', { method: 'PUT', cookie: viewer, body: {
+    weekly: [], windows: [{ start: '2027-01-12T18:00:00.000Z', end: '2027-01-12T20:00:00.000Z' }],
+  } })).status, 204);
+  await finding(true);
+
+  // Neither side of a block sees the other's meetups.
+  const block = async (cookie: string, peerId: number, ownerId: number, method: 'PUT' | 'DELETE') => {
+    assert.equal((await call(`/me/blocks/${peerId}`, { method, cookie, body: { ownerId } })).status, 204);
+  };
+  await block(viewer, 1, 2, 'PUT');
+  assert.deepEqual(await titles(), [null, []]);
+  await block(viewer, 1, 2, 'DELETE');
+  assert.deepEqual((await titles())[0], ['No time yet', 'findingTime']);
+  await block(admin, 2, 1, 'PUT');
+  assert.deepEqual(await titles(), [null, []]);
+});
+
+test('Home takes a series by its next date even when a later one already has a meetup', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-01T18:00:00Z') });
+  const { call, admin } = await fixture(t, { operator: true });
+  const viewer = required((await register(call, await invite(call, admin), 'later-viewer', 'Later Viewer')).cookie);
+  const { status, data: created } = await call('/meetups', { method: 'POST', cookie: admin, body: {
+    title: 'Weekly walk', startDate: '2027-01-01', endDate: '2027-01-01', durationMinutes: 60,
+    start: '2027-01-01T20:00:00.000Z', recurrence: { key: 'home-later', acknowledgeDst: true },
+  } });
+  assert.equal(status, 201);
+  const seriesId = required((await call('/home', { cookie: viewer })).data.featured?.meetup.seriesId);
+  assert.equal(typeof created.id, 'number');
+  assert.equal((await call(`/meetups/series/${seriesId}/dates/2`, { method: 'POST', cookie: viewer, body: {
+    start: '2027-01-15T20:00:00.000Z', proposalVersion: 1, durationMinutes: 60,
+  } })).status, 200);
+  t.mock.timers.setTime(Date.parse('2027-01-02T18:00:00Z'));
+  const home = (await call('/home', { cookie: viewer })).data;
+  assert.equal(home.featured?.meetup.id, null);
+  assert.equal(home.featured?.meetup.proposedStart, '2027-01-08T20:00:00.000Z');
+  assert.deepEqual(home.yourMeetups, []);
+});
+
+test('Home counts a recurring meetup once, and offers a date that has no meetup yet', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-01T18:00:00Z') });
+  const { call, admin } = await fixture(t, { operator: true });
+  const viewer = required((await register(call, await invite(call, admin), 'series-viewer', 'Series Viewer')).cookie);
+  const home = async () => (await call('/home', { cookie: viewer })).data;
+  const { status, data: created } = await call('/meetups', { method: 'POST', cookie: admin, body: {
+    title: 'Weekly walk', startDate: '2027-01-01', endDate: '2027-01-01', durationMinutes: 60,
+    start: '2027-01-01T20:00:00.000Z', recurrence: { key: 'home-weekly', acknowledgeDst: true },
+  } });
+  assert.equal(status, 201);
+  const first = await home();
+  assert.equal(first.featured?.meetup.id, created.id);
+  assert.equal(first.featured?.reason, 'replyNeeded');
+  assert.deepEqual(first.yourMeetups, []);
+  assert.equal((await call(`/meetups/${created.id}/confirm`, { method: 'POST', cookie: admin,
+    body: { proposalVersion: 1 } })).status, 204);
+
+  // The member missed the date under way, so the next one is a week out and has no meetup yet.
+  t.mock.timers.setTime(Date.parse('2027-01-01T20:30:00Z'));
+  const projected = required((await home()).featured);
+  assert.equal(projected.meetup.id, null);
+  assert.equal(projected.meetup.proposedStart, '2027-01-08T20:00:00.000Z');
+  const seriesId = required(projected.meetup.seriesId);
+  const dates = (await call(`/meetups/series/${seriesId}/dates`, { cookie: viewer })).data;
+  assert.deepEqual(projected.meetup, dates[0]);
+  // The series still counts once.
+  assert.deepEqual((await home()).yourMeetups, []);
 });
 
 test('Home turns full announcements into plain-text excerpts and keeps the latest 30 rows within 30 days', async t => {
@@ -1964,8 +2174,9 @@ test('Home lists all visible upcoming meetups alongside the personal hero', asyn
   assert.deepEqual(data.comingUp.map(row => row.confirmed), [0, 0, 1, 0, 0, 0]);
   assert.deepEqual(data.comingUp.find(row => row.id === undated), {
     id: undated, title: 'Time TBD', start: null, durationMinutes: 60, confirmed: 0, startDate: tomorrow, endDate: tomorrow,
-    meetingSpot: null, meetingAddress: null, meetupType: 'inPerson', hasVideoCall: 0,
+    planningTimeZone: 'America/Los_Angeles', meetingSpot: null, meetingAddress: null, meetupType: 'inPerson', hasVideoCall: 0,
   });
+  assert.ok(data.upcoming.every(row => typeof row.planningTimeZone === 'string' && row.planningTimeZone.length > 0));
   assert.deepEqual(data.awaitingReply?.map(row => row.id), [noAnswer]);
 
   const revisedDb = await openDatabase(path);
@@ -7060,6 +7271,123 @@ test('upgrading a meetup management preview preserves editing provenance and the
   }
 });
 
+test('freeTimeCounted tells only the viewer whether their free time is in the responded count', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-31T18:00:00.000Z') });
+  const { call, admin } = await fixture(t);
+  const join = async (username: string) => (await register(call, await invite(call, admin), username)).cookie;
+  const weekly = await join('counted-weekly');
+  const dated = await join('counted-dated');
+  const excepted = await join('counted-excepted');
+  const outside = await join('counted-outside');
+  const empty = await join('counted-empty');
+  const create = async (title: string, date: string, start?: string) => required((await call('/meetups', {
+    method: 'POST', cookie: admin, body: { title, startDate: date, endDate: date, durationMinutes: 60, ...(start && { start }) },
+  })).data).id;
+  // Monday, November 2 and Monday, November 9 in the legacy Pacific zone.
+  const save = async (cookie: Session, windows: readonly UtcWindow[], rules: object[] = []) => assert.equal(
+    (await call('/me/availability', { method: 'PUT', cookie, body: { windows, weekly: rules } })).status, 204);
+  const monday = { start: '2026-11-02T18:00:00.000Z', end: '2026-11-02T20:00:00.000Z' };
+  const rule = { days: [1], start: '10:00', end: '12:00', exceptions: [] };
+  await save(weekly, [], [{ ...rule, exceptions: [{ date: '2026-11-09', start: null, end: null }] }]);
+  await save(dated, [monday]);
+  await save(excepted, [monday]);
+  assert.equal((await call('/me/availability-exceptions', { method: 'POST', cookie: excepted, body: monday })).status, 201);
+  await save(outside, [{ start: '2026-11-04T18:00:00.000Z', end: '2026-11-04T20:00:00.000Z' }]);
+  await save(admin, [{ start: '2026-11-09T18:00:00.000Z', end: '2026-11-09T20:00:00.000Z' }]);
+  const first = await create('First Monday', '2026-11-02');
+  const second = await create('Second Monday', '2026-11-09');
+  const timed = await create('Already timed', '2026-11-09', '2026-11-09T18:00:00.000Z');
+
+  const viewers = { admin, weekly, dated, excepted, outside, empty };
+  const expected = {
+    [first]: { admin: false, weekly: true, dated: true, excepted: false, outside: false, empty: false },
+    [second]: { admin: true, weekly: false, dated: false, excepted: false, outside: false, empty: false },
+  };
+  for (const meetupId of [first, second]) {
+    let counted = 0;
+    for (const [name, cookie] of Object.entries(viewers)) {
+      const want = expected[meetupId][name as keyof typeof viewers];
+      const listed = required((await call('/meetups', { cookie })).data.find(row => row.id === meetupId));
+      const detail = (await call(`/meetups/${meetupId}`, { cookie })).data;
+      assert.equal(listed.freeTimeCounted, want, `${name} list ${meetupId}`);
+      assert.equal(detail.freeTimeCounted, want, `${name} detail ${meetupId}`);
+      // Another member's free time never appears on a list row.
+      assert.equal('responded' in listed, false);
+      if (want) counted++;
+    }
+    assert.equal((await call(`/meetups/${meetupId}`, { cookie: admin })).data.responded, counted);
+  }
+  assert.equal('freeTimeCounted' in required((await call('/meetups', { cookie: admin })).data.find(row => row.id === timed)), false);
+  assert.equal('freeTimeCounted' in (await call(`/meetups/${timed}`, { cookie: admin })).data, false);
+});
+
+test('freeTimeCounted covers every planned date, home time zones, and a clock-change day', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-31T18:00:00.000Z') });
+  const { call, admin } = await fixture(t);
+  const join = async (username: string, homeTimeZone?: string) => (await call('/auth/register', { method: 'POST', body: {
+    token: await invite(call, admin), username, password: peerPassword, termsVersion, ...(homeTimeZone && { homeTimeZone }),
+  } })).cookie;
+  const save = async (cookie: Session, windows: readonly UtcWindow[], rules: object[] = []) => assert.equal(
+    (await call('/me/availability', { method: 'PUT', cookie, body: { windows, weekly: rules } })).status, 204);
+  const rule = (day: number, start: string, end: string) => [{ days: [day], start, end, exceptions: [] }];
+  const create = async (title: string, startDate: string, endDate = startDate) => required((await call('/meetups', {
+    method: 'POST', cookie: admin, body: { title, startDate, endDate, durationMinutes: 60 },
+  })).data).id;
+  const counted = async (cookie: Session, meetupId: number) => {
+    const listed = required((await call('/meetups', { cookie })).data.find(row => row.id === meetupId));
+    assert.equal((await call(`/meetups/${meetupId}`, { cookie })).data.freeTimeCounted, listed.freeTimeCounted);
+    return listed.freeTimeCounted;
+  };
+
+  const midRange = await join('range-middle');
+  const afterRange = await join('range-after');
+  await save(midRange, [{ start: '2026-11-04T18:00:00.000Z', end: '2026-11-04T20:00:00.000Z' }]);
+  await save(afterRange, [{ start: '2026-11-07T18:00:00.000Z', end: '2026-11-07T20:00:00.000Z' }]);
+  const range = await create('Weekdays', '2026-11-02', '2026-11-06');
+  assert.equal(await counted(midRange, range), true);
+  assert.equal(await counted(afterRange, range), false);
+
+  // Meetups are planned in Pacific time; these weekly hours are Tokyo's.
+  const tokyoInside = await join('tokyo-inside', 'Asia/Tokyo');
+  const tokyoOutside = await join('tokyo-outside', 'Asia/Tokyo');
+  await save(tokyoInside, [], rule(2, '03:00', '05:00')); // Monday in Los Angeles
+  await save(tokyoOutside, [], rule(1, '10:00', '12:00')); // Sunday in Los Angeles
+  const monday = await create('One Monday', '2026-11-09');
+  assert.equal(await counted(tokyoInside, monday), true);
+  assert.equal(await counted(tokyoOutside, monday), false);
+
+  // Clocks fall back on Sunday, November 1, so that date lasts 25 hours and ends at 08:00 UTC.
+  const lastHour = await join('change-last-hour');
+  const nextDay = await join('change-next-day');
+  const weeklyLate = await join('change-weekly');
+  await save(lastHour, [{ start: '2026-11-02T07:00:00.000Z', end: '2026-11-02T08:00:00.000Z' }]);
+  await save(nextDay, [{ start: '2026-11-02T08:00:00.000Z', end: '2026-11-02T09:00:00.000Z' }]);
+  await save(weeklyLate, [], rule(0, '23:00', '23:45'));
+  const changeDay = await create('Clock change', '2026-11-01');
+  assert.equal(await counted(lastHour, changeDay), true);
+  assert.equal(await counted(nextDay, changeDay), false);
+  assert.equal(await counted(weeklyLate, changeDay), true);
+  // Monday morning in Tokyo is still Sunday the 1st in Los Angeles.
+  assert.equal(await counted(tokyoOutside, changeDay), true);
+  assert.equal((await call(`/meetups/${changeDay}`, { cookie: admin })).data.responded, 3);
+});
+
+test('the meetup list says whether a confirmed time awaiting a reply fits saved free time', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-31T18:00:00.000Z') });
+  const { call, admin } = await fixture(t);
+  const invitee = (await register(call, await invite(call, admin), 'confirmed-fit')).cookie;
+  const start = '2026-11-01T19:00:00.000Z';
+  const windows = [{ start, end: '2026-11-01T21:00:00.000Z' }];
+  for (const cookie of [admin, invitee]) {
+    assert.equal((await call('/me/availability', { method: 'PUT', cookie, body: { windows, weekly: [] } })).status, 204);
+  }
+  const event = await call('/meetups', { method: 'POST', cookie: admin,
+    body: { title: 'Settled time', startDate: '2026-11-01', endDate: '2026-11-01', durationMinutes: 60, start },
+  });
+  assert.equal((await call(`/meetups/${event.data.id}/confirm`, { method: 'POST', cookie: admin, body: { proposalVersion: 1 } })).status, 204);
+  assert.equal(required((await call('/meetups', { cookie: invitee })).data.find(row => row.id === event.data.id)).proposalFitsSchedule, true);
+});
+
 test('nearby meetup suggestions rank distinct Pacific days and only show aggregates to the organizer', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-29T05:00:00.000Z') });
   const { call, admin } = await fixture(t);
@@ -7092,6 +7420,49 @@ test('nearby meetup suggestions rank distinct Pacific days and only show aggrega
     { ...window('2026-11-04', '19', '20'), count: 2, includesMe: true },
     { ...window('2026-10-30', '19', '20'), count: 1, includesMe: true },
   ] });
+});
+
+test('time options say whether the organizer has any saved free time, and nothing about anyone else', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-01T08:30:00.000Z') });
+  const { call, admin } = await fixture(t);
+  const peer = (await register(call, await invite(call, admin), 'free-time-flag-peer')).cookie;
+  const window = (date: string) => ({ start: `${date}T20:00:00.000Z`, end: `${date}T22:00:00.000Z` });
+  const draft = { startDate: '2026-11-04', endDate: '2026-11-04', durationMinutes: 60, planningTimeZone: legacyTimeZone };
+  const save = (cookie: string | undefined, windows: object[]) => call('/me/availability', { method: 'PUT', cookie, body: { windows, weekly: [] } });
+  const hasFreeTime = async () => {
+    const response = await call('/meetups/time-options', { method: 'POST', cookie: admin, body: draft });
+    assert.equal(response.status, 200);
+    return (response.data as { hasFreeTime: boolean; suggestions: unknown[] });
+  };
+  assert.equal((await save(peer, [window('2026-11-04')])).status, 204);
+  assert.equal((await hasFreeTime()).hasFreeTime, false);
+
+  assert.equal((await save(admin, [window('2026-11-12')])).status, 204);
+  assert.deepEqual(await hasFreeTime().then(({ hasFreeTime, suggestions }) => ({ hasFreeTime, suggestions })),
+    { hasFreeTime: true, suggestions: [] });
+
+  assert.equal((await save(admin, [window('2026-10-30')])).status, 204);
+  assert.equal((await hasFreeTime()).hasFreeTime, false);
+
+  assert.equal((await save(admin, [window('2026-11-12')])).status, 204);
+  assert.equal((await call('/me/availability-exceptions', { method: 'POST', cookie: admin, body: window('2026-11-12') })).status, 201);
+  assert.equal((await hasFreeTime()).hasFreeTime, false);
+
+  assert.equal((await call('/me/availability', { method: 'PUT', cookie: admin,
+    body: { windows: [], weekly: [{ days: [1], start: '09:00', end: '10:00', exceptions: [] }] } })).status, 204);
+  assert.equal((await hasFreeTime()).hasFreeTime, true);
+  const created = await call('/meetups', { method: 'POST', cookie: admin, body: { ...draft, title: 'Flag check',
+    meetupType: 'inPerson', start: '2026-11-04T20:00:00.000Z', acknowledgeAvailability: true } });
+  assert.equal(created.status, 201);
+  const reschedule = async () => {
+    const response = await call(`/meetups/${(created.data as { id: number }).id}/time-options`,
+      { method: 'POST', cookie: admin, body: { ...draft, proposalVersion: 1 } });
+    assert.equal(response.status, 200);
+    return (response.data as { hasFreeTime: boolean }).hasFreeTime;
+  };
+  assert.equal(await reschedule(), true);
+  assert.equal((await save(admin, [])).status, 204);
+  assert.equal(await reschedule(), false);
 });
 
 test('nearby suggestions follow a draft schedule and can be used to create and reschedule a meetup', async t => {
@@ -8911,6 +9282,27 @@ test('chat shares a meetup by reference and preserves attachment identity across
   assert.deepEqual((await call(target, { cookie: admin })).data, [removed.data, {
     ...reply.data, replyTo: { id: sent.data.id, deleted: true },
   }]);
+});
+
+test('deleting a reply or a poll keeps its group break without exposing what was deleted', async t => {
+  const { call, admin } = await fixture(t);
+  const path = '/chat/crew/messages';
+  const post = (body: object) => call(path, { method: 'POST', cookie: admin, body });
+  const plain = await post({ body: 'Plain words', clientId: 'plain' });
+  const reply = await post({ body: 'A private answer', replyToId: plain.data.id, clientId: 'reply' });
+  const poll = await post({ body: 'A secret question?', pollOptions: ['Yes', 'No'], clientId: 'poll' });
+  assert.ok(!('startsGroup' in reply.data) && !('startsGroup' in poll.data));
+
+  for (const { data } of [plain, reply, poll]) {
+    const removed = await call(`${path}/${data.id}`, { method: 'DELETE', cookie: admin });
+    assert.equal(removed.status, 200);
+    assert.equal(removed.data.startsGroup, data.id === plain.data.id ? undefined : true);
+  }
+  const history = (await call(path, { cookie: admin })).data;
+  const rows = history.filter(row => [plain, reply, poll].some(sent => sent.data.id === row.id)) as (typeof reply.data)[];
+  assert.deepEqual(rows.map(row => [row.startsGroup, row.body, row.replyTo, row.poll]),
+    [[undefined, '', undefined, undefined], [true, '', undefined, undefined], [true, '', undefined, undefined]]);
+  assert.doesNotMatch(JSON.stringify(history), /Plain words|A private answer|A secret question|original_body_hash|isPoll/);
 });
 
 test('chat shares meetup photos by reference and retains report evidence after source removal', async t => {

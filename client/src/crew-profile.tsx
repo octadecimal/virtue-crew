@@ -5,11 +5,10 @@ import { requireJson, useAction, useResource } from './api';
 import type { ApiRequest } from './api';
 import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
 import { RemindToConnect } from './connection-reminders';
-import { sobrietyDuration } from './time';
+import { shortDate, sobrietyDuration } from './time';
 import { Avatar, Button, ConfirmAction, Feedback, Loading, RequestError, SaveToast, Setting, type useSaveToast } from './ui';
 
 const contactLabels = [['phone', 'phone number'], ['email', 'email address']] as const;
-const sobrietyDateFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', dateStyle: 'long' });
 type ContactGrants = Partial<Record<typeof contactLabels[number][0], boolean>>;
 type CrewProfile = CrewMember & { contactSharing?: ContactGrants };
 type CrewProfileDetailsProps = Pick<AppContext, 'showSaveSuccess'> & {
@@ -33,29 +32,28 @@ export function useCrewProfile(id: string | number | undefined, api: ApiRequest,
   return resource;
 }
 
-export function CrewContact({ person, directory }: { person: CrewMember; directory?: boolean }) {
-  const linkClass = directory ? 'crew-contact-link' : 'crew-profile-contact-link';
-  const availability = person.availableToChat && (
-    <div className={directory ? 'crew-member-availability' : 'mt-2 text-xs text-success/85'}>
-      <span className="dot" aria-hidden="true" />Available to call
-    </div>
-  );
+export const phoneHref = (phone: string) => `tel:+1${phone.replace(/-/g, '')}`;
+
+function CrewContact({ person }: { person: CrewMember }) {
   return (
     <>
-      {directory && availability}
       {person.phone && (
-        <a className={linkClass} href={`tel:+1${person.phone.replace(/-/g, '')}`}>
+        <a className="crew-profile-contact-link" href={phoneHref(person.phone)}>
           <Phone className="shrink-0 text-muted" size={14} aria-hidden="true" />
-          <span>{!directory && <span className="crew-profile-contact-label">Phone</span>}{person.phone}</span>
+          <span><span className="crew-profile-contact-label">Phone</span>{person.phone}</span>
         </a>
       )}
       {person.email && (
-        <a className={linkClass} href={`mailto:${encodeURIComponent(person.email).replace('%40', '@')}`}>
+        <a className="crew-profile-contact-link" href={`mailto:${encodeURIComponent(person.email).replace('%40', '@')}`}>
           <Mail className="shrink-0 text-muted" size={14} aria-hidden="true" />
-          <span>{!directory && <span className="crew-profile-contact-label">Email</span>}{person.email}</span>
+          <span><span className="crew-profile-contact-label">Email</span>{person.email}</span>
         </a>
       )}
-      {!directory && availability}
+      {person.availableToChat && (
+        <div className="mt-2 text-sm text-success/85">
+          <span className="dot" aria-hidden="true" />Available to call
+        </div>
+      )}
     </>
   );
 }
@@ -89,7 +87,7 @@ export function CrewProfileDetails({ person, heading: Heading = 'h2', api, viewe
 
 function SobrietyCard({ date }: { date: string }) {
   const units = sobrietyDuration(date);
-  const sinceDate = <>Sober since <time dateTime={date}>{sobrietyDateFormat.format(new Date(date))}</time></>;
+  const sinceDate = <>Sober since <time dateTime={date}>{shortDate(date)}</time></>;
   if (!units.length) return <p className="text-center">{sinceDate}</p>;
 
   return (
@@ -97,7 +95,7 @@ function SobrietyCard({ date }: { date: string }) {
       <ul className="my-3 grid auto-cols-fr grid-flow-col divide-x divide-border text-center">
         {units.map(([unit, value]) => (
           <li key={unit}>
-            <span className="block text-[34px] font-semibold leading-none tabular-nums">{value}</span>
+            <span className="sobriety-count block text-[34px] font-semibold leading-none tabular-nums">{value}</span>
             <span className="mt-1 block text-xs text-muted">{unit}{value === 1 ? '' : 's'}</span>
           </li>
         ))}

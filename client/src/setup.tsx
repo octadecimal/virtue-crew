@@ -1,5 +1,5 @@
 import { useHookstate } from '@hookstate/core';
-import { Calendar, CalendarDays, Clock, MapPin, Repeat, UserRound } from 'lucide-react';
+import { Clock, MapPin, UserRound } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
@@ -7,14 +7,15 @@ import { requireJson, useAction, useResource } from './api';
 import type { AppContext, Member } from './app-types';
 import { crewCode, crewWelcome, StepContent, type StepCopy } from './crew-information';
 import { FreeTimeEditor, type Availability } from './free-time';
-import { notificationSummary, NotificationSettings, useNotifications } from './notifications';
+import { notificationStepHasGuidance, SetupNotifications, useNotifications } from './notifications';
 import { MeetupAreas, profileChanges, profileForm, ProfilePhotoPicker, ProfileTimeZone, SharingFields, type ProfileChanges } from './profile';
 import { photoPrefix } from './profile-photo.ts';
+import { setupStepIds, shownSetupStep } from './setup-steps.ts';
 import { rememberTimeZoneChoice } from './time-zone-prompt';
 import { Brand, Button, Feedback, Field, Loading, RequestError } from './ui';
 
 const notificationsStepId = 8;
-type Step = StepCopy & { id: number | 'crewCode'; followUp?: string };
+type Step = StepCopy & { id: (typeof setupStepIds)[number]; followUp?: string };
 
 const steps: Step[] = [
   { id: 1, ...crewWelcome },
@@ -25,29 +26,10 @@ const steps: Step[] = [
     summary: 'You can change your display name anytime in your Profile Settings.',
   },
   {
-    id: 3,
-    title: 'How your free time works',
-    summary: 'Your exact hours stay private. We use them to suggest meetup times, and you choose whether to go.',
-    followUp: 'On the next screen, you can add your free time or skip it for now. You can add or change your hours anytime in My Free Time.',
-    featuresTitle: 'Two ways to add free time',
-    featuresTitleIcon: CalendarDays,
-    features: [
-      {
-        title: 'Every week',
-        Icon: Repeat,
-        description: 'Free every Tuesday evening? Enter your hours once, and they’ll repeat every Tuesday.',
-      },
-      {
-        title: 'Just one day',
-        Icon: Calendar,
-        description: 'Free this Saturday afternoon? Add it for that day only.',
-      },
-    ],
-  },
-  {
     id: 4,
-    title: 'Add your free time',
-    summary: 'Your exact hours stay private. You can update your availability anytime in My Free Time.',
+    title: 'When are you usually free?',
+    summary: 'We use this to suggest meetup times that suit the most people. Your exact hours stay private, and you always choose whether to go.',
+    followUp: 'You can add or change your hours anytime in Free Time.',
   },
   {
     id: 5,
@@ -64,7 +46,11 @@ const steps: Step[] = [
     title: 'Tell the crew a little about you',
     summary: 'Only crew members can see your bio. You can leave this blank for now. You can add or edit your bio anytime in your Profile Settings.',
   },
-  { id: notificationsStepId, title: 'Notifications', summary: notificationSummary },
+  {
+    id: notificationsStepId,
+    title: 'Hear about what matters',
+    summary: 'Turn on the essentials for this device. Everything else stays off.',
+  },
 ];
 
 const setupFormId = 'setup-step-form';
@@ -79,11 +65,8 @@ export function SetupWizard() {
   const { member, setMember, api, crew, showSaveSuccess } = useOutletContext<AppContext>();
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const [stepIndex, setStepIndex] = useState(() => {
-    if (member.setupOnNextOpen || !member.setupStep) return 0;
-    const resumeId = member.setupAtCrewCode ? 'crewCode' : member.setupStep;
-    return steps.findIndex(({ id }) => id === resumeId);
-  });
+  const [stepIndex, setStepIndex] = useState(() =>
+    member.setupOnNextOpen ? 0 : shownSetupStep(member.setupStep, member.setupAtCrewCode));
   const save = useAction();
   const shell = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -150,7 +133,7 @@ export function SetupWizard() {
         <div className="flex items-center justify-between gap-2">
           <Brand />
           {closeDisabled ? <Button variant="setup-close" disabled>Close setup</Button> : (
-            <Link to="/profile" state={params.has('next') ? { setupSearch: params.toString() } : undefined}
+            <Link to="/profile#about" state={params.has('next') ? { setupSearch: params.toString() } : undefined}
               className="button setup-close">Close setup</Link>
           )}
         </div>
@@ -183,7 +166,10 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
   const photoAction = useAction();
   const [draftPhoto, setDraftPhoto] = useState<string | null>();
   const [skipping, setSkipping] = useState(false);
+  const [notificationsCustomized, setNotificationsCustomized] = useState(false);
   const pending = save.pending || photoAction.pending || notifications.action.pending || notifications.timingSaving;
+  const finishAsSkip = step === notificationsStepId && !notificationsCustomized &&
+    !notifications.categories.length && !notificationStepHasGuidance(notifications);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -205,9 +191,9 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
     <>
       <main className="setup-wizard" aria-labelledby="setup-title" tabIndex={0}>
         <StepContent data={data} cards />
-        {followUp && <p className="subtitle mt-4">{followUp}</p>}
+        {followUp && <p className="subtitle mb-5">{followUp}</p>}
         {finished && <p className="mb-4 text-sm text-muted">
-          Questions? {pending ? 'Help & FAQ' : <Link to="/help" className="text-link">Help & FAQ</Link>} is always in Profile → Account.
+          Questions? {pending ? 'Help & FAQ' : <Link to="/help" className="text-link">Help & FAQ</Link>} is always in your Profile.
           If you open it now, use your browser or device’s Back button to return.
         </p>}
         {step === 4 ? (
@@ -242,7 +228,7 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
                       value={form.aboutMe.get()} disabled={pending} onChange={(event) => form.aboutMe.set(event.target.value)} />
                     <ProfilePhotoPicker displayName={member.displayName} savedPhoto={member.photoUrl}
                       draftPhoto={draftPhoto} setDraftPhoto={setDraftPhoto} photoAction={photoAction} disabled={pending}>
-                      <p className="mt-2 text-xs text-muted">
+                      <p className="mt-2 text-sm text-muted">
                         A photo helps the crew put a face to your name and makes introductions feel more personal. It’s encouraged and completely optional.
                         If you don’t have a photo, we’ll show your initials. You can add or change your photo anytime in your Profile Settings.
                       </p>
@@ -255,7 +241,8 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
                 </section>
               </>
             )}
-            {step === notificationsStepId && <NotificationSettings notifications={notifications} disabled={save.pending || photoAction.pending} />}
+            {step === notificationsStepId && <SetupNotifications notifications={notifications} disabled={save.pending || photoAction.pending}
+              customized={notificationsCustomized} onCustomize={() => setNotificationsCustomized(true)} />}
           </form>
         )}
       </main>
@@ -268,9 +255,9 @@ function SetupStep({ data, member, crew, api, save, advance, back, finished, not
               onClick={() => {
                 setSkipping(true);
                 void save.run(() => advance({}, step === 4 ? true : undefined)).finally(() => setSkipping(false));
-              }}>Skip for now</Button>}
+              }}>Skip for Now</Button>}
             <Button type="submit" form={setupFormId} pending={save.pending && !skipping} disabled={pending || (step === 4 && !availability.data)}>
-              {finished ? 'Finish setup' : 'Continue'}
+              {finished ? (finishAsSkip ? 'Skip for Now' : 'Finish Setup') : 'Continue'}
             </Button>
           </div>
         </div>

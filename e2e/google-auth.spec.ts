@@ -22,6 +22,9 @@ function encode(value: object) {
   return Buffer.from(JSON.stringify(value)).toString('base64url');
 }
 
+// Clears accepted terms in the running test app, so a member meets the terms screen again.
+let clearAcceptedTerms: (memberId: number) => Promise<unknown>;
+
 const test = base.extend<{ origin: string; rootAccount: boolean }>({
   rootAccount: [false, { option: true }],
   origin: async ({ page, rootAccount }, use) => {
@@ -45,6 +48,7 @@ const test = base.extend<{ origin: string; rootAccount: boolean }>({
           "INSERT INTO members(username, password_hash, display_name, is_admin, notification_prompt_at) VALUES ('e2e-google', ?, 'Google test admin', 1, ?)",
           [hash, Date.now()],
         ));
+      clearAcceptedTerms = id => db.run(sql => sql.query('UPDATE members SET accepted_terms_version = NULL WHERE id = ?', [id]));
       await app.listen(0, '127.0.0.1');
       await page.exposeFunction('fixtureGoogleCredential', (nonce: string, sub: string) => {
         const iat = Math.floor(Date.now() / 1000);
@@ -103,7 +107,8 @@ async function expectChallenge(page: Page, response: Response, intent: object) {
   return button;
 }
 
-test('Google invitation requires terms and account deletion requires a new Google proof', async ({ page, request, origin }) => {
+for (const from of ['Profile', 'the terms screen'] as const) {
+test(`Google invitation requires terms and account deletion from ${from} requires a new Google proof`, async ({ page, request, origin }) => {
   await expect(await request.post(origin + '/api/auth/login', { data: { username: 'e2e-google', password } })).toBeOK();
   const admin = await (await request.get(origin + '/api/me')).json();
   await expect(await request.post(origin + '/api/auth/terms', { data: { version: termsVersion, memberId: admin.id } })).toBeOK();
@@ -123,9 +128,10 @@ test('Google invitation requires terms and account deletion requires a new Googl
   const member = await (await page.request.get(origin + '/api/me')).json();
   expect(member).toMatchObject({ acceptedTermsVersion: termsVersion, hasPassword: false, googleLinked: true });
 
+  if (from === 'the terms screen') await clearAcceptedTerms(member.id);
   await page.goto(origin + '/profile#account');
   const deleteChallenge = responseFor(page, '/auth/google/challenge');
-  await page.getByRole('button', { name: 'Delete my account', exact: true }).click();
+  await page.getByRole('button', { name: from === 'Profile' ? 'Delete my account' : 'delete your account', exact: true }).click();
   const dialog = page.getByRole('alertdialog');
   const confirm = dialog.getByRole('button', { name: 'Delete my account', exact: true });
   await expect(dialog.getByLabel('Your current password')).toHaveCount(0);
@@ -139,6 +145,7 @@ test('Google invitation requires terms and account deletion requires a new Googl
   await expect(page).toHaveURL(origin + '/login');
   expect((await page.request.get(origin + '/api/me')).status()).toBe(401);
 });
+}
 
 test('Google linking ignores a mismatched callback state and waits for explicit confirmation', async ({ page, origin }) => {
   await expect(await page.request.post(origin + '/api/auth/login', { data: { username: 'e2e-google', password } })).toBeOK();
@@ -169,7 +176,8 @@ test('Google linking ignores a mismatched callback state and waits for explicit 
   });
 
   const loginChallenge = responseFor(page, '/auth/google/challenge');
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await page.goto(origin + '/profile');
+  await page.getByRole('button', { name: 'Sign Out', exact: true }).click();
   await expect(page).toHaveURL(origin + '/login');
   await expectChallenge(page, await loginChallenge, { action: 'login' });
   const login = responseFor(page, '/auth/google/login');
@@ -198,7 +206,8 @@ test.describe('operator account', () => {
     await expect(page.getByText(/Google is connected\. You can also sign in with your username and password/)).toBeVisible();
 
     const loginChallenge = responseFor(page, '/auth/google/challenge');
-    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await page.goto(origin + '/profile');
+    await page.getByRole('button', { name: 'Sign Out', exact: true }).click();
     await expect(page).toHaveURL(origin + '/login');
     await expectChallenge(page, await loginChallenge, { action: 'login' });
     const login = responseFor(page, '/auth/google/login');

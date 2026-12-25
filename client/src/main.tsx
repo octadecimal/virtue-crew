@@ -1,27 +1,29 @@
 import { useHookstate } from '@hookstate/core';
 import { currentTermsVersion } from '../../server/src/terms-version';
 import { App as AndroidApp } from '@capacitor/app';
-import { CalendarDays, ChevronRight, Clock, MessageCircle, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
+import { CalendarDays, ChevronRight, Clock, House, MessageCircle, UsersRound } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useOutletContext, useParams } from 'react-router-dom';
+import { createBrowserRouter, Link, Navigate, NavLink, Outlet, Route, RouterProvider, Routes, useLocation, useMatch, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { Admin } from './admin';
 import { request, requestError, useAction, useResource } from './api';
 import type { RequestOptions } from './api';
 import type { AppContext, CrewMember as CrewPerson, Member } from './app-types';
 import { LinkLanding, SignIn } from './auth';
 import { BetaNotice } from './beta-notice';
-import { HeaderChangelog, ReleaseUpdate } from './changelog';
+import { ReleaseUpdate } from './changelog';
 import { Chat, ChatConversation, unreadLabel, useChatConnection } from './chat';
 import { MyReminders, myRemindersPath } from './connection-reminders';
 import { crewCode, crewOpenSource, crewWelcome, StepContent } from './crew-information';
-import { CrewContact, CrewProfileActions, CrewProfileDetails, useCrewProfile } from './crew-profile';
+import { CrewDirectory } from './crew-directory';
+import { CrewProfileActions, CrewProfileDetails, useCrewProfile } from './crew-profile';
 import { FreeTime } from './free-time';
 import { Help } from './help';
 import { Home } from './home';
 import { Expenses } from './expenses';
 import { MemberReminder } from './member-reminder';
 import { Meetup, Meetups, NewMeetup } from './meetups';
+import type { MeetupDrafts } from './meetup-plan';
 import { NewSpontaneous, Spontaneous } from './spontaneous';
 import { ActivityIdeaDetail, ActivityIdeas, SuggestActivity } from './activity-ideas';
 import { isAndroid, nativeResume, openExternalAnchor } from './native';
@@ -43,13 +45,13 @@ import { Avatar, Brand, Button, Feedback, Intro, Loading, RequestError, SaveToas
 import './styles.css';
 
 const navigation = [
+  { section: 'home', path: '/', label: 'Home', Icon: House },
   { section: 'meetups', path: '/meetups', label: 'Meetups', Icon: CalendarDays },
   { section: 'chat', path: '/chat', label: 'Chat', Icon: MessageCircle },
   { section: 'crew', path: '/crew', label: 'Crew', Icon: UsersRound },
-  { section: 'free-time', path: '/free-time', label: 'My Free Time', Icon: Clock },
-  { section: 'profile', path: '/profile', label: 'Profile', Icon: UserRound },
-  { section: 'admin', path: '/admin/invites', label: 'Admin', Icon: ShieldCheck, adminOnly: true },
+  { section: 'free-time', path: '/free-time', label: 'Free Time', Icon: Clock },
 ];
+const widePages = ['', '/meetups', '/meetups/ideas', '/crew', '/crew/my-reminders'];
 
 function App() {
   const { search, hash } = useLocation();
@@ -242,8 +244,14 @@ function TermsPrompt({ member, setMember }: Pick<AppContext, 'member' | 'setMemb
   const state = { termsReturn: pathname + search + hash };
   return <main className="auth-page">
     <Brand />
-    <Intro title="Terms of service" summary="To help meet app-store requirements, please accept our Terms of Service before continuing." />
-    <p className="text-sm text-muted">Read the <Link className="text-link" to="/terms" state={state}>Terms of service</Link> and <Link className="text-link" to="/privacy" state={state}>Privacy policy</Link>.</p>
+    <Intro title="Before you continue" summary="Please read our terms and privacy policy. They explain how the crew works and how we look after your information." />
+    <ul className="divide-y divide-border rounded-xl border border-border bg-card px-4">
+      {[['/terms', 'Terms of Service'], ['/privacy', 'Privacy Policy']].map(([path, label]) => <li key={path}>
+        <Link className="flex min-h-14 items-center justify-between gap-3 font-semibold" to={path} state={state}>
+          {label}<ChevronRight size={18} className="shrink-0 text-muted" aria-hidden="true" />
+        </Link>
+      </li>)}
+    </ul>
     <div className="mt-4 grid gap-3">
       <Button pending={action.pending} disabled={pending} onClick={() => action.run(async () => {
         const controller = new AbortController();
@@ -253,29 +261,43 @@ function TermsPrompt({ member, setMember }: Pick<AppContext, 'member' | 'setMemb
         if (controller.signal.aborted) return;
         if (!updated || updated.id !== member.id) throw new Error('Your signed-in account changed. Reload and try again.');
         setMember({ ...updated, setupOnNextOpen: member.setupOnNextOpen }, { signedIn: true });
-      })}>Agree and continue</Button>
+      })}>Agree and Continue</Button>
       <Button variant="quiet" pending={logout.pending} disabled={pending} onClick={() => logout.run(async () => {
         await request('/auth/logout', { method: 'POST' }).catch((error) => {
           if (error.status !== 401) throw error;
         });
         await clearDeviceNotifications().catch(() => {});
         setMember(null);
-      })}>Sign out</Button>
-      <DeleteAccount member={member} action={deletion} trigger={<Button variant="danger-quiet" disabled={pending}>Delete my account</Button>} />
-      <Link className="text-link" to="/account-deletion">Account deletion</Link>
+      })}>Sign Out</Button>
     </div>
     <Feedback action={action} />
     <Feedback action={logout} />
+    <div className="mt-10 border-t border-border pt-3 text-sm text-muted">
+      <p>Don’t want to agree? You can{' '}
+        <DeleteAccount member={member} action={deletion} trigger={<button type="button" className="text-link inline-flex min-h-11 items-center disabled:cursor-not-allowed disabled:opacity-60" disabled={pending}>delete your account</button>} />.
+      </p>
+      <p><Link className="text-link inline-flex min-h-11 items-center" to="/account-deletion" state={state}>How account deletion works</Link></p>
+    </div>
   </main>;
 }
 
 function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMember' | 'api'>) {
   const { pathname, hash, key } = useLocation();
+  const about = Boolean(useMatch('/crew/about'));
   const setup = Boolean(useMatch('/setup'));
   const help = Boolean(useMatch('/help'));
-  const section = help ? 'crew' : pathname.split('/')[1].toLowerCase() || 'home';
+  const firstPart = pathname.split('/')[1].toLowerCase() || 'home';
+  // Profile, Help, About and Admin live behind the avatar, so they mark it and no tab.
+  const section = help || about || firstPart === 'admin' ? 'profile' : firstPart;
+  const profile = firstPart === 'profile';
+  // Lists, Home, Chat and Admin use the width; forms and reading pages keep their lines short.
+  const wide = section === 'chat' || firstPart === 'admin' || widePages.includes(pathname.replace(/\/+$/, '').toLowerCase());
+  // A Profile section is a page of its own, though only the hash changes.
+  const page = profile ? pathname + hash : pathname;
   const crew = useResource<CrewPerson[]>('/crew', api);
   const chat = useChatConnection({ member, setMember, api, crew }, !setup);
+  // Held here so that every way a session ends, and a reload, clears them.
+  const [meetupDrafts] = useState<MeetupDrafts>(() => new Map());
   const [betaDismissed, setBetaDismissed] = useState(true); // Keep the notice available for a future beta launch.
   const { notice, showSaveSuccess, onDismiss, setNotice } = useSaveToast();
   const main = useRef<HTMLElement>(null);
@@ -365,7 +387,7 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
   useEffect(() => {
     main.current?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
-  }, [pathname]);
+  }, [page]);
 
   useEffect(() => {
     const target = pathname === '/profile' && hash === '#notifications' ? document.getElementById('notifications')
@@ -393,27 +415,56 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
     };
   }, [section]);
 
-  const context: AppContext = { member, setMember, api, crew, chat, focusContent, showSaveSuccess };
+  useEffect(() => {
+    if (setup) return;
+    const tabbar = document.querySelector<HTMLElement>('.mobile-tabbar');
+    if (!tabbar) return;
+    const update = () => {
+      const height = tabbar.getBoundingClientRect().height;
+      if (height > 0) {
+        document.documentElement.style.setProperty('--mobile-tabbar-height', `${height}px`);
+      } else {
+        document.documentElement.style.removeProperty('--mobile-tabbar-height');
+      }
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(tabbar, { box: 'border-box' });
+    return () => {
+      observer.disconnect();
+      document.documentElement.style.removeProperty('--mobile-tabbar-height');
+    };
+  }, [setup]);
+
+  const context: AppContext = { member, setMember, api, crew, chat, focusContent, showSaveSuccess, meetupDrafts };
   const releaseUpdate = !isAndroid && <ReleaseUpdate paused={setup} />;
-  const saveToast = <SaveToast notice={notice} onDismiss={onDismiss} aboveBottomActions={setup || section === 'profile'} />;
+  const saveToast = <SaveToast notice={notice} onDismiss={onDismiss}
+    aboveBottomActions={setup || (profile && (hash === '#about' || hash === '#privacy'))} />;
   if (setup) return <>{releaseUpdate}<Outlet context={context} />{saveToast}</>;
 
   return (
     <>
       {releaseUpdate}
-      <a href="#content" className="skip-link">Skip to content</a>
-      <header className="topbar shell-width">
-        <div className="header-brand">
-          <Brand to="/" />
-          <HeaderChangelog api={api} />
-        </div>
-        <Navigation className="primary-nav" section={section} isAdmin={member.isAdmin} unreadCount={chat.unreadCount ?? 0} />
-        <span className="tagline">One day at a time, together.</span>
+      <a href="#content" className="skip-link" onClick={event => {
+        // Leave the address alone: its hash names the open Profile section.
+        event.preventDefault();
+        main.current?.scrollIntoView();
+        focusContent();
+      }}>Skip to content</a>
+      {/* The phone header, and from 1024px the side rail. The tab bar below shows exactly when the rail does not. */}
+      <header className="topbar">
+        <Brand to="/" />
+        <Navigation className="primary-nav" section={section} unreadCount={chat.unreadCount ?? 0} />
+        <Link to="/profile" className="header-profile" aria-label={`Your Profile, ${member.displayName}`}
+          aria-current={section === 'profile' ? 'page' : undefined}>
+          <Avatar displayName={member.displayName} photoUrl={member.photoUrl} />
+          <span className="header-profile-name">{member.displayName}</span>
+        </Link>
       </header>
-      <main className={`page shell-width${section === 'chat' ? ' chat-page' : ''}`} id="content" tabIndex={-1} ref={main}>
+      <main className={`page shell-width${wide ? '' : ' page-narrow'}${section === 'chat' ? ' chat-page' : ''}`} id="content" tabIndex={-1} ref={main}>
         <Outlet context={context} />
       </main>
-      <Navigation className="mobile-tabbar" section={section} isAdmin={member.isAdmin} unreadCount={chat.unreadCount ?? 0} mobile />
+      <Navigation className="mobile-tabbar" section={section} unreadCount={chat.unreadCount ?? 0} />
       {saveToast}
       {!betaDismissed && <BetaNotice member={member} onClose={() => {
         setBetaDismissed(true);
@@ -423,21 +474,20 @@ function Shell({ member, setMember, api }: Pick<AppContext, 'member' | 'setMembe
         hasSobrietyDate={Boolean(member.sobrietyDate)} focusContent={focusContent} />}
       <TimeZonePrompt member={member} api={api} setMember={setMember} crew={crew} showSaveSuccess={showSaveSuccess}
         paused={member.setupRequired || member.setupOnNextOpen || Boolean(member.setupStep) || member.setupNamePending} />
-      <NotificationPrompt api={api} memberId={member.id} paused={member.setupRequired || member.setupOnNextOpen ||
+      <NotificationPrompt api={api} memberId={member.id} showSaveSuccess={showSaveSuccess} paused={member.setupRequired || member.setupOnNextOpen ||
         (pathname === '/profile' && hash === '#notifications')} />
     </>
   );
 }
 
-function Navigation({ className, isAdmin, mobile, section, unreadCount }: { className: string; isAdmin: boolean; mobile?: boolean; section: string; unreadCount: number }) {
+function Navigation({ className, section, unreadCount }: { className: string; section: string; unreadCount: number }) {
   return (
-    <nav className={className} aria-label="Main navigation"
-      onFocus={mobile ? undefined : ({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
-      {navigation.filter((item) => isAdmin || !item.adminOnly).map(({ path, section: itemSection, label, Icon }) => (
+    <nav className={className} aria-label="Main navigation">
+      {navigation.map(({ path, section: itemSection, label, Icon }) => (
         <Link key={path} to={path} aria-current={section === itemSection ? 'page' : undefined}
           aria-description={itemSection === 'chat' && unreadCount > 0 ? unreadLabel(unreadCount) : undefined}>
-          {mobile && <Icon size={23} strokeWidth={1.8} aria-hidden="true" />}
-          <span>{mobile && itemSection === 'free-time' ? 'Free Time' : label}</span>
+          <Icon size={23} strokeWidth={1.8} aria-hidden="true" />
+          <span>{label}</span>
           {itemSection === 'chat' && unreadCount > 0 && <span className="chat-unread-badge nav-unread-badge" aria-hidden="true">
             {unreadCount > 99 ? '99+' : unreadCount}
           </span>}
@@ -446,8 +496,6 @@ function Navigation({ className, isAdmin, mobile, section, unreadCount }: { clas
     </nav>
   );
 }
-
-const memberCount = (count: number) => `${count} ${count === 1 ? 'member' : 'members'}`;
 
 const helpTitle = 'Help & FAQ';
 const aboutSections = [
@@ -469,13 +517,11 @@ function Crew({ section }: { section?: 'about' | 'reminders' | 'help' }) {
         ? 'Find answers about your account, making plans, and staying in touch with the crew.'
         : section === 'about' ? 'Get to know Virtue Crew, the Crew Code, and our commitment to a free, private space for recovery.'
         : 'A familiar name when you feel like calling someone.'} />
-      <nav className="subnav" aria-label="Crew sections" ref={tabs}
+      {section !== 'about' && section !== 'help' && <nav className="subnav" aria-label="Crew sections" ref={tabs}
         onFocus={({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
         <NavLink to="/crew" end>The Crew</NavLink>
         <NavLink to={myRemindersPath}>My Reminders</NavLink>
-        <NavLink to="/help">Help</NavLink>
-        <NavLink to="/crew/about">About</NavLink>
-      </nav>
+      </nav>}
       {section === 'about' ? <>
         <TopicNavigation label="About topics" topics={aboutSections.map(([id, title]) => ({ id, title }))} />
         {aboutSections.map(([id, title, data], index) =>
@@ -484,53 +530,6 @@ function Crew({ section }: { section?: 'about' | 'reminders' | 'help' }) {
             <StepContent data={data} nested cards={index > 0} />
           </section>)}
       </> : section === 'reminders' ? <MyReminders /> : section === 'help' ? <Help /> : <CrewDirectory />}
-    </>
-  );
-}
-
-function CrewDirectory() {
-  const { member, crew } = useOutletContext<AppContext>();
-  const { data, error, refresh } = crew;
-  useEffect(() => {
-    refresh();
-    const timer = setInterval(refresh, 30_000);
-    return () => clearInterval(timer);
-  }, [refresh]);
-
-  return (
-    <>
-      {error && <RequestError onRetry={refresh}>{error}</RequestError>}
-      {!data && !error && <Loading />}
-      {data && !error && (data.length === 0
-        ? <p className="empty-state">No crew members to show yet. Members will appear here as they join.</p>
-        : (
-        <>
-          <div className="crew-summary">
-            <strong><span className="dot" aria-hidden="true" />{data.filter((person) => person.availableToChat).length} available to call</strong>
-            <span className="hint whitespace-nowrap">{memberCount(data.length)}</span>
-          </div>
-          <ul className="crew-directory">
-            {data.map((person) => (
-              <li className="panel crew-member" key={person.id}>
-                <div className="member-heading">
-                  <Avatar displayName={person.displayName} photoUrl={person.photoUrl} lazy />
-                  <h2>
-                    <Link className="crew-member-link" to={`/crew/${person.id}`}>{person.displayName}</Link>
-                    {person.id === member.id && <span className="hint ml-1.5 font-normal">You</span>}
-                  </h2>
-                </div>
-                <ChevronRight className="crew-member-chevron" size={18} aria-hidden="true" />
-                <CrewContact person={person} directory />
-              </li>
-            ))}
-          </ul>
-          <p className="hint mt-4">A green badge means they’ve opted in and their shared free time includes now.</p>
-          <footer className="footer">
-            <strong>Shared with our invited crew only.</strong>
-            <p>Members choose which contact details to share and whether to show when they’re available to call.</p>
-          </footer>
-        </>
-      ))}
     </>
   );
 }
@@ -575,16 +574,16 @@ if (isAndroid) {
     else void AndroidApp.minimizeApp();
   });
 }
-createRoot(root).render(
-  <BrowserRouter>
-    {isAndroid && <AndroidAppLinks />}
-    <Routes>
-      <Route element={<PublicInformation />}>
-        <Route path="/privacy" element={<PrivacyPolicy />} />
-        <Route path="/terms" element={<TermsOfService />} />
-        <Route path="/account-deletion" element={<AccountDeletion />} />
-      </Route>
-      <Route path="*" element={<App />} />
-    </Routes>
-  </BrowserRouter>,
-);
+// A data router, so that Profile can block moves that would drop unsaved changes. The routes stay in <Routes>.
+const router = createBrowserRouter([{ path: '*', element: <>
+  {isAndroid && <AndroidAppLinks />}
+  <Routes>
+    <Route element={<PublicInformation />}>
+      <Route path="/privacy" element={<PrivacyPolicy />} />
+      <Route path="/terms" element={<TermsOfService />} />
+      <Route path="/account-deletion" element={<AccountDeletion />} />
+    </Route>
+    <Route path="*" element={<App />} />
+  </Routes>
+</> }]);
+createRoot(root).render(<RouterProvider router={router} />);

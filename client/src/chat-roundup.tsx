@@ -15,7 +15,7 @@ const pacificMonthDay = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Lo
 export function ChatRoundup({ roundup, rowRef }: { roundup: DailyRoundup; rowRef?: Ref<HTMLLIElement> }) {
   const { date, today, timed, idea, createdAt, edition, snapshot } = roundup;
   const label = dateLabel.format(new Date(date));
-  const agenda = snapshot && !today ? 'Plans that day' : 'Happening today';
+  const agenda = snapshot && !today ? 'Plans That Day' : 'Happening Today';
   const upcoming = today ? (roundup.upcoming ?? []) : [];
   const tomorrow = addDays(date, 1);
   const afternoon = edition === 'afternoon';
@@ -55,13 +55,13 @@ export function ChatRoundup({ roundup, rowRef }: { roundup: DailyRoundup; rowRef
         </ul> : <>
           <p className="chat-roundup-empty">{snapshot ? (today && upcoming.length > 0 ? 'Nothing planned for today.' : 'No plans in this roundup.') : 'No upcoming plans. Get the crew together.'}</p>
           {today && <Link to="/meetups/new" className="chat-roundup-cta">
-            <CalendarPlus size={16} aria-hidden="true" /> Plan a meetup <ArrowRight size={15} className="ml-auto" aria-hidden="true" />
+            <CalendarPlus size={16} aria-hidden="true" /> Plan a Meetup <ArrowRight size={15} className="ml-auto" aria-hidden="true" />
           </Link>}
         </>}
       </section>}
-      {upcoming.length > 0 && <section className="chat-roundup-upcoming" aria-label="Upcoming meetups">
+      {upcoming.length > 0 && <section className="chat-roundup-upcoming" aria-label="Upcoming Meetups">
         <div className="chat-roundup-heading">
-          <h3>Upcoming meetups</h3>
+          <h3>Upcoming Meetups</h3>
           {timed.length === 0 && <span>Times in Pacific</span>}
         </div>
         <ul>
@@ -91,8 +91,8 @@ export function ChatRoundup({ roundup, rowRef }: { roundup: DailyRoundup; rowRef
           })}
         </ul>
       </section>}
-      {idea ? <section className="chat-roundup-idea" aria-label="Activity ideas">
-        <h3><Lightbulb size={14} aria-hidden="true" /> {snapshot ? 'Idea spotlight' : 'Open idea · No date yet'}</h3>
+      {idea ? <section className="chat-roundup-idea" aria-label="Activity Ideas">
+        <h3><Lightbulb size={14} aria-hidden="true" /> {snapshot ? 'Idea Spotlight' : 'Open Idea · No Date Yet'}</h3>
         <Link to={`/meetups/ideas/${idea.id}`} className="chat-roundup-idea-link">
           <span>
             <span className="chat-roundup-title">{idea.title}</span>
@@ -100,7 +100,7 @@ export function ChatRoundup({ roundup, rowRef }: { roundup: DailyRoundup; rowRef
           </span>
           <ChevronRight size={15} className="text-muted" aria-hidden="true" />
         </Link>
-      </section> : today && <section className="chat-roundup-idea-empty" aria-label="Activity ideas">
+      </section> : today && <section className="chat-roundup-idea-empty" aria-label="Activity Ideas">
         <Link to="/meetups/ideas/new" className="chat-roundup-idea-suggest">
           <Lightbulb size={14} aria-hidden="true" /> Suggest an activity <ArrowRight size={13} aria-hidden="true" />
         </Link>

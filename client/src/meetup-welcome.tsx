@@ -52,7 +52,7 @@ export function MeetupWelcome({ path, resource, started, proposalVersion, meetup
   }
 
   function profile(person: WelcomePerson) {
-    return <button type="button" className="text-link min-h-[28px] min-w-0 break-words text-left font-semibold"
+    return <button type="button" className="welcome-profile text-link min-h-[28px] min-w-0 break-words text-left font-semibold"
       onClick={event => onProfile(person, event.currentTarget)}>{person.displayName}</button>;
   }
 

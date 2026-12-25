@@ -5,7 +5,7 @@ import { useOutletContext } from 'react-router-dom';
 import { useAction, useResource, type ApiRequest } from './api';
 import type { AppContext } from './app-types';
 import { availabilityEndDate, availabilityInput, availabilityWindow, daysOfWeek, displayDays, selectedOccurrence, weeklyOverview, weeklySummary } from './availability.ts';
-import { zonedInput, zonedInstants } from './time.ts';
+import { meetupDateTime, zonedInput, zonedInstants } from './time.ts';
 import { Button, ConfirmAction, Feedback, Field, Intro, Loading, RequestError } from './ui';
 
 const overnightExplanation = 'An earlier end time continues into the next day.';
@@ -37,7 +37,7 @@ export function FreeTime() {
 
   return (
     <>
-      <Intro title="My Free Time"
+      <Intro title="Free Time"
         summary="Set the hours you’re usually free and add extra windows for specific dates. Meetups use your saved hours to find times that work for the crew.">
         <p className="hint mt-3 flex items-start gap-2">
           <Lock size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-primary" />
@@ -157,11 +157,11 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
         {summary.map(({ day, times }) => <tbody key={day} className="border-b border-border last:border-0">
           {times.map(({ start, end, overnight }, index) => <tr key={`${start}/${end}:${index}`}>
             {index === 0 && <th scope="rowgroup" rowSpan={times.length} className="py-2 pr-3 text-left font-semibold">{day}</th>}
-            <td className="py-2 pr-3 text-sm tabular-nums">{start}</td>
-            <td className="py-2 text-sm tabular-nums">{end}{overnight && <span className="text-xs text-muted"> (next day)</span>}</td>
+            <td className="py-2 pr-3 text-base tabular-nums">{start}</td>
+            <td className="py-2 text-base tabular-nums">{end}{overnight && <span className="text-sm text-muted"> (next day)</span>}</td>
           </tr>)}
         </tbody>)}
-      </table> : <p className="empty-state mt-3">No weekly hours entered. Add a time under Usual Week to see it here.</p>}
+      </table> : <p className="empty-state mt-3">No weekly hours entered. Add a time under {inSetup ? 'Every Week' : 'Usual Week'} to see it here.</p>}
     </section>
   );
 
@@ -172,11 +172,11 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
         <section className="panel detail-panel" aria-labelledby="weekly-title">
           <div className="section-heading">
             <h2 id="weekly-title" className="flex items-center gap-2">
-              <CalendarSync size={19} className="text-primary" aria-hidden="true" />Usual Week
+              <CalendarSync size={19} className="text-primary" aria-hidden="true" />{inSetup ? 'Every Week' : 'Usual Week'}
             </h2>
           </div>
           <p className="hint mb-3">
-            {!inSetup && 'Add times that repeat each week. '}
+            {inSetup ? 'The same hours, repeating. ' : 'Add times that repeat each week. '}
             Free on Tuesday from 9–11 am and 6–8 pm? Add two weekly windows and select Tuesday in each.
           </p>
           <div className="mb-3" role="group" aria-labelledby={templatesId}>
@@ -200,10 +200,10 @@ export function FreeTimeEditor({ data, api, save, onSave, formId }: FreeTimeEdit
         <section className="panel detail-panel" aria-labelledby="one-time-title">
           <div className="section-heading">
             <h2 id="one-time-title" className="flex items-center gap-2">
-              <CalendarPlus size={19} className="text-primary" aria-hidden="true" />Specific Dates
+              <CalendarPlus size={19} className="text-primary" aria-hidden="true" />{inSetup ? 'Just One Day' : 'Specific Dates'}
             </h2>
           </div>
-          <p className="hint mb-3">Add an opening for a particular date.</p>
+          <p className="hint mb-3">{inSetup ? 'Like this Saturday afternoon.' : 'Add an opening for a particular date.'}</p>
           <div className="grid">
             {windows.map((row, index) => <WindowRow key={row.id.get()} row={row} index={index} disabled={save.pending} timeZone={inputTimeZone}
               remove={() => windows.set((current) => current.filter((item) => item.id !== row.id.get()))} />)}
@@ -279,9 +279,7 @@ function OneTimeExceptions({ api, timeZone }: { api: ApiRequest; timeZone: strin
     });
   }
 
-  const format = (instant: string) => new Intl.DateTimeFormat('en-US', {
-    timeZone, timeZoneName: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit',
-  }).format(new Date(instant));
+  const format = (instant: string) => meetupDateTime(instant, { timeZone, planningTimeZone: timeZone });
 
   return <section className="panel detail-panel" aria-labelledby={titleId}>
     <div className="section-heading"><h2 id={titleId} className="flex items-center gap-2">
@@ -294,7 +292,7 @@ function OneTimeExceptions({ api, timeZone }: { api: ApiRequest; timeZone: strin
     {data && <>
       {entries.length ? <ul className="mt-3 divide-y divide-border">
         {entries.map(entry => <li key={entry.id} className="flex items-center justify-between gap-3 py-3">
-          <span className="min-w-0 text-sm tabular-nums">{format(entry.start)} – {format(entry.end)}</span>
+          <span className="min-w-0 text-base tabular-nums">{format(entry.start)} – {format(entry.end)}</span>
           <ConfirmAction variant="icon" title="Delete this exception?" confirmLabel="Delete exception"
             description="This time will be available again according to your usual week and specific dates."
             triggerLabel={`Delete exception ${format(entry.start)} to ${format(entry.end)}`} disabled={pending}

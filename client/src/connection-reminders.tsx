@@ -5,7 +5,7 @@ import { requireJson, useAction, useResource, type ApiRequest } from './api';
 import type { AppContext, CrewMember } from './app-types';
 import { nativeResume } from './native';
 import { useNotifications } from './notifications';
-import { deviceTimeZone, localTimestamp, zonedInput, zonedInstants } from './time';
+import { deviceTimeZone, localTimestamp, meetupDateTime, zonedInput, zonedInstants } from './time';
 import { Button, ConfirmAction, Feedback, Loading, RequestError, Spinner } from './ui';
 
 export const myRemindersPath = '/crew/my-reminders';
@@ -113,7 +113,7 @@ function ReminderForm({ api, viewerId, showSaveSuccess, peerId, displayName, rem
         </label>}
         <div id={`${heading}-time`} className="grid gap-1 text-sm text-muted">
           {dateError ? <p className="text-error" role="status">{dateError}</p>
-            : <p>{localTimestamp(dueAt, { showWeekday: true, timeZone: zone })}</p>}
+            : <p>{meetupDateTime(dueAt, { timeZone: zone, planningTimeZone: zone })}</p>}
           <p className="text-xs">{zone}</p>
         </div>
       </div>
@@ -207,7 +207,7 @@ function ReminderCard({ reminder, due, refreshing, refresh, ...access }: Reminde
 
   return <article className="panel reminder-card space-y-3">
     <h4 className="break-words font-semibold">Check in with {reminder.displayName}</h4>
-    <time className="block text-sm text-muted" dateTime={new Date(reminder.dueAt).toISOString()}>{localTimestamp(reminder.dueAt)}</time>
+    <time className="block text-sm text-muted" dateTime={new Date(reminder.dueAt).toISOString()}>{meetupDateTime(reminder.dueAt)}</time>
     {reminder.note && <p className="whitespace-pre-wrap break-words">{reminder.note}</p>}
     {editing ? <ReminderForm {...access} peerId={reminder.peerId} displayName={reminder.displayName} reminder={reminder}
       disabled={refreshing} onClose={close} /> : <div className="reminder-card-actions">

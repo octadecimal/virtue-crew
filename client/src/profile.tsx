@@ -1,16 +1,16 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useHookstate, type Immutable, type State } from '@hookstate/core';
-import { CalendarDays, CircleHelp, Clock, Contact, Heart, ListChecks, Lock, LogOut, MapPin, Trash2, UserRound, X } from 'lucide-react';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom';
+import { Bell, CalendarDays, ChevronRight, Clock, Contact, Heart, ListChecks, Lock, MapPin, Settings, ShieldCheck, Trash2, UserRound, X, type LucideIcon } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Link, useBlocker, useLocation, useNavigate, useOutletContext, type To } from 'react-router-dom';
 import { aboutMeMaxLength } from '../../server/src/profile-limits.ts';
 import { request, requireJson, useAction } from './api';
 import type { AppContext, ContactAudience, CrewMember, Member } from './app-types';
 import { isAndroid } from './native';
 import { LegalFooter } from './legal-footer';
+import { WhatsNew } from './changelog';
 import { DeleteAccount } from './delete-account';
 import { GoogleAccount } from './google-account';
-import { revealNavigationLink } from './navigation';
 import { clearDeviceNotifications, NotificationSettings, useNotifications } from './notifications';
 import { photoPrefix, photoTypes, preparePhoto } from './profile-photo.ts';
 import { timeZoneOptions, zonedInput } from './time.ts';
@@ -20,9 +20,16 @@ import { Avatar, Button, Feedback, Field, Intro, Loading, RequestError, Setting 
 const areas = ['Northwest', 'Southwest', 'Eastside', 'Henderson', 'Summerlin', 'Virtual'];
 const contactFields = ['phone', 'email'] as const;
 const memberNames = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
-const profileTabs = { about: 'About you', privacy: 'Privacy', notifications: 'Notifications', account: 'Account' } as const;
-type ProfileTab = keyof typeof profileTabs;
-const tabOrder = Object.keys(profileTabs) as ProfileTab[];
+// Each section is a hash on /profile, so sign-in redirects and links in notifications keep working.
+const profileSectionDetails = {
+  about: { label: 'About You', description: 'Name, photo, areas, time zone', Icon: UserRound },
+  privacy: { label: 'Sharing and Privacy', description: 'Who sees what', Icon: Lock },
+  notifications: { label: 'Notifications', description: 'For this device', Icon: Bell },
+  account: { label: 'Account', description: 'Sign-in, setup, delete account', Icon: Settings },
+} as const;
+type ProfileSection = keyof typeof profileSectionDetails;
+const profileSectionNames = Object.keys(profileSectionDetails) as ProfileSection[];
+const profileSection = (hash: string) => profileSectionNames.find(name => hash === `#${name}`);
 
 type ContactFieldName = typeof contactFields[number];
 type ProfileValues = Pick<Member, 'displayName' | 'phone' | 'email' | 'aboutMe' | 'areas' | 'phoneAudience' | 'emailAudience'
@@ -73,14 +80,11 @@ function profileSections({ displayName, aboutMe, areas, homeTimeZone, ...privacy
 }
 
 export function Profile() {
-  const { member, setMember, api, crew, showSaveSuccess } = useOutletContext<AppContext>();
+  const { member, setMember, api, crew, showSaveSuccess, focusContent } = useOutletContext<AppContext>();
   const location = useLocation();
-  const navigate = useNavigate();
-  const requestedTab = tabOrder.find((section) => location.hash === `#${section}`) ?? (location.hash ? null : 'about');
-  const [tab, setTab] = useState<ProfileTab>(() => requestedTab ?? 'about');
-  const lastLocation = useRef(location);
-  const [destination, setDestination] = useState<ProfileTab | null>(null);
-  const tabs = useRef<HTMLDivElement>(null);
+  const section = profileSection(location.hash);
+  const beforeQuestion = useRef<Element | null>(null);
+  const stayed = useRef(false);
   const formElement = useRef<HTMLFormElement>(null);
   const form = useHookstate(profileForm(member));
   const [initial, setInitial] = useState(() => profileForm(member));
@@ -108,22 +112,18 @@ export function Profile() {
     || values.about.areas.some((area) => !saved.about.areas.includes(area))) aboutChanges.areas = values.about.areas;
   if (draftPhoto !== undefined && draftPhoto !== member.photoUrl) aboutChanges.photo = draftPhoto?.slice(photoPrefix.length) ?? null;
   const privacyChanges = profileChanges(values.privacy, initial);
-  const changes = tab === 'about' ? aboutChanges : tab === 'privacy' ? privacyChanges : null;
+  const changes = section === 'about' ? aboutChanges : section === 'privacy' ? privacyChanges : null;
   const dirty = Boolean(changes && Object.keys(changes).length);
-  const replaceTabHash = useCallback((next: ProfileTab) => {
-    const { pathname, search, state } = location;
-    navigate({ pathname, search, hash: next === 'about' ? '' : `#${next}` }, { replace: true, state });
-  }, [location, navigate]);
-
+  // The one guard for unsaved edits: every in-app move and Back. A reload or closed tab uses beforeunload below.
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => Boolean(changes) && (dirty || photoBusy)
+    && (nextLocation.pathname !== currentLocation.pathname || nextLocation.hash !== currentLocation.hash));
+  // Saving or discarding, or a pending photo or save that leaves nothing to lose, lets the held move through.
   useEffect(() => {
-    if (photoBusy || lastLocation.current === location) return;
-    lastLocation.current = location;
-    if (!requestedTab || requestedTab === tab) return;
-    if (dirty) {
-      setDestination(requestedTab);
-      replaceTabHash(tab);
-    } else setTab(requestedTab);
-  }, [dirty, location, photoBusy, replaceTabHash, requestedTab, tab]);
+    if (blocker.state === 'blocked' && !dirty && !photoBusy) blocker.proceed();
+  }, [blocker, dirty, photoBusy]);
+  useEffect(() => { save.clear(); }, [section]);
+  // The other sections are named by their Intro. This one's heading belongs to the settings setup shares.
+  useEffect(() => { if (section === 'notifications') document.title = 'Notifications · Virtue Crew'; }, [section]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -135,20 +135,7 @@ export function Profile() {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  function showTab(next: ProfileTab) {
-    setDestination(null);
-    setTab(next);
-    replaceTabHash(next);
-  }
-
-  function selectTab(next: ProfileTab) {
-    if (tab === next || photoBusy) return;
-    save.clear();
-    if (dirty) setDestination(next);
-    else showTab(next);
-  }
-
-  function saveProfile(next?: ProfileTab) {
+  function saveProfile() {
     if (photoBusy) return;
     void save.run(async () => {
       const invalid = formElement.current?.querySelector<HTMLInputElement>('input:invalid, textarea:invalid');
@@ -163,41 +150,33 @@ export function Profile() {
       setNameEdited(false);
       crew.refresh();
       showSaveSuccess('Profile saved.');
-      if (next) showTab(next);
     });
   }
 
+  const logOut = () => logout.run(async () => {
+    await request('/auth/logout', { method: 'POST' }).catch((error) => {
+      if (error.status !== 401) throw error;
+    });
+    await clearDeviceNotifications().catch(() => {});
+    window.location.replace('/login');
+  });
+
   return (
     <div className={changes ? 'profile-page' : undefined} data-release-editing={photoBusy || dirty || undefined}>
-      <Intro title="Your profile">
-        <p className="subtitle max-w-none">Help the crew recognize you. Choose how you’d like to stay in touch.</p>
-        <p className="mt-4 flex items-center gap-2 rounded-xl border border-primary/25 bg-primary/10 px-4 py-3 text-xs">
-          <Lock aria-hidden="true" className="size-4 shrink-0 text-primary" />
-          Only Virtue Crew members can see your profile.
-        </p>
-      </Intro>
-      <div className="subnav" role="tablist" aria-label="Profile sections" ref={tabs}
-        onFocus={({ target }) => { if (target instanceof HTMLElement) revealNavigationLink(target); }}>
-        {tabOrder.map((section, index) => (
-          <button key={section} id={`profile-tab-${section}`} type="button" role="tab" aria-selected={tab === section}
-            aria-controls={`profile-panel-${section}`} tabIndex={tab === section ? 0 : -1} disabled={photoBusy}
-            onClick={() => selectTab(section)} onKeyDown={(event) => {
-              const last = tabOrder.length - 1;
-              const positions = { ArrowLeft: index === 0 ? last : index - 1, ArrowRight: index === last ? 0 : index + 1, Home: 0, End: last };
-              const position = positions[event.key as keyof typeof positions];
-              if (typeof position !== 'number') return;
-              event.preventDefault();
-              tabs.current?.querySelectorAll('button')[position]?.focus();
-            }}>{profileTabs[section]}</button>
-        ))}
-      </div>
-      {tabOrder.filter((section) => section !== tab).map((section) => (
-        <section key={section} role="tabpanel" hidden id={`profile-panel-${section}`} aria-labelledby={`profile-tab-${section}`} />
-      ))}
-      <section role="tabpanel" id={`profile-panel-${tab}`} aria-labelledby={`profile-tab-${tab}`} tabIndex={0}>
+      {!section ? <ProfileHome member={member} api={api}>
+        <div className="mt-6 grid gap-2">
+          <Button variant="quiet" disabled={photoBusy || notifications.action.pending} pending={logout.pending}
+            aria-describedby="profile-sign-out-description" onClick={logOut}>Sign Out</Button>
+          <p id="profile-sign-out-description" className="hint">Sign out on this device. You can sign back in whenever you’re ready.</p>
+          <Feedback action={logout} className="empty:mt-0 empty:min-h-0" />
+        </div>
+      </ProfileHome> : <>
+        <BackToProfile />
+        {section !== 'notifications' && <Intro title={profileSectionDetails[section].label}
+          summary={section === 'about' ? 'Help the crew recognize you. Only Virtue Crew members can see your profile.' : undefined} />}
         {changes && (
           <form ref={formElement} onSubmit={(event) => { event.preventDefault(); saveProfile(); }}>
-            {tab === 'about' ? (
+            {section === 'about' ? (
               <div className="grid gap-6">
                 <section className="panel" aria-labelledby="profile-about-heading">
                   <h2 id="profile-about-heading" className="mb-4 flex items-center gap-2 text-base font-semibold"><UserRound aria-hidden="true" className="size-4 text-primary" />Profile details</h2>
@@ -240,31 +219,9 @@ export function Profile() {
             </div>
           </form>
         )}
-        {tab === 'notifications' && <NotificationSettings notifications={notifications} title disabled={logout.pending}
+        {section === 'notifications' && <NotificationSettings notifications={notifications} title disabled={logout.pending}
           showSaveSuccess={showSaveSuccess} />}
-        {tab === 'account' && <footer className="mt-6 grid gap-6 text-sm text-muted">
-          <section className="panel" aria-labelledby="profile-help-heading">
-            <h2 id="profile-help-heading" className="flex items-center gap-2 text-base font-semibold">
-              <CircleHelp aria-hidden="true" className="size-4 text-primary" />
-              <Link to="/help" className="text-link">Help & FAQ</Link>
-            </h2>
-            <p className="mt-2">Find answers about meetups, free time, chat, and your settings.</p>
-          </section>
-          <section className="panel">
-            <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-foreground"><LogOut aria-hidden="true" className="size-4 text-primary" />Sign out</h2>
-            <div className="grid gap-3">
-              <p id="profile-sign-out-description">Sign out on this device. You can sign back in whenever you’re ready.</p>
-              <Button variant="quiet" disabled={photoBusy || notifications.action.pending} pending={logout.pending} aria-describedby="profile-sign-out-description"
-                onClick={() => logout.run(async () => {
-                  await request('/auth/logout', { method: 'POST' }).catch((error) => {
-                    if (error.status !== 401) throw error;
-                  });
-                  await clearDeviceNotifications().catch(() => {});
-                  window.location.replace('/login');
-                })}>Sign out</Button>
-            </div>
-            <Feedback action={logout} className="empty:mt-0 empty:min-h-0" />
-          </section>
+        {section === 'account' && <footer className="grid gap-6 text-sm text-muted">
           <GoogleAccount key={member.id} member={member} setMember={setMember} showSaveSuccess={showSaveSuccess} />
           <section className="panel">
             <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-foreground"><ListChecks aria-hidden="true" className="size-4 text-primary" />Setup</h2>
@@ -281,23 +238,31 @@ export function Profile() {
             <h2 className="flex items-center gap-2 text-base font-semibold text-foreground"><Trash2 aria-hidden="true" className="size-4 text-error" />Delete account</h2>
             <div>
               <p id="profile-delete-description">Your account and associated data will be deleted. You’ll review the details and confirm {member.googleLinked && !member.hasPassword ? 'with your connected Google account' : 'with your password'}.</p>
-              <p id="profile-delete-warning" className="mt-1 text-[11px] font-semibold text-error">WARNING: Deleting your account is permanent and cannot be undone.</p>
+              <p id="profile-delete-warning" className="mt-1 text-sm font-semibold text-error">WARNING: Deleting your account is permanent and cannot be undone.</p>
             </div>
             <DeleteAccount member={member} action={deletion} trigger={<Button variant="danger-quiet" disabled={photoBusy || notifications.action.pending}
               aria-describedby="profile-delete-description profile-delete-warning">Delete my account</Button>} />
           </section>
         </footer>}
-        {tab === 'account' && <LegalFooter />}
-      </section>
-      <AlertDialog.Root open={destination !== null} onOpenChange={(open) => {
-        if (!open && !save.pending) setDestination(null);
+        {section === 'account' && <LegalFooter />}
+      </>}
+      <AlertDialog.Root open={blocker.state === 'blocked' && dirty} onOpenChange={(open) => {
+        if (open || save.pending) return;
+        stayed.current = true;
+        blocker.reset?.();
       }}>
         <AlertDialog.Portal>
           <AlertDialog.Overlay className="dialog-overlay" />
           <AlertDialog.Content className="dialog" onEscapeKeyDown={(event) => { if (save.pending) event.preventDefault(); }}
+            onOpenAutoFocus={() => { beforeQuestion.current = document.activeElement; stayed.current = false; }}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
-              tabs.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
+              // Leaving has already moved focus to the new page, so leave it there.
+              if (!stayed.current) return;
+              // Back to the control that asked to leave, when staying left it on the page.
+              const previous = beforeQuestion.current;
+              if (previous instanceof HTMLElement && previous.isConnected && previous !== document.body) previous.focus({ preventScroll: true });
+              else focusContent();
             }}>
             <AlertDialog.Title asChild><h2 className="pr-10">You have unsaved changes</h2></AlertDialog.Title>
             <AlertDialog.Cancel asChild>
@@ -306,23 +271,22 @@ export function Profile() {
               </Button>
             </AlertDialog.Cancel>
             <AlertDialog.Description className="subtitle mt-2">
-              Save or discard your changes before switching to {destination && profileTabs[destination]}.
+              Save or discard your changes before leaving {section && profileSectionDetails[section].label}.
             </AlertDialog.Description>
             <Feedback action={save} />
             <div className="dialog-actions">
-              <Button disabled={save.pending} pending={save.pending} onClick={() => { if (destination) saveProfile(destination); }}>
+              <Button disabled={save.pending} pending={save.pending} onClick={() => saveProfile()}>
                 Save and continue
               </Button>
               <Button variant="quiet" disabled={save.pending} onClick={() => {
-                if (!destination || (tab !== 'about' && tab !== 'privacy')) return;
-                form.merge(saved[tab]);
-                if (tab === 'about') {
+                if (section !== 'about' && section !== 'privacy') return;
+                form.merge(saved[section]);
+                if (section === 'about') {
                   setDraftPhoto(undefined);
                   setNameEdited(false);
                   photoAction.clear();
                 }
                 save.clear();
-                showTab(destination);
               }}>Discard changes</Button>
             </div>
           </AlertDialog.Content>
@@ -330,6 +294,76 @@ export function Profile() {
       </AlertDialog.Root>
     </div>
   );
+}
+
+function ProfileHome({ member, api, children }: Pick<AppContext, 'member' | 'api'> & { children: ReactNode }) {
+  const { search, state } = useLocation();
+  useEffect(() => { document.title = 'Your profile · Virtue Crew'; }, []);
+  const row = (to: To, label: string, Icon?: LucideIcon, description?: string) =>
+    <ProfileRow key={label} to={to} state={{ ...state, fromList: true }} label={label} Icon={Icon} description={description} />;
+  return <>
+    <section className="intro">
+      <div className="flex flex-wrap items-center gap-4">
+        <Avatar className="profile-avatar" displayName={member.displayName} photoUrl={member.photoUrl} />
+        <div className="min-w-0 flex-1 basis-32">
+          <h1>{member.displayName}</h1>
+          <Link className="text-link inline-flex min-h-11 items-center" to={`/crew/${member.id}`}>See What the Crew Sees</Link>
+        </div>
+      </div>
+      <p className="mt-3 flex items-center gap-2 rounded-xl border border-primary/25 bg-primary/10 px-4 py-3 text-xs">
+        <Lock aria-hidden="true" className="size-4 shrink-0 text-primary" />
+        Only Virtue Crew members can see your profile.
+      </p>
+    </section>
+    <nav aria-label="Profile sections">
+      <ul className="profile-list">
+        {profileSectionNames.map(name => {
+          const { label, description, Icon } = profileSectionDetails[name];
+          return row({ pathname: '/profile', search, hash: `#${name}` }, label, Icon, description);
+        })}
+      </ul>
+      <p className="eyebrow mt-5">Virtue Crew</p>
+      <ul className="profile-list">
+        {row('/help', 'Help and FAQ')}
+        {row('/crew/about', 'About and the Crew Code')}
+        <li><WhatsNew api={api} /></li>
+      </ul>
+      {member.isAdmin && <>
+        <p className="eyebrow mt-5">Admins Only</p>
+        <ul className="profile-list">{row('/admin/invites', 'Admin', ShieldCheck, 'Invites, users, reports')}</ul>
+      </>}
+    </nav>
+    {children}
+  </>;
+}
+
+function ProfileRow({ to, state, label, Icon, description }: {
+  to: To; state: unknown; label: string; Icon?: LucideIcon; description?: string;
+}) {
+  const id = useId();
+  return <li>
+    <Link className="profile-row" to={to} state={state} aria-labelledby={id} aria-describedby={description ? `${id}-description` : undefined}>
+      {Icon && <Icon aria-hidden="true" className="size-5 shrink-0 text-primary" />}
+      <span className="min-w-0 flex-1">
+        <span id={id} className="block font-semibold">{label}</span>
+        {description && <span id={`${id}-description`} className="block text-sm text-muted">{description}</span>}
+      </span>
+      <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
+    </Link>
+  </li>;
+}
+
+function BackToProfile() {
+  const { search, state } = useLocation();
+  const navigate = useNavigate();
+  const fromList = Boolean(state?.fromList);
+  return <Link className="back-link min-h-11 items-center" to={{ pathname: '/profile', search }} state={state} replace
+    aria-label="Back to Profile" onClick={(event) => {
+      if (!fromList || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      // The list is the previous entry, so go back to it rather than stack another one.
+      event.preventDefault();
+      navigate(-1);
+    }}><span aria-hidden="true" className="mr-1">←</span>Profile</Link>;
 }
 
 type ProfilePhotoPickerProps = {
@@ -392,19 +426,21 @@ function ContactField({ field, form, disabled, hint }: { field: ContactFieldName
 
 export function ProfileTimeZone({ form, disabled }: { form: ProfileForm; disabled: boolean }) {
   const selected = form.homeTimeZone.get();
-  const zones = useMemo(() => timeZoneOptions(selected), [selected]);
+  const { common, other } = useMemo(() => timeZoneOptions(selected), [selected]);
   return <Field as="select" label="Time Zone" name="homeTimeZone" value={selected} disabled={disabled}
     onChange={event => form.homeTimeZone.set(event.target.value)}
     hint="Weekly hours follow this time zone and keep the same clock times when you change it.">
-    {zones.map(zone => <option key={zone} value={zone}>{zone}</option>)}
+    {[['United States', common], ['All Other Zones', other]].map(([group, zones]) => <optgroup key={group as string} label={group as string}>
+      {(zones as typeof common).map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+    </optgroup>)}
   </Field>;
 }
 
 export function MeetupAreas({ form, disabled }: { form: ProfileForm; disabled: boolean }) {
   return (
-    <fieldset className="col-span-full" aria-describedby="area-help" disabled={disabled}>
+    <fieldset className="col-span-full min-w-0" aria-describedby="area-help" disabled={disabled}>
       <legend className="text-xs font-semibold">Preferred meetup areas <span className="optional">Optional</span></legend>
-      <div className="mt-2 grid grid-cols-2 gap-2">
+      <div className="mt-2 grid grid-cols-[repeat(auto-fit,minmax(min(100%,9.5rem),1fr))] gap-2">
         {areas.map((area) => (
           <label key={area} className="area-option">
             <input type="checkbox" checked={form.areas.get().includes(area)} onChange={(event) => {

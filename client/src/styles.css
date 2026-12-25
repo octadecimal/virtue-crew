@@ -6,12 +6,14 @@
   :root {
     color-scheme: dark;
     scroll-padding-bottom: 85px;
+    --rail-width: min(14.5rem, 30vw);
     font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-    font-size: 14px;
+    font-size: 16px;
+    --mobile-tabbar-height: calc(67px + env(safe-area-inset-bottom, 0px));
   }
 
   :root:has(.topbar) {
-    scroll-padding-top: 60px;
+    scroll-padding-top: 84px;
   }
 
   body {
@@ -20,13 +22,13 @@
 
   h1 {
     @apply break-words font-bold leading-tight;
-    font-size: clamp(28px, 5vw, 34px);
+    /* Grows with the text setting, as far as a long word still fits a small phone. */
+    font-size: min(clamp(1.75rem, 5vw, 2.125rem), 12vw);
     letter-spacing: -1px;
   }
 
   h2 {
     @apply text-base font-bold tracking-tight;
-    font-size: 16px;
   }
 
   h3 {
@@ -47,14 +49,19 @@
 }
 
 @layer components {
+  /* 720px of content below the rail's width, and 1120px beside it. */
   .shell-width {
     @apply mx-auto w-full;
-    max-width: 800px;
-    padding-inline: 24px;
+    max-width: calc(720px + 48px);
+    padding-left: max(24px, env(safe-area-inset-left));
+    padding-right: max(24px, env(safe-area-inset-right));
   }
 
   .topbar {
-    @apply sticky top-0 z-10 grid min-h-16 grid-cols-[auto_minmax(0,max-content)_minmax(8rem,1fr)] items-center gap-x-4 border-b border-border bg-background;
+    @apply sticky top-0 z-10 mx-auto grid min-h-[60px] w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-border bg-background;
+    max-width: calc(720px + 48px);
+    padding-left: max(24px, env(safe-area-inset-left));
+    padding-right: max(24px, env(safe-area-inset-right));
   }
 
   .brand {
@@ -66,39 +73,48 @@
     @apply grid size-7 shrink-0 place-items-center rounded-full bg-secondary text-lg leading-none;
   }
 
-  .header-brand {
-    @apply flex items-center gap-1;
+  .header-profile {
+    @apply grid size-[44px] place-items-center justify-self-end rounded-full;
   }
 
-  .header-version {
-    @apply min-h-8 whitespace-nowrap px-1 hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline;
-    color: #898989;
-    font-size: calc(10px / var(--shell-zoom, 1));
+  .header-profile-name {
+    @apply hidden;
   }
 
-  .tagline {
-    @apply min-w-0 text-right leading-tight text-muted;
-    font-size: 11px;
-    overflow-wrap: anywhere;
+  .header-profile .avatar {
+    @apply size-[36px];
+  }
+
+  .header-profile[aria-current] {
+    @apply outline outline-2 -outline-offset-2 outline-primary;
+  }
+
+  /* The focus ring has to stay visible around the current page's ring. */
+  .header-profile:focus-visible {
+    @apply outline-offset-2 outline-ring;
+  }
+
+  .profile-list {
+    @apply divide-y divide-border overflow-hidden rounded-xl border border-border bg-card;
+  }
+
+  .profile-row {
+    @apply flex min-h-14 w-full items-center gap-3 px-3.5 py-2 text-left hover:bg-secondary focus-visible:-outline-offset-2;
   }
 
   .primary-nav {
-    @apply relative flex h-full items-stretch gap-x-[0.9375rem] overflow-x-auto overflow-y-hidden;
+    @apply hidden;
   }
 
-  .primary-nav a {
-    @apply min-h-8;
+  .subnav a {
+    @apply flex shrink-0 items-center whitespace-nowrap border-b-2 border-transparent px-0.5 text-sm font-semibold text-muted focus-visible:outline-offset-[-2px];
   }
 
-  .primary-nav a, .subnav a, .subnav button[role="tab"] {
-    @apply flex shrink-0 items-center whitespace-nowrap border-b-2 border-transparent px-0.5 text-xs font-semibold text-muted focus-visible:outline-offset-[-2px];
-  }
-
-  .primary-nav a:hover, .subnav a:hover, .subnav button[role="tab"]:hover {
+  .subnav a:hover {
     @apply text-foreground;
   }
 
-  .primary-nav a[aria-current], .subnav a[aria-current], .subnav button[aria-selected="true"] {
+  .subnav a[aria-current] {
     @apply border-primary text-primary;
   }
 
@@ -115,7 +131,7 @@
   }
 
   .setup-reminder h2 {
-    @apply text-[14px];
+    @apply text-base;
   }
 
   .setup-reminder ul {
@@ -123,7 +139,7 @@
   }
 
   .setup-reminder a {
-    @apply grid min-h-[44px] grid-cols-[minmax(0,1fr)_44px] items-center gap-x-2 py-2 text-[13px] font-medium underline underline-offset-2 hover:text-primary;
+    @apply grid min-h-[44px] grid-cols-[minmax(0,1fr)_44px] items-center gap-x-2 py-2 text-sm font-medium underline underline-offset-2 hover:text-primary;
   }
 
   .setup-reminder a svg {
@@ -152,7 +168,7 @@
 
   .auth-page {
     @apply mx-auto w-full px-4 pb-8 pt-7;
-    max-width: 422px;
+    max-width: 550px;
   }
 
   .auth-page .intro {
@@ -161,8 +177,8 @@
 
   .auth-page .login-version {
     @apply text-center text-input;
-    font-size: 9px;
-    line-height: 14px;
+    font-size: 0.75rem;
+    line-height: 1.25rem;
   }
 
   .intro {
@@ -189,14 +205,69 @@
     @apply min-h-[44px] w-[44px] shrink-0;
   }
 
+  .meetup-menu {
+    @apply relative ml-auto;
+  }
+
+  .meetup-menu-backdrop {
+    @apply fixed inset-0 z-20;
+  }
+
+  .meetup-menu-items {
+    @apply absolute right-0 top-full z-30 mt-1 flex flex-col gap-1 overflow-y-auto rounded-xl border border-border bg-card p-1 shadow-xl;
+    width: min(14rem, calc(100vw - 2rem));
+    max-height: 65dvh;
+  }
+
+  .meetup-menu-items[hidden] {
+    display: none;
+  }
+
+  .meetup-menu-items .button {
+    @apply w-full shrink-0 justify-start gap-2 whitespace-normal border-0 px-3 text-left;
+  }
+
+  .meetup-when-where {
+    @apply grid grid-cols-1 gap-3;
+  }
+
+  .meetup-when-where > div {
+    @apply flex items-start gap-3;
+  }
+
+  .meetup-when-where > div > svg {
+    @apply mt-0.5 shrink-0 text-primary;
+  }
+
+  .meetup-when-where > div > div {
+    @apply min-w-0 flex-1 break-words;
+  }
+
+  .meetup-keep {
+    @apply grid gap-2;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  }
+
+  .meetup-who {
+    @apply py-3;
+  }
+
+  .meetup-who ul {
+    @apply mt-1 flex flex-wrap gap-x-4 gap-y-1;
+  }
+
+  .meetup-who li {
+    @apply flex min-h-11 min-w-0 items-center break-words;
+  }
+
   .eyebrow {
     @apply mb-2 font-bold uppercase text-muted;
-    font-size: 10px;
+    font-size: 0.75rem;
     letter-spacing: .13em;
   }
 
   .subtitle {
-    @apply mt-2 max-w-[53ch] leading-relaxed text-muted;
+    @apply mt-2 max-w-[53ch] break-words leading-relaxed text-muted;
   }
 
   .facts {
@@ -205,7 +276,7 @@
 
   .fact {
     @apply rounded-md border border-border px-2 py-1;
-    font-size: 11px;
+    font-size: 0.75rem;
   }
 
   .panel {
@@ -221,7 +292,7 @@
   }
 
   .contextual-reminder {
-    @apply grid grid-cols-[minmax(0,1fr)_44px] items-start gap-3 p-5;
+    @apply grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 p-5;
   }
 
   :is(.setup-reminder, .contextual-reminder) .button.icon {
@@ -267,17 +338,21 @@
     @apply col-span-1 col-start-1 row-start-2;
   }
 
-  .chat-surface > .contextual-reminder {
+  .chat-main > .contextual-reminder {
     @apply shrink-0 items-center gap-1 px-2 py-0 pl-3 text-xs;
   }
 
-  .chat-surface > .contextual-reminder > .button.icon {
+  .chat-main > .contextual-reminder > .button.icon {
     @apply size-[44px] min-h-[44px];
+  }
+
+  .chat-main > .chat-action-hint button, .chat-main > .contextual-reminder button.text-link {
+    @apply min-h-[44px] min-w-[44px];
   }
 
   #root:has(> .chat-page) {
     @apply grid grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden;
-    height: calc(min(100dvh, var(--chat-viewport-height, 100dvh)) / var(--shell-zoom, 1));
+    height: min(100dvh, var(--chat-viewport-height, 100dvh));
     container: chat-viewport / size;
     padding-top: env(safe-area-inset-top, 0px);
     padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -288,7 +363,7 @@
   }
 
   .chat-layout {
-    @apply grid h-full grid-cols-[minmax(0,1.25fr)_minmax(0,3fr)] gap-3;
+    @apply grid h-full grid-cols-[minmax(min(12rem,35%),1.25fr)_minmax(0,3fr)] gap-3;
   }
 
   .chat-sidebar {
@@ -300,7 +375,7 @@
   }
 
   .chat-conversations {
-    @apply flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overscroll-contain rounded-xl border border-border bg-card p-2;
+    @apply flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overscroll-contain border-r border-border p-1 pr-2;
   }
 
   .chat-conversations a {
@@ -333,11 +408,11 @@
   }
 
   .chat-unread-badge {
-    @apply inline-flex min-w-[1.25rem] shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-primary px-1.5 text-[0.625rem] font-bold leading-5 text-primary-foreground;
+    @apply inline-flex min-w-[1.25rem] shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-primary px-1.5 text-xs font-bold leading-5 text-primary-foreground;
   }
 
   .primary-nav .nav-unread-badge {
-    @apply ml-1;
+    @apply ml-auto;
   }
 
   .mobile-tabbar .nav-unread-badge {
@@ -346,10 +421,10 @@
 
   .dialog.form-dialog {
     @apply overscroll-contain;
-    top: calc((var(--dialog-viewport-top, 0px) + var(--dialog-viewport-height, 100dvh) / 2) / var(--shell-zoom, 1));
+    top: calc(var(--dialog-viewport-top, 0px) + var(--dialog-viewport-height, 100dvh) / 2);
     bottom: auto;
     margin: 0 auto;
-    max-height: calc((var(--dialog-viewport-height, 100dvh) - 2rem) / var(--shell-zoom, 1));
+    max-height: calc(var(--dialog-viewport-height, 100dvh) - 2rem);
     transform: translate(-50%, -50%);
     overflow-y: auto;
     scroll-padding-bottom: 6rem;
@@ -418,8 +493,12 @@
     @apply mt-0 max-h-[25dvh] overflow-auto;
   }
 
+  .chat-main {
+    @apply flex min-h-0 min-w-0 flex-col gap-2;
+  }
+
   .chat-surface {
-    @apply relative flex min-h-0 flex-col gap-2 overflow-hidden p-3;
+    @apply relative flex min-h-0 min-w-0 flex-1 flex-col gap-2;
   }
 
   .chat-timeline {
@@ -472,7 +551,7 @@
   }
 
   .chat-roundup-date {
-    @apply flex items-center gap-1.5 px-4 pt-3 text-[10px] font-bold uppercase tracking-widest text-[#e9a45f];
+    @apply flex items-center gap-1.5 px-4 pt-3 text-xs font-bold uppercase tracking-widest text-[#e9a45f];
   }
 
   .chat-roundup-agenda {
@@ -480,11 +559,11 @@
   }
 
   .chat-roundup-heading {
-    @apply mb-1 flex items-center justify-between gap-2 text-[10px] text-[#b8b5ad];
+    @apply mb-1 flex items-center justify-between gap-2 text-xs text-[#b8b5ad];
   }
 
   .chat-roundup-heading h3, .chat-roundup-idea h3 {
-    @apply text-[10px] font-semibold uppercase tracking-wider;
+    @apply text-xs font-semibold uppercase tracking-wider;
   }
 
   .chat-roundup-event {
@@ -500,11 +579,11 @@
   }
 
   .chat-roundup-clock span {
-    @apply block text-[10px] font-normal text-[#b8b5ad];
+    @apply block text-xs font-normal text-[#b8b5ad];
   }
 
   .chat-roundup-event-type {
-    @apply flex items-center gap-1 text-[10px] font-semibold text-[#a9c9ae];
+    @apply flex items-center gap-1 text-xs font-semibold text-[#a9c9ae];
   }
 
   .chat-roundup-event-type.quick {
@@ -512,11 +591,11 @@
   }
 
   .chat-roundup-title {
-    @apply block text-sm font-semibold leading-tight;
+    @apply block text-base font-semibold leading-tight;
   }
 
   .chat-roundup-meta {
-    @apply mt-0.5 block text-[11px] text-[#b8b5ad];
+    @apply mt-0.5 block text-sm text-[#b8b5ad];
   }
 
   .chat-roundup-upcoming {
@@ -536,7 +615,7 @@
   }
 
   .chat-roundup-day span {
-    @apply block text-[10px] font-normal tabular-nums text-[#b8b5ad];
+    @apply block text-xs font-normal tabular-nums text-[#b8b5ad];
   }
 
   .chat-roundup-idea {
@@ -552,11 +631,11 @@
   }
 
   .chat-roundup-footer {
-    @apply flex flex-wrap items-center justify-between gap-x-2 px-4 pb-1 pt-0.5 text-[10px] text-[#b8b5ad];
+    @apply flex flex-wrap items-center justify-between gap-x-2 px-4 pb-1 pt-0.5 text-xs text-[#b8b5ad];
   }
 
   .chat-roundup-footer a {
-    @apply inline-flex items-center gap-1 rounded-sm text-[11px] font-semibold text-[#e9a45f] hover:underline;
+    @apply inline-flex items-center gap-1 rounded-sm text-xs font-semibold text-[#e9a45f] hover:underline;
   }
 
   .chat-roundup-empty {
@@ -576,7 +655,7 @@
   }
 
   .chat-roundup a {
-    min-height: calc(44px / var(--shell-zoom, 1));
+    min-height: 44px;
   }
 
   .chat-roundup a:is(:hover, :focus-visible) .chat-roundup-title {
@@ -585,6 +664,24 @@
 
   .chat-message.own-message {
     @apply self-end rounded-bl-xl rounded-br-sm bg-primary/15;
+  }
+
+  .chat-message-grouped {
+    @apply -mt-1;
+  }
+
+  /* A grouped row has no name, so its actions share the sent time's line. The negative margins keep
+     that line's height, and the row's, the same as without them. */
+  .chat-message-footer {
+    @apply relative flex flex-wrap items-end gap-2;
+  }
+
+  .chat-message-footer > time {
+    @apply min-w-0;
+  }
+
+  .chat-message-footer > .chat-message-desktop-actions {
+    @apply -my-[7px] -mr-1;
   }
 
   .chat-join-notice {
@@ -620,12 +717,12 @@
   }
 
   .chat-sender .avatar {
-    @apply size-[18px] bg-card text-[9px];
+    @apply size-[22px] bg-card text-xs;
   }
 
   .chat-message time, .chat-message :is(.chat-tip-more, .chat-meetup-date) {
     @apply mt-2 block text-muted/80;
-    font-size: 0.7rem;
+    font-size: 0.875rem;
     line-height: 1.2;
   }
 
@@ -638,7 +735,7 @@
   }
 
   .chat-quote {
-    @apply mb-1 flex w-full items-center gap-2 rounded-md border-l-[3px] border-primary bg-card/60 px-2 py-1 text-left text-xs;
+    @apply mb-1 flex w-full items-center gap-2 rounded-md border-l-[3px] border-primary bg-card/60 px-2 py-1 text-left text-sm;
   }
 
   button.chat-quote {
@@ -672,12 +769,12 @@
 
   .chat-message-desktop-actions {
     @apply ml-auto flex shrink-0 gap-0.5 rounded-lg border border-border/60 bg-card/70 p-0.5 opacity-0;
-    zoom: calc(1 / var(--shell-zoom, 1));
+    @apply pointer-events-none;
   }
 
   .chat-message:hover .chat-message-desktop-actions,
   .chat-message:focus-within .chat-message-desktop-actions {
-    @apply opacity-100;
+    @apply pointer-events-auto opacity-100;
   }
 
   .chat-message-desktop-actions .button {
@@ -699,7 +796,7 @@
 
   .chat-message-edit textarea {
     @apply w-full resize-y;
-    font-size: max(1em, calc(16px / var(--shell-zoom, 1)));
+    font-size: max(1em, 16px);
   }
 
   .chat-message-form-actions {
@@ -807,6 +904,10 @@
       @apply not-sr-only size-[44px] shrink-0 p-0;
     }
 
+    .chat-message-footer > .button.chat-message-more:not([hidden]):focus-visible {
+      @apply absolute -bottom-2 right-0 h-[1.875rem] min-h-0;
+    }
+
     .chat-reaction-options {
       @apply justify-between;
     }
@@ -820,7 +921,7 @@
     }
 
     .chat-action-hint {
-      @apply flex flex-wrap items-center justify-between gap-x-2 text-xs text-muted;
+      @apply flex shrink-0 flex-wrap items-center justify-between gap-x-2 px-1 text-xs text-muted;
     }
   }
 
@@ -829,7 +930,9 @@
   }
 
   .chat-composer {
-    @apply grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-2 border-t border-border pt-2;
+    @apply z-[2] grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-2 border-t border-border pt-2;
+    /* The menu measures itself against the conversation, not the window. */
+    container-type: inline-size;
   }
 
   .chat-composer-actions {
@@ -841,12 +944,16 @@
     @apply min-h-[45px];
   }
 
+  .chat-composer-actions > .button {
+    @apply py-2;
+  }
+
   .chat-composer-menu {
-    @apply absolute bottom-full left-0 z-[3] mb-1 grid min-w-max gap-1 rounded-lg border border-border bg-card p-1 shadow-lg;
+    @apply absolute bottom-full left-0 z-[3] mb-1 grid w-max max-w-[100cqw] gap-1 rounded-lg border border-border bg-card p-1 shadow-lg;
   }
 
   .chat-composer-menu .button {
-    @apply justify-start border-transparent;
+    @apply justify-start whitespace-normal border-transparent text-left;
   }
 
   .chat-poll-form fieldset {
@@ -938,9 +1045,19 @@
     @apply size-9 shrink-0 p-0;
   }
 
-  .chat-editor {
-    @apply max-h-[160px] overflow-y-auto whitespace-pre-wrap;
+  .control.chat-editor {
+    @apply relative max-h-[160px] overflow-y-auto whitespace-pre-wrap;
+    padding-block: 9px;
+    line-height: 1.375;
     overflow-wrap: anywhere;
+  }
+
+  /* Drawn out of flow, so the hint moves neither the caret nor the box. Hidden while an IME composes. */
+  .chat-editor[data-empty]:not([data-release-editing])::before {
+    content: attr(data-placeholder);
+    /* The empty alternative keeps the drawn hint from being read as message text. */
+    content: attr(data-placeholder) / '';
+    @apply pointer-events-none absolute top-1/2 block max-w-[calc(100%-1.5rem)] -translate-y-1/2 truncate text-muted;
   }
 
   .chat-mention {
@@ -1003,16 +1120,16 @@
   }
 
   .section-heading {
-    @apply mb-1 flex items-baseline justify-between gap-3;
+    @apply mb-1 flex flex-wrap items-baseline justify-between gap-x-3;
   }
 
   .section-heading > .hint {
-    @apply shrink-0 text-right;
+    @apply ml-auto text-right;
   }
 
   .hint, .feedback, .optional {
     @apply font-normal text-muted;
-    font-size: 12px;
+    font-size: 0.875rem;
   }
 
   .feedback {
@@ -1024,17 +1141,17 @@
   }
 
   .note {
-    @apply rounded-xl bg-secondary px-4 py-3 text-xs text-muted;
+    @apply rounded-xl bg-secondary px-4 py-3 text-sm text-muted;
   }
 
   .empty-state {
     @apply rounded-xl bg-secondary px-3 py-2.5 leading-relaxed text-muted;
-    font-size: 13px;
+    font-size: 0.875rem;
   }
 
   .footer {
     @apply mt-5 border-t border-border pt-3.5 text-muted;
-    font-size: 11px;
+    font-size: 0.875rem;
   }
 
   .footer strong {
@@ -1046,12 +1163,16 @@
   }
 
   .button {
-    @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-center text-xs font-semibold;
+    @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-center text-sm font-semibold;
     touch-action: manipulation;
   }
 
   .button > svg {
     @apply shrink-0;
+  }
+
+  .reminder-card {
+    max-width: 720px;
   }
 
   .reminder-form {
@@ -1093,7 +1214,7 @@
 
   .meetup-action {
     @apply min-w-0 flex-1 gap-1 px-2 font-medium text-muted hover:text-foreground;
-    font-size: 11px;
+    font-size: 0.75rem;
   }
 
   .meetup-tools {
@@ -1109,7 +1230,7 @@
   }
 
   .meetup-tool-actions .button {
-    @apply min-w-0 gap-1.5 border-border bg-secondary/50 px-2 font-medium;
+    @apply min-w-0 gap-1.5 border-border bg-secondary/50 px-1.5 text-xs font-medium sm:px-2 sm:text-sm;
   }
 
   .meetup-tool-actions .button:not(:disabled):hover {
@@ -1120,15 +1241,15 @@
     @apply size-3.5;
   }
 
-  .meetup-tool-actions .button[data-pending] {
+  :is(.meetup-tool-actions, .meetup-menu-items) .button[data-pending] {
     @apply text-foreground;
   }
 
-  .meetup-tool-actions .button[data-pending] > svg:not(.pending-spinner) {
+  :is(.meetup-tool-actions, .meetup-menu-items) .button[data-pending] > svg:not(.pending-spinner) {
     @apply hidden;
   }
 
-  .meetup-tool-actions .pending-spinner {
+  :is(.meetup-tool-actions, .meetup-menu-items) .pending-spinner {
     @apply static order-first m-0;
   }
 
@@ -1198,7 +1319,7 @@
   }
 
   .field {
-    @apply grid min-w-0 content-start gap-1.5 text-[13px] font-semibold;
+    @apply grid min-w-0 content-start gap-1.5 text-sm font-semibold;
   }
 
   .field input, .field textarea, .control {
@@ -1253,7 +1374,7 @@
     @apply pointer-events-none fixed z-[9] mt-0 flex-col-reverse items-start gap-0;
     bottom: 0;
     left: 50%;
-    width: min(calc(100% - 48px), 752px);
+    width: min(calc(100% - 48px), 720px);
     transform: translateX(-50%);
   }
 
@@ -1276,7 +1397,7 @@
   }
 
   .profile-photo {
-    @apply flex items-center gap-3;
+    @apply flex flex-wrap items-center gap-3;
   }
 
   .profile-photo-actions {
@@ -1309,54 +1430,100 @@
 
   .setting strong {
     @apply block font-semibold;
-    font-size: 13px;
+    font-size: 1rem;
   }
 
   .setting label span {
     @apply mt-1 block text-muted;
-    font-size: 12px;
+    font-size: 0.875rem;
   }
 
   .switch {
     @apply inline-flex h-[26px] w-[43px] shrink-0 cursor-pointer items-center rounded-full border border-input bg-secondary pl-[3px] transition-colors
       data-[state=checked]:border-primary data-[state=checked]:bg-primary disabled:cursor-not-allowed aria-disabled:cursor-not-allowed;
+    --switch-offset: 17px;
   }
 
   .switch-thumb {
-    @apply size-[18px] rounded-full bg-foreground shadow transition-transform data-[state=checked]:translate-x-[17px] data-[state=checked]:bg-primary-foreground;
+    @apply size-[18px] rounded-full bg-foreground shadow transition-transform data-[state=checked]:translate-x-[var(--switch-offset)] data-[state=checked]:bg-primary-foreground;
   }
 
-  .crew-summary {
-    @apply mb-4 flex items-center justify-between gap-3 rounded-xl bg-secondary px-4 py-3 text-sm;
+  .crew-search {
+    @apply relative -mt-2;
   }
 
-  .crew-directory {
-    @apply grid grid-cols-2 gap-[12px];
+  .crew-search > svg {
+    @apply pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted;
   }
 
-  .panel.crew-member {
-    @apply relative isolate flex flex-col gap-[12px] p-[16px];
+  .crew-search > .control {
+    @apply pl-10;
+  }
+
+  .crew-filters {
+    @apply mt-2 flex flex-wrap gap-2;
+  }
+
+  .crew-filters > .button {
+    @apply rounded-full py-2 text-muted;
+  }
+
+  .crew-filters > .button[aria-pressed="true"] {
+    @apply border-foreground bg-foreground text-background;
+  }
+
+  .crew-filters > .button[aria-pressed="false"] > .crew-filter-count {
+    @apply text-success;
+  }
+
+  .crew-group {
+    @apply mb-1.5 mt-3;
+  }
+
+  .crew-group-free {
+    @apply text-success;
+  }
+
+  .crew-list {
+    @apply divide-y divide-border rounded-xl border border-border bg-card;
+  }
+
+  .crew-member {
+    @apply relative isolate flex min-h-[56px] flex-wrap items-center gap-x-3 gap-y-2 px-3 py-1.5;
   }
 
   .crew-member:has(.crew-member-link:hover) {
-    @apply border-primary/50;
-  }
-
-  .crew-member .member-heading {
-    @apply gap-[12px] pr-6;
+    @apply bg-secondary;
   }
 
   .crew-member .avatar {
     @apply size-[44px];
   }
 
-  .crew-member h2 {
-    @apply min-w-0 text-[16px] font-semibold;
+  .crew-member-dot {
+    @apply absolute -bottom-px -right-px size-3 rounded-full border-2 border-card bg-success;
+  }
+
+  /* The minimum is in rem, so large text moves the buttons under the name. */
+  .crew-member-text {
+    @apply min-w-[5.5rem] flex-1;
+  }
+
+  .crew-member-actions {
+    @apply ml-auto flex gap-3;
+  }
+
+  .crew-member-name {
+    @apply font-semibold leading-snug;
     overflow-wrap: anywhere;
   }
 
+  .crew-member-detail {
+    @apply text-sm leading-snug text-muted;
+  }
+
   .crew-member-link::after {
-    @apply absolute inset-0 z-10 rounded-xl content-[''];
+    @apply absolute inset-0 content-[''];
   }
 
   .crew-member-link:focus-visible {
@@ -1364,20 +1531,15 @@
   }
 
   .crew-member-link:focus-visible::after {
-    @apply outline outline-2 outline-offset-2 outline-ring;
+    @apply rounded-xl outline outline-2 -outline-offset-2 outline-ring;
   }
 
-  .crew-member-chevron {
-    @apply absolute right-[16px] top-[16px] text-muted;
+  .button.crew-action {
+    @apply relative z-10 size-11 min-h-11 shrink-0 rounded-full bg-secondary text-foreground;
   }
 
-  .crew-member-availability {
-    @apply self-start rounded-full bg-success/10 px-2.5 py-1 text-[12px] font-semibold text-success;
-  }
-
-  .crew-contact-link {
-    @apply relative z-20 flex min-h-[44px] items-center gap-2.5 rounded-md bg-secondary px-3 py-2 text-[14px] hover:text-primary;
-    overflow-wrap: anywhere;
+  .button.crew-call {
+    @apply bg-success/10 text-success;
   }
 
   .member-heading {
@@ -1397,7 +1559,7 @@
   }
 
   .crew-profile-page {
-    @apply mx-auto max-w-screen-sm;
+    @apply mx-auto max-w-[835px];
   }
 
   .crew-profile-hero {
@@ -1471,12 +1633,104 @@
     @apply mr-1.5 inline-block size-1.5 rounded-full bg-success align-middle;
   }
 
-  .meetup-row:has(.rsvp-options) {
-    @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2;
-  }
-
   .meetup-link {
     @apply flex min-h-11 min-w-0 items-center gap-2 rounded-md hover:text-primary;
+  }
+
+  .meetup-list {
+    @apply divide-y divide-border overflow-hidden rounded-xl border border-border bg-card;
+  }
+
+  .meetup-row {
+    @apply min-w-0 px-3 py-3;
+  }
+
+  .meetup-row .meetup-link {
+    @apply flex-wrap gap-x-3 focus-visible:outline-offset-[-2px];
+  }
+
+  .meetup-row-text {
+    @apply min-w-0 flex-1 basis-32 break-words;
+  }
+
+  .meetup-date {
+    @apply grid min-h-[3.25rem] min-w-12 shrink-0 place-content-center rounded-xl bg-secondary px-1 text-center;
+  }
+
+  .best-suggestion .meetup-date {
+    @apply bg-background;
+  }
+
+  .meetup-date-month {
+    @apply block text-xs font-bold uppercase leading-tight text-primary;
+  }
+
+  .meetup-date-day {
+    @apply block text-lg font-bold leading-tight text-foreground;
+  }
+
+  .meetup-chip {
+    @apply ml-auto inline-flex max-w-full shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-center text-xs font-bold;
+  }
+
+  .meetup-chip.need {
+    @apply bg-[#3a2a18] text-primary;
+  }
+
+  .meetup-chip.go {
+    @apply bg-[#1f3527] text-success;
+  }
+
+  .meetup-chip.wait {
+    @apply bg-secondary text-muted;
+  }
+
+  .best-suggestion .meetup-chip.wait {
+    @apply bg-background;
+  }
+
+  .meetup-row-reply {
+    @apply mt-2 flex flex-wrap items-center gap-2;
+  }
+
+  .meetup-row-reply > .schedule-fit {
+    @apply mt-0;
+  }
+
+  .meetup-row-reply > .rsvp-options {
+    @apply ml-auto;
+  }
+
+  .meetup-row-reply > .feedback:not(.sr-only) {
+    @apply basis-full;
+  }
+
+  .meetup-filters {
+    @apply mb-4 flex flex-wrap gap-2;
+  }
+
+  .meetup-filters .button {
+    @apply gap-1.5 rounded-full px-3.5;
+  }
+
+  .meetup-filters .button[aria-pressed="true"] {
+    @apply border-foreground bg-foreground text-background;
+  }
+
+  .meetup-filter-count {
+    @apply font-bold text-primary;
+  }
+
+  .meetup-filters .button[aria-pressed="true"] .meetup-filter-count {
+    @apply text-background;
+  }
+
+  .meetup-anyone-free {
+    @apply mb-6 flex min-h-11 items-center gap-[12px] rounded-xl border border-dashed border-border p-[12px] hover:border-primary;
+  }
+
+  .meetup-anyone-free-icon {
+    @apply grid size-[44px] shrink-0 place-items-center rounded-full bg-[#3a2a18] text-primary;
   }
 
   .next-meetup-link {
@@ -1495,10 +1749,6 @@
     @apply outline outline-2 outline-offset-2 outline-ring;
   }
 
-  .meetup-reply-status, .meetup-reply-chevron {
-    @apply hidden;
-  }
-
   .meetup-row .rsvp-options {
     --rsvp-target-size: 44px;
     @apply gap-0;
@@ -1506,11 +1756,6 @@
 
   .meetup-row .rsvp-option {
     @apply size-[var(--rsvp-target-size)] min-h-[var(--rsvp-target-size)] min-w-[var(--rsvp-target-size)];
-  }
-
-  .meetup-row > .schedule-fit {
-    /* Match the calendar avatar width plus the meetup link gap. */
-    @apply col-start-1 col-end-3 ms-11 mt-0 justify-self-start;
   }
 
   .window-row {
@@ -1582,25 +1827,78 @@
     @apply border-t border-border pt-5;
   }
 
-  .response {
-    @apply mb-3 mt-1 text-muted;
-    font-size: 12px;
-  }
-
-  .suggestion {
-    @apply grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3.5 gap-y-2;
-  }
-
   .best-suggestion {
     @apply border-primary bg-secondary;
   }
 
-  .suggestion .eyebrow {
-    margin-bottom: 0;
+  /* The planning form's one button stays in view under the questions. */
+  .plan-actions {
+    @apply sticky bottom-0 z-[5] grid gap-2 bg-background py-2;
   }
 
-  .suggestion-actions {
-    @apply col-span-full grid gap-2;
+  .plan-actions[hidden] {
+    display: none;
+  }
+
+  html:has(.plan-actions:not([hidden])) {
+    scroll-padding-bottom: calc(var(--plan-actions-height, 0px) + 1rem);
+  }
+
+  html:has(.plan-actions:not([hidden])) .save-toast {
+    bottom: calc(var(--plan-actions-height, 0px) + 0.5rem);
+  }
+
+  .plan-length {
+    @apply flex min-w-0 flex-auto cursor-pointer;
+  }
+
+  .plan-length > span {
+    @apply border-input bg-card text-muted;
+  }
+
+  .plan-length > input:checked + span {
+    @apply border-primary bg-primary text-primary-foreground;
+  }
+
+  .plan-length > input:focus-visible + span {
+    @apply outline outline-2 outline-ring;
+  }
+
+  .plan-length > input:disabled + span {
+    @apply cursor-not-allowed opacity-60;
+  }
+
+  /* The planning questions read the same, whether a question is a field or a group. */
+  [data-plan] legend {
+    @apply text-sm;
+  }
+
+  .time-option {
+    @apply min-w-0 rounded-xl border border-border bg-card px-3;
+  }
+
+  .time-option:has(> label > input:checked) {
+    @apply border-primary;
+  }
+
+  .time-option > label {
+    @apply flex min-h-[56px] cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 py-2;
+  }
+
+  .time-option > label > input {
+    @apply size-5 shrink-0 accent-primary;
+  }
+
+  .time-option > label > input + span {
+    flex-basis: 8rem;
+  }
+
+  .plan-more {
+    @apply flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-left;
+  }
+
+  .plan-offer {
+    @apply flex gap-3 break-words rounded-xl border border-dashed border-border p-4;
   }
 
   .schedule-impact-metric {
@@ -1644,12 +1942,13 @@
   }
 
   .rsvp-detail-options {
-    @apply mt-2 grid grid-cols-3 gap-2;
+    @apply mt-2 grid gap-2;
+    /* Columns drop away as text grows, so a reply label is never broken. */
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 4.5rem), 1fr));
   }
 
   .rsvp-detail-option {
-    @apply min-w-0 gap-1 border border-input bg-card px-2 text-foreground;
-    overflow-wrap: anywhere;
+    @apply min-w-0 flex-wrap gap-1 whitespace-nowrap border border-input bg-card px-1 text-foreground;
   }
 
   .rsvp-detail-option svg {
@@ -1691,7 +1990,7 @@
     --rsvp-color: theme('colors.error');
   }
 
-  .rsvp-option[aria-pressed="true"], .meetup-reply-status {
+  .rsvp-option[aria-pressed="true"] {
     color: var(--rsvp-color);
   }
 
@@ -1703,35 +2002,20 @@
     @apply border-success bg-success text-background;
   }
 
-  .rsvp-tally {
-    @apply mt-2 grid grid-cols-2 gap-x-4;
-  }
-
-  .rsvp-tally div {
-    @apply flex items-center justify-between gap-2 border-b border-border py-2;
-  }
-
-  .rsvp-tally dt {
-    @apply text-xs text-muted;
-  }
-
-  .rsvp-tally dd {
-    @apply font-semibold;
-  }
-
   .subnav {
     @apply relative mb-4 flex gap-x-[0.9375rem] overflow-x-auto overflow-y-hidden border-b border-border;
   }
 
-  .subnav a, .subnav button[role="tab"] {
+  .subnav a {
     @apply min-h-11 pb-0.5;
-    font-size: 13px;
+    font-size: 0.875rem;
   }
 
   .admin-users-scroll {
     @apply relative mt-2 max-w-full overflow-auto overscroll-x-contain;
     /* Leave room for the app header and bottom spacing when the page scrolls to the bottom. */
-    max-height: calc(min(70dvh, 100dvh - 16rem) / var(--shell-zoom, 1));
+    max-height: min(70dvh, 100dvh - 16rem);
+    scroll-padding-left: 9rem;
   }
 
   .admin-users-table {
@@ -1788,7 +2072,7 @@
 
   .status-badge {
     @apply shrink-0 rounded-full border border-input bg-secondary px-2 py-1 font-semibold capitalize leading-tight;
-    font-size: 10px;
+    font-size: 0.75rem;
   }
 
   .status-active {
@@ -1817,7 +2101,7 @@
 
   .invite-meta {
     @apply mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1 text-muted;
-    font-size: 11px;
+    font-size: 0.875rem;
   }
 
   .invite-meta dt, .invite-meta dd {
@@ -1853,8 +2137,8 @@
   }
 
   .setup-shell {
-    @apply grid max-w-[640px] grid-rows-[auto_minmax(0,1fr)_auto];
-    height: calc(min(100dvh, var(--setup-viewport-height, 100dvh)) / var(--shell-zoom, 1));
+    @apply grid grid-rows-[auto_minmax(0,1fr)_auto];
+    height: min(100dvh, var(--setup-viewport-height, 100dvh));
     padding-top: env(safe-area-inset-top, 0px);
     padding-bottom: env(safe-area-inset-bottom, 0px);
     padding-left: max(24px, env(safe-area-inset-left));
@@ -1866,12 +2150,12 @@
   }
 
   .setup-header h1 {
-    font-size: clamp(22px, 4vw, 29px);
+    font-size: min(clamp(1.375rem, 4vw, 1.8125rem), 11vw);
   }
 
   .setup-close {
     @apply min-w-[44px] border-0 bg-transparent px-2 py-1 font-normal text-muted underline-offset-4;
-    font-size: calc(10.5px / var(--shell-zoom, 1));
+    font-size: 0.75rem;
   }
 
   .setup-close:not(:disabled):hover {
@@ -1921,8 +2205,8 @@
 
   .changelog-dialog {
     @apply fixed inset-0 m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-md overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-xl;
-    max-width: calc(360px / var(--shell-zoom, 1));
-    max-height: calc(min(72dvh, 600px) / var(--shell-zoom, 1));
+    max-width: 360px;
+    max-height: min(72dvh, 600px);
   }
 
   .changelog-dialog[open] {
@@ -1963,155 +2247,157 @@
   }
 }
 
-@media (width < 760px) {
-  .meetup-row > .rsvp-options, .meetup-inline-feedback {
-    @apply hidden;
-  }
-
-  .meetup-link {
-    @apply col-span-full;
-  }
-
-  .meetup-reply-status {
-    @apply ms-1 inline-block align-middle;
-  }
-
-  .meetup-reply-chevron {
-    @apply block;
-  }
-}
-
-@media (min-width: 1201px) {
-  .header-brand, .header-brand .brand {
-    align-items: baseline;
-  }
-
-  .header-brand .brand-mark {
-    align-self: center;
-  }
-
-  .header-version {
-    /* Keep the larger hit area from shifting the baseline-aligned brand row. */
-    margin-block: -.5rem;
-  }
-
-  .primary-nav a {
-    border-bottom-width: 0;
-  }
-
-  .primary-nav a > span:first-child, .tagline {
-    /* Align the smaller text optically with the brand's baseline. */
-    transform: translateY(3px);
-  }
-
-  .primary-nav a[aria-current] {
-    @apply shadow-[inset_0_-2px_0] shadow-primary;
-  }
-}
-
 @media (min-width: 760px) {
-  body {
-    --shell-zoom: 1.5;
-    zoom: var(--shell-zoom);
-  }
-
   .changelog-dialog {
-    width: calc(88vw / var(--shell-zoom));
-    height: calc(86dvh / var(--shell-zoom));
+    width: 88vw;
+    height: 86dvh;
     max-width: none;
     max-height: none;
   }
 
-  .chat-messages {
-    @apply gap-1;
-  }
-
-  .chat-message {
-    @apply px-2 py-1;
-    font-size: 10.5px;
-    line-height: 1.4;
-  }
-
-  .chat-sender, .chat-tip-label {
-    @apply mb-0.5 gap-1;
-    font-size: 10px;
-    line-height: 1.2;
-  }
-
-  .chat-sender .avatar {
-    @apply size-[16px] text-[8px];
-  }
-
-  .chat-message time, .chat-message :is(.chat-tip-more, .chat-meetup-date) {
-    @apply mt-1;
-    font-size: 8.5px;
-  }
-
-  /* With desktop zoom, this renders a 45px square touch target. */
   .meetup-row .rsvp-options {
-    --rsvp-target-size: 30px;
+    --rsvp-target-size: 44px;
   }
 
-  :root:has(.topbar) {
-    scroll-padding-top: 6rem;
+  .chat-meetup-card :is(.rsvp-option, .rsvp-count) {
+    height: 44px;
+    min-height: 44px;
   }
 }
 
 @media (min-width: 760px) and (pointer: fine) and (not (any-pointer: coarse)) {
   .meetup-row .rsvp-options {
-    --rsvp-target-size: 24px;
+    --rsvp-target-size: 37px;
+  }
+
+  .chat-meetup-card :is(.rsvp-option, .rsvp-count) {
+    height: 37px;
+    min-height: 37px;
   }
 }
 
-@media (min-width: 561px) and (max-width: 1200px) {
+/* Controls drawn smaller than a finger still take a finger-sized tap at every width. */
+@media (pointer: coarse) {
+  .button.icon:not(.rsvp-option),
+  .changelog-close,
+  .button.crew-profile-block,
+  .chat-poll-footer > .button,
+  .chat-photo-close,
+  .reminder-close,
+  .chat-reply-draft .button,
+  .welcome-profile,
+  .subnav a {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .chat-photo-close {
+    display: grid;
+    place-items: center;
+  }
+
+  .subnav a {
+    justify-content: center;
+  }
+
+  .switch::after {
+    content: '';
+    position: absolute;
+    inset: -10px -2px;
+  }
+}
+
+/* From tablets up, section headings stay a step above body text, and card titles never pass them.
+   Match utility classes by attribute: Tailwind copies a rule that names a utility into every @apply of it. */
+@media (min-width: 760px) {
+  h2:not(:where([class~="text-xs"], [class~="text-sm"])), h2[class~="text-base"] {
+    font-size: 1.125rem;
+  }
+
+  h3:not(:where(.eyebrow, [class~="text-xs"], [class~="text-sm"], [class~="text-base"], [class~="text-lg"])) {
+    font-size: 1rem;
+  }
+}
+
+/* The side rail. Everything that belongs to the phone tab bar is in the complement of this query, below. */
+@media (min-width: 1024px) {
   :root:has(.topbar) {
-    scroll-padding-top: 6rem;
+    scroll-padding-block: 1rem;
   }
 
   .topbar {
-    @apply grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0;
-    padding-inline: 16px;
+    @apply fixed inset-y-0 left-0 right-auto m-0 flex max-w-none flex-col items-stretch gap-1 overflow-y-auto overscroll-contain border-b-0 border-r bg-card;
+    width: var(--rail-width);
+    padding: max(1rem, env(safe-area-inset-top)) 0.75rem max(1rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left));
+  }
+
+  .topbar .brand {
+    @apply mb-3 shrink-0 flex-wrap whitespace-normal px-2;
+    font-size: 1.0625rem;
   }
 
   .primary-nav {
-    @apply col-span-full row-start-2 min-h-10;
+    @apply flex shrink-0 flex-col gap-1;
   }
 
-  .tagline {
-    @apply col-start-2 row-start-1;
+  .primary-nav a {
+    @apply flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-3 py-2 text-base font-semibold text-muted hover:bg-secondary hover:text-foreground focus-visible:-outline-offset-2;
+  }
+
+  .primary-nav a > svg {
+    @apply size-5 shrink-0;
+  }
+
+  .primary-nav a[aria-current] {
+    @apply bg-primary/10 text-primary;
+  }
+
+  .header-profile {
+    @apply mt-auto flex h-auto min-h-[52px] w-full shrink-0 items-center gap-3 justify-self-auto rounded-lg p-2 text-sm font-semibold hover:bg-secondary;
+  }
+
+  .header-profile-name {
+    @apply block min-w-0 break-words;
+  }
+
+  /* Centered in what the rail leaves. */
+  .page {
+    --page-width: calc(1120px + 48px);
+    width: min(var(--page-width), 100% - var(--rail-width));
+    max-width: none;
+    margin-left: calc(var(--rail-width) + max(0px, (100% - var(--rail-width) - var(--page-width)) / 2));
+    margin-right: 0;
+    /* The rail already clears the left safe area. */
+    padding-left: 24px;
+  }
+
+  .page.page-narrow {
+    --page-width: calc(720px + 48px);
+  }
+
+  #root:has(> .chat-page) {
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .profile-save {
+    left: calc(var(--rail-width) + (100% - var(--rail-width)) / 2);
+    width: min(calc(100% - var(--rail-width) - 48px), 720px);
   }
 }
 
-@media (min-width: 760px) and (max-width: 1200px) {
-  :root:has(.topbar) {
-    scroll-padding-top: 9rem;
-  }
-}
-
-@media (max-width: 560px) {
-  .shell-width {
-    padding-left: max(16px, env(safe-area-inset-left));
-    padding-right: max(16px, env(safe-area-inset-right));
-  }
-
-  .topbar {
-    @apply min-h-[60px] grid-cols-[auto_minmax(0,1fr)] gap-3;
-  }
-
-  .primary-nav {
-    display: none;
-  }
-
+/* The phone header and tab bar. */
+@media not all and (min-width: 1024px) {
   .mobile-tabbar {
     @apply fixed inset-x-0 bottom-0 z-10 flex border-t border-border bg-card pt-1.5 shadow-xl;
-    padding-left: max(16px, env(safe-area-inset-left));
-    padding-right: max(16px, env(safe-area-inset-right));
+    padding-left: max(16px, env(safe-area-inset-left), calc((100% - 720px) / 2));
+    padding-right: max(16px, env(safe-area-inset-right), calc((100% - 720px) / 2));
     padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px));
   }
 
   .mobile-tabbar a {
-    @apply relative flex min-h-[49px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-0.5 text-center font-semibold text-muted;
-    font-size: 10px;
+    @apply relative flex min-h-[54px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-0.5 text-center font-semibold text-muted;
+    /* Text grows with the browser setting as far as five labels fit side by side. */
+    font-size: min(0.75rem, 4.4vw);
     line-height: 1.1;
   }
 
@@ -2120,12 +2406,12 @@
   }
 
   .page {
-    padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(var(--mobile-tabbar-height) + 27px);
   }
 
   .admin-users-scroll {
     /* Reserve space for the Admin intro and mobile navigation, including wrapped labels. */
-    max-height: min(70dvh, max(10rem, calc(100dvh - 25rem - env(safe-area-inset-bottom, 0px))));
+    max-height: min(70dvh, max(10rem, calc(100dvh - 26.5rem - env(safe-area-inset-bottom, 0px))));
   }
 
   .chat-page {
@@ -2137,7 +2423,7 @@
   }
 
   @container chat-viewport (max-height: 22rem) {
-    .chat-page:has(.chat-editor:focus) .chat-surface > .contextual-reminder,
+    .chat-page:has(.chat-editor:focus) .chat-main > :is(.contextual-reminder, .chat-action-hint),
     .chat-page:has(.chat-editor:focus) + .mobile-tabbar {
       display: none;
     }
@@ -2145,6 +2431,37 @@
 
   #root:has(> .chat-page) {
     padding-bottom: 0;
+  }
+
+  .profile-save {
+    bottom: var(--mobile-tabbar-height);
+  }
+
+  .save-toast {
+    bottom: calc(var(--mobile-tabbar-height) + 1rem);
+  }
+
+  .plan-actions {
+    bottom: var(--mobile-tabbar-height);
+  }
+
+  html:has(.plan-actions:not([hidden])) {
+    scroll-padding-bottom: calc(var(--mobile-tabbar-height) + var(--plan-actions-height, 0px) + 1rem);
+  }
+
+  html:has(.plan-actions:not([hidden])) .save-toast {
+    bottom: calc(var(--mobile-tabbar-height) + var(--plan-actions-height, 0px) + 0.5rem);
+  }
+
+  .save-toast.above-bottom-actions {
+    bottom: calc(var(--mobile-tabbar-height) + 4.5rem);
+  }
+}
+
+@media (max-width: 560px) {
+  .shell-width, .topbar {
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
   }
 
   .intro {
@@ -2161,6 +2478,7 @@
 
   .member-actions > .button {
     @apply flex-col gap-1.5 px-1;
+    overflow-wrap: anywhere;
   }
 
   .chat-layout {
@@ -2168,11 +2486,11 @@
   }
 
   .chat-conversation-strip {
-    @apply flex-row items-center gap-1 rounded-xl border border-border bg-card p-1;
+    @apply flex-row items-center gap-1 border-b border-border pb-1;
   }
 
   .chat-conversations {
-    @apply min-w-0 flex-row overflow-x-auto overflow-y-hidden rounded-none border-0 bg-transparent p-0;
+    @apply min-w-0 flex-row overflow-x-auto overflow-y-hidden border-0 p-0;
   }
 
   .chat-conversation-strip .chat-new-message {
@@ -2192,7 +2510,7 @@
     @apply block py-0;
   }
 
-  .profile-fields, .crew-directory, .invite-meta {
+  .profile-fields, .invite-meta {
     @apply grid-cols-1;
   }
 
@@ -2214,7 +2532,6 @@
 
   .profile-save {
     @apply inset-x-0 flex-col-reverse gap-0;
-    bottom: calc(61px + env(safe-area-inset-bottom, 0px));
     width: 100%;
     transform: none;
   }
@@ -2227,14 +2544,6 @@
 
   .profile-save .feedback {
     @apply w-full bg-background px-4;
-  }
-
-  .save-toast {
-    bottom: calc(61px + 1rem + env(safe-area-inset-bottom, 0px));
-  }
-
-  .save-toast.above-bottom-actions {
-    bottom: calc(61px + 4.5rem + env(safe-area-inset-bottom, 0px));
   }
 
   .invite-create, .copy-row {
@@ -2304,7 +2613,7 @@
 .chat-photo-draft img { max-width: 100px; max-height: 100px; object-fit: contain; }
 .chat-photo-button { touch-action: manipulation; }
 .chat-photo-button img { max-width: min(100%, 320px); max-height: 240px; object-fit: contain; }
-.chat-photo-viewer { zoom: calc(1 / var(--shell-zoom, 1)); position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; overflow: hidden; }
+.chat-photo-viewer { position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; overflow: hidden; }
 .chat-photo-viewer[open] { display: flex; align-items: center; justify-content: center; }
 .chat-photo-viewer::backdrop { background: rgba(0, 0, 0, .85); }
 .chat-photo-viewer img { max-width: 90vw; max-height: 90dvh; width: auto; height: auto; object-fit: contain; }
@@ -2318,3 +2627,16 @@
 .meetup-photo-thumbnail { @apply block w-full bg-card; }
 .meetup-photo-thumbnail:focus-visible { outline-offset: -3px; }
 .meetup-photo-thumbnail img { display: block; width: 100%; aspect-ratio: 2 / 1; object-fit: contain; }
+
+/* The button gives its room back while a phone keyboard is open, and on very short screens. */
+@media (pointer: coarse) {
+  [data-plan]:has(:is(input:not([type="radio"], [type="checkbox"], [type="date"], [type="time"]), textarea):focus) .plan-actions {
+    position: static;
+  }
+}
+
+@media (max-height: 500px) {
+  .plan-actions {
+    position: static;
+  }
+}

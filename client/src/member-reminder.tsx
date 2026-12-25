@@ -19,7 +19,7 @@ const messages = {
   schedule: {
     title: 'Review your schedule',
     description: 'Keep your availability up to date so your crew can find meetup times that work for you.',
-    label: 'Review My Free Time',
+    label: 'Review Free Time',
     destination: '/free-time',
   },
   notifications: {
@@ -110,7 +110,7 @@ export function MemberReminder({ api, memberId, hasSobrietyDate, focusContent }:
           <Dialog.Description className="subtitle mt-2">{description}</Dialog.Description>
           <Dialog.Close asChild>
             <button type="button" aria-label="Close reminder" disabled={action.pending} aria-busy={(action.pending && !following) || undefined}
-              className="absolute right-2 top-2 grid size-10 place-items-center rounded-lg bg-transparent text-muted hover:text-foreground">
+              className="reminder-close absolute right-2 top-2 grid size-10 place-items-center rounded-lg bg-transparent text-muted hover:text-foreground">
               {action.pending && !following ? <Spinner /> : <X size={20} aria-hidden="true" />}
             </button>
           </Dialog.Close>
