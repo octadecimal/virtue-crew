@@ -953,6 +953,17 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
   }
 
   await expectHomeNavigation();
+  // The logo's artwork starts inside its square image, so compare what is drawn.
+  const phone = await page.context().newPage();
+  await phone.setViewportSize({ width: 412, height: 800 });
+  await phone.goto(origin);
+  const phoneBrand = phone.getByRole('banner').getByRole('link', { name: 'Virtue Crew', exact: true });
+  const logo = await boundingBox(phoneBrand.locator('img'));
+  const name = await boundingBox(phoneBrand.locator('span'));
+  const title = await boundingBox(phone.getByRole('heading', { name: 'Home', exact: true }));
+  expect(Math.abs(logo.y + logo.height / 2 - (name.y + name.height / 2))).toBeLessThan(0.6);
+  expect(Math.abs(logo.x + logo.width * 90 / 512 - title.x)).toBeLessThan(0.6);
+  await phone.close();
   await expect(page.getByRole('heading', { name: 'Around the Crew' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Browse meetups' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Your Meetups' })).toHaveCount(0);

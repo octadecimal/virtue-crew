@@ -71,8 +71,15 @@
     line-height: normal;
   }
 
+  /* The artwork starts inside its square, so pull its drawn edge out to the page's. */
   .brand-mark {
     @apply size-7 shrink-0;
+    margin-left: calc(1.75rem * -90 / 512);
+  }
+
+  /* Center the capitals, not the font's line box, beside the logo. */
+  .brand > span {
+    text-box: trim-both cap alphabetic;
   }
 
   .header-profile {
@@ -3517,6 +3524,11 @@
   .topbar .brand {
     @apply mb-3 shrink-0 flex-wrap whitespace-normal px-2;
     font-size: 1.0625rem;
+  }
+
+  /* The inset already lines the logo up with the rail's icons. */
+  .topbar .brand-mark {
+    margin-left: 0;
   }
 
   .primary-nav {

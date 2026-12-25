@@ -16,7 +16,7 @@ export const openDialogs = 'dialog[open], :is([role="dialog"], [role="alertdialo
 export const automaticDialogBlockers = `${openDialogs}, ${formEditing}`;
 
 export function Brand({ to }: { to?: To }) {
-  const name = <><img src={mark} alt="" className="brand-mark" />Virtue Crew</>;
+  const name = <><img src={mark} alt="" className="brand-mark" /><span>Virtue Crew</span></>;
   return to ? <Link to={to} className="brand">{name}</Link> : <div className="brand">{name}</div>;
 }
 
