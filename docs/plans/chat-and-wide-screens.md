@@ -286,8 +286,13 @@ Rules:
 - The first column of a message is 2rem plus 10px, and roundup and tip cards line up with
   it from 1024px. Bubble and card limits are on the bubble and card, not on the column.
 - On touch, a sender's name is a 44px target that uses the gap above it and the bubble's
-  empty top edge. It is 42px under "Edited" or "Deleted by" and 32px under a reaction,
-  which keeps its own 44px. Keep the space around names, reactions, and card buttons.
+  empty top edge. Under "Edited" or "Deleted by" it is 42px. Under any message with
+  reactions, your own included, it is 32px, or 40px when a line such as the time sits
+  below them, so the reactions keep their own 44px. Keep the space around names,
+  reactions, and card buttons.
+- Chromium gives a finger's press to the nearest button. `ignoreStrayTap` in
+  `client/src/chat.tsx` drops a touch click that began on a bubble or card and reached
+  something outside it. Clicks from a keyboard, mouse, or screen reader pass.
 - `avatarTint` in `client/src/avatar-tint.ts` gives a member's initials their background
   from the member's id. Use it only in Chat and Crew. Initials on Home, in Profile, and in
   the side rail stay gray. The five classes are built from a number, so
