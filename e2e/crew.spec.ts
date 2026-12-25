@@ -2767,11 +2767,17 @@ app('chat shows unread counts on both layouts and resumes a long direct conversa
     return direct[0].unreadCount;
   }).toBeLessThan(55);
   const jump = page.getByRole('button', { name: 'Jump to bottom' });
-  await expect(jump).toContainText(/\d+ new/);
+  await expect(jump).toHaveText(/^\d+$/);
+  await expect(jump).toHaveAccessibleDescription(/^\d+ unread messages$/);
   await expect(jump).toHaveCSS('position', 'absolute');
   const historyBounds = await boundingBox(history);
   const jumpBounds = await boundingBox(jump);
   expect(jumpBounds.y + jumpBounds.height).toBeLessThanOrEqual(historyBounds.y + historyBounds.height);
+  await phone.goto(`${origin}/chat/dm/${peerId}`);
+  const phoneJump = phone.getByRole('button', { name: 'Jump to bottom' });
+  await expect(phoneJump).toHaveText(/^\d+$/);
+  await expect(phoneJump).toHaveAccessibleDescription(/^\d+ unread messages$/);
+  await phone.close();
   await history.evaluate(node => { node.scrollTop = node.scrollHeight; });
   const lastReadMessage = history.getByText('Unread message 55', { exact: true });
   await expect(lastReadMessage).toBeInViewport();
@@ -2803,7 +2809,8 @@ app('chat shows unread counts on both layouts and resumes a long direct conversa
     Reflect.deleteProperty(document, 'hasFocus');
     window.dispatchEvent(new Event('focus'));
   });
-  await expect(jump).toContainText('10 new');
+  await expect(jump).toHaveText('10');
+  await expect(jump).toHaveAccessibleDescription('10 unread messages');
   await jump.click();
   await expect(final).toBeInViewport();
   await expect(threadLink(page)).toHaveAccessibleDescription('');
@@ -3303,21 +3310,49 @@ for (const touch of [false, true]) {
     const send = chat.getByRole('button', { name: 'Send', exact: true });
     await expect(editor).toBeVisible();
     if (touch) await expect(editor).not.toBeFocused();
-    const [actionBox, rest, sendBox] = await Promise.all([actions, editor, send].map(boundingBox));
+    const pill = chat.locator('.chat-composer-box');
+    // One frame, because the box moves up as it grows.
+    const measure = () => pill.evaluate(box => {
+      const rect = (node: Element) => {
+        const { x, y, right, bottom, width, height } = node.getBoundingClientRect();
+        return { x, y, right, bottom, width, height };
+      };
+      return {
+        pill: rect(box), corner: getComputedStyle(box).borderRadius,
+        action: rect(box.querySelector('.chat-composer-actions')!), circle: rect(box.querySelector('button')!), editor: rect(box.querySelector('[role="textbox"]')!),
+        send: rect(box.parentElement!.querySelector('[type="submit"]')!),
+      };
+    });
+    const { pill: pillBox, corner, action: actionBox, circle, editor: rest, send: sendBox } = await measure();
+    // + is inside the box. Send is a circle beside it, as high as the empty box.
     expect(actionBox.height).toBeCloseTo(rest.height);
-    expect(sendBox.height).toBeCloseTo(rest.height);
+    expect(circle.width).toBeCloseTo(circle.height);
+    expect(circle.height).toBeCloseTo(actionBox.height - 5);
+    expect(circle.x - actionBox.x).toBeCloseTo(2.5);
+    expect(circle.y - actionBox.y).toBeCloseTo(2.5);
+    await expectFingerTarget(actions);
+    expect(actionBox.x).toBeGreaterThan(pillBox.x);
+    expect(actionBox.right).toBeLessThan(rest.x);
+    expect(pillBox.height).toBeCloseTo(rest.height + 2);
+    expect(sendBox.height).toBeCloseTo(pillBox.height);
+    expect(sendBox.width).toBeCloseTo(sendBox.height);
+    expect(sendBox.x - pillBox.right).toBeCloseTo(8);
+    expect(parseFloat(corner)).toBeCloseTo(pillBox.height / 2);
 
     await editor.fill('First line');
     expect((await boundingBox(editor)).height).toBeCloseTo(rest.height);
     await editor.press('End');
     await editor.press(touch ? 'Enter' : 'Shift+Enter');
     await chat.keyboard.insertText('Second line');
-    const [actionAfter, expanded, sendAfter] = await Promise.all([actions, editor, send].map(boundingBox));
+    const { pill: grown, corner: grownCorner, action: actionAfter, editor: expanded, send: sendAfter } = await measure();
     expect(expanded.height).toBeGreaterThan(rest.height);
+    expect(grown.height).toBeCloseTo(expanded.height + 2);
+    expect(grownCorner).toBe(corner);
     expect(actionAfter.height).toBeCloseTo(actionBox.height);
     expect(sendAfter.height).toBeCloseTo(sendBox.height);
-    expect(actionAfter.y + actionAfter.height).toBeCloseTo(expanded.y + expanded.height);
-    expect(sendAfter.y + sendAfter.height).toBeCloseTo(expanded.y + expanded.height);
+    expect(sendAfter.width).toBeCloseTo(sendBox.width);
+    expect(actionAfter.bottom).toBeCloseTo(expanded.bottom);
+    expect(sendAfter.bottom).toBeCloseTo(grown.bottom);
     if (touch) {
       await send.click();
       await expect(chat.getByRole('log').getByText('First line Second line')).toBeVisible();
@@ -14489,7 +14524,8 @@ app('installation tip is shared across pages, expires, and detects iPad desktop 
   });
   await page.goto(`${app.origin}/chat`);
   const tip = page.getByRole('region', { name: 'Install Virtue Crew' });
-  await expect(tip.getByRole('button', { name: 'Dismiss installation tip' })).toHaveCSS('min-height', '44px');
+  // Drawn at 32px, with a 44px target.
+  await expectFingerTarget(tip.getByRole('button', { name: 'Dismiss installation tip' }));
   await tip.getByRole('button', { name: 'You can install Virtue Crew on your device.' }).click();
   const dialog = page.getByRole('dialog', { name: 'Install Virtue Crew' });
   await expect(dialog.getByText(/tap Share/)).toBeVisible();
@@ -15901,7 +15937,7 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
     await target.goto(`${origin}/chat`);
     const chatActions = target.getByRole('button', { name: 'Chat actions', exact: true });
     await expect(chatActions).toBeVisible();
-    expect((await boundingBox(chatActions)).height).toBeGreaterThanOrEqual(44);
+    await expectFingerTarget(chatActions);
 
     await target.goto(`${origin}/profile`);
     await target.getByRole('button', { name: /^What’s New/ }).click();
@@ -15977,6 +16013,15 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
         if (el.closest('.subnav, .chat-conversations, [hidden], .chat-message-desktop-actions')) return false;
         const cs = getComputedStyle(el);
         if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0' || cs.overflowX === 'auto' || cs.overflowX === 'scroll') return false;
+        // An empty tap target around a control counts as overflow, so measure what the control shows.
+        const target = getComputedStyle(el, '::after');
+        if (target.content === '""' && target.position === 'absolute') {
+          const contents = document.createRange();
+          contents.selectNodeContents(el);
+          const shown = contents.getBoundingClientRect();
+          const box = el.getBoundingClientRect();
+          return shown.left < box.left - 2 || shown.right > box.right + 2;
+        }
         return el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2;
       }).map(el => `${el.tagName}.${el.className}: ${el.scrollWidth}>${el.clientWidth}`),
     }));
@@ -17342,5 +17387,195 @@ app('the side rail takes over from the tab bar at 1024px', async ({ app, page, a
     await page.keyboard.press('Tab');
     await expect(stop).toBeFocused();
     await expect(stop).toBeInViewport({ ratio: 0.99 });
+  }
+});
+
+app('the message box has one focus ring, and sending moves nothing', async ({ app, page, context }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.goto(`${origin}/chat`, { waitUntil: 'networkidle' });
+  const pill = page.locator('.chat-composer-box');
+  const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+  const actions = page.getByRole('button', { name: 'Chat actions', exact: true });
+  const send = page.getByRole('button', { name: 'Send', exact: true });
+  await expectChatConnected(page);
+  await draft.click();
+  await expect(draft).toBeFocused();
+  await expect(pill).not.toHaveCSS('box-shadow', 'none');
+  await expect(draft).toHaveCSS('outline-style', 'none');
+  // + is a stop of its own, with its own ring.
+  await page.keyboard.press('Shift+Tab');
+  await expect(actions).toBeFocused();
+  await expect(actions).toHaveCSS('outline-style', 'solid');
+  await expect(actions).toHaveCSS('outline-offset', '2px');
+  await expect(pill).toHaveCSS('box-shadow', 'none');
+  // The rounded end of the box belongs to the text field.
+  const box = await boundingBox(pill);
+  await page.mouse.click(box.x + box.width - 6, box.y + box.height / 2);
+  await expect(draft).toBeFocused();
+
+  const release = Promise.withResolvers<void>();
+  await page.route('**/api/chat/crew/messages', async route => {
+    if (route.request().method() === 'POST') await release.promise;
+    await route.continue();
+  });
+  try {
+    await draft.fill('Moving nothing');
+    const layout = () => page.locator('.chat-composer').evaluate(form => [form.querySelector('.chat-composer-box')!,
+      form.querySelector('[type="submit"]')!, form.querySelector('[role="textbox"]')!].map(node => {
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return { x, y, width, height };
+    }));
+    const before = await layout();
+    await send.click();
+    await expect(send).toHaveAttribute('aria-busy', 'true');
+    await expect(send.locator('.pending-spinner')).toBeVisible();
+    await expect(send.locator('svg').first()).toHaveCSS('opacity', '0');
+    expect(await layout()).toEqual(before);
+    release.resolve();
+    await expect(page.getByRole('log').getByText('Moving nothing', { exact: true })).toBeVisible();
+    await expect(send).not.toHaveAttribute('aria-busy');
+    await expect(send.locator('.pending-spinner')).toHaveCount(0);
+    expect(await layout()).toEqual(before);
+  } finally {
+    release.resolve();
+  }
+});
+
+app('the jump button stays clear of the message box and of focused actions', async ({ app, appBrowser, context }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  for (let index = 1; index <= 24; index++) {
+    // Your own messages end at the right, where the button is.
+    await expect(await context.request.post(`${origin}/api/chat/crew/messages`, {
+      data: { body: `https://example.com/trail/${index}`, clientId: `jump-${index}` },
+    })).toBeOK();
+  }
+  const storageState = await context.storageState();
+  for (const { width, height, touch, root } of [
+    { width: 320, height: 640, touch: true, root: 16 }, { width: 390, height: 844, touch: true, root: 32 },
+    { width: 1440, height: 900, touch: false, root: 16 },
+  ]) {
+    await using target = await appBrowser.newContext({ hasTouch: touch, isMobile: touch, viewport: { width, height }, storageState });
+    // The same reminder each time, so the messages always have the same room.
+    await target.addInitScript(() => {
+      Math.random = () => 0;
+      Object.defineProperty(Notification, 'permission', { value: 'default' });
+    });
+    const page = await target.newPage();
+    await page.goto(`${origin}/chat`, { waitUntil: 'networkidle' });
+    const history = page.getByRole('log', { name: 'Message history' });
+    await expect(history.getByRole('link', { name: /\/24$/ })).toBeInViewport();
+    await page.evaluate(size => { document.documentElement.style.fontSize = `${size}px`; }, root);
+    await history.evaluate(node => { node.scrollTop = 0; });
+    const jump = page.getByRole('button', { name: 'Jump to bottom' });
+    await expect(jump).toBeVisible();
+    await expect(jump).toHaveText('');
+    if (touch) await expectFingerTarget(jump);
+    const { button, box, log } = await page.locator('.chat-surface').evaluate(surface => {
+      const rect = (selector: string) => {
+        const { x, y, right, bottom, width, height } = surface.querySelector(selector)!.getBoundingClientRect();
+        return { x, y, right, bottom, width, height };
+      };
+      return { button: rect('.chat-jump'), box: rect('.chat-composer-box'), log: rect('.chat-history') };
+    });
+    expect(button.width).toBeCloseTo(root * 2.5);
+    expect(button.height).toBeCloseTo(button.width);
+    expect(button.bottom).toBeLessThan(box.y);
+    expect(button.x).toBeGreaterThan(log.x + log.width / 2);
+    expect(button.right).toBeLessThanOrEqual(log.right);
+
+    // Move down the links. The one with focus is never behind the button.
+    const links = history.getByRole('link');
+    await page.keyboard.press('Shift');
+    for (let index = 0; index < 24; index++) {
+      await links.nth(index).focus();
+      await expect(links.nth(index)).toBeFocused();
+      // The last one scrolls to the end, where the button goes away.
+      await expect.poll(() => page.locator('.chat-timeline').evaluate(timeline => {
+        const button = timeline.querySelector('.chat-jump')?.getBoundingClientRect();
+        const focused = document.activeElement!.getBoundingClientRect();
+        return Boolean(button && focused.bottom > button.top && focused.top < button.bottom && focused.right > button.left);
+      }), `link ${index + 1} at ${width}px`).toBe(false);
+    }
+  }
+});
+
+app('every Chat reminder is one slim line where it fits, and wraps in a narrow window or at large text', async ({ app, appBrowser }) => {
+  const { origin } = app;
+  await using mobile = await appBrowser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 1024, height: 800 } });
+  await mobile.addInitScript(() => {
+    const { permission, roll } = JSON.parse(sessionStorage.getItem('reminder-test') ?? '{}');
+    Math.random = () => roll ?? 0;
+    Object.defineProperty(Notification, 'permission', { value: permission ?? 'default' });
+  });
+  await expect(await mobile.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const page = await mobile.newPage();
+  await page.goto(`${origin}/chat`);
+  const reminder = page.locator('.chat-main > :is(.contextual-reminder, .chat-action-hint)');
+  for (const { text, dismiss, permission = 'granted', roll = 0, aboutMe = 'A bio', sobrietyDate = '2020-01-01' } of [
+    { text: 'Want a heads-up when someone messages you?', dismiss: 'Dismiss notification tip', permission: 'default' },
+    { text: 'Allow notifications in your browser settings', dismiss: 'Dismiss notification tip', permission: 'denied' },
+    { text: 'Help your crew get to know you.', dismiss: 'Dismiss bio reminder', aboutMe: '' },
+    { text: 'Press and hold a message for actions.', dismiss: 'Got it' },
+    { text: 'You can install Virtue Crew on your device.', dismiss: 'Dismiss installation tip', roll: 0.99 },
+    { text: 'Let your crew celebrate your milestones.', dismiss: 'Dismiss sober date reminder', roll: 0.99, sobrietyDate: null },
+  ]) {
+    await expect(await mobile.request.patch(`${origin}/api/me`, { data: { aboutMe, sobrietyDate } })).toBeOK();
+    await page.evaluate(value => sessionStorage.setItem('reminder-test', value), JSON.stringify({ permission, roll }));
+    await page.reload({ waitUntil: 'networkidle' });
+    for (const { width, root, slim } of [
+      { width: 1440, root: 16, slim: true }, { width: 390, root: 16, slim: false },
+      { width: 320, root: 16, slim: false }, { width: 320, root: 32, slim: false },
+    ]) {
+      const label = `${text} at ${width}px and ${root}px text`;
+      await page.setViewportSize({ width, height: 800 });
+      await expect(reminder, label).toHaveCount(1);
+      await expect(reminder, label).toContainText(text);
+      await page.evaluate(size => { document.documentElement.style.fontSize = `${size}px`; }, root);
+      const button = reminder.getByRole('button', { name: dismiss, exact: true });
+      await expectFingerTarget(button);
+      // Beside its sentence, a link is a target of its own.
+      const link = reminder.getByRole('link');
+      if (width >= 390 && await link.count()) await expectFingerTarget(link);
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+      const { height, inside, overflow } = await reminder.evaluate(node => {
+        const card = node.getBoundingClientRect();
+        // The lines of text, not the elements, which can be larger than what they draw.
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const lines = Array.from(range.getClientRects()).filter(line => line.width);
+        return {
+          height: card.height,
+          inside: lines.every(line => line.left >= card.left && line.right <= card.right),
+          // The dismiss button's target reaches 2px past the card, so measure the text.
+          overflow: node.firstElementChild!.scrollWidth - node.firstElementChild!.clientWidth,
+        };
+      });
+      expect(inside, label).toBe(true);
+      expect(overflow, label).toBeLessThanOrEqual(0);
+      if (dismiss !== 'Got it') {
+        // The hover circle and the focus ring are around the icon, inside the larger target.
+        await page.keyboard.press('Shift');
+        await button.focus();
+        await button.hover();
+        await expect(button, label).toHaveCSS('background-color', 'rgb(38, 38, 38)');
+        await expect(button, label).toHaveCSS('outline-style', 'solid');
+        const circle = await button.evaluate(node => {
+          const center = ({ x, y, width, height }: DOMRect) => [x + width / 2, y + height / 2];
+          const box = node.getBoundingClientRect();
+          const [x, y] = center(box);
+          const [iconX, iconY] = center(node.querySelector('svg')!.getBoundingClientRect());
+          const { backgroundClip, borderRadius, outlineOffset } = getComputedStyle(node);
+          return { width: box.width, height: box.height, offCenter: Math.max(Math.abs(x - iconX), Math.abs(y - iconY)),
+            round: parseFloat(borderRadius) >= 16, backgroundClip, outlineOffset };
+        });
+        expect(circle, label).toEqual({ width: 32, height: 32, offCenter: expect.closeTo(0, 1), round: true,
+          backgroundClip: 'border-box', outlineOffset: '2px' });
+      }
+      if (slim) expect(height, label).toBeCloseTo(42);
+      else expect(height, label).toBeGreaterThanOrEqual(42);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), label).toBeLessThanOrEqual(0);
+    }
   }
 });

@@ -305,53 +305,39 @@ Rules:
 
 ### Slice 2: Message box, jump button, and reminders
 
-- **Status:** authorized on Dec 24, 2026
+- **Status:** merged in #279
 - **Merge:** on green
 - **Depends on:** Slice 1
 - **Touches:** `client/src/chat.tsx`, `client/src/styles.css`, `client/src/help-content.tsx`, `e2e/crew.spec.ts`, `docs/operations.md`
 
-Mockup: [Message box and jump button](mockups/chat-and-wide-screens/2.html)
+The message box in Chat is a pill with + inside it and a round Send button beside it. The
+jump button is round, with the number of new messages as a badge. All five Chat reminders
+share one slim style.
 
-See `?view=chat&conv=crew` for the reminder and `?view=chat&conv=dm` for the jump
-button.
+Rules:
 
-**Outcome** Writing a message and catching up take less space and look like one
-control each.
-
-**Changes for members** The message box is a rounded pill with + inside it and a
-round Send button beside it. The jump button is a round arrow with a count. The
-reminder above the conversation is one slim line where it fits.
-
-The slice covers:
-
-- The pill message box (decision 3). It grows with the text as today, keeps
-  the same corner size when it is tall, and shows one focus ring around the whole
-  pill.
-- + inside the pill, still named Chat actions, and a round Send button with an
-  arrow. While sending, the spinner replaces the arrow and nothing moves.
-- Today's control sizes. + and the empty text field stay 45px high at every width, not
-  40px as in the mockup, so the pill is about 47px high, as proposed. The visible
-  circle around + can be 40px. Send is as high as the empty pill.
-- Photo previews, the reply and edit bars, the mention list, and errors, all still
-  attached to the box. The mention list and menu measure from the box, so check
-  where they open.
-- The round jump button at the lower right, still named Jump to bottom. Its badge
-  shows the number of new messages, and screen readers still hear that they are
-  unread. It never covers the message box or a focused action.
-- The slim style for all five Chat reminders. Their text, links, and dismissal do
-  not change. They stay directly in `.chat-main`, and wrap at 320px and at 200%
-  text.
-
-**Verify** Update the journey for unread counts on both layouts, which expects "N
-new" as text, and the one that expects the menu button, box, and Send to share one
-height and lower edge. It now compares Send with the pill, and still checks that +
-and Send keep their size and stay at the lower edge as the text grows. Two checks
-stay as they are: the empty text field is 45px high, and Chat actions is at least
-44px high at 768px and 1440px. Run the journeys for the growing text field, composer
-focus, touch Enter and Send, retry after a failed send, drafts, the mention list on
-a short phone, reminders on touch devices, no reminder while typing on a short
-phone, and large text at desktop widths. Check a message of ten lines, a photo with
-text, and a reply at 320px and 1440px by hand.
+- `--chat-box-line` on `.chat-composer` is the height of an empty line of text, 45px at
+  normal text size. The text field, +, Send, and the corner size all follow it. Do not
+  size one of them on its own.
+- `.chat-composer-box` is the pill. It draws the border and the focus ring for the text
+  field. + has its own ring. The mention list opens from the pill, and it measures the
+  room above it, so the pill stays a direct child of the form. The menu opens from +.
+- Send keeps its full color while it is disabled, as in the mockup. It is still disabled
+  with nothing to send.
+- The space between the messages and the box is 8px from 1024px and 6px below, and the
+  room under the box counts the page's own 8px. A layout that changes the page's edges
+  keeps the mockup's 14px and 10px under the box.
+- The jump button is placed from the right edge of the messages, 4px in from 1024px and
+  2px below. That is the mockup's place when the reading column fills the conversation. A
+  layout with room beside the column places it 20px from the conversation's edge.
+- While the jump button shows, `.chat-history` has scroll padding at the bottom, so moving
+  focus to something behind the button scrolls it clear. Keep it at least as high as the
+  button, its badge, and the space below it.
+- Reminders stay directly in `.chat-main`. From 20rem of its own width, a reminder puts its
+  link beside its sentence.
+- The dismiss button is a 32px circle and + is a 40px circle, so the hover color and the
+  focus ring follow the circle. An `::after` makes each target at least 44px without
+  taking any room.
 
 ### Slice 3: Chat on wide screens
 
