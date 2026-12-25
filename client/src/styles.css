@@ -340,16 +340,47 @@
     @apply col-span-1 col-start-1 row-start-2;
   }
 
-  .chat-main > .contextual-reminder {
-    @apply shrink-0 items-center gap-1 px-2 py-0 pl-3 text-xs;
+  /* One slim line above the conversation, or a few when the text needs them. */
+  .chat-main > :is(.contextual-reminder, .chat-action-hint) {
+    @apply shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-[10px] rounded-[10px] border border-[#3a3122] bg-[#17150f] py-1 pl-[14px] pr-1 text-sm text-muted;
+    min-height: 42px;
+    container-type: inline-size;
   }
 
+  .chat-main > :is(.contextual-reminder, .chat-action-hint) :is(a, button.text-link, .chat-action-hint-dismiss) {
+    @apply text-foreground underline decoration-current underline-offset-[3px] hover:text-primary;
+  }
+
+  /* Beside each other, as long as both have room. */
+  @container (min-width: 20rem) {
+    .chat-main > .contextual-reminder > p {
+      @apply flex items-center gap-[10px];
+    }
+  }
+
+  /* A 32px circle in a 44px target that takes only the circle's room. */
   .chat-main > .contextual-reminder > .button.icon {
-    @apply size-[44px] min-h-[44px];
+    @apply size-[44px] min-h-[44px] rounded-full border-0 bg-clip-content;
+    margin: -6px -4px -6px -8px;
+    padding: 6px 4px 6px 8px;
   }
 
-  .chat-main > .chat-action-hint button, .chat-main > .contextual-reminder button.text-link {
-    @apply min-h-[44px] min-w-[44px];
+  .chat-main > .contextual-reminder > .button.icon > svg {
+    @apply size-[20px];
+  }
+
+  .chat-main > :is(.contextual-reminder, .chat-action-hint) :is(button.text-link, .chat-action-hint-dismiss) {
+    @apply relative justify-self-start text-left;
+  }
+
+  .chat-main > :is(.contextual-reminder, .chat-action-hint) :is(button.text-link, .chat-action-hint-dismiss)::after {
+    content: '';
+    position: absolute;
+    inset: min(0px, (100% - 44px) / 2) min(0px, (100% - 44px) / 2);
+  }
+
+  .chat-main > .chat-action-hint {
+    @apply pr-[14px];
   }
 
   #root:has(> .chat-page) {
@@ -513,7 +544,7 @@
   }
 
   .chat-messages {
-    @apply flex flex-col py-1;
+    @apply flex flex-col pb-5 pt-1;
   }
 
   .home-date-divider {
@@ -1205,36 +1236,92 @@
       @apply w-full;
     }
 
+    /* Drawn at 40px, with a 44px target. */
+    .chat-jump::after {
+      content: '';
+      position: absolute;
+      inset: -3px;
+    }
+
     .chat-action-hint {
-      @apply flex shrink-0 flex-wrap items-center justify-between gap-x-2 px-1 text-xs text-muted;
+      @apply grid;
     }
   }
 
-  .chat-jump {
-    @apply absolute inset-x-0 bottom-2 z-[1] mx-auto w-fit shadow-lg;
+  .button.chat-jump {
+    @apply absolute bottom-4 right-1 z-[1] size-10 min-h-0 rounded-full border-border p-0;
+    box-shadow: 0 6px 18px rgb(0 0 0 / 0.5);
+  }
+
+  .chat-jump svg {
+    @apply size-5;
+  }
+
+  .chat-jump .chat-unread-badge {
+    @apply absolute -right-1.5 -top-2;
+  }
+
+  /* Moving focus to something behind the button scrolls it clear. */
+  .chat-timeline:has(> .chat-jump) > .chat-history {
+    scroll-padding-bottom: 4.5rem;
   }
 
   .chat-composer {
-    @apply z-[2] grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-2 border-t border-border pt-2;
+    /* The text field and + are at least 45px high, and as high as a line of larger text needs. */
+    --chat-box-line: max(45px, 1.375rem + 18px);
+    @apply z-[2] grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2 pb-1.5;
     /* The menu measures itself against the conversation, not the window. */
     container-type: inline-size;
   }
 
+  .chat-composer-box {
+    @apply relative flex min-w-0 cursor-text items-end border border-[#4a4a4a] bg-card;
+    /* Half the empty height, so the corners stay the same when the box grows. */
+    border-radius: calc(var(--chat-box-line) / 2 + 1px);
+  }
+
+  /* The ring is around the whole box. The transparent outline shows in forced colors, where the shadow does not. */
+  .chat-composer-box:has(> .chat-editor:focus) {
+    @apply border-ring;
+    outline: 2px solid transparent;
+    box-shadow: 0 0 0 2px rgb(243 185 122 / 0.35);
+  }
+
   .chat-composer-actions {
-    @apply relative;
+    @apply relative shrink-0;
   }
 
-  :is(.chat-composer, .chat-composer-actions) > .button,
-  .chat-editor {
-    @apply min-h-[45px];
+  /* The circle is 5px smaller than the button. */
+  .button.chat-actions-button {
+    @apply min-h-0 rounded-full bg-clip-content p-[2.5px];
+    width: var(--chat-box-line);
+    height: var(--chat-box-line);
   }
 
-  .chat-composer-actions > .button {
-    @apply py-2;
+  .button.chat-actions-button:focus-visible {
+    outline-offset: -4px;
+  }
+
+  .chat-actions-button > svg {
+    @apply size-5;
+  }
+
+  .button.chat-send {
+    @apply min-h-0 rounded-full p-0;
+    width: calc(var(--chat-box-line) + 2px);
+    height: calc(var(--chat-box-line) + 2px);
+  }
+
+  .button.chat-send:disabled {
+    @apply opacity-100;
+  }
+
+  .chat-send > svg:not(.pending-spinner) {
+    @apply size-[1.1875rem];
   }
 
   .chat-composer-menu {
-    @apply absolute bottom-full left-0 z-[3] mb-1 grid w-max max-w-[100cqw] gap-1 rounded-lg border border-border bg-card p-1 shadow-lg;
+    @apply absolute bottom-full left-[-1px] z-[3] mb-[5px] grid w-max max-w-[100cqw] gap-1 rounded-lg border border-border bg-card p-1 shadow-lg;
   }
 
   .chat-composer-menu .button {
@@ -1377,8 +1464,13 @@
   }
 
   .control.chat-editor {
-    @apply relative max-h-[160px] overflow-y-auto whitespace-pre-wrap;
-    padding-block: 9px;
+    @apply relative max-h-[160px] flex-1 overflow-y-auto whitespace-pre-wrap rounded-none border-0 bg-transparent;
+    min-height: var(--chat-box-line);
+    outline: none;
+    /* The margins keep the text clear of +, and the scroll bar clear of the round corners. */
+    margin: 0 12px 0 1px;
+    padding: 9px 2px 9px 0;
+    font-size: 1rem;
     line-height: 1.375;
     overflow-wrap: anywhere;
   }
@@ -1388,7 +1480,7 @@
     content: attr(data-placeholder);
     /* The empty alternative keeps the drawn hint from being read as message text. */
     content: attr(data-placeholder) / '';
-    @apply pointer-events-none absolute top-1/2 block max-w-[calc(100%-1.5rem)] -translate-y-1/2 truncate text-muted;
+    @apply pointer-events-none absolute top-1/2 block max-w-full -translate-y-1/2 truncate text-[#8c8c8c];
   }
 
   .chat-mention {
@@ -1433,7 +1525,7 @@
   }
 
   .chat-mention-picker {
-    @apply absolute inset-x-0 bottom-full z-[2] mb-1 overflow-y-auto overscroll-contain rounded-lg border border-border bg-card p-1 shadow-lg;
+    @apply absolute inset-x-[-1px] bottom-full z-[2] mb-[5px] overflow-y-auto overscroll-contain rounded-lg border border-border bg-card p-1 shadow-lg;
     max-height: min(12rem, 34dvh, var(--chat-mention-space, 100%));
   }
 
@@ -3096,6 +3188,18 @@
 
   .chat-page {
     padding-bottom: 8px;
+  }
+
+  .chat-messages {
+    @apply pb-3;
+  }
+
+  .chat-composer {
+    @apply -mt-0.5 pb-0.5;
+  }
+
+  .button.chat-jump {
+    @apply bottom-3 right-0.5;
   }
 
   .chat-page + .mobile-tabbar {

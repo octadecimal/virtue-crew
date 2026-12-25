@@ -5,7 +5,7 @@ import { useHookstate, type State } from '@hookstate/core';
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, RefObject, SetStateAction, UIEvent, WheelEvent } from 'react';
 import { Link, Navigate, NavLink, Outlet, useLocation, useMatch, useOutletContext, useParams } from 'react-router-dom';
-import { CalendarCheck, CalendarDays, ChartNoAxesColumn, Check, Ellipsis, ImagePlus, Link2, Pencil, Plus, Reply, Send, Flag, Lightbulb, SmilePlus, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, CalendarCheck, CalendarDays, ChartNoAxesColumn, Check, Ellipsis, ImagePlus, Link2, Pencil, Plus, Reply, Flag, Lightbulb, SmilePlus, Trash2, X } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
 import { newClientId, requestError, requireJson, sessionChangeKey, useAction, useResource, type ActionStatus, type ApiRequest, type RequestOptions } from './api';
 import { isAndroid, nativeResume, urls } from './native';
@@ -774,7 +774,7 @@ function ChatReminder({ api, member, onDismiss, showActionsHint, dismissActionsH
     return (
       <div className="chat-action-hint">
         <span>Press and hold a message for actions.</span>
-        <button type="button" className="underline" onClick={() => { dismissActionsHint(); onDismiss(); }}>Got it</button>
+        <button type="button" className="chat-action-hint-dismiss" onClick={() => { dismissActionsHint(); onDismiss(); }}>Got it</button>
       </div>
     );
   }
@@ -1801,7 +1801,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
         </div>
         {messages && !following && <Button className="chat-jump" variant="quiet" aria-label="Jump to bottom"
           aria-description={unread ? unreadLabel(unread) : undefined} onClick={jump}>
-          Jump to bottom{unread > 0 && <span className="chat-unread-badge" aria-hidden="true">{unread} new</span>}
+          <ArrowDown aria-hidden="true" />{unread > 0 && <span className="chat-unread-badge" aria-hidden="true">{unread}</span>}
         </Button>}
       </div>
       {blocked && <p className="hint" role="status">Private messaging is blocked. You can still see your history and posts in Crew Chat and Announcements.</p>}
@@ -2835,31 +2835,36 @@ function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, atta
         </Button>
       </div>}
       {photo && <div className="chat-photo-draft"><img src={photo} alt="Photo to send" /><Button variant="quiet" aria-label="Remove photo" title="Remove photo" disabled={sending} onClick={removePhoto}><X aria-hidden="true" /></Button></div>}
-      <div className="chat-composer-actions" ref={actions} onKeyDown={event => {
-        if (!menuOpen || event.key !== 'Escape') return;
+      <div className="chat-composer-box" onMouseDown={event => {
+        // The rounded ends of the box also put the caret in the text.
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
-        event.stopPropagation();
-        closeActions();
-      }} onBlur={event => {
-        if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
+        editor.current?.focus();
       }}>
-        <Button ref={actionsButton} variant="quiet" aria-label="Chat actions" title="Chat actions" aria-expanded={menuOpen}
-          aria-controls={menuOpen ? actionsId : undefined} pending={preparingPhoto} disabled={sending || preparingPhoto} onClick={() => setMenuOpen(!menuOpen)}>
-          <Plus aria-hidden="true" />
-        </Button>
-        {menuOpen && <div id={actionsId} className="chat-composer-menu">
-          <Button autoFocus variant="quiet" aria-haspopup="dialog" onClick={() => { closeActions(); setChoice('poll'); }}>
-            <ChartNoAxesColumn aria-hidden="true" />Create Poll
+        <div className="chat-composer-actions" ref={actions} onKeyDown={event => {
+          if (!menuOpen || event.key !== 'Escape') return;
+          event.preventDefault();
+          event.stopPropagation();
+          closeActions();
+        }} onBlur={event => {
+          if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
+        }}>
+          <Button ref={actionsButton} variant="icon" className="chat-actions-button" aria-label="Chat actions" title="Chat actions" aria-expanded={menuOpen}
+            aria-controls={menuOpen ? actionsId : undefined} pending={preparingPhoto} disabled={sending || preparingPhoto} onClick={() => setMenuOpen(!menuOpen)}>
+            <Plus aria-hidden="true" />
           </Button>
-          <Button variant="quiet" aria-haspopup="dialog" onClick={() => { closeActions(); setChoice('meetup'); }}>
-            <CalendarDays aria-hidden="true" />Share a Meetup or Invite
-          </Button>
-          <Button variant="quiet" onClick={() => { closeActions(); attachPhoto(); }}>
-            <ImagePlus aria-hidden="true" />Upload Image
-          </Button>
-        </div>}
-      </div>
-      <div className="field relative">
+          {menuOpen && <div id={actionsId} className="chat-composer-menu">
+            <Button autoFocus variant="quiet" aria-haspopup="dialog" onClick={() => { closeActions(); setChoice('poll'); }}>
+              <ChartNoAxesColumn aria-hidden="true" />Create Poll
+            </Button>
+            <Button variant="quiet" aria-haspopup="dialog" onClick={() => { closeActions(); setChoice('meetup'); }}>
+              <CalendarDays aria-hidden="true" />Share a Meetup or Invite
+            </Button>
+            <Button variant="quiet" onClick={() => { closeActions(); attachPhoto(); }}>
+              <ImagePlus aria-hidden="true" />Upload Image
+            </Button>
+          </div>}
+        </div>
         <span id={`${label}-help`} className="sr-only">
           {crewChat
             && (touchKeyboard
@@ -2916,8 +2921,8 @@ function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, atta
           </ul>
         )}
       </div>
-      <Button type="submit" aria-label="Send" title="Send" pending={sending}
-        disabled={(!hasDraft && !photo) || sending || preparingPhoto}><Send aria-hidden="true" /></Button>
+      <Button type="submit" className="chat-send" aria-label="Send" title="Send" pending={sending}
+        disabled={(!hasDraft && !photo) || sending || preparingPhoto}><ArrowUp aria-hidden="true" /></Button>
       {error && <p className="col-span-full text-error" role="alert">{error}</p>}
     </form>
     {choice === 'poll' && <ChatPollForm createPoll={postComposerAction} onClose={closeChoice} />}
