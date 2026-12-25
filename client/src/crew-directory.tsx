@@ -2,9 +2,11 @@ import { MessageCircle, Phone, Search } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import type { AppContext, CrewMember } from './app-types';
+import { avatarTint } from './avatar-tint';
 import { useRowHold } from './crew-hold';
 import { matchesName, placeCrew } from './crew-list';
 import { phoneHref } from './crew-profile';
+import { useMinWidth, wideWindow } from './media-query';
 import { Avatar, Button, Loading, RequestError } from './ui';
 
 const memberCount = (count: number) => `${count} ${count === 1 ? 'member' : 'members'}`;
@@ -15,6 +17,7 @@ export function CrewDirectory() {
   const [params, setParams] = useSearchParams();
   const onlyFree = params.get('show') === 'available';
   const [query, setQuery] = useState('');
+  const wide = useMinWidth(wideWindow);
   const [placement, setPlacement] = useState(() => data ? placeCrew(data, member.id) : undefined);
   const { ref: rows, element: rowsElement, held, releases } = useRowHold();
   const focused = useRef<{ member: string; control: string }>();
@@ -91,36 +94,40 @@ export function CrewDirectory() {
 
   return (
     <>
-      <div className="crew-search">
-        <Search size={18} aria-hidden="true" />
-        <input type="search" className="control" aria-label="Search the Crew" placeholder="Search the Crew"
-          value={query} onChange={event => setQuery(event.target.value)} />
-      </div>
-      <div className="crew-filters" role="group" aria-label="Show">
-        <Button variant="quiet" aria-pressed={!onlyFree} onClick={() => showOnlyFree(false)}>
-          Everyone · {data.length}
-        </Button>
-        <Button variant="quiet" aria-pressed={onlyFree} onClick={() => showOnlyFree(true)}>
-          Free to Call <span className="crew-filter-count">
-            {data.filter(person => person.availableToChat && person.id !== member.id).length}
-          </span>
-        </Button>
+      <div className="crew-tools">
+        <div className="crew-search">
+          <Search size={18} aria-hidden="true" />
+          <input type="search" className="control" aria-label="Search the Crew" placeholder="Search the Crew"
+            value={query} onChange={event => setQuery(event.target.value)} />
+        </div>
+        <div className="crew-filters" role="group" aria-label="Show">
+          <Button variant="quiet" aria-pressed={!onlyFree} onClick={() => showOnlyFree(false)}>
+            Everyone · {data.length}
+          </Button>
+          <Button variant="quiet" aria-pressed={onlyFree} onClick={() => showOnlyFree(true)}>
+            Free to Call <span className="crew-filter-count">
+              {data.filter(person => person.availableToChat && person.id !== member.id).length}
+            </span>
+          </Button>
+        </div>
       </div>
       <p role="status" className="sr-only">{announcement}</p>
       {emptyMessage && <p className="empty-state">{emptyMessage}</p>}
       {nobodyFree && <Link to="/meetups/anyone-free/new" className="button primary mt-3">Anyone Free?</Link>}
-      <div ref={rows}>
+      <div ref={rows} className="crew-columns">
         {freeShown.length > 0 && <>
           <h2 className="crew-group crew-group-free" id="crew-free"><span className="dot" aria-hidden="true" />Free to Call Now</h2>
-          <ul className="crew-list" aria-labelledby="crew-free">
-            {freeShown.map(person => <CrewRow key={person.id} person={person} viewerId={member.id} free />)}
+          <ul className="crew-list crew-list-free" aria-labelledby="crew-free">
+            {freeShown.map(person => <CrewRow key={person.id} person={person} viewerId={member.id} free column={wide} />)}
           </ul>
         </>}
         {restShown.length > 0 && <>
           <h2 className="crew-group" id="crew-everyone">Everyone</h2>
-          <ul className="crew-list" aria-labelledby="crew-everyone">
-            {restShown.map(person => <CrewRow key={person.id} person={person} viewerId={member.id} />)}
-          </ul>
+          <div className="crew-table">
+            <ul className="crew-list" aria-labelledby="crew-everyone">
+              {restShown.map(person => <CrewRow key={person.id} person={person} viewerId={member.id} column={wide} />)}
+            </ul>
+          </div>
         </>}
       </div>
       <p className="hint mt-4">A green dot means they’ve opted in and their shared free time includes now.</p>
@@ -132,20 +139,26 @@ export function CrewDirectory() {
   );
 }
 
-export function CrewRow({ person, viewerId, free }: { person: CrewMember; viewerId: number; free?: boolean }) {
+export function CrewRow({ person, viewerId, free, column }: {
+  person: CrewMember; viewerId: number; free?: boolean;
+  // In a column on the Crew page: initials are tinted, and a name cut short shows in full on hover.
+  column?: boolean;
+}) {
   const own = person.id === viewerId;
   return (
     <li className="crew-member" data-member={person.id}>
       <span className="relative">
-        <Avatar displayName={person.displayName} photoUrl={person.photoUrl} lazy />
+        <Avatar displayName={person.displayName} photoUrl={person.photoUrl} lazy
+          className={column ? avatarTint(person.id) : undefined} />
         {free && person.availableToChat && <span className="crew-member-dot" aria-hidden="true" />}
       </span>
       <div className="crew-member-text">
         <p className="crew-member-name">
-          <Link className="crew-member-link" to={`/crew/${person.id}`} data-control="profile">{person.displayName}</Link>
+          <Link className="crew-member-link" to={`/crew/${person.id}`} data-control="profile"
+            title={column ? person.displayName : undefined}>{person.displayName}</Link>
           {own && <span className="hint ml-1.5 font-normal">You</span>}
         </p>
-        {free && <p className="crew-member-detail">
+        {free && <p className={`crew-member-detail${person.availableToChat ? ' crew-member-free' : ''}`}>
           {!person.availableToChat ? 'Not free right now' : person.phone ? 'Available to call' : 'Message to set up a call'}
         </p>}
       </div>

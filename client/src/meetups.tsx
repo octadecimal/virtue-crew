@@ -17,6 +17,7 @@ import { InstallReminder, useInstallReminder } from './install-reminder';
 import type { Availability } from './free-time';
 import { AddToCalendar } from './add-to-calendar';
 import type { CalendarEvent } from './calendar';
+import { useMinWidth, wideWindow } from './media-query';
 import { HelpFindTime, MeetupKeep, useFocusRescue, WhenWhere, WhosComing } from './meetup-detail';
 import { MeetupFeedback } from './meetup-feedback';
 import { meetupDraftKey, meetupLengths, planStep, type MeetupDraftValues, type MeetupForm, type PlanQuestion, type TimePick } from './meetup-plan.ts';
@@ -133,11 +134,11 @@ export function Meetups() {
   if (installEligible && !installDismissed) eligible.push('install');
   if (!member.sobrietyDate && !sobrietyDismissed) eligible.push('sobriety');
   const reminder = useRandomReminder(installEligible === null || (!data && !error) ? [] : eligible);
+  const wide = useMinWidth(wideWindow);
 
   return (
-    <>
-      <MeetupList />
-      {(reminder || (!error && hasFreeTime === false)) && <div className="meetup-reminders mt-5">
+    <MeetupList wide={wide} reminders={<>
+      {(reminder || (!error && hasFreeTime === false)) && <div className={`meetup-reminders${wide ? '' : ' mt-5'}`}>
         {reminder === 'setup' && <ProfileReminder memberId={member.id} onDismiss={() => {
           setSetupDismissed(true);
           focusContent();
@@ -148,7 +149,7 @@ export function Meetups() {
         {!error && hasFreeTime === false && <FreeTimeReminder card={reminder === 'free-time'} afterCard={Boolean(reminder && reminder !== 'free-time')} dismiss={dismissFreeTime} />}
       </div>}
       {error && <RequestError onRetry={refresh}>{error}</RequestError>}
-    </>
+    </>} />
   );
 }
 
@@ -208,7 +209,7 @@ export function useMeetupNow(meetups: ScheduledMeetup | ScheduledMeetup[] | null
   return now;
 }
 
-function MeetupList() {
+function MeetupList({ wide, reminders }: { wide: boolean; reminders: ReactNode }) {
   const { api, member, chat } = useOutletContext<AppContext>();
   const { unreadCount } = chat;
   const { state } = useLocation();
@@ -283,79 +284,91 @@ function MeetupList() {
     setView(view => view.filter === 'all' || view.kept.includes(id) ? view : { ...view, kept: [...view.kept, id] });
   }
 
+  // On a wide screen these sit in a column of their own, followed by the reminders.
+  const CrewChatHeading = wide ? 'h2' : 'h3';
+  const aside = <>
+    <AnyoneFreeRow wide={wide} />
+    {!seriesId && Boolean(unreadCount) && !empty && <section className={`panel ${wide ? 'meetup-side-chat' : 'mb-5 flex flex-wrap items-center justify-between gap-2'}`} aria-labelledby="meetup-attention">
+      <CrewChatHeading className="text-base font-bold tracking-tight" id="meetup-attention">Crew Chat</CrewChatHeading>
+      <Link to="/chat" className="text-link">{unreadCount} unread message{unreadCount === 1 ? '' : 's'}</Link>
+    </section>}
+  </>;
+
   if (selectedMeetup && !sharing) return <Navigate replace to={`/meetups/${selectedMeetup.id}`} />;
   return (
     <>
       {sharing && <ShareToChatDialog attachment={async () => ({
         meetupId: await materializeDate(api, sharing),
       })} onClose={() => setSharing(null)} />}
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3 [&>.intro]:min-w-0 [&>.intro]:flex-1 [&>.intro]:basis-40 [&>.intro]:pb-0">
+      <div className="mb-5 flex flex-wrap items-start justify-between gap-3 min-[1024px]:mb-[18px] [&>.intro]:min-w-0 [&>.intro]:flex-1 [&>.intro]:basis-40 [&>.intro]:pb-0">
         <Intro title="Meetups"
           summary="Plan something ahead, or see who’s free today." />
-        <section className="flex pt-5" aria-label="Meetup actions">
-          <Link to="/meetups/new" className="button primary">
+        <section className="flex pt-5 min-[1024px]:pt-[25px]" aria-label="Meetup actions">
+          <Link to="/meetups/new" className="button primary min-[1024px]:rounded-[10px] min-[1024px]:px-[15px]">
             <Plus size={16} aria-hidden="true" />Plan a Meetup
           </Link>
         </section>
       </div>
       <MeetupSections />
-      {!seriesId && <QuickInviteList invites={quickInvites} />}
-      <section aria-labelledby="planned-meetups-title">
-        <h2 className="mb-3" id="planned-meetups-title">Planned Meetups</h2>
-        {seriesId && <div className="mb-4 flex flex-wrap items-center gap-3">
-          <span className="fact">{seriesFrequency ? `${frequencyLabel(seriesFrequency)} series` : 'Meetup series'}</span>
-          <Link to="/meetups" className="text-link">Show all meetups</Link>
-          {(seriesHistory || dateOrdinal !== null) && <Link to={seriesPath(Number(seriesId))} className="text-link">Upcoming dates</Link>}
-        </div>}
-        {proposedId !== undefined && !state?.recurring && <p className="panel best-suggestion mb-4" role="status">
-          Meetup proposed. Give everyone a day or two to reply before confirming.
-        </p>}
-        {error && <RequestError onRetry={refresh}>{error}</RequestError>}
-        {!data && !error && <Loading />}
-        {empty && seriesId && <p className="panel mb-5">There are no dates in this series.</p>}
-        {data && !error && !seriesId && upcoming.length === 0 && <section className="panel detail-panel mb-5" aria-labelledby="empty-meetups-title">
-          <div className="flex items-center gap-3">
-            <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-secondary text-primary">
-              <CalendarDays size={20} aria-hidden="true" />
-            </div>
-            <h3 className="text-base font-bold tracking-tight" id="empty-meetups-title">No Upcoming Meetups</h3>
-          </div>
-          <p className="subtitle mt-1">A little time together starts with an idea. Make a plan or suggest something for the crew.</p>
-          <div className="mt-4 grid grid-cols-2 gap-2">
-            <Link to="/meetups/new" className="button primary w-full"><Plus size={16} aria-hidden="true" />Plan a Meetup</Link>
-            <Link to={activityIdeasPath + '/new'} className="button quiet w-full"><Lightbulb size={16} aria-hidden="true" />Suggest an activity idea</Link>
-          </div>
-        </section>}
-        {!seriesId && upcoming.length > 0 && <div className="meetup-filters" role="group" aria-label="Filter meetups">
-          {meetupFilters.map(([value, label]) => <Button key={value} variant="quiet" aria-pressed={filter === value}
-            onClick={() => { if (filter !== value) setView({ filter: value, kept: [] }); }}>
-            {label}
-            {value !== 'all' && <span className="meetup-filter-count">
-              {representatives.filter(meetup => matchesMeetupFilter(meetup, value, now)).length}
-            </span>}
-          </Button>)}
-        </div>}
-        {!seriesId && upcoming.length > 0 && shown.length === 0 && <p className="hint mb-5">{noMatches[filter]}</p>}
-        {!seriesId && ([['This Week', weeks.thisWeek], ['Later', weeks.later]] as const).map(([title, meetups]) =>
-          <MeetupGroup key={title} title={title} meetups={meetups} {...groupProps} onRetainDate={setFocusedDate}
-            reply={filter === 'replyNeeded'} onReply={keepRow} />)}
-        {selectedDate && <ProjectedDateDetail meetup={selectedDate} resource={resource}
-          share={() => setSharing(selectedDate)} />}
-        {dateOrdinal !== null && data && !error && !selectedDate && !selectedMeetup && <p className="panel mb-5">This date is unavailable.</p>}
-        {seriesId && !seriesHistory && dateOrdinal === null && <MeetupGroup key={seriesId} title="Upcoming Dates"
-          meetups={chronological} projections={projections} {...groupProps} collapse reply
-          onMaterialized={(meetupId, answer) => { advanceFocus.current = { meetupId, answer }; }} />}
-        <AnyoneFreeRow />
-        {!seriesId && Boolean(unreadCount) && !empty && <section className="panel mb-5 flex flex-wrap items-center justify-between gap-2" aria-labelledby="meetup-attention">
-          <h3 className="text-base font-bold tracking-tight" id="meetup-attention">Crew Chat</h3>
-          <Link to="/chat" className="text-link">{unreadCount} unread message{unreadCount === 1 ? '' : 's'}</Link>
-        </section>}
-        {quickInviteHistory.error && <RequestError onRetry={quickInviteHistory.refresh} pending={quickInviteHistory.refreshing}>
-          {quickInviteHistory.error}
-        </RequestError>}
-        {dateOrdinal === null && <MeetupGroup title={seriesId ? 'Past Dates' : 'Meetup History'} meetups={seriesId ? past : oneDatePerSeries(past)}
-          {...groupProps} reply={Boolean(seriesId)} proposedId={undefined} history={history} completedInvites={quickInviteHistory.data ?? []} />}
-      </section>
+      <div className="meetup-columns">
+        <div className="min-w-0">
+          {!seriesId && <QuickInviteList invites={quickInvites} />}
+          <section aria-labelledby="planned-meetups-title">
+            <h2 className="mb-3 min-[1024px]:sr-only" id="planned-meetups-title">Planned Meetups</h2>
+            {seriesId && <div className="mb-4 flex flex-wrap items-center gap-3">
+              <span className="fact">{seriesFrequency ? `${frequencyLabel(seriesFrequency)} series` : 'Meetup series'}</span>
+              <Link to="/meetups" className="text-link">Show all meetups</Link>
+              {(seriesHistory || dateOrdinal !== null) && <Link to={seriesPath(Number(seriesId))} className="text-link">Upcoming dates</Link>}
+            </div>}
+            {proposedId !== undefined && !state?.recurring && <p className="panel best-suggestion mb-4" role="status">
+              Meetup proposed. Give everyone a day or two to reply before confirming.
+            </p>}
+            {error && <RequestError onRetry={refresh}>{error}</RequestError>}
+            {!data && !error && <Loading />}
+            {empty && seriesId && <p className="panel mb-5">There are no dates in this series.</p>}
+            {data && !error && !seriesId && upcoming.length === 0 && <section className="panel detail-panel mb-5" aria-labelledby="empty-meetups-title">
+              <div className="flex items-center gap-3">
+                <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-secondary text-primary">
+                  <CalendarDays size={20} aria-hidden="true" />
+                </div>
+                <h3 className="text-base font-bold tracking-tight" id="empty-meetups-title">No Upcoming Meetups</h3>
+              </div>
+              <p className="subtitle mt-1">A little time together starts with an idea. Make a plan or suggest something for the crew.</p>
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                <Link to="/meetups/new" className="button primary w-full"><Plus size={16} aria-hidden="true" />Plan a Meetup</Link>
+                <Link to={activityIdeasPath + '/new'} className="button quiet w-full"><Lightbulb size={16} aria-hidden="true" />Suggest an activity idea</Link>
+              </div>
+            </section>}
+            {!seriesId && upcoming.length > 0 && <div className="meetup-filters" role="group" aria-label="Filter meetups">
+              {meetupFilters.map(([value, label]) => <Button key={value} variant="quiet" aria-pressed={filter === value}
+                onClick={() => { if (filter !== value) setView({ filter: value, kept: [] }); }}>
+                {label}
+                {value !== 'all' && <span className="meetup-filter-count">
+                  {representatives.filter(meetup => matchesMeetupFilter(meetup, value, now)).length}
+                </span>}
+              </Button>)}
+            </div>}
+            {!seriesId && upcoming.length > 0 && shown.length === 0 && <p className="hint mb-5">{noMatches[filter]}</p>}
+            {!seriesId && ([['This Week', weeks.thisWeek], ['Later', weeks.later]] as const).map(([title, meetups]) =>
+              <MeetupGroup key={title} title={title} meetups={meetups} {...groupProps} onRetainDate={setFocusedDate}
+                reply={filter === 'replyNeeded'} onReply={keepRow} />)}
+            {selectedDate && <ProjectedDateDetail meetup={selectedDate} resource={resource}
+              share={() => setSharing(selectedDate)} />}
+            {dateOrdinal !== null && data && !error && !selectedDate && !selectedMeetup && <p className="panel mb-5">This date is unavailable.</p>}
+            {seriesId && !seriesHistory && dateOrdinal === null && <MeetupGroup key={seriesId} title="Upcoming Dates"
+              meetups={chronological} projections={projections} {...groupProps} collapse reply
+              onMaterialized={(meetupId, answer) => { advanceFocus.current = { meetupId, answer }; }} />}
+            {!wide && aside}
+            {quickInviteHistory.error && <RequestError onRetry={quickInviteHistory.refresh} pending={quickInviteHistory.refreshing}>
+              {quickInviteHistory.error}
+            </RequestError>}
+            {dateOrdinal === null && <MeetupGroup title={seriesId ? 'Past Dates' : 'Meetup History'} meetups={seriesId ? past : oneDatePerSeries(past)}
+              {...groupProps} reply={Boolean(seriesId)} proposedId={undefined} history={history} completedInvites={quickInviteHistory.data ?? []} />}
+          </section>
+        </div>
+        {/* One wrapper at every width, so turning a tablet does not close a reminder's open dialog. */}
+        <div className={wide ? 'meetup-side' : undefined}>{wide && aside}{reminders}</div>
+      </div>
     </>
   );
 }
@@ -401,9 +414,14 @@ function ProfileReminder({ memberId, onDismiss }: { memberId: number; onDismiss:
   );
 }
 
-function AnyoneFreeRow() {
+function AnyoneFreeRow({ wide }: { wide: boolean }) {
   const title = useId();
   const description = useId();
+  if (wide) return <Link to="/meetups/anyone-free/new" className="panel meetup-side-invite" aria-labelledby={title} aria-describedby={description}>
+    <strong className="meetup-side-title" id={title}>Anyone Free?</strong>
+    <span className="meetup-side-text" id={description}>Ask the crew who’s around today.</span>
+    <span className="button"><Zap size={16} aria-hidden="true" />Send a Quick Invite</span>
+  </Link>;
   return <Link to="/meetups/anyone-free/new" className="meetup-anyone-free" aria-labelledby={title} aria-describedby={description}>
     <span className="meetup-anyone-free-icon"><Zap size={18} aria-hidden="true" /></span>
     <span className="min-w-0 flex-1 break-words">
@@ -446,8 +464,8 @@ function MeetupGroup({ title, meetups, resource, memberId, proposedId, history, 
   const ordered = rows.sort((a, b) => b.time - a.time);
   const visible = canExpand && !expanded ? ordered.slice(0, 3) : ordered;
   return (
-    <section className="mb-6" aria-labelledby={id}>
-      <h3 className="mb-3 text-base font-bold tracking-tight" id={id}>{title}</h3>
+    <section className="mb-6 min-[1024px]:mb-5" aria-labelledby={id}>
+      <h3 className="mb-3 text-base font-bold tracking-tight min-[1024px]:mb-2 min-[1024px]:leading-5" id={id}>{title}</h3>
       <ul id={list} className="meetup-list">
         {visible.map(({ row }) => row)}
       </ul>
