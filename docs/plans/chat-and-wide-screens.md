@@ -341,78 +341,48 @@ Rules:
 
 ### Slice 3: Chat on wide screens
 
-- **Status:** authorized on Dec 24, 2026
+- **Status:** merged in #280
 - **Merge:** on green
 - **Depends on:** Slice 2
 - **Touches:** `client/src/chat.tsx`, `client/src/chat-conversations.tsx`, `client/src/main.tsx`, `client/src/styles.css`, `client/src/help-content.tsx`, `e2e/crew.spec.ts`, `docs/operations.md`
 
-Mockup: [Chat on wide screens](mockups/chat-and-wide-screens/3.html)
+From 1024px, Chat fills the window: a list of conversations with photos beside the side
+rail, and a header that names the open conversation and offers a call when the person is
+free. Below 1024px, conversations are one row above the messages at every width.
 
-See `?view=chat&conv=crew` and `?view=chat&conv=dm`, then narrow the window below
-1024px for the row of conversations.
+Rules:
 
-**Outcome** Chat uses the whole window, and you always see which conversation you
-are in and who is free to call.
-
-**Changes for members** From 1024px, the conversation list sits against the side
-rail and the conversation fills the rest. Conversations show photos, and Crew Chat
-and Announcements come before Direct Messages. A header names the conversation and
-offers a call when the person is free. Below 1024px, conversations stay in a row
-above the messages, with photos.
-
-The slice covers:
-
-- The Chat page without the 1,168px limit or page padding from 1024px, set only for
-  Chat. The message list, message box, and reminder each center on the 46rem
-  reading column (decision 1). The scroll bar stays at the edge of the
-  conversation.
-- The docked list at the proposed widths, with the page heading "Chat" and a
-  compact New Message button. The list scrolls on its own.
-- A new `client/src/chat-conversations.tsx`, which takes the conversation list and
-  its rows out of `chat.tsx` and adds the header.
-- Rows with photos, bolder unread names and previews, and a green dot for someone
-  free to call. Crew Chat and Announcements have icons. The link names do not change.
-- What screen readers hear about a row. Each link has an `aria-label`, so hidden text
-  inside it is not read. The state goes in the link's one description: "55 unread
-  messages, free to call now", or "Free to call now" with nothing unread. For anyone
-  not free, the description stays exactly as today, and is empty with nothing unread.
-- The proposed order, made in the client from the order the server sends. New
-  direct messages with only a draft stay last.
-- The header. Crew Chat shows "20 members · 1 free to call now" and a link to Crew,
-  and leaves out the second part when nobody is free. The count is every member the
-  Crew page lists. The free count leaves out you and anyone blocked. Announcements
-  shows "Posts from the Operator". A direct message shows the photo, name, "Free to
-  call now" when true, View Profile, and a call button named `Call <name>`.
-- The header while the crew list loads, and when it fails, as proposed. If a later
-  refresh fails, the member count stays, and what depends on who is free goes away,
-  as on Home: the free count, "Free to call now", the green dots, and the call
-  button.
-- One profile dialog for the page. View Profile is a button that opens the dialog a
-  name in Chat opens today, as proposed, not a link to the Crew page. The dialog and
-  its state move from the conversation (`ChatThread`) up to `Chat`, so the header, the
-  messages, and slice 4's panel share them. It otherwise works as today: it
-  gives focus back to what opened it, stays open while Chat checks the session again,
-  and closes when the conversation or the signed-in member changes.
-- The call button only when the person is free and the server sent a phone number,
-  as on Crew. It uses `phoneHref`.
-- Fresh availability while Chat is open, with `useCrewRefresh` as on Home. A
-  refresh does not move focus or the scroll position.
-- The row of conversations at every width below 1024px. It keeps New Message
-  pinned, scrolls the open conversation into view, and has no header below it.
-
-**Verify** Update the journey "Announcements joins the conversation order and
-reserves its composer for the Operator" for the new order. A new journey checks, at
-1024, 1440, and 2000px, that the list touches the side rail, the conversation
-reaches the window's edge, and messages stay within the reading column. It checks
-that the call button follows availability and a shared phone number, and is missing
-for a blocked member. It also checks a row's description for someone free with and
-without unread messages, View Profile and where focus goes when it closes, and that
-the Crew Chat header never says "0 members" while the crew list is slow or fails.
-Run the journeys for crew profiles from Chat, the pinned New Message button, unread
-badges on both layouts, with their descriptions unchanged, focus when opening and
-switching conversations, the side rail at 1024px, readable text, and message links.
-Resize across 1024px with a draft and a scrolled conversation, and check that both
-survive.
+- `Chat` works out who is free once, in `free`. It leaves out the viewer and blocked
+  members. It is empty while the crew list loads, after a refresh fails, and after a lost
+  connection or a session check until a list requested after that check arrives
+  (`crewCurrent`). Anything that shows someone as free, offers a call, or shows a phone
+  number uses it. `crewMembers` keeps the last list that loaded, so take only names,
+  photos, and the member count from it. Coming to Chat from another page shows the saved
+  list at once, because blocks arrive live on every page.
+- One profile dialog lives in `Chat`. Open it with `openProfile`, and pass the control that
+  opened it as `trigger`. It is off the page while Chat checks the session, and comes back
+  with the profile loaded again, so contact details are never older than the check. Focus
+  returns to that control. If the messages were drawn again, it goes to the same control on
+  the same message, or to the group's current photo, and otherwise to the messages.
+- An `Avatar` that stays in place while the person changes needs a `key` for the person.
+  Without one, browsers paint the last person's photo until the new one loads.
+- A direct message's name is missing until both the crew list and the conversations have
+  answered, and while Chat checks the session. Leave its place empty, and keep the height.
+- `.chat-column` is the reading column, at most 46rem. The message box and the reminder
+  have the same edges through their own padding and width, so change the three together.
+  From 46rem plus 62px of room, `.chat-history` keeps the scroll bar's width free on both
+  sides, so a scroll bar does not move the column.
+- The jump button is 20px from the conversation's right edge from 1024px, and 12px below.
+- `ChatConversations` is one set of elements at every width. Its state survives a window
+  that crosses 1024px. Only the page heading, the "Direct Messages" label, and the header
+  come and go.
+- When the messages change width, `useChatScroll` keeps the message at the top in place. A
+  panel that opens or closes beside the conversation needs nothing more.
+- What a screen reader hears about a conversation is in the link's `hidden` description. Do
+  not use `sr-only` inside the row. It is positioned, and made the page scroll sideways.
+- `.button.chat-round` is a 40px circle with a 44px target. Leave at least 4px between two.
+- List text sizes follow the app's 14px and 12px. In a list narrower than 12rem at the
+  current text size, the time and unread count move below the name.
 
 ### Slice 4: Chat details panel
 
