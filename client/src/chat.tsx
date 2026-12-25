@@ -4,22 +4,27 @@ import { useDialogViewport } from './dialog-viewport';
 import { useHookstate, type State } from '@hookstate/core';
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, RefObject, SetStateAction, UIEvent, WheelEvent } from 'react';
-import { Link, Navigate, NavLink, Outlet, useLocation, useMatch, useOutletContext, useParams } from 'react-router-dom';
-import { CalendarDays, ChartNoAxesColumn, Check, Ellipsis, ImagePlus, Link2, Pencil, Plus, Reply, Send, Flag, Lightbulb, SmilePlus, Trash2, X, Zap } from 'lucide-react';
+import { Link, Navigate, Outlet, useLocation, useMatch, useOutletContext, useParams } from 'react-router-dom';
+import { ArrowDown, ArrowUp, CalendarCheck, CalendarDays, ChartNoAxesColumn, Check, Ellipsis, ImagePlus, Link2, Pencil, Plus, Reply, Flag, Lightbulb, SmilePlus, Trash2, X } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
 import { newClientId, requestError, requireJson, sessionChangeKey, useAction, useResource, type ActionStatus, type ApiRequest, type RequestOptions } from './api';
 import { isAndroid, nativeResume, urls } from './native';
 import { chatMessageId } from './native-urls';
 import type { AppContext, BlockState, CrewMember, Member, SetMember } from './app-types';
+import { avatarTint } from './avatar-tint';
 import { BioReminder } from './bio-reminder';
 import { dailyTip } from './daily-tips';
 import { TipContent } from './daily-tip-content';
 import { SobrietyReminder } from './sobriety-reminder';
-import { ChatMessageBody, ChatMessagePreview, type ChatProfileTrigger } from './chat-message-body';
+import { ChatConversations, ChatHeader, unreadLabel, type ChatOverview, type ChatPeer, type ChatSummary } from './chat-conversations';
+import { ChatDetails, useDetailsPanel } from './chat-details';
+import { ChatMessageBody, type ChatProfileTrigger } from './chat-message-body';
 import { ChatRoundup } from './chat-roundup';
 import { listenForChatSoundGestures } from './chat-sounds';
 import { CrewProfileDialog } from './crew-profile';
-import { joinsPreviousGroup } from './chat-grouping';
+import { endsGroup, joinsPreviousGroup } from './chat-grouping';
+import { useCrewRefresh } from './home-meetups';
+import { useMinWidth, wideWindow } from './media-query';
 import { canReplyToMeetup, meetupHistoryStatus } from './meetup-status.ts';
 import { RsvpControls, RsvpTotals, seriesPath, useMeetupEvents, useMeetupNow, type MeetupResource, type MeetupSummary } from './meetups';
 import { ModerationReason, reportEvidence } from './moderation';
@@ -30,7 +35,7 @@ import { PhotoViewer, prepareSharedPhoto } from './shared-photo';
 import { photoTypes } from './profile-photo';
 import type { ChatAttachment } from './share-to-chat';
 import { InvitationTime, quickInviteEndpoint, quickInvitePath, useActiveQuickInvites, useQuickInviteCards, type Invitation } from './spontaneous';
-import { clockTime, dateRange, localTimestamp, shortDate } from './time.ts';
+import { clockTime, dateRange, localTimestamp, meetupDateTime, shortDate, zonedInput } from './time.ts';
 import { Avatar, Button, ConfirmAction, Feedback, Loading, openDialogs, RequestError, Spinner, useSaveToast } from './ui';
 
 const pageSize = 50;
@@ -94,12 +99,6 @@ const crewHistoryHeaders = {
 function isChatMessage(row: ChatRow): row is Message {
   return row.kind !== 'member-joined' && row.kind !== 'meetup-attendance' && row.kind !== 'daily-tip' && row.kind !== 'daily-roundup';
 }
-type ChatSummary = {
-  unreadCount: number; firstUnreadId: number | null; lastMessage: string | null; lastMessageAt: number | null;
-  lastMessageIsCelebration?: true;
-  lastMessageHasCelebrationMarkdown?: true;
-};
-type Conversation = { memberId: number; displayName: string } & Partial<ChatSummary>;
 type ReadState = { firstUnreadId: number | null; hasOlder: boolean };
 type ChatScope = { memberIds: [number, number] | null; announcement?: true };
 type ChatUpdate = ChatScope & { message: Message };
@@ -138,10 +137,12 @@ type ChatContext = {
   announcement: boolean;
   summary?: Partial<ChatSummary>;
   peerName?: string;
+  openProfile: (member: Author) => void;
+  closeAttendanceProfile: () => void;
   draftSession: Pick<ReturnType<typeof useChatConnection>, 'drafts' | 'setDrafts' | 'sendLifetime' | 'sendAttempts' | 'pendingSends' | 'setPendingSends'>;
 };
 type Edit = { id: number; text: string };
-type Author = ChatProfileTrigger & { fromAttendance?: true };
+type Author = ChatProfileTrigger & { fromAttendance?: true; messageId?: string };
 type Mutate = (id: number, method: 'PATCH' | 'DELETE', body?: { body?: string; reason?: string }) => Promise<void>;
 type ReactToMessage = (id: number, emoji: Emoji, selected: boolean) => Promise<void>;
 type ChangePoll = (id: number, optionId?: number | null) => Promise<void>;
@@ -176,6 +177,10 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
   }, [sendAttempts]);
   const [connected, setConnected] = useState(false);
   const [verified, setVerified] = useState(false);
+  // Who is free, and their numbers, can change while the connection is down. A list from before the last session check
+  // does not count. That check asks for a new one, so the list counts once nothing newer is on its way.
+  const [crewCurrent, setCrewCurrent] = useState(false);
+  if (verified && !crewCurrent && !crew.refreshing && !crew.error) setCrewCurrent(true);
   const [historyRevision, setHistoryRevision] = useState<string | null>(null);
   const recheck = useRef<(() => Promise<void>) | null>(null);
   const focusedPeer = useRef(peerId);
@@ -190,9 +195,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
       throw error;
     }
   }, [api, memberId]);
-  const { data: overview, error, refresh } = useResource<{
-    crew: ChatSummary; announcements: ChatSummary; direct: Conversation[]; order: ('crew' | 'announcements' | number)[];
-  }>(
+  const { data: overview, error, refresh } = useResource<ChatOverview>(
     enabled && verified ? '/chat/conversations' : null, chatApi,
   );
 
@@ -220,6 +223,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
     const setIdentityVerified = (value: boolean) => {
       identityVerified = value;
       setVerified(value);
+      if (!value) setCrewCurrent(false);
       reportFocus();
     };
     const notify: ChatServerEvents['chat:changed'] = (change, channel) => {
@@ -273,11 +277,12 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
           return;
         }
         if (current.isAdmin !== profile.current.isAdmin || current.isOperator !== profile.current.isOperator) setMember(current);
+        // Together, so that `crewCurrent` never sees the new check with the old list.
         setIdentityVerified(true);
+        refreshCrew();
         setConnected(socket.connected);
         if (reconnect && !socket.active) socket.connect();
         updates.dispatchEvent(new Event('reconnect'));
-        refreshCrew();
         refresh();
       } catch {
         // The authenticated API handles an expired session.
@@ -365,13 +370,13 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
     ? overview.direct.reduce((total, thread) => total + (thread.unreadCount ?? 0),
       overview.crew.unreadCount + overview.announcements.unreadCount)
     : null;
-  return { chatApi, connected, verified, historyRevision, updates, overview, error, refresh, unreadCount,
+  return { chatApi, connected, verified, crewCurrent, historyRevision, updates, overview, error, refresh, unreadCount,
     drafts, setDrafts, sendLifetime, sendAttempts, pendingSends, setPendingSends };
 }
 
 export function Chat() {
   const { chat, crew, member, setMember, focusContent, showSaveSuccess } = useOutletContext<AppContext>();
-  const { chatApi, connected, verified, historyRevision, updates, overview, error, refresh, drafts } = chat;
+  const { chatApi, connected, verified, crewCurrent, historyRevision, updates, overview, error, refresh, drafts } = chat;
   const { id: memberId, isAdmin, isOperator } = member;
   const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
   const { search } = useLocation();
@@ -384,6 +389,9 @@ export function Chat() {
   const { data: crewMembers, error: crewError, refresh: refreshCrew } = crew;
   const photos = useMemo(() => new Map(crewMembers?.map(({ id, photoUrl }) => [id, photoUrl])), [crewMembers]);
 
+  const wide = useMinWidth(wideWindow);
+  useCrewRefresh(refreshCrew);
+
   const [searchMembers, setSearchMembers] = useState(false);
   const [showActionsHint, setShowActionsHint] = useState(() => {
     try {
@@ -392,7 +400,6 @@ export function Chat() {
       return true;
     }
   });
-  const chooser = useRef<HTMLElement>(null);
   const settingsPath = peerId ? `/chat/dm/${encodeURIComponent(peerId)}/mute` : announcement ? '/chat/announcements/mute' : '/chat/crew/mute';
   const settingsEvent = announcement ? 'announcement-settings' : 'boundaries';
   const settings = useResource<ConversationSettings>(verified && !resolveDirectLink ? settingsPath : null, chatApi);
@@ -417,51 +424,72 @@ export function Chat() {
   }
   const existingThread = overview?.direct.find(thread => String(thread.memberId) === peerId);
   const peer = verified && peerId !== String(memberId) ? crewMembers?.find(person => String(person.id) === peerId) : undefined;
-  const direct = new Map(overview?.direct.map(thread => [thread.memberId, thread]));
-  const order = overview?.order ?? ['crew', 'announcements'] as const;
-  const draftThreads = verified ? (crewMembers ?? []).filter(person => !direct.has(person.id) &&
+  const current = peerId ?? (announcement ? 'announcements' : 'crew');
+  const draftThreads = verified ? (crewMembers ?? []).filter(person => !overview?.direct.some(thread => thread.memberId === person.id) &&
     (person.id === peer?.id || (!person.blocked && drafts.has(`dm/${person.id}`)))) : [];
-  const hasPeerLink = Boolean(peer || existingThread);
-  const title = !verified ? 'Chat' : announcement ? 'Announcements'
-    : peerId ? existingThread?.displayName ?? peer?.displayName ?? 'Direct message' : 'Crew Chat';
+  const peerName = existingThread?.displayName ?? peer?.displayName;
+  // A name can be in either list, so it is unknown until both have answered.
+  const peerLoading = !verified || (!overview && !error) || (!crewMembers && !crewError);
+  const name = announcement ? 'Announcements' : !peerId ? 'Crew Chat' : peerName ?? (peerLoading ? undefined : 'Direct message');
+  const title = verified ? name ?? 'Direct message' : 'Chat';
+  // Never show someone as free to call from a list that could be out of date.
+  const currentCrew = crewCurrent && !crewError ? crewMembers : null;
+  const free = useMemo(() => new Set(currentCrew?.flatMap(person =>
+    person.availableToChat && !person.blocked && person.id !== memberId ? person.id : [])), [currentCrew, memberId]);
+  const peerFree = Boolean(peer && free.has(peer.id) && !settings.data?.blocked);
+  const shownPeer: ChatPeer | undefined = peerId === undefined ? undefined : {
+    id: Number(peerId), displayName: peerName, photoUrl: photos.get(Number(peerId)), free: peerFree,
+    phone: peerFree ? peer?.phone : undefined,
+  };
 
   useEffect(() => {
     document.title = `${title} · Virtue Crew`;
   }, [title]);
 
-  useLayoutEffect(() => {
-    chooser.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [announcement, peerId, hasPeerLink]);
-
   useEffect(() => {
     if (verified && peerId && !existingThread && !peer && !resolveDirectLink) refreshCrew();
   }, [verified, peerId, existingThread, peer, refreshCrew, resolveDirectLink]);
 
+  // One profile dialog for the page. It steps aside while chat checks the session, and then loads the profile again.
+  const page = useRef<HTMLDivElement>(null);
+  const details = useDetailsPanel(page);
+  const [author, setAuthor] = useState<Author | null>(null);
+  const profileToast = useSaveToast();
+  const { setNotice: setProfileNotice } = profileToast;
+  const openProfile = useCallback((member: Author) => {
+    setProfileNotice(null);
+    setAuthor({ ...member, messageId: member.trigger.closest<HTMLElement>('[data-message-id]')?.dataset.messageId });
+  }, [setProfileNotice]);
+  const leaveProfile = useCallback((member: Author) => {
+    const target = profileControl(page.current, member) ?? page.current?.querySelector<HTMLElement>('.chat-history');
+    if (target) target.focus({ preventScroll: true });
+    else focusContent();
+  }, [focusContent]);
+  const closeAttendanceProfile = useCallback(() => setAuthor(previous => previous?.fromAttendance ? null : previous), []);
+  useLayoutEffect(() => setAuthor(null), [current, memberId]);
+  // An attendance change can close the dialog without a press.
+  const opened = useRef<{ author: Author; current: string } | null>(null);
+  useLayoutEffect(() => {
+    const previous = opened.current;
+    opened.current = author && { author, current };
+    if (!author && previous?.current === current && document.activeElement === document.body) leaveProfile(previous.author);
+  }, [author, current, leaveProfile]);
+
   return (
-    <div className="chat-layout">
+    <div className={`chat-layout${details ? ' chat-layout-details' : ''}`} ref={page}>
       <div className="chat-sidebar">
-        <div className="chat-conversation-strip">
-          {verified && <Button className="chat-new-message" variant="quiet" aria-haspopup="dialog" aria-label="New Message" title="New Message" onClick={() => {
+        <ChatConversations wide={wide} verified={verified} overview={overview} drafts={draftThreads} current={current}
+          photos={photos} free={free} onNewMessage={() => {
             refreshCrew();
             setSearchMembers(true);
-          }}><Plus size={16} aria-hidden="true" /><span>New Message</span></Button>}
-          <nav className="chat-conversations" aria-label="Conversations" ref={chooser}>
-            {order.map(key => {
-              if (key === 'crew') return <ChatConversationLink key={key} to="/chat" name="Crew Chat" summary={overview?.crew} />;
-              if (key === 'announcements') {
-                return <ChatConversationLink key={key} to="/chat/announcements" name="Announcements" summary={overview?.announcements} />;
-              }
-              const thread = direct.get(key);
-              return thread && <ChatConversationLink key={key} to={`/chat/dm/${key}`} name={thread.displayName} summary={thread} />;
-            })}
-            {draftThreads.map(thread => <ChatConversationLink key={thread.id} to={`/chat/dm/${thread.id}`} name={thread.displayName} />)}
-          </nav>
-        </div>
+          }} />
         {verified && searchMembers && <ChatMemberSearch members={crewMembers} viewerId={memberId} error={crewError}
           refresh={refreshCrew} onClose={() => setSearchMembers(false)} />}
         {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       </div>
       <div className="chat-main">
+        {wide && <ChatHeader title={name} announcement={announcement} members={crewMembers?.length} free={free.size} onViewProfile={openProfile}
+          peer={shownPeer} />}
         {!announcement && <ChatReminder api={chatApi} member={member} onDismiss={focusContent} showActionsHint={showActionsHint}
           dismissActionsHint={dismissActionsHint} />}
         <div className="relative chat-surface">
@@ -477,44 +505,33 @@ export function Chat() {
         <Outlet context={{ api: chatApi, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId: memberId,
           isAdmin, isOperator, setMember, showSaveSuccess, dismissActionsHint, announcement, draftSession: chat,
           summary: announcement ? overview?.announcements : peerId ? existingThread : overview?.crew,
-          peerName: existingThread?.displayName ?? peer?.displayName } satisfies ChatContext} />}
+          peerName, openProfile, closeAttendanceProfile } satisfies ChatContext} />}
         </div>
       </div>
+      {details && <ChatDetails verified={verified} peer={shownPeer} crew={crewMembers} currentCrew={currentCrew} api={chatApi}
+        onViewProfile={openProfile} />}
+      {verified && author && <CrewProfileDialog author={author} api={chatApi} viewerId={memberId} peerId={peerId} setMember={setMember} updates={updates}
+        saveToast={profileToast}
+        onClose={() => {
+          setAuthor(null);
+          leaveProfile(author);
+        }} />}
     </div>
   );
 }
 
-export function unreadLabel(count: number) {
-  return `${count} unread message${count === 1 ? '' : 's'}`;
-}
-
-function ChatConversationLink({ to, name, summary }: { to: string; name: string; summary?: Partial<ChatSummary> }) {
-  const unread = summary?.unreadCount ?? 0;
-  const label = useId();
-  const stamp = summary?.lastMessageAt;
-  return (
-    <NavLink to={to} end aria-label={name} aria-describedby={unread > 0 ? label : undefined}>
-      <div className="chat-conversation-text">
-        <span className="chat-conversation-name">{name}</span>
-        {summary?.lastMessage && <ChatMessagePreview body={summary.lastMessage}
-          literal={summary.lastMessageIsCelebration && !summary.lastMessageHasCelebrationMarkdown} />}
-      </div>
-      <div className="chat-conversation-meta">
-        {stamp != null && <time dateTime={new Date(stamp).toISOString()} className="chat-conversation-preview">{conversationTime(stamp)}</time>}
-        {unread > 0 && <span className="chat-unread-badge">
-          <span aria-hidden="true">{unread > 99 ? '99+' : unread}</span>
-          <span id={label} className="sr-only">{unreadLabel(unread)}</span>
-        </span>}
-      </div>
-    </NavLink>
-  );
-}
-
-function conversationTime(stamp: number) {
-  const date = new Date(stamp);
-  return date.toDateString() === new Date().toDateString()
-    ? clockTime(date)
-    : shortDate(date);
+/** What opened a profile. A session check draws the messages again, and a photo moves to the next message in its group. */
+function profileControl(page: HTMLElement | null, { trigger, messageId }: Author) {
+  if (trigger.isConnected) return trigger;
+  if (trigger.matches('.chat-details-profile')) return page?.querySelector<HTMLElement>('.chat-details-profile');
+  const label = (button: HTMLButtonElement) => button.getAttribute('aria-label') ?? button.textContent;
+  let row = messageId === undefined ? null : page?.querySelector(`[data-message-id="${messageId}"]`);
+  while (row) {
+    const match = Array.from(row.querySelectorAll('button')).find(button => label(button) === label(trigger));
+    if (match) return match;
+    row = trigger.matches('.chat-message-photo') ? row.nextElementSibling : null;
+  }
+  return null;
 }
 
 function ChatChoiceDialog({ title, onClose, busy, className, headerClose, children }: {
@@ -773,7 +790,7 @@ function ChatReminder({ api, member, onDismiss, showActionsHint, dismissActionsH
     return (
       <div className="chat-action-hint">
         <span>Press and hold a message for actions.</span>
-        <button type="button" className="underline" onClick={() => { dismissActionsHint(); onDismiss(); }}>Got it</button>
+        <button type="button" className="chat-action-hint-dismiss" onClick={() => { dismissActionsHint(); onDismiss(); }}>Got it</button>
       </div>
     );
   }
@@ -797,13 +814,14 @@ function ChatReminder({ api, member, onDismiss, showActionsHint, dismissActionsH
 export function ChatConversation() {
   const { memberId } = useParams();
   const { api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId, isAdmin,
-    isOperator, dismissActionsHint, summary, peerName, announcement, draftSession, setMember, showSaveSuccess } = useOutletContext<ChatContext>();
+    isOperator, dismissActionsHint, summary, peerName, announcement, draftSession, setMember, showSaveSuccess, openProfile, closeAttendanceProfile } = useOutletContext<ChatContext>();
   const conversation = memberId ? `dm/${encodeURIComponent(memberId)}` : announcement ? 'announcements' : 'crew';
   const path = `/chat/${conversation}/messages`;
   return <ChatThread key={`${viewerId}:${path}`} conversation={conversation} path={path} api={api} photos={photos} refreshCrew={refreshCrew} updates={updates}
     historyRevision={historyRevision} verified={verified} settings={settings} viewerId={viewerId} peerId={memberId} isAdmin={isAdmin} crewMembers={crewMembers}
     isOperator={isOperator} dismissActionsHint={dismissActionsHint} summary={summary} peerName={peerName} announcement={announcement}
-    draftSession={draftSession} setMember={setMember} showSaveSuccess={showSaveSuccess} />;
+    draftSession={draftSession} setMember={setMember} showSaveSuccess={showSaveSuccess}
+    openProfile={openProfile} closeAttendanceProfile={closeAttendanceProfile} />;
 }
 
 function quoteOf(message: Message): ReplyQuote {
@@ -850,13 +868,24 @@ function canReadTimeline() {
   return document.visibilityState === 'visible' && document.hasFocus() && !document.querySelector(openDialogs);
 }
 
+function firstVisibleRow(node: HTMLDivElement) {
+  return Array.from(node.querySelectorAll<HTMLLIElement>('.chat-messages > li'))
+    .find(row => row.offsetTop + row.offsetHeight > node.scrollTop);
+}
+
+function scrollState(node: HTMLDivElement) {
+  const row = firstVisibleRow(node);
+  return { node, top: node.scrollTop, height: node.scrollHeight, viewport: node.clientHeight, width: node.clientWidth,
+    reading: row && { row, above: (row.offsetTop - node.scrollTop) / row.offsetHeight } };
+}
+
 function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: boolean, resumeId: number | null,
   dividerId: number | null, onJump: () => void, editingId?: number) {
   const history = useRef<HTMLDivElement>(null);
   const messageList = useRef<HTMLUListElement>(null);
   const oldest = useRef<HTMLLIElement>(null);
   const anchor = useRef<{ element: HTMLLIElement; edge: number; fromBottom: boolean } | null>(null);
-  const lastScroll = useRef<{ node: HTMLDivElement; top: number; height: number; viewport: number } | null>(null);
+  const lastScroll = useRef<ReturnType<typeof scrollState> | null>(null);
   const previousMessages = useRef<ChatRow[] | null>(null);
   const smoothTarget = useRef<number | null>(null);
   const follow = useRef(true);
@@ -873,9 +902,10 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
 
   const restorePosition = useCallback((node: HTMLDivElement, { smooth = false, alignEdit = true } = {}) => {
     const previous = lastScroll.current;
+    const reading = previous?.node === node && previous.width !== node.clientWidth ? previous.reading : undefined;
     smoothTarget.current = null;
     const editingRow = alignEdit && touchEditId !== undefined
-      && node.querySelector<HTMLElement>('.chat-message:has(> .chat-message-edit)');
+      && node.querySelector<HTMLElement>('.chat-message:has(.chat-message-edit)');
     if (editingRow && editingRow.parentElement) {
       const list = editingRow.parentElement;
       const top = editingRow.offsetTop;
@@ -896,10 +926,13 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
       } else {
         node.scrollTop = node.scrollHeight;
       }
+    } else if (reading?.row.isConnected) {
+      // Another width wraps the messages again. Keep the one at the top, scrolled as far through it.
+      node.scrollTop = reading.row.offsetTop - reading.above * reading.row.offsetHeight;
     } else if (previous && previous.node !== node) {
       node.scrollTop = previous.top;
     }
-    lastScroll.current = { node, top: node.scrollTop, height: node.scrollHeight, viewport: node.clientHeight };
+    lastScroll.current = scrollState(node);
   }, [touchEditId]);
 
   // Moving the unread divider can shift rows without resizing the list.
@@ -944,7 +977,7 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
     if (!previous || height !== previous.height || viewport !== previous.viewport) {
       restorePosition(node);
     } else if (top !== previous.top) {
-      lastScroll.current = { node, top, height, viewport };
+      lastScroll.current = scrollState(node);
       if (touchEditId !== undefined) return;
       if (smoothTarget.current === null) {
         followLatest(height - viewport - top <= 2);
@@ -975,8 +1008,7 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
   const rememberViewport = useCallback((force = false) => {
     const node = history.current;
     if (!node || anchor.current || (!force && follow.current)) return;
-    const element = Array.from(node.querySelectorAll<HTMLLIElement>('.chat-messages > li'))
-      .find(row => row.offsetTop + row.offsetHeight > node.scrollTop);
+    const element = firstVisibleRow(node);
     if (element) anchor.current = { element, edge: element.offsetTop, fromBottom: false };
   }, []);
 
@@ -1018,7 +1050,7 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
 }
 
 function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId, peerId, isAdmin,
-  isOperator, dismissActionsHint, summary, peerName, announcement, draftSession, setMember, showSaveSuccess }: ChatContext & {
+  isOperator, dismissActionsHint, summary, peerName, announcement, draftSession, showSaveSuccess, openProfile, closeAttendanceProfile }: ChatContext & {
     conversation: string; path: string; peerId?: string;
   }) {
   const [messages, setMessages] = useState<ChatRow[] | null>(null);
@@ -1057,7 +1089,6 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const [edit, setEdit] = useState<Edit | null>(null);
   const sending = draftSession.pendingSends.has(conversation);
   const [unavailable, setUnavailable] = useState(false);
-  const [author, setAuthor] = useState<Author | null>(null);
   const [attendanceRevision, setAttendanceRevision] = useState(0);
   const [loadedAttendanceRevision, setLoadedAttendanceRevision] = useState(0);
   const attendanceGeneration = useRef(0);
@@ -1070,13 +1101,6 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       && (row.snapshot || row.today || row.timed.length > 0 || row.idea !== null);
     return true;
   }) ?? null, [attendanceRevision, loadedAttendanceRevision, loadedRoundupRevision, messages, roundupRevision]);
-  // A profile save can briefly hide the thread while chat revalidates the session.
-  const profileToast = useSaveToast();
-  const { setNotice: setProfileNotice } = profileToast;
-  const openProfile = useCallback((member: Author) => {
-    setProfileNotice(null);
-    setAuthor(member);
-  }, [setProfileNotice]);
   const controller = useRef<AbortController | null>(null);
   const composer = useRef<HTMLDivElement>(null);
   const consideredComposerFocus = useRef(false);
@@ -1312,7 +1336,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
     function refreshAttendance() {
       rememberViewport();
       setAttendanceRevision(++attendanceGeneration.current);
-      setAuthor(previous => previous?.fromAttendance ? null : previous);
+      closeAttendanceProfile();
     }
     updates.addEventListener('attendance', refreshAttendance);
     updates.addEventListener('reconnect', refreshAttendance);
@@ -1320,7 +1344,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       updates.removeEventListener('attendance', refreshAttendance);
       updates.removeEventListener('reconnect', refreshAttendance);
     };
-  }, [announcement, peerId, rememberViewport, updates]);
+  }, [announcement, closeAttendanceProfile, peerId, rememberViewport, updates]);
 
   useEffect(() => {
     if (!verified) return;
@@ -1338,7 +1362,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       rearmDivider.current = false;
       setEdit(null);
       setReplyToId(null);
-      setAuthor(previous => previous?.fromAttendance ? null : previous);
+      closeAttendanceProfile();
       setJumpTarget(null);
       setHasOlder(false);
       setSyncError('');
@@ -1497,7 +1521,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
       updates.removeEventListener('message', onMessage);
       updates.removeEventListener('poll', onPoll);
     };
-  }, [announcement, api, applyMessage, changeEvent, historyHeaders, historyRevision, makeUnavailable, peerId, readPages, readPath, refreshMeetups,
+  }, [announcement, api, applyMessage, changeEvent, closeAttendanceProfile, historyHeaders, historyRevision, makeUnavailable, peerId, readPages, readPath, refreshMeetups,
     rememberViewport, updates, verified, viewerId]);
 
   const loadOlder = useCallback(async (onLinkError?: () => void) => {
@@ -1716,89 +1740,93 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
         <div ref={history} className="chat-history" role={messages ? 'log' : undefined}
           aria-label={messages ? 'Message history' : undefined} tabIndex={0}
           onScroll={onScroll} onWheel={onWheel} onKeyDown={onHistoryKey}>
-          {unavailable && <RequestError>This conversation is unavailable.</RequestError>}
-          {!unavailable && syncError && <RequestError onRetry={retryHistory}>{syncError}</RequestError>}
-          {meetups.error && <RequestError onRetry={meetups.refresh}>{meetups.error}</RequestError>}
-          {quickInvites.error && <RequestError onRetry={quickInvites.refresh} pending={quickInvites.refreshing}>{quickInvites.error}</RequestError>}
-          {!unavailable && !messages && !syncError && <ChatLoading />}
-          {messages && hasOlder && <Button variant="quiet" disabled={loadingOlder || linkPending} pending={loadingOlder} onClick={() => void loadOlder()}>
-            Load older messages
-          </Button>}
-          {messages && olderError && <p className="mt-2 text-error" role="alert">{olderError}</p>}
-          {visibleMessages && visibleMessages.length > 0 && (
-            <ul ref={messageList} className="chat-messages">
-              {visibleMessages.map((message, index) => {
-                const date = new Date(message.createdAt);
-                const day = date.toDateString();
-                const previous = visibleMessages[index - 1];
-                const attendingMemberId = message.kind === 'meetup-attendance' ? message.memberId : undefined;
-                const label = previous && day === new Date(previous.createdAt).toDateString() ? ''
-                  : day === todayLabel ? 'Today' : day === yesterdayLabel ? 'Yesterday'
-                    : shortDate(date);
-                const grouped = joinsPreviousGroup(previous, message, dividerId === message.id);
-                return <Fragment key={message.id}>
-                  {label && <li className="chat-date-divider" role="separator" aria-label={label}>{label}</li>}
-                  {dividerId === message.id && <li className="chat-unread-divider" role="separator" aria-label="New Messages">New Messages</li>}
-                  {message.kind === 'member-joined' ? (
-                    <li ref={index === 0 ? oldest : null} className="chat-join-notice">{message.displayName} joined the crew.</li>
-                  ) : message.kind === 'daily-tip' ? (
-                    <li ref={index === 0 ? oldest : undefined} data-message-id={message.id} tabIndex={-1}
-                      className={`chat-message chat-daily-tip${linkOutcome === 'highlighted' && message.id === linkedId ? ' chat-message-highlighted' : ''}`}>
-                      <strong className="chat-tip-label font-semibold text-primary"><Lightbulb size={15} aria-hidden="true" /> Daily Tip</strong>
-                      <TipContent tip={dailyTip(message.tipDate)} showHelpLink={false} />
-                      <div className="chat-tip-footer">
-                        <ChatMessageTime sentAt={message.createdAt} />
-                        <Link to="/help" className="chat-tip-more">Show all</Link>
-                      </div>
-                    </li>
-                  ) : message.kind === 'daily-roundup' ? (
-                    <ChatRoundup roundup={message} rowRef={index === 0 ? oldest : undefined} />
-                  ) : message.kind === 'meetup-attendance' ? (
-                    <li ref={index === 0 ? oldest : null} className="chat-join-notice">
-                      {attendingMemberId === undefined ? message.displayName : (
-                        <button type="button" className="rounded underline" onClick={event => openProfile({
-                          id: attendingMemberId, displayName: message.displayName, trigger: event.currentTarget, fromAttendance: true,
-                        })}>{message.displayName}</button>
-                      )}
-                      {' is attending '}<Link className="rounded underline" to={`/meetups/${message.meetupId}`}>{message.meetupTitle}</Link>!
-                    </li>
-                  ) : (
-                    <ChatMessage rowRef={index === 0 ? oldest : undefined} highlighted={linkOutcome === 'highlighted' && message.id === linkedId}
-                      message={message} photo={photos.get(message.senderId)} viewerId={viewerId} isAdmin={isAdmin}
-                      attachmentCard={message.meetupPhoto ? <ChatMeetupPhotoCard photo={message.meetupPhoto} />
-                        : message.quickInviteId !== undefined ? <ChatQuickInviteCard
-                        invite={quickInviteCards.get(message.quickInviteId)}
-                        loading={!quickInvites.error && (!quickInvites.data || quickInvites.refreshing)}
-                        refreshing={quickInvites.refreshing} refresh={quickInvites.refresh}
-                        reply={quickInviteReplies.nested(message.quickInviteId)} />
-                        : message.meetupId === undefined ? undefined : <ChatMeetupCard viewerId={viewerId} resource={meetups} now={meetupNow}
-                          meetup={meetups.error ? undefined : meetupCards.get(message.meetupId)} loading={showMeetups && !meetups.data && !meetups.error}
-                          replyPending={meetupReplyPending.nested(message.meetupId)} />}
-                      global={!peerId} canPost={canPost} grouped={grouped}
-                      onAuthor={openProfile}
-                      mutate={mutate} reactToMessage={reactToMessage} changePoll={changePoll} onSheetOpen={dismissActionsHint}
-                      onReply={startReply} onJumpToReply={jumpToReply} sending={sending} blocked={blocked}
-                      copyLink={async () => {
-                        const destination = peerId ? `/chat/dm/${message.senderId === viewerId ? encodeURIComponent(peerId) : viewerId}`
-                          : announcement ? '/chat/announcements' : '/chat';
-                        await navigator.clipboard.writeText(urls.share(`${destination}?message=${message.id}`));
-                        showSaveSuccess('Link copied.');
-                      }}
-                      report={async reason => {
-                        await api(`${path}/${message.id}/report`, { method: 'POST', body: { reason } });
-                        showSaveSuccess('Report submitted.');
-                      }}
-                      edit={editingId === message.id ? edit : null} setEdit={setEdit} />
-                  )}
-                </Fragment>;
-              })}
-            </ul>
-          )}
-          {messages?.length === 0 && <p className="empty-state">No messages yet.</p>}
+          <div className="chat-column">
+            {unavailable && <RequestError>This conversation is unavailable.</RequestError>}
+            {!unavailable && syncError && <RequestError onRetry={retryHistory}>{syncError}</RequestError>}
+            {meetups.error && <RequestError onRetry={meetups.refresh}>{meetups.error}</RequestError>}
+            {quickInvites.error && <RequestError onRetry={quickInvites.refresh} pending={quickInvites.refreshing}>{quickInvites.error}</RequestError>}
+            {!unavailable && !messages && !syncError && <ChatLoading />}
+            {messages && hasOlder && <Button variant="quiet" disabled={loadingOlder || linkPending} pending={loadingOlder} onClick={() => void loadOlder()}>
+              Load older messages
+            </Button>}
+            {messages && olderError && <p className="mt-2 text-error" role="alert">{olderError}</p>}
+            {visibleMessages && visibleMessages.length > 0 && (
+              <ul ref={messageList} className="chat-messages">
+                {visibleMessages.map((message, index) => {
+                  const date = new Date(message.createdAt);
+                  const day = date.toDateString();
+                  const previous = visibleMessages[index - 1];
+                  const attendingMemberId = message.kind === 'meetup-attendance' ? message.memberId : undefined;
+                  const label = previous && day === new Date(previous.createdAt).toDateString() ? ''
+                    : day === todayLabel ? 'Today' : day === yesterdayLabel ? 'Yesterday'
+                      : shortDate(date, { showWeekday: true });
+                  const next = visibleMessages[index + 1];
+                  const grouped = joinsPreviousGroup(previous, message, dividerId === message.id);
+                  return <Fragment key={message.id}>
+                    {label && <li className="chat-date-divider" role="separator" aria-label={label}>{label}</li>}
+                    {dividerId === message.id && <li className="chat-unread-divider" role="separator" aria-label="New Messages">New Messages</li>}
+                    {message.kind === 'member-joined' ? (
+                      <li ref={index === 0 ? oldest : null} className="chat-join-notice">{message.displayName} joined the crew.</li>
+                    ) : message.kind === 'daily-tip' ? (
+                      <li ref={index === 0 ? oldest : undefined} data-message-id={message.id} tabIndex={-1}
+                        className={`chat-daily-tip${linkOutcome === 'highlighted' && message.id === linkedId ? ' chat-message-highlighted' : ''}`}>
+                        <strong className="chat-tip-label"><Lightbulb size={15} aria-hidden="true" /> Daily Tip</strong>
+                        <TipContent tip={dailyTip(message.tipDate)} showHelpLink={false} />
+                        <div className="chat-tip-footer">
+                          <ChatMessageTime sent={message} />
+                          <Link to="/help" className="chat-tip-more">Show all</Link>
+                        </div>
+                      </li>
+                    ) : message.kind === 'daily-roundup' ? (
+                      <ChatRoundup roundup={message} rowRef={index === 0 ? oldest : undefined} />
+                    ) : message.kind === 'meetup-attendance' ? (
+                      <li ref={index === 0 ? oldest : null} className="chat-join-notice">
+                        <CalendarCheck size={14} aria-hidden="true" />
+                        <span>{attendingMemberId === undefined ? message.displayName : (
+                          <button type="button" onClick={event => openProfile({
+                            id: attendingMemberId, displayName: message.displayName, trigger: event.currentTarget, fromAttendance: true,
+                          })}>{message.displayName}</button>
+                        )}
+                        {' is attending '}<Link to={`/meetups/${message.meetupId}`}>{message.meetupTitle}</Link>!</span>
+                      </li>
+                    ) : (
+                      <ChatMessage rowRef={index === 0 ? oldest : undefined} highlighted={linkOutcome === 'highlighted' && message.id === linkedId}
+                        message={message} photo={photos.get(message.senderId)} viewerId={viewerId} isAdmin={isAdmin}
+                        attachmentCard={message.meetupPhoto ? <ChatMeetupPhotoCard photo={message.meetupPhoto} />
+                          : message.quickInviteId !== undefined ? <ChatQuickInviteCard
+                          invite={quickInviteCards.get(message.quickInviteId)}
+                          loading={!quickInvites.error && (!quickInvites.data || quickInvites.refreshing)}
+                          refreshing={quickInvites.refreshing} refresh={quickInvites.refresh}
+                          reply={quickInviteReplies.nested(message.quickInviteId)} />
+                          : message.meetupId === undefined ? undefined : <ChatMeetupCard viewerId={viewerId} resource={meetups} now={meetupNow}
+                            meetup={meetups.error ? undefined : meetupCards.get(message.meetupId)} loading={showMeetups && !meetups.data && !meetups.error}
+                            replyPending={meetupReplyPending.nested(message.meetupId)} />}
+                        global={!peerId} canPost={canPost} grouped={grouped} last={endsGroup(message, next, dividerId === next?.id)}
+                        onAuthor={openProfile}
+                        mutate={mutate} reactToMessage={reactToMessage} changePoll={changePoll} onSheetOpen={dismissActionsHint}
+                        onReply={startReply} onJumpToReply={jumpToReply} sending={sending} blocked={blocked}
+                        copyLink={async () => {
+                          const destination = peerId ? `/chat/dm/${message.senderId === viewerId ? encodeURIComponent(peerId) : viewerId}`
+                            : announcement ? '/chat/announcements' : '/chat';
+                          await navigator.clipboard.writeText(urls.share(`${destination}?message=${message.id}`));
+                          showSaveSuccess('Link copied.');
+                        }}
+                        report={async reason => {
+                          await api(`${path}/${message.id}/report`, { method: 'POST', body: { reason } });
+                          showSaveSuccess('Report submitted.');
+                        }}
+                        edit={editingId === message.id ? edit : null} setEdit={setEdit} />
+                    )}
+                  </Fragment>;
+                })}
+              </ul>
+            )}
+            {messages?.length === 0 && <p className="empty-state">No messages yet.</p>}
+          </div>
         </div>
         {messages && !following && <Button className="chat-jump" variant="quiet" aria-label="Jump to bottom"
           aria-description={unread ? unreadLabel(unread) : undefined} onClick={jump}>
-          Jump to bottom{unread > 0 && <span className="chat-unread-badge" aria-hidden="true">{unread} new</span>}
+          <ArrowDown aria-hidden="true" />{unread > 0 && <span className="chat-unread-badge" aria-hidden="true">{unread}</span>}
         </Button>}
       </div>
       {blocked && <p className="hint" role="status">Private messaging is blocked. You can still see your history and posts in Crew Chat and Announcements.</p>}
@@ -1810,15 +1838,27 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
           composer.current?.focus({ preventScroll: true });
         }}
         crewChat={!peerId} crewMembers={crewMembers} refreshCrew={refreshCrew} isAdmin={isAdmin} touchKeyboard={touchKeyboard} />}
-      {author && <CrewProfileDialog author={author} api={api} viewerId={viewerId} peerId={peerId} setMember={setMember} updates={updates}
-        saveToast={profileToast}
-        onClose={() => {
-          setAuthor(null);
-          const trigger = author.trigger.isConnected ? author.trigger : history.current;
-          trigger?.focus({ preventScroll: true });
-        }} />}
     </>
   );
+}
+
+const monthName = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short' });
+
+// The line beside the block gives the full date to screen readers. `day` is a calendar date, such as 2026-01-02.
+function ChatCardDay({ day }: { day: string }) {
+  return <span className="chat-card-day" aria-hidden="true">
+    <small>{monthName.format(new Date(`${day}T00:00:00Z`))}</small>{Number(day.slice(8))}
+  </span>;
+}
+
+// The block already shows the month and day, so only the weekday is drawn before the time. Another year keeps its full date.
+function chatCardDate(text: string) {
+  const [, weekday, date, time] = /^(\w{3})(, \w{3} \d{1,2})( · .+)?$/.exec(text) ?? [];
+  return weekday ? <>{weekday}<span className="sr-only">{date}</span>{time}</> : text;
+}
+
+function ChatCardTime({ startsAt, planningTimeZone }: { startsAt: number | string; planningTimeZone?: string }) {
+  return <time dateTime={new Date(startsAt).toISOString()}>{chatCardDate(meetupDateTime(startsAt, { planningTimeZone }))}</time>;
 }
 
 function chatMeetupStatus(meetup: MeetupSummary, now: number) {
@@ -1829,7 +1869,7 @@ function chatMeetupStatus(meetup: MeetupSummary, now: number) {
 function ChatMeetupTime({ meetup }: { meetup: MeetupSummary }) {
   const start = meetup.confirmedStart ?? meetup.proposedStart;
   return start ? <InvitationTime startsAt={start} planningTimeZone={meetup.planningTimeZone} />
-    : <span className="chat-meetup-date">{dateRange(meetup.startDate, meetup.endDate, { showWeekday: true })}</span>;
+    : <span>{dateRange(meetup.startDate, meetup.endDate, { showWeekday: true })}</span>;
 }
 
 const chatRsvpMessages = { yes: 'You’re going.', maybe: 'You might go.', no: 'You’re not going.' };
@@ -1840,33 +1880,37 @@ function ChatMeetupCard({ meetup, loading, viewerId, resource, replyPending, now
   const { showSaveSuccess } = useOutletContext<ChatContext>();
   const details = useId();
   if (!meetup) return <div className="chat-meetup-card">{loading ? 'Loading meetup…' : 'Meetup unavailable'}</div>;
+  const start = meetup.confirmedStart ?? meetup.proposedStart;
   const canReply = canReplyToMeetup(meetup, now);
   const organizerTally = !canReply && meetup.organizerId === viewerId && !meetupHistoryStatus(meetup, now)
     ? meetup.rsvpTally : undefined;
   return (
-    <div className={`chat-meetup-card px-[16px] pt-[16px] ${canReply || organizerTally ? 'pb-[8px]' : 'pb-[16px]'} [font-size:inherit]`}>
-      <Link to={`/meetups/${meetup.id}`} className="group flex items-start gap-[12px]" aria-label={meetup.title}
+    <div className="chat-meetup-card">
+      <Link to={`/meetups/${meetup.id}`} className="chat-card-row" aria-label={meetup.title}
         aria-describedby={meetup.seriesId ? `${details} ${details}-recurrence` : details}>
-        <CalendarDays size={18} className="shrink-0" aria-hidden="true" />
-        <div className="min-w-0">
-          <strong className="block text-[1em] font-semibold leading-[1.4] tracking-[-0.2px] text-foreground group-hover:underline">{meetup.title}</strong>
+        <ChatCardDay day={start ? zonedInput(start).date : meetup.startDate} />
+        <div className="chat-card-text">
+          <strong>{meetup.title}</strong>
           <div id={details}>
-            <div className="chat-card-date mt-[5px] text-[0.9em] leading-normal text-foreground"><ChatMeetupTime meetup={meetup} /></div>
-            <div className="mt-[2px] text-[0.875em] leading-normal">{chatMeetupStatus(meetup, now)}</div>
-            {meetup.meetingSpot && <div className="mt-[12px] text-[0.95em] leading-normal text-foreground">{meetup.meetingSpot}</div>}
-            {meetup.meetingAddress && <div className={`${meetup.meetingSpot ? 'mt-[2px]' : 'mt-[12px]'} text-[0.875em] leading-[1.6] [overflow-wrap:anywhere]`}>{meetup.meetingAddress}</div>}
+            <div>
+              {start ? <ChatCardTime startsAt={start} planningTimeZone={meetup.planningTimeZone} />
+                : <span>{chatCardDate(dateRange(meetup.startDate, meetup.endDate, { showWeekday: true }))}</span>}
+              {' '}<span className="chat-card-status">{chatMeetupStatus(meetup, now)}</span>
+            </div>
+            {meetup.meetingSpot && <div className="chat-card-place">{meetup.meetingSpot}</div>}
+            {meetup.meetingAddress && <div className={meetup.meetingSpot ? undefined : 'chat-card-place'}>{meetup.meetingAddress}</div>}
           </div>
         </div>
       </Link>
-      {meetup.seriesId && <div className="mt-2 flex items-baseline justify-between gap-2 pl-[30px] text-[0.8em]">
+      {meetup.seriesId && <div className="chat-card-series">
         <span id={`${details}-recurrence`}>Recurs {meetup.seriesFrequency === 'daily' ? 'daily' : 'weekly'}</span>
         <Link className="text-link ml-auto text-right" to={seriesPath(meetup.seriesId)}>Browse all dates</Link>
       </div>}
-      {canReply && <div className="mt-2 border-t border-border pt-[8px]">
-        <RsvpControls meetup={meetup} resource={resource} viewerId={viewerId} compact pending={replyPending} tally={meetup.rsvpTally}
+      {canReply && <div className="chat-card-footer">
+        <RsvpControls meetup={meetup} resource={resource} viewerId={viewerId} compact showLabels pending={replyPending} tally={meetup.rsvpTally}
           onSaved={answer => showSaveSuccess(answer === null ? 'Reply cleared.' : chatRsvpMessages[answer])} />
       </div>}
-      {organizerTally && <div className="mt-2 border-t border-border pt-[8px]">
+      {organizerTally && <div className="chat-card-footer">
         <RsvpTotals title={meetup.title} tally={organizerTally} />
       </div>}
     </div>
@@ -1880,7 +1924,7 @@ function ChatMeetupPhotoCard({ photo }: { photo: MeetupPhotoAttachment }) {
   const image = photoUrl && <img className="max-h-48 w-full min-w-0 rounded bg-background object-contain"
     crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(photoUrl)}
     alt="Shared meetup photo" loading="lazy" onError={() => setFailedPhoto(photoUrl)} />;
-  return <div className="chat-meetup-card grid gap-[8px] px-[16px] pt-[16px] pb-[16px] [font-size:inherit]">
+  return <div className="chat-meetup-card grid gap-2">
     {image ? (photo.meetupId !== null
       ? <Link className="block rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" aria-label={`View shared meetup photo: ${photo.title}`}
         to={`/meetups/${photo.meetupId}#meetup-photo-${photo.photoId}`}>{image}</Link>
@@ -1889,9 +1933,9 @@ function ChatMeetupPhotoCard({ photo }: { photo: MeetupPhotoAttachment }) {
         <p>Couldn’t load photo.</p>
         <Button variant="plain" onClick={() => setFailedPhoto(undefined)}>Retry photo</Button>
       </div> : <p>Photo unavailable</p>}
-    <span className="text-[0.8em]">Meetup photo</span>
+    <span className="text-xs">Meetup photo</span>
     {photo.meetupId !== null && <>
-      <strong className="break-words text-[1em] font-semibold leading-[1.4] tracking-[-0.2px] text-foreground">{photo.title}</strong>
+      <strong>{photo.title}</strong>
       <Link className="justify-self-start rounded font-medium underline"
         to={`/meetups/${photo.meetupId}#meetup-photo-${photo.photoId}`}>View meetup photos</Link>
     </>}
@@ -1907,22 +1951,22 @@ function ChatQuickInviteCard({ invite, loading, refreshing, refresh, reply }: {
   if (!invite) return <div className="chat-meetup-card">{loading ? 'Loading quick invite…' : 'Quick invite unavailable'}</div>;
   if (invite.status === 'canceled') return <div className="chat-meetup-card">Quick invite canceled</div>;
   const active = invite.status === 'active' ? invite : null;
-  return <div className={`chat-meetup-card px-[16px] pt-[16px] ${active && !active.isOrganizer ? 'pb-[8px]' : 'pb-[16px]'} [font-size:inherit]`}>
-    <Link to={`${quickInvitePath}/${invite.id}`} className="group flex items-start gap-[12px]" aria-label={invite.title} aria-describedby={details}>
-      <Zap size={18} className="shrink-0" aria-hidden="true" />
-      <div className="min-w-0">
-        <strong className="block text-[1em] font-semibold leading-[1.4] tracking-[-0.2px] text-foreground group-hover:underline">{invite.title}</strong>
+  return <div className="chat-meetup-card">
+    <Link to={`${quickInvitePath}/${invite.id}`} className="chat-card-row" aria-label={invite.title} aria-describedby={details}>
+      <ChatCardDay day={zonedInput(invite.startsAt).date} />
+      <div className="chat-card-text">
+        <strong>{invite.title}</strong>
         <div id={details}>
-          <div className="chat-card-date mt-[5px] text-[0.9em] leading-normal text-foreground"><InvitationTime startsAt={invite.startsAt} /></div>
-          <div className="mt-[2px] text-[0.875em] leading-normal">Quick invite{invite.meetupType === 'virtual' && ' · Virtual'} · {active ? `${active.interestCount + 1} interested` : 'Completed'}</div>
+          <div><ChatCardTime startsAt={invite.startsAt} /></div>
+          <div>Quick invite{invite.meetupType === 'virtual' && ' · Virtual'} · {active ? `${active.interestCount + 1} interested` : 'Completed'}</div>
           {active?.meetupType === 'inPerson' && <>
-            {active.location && <div className="mt-[12px] text-[0.95em] leading-normal text-foreground">{active.location}</div>}
-            {active.locationAddress && <div className={`${active.location ? 'mt-[2px]' : 'mt-[12px]'} text-[0.875em] leading-[1.6] [overflow-wrap:anywhere]`}>{active.locationAddress}</div>}
+            {active.location && <div className="chat-card-place">{active.location}</div>}
+            {active.locationAddress && <div className={active.location ? undefined : 'chat-card-place'}>{active.locationAddress}</div>}
           </>}
         </div>
       </div>
     </Link>
-    {active && !active.isOrganizer && <div className="mt-2 border-t border-border pt-[8px]">
+    {active && !active.isOrganizer && <div className="chat-card-footer">
       <Button variant="rsvp-option" className="rsvp-yes quick-invite-interest" aria-pressed={active.interested}
         disabled={refreshing || action.pending} pending={action.pending}
         onClick={() => void action.run(async () => {
@@ -2000,27 +2044,35 @@ function ChatPollCard({ poll, blocked, owned, onChange }: {
   </div>;
 }
 
-// The day divider gives the date, so only the sent time shows. Full times are on hover and for screen readers.
-function ChatMessageTime({ sentAt, editedAt, deletedAt, deletedByName }: {
-  sentAt: number; editedAt?: number | null; deletedAt?: number | null; deletedByName?: string | null;
-}) {
+type SentTimes = { createdAt: number; editedAt?: number | null; deletedAt?: number | null; deletedByName?: string | null };
+
+function sentDetails({ createdAt, editedAt, deletedAt, deletedByName }: SentTimes) {
   const full = (instant: number) => localTimestamp(instant, { showZone: false });
-  const details = [
-    `Sent ${full(sentAt)}`,
+  return [
+    `Sent ${full(createdAt)}`,
     editedAt ? `Edited ${full(editedAt)}` : '',
     deletedAt ? `Deleted by ${deletedByName} ${full(deletedAt)}` : '',
   ].filter(Boolean).join('. ');
+}
+
+// The day chip gives the date and one message in a group gives the time. Every message keeps its full times
+// for screen readers and on hover.
+function ChatMessageTime({ sent, showTime = true }: { sent: SentTimes; showTime?: boolean }) {
+  const { createdAt, editedAt, deletedAt, deletedByName } = sent;
+  const details = sentDetails(sent);
+  const shown = [
+    showTime && clockTime(createdAt),
+    deletedAt ? `Deleted by ${deletedByName}` : editedAt && 'Edited',
+  ].filter(Boolean).join(' · ');
   return (
-    <time dateTime={new Date(sentAt).toISOString()} title={details}>
-      <span aria-hidden="true">
-        {clockTime(sentAt)}{deletedAt ? ` · Deleted by ${deletedByName}` : editedAt ? ' · Edited' : ''}
-      </span>
+    <time dateTime={new Date(createdAt).toISOString()} title={details}>
+      {shown && <span aria-hidden="true">{shown}</span>}
       <span className="sr-only">{details}</span>
     </time>
   );
 }
 
-function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, viewerId, isAdmin, global, canPost, grouped, onAuthor, mutate, reactToMessage, changePoll, onSheetOpen,
+function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, viewerId, isAdmin, global, canPost, grouped, last, onAuthor, mutate, reactToMessage, changePoll, onSheetOpen,
   onReply, onJumpToReply, sending, blocked, copyLink, report, edit, setEdit }: {
   message: Message;
   rowRef?: Ref<HTMLLIElement>;
@@ -2031,7 +2083,10 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
   isAdmin: boolean;
   global: boolean;
   canPost: boolean;
+  /** Continues the group of the message above, so it shows no name. */
   grouped: boolean;
+  /** Ends its group, so it carries the photo, or the time of the viewer's own group. */
+  last: boolean;
   onAuthor: (author: Author) => void;
   mutate: Mutate;
   reactToMessage: ReactToMessage;
@@ -2046,9 +2101,10 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
   edit: Edit | null;
   setEdit: Dispatch<SetStateAction<Edit | null>>;
 }) {
-  const { id, senderId, displayName, createdAt, body, editedAt, deletedAt, deletedByName, reactions, replyTo, poll } = message;
+  const { id, senderId, displayName, body, deletedAt, reactions, replyTo, poll } = message;
   const owned = senderId === viewerId;
   const celebration = Boolean(message.kind);
+  const own = owned && !celebration;
   const systemSender = useRef<HTMLElement>(null);
   const actionable = !deletedAt;
   const canReply = canPost && !blocked;
@@ -2071,7 +2127,8 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
   const more = useRef<HTMLButtonElement>(null);
   const picker = useRef<HTMLButtonElement>(null);
   const chip = useRef<HTMLButtonElement | null>(null);
-  const editButton = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLButtonElement>(null);
+  const focusedPhoto = useRef<HTMLButtonElement | null>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const dialog = useRef<HTMLDialogElement | null>(null);
   const viewportRef = useDialogViewport();
@@ -2083,6 +2140,7 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
     photoTouch: 'first' | 'second' | null;
   } | null>(null);
   const backdropPressed = useRef(false);
+  const fingerOn = useRef<Element | null>(null);
   const heading = useId();
   const excerpt = useId();
   const quoteExcerpt = useId();
@@ -2090,13 +2148,13 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
 
   useLayoutEffect(() => {
     if (active === 'edit') {
-      trigger.current ??= editButton.current;
+      trigger.current ??= menu.current;
       editor.current?.focus({ preventScroll: true });
     } else if (active) {
       if (dialog.current && !dialog.current.open) dialog.current.showModal();
       back.current?.focus({ preventScroll: true });
     } else if (trigger.current) {
-      const target = [trigger.current, more.current, picker.current, sender.current, systemSender.current]
+      const target = [trigger.current, menu.current, more.current, picker.current, sender.current, systemSender.current]
         .find(element => element?.getClientRects().length);
       trigger.current = null;
       (target ?? headingRow.current?.closest('li'))?.focus({ preventScroll: true });
@@ -2112,6 +2170,13 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
       }
     }
   }, [reactions]);
+
+  // The photo moves to the next message that joins the group. Keep the place of someone who was on it.
+  useLayoutEffect(() => {
+    if (!focusedPhoto.current || focusedPhoto.current.isConnected) return;
+    focusedPhoto.current = null;
+    if (document.activeElement === document.body) headingRow.current?.closest('li')?.focus({ preventScroll: true });
+  }, [last]);
 
   const stopHold = useCallback(() => {
     if (!gesture.current) return;
@@ -2145,15 +2210,19 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
   }
 
   function startHold(event: PointerEvent<HTMLLIElement>) {
-    const control = event.target instanceof Element ? event.target.closest('button, a, input, textarea') : null;
-    const photo = control === photoTrigger.current ? photoTrigger.current : null;
     const touch = event.pointerType === 'touch';
+    // Browsers give a finger's press to a button nearby. Keep the bubble or card that is really under the finger.
+    const under = touch ? document.elementFromPoint(event.clientX, event.clientY)?.closest('.chat-bubble, .chat-message-attachment') ?? null : null;
+    if (event.isPrimary) fingerOn.current = under;
+    const target = under && !under.contains(event.target as Element) ? under : event.target as Element;
+    const control = target.closest('button, a, input, textarea');
+    const photo = control === photoTrigger.current ? photoTrigger.current : null;
     if (touch && !event.isPrimary) stopHold();
     if (photo && event.isPrimary) skipPhotoClick.current = false;
     const photoTouch = photo && touch ? (photoTap.current === undefined ? 'first' : 'second') : null;
     if (event.isPrimary) clearPhotoTap();
     if (!actionable || active || !event.isPrimary || event.pointerType === 'mouse'
-      || (control && !photo)) return;
+      || (control && !photo) || !event.currentTarget.contains(target) || !target.closest('.chat-bubble, .chat-message-attachment')) return;
     stopHold();
     const history = event.currentTarget.closest('.chat-history');
     if (!history) return;
@@ -2166,6 +2235,16 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
     }, 500);
     history.addEventListener('scroll', stopHold, { passive: true });
     gesture.current = { timer, history, pointerId, clientX, clientY, photoTouch };
+  }
+
+  // A tap on a message's text must not open the name above it or add the reaction below it.
+  function ignoreStrayTap(event: MouseEvent<HTMLLIElement>) {
+    const { pointerType } = event.nativeEvent as globalThis.PointerEvent;
+    if (pointerType === 'touch' && fingerOn.current && !fingerOn.current.contains(event.target as Element)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    fingerOn.current = null;
   }
 
   function moveHold(event: PointerEvent<HTMLLIElement>) {
@@ -2207,6 +2286,17 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
     trigger.current = null;
     close();
     onReply(id);
+  }
+
+  // The group's name is the button. Its photo sits beside the last message, so a press there finds the name.
+  function openGroupSender({ currentTarget }: MouseEvent<HTMLElement>) {
+    let row = currentTarget.closest('li')?.previousElementSibling;
+    let name = sender.current;
+    while (!name && row) {
+      name = row.querySelector<HTMLButtonElement>('.chat-sender');
+      row = row.previousElementSibling;
+    }
+    if (name) onAuthor({ id: senderId, displayName, trigger: name });
   }
 
   async function copy() {
@@ -2271,25 +2361,25 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
     const reaction = reactions?.find(group => group.emoji === emoji);
     return reaction ? [{ ...reaction, label, selected: reaction.members.some(member => member.memberId === viewerId) }] : [];
   });
-  const actions = actionable && (
-    <>
-      <div className="chat-message-desktop-actions" hidden={active === 'edit'}>
-        {!blocked && <Button ref={picker} variant="quiet" aria-label="Add reaction" title="Add reaction" aria-haspopup="dialog"
-          onClick={event => open('picker', event.currentTarget)}><SmilePlus aria-hidden="true" /></Button>}
-        {canReply && <Button variant="quiet" aria-label="Reply to message" title="Reply to message" disabled={sending}
-          onClick={reply}><Reply aria-hidden="true" /></Button>}
-        {canEdit && <Button ref={editButton} variant="quiet" aria-label="Edit message" title="Edit message"
-          onClick={event => open('edit', event.currentTarget)}><Pencil aria-hidden="true" /></Button>}
-        {canDelete && <Button variant="danger-quiet" aria-label="Delete message" title="Delete message"
-          onClick={event => open('delete', event.currentTarget)}><Trash2 aria-hidden="true" /></Button>}
-        <Button variant="quiet" aria-label="Message actions" title="Message actions"
-          aria-haspopup="dialog" onClick={event => open('sheet', event.currentTarget)}><Ellipsis aria-hidden="true" /></Button>
-      </div>
-      <Button ref={more} className="chat-message-more" variant="quiet" aria-label="Message actions" hidden={active === 'edit'}
+  const toolbar = actionable && <div className="chat-message-toolbar">
+    <div className="chat-message-desktop-actions" hidden={active === 'edit'}>
+      {!blocked && <Button ref={picker} variant="quiet" aria-label="Add reaction" title="Add reaction" aria-haspopup="dialog"
+        onClick={event => open('picker', event.currentTarget)}><SmilePlus aria-hidden="true" /></Button>}
+      {canReply && <Button variant="quiet" aria-label="Reply to message" title="Reply to message" disabled={sending}
+        onClick={reply}><Reply aria-hidden="true" /></Button>}
+      <Button ref={menu} variant="quiet" aria-label="Message actions" title="Message actions"
         aria-haspopup="dialog" onClick={event => open('sheet', event.currentTarget)}><Ellipsis aria-hidden="true" /></Button>
-    </>
-  );
-  const sentTime = <ChatMessageTime sentAt={createdAt} editedAt={editedAt} deletedAt={deletedAt} deletedByName={deletedByName} />;
+    </div>
+  </div>;
+  const startsOthers = !own && !grouped;
+  const named = startsOthers && (global || celebration);
+  const stamped = !startsOthers && Boolean((own && last) || message.editedAt || deletedAt);
+  const details = `${displayName}. ${sentDetails(message)}`;
+  const card = !deletedAt && attachmentCard;
+  const hasBubble = Boolean(active === 'edit' || deletedAt || replyTo || body || message.photoUrl || poll);
+  const mentionsViewer = !owned && global && actionable
+    && message.mentions?.some(({ memberId }) => memberId === null || memberId === viewerId);
+  const avatar = <Avatar displayName={displayName} photoUrl={photo} className={avatarTint(senderId)} lazy />;
   const cancel = (
     <Button ref={back} variant="quiet" disabled={pending} onClick={close}>
       {viewing ? 'Close' : 'Cancel'}
@@ -2297,54 +2387,61 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
   );
   return (
     <li ref={rowRef} data-message-id={id} data-readable-id={!owned && actionable ? id : undefined} tabIndex={-1}
-      className={`chat-message${owned && !celebration ? ' own-message' : ''}${grouped ? ' chat-message-grouped' : ''}${actionable ? ' chat-message-actionable' : ''}${sheet ? ' chat-message-selected' : ''}${highlighted ? ' chat-message-highlighted' : ''}`}
-      onPointerDown={startHold} onPointerMove={moveHold} onPointerUp={finishHold} onPointerCancel={stopHold}
+      className={`chat-message${own ? ' own-message' : ''}${grouped ? ' chat-message-grouped' : ''}${last ? ' chat-message-last' : ''}${actionable ? ' chat-message-actionable' : ''}${sheet ? ' chat-message-selected' : ''}${highlighted ? ' chat-message-highlighted' : ''}`}
+      onPointerDown={startHold} onPointerMove={moveHold} onPointerUp={finishHold} onPointerCancel={stopHold} onClickCapture={ignoreStrayTap}
       onContextMenu={event => { if (gesture.current || sheet) event.preventDefault(); }}>
-      <div ref={headingRow} className="chat-message-heading">
-        {grouped ? <span className="sr-only">{displayName}</span>
-          : celebration ? <strong ref={systemSender} tabIndex={-1}>{displayName}</strong> : <button ref={sender} type="button" className="chat-sender" aria-haspopup="dialog"
-          onClick={event => onAuthor({ id: senderId, displayName, trigger: event.currentTarget })}>
-          <Avatar displayName={displayName} photoUrl={photo} lazy />
-          <strong>{displayName}</strong>
-        </button>}
-        {!grouped && actions}
+      <div ref={headingRow} className={startsOthers ? 'chat-message-heading' : 'chat-message-heading sr-only'}>
+        {!named ? <span className="sr-only">{displayName}</span>
+          : celebration ? <strong ref={systemSender} tabIndex={-1}>{displayName}</strong>
+            : <button ref={sender} type="button" className="chat-sender" aria-haspopup="dialog"
+              onClick={event => onAuthor({ id: senderId, displayName, trigger: event.currentTarget })}>{displayName}</button>}
+        {startsOthers && <ChatMessageTime sent={message} />}
       </div>
-      {actionable && replyTo && (replyTo.deleted ? (
-        <div className="chat-quote"><ChatQuoteText quote={replyTo} /></div>
-      ) : (
-        <button type="button" className="chat-quote" aria-label={`Jump to message from ${replyTo.displayName}`}
-          aria-describedby={quoteExcerpt} onClick={() => onJumpToReply(replyTo.id)}>
-          <ChatQuoteText quote={replyTo} excerptId={quoteExcerpt} />
-        </button>
-      ))}
-      {active === 'edit' && edit ? (
-        <form className="chat-message-edit" data-release-editing onSubmit={submit} onKeyDown={event => {
-          if (event.key === 'Escape' && !event.nativeEvent.isComposing) close();
-        }}>
-          <textarea ref={editor} className="control" aria-label="Edit message" rows={3} maxLength={maxMessageLength}
-            value={edit.text} readOnly={pending} onChange={event => setEdit({ id, text: event.target.value })} />
-          {error && <div className="text-error" role="alert">{error}</div>}
-          <div className="chat-message-form-actions">
-            <Button variant="quiet" disabled={pending} onClick={close}>Cancel</Button>
-            <Button type="submit" pending={pending} disabled={pending || (!edit.text.trim() && !message.photoUrl && !attachmentCard)}>Save</Button>
-          </div>
-        </form>
-      ) : deletedAt ? <p className="chat-message-tombstone">Message Deleted</p>
-        : celebration && !message.mentions?.length ? <p className="whitespace-pre-wrap">{body}</p>
-          : <ChatMessageBody body={body} mentions={global ? message.mentions : undefined} onMention={onAuthor} />}
-      {!deletedAt && message.photoUrl && <>
-        <button ref={photoTrigger} type="button" className="chat-photo-button" aria-label="View photo" onClick={event => {
-          // Pointer handlers own touch taps and can still receive a click after a hold.
-          if (skipPhotoClick.current && event.detail > 0) return;
-          setViewPhoto(true);
-        }}>
-          <img crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(message.photoUrl)} alt="Chat attachment" />
-        </button>
-        {viewPhoto && <PhotoViewer src={message.photoUrl} onClose={() => { setViewPhoto(false); requestAnimationFrame(() => photoTrigger.current?.focus({ preventScroll: true })); }} />}
-      </>}
-      {!deletedAt && attachmentCard}
-      {actionable && poll && <ChatPollCard poll={poll} blocked={blocked} owned={owned && canPost} onChange={optionId => changePoll(id, optionId)} />}
-      {grouped ? <div className="chat-message-footer">{sentTime}{actions}</div> : sentTime}
+      {last && !own && !celebration && (global
+        ? <span className="chat-message-photo" onClick={openGroupSender}>{avatar}</span>
+        : <button ref={sender} type="button" className="chat-message-photo" aria-label={`View ${displayName}’s profile`} aria-haspopup="dialog"
+          onFocus={event => { focusedPhoto.current = event.currentTarget; }} onBlur={() => { focusedPhoto.current = null; }}
+          onClick={event => onAuthor({ id: senderId, displayName, trigger: event.currentTarget })}>{avatar}</button>)}
+      <div className="chat-message-content">
+        {hasBubble && <div className={`chat-bubble${mentionsViewer ? ' chat-bubble-mention' : ''}`} title={details}>
+          {actionable && replyTo && (replyTo.deleted ? (
+            <div className="chat-quote"><ChatQuoteText quote={replyTo} /></div>
+          ) : (
+            <button type="button" className="chat-quote" aria-label={`Jump to message from ${replyTo.displayName}`}
+              aria-describedby={quoteExcerpt} onClick={() => onJumpToReply(replyTo.id)}>
+              <ChatQuoteText quote={replyTo} excerptId={quoteExcerpt} />
+            </button>
+          ))}
+          {active === 'edit' && edit ? (
+            <form className="chat-message-edit" data-release-editing onSubmit={submit} onKeyDown={event => {
+              if (event.key === 'Escape' && !event.nativeEvent.isComposing) close();
+            }}>
+              <textarea ref={editor} className="control" aria-label="Edit message" rows={3} maxLength={maxMessageLength}
+                value={edit.text} readOnly={pending} onChange={event => setEdit({ id, text: event.target.value })} />
+              {error && <div className="text-error" role="alert">{error}</div>}
+              <div className="chat-message-form-actions">
+                <Button variant="quiet" disabled={pending} onClick={close}>Cancel</Button>
+                <Button type="submit" pending={pending} disabled={pending || (!edit.text.trim() && !message.photoUrl && !attachmentCard)}>Save</Button>
+              </div>
+            </form>
+          ) : deletedAt ? <p className="chat-message-tombstone">Message Deleted</p>
+            : celebration && !message.mentions?.length ? <p className="whitespace-pre-wrap">{body}</p>
+              : <ChatMessageBody body={body} mentions={global ? message.mentions : undefined} onMention={onAuthor} />}
+          {!deletedAt && message.photoUrl && <>
+            <button ref={photoTrigger} type="button" className="chat-photo-button" aria-label="View photo" onClick={event => {
+              // Pointer handlers own touch taps and can still receive a click after a hold.
+              if (skipPhotoClick.current && event.detail > 0) return;
+              setViewPhoto(true);
+            }}>
+              <img crossOrigin={isAndroid ? 'use-credentials' : undefined} src={urls.photo(message.photoUrl)} alt="Chat attachment" />
+            </button>
+            {viewPhoto && <PhotoViewer src={message.photoUrl} onClose={() => { setViewPhoto(false); requestAnimationFrame(() => photoTrigger.current?.focus({ preventScroll: true })); }} />}
+          </>}
+          {actionable && poll && <ChatPollCard poll={poll} blocked={blocked} owned={owned && canPost} onChange={optionId => changePoll(id, optionId)} />}
+          {toolbar}
+        </div>}
+        {card && <div className="chat-message-attachment" title={details}>{card}{!hasBubble && toolbar}</div>}
+      </div>
       {actionable && groups.length > 0 && (
         <div className="chat-reaction-chips" role="group" aria-label="Reactions">
           {groups.map(({ emoji, label, members, selected }) => (
@@ -2361,6 +2458,11 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
         </div>
       )}
       {reactionError && actionable && !picking && <div className="text-error" role="alert">{reactionError}</div>}
+      <div className={stamped ? 'chat-message-footer chat-message-stamped' : 'chat-message-footer'}>
+        {!startsOthers && <ChatMessageTime sent={message} showTime={own && last} />}
+        {actionable && <Button ref={more} className="chat-message-more" variant="quiet" aria-label="Message actions" hidden={active === 'edit'}
+          aria-haspopup="dialog" onClick={event => open('sheet', event.currentTarget)}><Ellipsis aria-hidden="true" /></Button>}
+      </div>
       {(picking || viewing || deleting || reporting) && (
         <dialog ref={element => { dialog.current = element; viewportRef(reporting || (deleting && recordReason) ? element : null); }} className={`dialog chat-action-dialog${reporting || (deleting && recordReason) ? ' form-dialog' : ''}${sheet ? ' chat-action-sheet' : active === 'picker' ? ' chat-reaction-picker' : ''}`}
           role={deleting ? 'alertdialog' : 'dialog'} aria-labelledby={heading} aria-describedby={deleting || reporting ? excerpt : undefined}
@@ -2751,31 +2853,36 @@ function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, atta
         </Button>
       </div>}
       {photo && <div className="chat-photo-draft"><img src={photo} alt="Photo to send" /><Button variant="quiet" aria-label="Remove photo" title="Remove photo" disabled={sending} onClick={removePhoto}><X aria-hidden="true" /></Button></div>}
-      <div className="chat-composer-actions" ref={actions} onKeyDown={event => {
-        if (!menuOpen || event.key !== 'Escape') return;
+      <div className="chat-composer-box" onMouseDown={event => {
+        // The rounded ends of the box also put the caret in the text.
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
-        event.stopPropagation();
-        closeActions();
-      }} onBlur={event => {
-        if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
+        editor.current?.focus();
       }}>
-        <Button ref={actionsButton} variant="quiet" aria-label="Chat actions" title="Chat actions" aria-expanded={menuOpen}
-          aria-controls={menuOpen ? actionsId : undefined} pending={preparingPhoto} disabled={sending || preparingPhoto} onClick={() => setMenuOpen(!menuOpen)}>
-          <Plus aria-hidden="true" />
-        </Button>
-        {menuOpen && <div id={actionsId} className="chat-composer-menu">
-          <Button autoFocus variant="quiet" aria-haspopup="dialog" onClick={() => { closeActions(); setChoice('poll'); }}>
-            <ChartNoAxesColumn aria-hidden="true" />Create Poll
+        <div className="chat-composer-actions" ref={actions} onKeyDown={event => {
+          if (!menuOpen || event.key !== 'Escape') return;
+          event.preventDefault();
+          event.stopPropagation();
+          closeActions();
+        }} onBlur={event => {
+          if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
+        }}>
+          <Button ref={actionsButton} variant="icon" className="chat-actions-button" aria-label="Chat actions" title="Chat actions" aria-expanded={menuOpen}
+            aria-controls={menuOpen ? actionsId : undefined} pending={preparingPhoto} disabled={sending || preparingPhoto} onClick={() => setMenuOpen(!menuOpen)}>
+            <Plus aria-hidden="true" />
           </Button>
-          <Button variant="quiet" aria-haspopup="dialog" onClick={() => { closeActions(); setChoice('meetup'); }}>
-            <CalendarDays aria-hidden="true" />Share a Meetup or Invite
-          </Button>
-          <Button variant="quiet" onClick={() => { closeActions(); attachPhoto(); }}>
-            <ImagePlus aria-hidden="true" />Upload Image
-          </Button>
-        </div>}
-      </div>
-      <div className="field relative">
+          {menuOpen && <div id={actionsId} className="chat-composer-menu">
+            <Button autoFocus variant="quiet" aria-haspopup="dialog" onClick={() => { closeActions(); setChoice('poll'); }}>
+              <ChartNoAxesColumn aria-hidden="true" />Create Poll
+            </Button>
+            <Button variant="quiet" aria-haspopup="dialog" onClick={() => { closeActions(); setChoice('meetup'); }}>
+              <CalendarDays aria-hidden="true" />Share a Meetup or Invite
+            </Button>
+            <Button variant="quiet" onClick={() => { closeActions(); attachPhoto(); }}>
+              <ImagePlus aria-hidden="true" />Upload Image
+            </Button>
+          </div>}
+        </div>
         <span id={`${label}-help`} className="sr-only">
           {crewChat
             && (touchKeyboard
@@ -2832,8 +2939,8 @@ function ChatComposer({ draft, setDraft, photo, removePhoto, send, sending, atta
           </ul>
         )}
       </div>
-      <Button type="submit" aria-label="Send" title="Send" pending={sending}
-        disabled={(!hasDraft && !photo) || sending || preparingPhoto}><Send aria-hidden="true" /></Button>
+      <Button type="submit" className="chat-send" aria-label="Send" title="Send" pending={sending}
+        disabled={(!hasDraft && !photo) || sending || preparingPhoto}><ArrowUp aria-hidden="true" /></Button>
       {error && <p className="col-span-full text-error" role="alert">{error}</p>}
     </form>
     {choice === 'poll' && <ChatPollForm createPoll={postComposerAction} onClose={closeChoice} />}

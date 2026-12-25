@@ -143,3 +143,14 @@ test('the time line marks proposals, series, and virtual meetups', () => {
   // A year the date block cannot show stays on the line.
   assert.equal(line({ confirmedStart: '2024-01-02T18:00:00Z' }), 'Tue, Jan 2, 2024 · 10:00 AM');
 });
+
+test('the brief time line names today and tomorrow, and leaves out the type and series', () => {
+  const line = (values: Partial<MeetupStatusSource>) => meetupTimeLine(meetup(values), { now, timeZone: zone, brief: true });
+  assert.equal(line({ confirmedStart: '2026-12-30T02:00:00Z', meetupType: 'virtual', seriesFrequency: 'weekly' }), 'Today · 6:00 PM');
+  assert.equal(line({ proposedStart: '2026-12-31T02:00:00Z' }), 'Tomorrow · 6:00 PM · proposed');
+  assert.equal(line({ confirmedStart: ahead }), 'Sat · 10:00 AM');
+  assert.equal(line({ startDate: '2026-12-29', endDate: '2026-12-29' }), 'Today · Time to come');
+  // A range that starts today is not only today.
+  assert.match(line({ startDate: '2026-12-29', endDate: '2026-12-30' }), /^Tue, Dec 29\s–\sWed, Dec 30 · Time to come$/);
+  assert.equal(line({ confirmedStart: '2026-12-31T02:00:00Z', planningTimeZone: 'America/New_York' }), 'Tomorrow · 6:00 PM PST');
+});

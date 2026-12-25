@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { joinsPreviousGroup } from '../src/chat-grouping.ts';
+import { endsGroup, joinsPreviousGroup } from '../src/chat-grouping.ts';
 
 const at = (hours: number, minutes: number, seconds = 0, day = 2) => new Date(2027, 0, day, hours, minutes, seconds).getTime();
 const first = { senderId: 1, createdAt: at(17, 16) };
@@ -42,4 +42,26 @@ test('a deleted reply or poll still starts its group', () => {
   // The server drops the quote and the poll on deletion and only says the row started a group.
   const deleted = next({ deletedAt: at(17, 19), startsGroup: true });
   assert.equal(joinsPreviousGroup(first, deleted, false), false);
+});
+
+test('a group ends before another author, a gap of more than five minutes, or a new day', () => {
+  assert.equal(endsGroup(first, next(), false), false);
+  assert.equal(endsGroup(first, next({ senderId: 2 }), false), true);
+  assert.equal(endsGroup(first, next({ createdAt: at(17, 21) }), false), false);
+  assert.equal(endsGroup(first, next({ createdAt: at(17, 21, 1) }), false), true);
+  const late = { senderId: 1, createdAt: at(23, 59) };
+  assert.equal(endsGroup(late, next({ createdAt: at(0, 1, 0, 3) }), false), true);
+});
+
+test('a group ends before a reply, a poll, a system row, and the New Messages line', () => {
+  assert.equal(endsGroup(first, next({ replyTo: { id: 1 } }), false), true);
+  assert.equal(endsGroup(first, next({ poll: { options: [] } }), false), true);
+  assert.equal(endsGroup(first, { kind: 'member-joined', createdAt: at(17, 17) }, false), true);
+  assert.equal(endsGroup({ kind: 'system', senderId: 1, createdAt: at(17, 16) }, next(), false), true);
+  assert.equal(endsGroup(first, next(), true), true);
+});
+
+test('the last message ends its group until another one joins', () => {
+  assert.equal(endsGroup(first, undefined, false), true);
+  assert.equal(endsGroup(first, next({ deletedAt: at(17, 19) }), false), false);
 });

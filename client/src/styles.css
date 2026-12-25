@@ -65,12 +65,14 @@
   }
 
   .brand {
-    @apply flex items-center gap-2 whitespace-nowrap font-bold tracking-tight;
+    @apply flex items-center gap-[9px] whitespace-nowrap font-bold;
     font-size: 17px;
+    letter-spacing: -0.01em;
+    line-height: normal;
   }
 
   .brand-mark {
-    @apply grid size-7 shrink-0 place-items-center rounded-full bg-secondary text-lg leading-none;
+    @apply size-7 shrink-0;
   }
 
   .header-profile {
@@ -338,16 +340,63 @@
     @apply col-span-1 col-start-1 row-start-2;
   }
 
-  .chat-main > .contextual-reminder {
-    @apply shrink-0 items-center gap-1 px-2 py-0 pl-3 text-xs;
+  /* One slim line above the conversation, or a few when the text needs them.
+     It is stacked over the messages, so the dismiss button's target can reach past it. */
+  .chat-main > :is(.contextual-reminder, .chat-action-hint) {
+    @apply relative z-[1] shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-[10px] rounded-[10px] border border-[#3a3122] bg-[#17150f] py-1 pl-[14px] pr-1 text-sm text-muted;
+    min-height: 42px;
+    line-height: 1.33;
+    container-type: inline-size;
   }
 
+  .chat-main > :is(.contextual-reminder, .chat-action-hint) :is(a, button.text-link, .chat-action-hint-dismiss) {
+    @apply text-foreground underline decoration-current underline-offset-[3px] hover:text-primary;
+  }
+
+  /* Beside each other, as long as both have room. */
+  @container (min-width: 20rem) {
+    .chat-main > .contextual-reminder > p {
+      @apply flex items-center gap-[10px];
+    }
+
+    .chat-main > .contextual-reminder > p > a {
+      @apply relative;
+    }
+
+    .chat-main > .contextual-reminder > p > a::after {
+      content: '';
+      position: absolute;
+      inset: min(0px, (100% - 44px) / 2) 0;
+    }
+  }
+
+  /* A 32px circle. Its 44px target takes no room. */
   .chat-main > .contextual-reminder > .button.icon {
-    @apply size-[44px] min-h-[44px];
+    @apply size-[32px] min-h-[32px] min-w-[32px] rounded-full border-0 p-0;
   }
 
-  .chat-main > .chat-action-hint button, .chat-main > .contextual-reminder button.text-link {
-    @apply min-h-[44px] min-w-[44px];
+  .chat-main > .contextual-reminder > .button.icon::after {
+    content: '';
+    position: absolute;
+    inset: -6px;
+  }
+
+  .chat-main > .contextual-reminder > .button.icon > svg {
+    @apply size-[20px];
+  }
+
+  .chat-main > :is(.contextual-reminder, .chat-action-hint) :is(button.text-link, .chat-action-hint-dismiss) {
+    @apply relative justify-self-start text-left;
+  }
+
+  .chat-main > :is(.contextual-reminder, .chat-action-hint) :is(button.text-link, .chat-action-hint-dismiss)::after {
+    content: '';
+    position: absolute;
+    inset: min(0px, (100% - 44px) / 2) min(0px, (100% - 44px) / 2);
+  }
+
+  .chat-main > .chat-action-hint {
+    @apply pr-[14px];
   }
 
   #root:has(> .chat-page) {
@@ -358,53 +407,434 @@
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 
-  .chat-page {
-    @apply min-h-0 py-2;
+  /* Chat reaches the edges of what the header, side rail, and tab bar leave. */
+  .page.chat-page {
+    --page-width: 100%;
+    @apply min-h-0 max-w-none p-0;
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
   }
 
+  /* A row of conversations above the messages, or from 1024px a list beside them. */
   .chat-layout {
-    @apply grid h-full grid-cols-[minmax(min(12rem,35%),1.25fr)_minmax(0,3fr)] gap-3;
+    @apply grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)];
   }
 
   .chat-sidebar {
-    @apply flex min-h-0 min-w-0 flex-col gap-2;
+    @apply flex min-h-0 min-w-0 flex-col;
+  }
+
+  .chat-sidebar > .panel {
+    @apply m-2 max-h-[25dvh] shrink-0 overflow-auto;
   }
 
   .chat-conversation-strip {
-    @apply flex min-h-0 flex-1 flex-col gap-2;
+    @apply flex min-h-0 items-start gap-1.5 border-b border-[#2c2c2c] pr-[10px];
   }
 
   .chat-conversations {
-    @apply flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overscroll-contain border-r border-border p-1 pr-2;
+    @apply flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-contain py-2 pl-[10px];
+    scroll-padding-inline: 10px;
   }
 
   .chat-conversations a {
-    @apply flex min-h-[44px] shrink-0 items-center justify-between gap-2 rounded-lg px-3 text-sm font-semibold text-muted hover:bg-secondary hover:text-foreground;
-    overflow-wrap: anywhere;
+    @apply relative flex h-[40px] max-w-[85%] shrink-0 items-center gap-2 rounded-full pl-[6px] pr-3 text-sm font-semibold text-muted focus-visible:-outline-offset-2;
+    line-height: 1.33;
+  }
+
+  .chat-conversations a[aria-current] {
+    @apply bg-secondary text-foreground;
   }
 
   .chat-new-message {
-    @apply shrink-0;
+    @apply order-last my-2 shrink-0;
   }
 
   .chat-conversation-text {
-    @apply flex min-w-0 flex-col gap-0.5 py-2;
+    @apply min-w-0;
   }
 
-  .chat-conversation-name {
+  .chat-conversation-name, .chat-conversation-preview {
     @apply block truncate;
   }
 
-  .chat-conversation-preview {
-    @apply block truncate text-xs font-normal text-muted;
-  }
-
-  .chat-conversation-meta {
-    @apply flex shrink-0 flex-col items-end gap-0.5;
-  }
-
-  .chat-conversation-meta:empty {
+  .chat-conversation-preview,
+  .chat-conversation-meta > time,
+  .chat-conversation-meta:not(:has(> .chat-unread-badge)) {
     @apply hidden;
+  }
+
+  .chat-conversation-photo {
+    @apply relative shrink-0;
+  }
+
+  /* Sized in pixels like the circle, so initials stay inside it when text is large. */
+  .chat-conversation-photo > .avatar {
+    @apply size-[28px] font-bold;
+    font-size: min(0.75rem, 13px);
+  }
+
+  .chat-conversation-photo > .avatar:not([class*="avatar-tint"]) {
+    @apply bg-[#2f2f2f] text-[#e6e6e6];
+  }
+
+  .chat-conversation-photo > .avatar.chat-shared-icon {
+    @apply bg-primary/[.16] text-primary;
+  }
+
+  .chat-shared-icon > svg {
+    @apply size-[15px];
+  }
+
+  .chat-free-dot {
+    @apply absolute -bottom-px -right-px size-[12px] rounded-full border-2 border-[#161616] bg-success;
+  }
+
+  /* A 40px circle with a 44px target. */
+  .button.chat-round {
+    @apply relative size-[40px] min-h-0 shrink-0 rounded-full p-0 text-muted hover:bg-secondary hover:text-foreground;
+  }
+
+  .button.chat-new-message {
+    @apply bg-secondary text-foreground;
+  }
+
+  .button.chat-header-call {
+    @apply bg-success/[.14] text-success hover:bg-success/[.14] hover:text-success;
+  }
+
+  .chat-round > svg {
+    @apply size-[20px];
+  }
+
+  .chat-round::after, .chat-conversations a::after {
+    content: '';
+    position: absolute;
+    inset: -2px;
+  }
+
+  .chat-header {
+    @apply flex min-h-[60px] shrink-0 items-center gap-3 border-b border-border py-[8px] pl-[20px] pr-[16px];
+    line-height: 1.33;
+  }
+
+  .chat-header-text {
+    @apply min-w-0 break-words;
+  }
+
+  .chat-header h2 {
+    @apply text-base font-bold tracking-normal;
+    line-height: 1.33;
+  }
+
+  .chat-header p {
+    @apply text-sm text-muted;
+    line-height: 1.33;
+  }
+
+  .chat-header .chat-header-free {
+    @apply text-success;
+  }
+
+  .chat-header-actions {
+    @apply ml-auto flex shrink-0 gap-1.5;
+  }
+
+  @media (min-width: 1024px) {
+    /* Never more than a third of the page, whatever the text size. */
+    .chat-layout {
+      @apply grid-cols-[min(16rem,100%/3)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)];
+    }
+
+    .chat-sidebar {
+      @apply border-r border-border bg-[#161616];
+      container: chat-list / inline-size;
+    }
+
+    .chat-conversation-strip {
+      @apply grid flex-1 grid-cols-[minmax(0,1fr)_auto] grid-rows-[minmax(60px,auto)_minmax(0,1fr)] items-center gap-0 border-0 p-0;
+    }
+
+    .chat-conversation-strip > h1 {
+      @apply pl-5 text-[1.375rem] font-bold;
+      line-height: 1.33;
+      letter-spacing: -0.02em;
+    }
+
+    .chat-new-message {
+      @apply order-none col-start-2 row-start-1 my-0 mr-3;
+    }
+
+    .chat-conversations {
+      @apply col-span-2 row-start-2 h-full flex-col items-stretch gap-[2px] overflow-y-auto overflow-x-hidden px-2 pb-3 pt-1;
+      scroll-padding: 4px 0 12px;
+    }
+
+    .chat-conversations a {
+      @apply grid h-auto max-w-none grid-cols-[40px_minmax(0,1fr)_auto] gap-x-3 gap-y-0 rounded-xl px-3 py-[10px] text-foreground hover:bg-[#1e1e1e];
+    }
+
+    .chat-conversations a[aria-current] {
+      @apply bg-[#2a2a2a];
+    }
+
+    .chat-conversations a::after {
+      content: none;
+    }
+
+    .chat-conversations a.chat-conversation-unread {
+      @apply font-bold;
+    }
+
+    .chat-conversation-preview {
+      @apply mt-[2px] block text-xs font-normal text-muted;
+      line-height: 1.33;
+    }
+
+    .chat-conversation-unread .chat-conversation-preview {
+      @apply text-foreground;
+    }
+
+    .chat-conversation-meta, .chat-conversation-meta:not(:has(> .chat-unread-badge)) {
+      @apply flex flex-col items-end gap-1 self-start pt-[2px] text-xs font-normal text-muted;
+      line-height: 1.33;
+    }
+
+    .chat-conversation-meta > time {
+      @apply block;
+    }
+
+    .chat-conversation-unread .chat-conversation-meta > time {
+      @apply font-semibold text-primary;
+    }
+
+    .chat-conversation-label {
+      @apply px-3 pb-1.5 pt-[14px] text-xs font-bold uppercase text-[#8c8c8c];
+      line-height: 1.33;
+      letter-spacing: 0.08em;
+    }
+
+    .chat-conversation-photo > .avatar {
+      @apply size-[40px];
+      font-size: min(0.75rem, 16px);
+    }
+
+    .chat-shared-icon > svg {
+      @apply size-[20px];
+    }
+
+    /* Large text needs the width for names, so the time and count go below. */
+    @container chat-list (max-width: 12rem) {
+      .chat-conversations a {
+        @apply grid-cols-[28px_minmax(0,1fr)] gap-x-[8px] px-[8px];
+      }
+
+      .chat-conversation-strip .chat-conversation-photo > .avatar {
+        @apply size-[28px];
+        font-size: min(0.75rem, 13px);
+      }
+
+      .chat-conversation-strip .chat-shared-icon > svg {
+        @apply size-[15px];
+      }
+
+      .chat-conversation-name {
+        @apply whitespace-normal;
+        overflow-wrap: anywhere;
+      }
+
+      .chat-conversation-meta, .chat-conversation-meta:not(:has(> .chat-unread-badge)) {
+        @apply col-start-2 flex-row flex-wrap items-center gap-x-2 self-auto;
+      }
+    }
+  }
+
+  @media (min-width: 1280px) {
+    .chat-layout {
+      @apply grid-cols-[min(20rem,100%/3)_minmax(0,1fr)];
+    }
+  }
+
+  /* On very wide windows, a third column with who is free and what is next, or the person in a direct message. */
+  .chat-layout.chat-layout-details {
+    @apply grid-cols-[min(20rem,100%/3)_minmax(0,1fr)_min(20rem,100%/3)];
+  }
+
+  .chat-details {
+    @apply min-h-0 min-w-0 overflow-y-auto overscroll-contain border-l border-border bg-[#161616] p-4;
+    line-height: 1.33;
+    overflow-wrap: anywhere;
+  }
+
+  .chat-details h2 {
+    @apply mb-2 mt-[18px] text-xs font-bold uppercase text-[#8c8c8c];
+    line-height: 1.33;
+    letter-spacing: 0.08em;
+  }
+
+  .chat-details section:first-child > h2 {
+    @apply mt-1;
+  }
+
+  .chat-details h2.chat-details-free {
+    @apply text-success;
+  }
+
+  .chat-details .panel {
+    @apply mt-0;
+  }
+
+  .chat-details > div > [role="status"] {
+    @apply mt-[18px] justify-center;
+  }
+
+  .chat-details-list, .chat-details .crew-list {
+    @apply grid gap-1.5 divide-y-0 border-0 bg-transparent;
+  }
+
+  .chat-details-row, .chat-details .crew-member {
+    @apply flex min-h-0 items-center gap-[10px] rounded-xl border border-[#2c2c2c] bg-card p-2;
+  }
+
+  .chat-details-row:hover, .chat-details .crew-member:has(.crew-member-link:hover) {
+    @apply bg-secondary;
+  }
+
+  .chat-details-text {
+    @apply min-w-0 flex-1 text-xs text-muted;
+    line-height: 1.33;
+  }
+
+  .chat-details-text > * {
+    @apply block;
+  }
+
+  .chat-details-text > strong, .chat-details .crew-member-name {
+    @apply text-sm font-semibold text-foreground;
+    line-height: 1.33;
+  }
+
+  .chat-details .crew-member-detail {
+    @apply text-xs;
+    line-height: 1.33;
+  }
+
+  .chat-details .crew-member .avatar {
+    @apply size-[40px] font-bold;
+    font-size: min(0.75rem, 16px);
+  }
+
+  .chat-details .crew-member-dot {
+    @apply size-[12px] border-[#161616];
+  }
+
+  /* A 36px circle with a 44px target. */
+  .chat-details .button.crew-action {
+    @apply size-[36px] min-h-0 p-0;
+  }
+
+  .chat-details .button.crew-call {
+    @apply bg-success/[.14];
+  }
+
+  .chat-details .crew-action::after {
+    content: '';
+    position: absolute;
+    inset: -4px;
+  }
+
+  .chat-details .crew-action > svg {
+    @apply size-[20px];
+  }
+
+  .chat-details .meetup-date {
+    @apply min-h-[2.875rem] min-w-[2.75rem] place-items-center content-stretch rounded-[10px];
+  }
+
+  .chat-details .meetup-date-month {
+    letter-spacing: 0.04em;
+    line-height: 1.05;
+  }
+
+  .chat-details .meetup-date-day {
+    @apply text-base;
+    line-height: 1.05;
+  }
+
+  .chat-details-faces {
+    @apply flex shrink-0;
+  }
+
+  .chat-details-faces > .avatar {
+    @apply size-[28px] font-bold;
+    font-size: min(0.75rem, 13px);
+  }
+
+  .chat-details-faces > .avatar + .avatar {
+    @apply -ml-1;
+  }
+
+  .chat-details-person {
+    @apply pb-1 pt-3 text-center;
+  }
+
+  .chat-details-photo {
+    @apply relative mx-auto mb-[10px] block w-fit;
+  }
+
+  .chat-details-photo > .avatar {
+    @apply size-[72px] font-bold;
+    font-size: min(1.375rem, 28px);
+  }
+
+  .chat-details-person > h2 {
+    @apply m-0 text-base font-bold normal-case tracking-normal text-foreground;
+    line-height: 1.33;
+  }
+
+  .chat-details-person > p:not([role]) {
+    @apply text-sm;
+    line-height: 1.33;
+  }
+
+  .chat-details-person > .chat-details-free {
+    @apply text-success;
+  }
+
+  .chat-details-person > .chat-details-about:not([role]) {
+    @apply mt-[10px] whitespace-pre-wrap text-muted;
+    line-height: 1.45;
+  }
+
+  .chat-details-person > .panel {
+    @apply mt-3;
+  }
+
+  .chat-details-actions {
+    @apply mt-3 grid auto-cols-fr grid-flow-col gap-2;
+  }
+
+  /* 40px high with a 44px target. */
+  .chat-details-actions > .button {
+    @apply min-h-[40px] rounded-[10px] border px-3.5 py-0;
+  }
+
+  .chat-details-actions > .primary {
+    @apply border-primary;
+  }
+
+  .chat-details-actions > .quiet {
+    @apply border-border bg-transparent;
+  }
+
+  .chat-details-actions > .button::after {
+    content: '';
+    position: absolute;
+    inset: -3px -1px;
+  }
+
+  .chat-details-actions svg {
+    @apply size-[16px];
   }
 
   .chat-unread-badge {
@@ -481,220 +911,397 @@
     @apply size-4 shrink-0 accent-primary;
   }
 
-  .chat-conversations a:focus-visible {
-    @apply -outline-offset-2;
-  }
-
-  .chat-conversations a[aria-current] {
-    @apply bg-secondary text-primary;
-  }
-
-  .chat-sidebar .panel {
-    @apply mt-0 max-h-[25dvh] overflow-auto;
-  }
-
   .chat-main {
-    @apply flex min-h-0 min-w-0 flex-col gap-2;
+    @apply flex min-h-0 min-w-0 flex-col;
   }
 
   .chat-surface {
-    @apply relative flex min-h-0 min-w-0 flex-1 flex-col gap-2;
+    @apply relative flex min-h-0 min-w-0 flex-1 flex-col;
+  }
+
+  /* Messages, their notices, and the message box share one centered column. */
+  .chat-main > :is(.contextual-reminder, .chat-action-hint), .chat-surface > :is(.panel, p) {
+    margin: 8px auto 0;
+    width: min(46rem, 100% - 32px);
+  }
+
+  .chat-column {
+    @apply mx-auto;
+    width: min(46rem, 100%);
+  }
+
+  .chat-column > :not(.chat-messages) {
+    @apply mt-2;
   }
 
   .chat-timeline {
     @apply relative flex min-h-0 flex-1 flex-col;
+    container: chat-timeline / inline-size;
+  }
+
+  /* With room beside the column, a scroll bar does not move it away from the message box. */
+  @container chat-timeline (min-width: calc(46rem + 62px)) {
+    .chat-history {
+      scrollbar-gutter: stable both-edges;
+    }
   }
 
   .chat-history {
-    @apply relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-1;
+    @apply relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-[10px] focus-visible:-outline-offset-2 min-[1024px]:px-[16px];
     overflow-anchor: none;
   }
 
   .chat-messages {
-    @apply flex flex-col gap-2 py-1;
+    @apply flex flex-col pb-5 pt-1 min-[1024px]:pt-2;
   }
 
-  .chat-date-divider, .chat-unread-divider, .home-date-divider {
+  .home-date-divider {
     @apply flex items-center gap-2 py-0.5 text-center text-xs font-semibold text-muted;
   }
 
-  .chat-date-divider::before, .chat-date-divider::after,
-  .chat-unread-divider::before, .chat-unread-divider::after,
   .home-date-divider::before, .home-date-divider::after {
     @apply h-px flex-1 bg-border;
     content: '';
   }
 
+  .chat-date-divider {
+    @apply mb-2.5 mt-4 self-center rounded-full bg-secondary px-3 py-[3px] text-center text-xs font-semibold text-muted;
+    line-height: 1.33;
+  }
+
   .chat-unread-divider {
-    @apply text-primary;
+    @apply mb-1.5 mt-3.5 flex items-center gap-2.5 text-center text-xs font-bold text-primary;
+    line-height: 1.33;
   }
 
   .chat-unread-divider::before, .chat-unread-divider::after {
-    @apply bg-primary/40;
+    @apply h-px flex-1 bg-primary/40;
+    content: '';
   }
 
+  /* One row for each message, as wide as the list. The photo has the first column. */
   .chat-message {
-    @apply relative w-[90%] self-start rounded-xl rounded-bl-sm bg-secondary px-3 py-2;
+    @apply relative mt-3 grid gap-x-[10px];
+    grid-template-columns: 2rem minmax(0, 1fr);
     overflow-wrap: anywhere;
   }
 
-  .chat-message.chat-daily-tip {
-    @apply border border-primary/20 bg-primary/[0.06];
+  .chat-message > * {
+    grid-column: 2;
+  }
+
+  .chat-message.own-message {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .chat-message.own-message > * {
+    grid-column: 1;
+  }
+
+  .chat-message-grouped {
+    margin-top: 3px;
+  }
+
+  .chat-daily-tip {
+    @apply mt-3 rounded-[14px] border border-primary/[0.22] bg-primary/[0.06] px-3.5 py-2.5;
+    max-width: 30rem;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+
+  @media (min-width: 1024px) {
+    .chat-roundup, .chat-daily-tip {
+      /* In line with the bubbles, which leave room for a photo. */
+      margin-left: calc(2rem + 10px);
+    }
   }
 
   .chat-roundup {
-    @apply w-[90%] self-start overflow-hidden rounded-[14px] rounded-bl-[4px] border;
+    @apply mt-3 rounded-[14px] border;
+    max-width: 30rem;
     border-color: #494135;
     background: #1c1c1a;
     color: #f4f0e9;
     overflow-wrap: anywhere;
+    container-type: inline-size;
   }
 
-  .chat-roundup-date {
-    @apply flex items-center gap-1.5 px-4 pt-3 text-xs font-bold uppercase tracking-widest text-[#e9a45f];
+  /* The sections share the card's grid, which puts "Times in Pacific" beside the date. */
+  .chat-roundup article {
+    @apply grid;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .chat-roundup-agenda {
-    @apply px-4 pt-3;
+  .chat-roundup article > *, .chat-roundup-section > * {
+    grid-column: 1 / -1;
   }
 
-  .chat-roundup-heading {
-    @apply mb-1 flex items-center justify-between gap-2 text-xs text-[#b8b5ad];
+  .chat-roundup-section {
+    @apply contents;
   }
 
-  .chat-roundup-heading h3, .chat-roundup-idea h3 {
-    @apply text-xs font-semibold uppercase tracking-wider;
+  .chat-roundup .chat-roundup-date {
+    @apply flex items-center gap-2 pl-3.5 pt-3 text-xs font-bold uppercase text-primary;
+    grid-area: 1 / 1;
+    letter-spacing: 0.1em;
+    line-height: 1.33;
+  }
+
+  .chat-roundup svg {
+    @apply shrink-0;
+    color: #77746c;
+  }
+
+  .chat-roundup .chat-roundup-zone {
+    @apply self-center pl-2 pr-3.5 pt-3 text-xs;
+    grid-area: 1 / 2;
+    line-height: 1.33;
+    color: #9d9a92;
+  }
+
+  @container (max-width: 17rem) {
+    .chat-roundup .chat-roundup-zone {
+      @apply justify-self-start pl-3.5 pt-1;
+      grid-area: 2 / 1 / auto / -1;
+    }
+  }
+
+  .chat-roundup h3 {
+    @apply px-3.5 pb-0.5 pt-2.5 text-xs font-bold uppercase;
+    letter-spacing: 0.08em;
+    line-height: 1.33;
+    color: #9d9a92;
   }
 
   .chat-roundup-event {
-    @apply grid grid-cols-[3rem_minmax(0,1fr)_auto] items-center gap-2.5 rounded-sm py-2;
+    @apply grid min-h-[44px] items-center gap-2.5 px-3.5 py-1.5;
+    grid-template-columns: 4.25rem minmax(0, 1fr) 16px;
   }
 
-  .chat-roundup-agenda li + li {
-    @apply border-t border-[#393832];
-  }
-
-  .chat-roundup-clock {
-    @apply text-base font-semibold leading-tight tabular-nums;
-  }
-
-  .chat-roundup-clock span {
-    @apply block text-xs font-normal text-[#b8b5ad];
-  }
-
-  .chat-roundup-event-type {
-    @apply flex items-center gap-1 text-xs font-semibold text-[#a9c9ae];
-  }
-
-  .chat-roundup-event-type.quick {
-    @apply text-[#e9a45f];
-  }
-
-  .chat-roundup-title {
-    @apply block text-base font-semibold leading-tight;
-  }
-
-  .chat-roundup-meta {
-    @apply mt-0.5 block text-sm text-[#b8b5ad];
-  }
-
-  .chat-roundup-upcoming {
-    @apply mx-4 mt-2.5 border-t border-[#393832] pt-2.5;
-  }
-
-  .chat-roundup-upcoming li + li {
-    @apply border-t border-[#393832];
-  }
-
-  .chat-roundup-upcoming-event {
-    @apply grid grid-cols-[4.25rem_minmax(0,1fr)_auto] items-center gap-2.5 rounded-sm py-1.5;
-  }
-
-  .chat-roundup-day {
-    @apply text-xs font-semibold leading-tight text-[#d5bc91];
-  }
-
-  .chat-roundup-day span {
-    @apply block text-xs font-normal tabular-nums text-[#b8b5ad];
-  }
-
-  .chat-roundup-idea {
-    @apply mx-3 mt-2 rounded-lg border border-[#444137] bg-[#26251f] px-3 py-2;
-  }
-
-  .chat-roundup-idea h3 {
-    @apply flex items-center gap-1.5 text-[#d5bc91];
+  .chat-roundup-when span {
+    @apply block text-xs font-normal;
+    color: #9d9a92;
+    line-height: 1.2;
   }
 
   .chat-roundup-idea-link {
-    @apply flex items-center justify-between gap-2 rounded-sm;
+    grid-template-columns: minmax(0, 1fr) 16px;
+  }
+
+  /* Large text on a phone leaves no room for a time beside the title. */
+  @container (max-width: 17rem) {
+    .chat-roundup-event {
+      grid-template-columns: minmax(0, 1fr) 16px;
+      row-gap: 0;
+    }
+
+    .chat-roundup-event > .chat-roundup-when {
+      grid-column: 1 / -1;
+    }
+
+    .chat-roundup-when span {
+      @apply inline;
+    }
+  }
+
+  .chat-roundup-event:hover {
+    background: #23221e;
+  }
+
+  .chat-roundup-event:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .chat-roundup li + li .chat-roundup-event {
+    @apply border-t;
+    border-color: #2e2d28;
+  }
+
+  .chat-roundup-when {
+    @apply text-sm font-semibold tabular-nums;
+    color: #d5bc91;
+    line-height: 1.2;
+  }
+
+  .chat-roundup-title {
+    @apply block font-semibold;
+    line-height: 1.25;
+  }
+
+  .chat-roundup-detail {
+    @apply block text-sm;
+    color: #b8b5ad;
+    line-height: 1.25;
+  }
+
+  .chat-roundup-event-type {
+    color: #a9c9ae;
+  }
+
+  .chat-roundup-event-type.open {
+    @apply text-primary;
+  }
+
+  .chat-roundup-event-type + .chat-roundup-meta::before {
+    content: ' · ';
   }
 
   .chat-roundup-footer {
-    @apply flex flex-wrap items-center justify-between gap-x-2 px-4 pb-1 pt-0.5 text-xs text-[#b8b5ad];
+    @apply mt-0 flex flex-wrap items-center justify-between gap-x-2 border-t px-3.5 pb-2.5 pt-1.5 text-xs;
+    border-color: #2e2d28;
+    color: #9d9a92;
+    line-height: 1.33;
+  }
+
+  .chat-roundup-footer > span {
+    flex: 1 1 8rem;
   }
 
   .chat-roundup-footer a {
-    @apply inline-flex items-center gap-1 rounded-sm text-xs font-semibold text-[#e9a45f] hover:underline;
+    @apply relative inline-flex items-center gap-1 rounded-sm font-semibold text-primary hover:underline;
+  }
+
+  .chat-roundup-footer svg {
+    color: inherit;
   }
 
   .chat-roundup-empty {
-    @apply mt-1 text-xs leading-snug text-[#b8b5ad];
+    @apply px-3.5 pb-1.5 text-sm;
+    color: #b8b5ad;
   }
 
   .chat-roundup-cta {
-    @apply mt-2 flex items-center gap-2 rounded-md border border-[#80603c] bg-[#352a20] px-3 py-1 text-xs font-semibold text-[#f0b677] hover:bg-[#443323];
+    @apply mx-3.5 mb-2.5 mt-0.5 flex min-h-[44px] items-center gap-2 rounded-[9px] border border-border px-3 text-sm font-semibold;
   }
 
-  .chat-roundup-idea-empty {
-    @apply mx-3 mt-1;
+  .chat-roundup-cta:hover {
+    background: #23221e;
   }
 
   .chat-roundup-idea-suggest {
-    @apply inline-flex items-center gap-1.5 rounded-sm px-1 text-xs text-[#b8b5ad] hover:text-[#e6d1ab];
-  }
-
-  .chat-roundup a {
-    min-height: 44px;
-  }
-
-  .chat-roundup a:is(:hover, :focus-visible) .chat-roundup-title {
-    @apply text-[#f0b677];
-  }
-
-  .chat-message.own-message {
-    @apply self-end rounded-bl-xl rounded-br-sm bg-primary/15;
-  }
-
-  .chat-message-grouped {
-    @apply -mt-1;
-  }
-
-  /* A grouped row has no name, so its actions share the sent time's line. The negative margins keep
-     that line's height, and the row's, the same as without them. */
-  .chat-message-footer {
-    @apply relative flex flex-wrap items-end gap-2;
-  }
-
-  .chat-message-footer > time {
-    @apply min-w-0;
-  }
-
-  .chat-message-footer > .chat-message-desktop-actions {
-    @apply -my-[7px] -mr-1;
+    @apply mx-3.5 inline-flex min-h-[44px] items-center gap-1.5 justify-self-start rounded-sm text-sm hover:underline;
+    color: #b8b5ad;
   }
 
   .chat-join-notice {
-    @apply max-w-[90%] self-center rounded-full bg-secondary px-3 py-1 text-center text-xs text-muted;
+    @apply my-2.5 inline-flex max-w-full items-center gap-1.5 self-center text-sm text-muted;
+    line-height: 1.33;
     overflow-wrap: anywhere;
   }
 
-  .chat-sender, .chat-tip-label {
-    @apply mb-1 flex max-w-full items-center gap-1.5 rounded text-left text-sm;
+  .chat-join-notice > span {
+    @apply min-w-0;
+  }
+
+  .chat-join-notice svg {
+    @apply shrink-0 text-success;
+  }
+
+  .chat-join-notice :is(a, button) {
+    @apply rounded text-left text-foreground underline underline-offset-[3px] hover:text-primary;
+  }
+
+  .chat-message-heading:not(.sr-only) {
+    @apply mb-[3px] ml-1 flex flex-wrap items-baseline gap-x-2 text-sm;
+    line-height: 1.33;
+  }
+
+  .chat-message-heading strong {
+    @apply font-semibold;
   }
 
   .chat-sender {
-    @apply hover:text-primary hover:underline;
+    @apply relative min-w-0 rounded text-left font-semibold hover:text-primary hover:underline;
+  }
+
+  .chat-message-heading time, .chat-message-footer, .chat-tip-footer {
+    @apply text-xs;
+    line-height: 1.33;
+    color: #8f8f8f;
+  }
+
+  .chat-message-photo {
+    @apply relative size-8 cursor-pointer self-end rounded-full;
+  }
+
+  .chat-message > .chat-message-photo {
+    grid-column: 1;
+  }
+
+  .chat-message-photo .avatar {
+    @apply size-8 font-bold;
+  }
+
+  .chat-message-content {
+    @apply flex min-w-0 flex-col items-start;
+    gap: 3px;
+    /* The hover actions compare the room beside a bubble with this column. */
+    container-type: inline-size;
+  }
+
+  .own-message > .chat-message-content {
+    @apply items-end;
+  }
+
+  .chat-bubble {
+    @apply relative rounded-[18px] bg-secondary;
+    max-width: 88%;
+    padding: 8px 13px;
+    line-height: 1.45;
+  }
+
+  .chat-bubble:has(> :is(.chat-poll, .chat-message-edit)) {
+    width: 88%;
+  }
+
+  @media (min-width: 1024px) {
+    .chat-bubble {
+      max-width: min(34rem, 86%);
+    }
+
+    .chat-bubble:has(> :is(.chat-poll, .chat-message-edit)) {
+      width: min(34rem, 86%);
+    }
+  }
+
+  .chat-message-last .chat-bubble {
+    border-bottom-left-radius: 6px;
+  }
+
+  .own-message .chat-bubble {
+    background: #33281d;
+    box-shadow: inset 0 0 0 1px #4b3a27;
+  }
+
+  .own-message.chat-message-last .chat-bubble {
+    border-bottom-left-radius: 18px;
+    border-bottom-right-radius: 6px;
+  }
+
+  .chat-bubble-mention {
+    box-shadow: inset 3px 0 0 theme('colors.primary');
+  }
+
+  .chat-bubble a.text-link {
+    @apply decoration-current underline-offset-[3px];
+  }
+
+  .chat-message-attachment {
+    @apply relative rounded-[14px];
+    width: min(26rem, 100%);
+  }
+
+  .chat-message-stamped {
+    @apply relative ml-1 mr-1 mt-[3px] justify-self-start;
+  }
+
+  .own-message > .chat-message-stamped {
+    @apply justify-self-end;
+  }
+
+  .chat-tip-label {
+    @apply mb-0.5 flex items-center gap-1.5 text-sm font-bold text-primary;
+    line-height: 1.33;
   }
 
   .chat-daily-tip :is(h3, details, .tip-answer) {
@@ -703,7 +1310,7 @@
   }
 
   .chat-tip-footer {
-    @apply flex items-baseline justify-between gap-2;
+    @apply mt-1.5 flex items-baseline justify-between gap-2;
   }
 
   .chat-tip-more {
@@ -716,22 +1323,16 @@
     inset: -4px -8px -8px;
   }
 
-  .chat-sender .avatar {
-    @apply size-[22px] bg-card text-xs;
-  }
-
-  .chat-message time, .chat-message :is(.chat-tip-more, .chat-meetup-date) {
-    @apply mt-2 block text-muted/80;
-    font-size: 0.875rem;
-    line-height: 1.2;
-  }
-
-  .chat-message-selected, .chat-message-highlighted {
-    @apply ring-2 ring-primary;
+  /* The ring goes around the message, not its row. */
+  .chat-daily-tip.chat-message-highlighted,
+  :is(.chat-message-selected, .chat-message-highlighted) :is(.chat-bubble, .chat-message-attachment),
+  .chat-daily-tip:focus, .chat-message:focus :is(.chat-bubble, .chat-message-attachment) {
+    outline: 2px solid theme('colors.primary');
+    outline-offset: 1px;
   }
 
   .chat-message:focus {
-    @apply outline-2 outline-offset-[-2px] outline-primary;
+    outline: none;
   }
 
   .chat-quote {
@@ -763,13 +1364,53 @@
     @apply italic text-muted;
   }
 
-  .chat-message-heading {
-    @apply flex flex-wrap items-start justify-between gap-1;
+  .chat-bubble .chat-quote {
+    @apply mb-1.5 border-primary bg-black/25;
+    padding: 4px 9px;
+    line-height: 1.33;
   }
 
+  .chat-bubble button.chat-quote {
+    @apply hover:bg-black/40 focus-visible:bg-black/40;
+  }
+
+  .chat-bubble .chat-quote-text {
+    @apply gap-0;
+  }
+
+  .chat-bubble .chat-quote-text strong {
+    @apply font-semibold;
+  }
+
+  /* The free space beside the bubble or card. The row runs the full width, so it stays hovered across the gap. */
+  .chat-message-toolbar {
+    @apply pointer-events-none absolute inset-y-0 left-full z-[2];
+    width: calc(100cqw - 100%);
+    container-type: inline-size;
+  }
+
+  .own-message .chat-message-toolbar {
+    @apply left-auto right-full;
+  }
+
+  /* Without room there, the actions sit over the top inner corner. */
   .chat-message-desktop-actions {
-    @apply ml-auto flex shrink-0 gap-0.5 rounded-lg border border-border/60 bg-card/70 p-0.5 opacity-0;
-    @apply pointer-events-none;
+    @apply pointer-events-none absolute right-[calc(100%+4px)] top-0.5 flex gap-0.5 rounded-[10px] border border-border bg-card p-[3px] opacity-0;
+    box-shadow: 0 6px 18px rgb(0 0 0 / 0.45);
+  }
+
+  .own-message .chat-message-desktop-actions {
+    @apply left-[calc(100%+4px)] right-auto;
+  }
+
+  @container (min-width: 102px) {
+    .chat-message-desktop-actions {
+      @apply left-[6px] right-auto top-1/2 -translate-y-1/2;
+    }
+
+    .own-message .chat-message-desktop-actions {
+      @apply left-auto right-[6px];
+    }
   }
 
   .chat-message:hover .chat-message-desktop-actions,
@@ -778,7 +1419,7 @@
   }
 
   .chat-message-desktop-actions .button {
-    @apply size-[24px] min-h-0 rounded p-0;
+    @apply size-[28px] min-h-0 rounded-[7px] border-0 p-0 text-muted hover:bg-secondary hover:text-foreground;
   }
 
   .chat-message-desktop-actions svg, .chat-message-more svg {
@@ -808,8 +1449,17 @@
     overflow-wrap: anywhere;
   }
 
-  .chat-reaction-chips, .chat-reaction-options {
+  .chat-reaction-options {
     @apply mt-2 flex flex-wrap gap-1;
+  }
+
+  /* Over the lower edge of the bubble. The empty part takes no presses, so the card's buttons keep theirs. */
+  .chat-reaction-chips {
+    @apply pointer-events-none relative z-[1] -mt-[8px] ml-2.5 flex flex-wrap gap-1;
+  }
+
+  .own-message > .chat-reaction-chips {
+    @apply ml-0 mr-2.5 justify-end;
   }
 
   .chat-reaction-chips button, .chat-reaction-options button {
@@ -817,7 +1467,7 @@
   }
 
   .chat-reaction-chips button {
-    @apply min-h-7 min-w-7 px-2 text-xs;
+    @apply pointer-events-auto inline-flex h-6 items-center justify-center gap-1 px-2 text-xs;
   }
 
   .chat-reaction-options button {
@@ -826,6 +1476,11 @@
 
   .chat-reaction-chips button[aria-pressed="true"], .chat-reaction-options button[aria-pressed="true"] {
     @apply border-primary bg-primary/20;
+  }
+
+  .chat-reaction-chips button[aria-pressed="true"] {
+    @apply text-primary;
+    background: #2c2218;
   }
 
   dialog.dialog.chat-reaction-picker {
@@ -900,12 +1555,81 @@
       @apply sr-only inline-flex;
     }
 
+    /* Beside the time, or at the outer edge of a row without one, so it moves and covers no text. */
     .button.chat-message-more:not([hidden]):focus-visible {
-      @apply not-sr-only size-[44px] shrink-0 p-0;
+      @apply not-sr-only absolute bottom-0 right-0 w-[44px] p-0;
+      height: min(44px, 100%);
+      min-height: 0;
     }
 
-    .chat-message-footer > .button.chat-message-more:not([hidden]):focus-visible {
-      @apply absolute -bottom-2 right-0 h-[1.875rem] min-h-0;
+    .own-message .button.chat-message-more:not([hidden]):focus-visible {
+      @apply left-0 right-auto;
+    }
+
+    .chat-message-stamped > .button.chat-message-more:not([hidden]):focus-visible {
+      @apply left-[calc(100%+8px)] right-auto;
+      height: calc(1rem + 11px);
+    }
+
+    .own-message > .chat-message-stamped > .button.chat-message-more:not([hidden]):focus-visible {
+      @apply left-auto right-[calc(100%+8px)];
+    }
+
+    button.chat-message-photo::after, .chat-sender::after, .chat-reaction-chips button::after, .chat-roundup-footer a::after {
+      content: '';
+      position: absolute;
+    }
+
+    button.chat-message-photo::after {
+      inset: -6px -8px -6px -4px;
+    }
+
+    /* From just inside the empty edge of the message above to the first line of text below. */
+    .chat-sender::after {
+      @apply z-[1];
+      top: -15px;
+      right: -8px;
+      bottom: -11px;
+      width: max(100% + 16px, 44px);
+    }
+
+    /* "Edited" and "Deleted by" reach the edge of the message above. */
+    .chat-message:not(.own-message):has(> .chat-message-stamped) + .chat-message .chat-sender::after {
+      top: -12px;
+    }
+
+    /* A reaction's target ends just above the next message, and keeps its room. A line below it leaves more. */
+    .chat-message:has(> .chat-reaction-chips) + .chat-message .chat-sender::after {
+      top: -10px;
+    }
+
+    .chat-message:has(> .chat-reaction-chips):not(:has(> .chat-message-stamped)) + .chat-message .chat-sender::after {
+      top: -2px;
+    }
+
+    .chat-roundup-footer a::after {
+      inset: -8px -8px -20px;
+    }
+
+    /* The finger-sized target runs down from the chip, clear of the message. The room below keeps it off the next one. */
+    .chat-reaction-chips {
+      row-gap: 20px;
+    }
+
+    .chat-reaction-chips button {
+      min-width: 44px;
+    }
+
+    .chat-reaction-chips button::after {
+      inset: -1px -1px -21px;
+    }
+
+    .chat-message:has(> .chat-reaction-chips):not(:has(> .chat-message-stamped)) {
+      padding-bottom: 10px;
+    }
+
+    .chat-message:has(> .chat-reaction-chips):has(+ .chat-message-grouped) {
+      padding-bottom: 17px;
     }
 
     .chat-reaction-options {
@@ -920,36 +1644,95 @@
       @apply w-full;
     }
 
+    /* Drawn at 40px, with a 44px target. */
+    .chat-jump::after {
+      content: '';
+      position: absolute;
+      inset: -3px;
+    }
+
     .chat-action-hint {
-      @apply flex shrink-0 flex-wrap items-center justify-between gap-x-2 px-1 text-xs text-muted;
+      @apply grid;
     }
   }
 
-  .chat-jump {
-    @apply absolute inset-x-0 bottom-2 z-[1] mx-auto w-fit shadow-lg;
+  .button.chat-jump {
+    @apply absolute bottom-4 right-[20px] z-[1] size-10 min-h-0 rounded-full border-border p-0;
+    box-shadow: 0 6px 18px rgb(0 0 0 / 0.5);
+  }
+
+  .chat-jump svg {
+    @apply size-5;
+  }
+
+  .chat-jump .chat-unread-badge {
+    @apply absolute -right-1.5 -top-2;
+  }
+
+  /* Moving focus to something behind the button scrolls it clear. */
+  .chat-timeline:has(> .chat-jump) > .chat-history {
+    scroll-padding-bottom: 4.5rem;
   }
 
   .chat-composer {
-    @apply z-[2] grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-2 border-t border-border pt-2;
+    /* The text field and + are at least 45px high, and as high as a line of larger text needs. */
+    --chat-box-line: max(45px, 1.375rem + 18px);
+    @apply z-[2] grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2;
+    padding: 8px max(16px, (100% - 46rem) / 2) 14px;
     /* The menu measures itself against the conversation, not the window. */
     container-type: inline-size;
   }
 
+  .chat-composer-box {
+    @apply relative flex min-w-0 cursor-text items-end border border-[#4a4a4a] bg-card;
+    /* Half the empty height, so the corners stay the same when the box grows. */
+    border-radius: calc(var(--chat-box-line) / 2 + 1px);
+  }
+
+  /* The ring is around the whole box. The transparent outline shows in forced colors, where the shadow does not. */
+  .chat-composer-box:has(> .chat-editor:focus) {
+    @apply border-ring;
+    outline: 2px solid transparent;
+    box-shadow: 0 0 0 2px rgb(243 185 122 / 0.35);
+  }
+
   .chat-composer-actions {
-    @apply relative;
+    @apply relative shrink-0 p-[2.5px];
   }
 
-  :is(.chat-composer, .chat-composer-actions) > .button,
-  .chat-editor {
-    @apply min-h-[45px];
+  /* A circle 5px smaller than the line. Its target is the whole line. */
+  .chat-composer-actions > .button.icon.chat-actions-button {
+    @apply min-h-0 min-w-0 rounded-full p-0;
+    width: calc(var(--chat-box-line) - 5px);
+    height: calc(var(--chat-box-line) - 5px);
   }
 
-  .chat-composer-actions > .button {
-    @apply py-2;
+  .chat-actions-button::after {
+    content: '';
+    position: absolute;
+    inset: -2.5px;
+  }
+
+  .chat-actions-button > svg {
+    @apply size-5;
+  }
+
+  .button.chat-send {
+    @apply min-h-0 rounded-full p-0;
+    width: calc(var(--chat-box-line) + 2px);
+    height: calc(var(--chat-box-line) + 2px);
+  }
+
+  .button.chat-send:disabled {
+    @apply opacity-100;
+  }
+
+  .chat-send > svg:not(.pending-spinner) {
+    @apply size-[1.1875rem];
   }
 
   .chat-composer-menu {
-    @apply absolute bottom-full left-0 z-[3] mb-1 grid w-max max-w-[100cqw] gap-1 rounded-lg border border-border bg-card p-1 shadow-lg;
+    @apply absolute bottom-full left-[-1px] z-[3] mb-[5px] grid w-max max-w-[100cqw] gap-1 rounded-lg border border-border bg-card p-1 shadow-lg;
   }
 
   .chat-composer-menu .button {
@@ -1023,14 +1806,60 @@
   }
 
   .chat-meetup-card {
-    @apply my-1 rounded-lg border border-border bg-card p-2 text-sm text-muted;
+    @apply rounded-[14px] border border-border bg-card px-3.5 py-3 text-sm text-muted;
+    line-height: 1.33;
   }
 
-  .chat-message .chat-card-date :is(time, .chat-meetup-date) {
-    margin-top: 0;
-    font-size: inherit;
-    line-height: inherit;
-    color: inherit;
+  .chat-meetup-card:has(> .chat-card-footer) {
+    padding-bottom: 10px;
+  }
+
+  .chat-card-row {
+    @apply flex flex-wrap items-start gap-3 rounded-sm;
+  }
+
+  .chat-card-day {
+    @apply grid h-[2.875rem] w-11 shrink-0 place-items-center rounded-[10px] bg-secondary text-base font-bold text-foreground;
+    line-height: 1.05;
+  }
+
+  .chat-card-day small {
+    @apply text-xs font-bold uppercase text-primary;
+    letter-spacing: 0.04em;
+    line-height: 1.05;
+  }
+
+  .chat-card-text {
+    @apply grid min-h-[2.875rem] min-w-0;
+    /* Large text on a phone puts the words under the date. */
+    flex: 1 1 8rem;
+    align-content: center;
+  }
+
+  .chat-meetup-card strong {
+    @apply block text-base font-semibold text-foreground;
+    line-height: 1.33;
+  }
+
+  .chat-card-row:hover strong {
+    @apply underline;
+  }
+
+  .chat-card-status::before {
+    content: '· ';
+  }
+
+  .chat-card-place {
+    @apply mt-1;
+  }
+
+  .chat-card-series {
+    @apply mt-1 flex items-baseline justify-between gap-2 pl-14;
+  }
+
+  .chat-card-footer {
+    @apply mt-2.5;
+    container-type: inline-size;
   }
 
   .chat-reply-draft {
@@ -1046,8 +1875,13 @@
   }
 
   .control.chat-editor {
-    @apply relative max-h-[160px] overflow-y-auto whitespace-pre-wrap;
-    padding-block: 9px;
+    @apply relative max-h-[160px] flex-1 overflow-y-auto whitespace-pre-wrap rounded-none border-0 bg-transparent;
+    min-height: var(--chat-box-line);
+    outline: none;
+    /* The margins keep the text clear of +, and the scroll bar clear of the round corners. */
+    margin: 0 12px 0 1px;
+    padding: calc((var(--chat-box-line) - 1.375rem) / 2) 2px calc((var(--chat-box-line) - 1.375rem) / 2) 0;
+    font-size: 1rem;
     line-height: 1.375;
     overflow-wrap: anywhere;
   }
@@ -1057,11 +1891,15 @@
     content: attr(data-placeholder);
     /* The empty alternative keeps the drawn hint from being read as message text. */
     content: attr(data-placeholder) / '';
-    @apply pointer-events-none absolute top-1/2 block max-w-[calc(100%-1.5rem)] -translate-y-1/2 truncate text-muted;
+    @apply pointer-events-none absolute top-1/2 block max-w-full -translate-y-1/2 truncate text-[#8c8c8c];
   }
 
   .chat-mention {
     @apply font-bold text-primary decoration-primary;
+  }
+
+  .chat-bubble .chat-mention {
+    @apply font-semibold no-underline hover:underline;
   }
 
   .chat-markdown > * + * {
@@ -1098,7 +1936,7 @@
   }
 
   .chat-mention-picker {
-    @apply absolute inset-x-0 bottom-full z-[2] mb-1 overflow-y-auto overscroll-contain rounded-lg border border-border bg-card p-1 shadow-lg;
+    @apply absolute inset-x-[-1px] bottom-full z-[2] mb-[5px] overflow-y-auto overscroll-contain rounded-lg border border-border bg-card p-1 shadow-lg;
     max-height: min(12rem, 34dvh, var(--chat-mention-space, 100%));
   }
 
@@ -1542,12 +2380,156 @@
     @apply bg-success/10 text-success;
   }
 
+  /* Crew on a wide screen: search beside the filters, and members in columns. Home lists the same rows outside these. */
+  @media (min-width: 1024px) {
+    .crew-tools {
+      @apply mb-4 flex flex-wrap items-center gap-3;
+    }
+
+    .crew-tools .crew-search {
+      @apply mt-0;
+      width: min(22rem, 100%);
+    }
+
+    .crew-tools .crew-search > svg {
+      @apply left-[15px] size-5 text-[#8c8c8c];
+    }
+
+    .crew-tools .crew-search > .control {
+      @apply h-11 min-h-11 rounded-full border-[#4a4a4a] bg-transparent pl-[calc(1.25rem+24px)] placeholder:text-[#8c8c8c];
+    }
+
+    .crew-tools .crew-filters {
+      @apply mt-0;
+    }
+
+    .crew-tools .crew-filters > .button {
+      @apply gap-1.5 border-border bg-transparent px-3.5 text-foreground enabled:hover:bg-secondary;
+    }
+
+    .crew-tools .crew-filters > .button[aria-pressed="true"] {
+      @apply border-foreground bg-foreground text-background enabled:hover:bg-foreground;
+    }
+
+    .crew-tools .crew-filters > .button[aria-pressed="false"] > .crew-filter-count {
+      @apply font-black text-primary;
+    }
+
+    .crew-columns .crew-group {
+      @apply mb-2 mt-5 text-base leading-5;
+    }
+
+    .crew-columns .crew-group > .dot {
+      @apply mr-[5px] size-[5px];
+    }
+
+    .crew-table {
+      @apply overflow-hidden rounded-xl border border-border bg-card;
+    }
+
+    .crew-columns .crew-list {
+      @apply grid rounded-none border-0 bg-transparent;
+      grid-template-columns: repeat(auto-fill, minmax(min(21rem, 100%), 1fr));
+    }
+
+    /* The table's own border covers the lines after the last column and under the last row. */
+    .crew-table > .crew-list {
+      margin: 0 -1px -1px 0;
+    }
+
+    .crew-columns .crew-list-free {
+      @apply gap-2.5;
+      grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr));
+    }
+
+    .crew-columns .crew-member {
+      @apply px-3 py-2.5;
+    }
+
+    .crew-table .crew-list > .crew-member:not([hidden]) {
+      @apply border-0;
+      box-shadow: inset -1px -1px 0 theme('colors.border');
+    }
+
+    .crew-columns .crew-list-free > .crew-member:not([hidden]) {
+      @apply rounded-xl border border-success/30;
+    }
+
+    .crew-list-free .crew-member {
+      @apply bg-success/5;
+    }
+
+    .crew-columns .crew-member .avatar {
+      @apply size-10 font-bold;
+    }
+
+    .crew-list-free .crew-member-dot {
+      @apply border-[#161616];
+    }
+
+    /* One line each, so a refresh that takes a button away cannot change a row's height. */
+    .crew-columns .crew-member-name {
+      @apply flex items-baseline;
+      line-height: normal;
+    }
+
+    .crew-columns .crew-member-link {
+      @apply truncate;
+    }
+
+    .crew-columns .crew-member-name > .hint {
+      @apply ml-1 shrink-0 font-semibold;
+      line-height: normal;
+    }
+
+    .crew-columns .crew-member-detail {
+      @apply truncate text-xs leading-[1.0625rem];
+    }
+
+    .crew-columns .crew-member-free {
+      @apply text-success;
+    }
+
+    /* A free member's card is narrow. The name may use most of the gap before the buttons. */
+    .crew-columns .crew-member-actions {
+      @apply -ml-2 gap-1.5;
+    }
+
+    .crew-columns .crew-action > svg {
+      @apply size-5;
+    }
+
+    .crew-columns .crew-call {
+      @apply bg-success/[.14];
+    }
+  }
+
   .member-heading {
     @apply flex min-w-0 items-center gap-2.5;
   }
 
   .avatar {
     @apply grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-secondary text-xs font-semibold;
+  }
+
+  .avatar-tint-1 {
+    @apply bg-[#3a2f4a] text-[#e6e6e6];
+  }
+
+  .avatar-tint-2 {
+    @apply bg-[#1f3d3a] text-[#e6e6e6];
+  }
+
+  .avatar-tint-3 {
+    @apply bg-[#47301f] text-[#e6e6e6];
+  }
+
+  .avatar-tint-4 {
+    @apply bg-[#2a3a52] text-[#e6e6e6];
+  }
+
+  .avatar-tint-5 {
+    @apply bg-[#45272c] text-[#e6e6e6];
   }
 
   .avatar img {
@@ -1758,6 +2740,158 @@
     @apply size-[var(--rsvp-target-size)] min-h-[var(--rsvp-target-size)] min-w-[var(--rsvp-target-size)];
   }
 
+  /* Meetups on a wide screen: the list, and a side column that stays in view. */
+  @media (min-width: 1024px) {
+    .meetup-columns {
+      @apply grid items-start gap-7;
+      /* 336px at normal text size. Larger text grows it to two fifths, and never past half, so the list keeps its room. */
+      grid-template-columns: minmax(0, 1fr) min(21rem, max(40%, 336px), 50% - 0.875rem);
+    }
+
+    /* The padding leaves room for focus rings when the column is taller than the window and scrolls. */
+    .meetup-side {
+      @apply sticky top-3 -m-1 grid grid-cols-[minmax(0,1fr)] gap-3 overflow-y-auto p-1;
+      max-height: calc(100dvh - 1.5rem);
+    }
+
+    .meetup-side > .panel {
+      @apply mt-0 p-3.5;
+    }
+
+    /* An error in place of the list starts level with the side column. */
+    .meetup-columns h2 + .panel {
+      @apply mt-0;
+    }
+
+    .meetup-side-title, .meetup-side :is(.panel, .contextual-reminder, .setup-reminder) h2 {
+      @apply text-base font-bold leading-5 tracking-tight;
+    }
+
+    .meetup-side-text, .meetup-side .contextual-reminder :is(p, a, button) {
+      @apply text-sm text-muted;
+      line-height: 1.45;
+    }
+
+    .meetup-side-invite {
+      @apply block break-words;
+    }
+
+    .meetup-side-title {
+      @apply mb-1 block;
+    }
+
+    .meetup-side-text {
+      @apply block;
+    }
+
+    .meetup-side-invite > .button {
+      @apply mt-2.5 w-full rounded-[10px] border border-border px-3.5;
+    }
+
+    .meetup-side-invite:hover > .button {
+      @apply bg-secondary;
+    }
+
+    /* The heading and link hold most of the panel's padding: a finger-sized link, clear of the heading when it wraps. */
+    .meetup-side > .meetup-side-chat {
+      @apply flex flex-wrap items-start justify-between gap-x-2 py-0.5;
+    }
+
+    .meetup-side-chat > h2 {
+      @apply pt-3;
+    }
+
+    .meetup-side-chat > .text-link {
+      @apply inline-flex min-h-11 items-center py-3 text-sm;
+    }
+
+    .meetup-side .text-link {
+      @apply decoration-current underline-offset-[3px];
+    }
+
+    .meetup-side .contextual-reminder .text-link {
+      @apply text-foreground hover:text-primary;
+    }
+
+    .meetup-side .meetup-reminders > :is(.contextual-reminder, .setup-reminder) {
+      @apply gap-x-0 pl-3.5;
+    }
+
+    .meetup-side .meetup-reminders > :is(.contextual-reminder, .setup-reminder) > .button.icon {
+      @apply -my-1.5;
+    }
+
+    .meetup-side .contextual-reminder > :is(p, .text-link) {
+      @apply py-1.5;
+    }
+
+    .meetup-side .contextual-reminder > button.text-link {
+      @apply text-muted no-underline hover:underline;
+    }
+
+    .meetup-side .contextual-reminder > button.text-link > strong {
+      @apply font-bold text-foreground;
+    }
+
+    .meetup-columns .meetup-filters {
+      @apply mb-5;
+    }
+
+    .meetup-columns .meetup-filters .button {
+      @apply border-border bg-transparent enabled:hover:bg-secondary;
+    }
+
+    .meetup-columns .meetup-filters .button[aria-pressed="true"] {
+      @apply border-foreground bg-foreground enabled:hover:bg-foreground;
+    }
+
+    .meetup-columns .meetup-filter-count {
+      @apply font-black;
+    }
+
+    .meetup-columns .meetup-date {
+      @apply mr-1 min-h-[2.875rem] min-w-[2.75rem] place-items-center content-stretch rounded-[10px];
+    }
+
+    .meetup-columns .meetup-date-month {
+      @apply leading-[0.72rem];
+    }
+
+    .meetup-columns .meetup-date-day {
+      @apply text-base;
+      line-height: 1.05;
+    }
+
+    .meetup-columns .meetup-row-text > * {
+      line-height: normal;
+    }
+
+    .meetup-columns .meetup-row-text > .hint {
+      @apply mt-0.5;
+    }
+
+    .meetup-columns .meetup-chip {
+      @apply py-[3px];
+    }
+
+    .meetup-columns .meetup-chip.need {
+      @apply bg-primary/[.16];
+    }
+  }
+
+  /* As compact as the design where nothing is touched. */
+  @media (min-width: 1024px) and (pointer: fine) and (not (any-pointer: coarse)) {
+    .meetup-columns .meetup-filters .button,
+    .meetup-side-invite > .button,
+    .crew-tools .crew-filters > .button {
+      @apply min-h-10 py-1.5;
+    }
+
+    .crew-columns .button.crew-action {
+      @apply size-10 min-h-10;
+    }
+  }
+
   .window-row {
     @apply grid min-w-0 grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)_minmax(0,1fr)] items-start gap-3 border-t border-border py-4;
   }
@@ -1921,16 +3055,46 @@
     @apply h-11 min-h-[44px] w-11 min-w-[44px] shrink-0 justify-center border-0 bg-transparent p-0 text-muted;
   }
 
+  .chat-meetup-card {
+    --rsvp-rgb: 143 215 163;
+  }
+
+  .chat-meetup-card .rsvp-maybe {
+    --rsvp-rgb: 246 202 122;
+  }
+
+  .chat-meetup-card .rsvp-no {
+    --rsvp-rgb: 255 171 159;
+  }
+
   .chat-meetup-card .rsvp-options {
-    @apply grid grid-cols-3;
+    @apply grid gap-1.5;
+    /* Columns drop away as text grows, so a reply label is never broken. */
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 4rem), 1fr));
   }
 
-  .chat-meetup-card :is(.rsvp-option, .rsvp-count) {
-    @apply h-[28px] min-h-[28px] w-full min-w-0 gap-1;
+  .chat-meetup-card .rsvp-option {
+    @apply relative h-9 min-h-9 w-full min-w-0 gap-1 whitespace-nowrap rounded-[9px] border border-border text-sm font-semibold text-foreground;
   }
 
-  .quick-invite-interest[aria-pressed="true"] > .pending-spinner {
-    @apply text-background;
+  .chat-meetup-card .rsvp-option svg {
+    @apply size-3.5 shrink-0;
+  }
+
+  .chat-meetup-card .rsvp-option[aria-pressed="true"] {
+    border-color: rgb(var(--rsvp-rgb) / 0.5);
+    background: rgb(var(--rsvp-rgb) / 0.14);
+    color: rgb(var(--rsvp-rgb));
+  }
+
+  .chat-meetup-card .rsvp-count {
+    @apply h-7 w-full min-w-0;
+  }
+
+  @container (max-width: 17rem) {
+    .chat-meetup-card .rsvp-option:not(.quick-invite-interest) > svg:not(.pending-spinner) {
+      @apply hidden;
+    }
   }
 
   .rsvp-count {
@@ -1962,11 +3126,7 @@
   }
 
   .rsvp-detail-option[aria-pressed="true"] {
-    @apply border-current ring-1 ring-foreground;
-  }
-
-  .rsvp-detail-option[aria-pressed="true"], .chat-meetup-card .rsvp-option[aria-pressed="true"] {
-    @apply text-background;
+    @apply border-current text-background ring-1 ring-foreground;
     background-color: var(--rsvp-color);
   }
 
@@ -2009,6 +3169,32 @@
   .subnav a {
     @apply min-h-11 pb-0.5;
     font-size: 0.875rem;
+  }
+
+  /* The heading and tabs of Meetups and Crew. */
+  @media (min-width: 1024px) {
+    .intro:has(+ .section-tabs) {
+      padding-bottom: 18px;
+    }
+
+    :is(.intro:has(+ .section-tabs), :has(+ .section-tabs) > .intro) .subtitle {
+      line-height: normal;
+    }
+
+    :is(.intro:has(+ .section-tabs), :has(+ .section-tabs) > .intro) h1 {
+      line-height: 1.15;
+    }
+
+    .section-tabs {
+      @apply mb-[18px] gap-x-[18px];
+    }
+  }
+
+  @media (min-width: 1024px) and (pointer: fine) and (not (any-pointer: coarse)) {
+    .section-tabs a {
+      @apply min-h-0 py-2.5;
+      line-height: normal;
+    }
   }
 
   .admin-users-scroll {
@@ -2258,21 +3444,11 @@
   .meetup-row .rsvp-options {
     --rsvp-target-size: 44px;
   }
-
-  .chat-meetup-card :is(.rsvp-option, .rsvp-count) {
-    height: 44px;
-    min-height: 44px;
-  }
 }
 
 @media (min-width: 760px) and (pointer: fine) and (not (any-pointer: coarse)) {
   .meetup-row .rsvp-options {
     --rsvp-target-size: 37px;
-  }
-
-  .chat-meetup-card :is(.rsvp-option, .rsvp-count) {
-    height: 37px;
-    min-height: 37px;
   }
 }
 
@@ -2304,6 +3480,13 @@
     content: '';
     position: absolute;
     inset: -10px -2px;
+  }
+
+  .chat-meetup-card .rsvp-option::after {
+    content: '';
+    position: absolute;
+    /* Reactions can sit right below. */
+    inset: -7px -1px -4px;
   }
 }
 
@@ -2414,8 +3597,16 @@
     max-height: min(70dvh, max(10rem, calc(100dvh - 26.5rem - env(safe-area-inset-bottom, 0px))));
   }
 
-  .chat-page {
-    padding-bottom: 8px;
+  .chat-messages {
+    @apply pb-3;
+  }
+
+  .chat-composer {
+    padding: 6px max(10px, (100% - 46rem) / 2) 10px;
+  }
+
+  .button.chat-jump {
+    @apply bottom-3 right-3;
   }
 
   .chat-page + .mobile-tabbar {
@@ -2479,35 +3670,6 @@
   .member-actions > .button {
     @apply flex-col gap-1.5 px-1;
     overflow-wrap: anywhere;
-  }
-
-  .chat-layout {
-    @apply grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-2;
-  }
-
-  .chat-conversation-strip {
-    @apply flex-row items-center gap-1 border-b border-border pb-1;
-  }
-
-  .chat-conversations {
-    @apply min-w-0 flex-row overflow-x-auto overflow-y-hidden border-0 p-0;
-  }
-
-  .chat-conversation-strip .chat-new-message {
-    @apply order-last size-[44px] border-0 bg-transparent p-0 text-muted hover:bg-secondary hover:text-foreground focus-visible:-outline-offset-2;
-  }
-
-  .chat-conversations a {
-    @apply max-w-[70%];
-  }
-
-  .chat-new-message span, .chat-conversation-preview,
-  .chat-conversation-meta:not(:has(.chat-unread-badge)) {
-    @apply hidden;
-  }
-
-  .chat-conversation-text {
-    @apply block py-0;
   }
 
   .profile-fields, .invite-meta {
@@ -2612,7 +3774,7 @@
 .chat-photo-draft { grid-column: 1 / -1; display: flex; align-items: start; gap: .5rem; }
 .chat-photo-draft img { max-width: 100px; max-height: 100px; object-fit: contain; }
 .chat-photo-button { touch-action: manipulation; }
-.chat-photo-button img { max-width: min(100%, 320px); max-height: 240px; object-fit: contain; }
+.chat-photo-button img { max-width: 100%; max-height: 240px; object-fit: contain; }
 .chat-photo-viewer { position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; overflow: hidden; }
 .chat-photo-viewer[open] { display: flex; align-items: center; justify-content: center; }
 .chat-photo-viewer::backdrop { background: rgba(0, 0, 0, .85); }

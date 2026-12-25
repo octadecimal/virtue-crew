@@ -4,25 +4,26 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { Link, useOutletContext } from 'react-router-dom';
 import type { HomeDashboard, HomeMeetupRow, HomeReason } from '../../server/src/home-types';
 import { useResource, type ApiRequest, type RequestOptions } from './api';
-import type { AppContext } from './app-types';
+import type { AppContext, CrewMember } from './app-types';
 import { CrewRow } from './crew-directory';
 import { useRowHold } from './crew-hold';
 import { placeCrew, type CrewPlacement } from './crew-list';
 import { JoinVideoCall, MeetupStatusChip } from './meetup-format';
 import { canReplyToMeetup, compareMeetupDates, meetupDay, meetupStart } from './meetup-status.ts';
 import {
-  MeetupRow, ProjectedDateRow, RsvpControls, seriesPath, useMeetupNow, type MeetupSummary, type ProjectedMeetup,
+  MeetupRow, ProjectedDateRow, RsvpControls, seriesPath, useMeetupEvents, useMeetupNow, type MeetupSummary, type ProjectedMeetup,
 } from './meetups';
+import { isAndroid, nativeResume } from './native';
 import { dateRange, meetupDateTime, zonedInput } from './time.ts';
 import { RequestError } from './ui';
 
 type Featured = NonNullable<HomeDashboard['featured']>;
 
 // One meetup is the same before and after a series date gets a meetup of its own.
-const meetupKey = (row: HomeMeetupRow) => row.seriesId ? `series-${row.seriesId}-${row.seriesOrdinal}` : `meetup-${row.id}`;
-const meetupPath = (row: HomeMeetupRow) => row.id === null
+export const meetupKey = (row: HomeMeetupRow) => row.seriesId ? `series-${row.seriesId}-${row.seriesOrdinal}` : `meetup-${row.id}`;
+export const meetupPath = (row: HomeMeetupRow) => row.id === null
   ? `${seriesPath(row.seriesId!)}&date=${row.seriesOrdinal}` : `/meetups/${row.id}`;
-const asSummary = (row: HomeMeetupRow) => row as MeetupSummary;
+export const asSummary = (row: HomeMeetupRow) => row as MeetupSummary;
 
 // Keeps what is on screen while it is in use, so a refresh never puts something else under a finger or
 // focus, and keeps focus from falling to the page when what had it moves or goes.
@@ -237,28 +238,70 @@ export function YourMeetups({ rows, resource }: {
   </section>;
 }
 
+/** Loads Home's data again when something it shows changes: on `events` from Chat, and as its meetups start, end, and come within a day. */
+export function useHomeRefresh(refresh: () => void, data: HomeDashboard | null, events: readonly string[], cardRow: HomeMeetupRow | null = null) {
+  const { chat, member } = useOutletContext<AppContext>();
+  useMeetupEvents(refresh, member.id);
+  useEffect(refresh, [chat.historyRevision, refresh]);
+  useEffect(() => {
+    if (!data) return;
+    const now = Date.now();
+    // Meetups start, end, and come within a day; the server then picks again.
+    const deadlines = [...(data.featured ? [data.featured.meetup] : []), ...data.yourMeetups, ...(cardRow ? [cardRow] : [])]
+      .flatMap(meetup => {
+        const start = Date.parse(meetup.confirmedStart ?? meetup.proposedStart ?? '');
+        return [start - 86_400_000, start, start + meetup.durationMinutes * 60_000];
+      }).concat(data.ideasGainingInterest.map(idea => idea.expiresAt));
+    const nextDeadline = Math.min(...deadlines.filter(time => time > now));
+    if (!Number.isFinite(nextDeadline)) return;
+    const timer = window.setTimeout(refresh, Math.min(nextDeadline - now, 2_147_483_647));
+    return () => window.clearTimeout(timer);
+  }, [cardRow, data, refresh]);
+  useEffect(() => {
+    for (const event of events) chat.updates.addEventListener(event, refresh);
+    window.addEventListener('focus', refresh);
+    if (isAndroid) window.addEventListener(nativeResume, refresh);
+    return () => {
+      for (const event of events) chat.updates.removeEventListener(event, refresh);
+      window.removeEventListener('focus', refresh);
+      if (isAndroid) window.removeEventListener(nativeResume, refresh);
+    };
+  }, [chat.updates, events, refresh]);
+}
+
+/** The first two meetups in the order the server picked them. They stay in place while they are in use. */
+export function useUpNext(data: HomeDashboard | null) {
+  const rows = useMemo(() => data ? [...(data.featured ? [data.featured.meetup] : []), ...data.yourMeetups] : undefined, [data]);
+  const { ref, shown } = useHeld(rows, keepOrder);
+  return { ref, rows: useMemo(() => shown?.slice(0, 2) ?? [], [shown]) };
+}
+
 // The members to offer a call: up to four of the free ones, where they sit on Crew.
 const callable = (placement: CrewPlacement) => placement.ids.flatMap(id => {
   const person = placement.free.has(id) ? placement.people.get(id) : undefined;
   return person && !person.blocked ? person : [];
 }).slice(0, 4);
 
-export function FreeToCall() {
-  const { member, crew, focusContent } = useOutletContext<AppContext>();
+/** Who to offer a call. Rows in use stay in place. Without a crew list to trust, nobody is free, not even in a row in use. */
+export function useFreeToCall(data: CrewMember[] | null) {
+  const { member, focusContent } = useOutletContext<AppContext>();
   const { ref, element, held, releases } = useRowHold();
-  const [placement, setPlacement] = useState(() => crew.data ? placeCrew(crew.data, member.id) : undefined);
+  const [placement, setPlacement] = useState(() => data ? placeCrew(data, member.id) : undefined);
 
   useLayoutEffect(() => {
-    const { data } = crew;
-    if (!data) return;
     const row = element.current?.contains(document.activeElement) ? document.activeElement!.closest('li') : null;
-    const next = placeCrew(data, member.id, held() ? placement : undefined);
+    const next = data ? placeCrew(data, member.id, held() ? placement : undefined) : undefined;
     // The focused row is about to go. Move focus to the page first.
-    if (row && !callable(next).some(person => person.id === Number(row.dataset.member))) focusContent();
+    if (row && !(next && callable(next).some(person => person.id === Number(row.dataset.member)))) focusContent();
     setPlacement(next);
-  }, [crew.data, releases]);
+  }, [data, releases]);
 
-  const free = placement ? callable(placement) : [];
+  return { ref, free: data && placement ? callable(placement) : [] };
+}
+
+export function FreeToCall() {
+  const { member, crew } = useOutletContext<AppContext>();
+  const { ref, free } = useFreeToCall(crew.data);
   if (crew.error) return <RequestError onRetry={crew.refresh}>{crew.error}</RequestError>;
   return <section className={free.length ? 'min-w-0' : 'hidden'} aria-labelledby="home-free" ref={ref}>
     <h2 id="home-free" className="mb-3 text-success">Free to Call Now</h2>

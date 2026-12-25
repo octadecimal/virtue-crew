@@ -26,6 +26,8 @@ export const topics: { id: string; title: string; questions: [id: string, questi
         <p>On Android Chrome, open the three-dot menu and look for <strong>Install and create shortcut</strong> or <strong>Add to Home Screen</strong>.
           On desktop Chrome, use the install icon or look for <strong>Install page as app</strong> in the browser menu.
           Open Virtue Crew from its new icon, then set up <HelpLink to="/profile#notifications">notifications</HelpLink> separately on this device.</p>
+        <p>The app’s icon changed in version 2.1. An app you already installed can keep the old one for a while. In Chrome, check the installed app’s three-dot menu for an update.
+          To get the new icon yourself, remove the app and install it again. You may need to sign in and turn on notifications again.</p>
       </>],
       ['enable-notifications', 'How do I turn on notifications?', <>
         Open <HelpLink to="/profile#notifications">Profile → Notifications</HelpLink> on the device where you want alerts.
@@ -83,7 +85,7 @@ export const topics: { id: string; title: string; questions: [id: string, questi
         see whether each time fits your schedule and answer Yes, Maybe, or No from the list.
       </>],
       ['anyone-free', 'What is Anyone Free?', <>
-        Choose <strong>Anyone Free?</strong> on <HelpLink to="/">Home</HelpLink> or <HelpLink to="/meetups/anyone-free/new">Anyone Free?</HelpLink> under the list in Meetups
+        Choose <strong>Anyone Free?</strong> on <HelpLink to="/">Home</HelpLink> or <HelpLink to="/meetups/anyone-free/new">Anyone Free?</HelpLink> in Meetups, under the list or beside it on a wide screen,
         to invite the crew to get together in the next 24 hours. In-person invites can include a location name, an address, or both.
         Choose a time and select <strong>Post invitation</strong>. See <HelpLink to="/help#interested-invite">how to respond to a quick invite</HelpLink>.
       </>],
@@ -108,10 +110,18 @@ export const topics: { id: string; title: string; questions: [id: string, questi
       ['find-chat', 'Where are Crew Chat, Announcements, and direct messages?', <>
         <HelpLink to="/chat">Chat</HelpLink> contains Crew Chat, <HelpLink to="/chat/announcements">Announcements</HelpLink>, and your direct conversations.
         Crew Chat is for the group, and the Operator writes announcements. See <HelpLink to="/help#private-message">how to start a private conversation</HelpLink>.
-        Each message shows the time it was sent; point at that time to see the full date and when it was edited or deleted.
+        A green dot on a member’s photo means they’re free to call now. On a wide screen, the header above a direct message then has a call button if they share a phone number with you.
+        On a very wide screen, a panel beside the messages shows who is free to call and your next meetups, or the person you’re messaging.
+        Messages sent close together share one name and time; point at a message to see its full date and when it was edited or deleted.
+        Select a member’s name or photo to see their profile. In a direct message, select their photo, or <strong>View Profile</strong> in the header on a wide screen.
+        When you scroll up, the round down arrow returns to the latest message. The number on it counts your new messages.
       </>],
       ['greet-chat', 'What can I say in Crew Chat?', <>
         Say hello in <HelpLink to="/chat">Crew Chat</HelpLink> and share an activity you’d enjoy doing with the crew.
+      </>],
+      ['message-actions', 'How do I react to, reply to, edit, or delete a message?', <>
+        On a computer, point at the message in <HelpLink to="/chat">Chat</HelpLink> to add a reaction, reply, or open <strong>Message actions</strong> (the three dots).
+        On a phone, press and hold the message. <strong>Edit</strong> and <strong>Delete</strong> are in <strong>Message actions</strong> on your own messages.
       </>],
       ['chat-photo-gestures', 'What can I do with a chat photo on mobile?', <>
         <p><strong>Tap once</strong> to open the full-size photo after a brief pause.</p>
@@ -119,7 +129,7 @@ export const topics: { id: string; title: string; questions: [id: string, questi
         <p><strong>Press and hold</strong> to open <strong>Message actions</strong>, just like pressing and holding the message bubble.</p>
       </>],
       ['private-message', 'How do I start a private conversation?', <>
-        On <HelpLink to="/crew">Crew</HelpLink>, select the message button beside a name. You can also open their profile and choose <strong>Send Private Message</strong> when available.
+        On <HelpLink to="/crew">Crew</HelpLink>, select the message button beside a name. In Chat, select <strong>New Message</strong> and choose a member. You can also open their profile and choose <strong>Send Private Message</strong> when available.
       </>],
       ['chat-mention', 'How do I mention someone?', <>
         In Crew Chat or when writing an announcement, type <strong>@</strong> followed by part of the person’s name or handle.
@@ -127,7 +137,7 @@ export const topics: { id: string; title: string; questions: [id: string, questi
         <HelpLink to="/profile#notifications"> Notifications</HelpLink> to receive mention alerts.
       </>],
       ['create-poll', 'How do I make a poll?', <>
-        In <HelpLink to="/chat">a conversation</HelpLink> where you can post, open <strong>Chat actions</strong> (the plus button) and select <strong>Create Poll</strong>.
+        In <HelpLink to="/chat">a conversation</HelpLink> where you can post, open <strong>Chat actions</strong> (the plus in the message box) and select <strong>Create Poll</strong>.
         Enter a question and options, then create the poll. People can vote in the conversation, and you can close a poll you made to end voting.
       </>],
       ['available-to-call', 'How do I show when I’m available to call?', <>
