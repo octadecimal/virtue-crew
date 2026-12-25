@@ -1,5 +1,5 @@
 import { CalendarDays, CalendarPlus, CalendarX, ChevronDown, ChevronRight, CircleCheck, Clock, Lightbulb, Megaphone, Phone, Sparkles, UserRoundPlus, UsersRound } from 'lucide-react';
-import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import type { HomeDashboard, HomeMeetupChange } from '../../server/src/home-types';
 import { activityIdeasPath } from './activity-ideas';
@@ -9,6 +9,7 @@ import { useResource } from './api';
 import type { AppContext } from './app-types';
 import { myRemindersPath } from './connection-reminders';
 import { FreeToCall, HomeCard, otherMeetups, useCrewRefresh, useHomeCard, YourMeetups } from './home-meetups';
+import { useMinWidth, wideWindow } from './media-query';
 import { useMeetupEvents } from './meetups';
 import { LegalFooter } from './legal-footer';
 import { isAndroid, nativeResume } from './native';
@@ -32,12 +33,6 @@ const quickActions = [
 
 const itemLink = 'text-link font-semibold decoration-transparent hover:decoration-current focus-visible:decoration-current';
 const cardLink = `${itemLink} block min-h-[44px] py-2.5 text-base leading-snug [overflow-wrap:anywhere]`;
-const desktopLayout = window.matchMedia('(min-width: 1024px)');
-
-function subscribeToLayout(update: () => void) {
-  desktopLayout.addEventListener('change', update);
-  return () => desktopLayout.removeEventListener('change', update);
-}
 
 const changeLabels = { time: 'Time', dates: 'Date range', location: 'Location', format: 'Format', duration: 'Duration' };
 
@@ -138,7 +133,7 @@ export function Home() {
   }, []);
   const tip = dailyTip(tipDate);
   const { data, error, refresh: refreshHome, refreshing } = useResource<HomeDashboard>('/home', chat.chatApi);
-  const desktop = useSyncExternalStore(subscribeToLayout, () => desktopLayout.matches);
+  const desktop = useMinWidth(wideWindow);
   const card = useHomeCard(data, api);
   const refreshCard = card.detail.refresh;
   // The kept card refreshes whenever Home does.

@@ -12,7 +12,7 @@ export const activityIdeasPath = '/meetups/ideas';
 const apiPath = '/activity-ideas';
 
 export function MeetupSections({ ideas }: { ideas?: boolean }) {
-  return <nav className="subnav mb-4" aria-label="Meetup sections">
+  return <nav className="subnav section-tabs" aria-label="Meetup sections">
     <Link to="/meetups" aria-current={!ideas ? 'page' : undefined}>Meetups</Link>
     <Link to={activityIdeasPath} aria-current={ideas ? 'page' : undefined}>Activity Ideas</Link>
   </nav>;

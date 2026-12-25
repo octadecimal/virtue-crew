@@ -1544,12 +1544,156 @@
     @apply bg-success/10 text-success;
   }
 
+  /* Crew on a wide screen: search beside the filters, and members in columns. Home lists the same rows outside these. */
+  @media (min-width: 1024px) {
+    .crew-tools {
+      @apply mb-4 flex flex-wrap items-center gap-3;
+    }
+
+    .crew-tools .crew-search {
+      @apply mt-0;
+      width: min(22rem, 100%);
+    }
+
+    .crew-tools .crew-search > svg {
+      @apply left-[15px] size-5 text-[#8c8c8c];
+    }
+
+    .crew-tools .crew-search > .control {
+      @apply h-11 min-h-11 rounded-full border-[#4a4a4a] bg-transparent pl-[calc(1.25rem+24px)] placeholder:text-[#8c8c8c];
+    }
+
+    .crew-tools .crew-filters {
+      @apply mt-0;
+    }
+
+    .crew-tools .crew-filters > .button {
+      @apply gap-1.5 border-border bg-transparent px-3.5 text-foreground enabled:hover:bg-secondary;
+    }
+
+    .crew-tools .crew-filters > .button[aria-pressed="true"] {
+      @apply border-foreground bg-foreground text-background enabled:hover:bg-foreground;
+    }
+
+    .crew-tools .crew-filters > .button[aria-pressed="false"] > .crew-filter-count {
+      @apply font-black text-primary;
+    }
+
+    .crew-columns .crew-group {
+      @apply mb-2 mt-5 text-base leading-5;
+    }
+
+    .crew-columns .crew-group > .dot {
+      @apply mr-[5px] size-[5px];
+    }
+
+    .crew-table {
+      @apply overflow-hidden rounded-xl border border-border bg-card;
+    }
+
+    .crew-columns .crew-list {
+      @apply grid rounded-none border-0 bg-transparent;
+      grid-template-columns: repeat(auto-fill, minmax(min(21rem, 100%), 1fr));
+    }
+
+    /* The table's own border covers the lines after the last column and under the last row. */
+    .crew-table > .crew-list {
+      margin: 0 -1px -1px 0;
+    }
+
+    .crew-columns .crew-list-free {
+      @apply gap-2.5;
+      grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr));
+    }
+
+    .crew-columns .crew-member {
+      @apply px-3 py-2.5;
+    }
+
+    .crew-table .crew-list > .crew-member:not([hidden]) {
+      @apply border-0;
+      box-shadow: inset -1px -1px 0 theme('colors.border');
+    }
+
+    .crew-columns .crew-list-free > .crew-member:not([hidden]) {
+      @apply rounded-xl border border-success/30;
+    }
+
+    .crew-list-free .crew-member {
+      @apply bg-success/5;
+    }
+
+    .crew-columns .crew-member .avatar {
+      @apply size-10 font-bold;
+    }
+
+    .crew-list-free .crew-member-dot {
+      @apply border-[#161616];
+    }
+
+    /* One line each, so a refresh that takes a button away cannot change a row's height. */
+    .crew-columns .crew-member-name {
+      @apply flex items-baseline;
+      line-height: normal;
+    }
+
+    .crew-columns .crew-member-link {
+      @apply truncate;
+    }
+
+    .crew-columns .crew-member-name > .hint {
+      @apply ml-1 shrink-0 font-semibold;
+      line-height: normal;
+    }
+
+    .crew-columns .crew-member-detail {
+      @apply truncate text-xs leading-[1.0625rem];
+    }
+
+    .crew-columns .crew-member-free {
+      @apply text-success;
+    }
+
+    /* A free member's card is narrow. The name may use most of the gap before the buttons. */
+    .crew-columns .crew-member-actions {
+      @apply -ml-2 gap-1.5;
+    }
+
+    .crew-columns .crew-action > svg {
+      @apply size-5;
+    }
+
+    .crew-columns .crew-call {
+      @apply bg-success/[.14];
+    }
+  }
+
   .member-heading {
     @apply flex min-w-0 items-center gap-2.5;
   }
 
   .avatar {
     @apply grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-secondary text-xs font-semibold;
+  }
+
+  .avatar-tint-1 {
+    @apply bg-[#3a2f4a] text-[#e6e6e6];
+  }
+
+  .avatar-tint-2 {
+    @apply bg-[#1f3d3a] text-[#e6e6e6];
+  }
+
+  .avatar-tint-3 {
+    @apply bg-[#47301f] text-[#e6e6e6];
+  }
+
+  .avatar-tint-4 {
+    @apply bg-[#2a3a52] text-[#e6e6e6];
+  }
+
+  .avatar-tint-5 {
+    @apply bg-[#45272c] text-[#e6e6e6];
   }
 
   .avatar img {
@@ -1758,6 +1902,158 @@
 
   .meetup-row .rsvp-option {
     @apply size-[var(--rsvp-target-size)] min-h-[var(--rsvp-target-size)] min-w-[var(--rsvp-target-size)];
+  }
+
+  /* Meetups on a wide screen: the list, and a side column that stays in view. */
+  @media (min-width: 1024px) {
+    .meetup-columns {
+      @apply grid items-start gap-7;
+      /* 336px at normal text size. Larger text grows it to two fifths, and never past half, so the list keeps its room. */
+      grid-template-columns: minmax(0, 1fr) min(21rem, max(40%, 336px), 50% - 0.875rem);
+    }
+
+    /* The padding leaves room for focus rings when the column is taller than the window and scrolls. */
+    .meetup-side {
+      @apply sticky top-3 -m-1 grid grid-cols-[minmax(0,1fr)] gap-3 overflow-y-auto p-1;
+      max-height: calc(100dvh - 1.5rem);
+    }
+
+    .meetup-side > .panel {
+      @apply mt-0 p-3.5;
+    }
+
+    /* An error in place of the list starts level with the side column. */
+    .meetup-columns h2 + .panel {
+      @apply mt-0;
+    }
+
+    .meetup-side-title, .meetup-side :is(.panel, .contextual-reminder, .setup-reminder) h2 {
+      @apply text-base font-bold leading-5 tracking-tight;
+    }
+
+    .meetup-side-text, .meetup-side .contextual-reminder :is(p, a, button) {
+      @apply text-sm text-muted;
+      line-height: 1.45;
+    }
+
+    .meetup-side-invite {
+      @apply block break-words;
+    }
+
+    .meetup-side-title {
+      @apply mb-1 block;
+    }
+
+    .meetup-side-text {
+      @apply block;
+    }
+
+    .meetup-side-invite > .button {
+      @apply mt-2.5 w-full rounded-[10px] border border-border px-3.5;
+    }
+
+    .meetup-side-invite:hover > .button {
+      @apply bg-secondary;
+    }
+
+    /* The heading and link hold most of the panel's padding: a finger-sized link, clear of the heading when it wraps. */
+    .meetup-side > .meetup-side-chat {
+      @apply flex flex-wrap items-start justify-between gap-x-2 py-0.5;
+    }
+
+    .meetup-side-chat > h2 {
+      @apply pt-3;
+    }
+
+    .meetup-side-chat > .text-link {
+      @apply inline-flex min-h-11 items-center py-3 text-sm;
+    }
+
+    .meetup-side .text-link {
+      @apply decoration-current underline-offset-[3px];
+    }
+
+    .meetup-side .contextual-reminder .text-link {
+      @apply text-foreground hover:text-primary;
+    }
+
+    .meetup-side .meetup-reminders > :is(.contextual-reminder, .setup-reminder) {
+      @apply gap-x-0 pl-3.5;
+    }
+
+    .meetup-side .meetup-reminders > :is(.contextual-reminder, .setup-reminder) > .button.icon {
+      @apply -my-1.5;
+    }
+
+    .meetup-side .contextual-reminder > :is(p, .text-link) {
+      @apply py-1.5;
+    }
+
+    .meetup-side .contextual-reminder > button.text-link {
+      @apply text-muted no-underline hover:underline;
+    }
+
+    .meetup-side .contextual-reminder > button.text-link > strong {
+      @apply font-bold text-foreground;
+    }
+
+    .meetup-columns .meetup-filters {
+      @apply mb-5;
+    }
+
+    .meetup-columns .meetup-filters .button {
+      @apply border-border bg-transparent enabled:hover:bg-secondary;
+    }
+
+    .meetup-columns .meetup-filters .button[aria-pressed="true"] {
+      @apply border-foreground bg-foreground enabled:hover:bg-foreground;
+    }
+
+    .meetup-columns .meetup-filter-count {
+      @apply font-black;
+    }
+
+    .meetup-columns .meetup-date {
+      @apply mr-1 min-h-[2.875rem] min-w-[2.75rem] place-items-center content-stretch rounded-[10px];
+    }
+
+    .meetup-columns .meetup-date-month {
+      @apply leading-[0.72rem];
+    }
+
+    .meetup-columns .meetup-date-day {
+      @apply text-base;
+      line-height: 1.05;
+    }
+
+    .meetup-columns .meetup-row-text > * {
+      line-height: normal;
+    }
+
+    .meetup-columns .meetup-row-text > .hint {
+      @apply mt-0.5;
+    }
+
+    .meetup-columns .meetup-chip {
+      @apply py-[3px];
+    }
+
+    .meetup-columns .meetup-chip.need {
+      @apply bg-primary/[.16];
+    }
+  }
+
+  /* As compact as the design where nothing is touched. */
+  @media (min-width: 1024px) and (pointer: fine) and (not (any-pointer: coarse)) {
+    .meetup-columns .meetup-filters .button,
+    .meetup-side-invite > .button,
+    .crew-tools .crew-filters > .button {
+      @apply min-h-10 py-1.5;
+    }
+
+    .crew-columns .button.crew-action {
+      @apply size-10 min-h-10;
+    }
   }
 
   .window-row {
@@ -2011,6 +2307,32 @@
   .subnav a {
     @apply min-h-11 pb-0.5;
     font-size: 0.875rem;
+  }
+
+  /* The heading and tabs of Meetups and Crew. */
+  @media (min-width: 1024px) {
+    .intro:has(+ .section-tabs) {
+      padding-bottom: 18px;
+    }
+
+    :is(.intro:has(+ .section-tabs), :has(+ .section-tabs) > .intro) .subtitle {
+      line-height: normal;
+    }
+
+    :is(.intro:has(+ .section-tabs), :has(+ .section-tabs) > .intro) h1 {
+      line-height: 1.15;
+    }
+
+    .section-tabs {
+      @apply mb-[18px] gap-x-[18px];
+    }
+  }
+
+  @media (min-width: 1024px) and (pointer: fine) and (not (any-pointer: coarse)) {
+    .section-tabs a {
+      @apply min-h-0 py-2.5;
+      line-height: normal;
+    }
   }
 
   .admin-users-scroll {

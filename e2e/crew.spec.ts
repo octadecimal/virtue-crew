@@ -2375,7 +2375,14 @@ app('Meetups lists upcoming meetups by week with chips and filters, and separate
   expect(position('Next meetup')).toBeLessThan(position('Later meetup'));
   const reminder = page.getByRole('link', { name: 'Set Up Free Time' });
   const anyoneFree = page.getByRole('link', { name: 'Anyone Free?', exact: true });
+  // One column below 1024px; above it, both are beside the list.
+  await page.setViewportSize({ width: 1023, height: 720 });
+  await expect(page.getByText('Send a Quick Invite')).toHaveCount(0);
   expect((await boundingBox(region('Later'))).y).toBeLessThan((await boundingBox(anyoneFree)).y);
+  expect((await boundingBox(anyoneFree)).y).toBeLessThan((await boundingBox(reminder)).y);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(page.getByText('Send a Quick Invite')).toBeVisible();
+  expect((await boundingBox(region('Later'))).x).toBeLessThan((await boundingBox(anyoneFree)).x);
   expect((await boundingBox(anyoneFree)).y).toBeLessThan((await boundingBox(reminder)).y);
 
   const filters = page.getByRole('group', { name: 'Filter meetups' });
@@ -7712,7 +7719,18 @@ app('Crew says when nobody is free to call and offers Anyone Free?', async ({ ap
   await expect(main.getByRole('status')).toHaveText('');
   await expect(main.getByRole('listitem')).toHaveCount(0);
   await expect(main.getByRole('link', { name: 'Anyone Free?', exact: true })).toHaveAttribute('href', '/meetups/anyone-free/new');
+  // The gap from the search and filters to whatever comes next.
+  const gapTo = (next: Locator) => next.evaluate(node => Math.round(node.getBoundingClientRect().top -
+    Math.max(...['.crew-search', '.crew-filters'].map(part => document.querySelector(part)!.getBoundingClientRect().bottom))));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  expect(await gapTo(main.getByText('Nobody is free to call right now.', { exact: true }))).toBe(16);
+  await main.getByRole('searchbox', { name: 'Search the Crew' }).fill('zed');
   await main.getByRole('button', { name: 'Everyone · 1', exact: true }).click();
+  await expect(main.locator('.empty-state')).toHaveText('No members match “zed”.');
+  expect(await gapTo(main.locator('.empty-state'))).toBe(16);
+  await main.getByRole('searchbox', { name: 'Search the Crew' }).fill('');
+  await expect(main.getByRole('listitem')).toHaveCount(1);
+  expect(await gapTo(main.getByRole('heading', { name: 'Everyone', exact: true }))).toBe(20);
   await expect(main.getByRole('listitem')).toHaveText([/You/]);
   await expect(main.getByRole('heading', { name: 'Free to Call Now' })).toHaveCount(0);
   await expect(main.getByRole('link', { name: 'Anyone Free?', exact: true })).toHaveCount(0);
@@ -8076,8 +8094,9 @@ app('the Crew search text clears its icon on wider screens', async ({ app, page 
   await page.goto(`${app.origin}/crew`);
   await signIn(page, username);
   const search = page.getByRole('searchbox', { name: 'Search the Crew' });
-  for (const width of [768, 1440]) {
+  for (const [width, text] of [[768, 16], [1440, 16], [1440, 32]] as const) {
     await page.setViewportSize({ width, height: 900 });
+    await page.evaluate(size => { document.documentElement.style.fontSize = `${size}px`; }, text);
     const gap = await search.evaluate(input => {
       const icon = input.parentElement!.querySelector('svg')!.getBoundingClientRect();
       const text = input.getBoundingClientRect().left + parseFloat(getComputedStyle(input).paddingLeft) * input.currentCSSZoom;
@@ -8085,6 +8104,94 @@ app('the Crew search text clears its icon on wider screens', async ({ app, page 
     });
     expect(gap).toBeGreaterThanOrEqual(8);
   }
+});
+
+app('Crew shows members in columns on a wide screen, in reading order, and a refresh moves none in use', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.clock.install();
+  const names = ['Alex Rivera', 'Avery Reed', 'Cameron Diaz', 'Casey Nguyen', 'Dana Hart', 'Devon Ellis', 'Drew Patel',
+    'Jamie Cruz', 'Jordan Lee', 'Morgan Bell', 'Priya Shah', 'Quinn Baker'];
+  let free = new Set(['Jordan Lee', 'Priya Shah', 'Casey Nguyen']);
+  await page.route(`${origin}/api/crew`, route => route.fulfill({ json: names.map((displayName, index) => ({
+    id: 1000 + index, displayName, photoUrl: null, phone: index % 2 ? '+14155550106' : null, email: null,
+    availableToChat: free.has(displayName), blocked: false, blockedByMe: false,
+  })) }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${origin}/crew`);
+  const main = page.getByRole('main');
+  const everyone = main.getByRole('list', { name: 'Everyone' });
+  const freeList = main.getByRole('list', { name: 'Free to Call Now' });
+  await expect(everyone.getByRole('listitem')).toHaveCount(9);
+  await page.waitForLoadState('networkidle');
+
+  const columns = (list: Locator) => list.evaluate(node => {
+    const cells = [...node.children].map(cell => cell.getBoundingClientRect());
+    // Rows read left to right, then down.
+    const inOrder = cells.every((cell, index) => !index || cell.top > cells[index - 1]!.top + 1 ||
+      Math.abs(cell.top - cells[index - 1]!.top) < 1 && cell.left > cells[index - 1]!.left);
+    const widths = cells.map(cell => cell.width);
+    return { count: new Set(cells.map(cell => Math.round(cell.left))).size, inOrder, equal: Math.max(...widths) - Math.min(...widths) < 1.5 };
+  });
+  const search = main.getByRole('searchbox', { name: 'Search the Crew' });
+  const filters = main.getByRole('group', { name: 'Show' });
+  for (const [width, text, all, calls] of [[1440, 16, 3, 3], [1024, 16, 2, 2], [768, 16, 1, 1], [1440, 32, 1, 1], [1024, 32, 1, 1]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate(size => { document.documentElement.style.fontSize = `${size}px`; }, text);
+    expect(await columns(everyone), `Everyone at ${width}px with ${text}px text`).toEqual({ count: all, inOrder: true, equal: true });
+    expect(await columns(freeList), `Free at ${width}px with ${text}px text`).toEqual({ count: calls, inOrder: true, equal: true });
+    const [searchBox, filterBox] = [await boundingBox(search), await boundingBox(filters)];
+    const beside = filterBox.x > searchBox.x + searchBox.width && Math.abs(filterBox.y + filterBox.height / 2 - searchBox.y - searchBox.height / 2) < 2;
+    if (text === 16) expect(beside).toBe(width >= 1024);
+    if (!beside) expect(filterBox.y).toBeGreaterThanOrEqual(searchBox.y + searchBox.height);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  const row = everyone.getByRole('listitem').nth(1);
+  await everyone.getByRole('listitem').first().getByRole('link').first().focus();
+  for (const [index, name] of ['Alex Rivera', 'Avery Reed', 'Cameron Diaz', 'Dana Hart'].entries()) {
+    if (index) await page.keyboard.press('Tab');
+    await expect(everyone.getByRole('link', { name, exact: true })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(everyone.getByRole('link', { name: `Message ${name}` })).toBeFocused();
+  }
+
+  // Every member changes group, except while a row in the second column has focus or is being pressed.
+  async function refresh(next: string[]) {
+    free = new Set(next);
+    const loaded = page.waitForResponse(`${origin}/api/crew`);
+    await page.clock.fastForward(30_000);
+    await loaded;
+    await expect(main.getByRole('button', { name: `Free to Call ${next.length}`, exact: true })).toBeVisible();
+  }
+  const message = row.getByRole('link', { name: 'Message Avery Reed' });
+  await message.focus();
+  const before = await boundingBox(message);
+  await refresh(['Avery Reed', 'Cameron Diaz']);
+  await expect(message).toBeFocused();
+  expect(await boundingBox(message)).toEqual(before);
+  await message.blur();
+  await expect(freeList.getByRole('listitem')).toHaveText([/Avery Reed/, /Cameron Diaz/]);
+  const pressed = everyone.getByRole('listitem').filter({ hasText: 'Casey Nguyen' });
+  await pressed.hover({ position: { x: 100, y: 20 } });
+  const pressedAt = await boundingBox(pressed);
+  await page.mouse.down();
+  await refresh(['Casey Nguyen']);
+  expect(await boundingBox(pressed)).toEqual(pressedAt);
+  await page.mouse.move(5, 5);
+  await page.mouse.up();
+  // The press also gave the row focus, which holds it until focus leaves.
+  await pressed.getByRole('link', { name: 'Casey Nguyen', exact: true }).blur();
+  await page.clock.fastForward(1000);
+  await expect(freeList.getByRole('listitem')).toHaveText([/Casey Nguyen/]);
+
+  // Home lists the same rows one under another.
+  await refresh(['Jordan Lee', 'Priya Shah', 'Casey Nguyen']);
+  await page.goto(origin);
+  await expect(freeList.getByRole('listitem')).toHaveCount(3);
+  expect(await columns(freeList)).toEqual({ count: 1, inOrder: true, equal: true });
 });
 
 app('mobile Crew rows fit a long name and call button without hinting at hidden contacts', async ({ app, page, appBrowser: browser }) => {
@@ -13958,8 +14065,10 @@ app('installation reminder offers Android steps on Meetups', async ({ app, page 
   expect(metrics.top).toBeGreaterThan(24);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const intro = await boundingBox(page.getByRole('region', { name: 'No Upcoming Meetups' }));
-  expect((await boundingBox(tip)).y - (intro.y + intro.height)).toBeGreaterThanOrEqual(20);
+  expect((await boundingBox(tip)).x - (intro.x + intro.width)).toBeGreaterThanOrEqual(20);
   await page.setViewportSize({ width: 390, height: 844 });
+  const introBelow = await boundingBox(page.getByRole('region', { name: 'No Upcoming Meetups' }));
+  expect((await boundingBox(tip)).y - (introBelow.y + introBelow.height)).toBeGreaterThanOrEqual(20);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(parseFloat(await tip.evaluate(node => getComputedStyle(node).paddingTop))).toBe(8);
   const show = tip.getByRole('button', { name: 'You can install Virtue Crew on your device.' });
@@ -13968,6 +14077,12 @@ app('installation reminder offers Android steps on Meetups', async ({ app, page 
   const dialog = page.getByRole('dialog', { name: 'Install Virtue Crew' });
   await expect(dialog.getByText(/Install and create shortcut/)).toBeVisible();
   await expect(dialog.getByText('three-dot menu (⋮)')).toBeVisible();
+  // Turning a tablet moves the reminder beside the list without closing its dialog.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(page.getByText('Send a Quick Invite')).toBeVisible();
+  await expect(dialog.getByText(/Install and create shortcut/)).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByText('Send a Quick Invite')).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(show).toBeFocused();
   await show.click();
@@ -14120,7 +14235,7 @@ app('chat form dialog follows the visible viewport while the keyboard is open', 
   await expect(note).toHaveValue('');
 });
 
-app('Plan a Meetup sits beside the Meetups heading and Anyone Free sits under the list', async ({ app, page }) => {
+app('Plan a Meetup sits beside the Meetups heading, and Anyone Free sits beside the list on a wide screen and under it below', async ({ app, page }) => {
   await expect(await page.request.post(`${app.origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await page.goto(`${app.origin}/meetups`);
   const heading = page.getByRole('heading', { name: 'Meetups', exact: true });
@@ -14128,11 +14243,13 @@ app('Plan a Meetup sits beside the Meetups heading and Anyone Free sits under th
   const organize = page.getByRole('region', { name: 'Meetup actions' }).getByRole('link', { name: 'Plan a Meetup', exact: true });
   const quickInvite = page.getByRole('link', { name: 'Anyone Free?', exact: true });
   const list = page.getByRole('region', { name: 'No Upcoming Meetups' });
-  await expect(quickInvite).toHaveAccessibleDescription('Ask the crew who’s around today.');
+  await expect(list).toBeVisible();
 
-  for (const width of [1280, 728, 390, 320]) {
+  for (const width of [1280, 1024, 1023, 728, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     await expect(summary).toBeVisible();
+    await expect(quickInvite).toHaveAccessibleDescription('Ask the crew who’s around today.');
+    await expect(quickInvite.getByText('Send a Quick Invite')).toBeVisible({ visible: width >= 1024 });
     const title = await boundingBox(heading);
     const plan = await boundingBox(organize);
     const free = await boundingBox(quickInvite);
@@ -14141,11 +14258,111 @@ app('Plan a Meetup sits beside the Meetups heading and Anyone Free sits under th
     expect(plan.x + plan.width).toBeLessThanOrEqual(width);
     if (width >= 390) expect(plan.y).toBeLessThan(title.y + title.height);
     else expect(plan.y).toBeGreaterThan(title.y + title.height);
-    expect(free.y).toBeGreaterThan(empty.y + empty.height);
-    expect(free.width).toBeCloseTo(empty.width);
+    if (width >= 1024) {
+      expect(free.y).toBeCloseTo(empty.y);
+      expect(free.x).toBeGreaterThan(empty.x + empty.width);
+      expect(free.width).toBeLessThan(empty.width);
+    } else {
+      expect(free.y).toBeGreaterThan(empty.y + empty.height);
+      expect(free.width).toBeCloseTo(empty.width);
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
   await expect(summary).toHaveText('Plan something ahead, or see who’s free today.');
+});
+
+app('a wide screen keeps Anyone Free, unread Crew Chat, and reminders in view beside a long meetups list', async ({ app, page, context, appBrowser }) => {
+  const { origin } = app;
+  await page.addInitScript(() => { Math.random = () => .99; });
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await using peer = await appBrowser.newContext();
+  await createViewer(context, peer, origin, 'side-column-peer', 'Jordan Lee');
+  await expect(await peer.request.post(`${origin}/api/chat/crew/messages`, {
+    data: { body: 'Anyone up for a walk?', clientId: 'side-column-unread' },
+  })).toBeOK();
+  const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString();
+  await page.route(/\/api\/meetups(?:\?series=\d+)?$/, route => route.fulfill({ json: Array.from({ length: 30 }, (_, index) => ({
+    id: index + 1, title: `Meetup ${index + 1}`, organizerId: 9999, organizerName: 'Jordan', meetupType: 'inPerson', hasVideoCall: false,
+    startDate: day(index - 1).slice(0, 10), endDate: day(index - 1).slice(0, 10), planningTimeZone: 'UTC', durationMinutes: 60,
+    confirmedStart: day(index - 1), proposedStart: null, proposalVersion: 1, rsvp: null, proposalFitsSchedule: null,
+    meetingSpot: null, meetingAddress: null, ...(route.request().url().includes('series') && { seriesId: 1, seriesOrdinal: index }),
+  })) }));
+  await page.route(/\/api\/meetups\/series\/1\/dates$/, route => route.fulfill({ json: [] }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${origin}/meetups`);
+  await page.waitForLoadState('networkidle');
+
+  const main = page.getByRole('main');
+  const parts = {
+    list: main.getByRole('region', { name: 'Later', exact: true }),
+    free: main.getByRole('link', { name: 'Anyone Free?', exact: true }),
+    chat: main.getByRole('region', { name: 'Crew Chat', exact: true }),
+    history: main.getByRole('region', { name: 'Meetup History' }),
+    reminder: main.getByRole('region', { name: 'Add a sober date' }),
+  };
+  await expect(parts.chat.getByRole('link', { name: '1 unread message' })).toHaveAttribute('href', '/chat');
+  await expect(parts.reminder).toBeVisible();
+  await checkMeetupReminder(parts.reminder, parts.reminder.getByRole('button', { name: 'Dismiss sober date reminder' }), parts.reminder.locator('p'));
+  // Measures every part in one go, so a scroll cannot fall between them.
+  async function measure() {
+    const [list, free, chat, history, reminder] = await Promise.all(Object.values(parts).map(async part => (await part.elementHandle())!));
+    return page.evaluate(nodes => {
+      const [list, free, chat, history, reminder] = nodes.map(node => {
+        const { left, right, top, bottom, width } = node!.getBoundingClientRect();
+        return { left, right, top, bottom, width };
+      });
+      const { left, right } = document.querySelector('main .subnav')!.getBoundingClientRect();
+      return { list, free, chat, history, reminder, page: { left, right, width: right - left },
+        fits: document.documentElement.scrollWidth <= innerWidth };
+    }, [list, free, chat, history, reminder] as const);
+  }
+  for (const [width, text] of [[1440, 16], [1440, 32], [1280, 16], [1280, 32], [1024, 16], [1024, 32]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate(size => { document.documentElement.style.fontSize = `${size}px`; scrollTo(0, 0); }, text);
+    const at = await measure();
+    expect(at.fits).toBe(true);
+    for (const part of [at.free, at.chat, at.reminder]) {
+      expect(part.left).toBeGreaterThan(at.list.right);
+      expect(part.right).toBeCloseTo(at.page.right, 0);
+    }
+    expect(at.history.right).toBeCloseTo(at.list.right, 0);
+    expect(at.chat.top).toBeGreaterThan(at.free.bottom);
+    expect(at.reminder.top).toBeGreaterThan(at.chat.bottom);
+    if (text === 16) expect(at.free.width).toBeCloseTo(336, 0);
+    expect(at.list.width, `the list at ${width}px with ${text}px text`).toBeGreaterThanOrEqual(at.free.width - 1);
+    // All of the link, not only its words, stays clear of the heading and inside the card, beside it or under it.
+    const card = await parts.chat.evaluate(card => {
+      const [link, title, box] = [card.querySelector('a')!, card.querySelector('h2')!, card].map(part => part.getBoundingClientRect());
+      return { beside: link!.left >= title!.right, under: link!.top >= title!.bottom, target: link!.height >= 44,
+        inside: link!.top >= box!.top && link!.bottom <= box!.bottom && link!.right <= box!.right, height: Math.round(box!.height) };
+    });
+    expect(card, `Crew Chat at ${width}px with ${text}px text`)
+      .toEqual({ beside: text === 16, under: text === 32, target: true, inside: true, height: text === 16 ? 50 : expect.any(Number) });
+  }
+
+  await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await parts.history.scrollIntoViewIfNeeded();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(200);
+  for (const part of [parts.free, parts.chat, parts.reminder]) await expect(part).toBeInViewport({ ratio: 1 });
+
+  // Below 1024px the same parts keep their order in the one column.
+  await page.setViewportSize({ width: 1023, height: 900 });
+  await expect(parts.free.getByText('Send a Quick Invite')).toHaveCount(0);
+  const narrow = await measure();
+  for (const [above, below] of [['list', 'free'], ['free', 'chat'], ['chat', 'history'], ['history', 'reminder']] as const) {
+    expect(narrow[below].top, `${below} is under ${above}`).toBeGreaterThanOrEqual(narrow[above].bottom);
+  }
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${origin}/meetups?series=1`);
+  await page.waitForLoadState('networkidle');
+  const dates = main.getByRole('region', { name: 'Upcoming Dates' });
+  await expect(dates).toBeVisible();
+  await expect(parts.reminder).toBeVisible();
+  await expect(parts.chat).toHaveCount(0);
+  const [dateList, seriesFree] = [await boundingBox(dates), await boundingBox(parts.free)];
+  expect(seriesFree.x).toBeGreaterThan(dateList.x + dateList.width);
 });
 
 async function expectQuickInviteCalendar(card: Locator, { title, location, url, startsAt }: {

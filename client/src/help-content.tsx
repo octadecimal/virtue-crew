@@ -85,7 +85,7 @@ export const topics: { id: string; title: string; questions: [id: string, questi
         see whether each time fits your schedule and answer Yes, Maybe, or No from the list.
       </>],
       ['anyone-free', 'What is Anyone Free?', <>
-        Choose <strong>Anyone Free?</strong> on <HelpLink to="/">Home</HelpLink> or <HelpLink to="/meetups/anyone-free/new">Anyone Free?</HelpLink> under the list in Meetups
+        Choose <strong>Anyone Free?</strong> on <HelpLink to="/">Home</HelpLink> or <HelpLink to="/meetups/anyone-free/new">Anyone Free?</HelpLink> in Meetups, under the list or beside it on a wide screen,
         to invite the crew to get together in the next 24 hours. In-person invites can include a location name, an address, or both.
         Choose a time and select <strong>Post invitation</strong>. See <HelpLink to="/help#interested-invite">how to respond to a quick invite</HelpLink>.
       </>],
