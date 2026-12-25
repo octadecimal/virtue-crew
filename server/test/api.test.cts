@@ -15,6 +15,7 @@ const { proposalScheduleFits }: typeof import('../src/availability.js') = requir
 const { ChatNotices }: typeof import('../src/chat.js') = require('../dist/chat.js');
 const { Accounts }: typeof import('../src/auth.js') = require('../dist/auth.js');
 const { hashPassword, newToken, tokenHash, verifyPassword }: typeof import('../src/credentials.js') = require('../dist/credentials.js');
+const { chatPosts }: typeof import('../src/daily-content.js') = require('../dist/daily-content.js');
 const { Database, openDatabase }: typeof import('../src/database.js') = require('../dist/database.js');
 const { databaseScenarios, removeSeededData }: typeof import('../src/database-scenarios.js') = require('../dist/database-scenarios.js');
 const { createApp }: typeof import('../src/main.js') = require('../dist/main.js');
@@ -409,21 +410,29 @@ const operatorCredentials = { username: 'dylanh', password: 'test' };
 const peerPassword = 'peer-test-password';
 const termsVersion = '2026-12-04';
 const attendanceHeaders = { 'X-Chat-Attendance': '1' };
+// Tests in this file run one at a time, so a test may switch the shared post settings and restore them.
+function setChatPosts(t: TestContext, posts: Partial<typeof chatPosts>) {
+  const saved = { ...chatPosts };
+  Object.assign(chatPosts, posts);
+  t.after(() => { Object.assign(chatPosts, saved); });
+}
 
-test('daily tip timer reaches the first 08:00 wall minute after an off-minute startup', async t => {
+test('daily tip timer reaches the first 07:00 wall minute after an off-minute startup', async t => {
+  setChatPosts(t, { dailyTip: true, afternoonRoundup: true });
   const db = await openDatabase(':memory:');
   const notices = new ChatNotices(new Accounts(db), db);
   t.after(async () => { notices.onModuleDestroy(); await db.onApplicationShutdown(); });
-  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2026-03-08T14:59:59Z') });
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2026-03-08T13:59:59Z') });
   await notices.onApplicationBootstrap();
   assert.deepEqual(await db.run(sql => sql.query('SELECT * FROM chat_daily_tips')), []);
   t.mock.timers.tick(1000);
   assert.deepEqual(await db.run(sql => sql.query('SELECT tip_date, created_at FROM chat_daily_tips')), [
-    { tip_date: '2026-03-08', created_at: Date.parse('2026-03-08T15:00:00Z') },
+    { tip_date: '2026-03-08', created_at: Date.parse('2026-03-08T14:00:00Z') },
   ]);
 });
 
-test('daily tips publish only at 08:00 Pacific, stay quiet and Crew-only, and support replies', async t => {
+test('daily tips publish only at 07:00 Pacific, stay quiet and Crew-only, and support replies', async t => {
+  setChatPosts(t, { dailyTip: true, afternoonRoundup: true });
   const { call, admin, path } = await fixture(t, { pausePush: true, operator: true });
   const peer = (await register(call, await invite(call, admin), 'tip-reader')).cookie;
   const peerId = (await call('/me', { cookie: peer })).data.id;
@@ -438,23 +447,23 @@ test('daily tips publish only at 08:00 Pacific, stay quiet and Crew-only, and su
   const tips = async () => (await call(crew, { cookie: peer, headers })).data.filter(row => row.kind === 'daily-tip');
   const before = (await call('/chat/threads', { cookie: peer })).data;
   const jobs = await pushJobs();
-  await post('2026-03-07T15:59:59.999Z');
-  await post('2026-03-06T16:01:00Z');
+  await post('2026-03-07T14:59:59.999Z');
+  await post('2026-03-06T15:01:00Z');
   assert.deepEqual(await tips(), []);
   const observer = chatSocket(t, call, peer, { Origin: call.origin });
   const ready = socketOnce(observer, 'connect', { signal: AbortSignal.timeout(3000) });
   observer.connect();
   await ready;
   const changed = socketOnce(observer, 'chat:changed', { signal: AbortSignal.timeout(3000) });
-  await Promise.all([post('2026-03-07T16:00:00Z'), post('2026-03-07T16:00:01Z')]);
+  await Promise.all([post('2026-03-07T15:00:00Z'), post('2026-03-07T15:00:01Z')]);
   assert.deepEqual(await changed, []); // Refresh only: no incoming-post sound or notification metadata.
-  await post('2026-03-07T16:00:59.999Z');
+  await post('2026-03-07T15:00:59.999Z');
   const reopened = await openDatabase(path);
-  try { await new ChatNotices(new Accounts(reopened), reopened).postDailyTip(Date.parse('2026-03-07T16:00:30Z')); }
+  try { await new ChatNotices(new Accounts(reopened), reopened).postDailyTip(Date.parse('2026-03-07T15:00:30Z')); }
   finally { await reopened.onApplicationShutdown(); }
   const [tip] = await tips();
   assert.ok(tip);
-  assert.deepEqual(tip, { kind: 'daily-tip', id: tip.id, createdAt: Date.parse('2026-03-07T16:00:00Z'), tipDate: '2026-03-07' });
+  assert.deepEqual(tip, { kind: 'daily-tip', id: tip.id, createdAt: Date.parse('2026-03-07T15:00:00Z'), tipDate: '2026-03-07' });
   assert.equal((await tips()).length, 1);
   assert.deepEqual((await call('/chat/threads', { cookie: peer })).data, before);
   assert.deepEqual(await pushJobs(), jobs);
@@ -472,15 +481,16 @@ test('daily tips publish only at 08:00 Pacific, stay quiet and Crew-only, and su
   assert.deepEqual((await call(`${crew}?after=${tip.id}`, { cookie: peer, headers })).data, [reply.data]);
   assert.deepEqual((await call('/chat/crew/read', { cookie: peer, headers })).data, { firstUnreadId: reply.data.id, hasOlder: true });
   assert.deepEqual((await call('/chat/crew/read', { cookie: peer })).data, { firstUnreadId: reply.data.id, hasOlder: false });
-  await post('2026-03-08T15:00:00Z'); // Spring DST, Sunday.
-  await post('2026-03-09T15:01:00Z'); // Missed day is never backfilled.
-  await post('2026-11-01T16:00:00Z'); // Fall DST, Sunday.
+  await post('2026-03-08T14:00:00Z'); // Spring DST, Sunday.
+  await post('2026-03-09T14:01:00Z'); // Missed day is never backfilled.
+  await post('2026-11-01T15:00:00Z'); // Fall DST, Sunday.
   assert.deepEqual((await tips()).map(row => row.tipDate), ['2026-03-07', '2026-03-08', '2026-11-01']);
 });
 
 test('daily roundups follow the Pacific schedule and return empty groups for creation prompts', async t => {
+  setChatPosts(t, { dailyTip: true, afternoonRoundup: true });
   const at = (value: string) => Date.parse(value);
-  t.mock.timers.enable({ apis: ['Date'], now: at('2027-03-13T15:59:00Z') });
+  t.mock.timers.enable({ apis: ['Date'], now: at('2027-03-13T14:59:00Z') });
   const { call, admin, path } = await fixture(t, { pausePush: true });
   const morningOnly = { 'X-Chat-Daily-Roundups': '1' };
   const headers = { ...morningOnly, 'X-Chat-Afternoon-Roundups': '1' };
@@ -498,16 +508,16 @@ test('daily roundups follow the Pacific schedule and return empty groups for cre
     finally { notices.onModuleDestroy(); await db.onApplicationShutdown(); }
   };
   assert.deepEqual(await rows(), []);
-  await tick('2027-03-13T16:00:00Z');
+  await tick('2027-03-13T15:00:00Z');
   const [empty] = await rows();
   assert.ok(empty);
   assert.deepEqual(empty, {
-    kind: 'daily-roundup', id: empty.id, createdAt: at('2027-03-13T16:00:00Z'), date: '2027-03-13',
+    kind: 'daily-roundup', id: empty.id, createdAt: at('2027-03-13T15:00:00Z'), date: '2027-03-13',
     snapshot: true, today: true, timed: [], idea: null, refreshAt: at('2027-03-14T08:00:00Z'),
   });
   const idea = await call('/activity-ideas', { method: 'POST', cookie: admin, body: { title: 'Board games' } });
   assert.equal(idea.status, 201);
-  await tick('2027-03-13T16:01:00Z');
+  await tick('2027-03-13T15:01:00Z');
   await tick('2027-03-13T23:59:59Z');
   assert.deepEqual(await rows(), [empty]);
   await tick('2027-03-14T00:00:00Z');
@@ -520,20 +530,20 @@ test('daily roundups follow the Pacific schedule and return empty groups for cre
     idea: { id: idea.data.id, title: 'Board games', interestCount: 0, needsOrganizer: true },
     refreshAt: at('2027-03-14T08:00:00Z'),
   });
-  await tick('2027-03-14T14:59:59Z');
+  await tick('2027-03-14T13:59:59Z');
   const old = { ...empty, today: false, refreshAt: null };
   const oldAfternoon = { ...firstAfternoon, today: false, refreshAt: null };
   assert.deepEqual(await rows(), [old, oldAfternoon]);
   const optedIn = { ...headers, 'X-Chat-Daily-Tips': '1' };
-  await tick('2027-03-14T15:00:00Z');
+  await tick('2027-03-14T14:00:00Z');
   const scheduled = (await call(crew, { cookie: admin, headers: optedIn })).data.slice(-2);
   assert.deepEqual(scheduled.map(row => row.kind), ['daily-tip', 'daily-roundup']);
   assert.equal(scheduled[1].id, scheduled[0].id + 1);
-  await tick('2027-03-14T15:00:59Z');
+  await tick('2027-03-14T14:00:59Z');
   const [, , roundup] = await rows();
-  assert.ok(roundup, 'Expected the 08:00 Pacific roundup in opted-in Crew history');
+  assert.ok(roundup, 'Expected the 07:00 Pacific roundup in opted-in Crew history');
   assert.deepEqual(await rows(), [old, oldAfternoon, {
-    kind: 'daily-roundup', id: roundup.id, createdAt: at('2027-03-14T15:00:00Z'), date: '2027-03-14',
+    kind: 'daily-roundup', id: roundup.id, createdAt: at('2027-03-14T14:00:00Z'), date: '2027-03-14',
     snapshot: true, today: true, timed: [], idea: { id: idea.data.id, title: 'Board games', interestCount: 0, needsOrganizer: true },
     refreshAt: at('2027-03-15T07:00:00Z'),
   }]);
@@ -573,13 +583,54 @@ test('daily roundups follow the Pacific schedule and return empty groups for cre
   assert.deepEqual((await call('/chat/announcements/messages', { cookie: admin, headers })).data, []);
   const alternate = await call('/activity-ideas', { method: 'POST', cookie: admin, body: { title: 'Make pottery' } });
   assert.equal(alternate.status, 201);
-  await tick('2027-03-15T15:00:00Z');
-  await tick('2027-03-16T15:00:00Z');
+  await tick('2027-03-15T14:00:00Z');
+  await tick('2027-03-16T14:00:00Z');
   assert.deepEqual((await rows()).slice(-2).map(row => row.idea?.id), [idea.data.id, alternate.data.id]);
 });
 
+test('by default the 07:00 Pacific roundup is the only daily post and carries the tip', async t => {
+  setChatPosts(t, {});
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-03-14T13:59:00Z') });
+  const { call, admin, path } = await fixture(t, { pausePush: true });
+  const headers = { 'X-Chat-Daily-Tips': '1', 'X-Chat-Daily-Roundups': '1', 'X-Chat-Afternoon-Roundups': '1' };
+  const history = async () => (await call('/chat/crew/messages', { cookie: admin, headers })).data as { id: number; kind: string; tip?: true; edition?: string }[];
+  const tick = async (value: string) => {
+    t.mock.timers.setTime(Date.parse(value));
+    await call.chatNotices.postDailyTip(Date.parse(value));
+    await call.chatNotices.postDailyRoundup(Date.parse(value));
+  };
+  for (const hour of ['2027-03-14T14:59:00Z', '2027-03-14T15:00:00Z', '2027-03-14T23:00:00Z']) await tick(hour);
+  assert.deepEqual(await history(), []); // 06:59, 08:00 and 16:00 Pacific.
+  await tick('2027-03-14T14:00:00Z');
+  const [roundup, ...rest] = await history();
+  assert.deepEqual(rest, []);
+  assert.ok(roundup);
+  assert.equal(roundup.kind, 'daily-roundup');
+  assert.equal(roundup.tip, true);
+  assert.equal(roundup.edition, undefined);
+  Object.assign(chatPosts, { dailyTip: true });
+  await tick('2027-03-15T14:00:00Z');
+  assert.deepEqual((await history()).map(row => [row.kind, row.tip]), [['daily-roundup', true], ['daily-tip', undefined], ['daily-roundup', undefined]]);
+  const db = await openDatabase(path);
+  try {
+    await db.run(sql => sql.query("UPDATE chat_daily_roundups SET snapshot = json_remove(snapshot, '$.tip') WHERE id = ?", [roundup.id]));
+  } finally {
+    await db.onApplicationShutdown();
+  }
+  assert.equal((await history())[0]?.tip, undefined); // Roundups stored before the tip moved never show one.
+  Object.assign(chatPosts, { afternoonRoundup: true });
+  await tick('2027-03-15T23:00:00Z');
+  const evening = (await history()).at(-1);
+  assert.ok(evening);
+  assert.equal(evening.edition, 'afternoon');
+  assert.equal(evening.tip, undefined);
+  Object.assign(chatPosts, { dailyTip: false, afternoonRoundup: false });
+  assert.deepEqual((await history()).map(row => row.kind), ['daily-roundup', 'daily-tip', 'daily-roundup', 'daily-roundup']);
+});
+
 test('each daily roundup preserves its own meetup and idea details after publication', async t => {
-  const now = Date.parse('2027-03-14T15:00:00Z');
+  setChatPosts(t, { afternoonRoundup: true });
+  const now = Date.parse('2027-03-14T14:00:00Z');
   const start = Date.parse('2027-03-15T01:00:00Z');
   t.mock.timers.enable({ apis: ['Date'], now: now - 1000 });
   const { call, admin, path } = await fixture(t, { pausePush: true });
@@ -685,7 +736,7 @@ test('legacy daily roundup markers retain their live meetup behavior', async t =
 });
 
 test('daily roundup includes the current materialized recurring proposal', async t => {
-  const now = Date.parse('2027-03-14T15:00:00Z');
+  const now = Date.parse('2027-03-14T14:00:00Z');
   t.mock.timers.enable({ apis: ['Date'], now: now - 1000 });
   const { call, admin } = await fixture(t, { pausePush: true });
   const weekly = await call('/meetups', { method: 'POST', cookie: admin, body: {
@@ -709,7 +760,7 @@ test('daily roundup includes the current materialized recurring proposal', async
 });
 
 test('daily roundup caps timed entries after viewer filtering and preserves quiet cursor markers', async t => {
-  const now = Date.parse('2027-03-14T15:00:00Z');
+  const now = Date.parse('2027-03-14T14:00:00Z');
   t.mock.timers.enable({ apis: ['Date'], now: now - 1000 });
   const { call, admin, path } = await fixture(t, { pausePush: true });
   const peer = required((await register(call, await invite(call, admin), 'roundup-peer')).cookie);
@@ -832,7 +883,7 @@ test('daily roundup caps timed entries after viewer filtering and preserves quie
 });
 
 test('daily roundup captures next three Pacific days in upcoming, enforces filters, and stays backward compatible', async t => {
-  const springNow = Date.parse('2027-03-13T16:00:00Z'); // 08:00 PST on 2027-03-13 (day before Spring Forward)
+  const springNow = Date.parse('2027-03-13T15:00:00Z'); // 07:00 PST on 2027-03-13 (day before Spring Forward)
   const springEnd = Date.parse('2027-03-14T08:00:00Z'); // 00:00 PST on 2027-03-14 (Spring Forward day)
   const springDay3Late = Date.parse('2027-03-17T06:59:59Z'); // 23:59:59 PDT on 2027-03-16 (day +3)
   const springDay4Midnight = Date.parse('2027-03-17T07:00:00Z'); // 00:00 PDT on 2027-03-17 (day +4, excluded)
@@ -930,7 +981,7 @@ test('daily roundup captures next three Pacific days in upcoming, enforces filte
     );
 
     // Fall Back DST transition (2027-11-06 -> 2027-11-07 Fall Back, day +4 is 2027-11-10T08:00:00Z)
-    const fallNow = Date.parse('2027-11-06T15:00:00Z'); // 08:00 PDT on 2027-11-06
+    const fallNow = Date.parse('2027-11-06T14:00:00Z'); // 07:00 PDT on 2027-11-06
     const fallEnd = Date.parse('2027-11-07T07:00:00Z'); // 00:00 PDT on 2027-11-07 (Fall Back day)
     const fallDay3Late = Date.parse('2027-11-10T07:59:59Z'); // 23:59:59 PST on 2027-11-09 (day +3)
     const fallDay4Midnight = Date.parse('2027-11-10T08:00:00Z'); // 00:00 PST on 2027-11-10 (day +4, excluded)
@@ -10075,6 +10126,7 @@ test('focused direct-message suppression applies to the selected peer on one sig
 });
 
 test('chat preserves referenced demo members on cleanup and clears messages and announcement state on a scenario reset', async t => {
+  setChatPosts(t, { dailyTip: true });
   const password = 'test';
   const { call, admin, path } = await rootFixture(t, password);
   const loginRoot = () => call('/auth/login', { method: 'POST', body: { username: 'dylanh', password } });
@@ -10113,8 +10165,8 @@ test('chat preserves referenced demo members on cleanup and clears messages and 
   assert.equal((await call('/admin/reports', { cookie: root })).status, 200);
   assert.equal(messageBody((await call(dm, { cookie: root })).data[0]), 'Preserve through cleanup');
   assert.equal(messageBody((await call(crew, { cookie: root })).data[0]), 'Preserve through cleanup');
-  await call.chatNotices.postDailyTip(Date.parse('2026-12-05T16:00:00Z'));
-  await call.chatNotices.postDailyRoundup(Date.parse('2026-12-05T16:00:00Z'));
+  await call.chatNotices.postDailyTip(Date.parse('2026-12-05T15:00:00Z'));
+  await call.chatNotices.postDailyRoundup(Date.parse('2026-12-05T15:00:00Z'));
   assert.ok((await call(crew, { cookie: root, headers: { 'X-Chat-Daily-Tips': '1' } })).data.some(row => row.kind === 'daily-tip'));
 
   const previousDemoScenarios = process.env.DEMO_SCENARIOS;

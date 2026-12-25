@@ -1146,6 +1146,33 @@
     content: ' · ';
   }
 
+  .chat-roundup-tip summary {
+    @apply cursor-pointer;
+    list-style: none;
+  }
+
+  .chat-roundup-tip summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .chat-roundup-tip summary:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .chat-roundup-tip[open] summary svg {
+    @apply rotate-90;
+  }
+
+  .chat-roundup-tip-answer {
+    @apply px-3.5 pb-2.5 pt-0.5 text-sm;
+    color: #b8b5ad;
+    line-height: 1.45;
+  }
+
+  .chat-roundup-tip-answer strong {
+    color: #f4f0e9;
+  }
+
   .chat-roundup-footer {
     @apply mt-0 flex flex-wrap items-center justify-between gap-x-2 border-t px-3.5 pb-2.5 pt-1.5 text-xs;
     border-color: #2e2d28;

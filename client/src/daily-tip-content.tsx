@@ -1,8 +1,10 @@
 import { Link } from 'react-router-dom';
 import { topics } from './help-content';
 
+export const tipEntry = (tip: string) => topics.flatMap(topic => topic.questions).find(([id]) => id === tip);
+
 export function TipContent({ tip, showHelpLink = true }: { tip: string; showHelpLink?: boolean }) {
-  const entry = topics.flatMap(topic => topic.questions).find(([id]) => id === tip);
+  const entry = tipEntry(tip);
   if (!entry) return null;
   const [id, question, answer] = entry;
   return <>

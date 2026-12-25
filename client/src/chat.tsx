@@ -1095,6 +1095,8 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const [roundupRevision, setRoundupRevision] = useState(0);
   const [loadedRoundupRevision, setLoadedRoundupRevision] = useState(0);
   const roundupGeneration = useRef(0);
+  // Refreshing roundups unmounts their rows, so opened tips are remembered here.
+  const [openTips, setOpenTips] = useState<ReadonlySet<number>>(new Set());
   const visibleMessages = useMemo(() => messages?.filter(row => {
     if (row.kind === 'meetup-attendance') return attendanceRevision === loadedAttendanceRevision;
     if (row.kind === 'daily-roundup') return roundupRevision === loadedRoundupRevision
@@ -1778,7 +1780,9 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                         </div>
                       </li>
                     ) : message.kind === 'daily-roundup' ? (
-                      <ChatRoundup roundup={message} rowRef={index === 0 ? oldest : undefined} />
+                      <ChatRoundup roundup={message} rowRef={index === 0 ? oldest : undefined} tipOpen={openTips.has(message.id)}
+                        onTipToggle={open => setOpenTips(tips => tips.has(message.id) === open ? tips
+                          : new Set(open ? [...tips, message.id] : [...tips].filter(id => id !== message.id)))} />
                     ) : message.kind === 'meetup-attendance' ? (
                       <li ref={index === 0 ? oldest : null} className="chat-join-notice">
                         <CalendarCheck size={14} aria-hidden="true" />

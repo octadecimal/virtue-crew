@@ -2888,6 +2888,71 @@ app('daily roundup links empty groups to creation forms and keeps older history 
   await expect(history.getByText('Earlier member joined the crew.')).toBeVisible();
 });
 
+app('daily roundup tip opens in place, stays open across refreshes, and keeps its question in view at the bottom', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const card = (id: number, date: string, extra: object = {}) => ({
+    kind: 'daily-roundup', id, createdAt: Date.parse(`${date}T14:00:00Z`), date, today: false, timed: [], idea: null,
+    refreshAt: null, snapshot: true, ...extra,
+  });
+  const earlier = Array.from({ length: 6 }, (_, index) => card(index + 2, '2027-03-14'));
+  let refreshAt = 0;
+  let refreshed = false;
+  await page.route(url => url.pathname === '/api/chat/crew/messages', async route => {
+    const { searchParams } = new URL(route.request().url());
+    if (searchParams.has('before') || (searchParams.has('after') && searchParams.get('after') !== '0')) return route.fulfill({ json: [] });
+    // Once the clock passes refreshAt the card asks for a refresh, which unmounts the roundups while it loads.
+    refreshAt ||= Date.now() + 6000;
+    refreshed = Date.now() >= refreshAt;
+    if (refreshed) await new Promise(resolve => setTimeout(resolve, 300));
+    return route.fulfill({ json: [...earlier, card(20, '2027-03-15'),
+      card(21, '2027-03-16', { today: true, tip: true, refreshAt: refreshed ? null : refreshAt })] });
+  });
+  await page.goto(`${origin}/chat`);
+
+  const plain = page.getByRole('article', { name: 'Crew roundup for Monday, March 15' });
+  await expect(plain).toBeVisible();
+  await expect(plain.getByRole('heading', { name: 'Daily Tip' })).toHaveCount(0);
+  const tip = page.getByRole('article', { name: 'Crew roundup for Tuesday, March 16' });
+  const history = page.getByRole('log');
+  await expect(tip.getByRole('heading', { name: 'Daily Tip' })).toBeVisible();
+  const row = tip.getByText('How do I install Virtue Crew from my browser?');
+  const details = tip.locator('details');
+  const answer = tip.getByText('On iPhone or iPad, open Virtue Crew in Safari');
+  await expect(details).toHaveJSProperty('open', false);
+  await expect(answer).toBeHidden();
+  expect((await controlSize(tip.locator('summary'))).height).toBeGreaterThanOrEqual(44);
+  await expect(history).toHaveJSProperty('scrollTop', await history.evaluate(node => node.scrollHeight - node.clientHeight));
+
+  // Keyboard first, then the pointer, both leave the row at the bottom of a followed chat.
+  await tip.locator('summary').focus();
+  await page.keyboard.press('Enter');
+  await expect(details).toHaveJSProperty('open', true);
+  await expect(answer).toBeVisible();
+  await expect(tip.locator('.chat-roundup-tip-answer a').first()).toBeVisible();
+  const inView = async () => {
+    const log = await boundingBox(history);
+    const summary = await boundingBox(tip.locator('summary'));
+    expect(summary.y, 'question stays below the top of the history').toBeGreaterThanOrEqual(log.y);
+    expect((await boundingBox(answer)).y, 'the answer starts in view').toBeLessThan(log.y + log.height);
+    expect(summary.y).toBeLessThan((await boundingBox(answer)).y);
+  };
+  await inView();
+  await row.click();
+  await expect(details).toHaveJSProperty('open', false);
+  await row.click();
+  await expect(answer).toBeVisible();
+  await inView();
+
+  // A roundup refresh unmounts the cards while it loads; the tip must come back open.
+  await expect.poll(() => refreshed, { timeout: 10_000 }).toBe(true);
+  await expect(tip).toBeVisible();
+  await expect(details).toHaveJSProperty('open', true);
+  await expect(answer).toBeVisible();
+  await inView();
+});
+
 app('daily roundup shows compact upcoming meetups only on today cards and softens empty-today copy', async ({ app, page }) => {
   const { origin } = app;
   await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
