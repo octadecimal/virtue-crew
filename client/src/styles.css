@@ -1908,7 +1908,8 @@
   @media (min-width: 1024px) {
     .meetup-columns {
       @apply grid items-start gap-7;
-      grid-template-columns: minmax(0, 1fr) min(21rem, 40%);
+      /* 336px at normal text size. Larger text grows it to two fifths, and never past half, so the list keeps its room. */
+      grid-template-columns: minmax(0, 1fr) min(21rem, max(40%, 336px), 50% - 0.875rem);
     }
 
     /* The padding leaves room for focus rings when the column is taller than the window and scrolls. */

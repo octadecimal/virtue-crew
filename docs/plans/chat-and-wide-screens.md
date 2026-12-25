@@ -541,9 +541,11 @@ Rules:
 
 - Use `useMinWidth(px)` and `wideWindow` (1024) from `client/src/media-query.ts` for
   width checks in React. Do not add another `matchMedia` for width.
-- Meetups' side column is `min(21rem, 40%)`. Reminders keep one wrapper at every width,
-  because moving them in the React tree would close their open dialogs. Other parts that
-  hold state and change place at 1024px need the same care.
+- Meetups' side column is 336px at normal text size from 1024px, as in the mockup. With
+  larger text it grows to two fifths of the page, and is never wider than the list.
+- Reminders on Meetups keep one wrapper at every width, because moving them in the React
+  tree would close their open dialogs. Other parts that hold state and change place at
+  1024px need the same care.
 - Crew's wide styles are scoped to `.crew-tools`, `.crew-columns`, and `.crew-table`, so
   Home's rows, which use the same `CrewRow`, keep their look. `column` is passed only on
   the Crew page.

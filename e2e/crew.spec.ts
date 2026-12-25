@@ -14305,7 +14305,7 @@ app('a wide screen keeps Anyone Free, unread Crew Chat, and reminders in view be
         fits: document.documentElement.scrollWidth <= innerWidth };
     }, [list, free, chat, history, reminder] as const);
   }
-  for (const [width, text] of [[1440, 16], [1440, 32], [1024, 16], [1024, 32]] as const) {
+  for (const [width, text] of [[1440, 16], [1440, 32], [1280, 16], [1280, 32], [1024, 16], [1024, 32]] as const) {
     await page.setViewportSize({ width, height: 900 });
     await page.evaluate(size => { document.documentElement.style.fontSize = `${size}px`; scrollTo(0, 0); }, text);
     const at = await measure();
@@ -14317,7 +14317,8 @@ app('a wide screen keeps Anyone Free, unread Crew Chat, and reminders in view be
     expect(at.history.right).toBeCloseTo(at.list.right, 0);
     expect(at.chat.top).toBeGreaterThan(at.free.bottom);
     expect(at.reminder.top).toBeGreaterThan(at.chat.bottom);
-    expect(at.free.width).toBeCloseTo(Math.min(21 * text, at.page.width * .4), 0);
+    if (text === 16) expect(at.free.width).toBeCloseTo(336, 0);
+    expect(at.list.width, `the list at ${width}px with ${text}px text`).toBeGreaterThanOrEqual(at.free.width - 1);
     // The link's words stay clear of the heading and inside the card, on one line or two.
     const [clear, inside] = await parts.chat.evaluate(card => {
       const words = document.createRange();
