@@ -13,3 +13,8 @@ export function joinsPreviousGroup(previous: Row | undefined, row: Row, afterNew
     && row.createdAt - previous.createdAt <= groupWindow
     && new Date(row.createdAt).toDateString() === new Date(previous.createdAt).toDateString();
 }
+
+/** Whether a message is the last of its group, so the next row starts a new one. */
+export function endsGroup(row: Row, next: Row | undefined, beforeNewMessagesLine: boolean) {
+  return next === undefined || !joinsPreviousGroup(row, next, beforeNewMessagesLine);
+}

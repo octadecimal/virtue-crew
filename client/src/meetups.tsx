@@ -1585,12 +1585,14 @@ export function RsvpTotals({ title, tally }: { title: string; tally: RsvpCounts 
   </div>;
 }
 
-export function RsvpControls({ meetup, resource: { refresh, refreshing, error }, viewerId, inlineReply, compact = Boolean(inlineReply), quiet, pending, onSaved, tally, onMaterialized, onReply }: {
+export function RsvpControls({ meetup, resource: { refresh, refreshing, error }, viewerId, inlineReply, compact = Boolean(inlineReply), quiet, showLabels, pending, onSaved, tally, onMaterialized, onReply }: {
   meetup: MeetupSummary | ProjectedMeetup; resource: MeetupResource; viewerId: number; inlineReply?: InlineReply; compact?: boolean;
   pending?: State<boolean | undefined>; onSaved?: (answer: Rsvp | null) => void; tally?: RsvpCounts;
   onMaterialized?: (meetupId: number, answer: Rsvp) => void; onReply?: () => void;
   // Leaves the reply line unannounced, where background refreshes must not be read out.
   quiet?: boolean;
+  // Draws the labels in a compact reply too.
+  showLabels?: boolean;
 }) {
   const { api, member, showSaveSuccess } = useOutletContext<AppContext>();
   const action = useAction(inlineReply?.state);
@@ -1653,6 +1655,7 @@ export function RsvpControls({ meetup, resource: { refresh, refreshing, error },
         aria-description={counts ? `${counts[answer]} RSVPs` : undefined}
         aria-disabled={blocked} pending={action.pending && pendingReply === answer} onClick={() => respond(answer)}>
         <RsvpIcon answer={answer} path={path} />
+        {compact && showLabels && <span>{label} </span>}
         {counts && <span className="text-xs tabular-nums">{counts[answer]}</span>}
         {!compact && label}
       </Button>)}

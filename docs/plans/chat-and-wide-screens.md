@@ -267,87 +267,41 @@ chosen. The bar at the top is not part of the app.
 
 ### Slice 1: Chat messages
 
-- **Status:** authorized on Dec 24, 2026
+- **Status:** merged in #277
 - **Merge:** on green
 - **Touches:** `client/src/chat.tsx`, `client/src/chat-grouping.ts`, `client/src/chat-roundup.tsx`, `client/src/styles.css`, `client/src/help-content.tsx`, `client/test/chat-grouping.test.ts`, `e2e/crew.spec.ts`, `docs/operations.md`
 
-Mockup: [Chat messages](mockups/chat-and-wide-screens/1.html)
+Bubbles in Chat fit their text, and each group has one time, with the sender's photo
+beside its last message. Roundups, tips, shared meetups, and quick invites have the
+mockup's card layout and widths. On desktop, three actions appear beside a message.
 
-See `?view=chat&conv=crew` and `?view=chat&conv=dm`.
+Rules:
 
-**Outcome** You can see at a glance who said what in Chat, on a phone or a desktop.
-
-**Changes for members** Bubbles fit their text. One person's messages sit together
-under one name and time, with their photo beside the last one. Your own messages
-sit on the right with only a time. Cards are card-sized. On desktop, three actions
-appear beside a message.
-
-The slice covers:
-
-- Bubble widths, group spacing, and the corner that marks the end of a group
-  (decision 3 and the proposed measurements). A photo, poll, quote, or code block
-  can fill the bubble's largest width, and long links wrap.
-- The end of a group, from a new helper in `client/src/chat-grouping.ts` that uses
-  `joinsPreviousGroup` for the next row. The rules for what starts a group do not
-  change. The photo sits inside the group's last `li`, and moves when a new message
-  joins the group.
-- One visible time per group, as proposed, in 12px text as in the mockup. "Edited" and
-  "Deleted by" stay on the message they belong to. Inside a group they show without a
-  time.
-- Opening a profile. In Crew Chat and Announcements the name is the button, and
-  selecting the photo with a pointer does the same. In a direct message, which
-  shows no name, the photo is the button, named "View <name>'s profile", with a
-  44px target on touch. On phones it is the way to reach Block and contact sharing
-  from the conversation.
-- Day chips: Today, Yesterday, or a date with its weekday, such as "Tue, Dec 22",
-  from `shortDate`. The New Messages line stays.
-- Reactions over the bubble's lower edge, with 12px text. On touch devices each has
-  a 44px target that does not cover the message's text or its neighbor.
-- The accent edge when a message by someone else mentions you or everyone.
-- Hover and keyboard actions beside the bubble. When there is no room beside it,
-  they sit over the bubble's top inner corner. The row stays hovered while the
-  pointer crosses the gap. Touch keeps press and hold and its screen reader button.
-- Card widths for the roundup, daily tip, shared meetups, meetup photos, and quick
-  invites, and centered, quieter join and attendance notices. Their content does
-  not change.
-
-**Verify** A unit test covers where groups end: a different sender, more than five
-minutes, a new day, a reply, a poll, a system row, the New Messages line, and the
-last message. Replace the journey "chat uses 90% bubble width on mobile and desktop
-with compact desktop text" with one that checks that a short message is narrower
-than a long one, that no bubble passes its limit, and that cards keep theirs.
-
-These journeys expect what the slice changes. Update them, and keep what each one
-protects:
-
-- "desktop chat reactions stay live and show who reacted" lists five hover buttons.
-  It now lists three.
-- "readable text renders at least 12px on main screens…" expects a 14px message time.
-  It now expects 12px.
-- "Chat groups one person's messages, keeps full times, and names the message box"
-  reads the name and times on the viewer's own messages. Another member now posts
-  that run. It still checks the full details for screen readers on every message, and
-  also that the viewer's own group shows no name and one time.
-- "loading older messages holds the place when the old first message joins a group"
-  posts 60 of the viewer's own messages, which no longer have a name to lose. Another
-  member now posts them, and the viewer reads them first, so that the New Messages
-  line does not split the group. It still checks that the old first message loses its
-  name and that the text does not move.
-- "a grouped message's actions stay inside its own row, and deleting it keeps focus
-  there" places the actions below the text and after the time. It now checks that they
-  stay inside the message's own `li`, never cover its neighbor, do not change its
-  height, and leave its text clear when there is room beside the bubble. Deleting
-  still leaves focus on the row.
-- Journeys that select Edit message or Delete message on hover, or that find an own
-  message by its name, use Message actions and the message's text. A check that
-  someone cannot edit or delete a message looks in the Message Actions menu. Without
-  the hover buttons, today's check would always pass.
-
-Run the journeys for message links, attendance notices in older history, editing,
-reactions, polls, photos, shared meetups, roundups, crew profiles from Chat, and the
-keyboard-focused actions button on touch. Loading older messages and a new message
-joining a group both hold the scroll position. Check Announcements, a deleted message
-inside a group, and a direct message by hand.
+- `endsGroup` in `client/src/chat-grouping.ts` decides where a group ends, from the same
+  rule that starts one. The photo and your own time sit in the group's last `li`, so they
+  move when a message joins. Do not add an element around a group.
+- `.chat-message-content` is a size container. The hover actions use it to choose between
+  beside the bubble and over its top inner corner, so a layout that changes the column's
+  width needs no change to them.
+- The first column of a message is 2rem plus 10px, and roundup and tip cards line up with
+  it from 1024px. Bubble and card limits are on the bubble and card, not on the column.
+- On touch, a sender's name is a 44px target that uses the gap above it and the bubble's
+  empty top edge. Under "Edited" or "Deleted by" it is 42px. Under any message with
+  reactions, your own included, it is 32px, or 40px when a line such as the time sits
+  below them, so the reactions keep their own 44px. Keep the space around names,
+  reactions, and card buttons.
+- Chromium gives a finger's press to the nearest button. `ignoreStrayTap` in
+  `client/src/chat.tsx` drops a touch click that began on a bubble or card and reached
+  something outside it. Clicks from a keyboard, mouse, or screen reader pass.
+- `avatarTint` in `client/src/avatar-tint.ts` gives a member's initials their background
+  from the member's id. Use it only in Chat and Crew. Initials on Home, in Profile, and in
+  the side rail stay gray. The five classes are built from a number, so
+  `client/tailwind.config.ts` lists them to keep them in the build.
+- `RsvpControls` shows the words Yes, Maybe, and No only with `showLabels`. Only Chat uses
+  it.
+- A journey opens an action with `openMessageActions` or `chooseMessageAction`, and checks
+  which actions a message has with `expectMessageActions`. Edit and Delete are only in
+  that menu.
 
 ### Slice 2: Message box, jump button, and reminders
 
