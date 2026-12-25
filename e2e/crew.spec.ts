@@ -53,7 +53,14 @@ async function boundingBox(locator: Locator) {
   return bounds;
 }
 
+// Chat redraws its messages when it connects, which closes an open sheet.
+async function expectChatConnected(page: Page) {
+  await expect(page.getByText('Reconnecting to chat…')).toHaveCount(0);
+}
+
 async function openMessageActions(page: Page, message: Locator) {
+  await expect(message).toBeVisible();
+  await expectChatConnected(page);
   await message.hover();
   await message.getByRole('button', { name: 'Message actions', exact: true }).click();
   const sheet = page.getByRole('dialog', { name: 'Message Actions' });
@@ -3917,6 +3924,8 @@ app('message actions preserve a draft and reconcile older messages after reconne
     await draft.fill('Unsent draft');
     const actions = row.getByRole('button', { name: 'Message actions' });
     const startEditing = async () => {
+      await expect(row).toBeVisible();
+      await expectChatConnected(memberPage);
       await actions.focus({ timeout: 5000 });
       await memberPage.keyboard.press('Enter');
       await memberPage.getByRole('dialog', { name: 'Message Actions' }).getByRole('button', { name: 'Edit', exact: true }).click();
