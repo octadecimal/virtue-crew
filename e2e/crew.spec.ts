@@ -1354,6 +1354,8 @@ app('Home replies to a series date that has no meetup yet and follows the new me
   const title = card.getByRole('link', { name: 'View Meetup: Weekly walk' });
   const maybe = card.getByRole('button', { name: 'Maybe', exact: true });
   await expect(title).toHaveAttribute('href', /\/meetups\?series=\d+&date=1$/);
+  // Replies are ignored while Home refreshes, which it does once more when live updates connect.
+  await viewer.waitForLoadState('networkidle');
   await expect(maybe).not.toHaveAttribute('aria-disabled', 'true');
   await maybe.focus();
   await maybe.press('Enter');
@@ -5132,6 +5134,8 @@ app('crew profile controls share my selected contact details from the page and c
     await expect(phoneToggle).toBeVisible();
     await expect(phoneToggle).not.toBeChecked();
     await expect(emailToggle).toHaveCount(0);
+    // The switch ignores clicks while the profile refreshes, which it does once more when live updates connect.
+    await page.waitForLoadState('networkidle');
     await phoneToggle.click();
     await expect(phoneToggle).toBeChecked();
     await expect(phoneToggle).toBeFocused();
@@ -15330,6 +15334,9 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
     const closePhoto = tablet.getByRole('button', { name: 'Close photo' });
     await expectFingerTarget(closePhoto);
     await closePhoto.tap();
+    // Closing gives focus back to View photo one frame later. A key pressed before that would reopen the photo.
+    await expect(tablet.getByRole('dialog', { name: 'Photo viewer' })).toHaveCount(0);
+    await tablet.evaluate(() => new Promise(requestAnimationFrame));
     const message = tablet.getByRole('log').getByRole('listitem').filter({ hasText: 'Readable text message' });
     await tablet.keyboard.press('Shift');
     await message.getByRole('button', { name: 'Message actions' }).press('Enter');
@@ -16210,7 +16217,9 @@ app('Chat groups one person\u2019s messages, keeps full times, and names the mes
   // A grouped row's hover actions take no room, so its text starts at the top even on a narrow screen.
   await page.setViewportSize({ width: 320, height: 720 });
   const grouped = row('Second of a run');
-  expect((await boundingBox(grouped.locator('.chat-markdown'))).y - (await boundingBox(grouped)).y).toBeLessThan(16);
+  // Measured together, because Chat can still be scrolling after the resize.
+  expect(await grouped.evaluate(node => node.querySelector('.chat-markdown')!.getBoundingClientRect().y - node.getBoundingClientRect().y))
+    .toBeLessThan(16);
   await page.setViewportSize({ width: 1280, height: 720 });
 
   // A grouped message keeps its own actions.
