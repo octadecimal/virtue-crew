@@ -334,8 +334,10 @@ Rules:
   focus to something behind the button scrolls it clear. Keep it at least as high as the
   button, its badge, and the space below it.
 - Reminders stay directly in `.chat-main`. From 20rem of its own width, a reminder puts its
-  link beside its sentence. The dismiss button is a 32px circle in a 44px target that adds
-  no height.
+  link beside its sentence.
+- The dismiss button is a 32px circle and + is a 40px circle, so the hover color and the
+  focus ring follow the circle. An `::after` makes each target at least 44px without
+  taking any room.
 
 ### Slice 3: Chat on wide screens
 

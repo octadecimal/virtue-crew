@@ -3319,13 +3319,18 @@ for (const touch of [false, true]) {
       };
       return {
         pill: rect(box), corner: getComputedStyle(box).borderRadius,
-        action: rect(box.querySelector('button')!), editor: rect(box.querySelector('[role="textbox"]')!),
+        action: rect(box.querySelector('.chat-composer-actions')!), circle: rect(box.querySelector('button')!), editor: rect(box.querySelector('[role="textbox"]')!),
         send: rect(box.parentElement!.querySelector('[type="submit"]')!),
       };
     });
-    const { pill: pillBox, corner, action: actionBox, editor: rest, send: sendBox } = await measure();
+    const { pill: pillBox, corner, action: actionBox, circle, editor: rest, send: sendBox } = await measure();
     // + is inside the box. Send is a circle beside it, as high as the empty box.
     expect(actionBox.height).toBeCloseTo(rest.height);
+    expect(circle.width).toBeCloseTo(circle.height);
+    expect(circle.height).toBeCloseTo(actionBox.height - 5);
+    expect(circle.x - actionBox.x).toBeCloseTo(2.5);
+    expect(circle.y - actionBox.y).toBeCloseTo(2.5);
+    await expectFingerTarget(actions);
     expect(actionBox.x).toBeGreaterThan(pillBox.x);
     expect(actionBox.right).toBeLessThan(rest.x);
     expect(pillBox.height).toBeCloseTo(rest.height + 2);
@@ -14519,7 +14524,8 @@ app('installation tip is shared across pages, expires, and detects iPad desktop 
   });
   await page.goto(`${app.origin}/chat`);
   const tip = page.getByRole('region', { name: 'Install Virtue Crew' });
-  await expect(tip.getByRole('button', { name: 'Dismiss installation tip' })).toHaveCSS('min-height', '44px');
+  // Drawn at 32px, with a 44px target.
+  await expectFingerTarget(tip.getByRole('button', { name: 'Dismiss installation tip' }));
   await tip.getByRole('button', { name: 'You can install Virtue Crew on your device.' }).click();
   const dialog = page.getByRole('dialog', { name: 'Install Virtue Crew' });
   await expect(dialog.getByText(/tap Share/)).toBeVisible();
@@ -15931,7 +15937,7 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
     await target.goto(`${origin}/chat`);
     const chatActions = target.getByRole('button', { name: 'Chat actions', exact: true });
     await expect(chatActions).toBeVisible();
-    expect((await boundingBox(chatActions)).height).toBeGreaterThanOrEqual(44);
+    await expectFingerTarget(chatActions);
 
     await target.goto(`${origin}/profile`);
     await target.getByRole('button', { name: /^What’s New/ }).click();
@@ -16007,6 +16013,15 @@ app('readable text renders at least 12px on main screens at 390px and scales cle
         if (el.closest('.subnav, .chat-conversations, [hidden], .chat-message-desktop-actions')) return false;
         const cs = getComputedStyle(el);
         if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0' || cs.overflowX === 'auto' || cs.overflowX === 'scroll') return false;
+        // An empty tap target around a control counts as overflow, so measure what the control shows.
+        const target = getComputedStyle(el, '::after');
+        if (target.content === '""' && target.position === 'absolute') {
+          const contents = document.createRange();
+          contents.selectNodeContents(el);
+          const shown = contents.getBoundingClientRect();
+          const box = el.getBoundingClientRect();
+          return shown.left < box.left - 2 || shown.right > box.right + 2;
+        }
         return el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2;
       }).map(el => `${el.tagName}.${el.className}: ${el.scrollWidth}>${el.clientWidth}`),
     }));
@@ -17392,6 +17407,7 @@ app('the message box has one focus ring, and sending moves nothing', async ({ ap
   await page.keyboard.press('Shift+Tab');
   await expect(actions).toBeFocused();
   await expect(actions).toHaveCSS('outline-style', 'solid');
+  await expect(actions).toHaveCSS('outline-offset', '2px');
   await expect(pill).toHaveCSS('box-shadow', 'none');
   // The rounded end of the box belongs to the text field.
   const box = await boundingBox(pill);
@@ -17532,11 +17548,31 @@ app('every Chat reminder is one slim line where it fits, and wraps in a narrow w
         return {
           height: card.height,
           inside: lines.every(line => line.left >= card.left && line.right <= card.right),
-          overflow: node.scrollWidth - node.clientWidth,
+          // The dismiss button's target reaches 2px past the card, so measure the text.
+          overflow: node.firstElementChild!.scrollWidth - node.firstElementChild!.clientWidth,
         };
       });
       expect(inside, label).toBe(true);
       expect(overflow, label).toBeLessThanOrEqual(0);
+      if (dismiss !== 'Got it') {
+        // The hover circle and the focus ring are around the icon, inside the larger target.
+        await page.keyboard.press('Shift');
+        await button.focus();
+        await button.hover();
+        await expect(button, label).toHaveCSS('background-color', 'rgb(38, 38, 38)');
+        await expect(button, label).toHaveCSS('outline-style', 'solid');
+        const circle = await button.evaluate(node => {
+          const center = ({ x, y, width, height }: DOMRect) => [x + width / 2, y + height / 2];
+          const box = node.getBoundingClientRect();
+          const [x, y] = center(box);
+          const [iconX, iconY] = center(node.querySelector('svg')!.getBoundingClientRect());
+          const { backgroundClip, borderRadius, outlineOffset } = getComputedStyle(node);
+          return { width: box.width, height: box.height, offCenter: Math.max(Math.abs(x - iconX), Math.abs(y - iconY)),
+            round: parseFloat(borderRadius) >= 16, backgroundClip, outlineOffset };
+        });
+        expect(circle, label).toEqual({ width: 32, height: 32, offCenter: expect.closeTo(0, 1), round: true,
+          backgroundClip: 'border-box', outlineOffset: '2px' });
+      }
       if (slim) expect(height, label).toBeCloseTo(42);
       else expect(height, label).toBeGreaterThanOrEqual(42);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), label).toBeLessThanOrEqual(0);

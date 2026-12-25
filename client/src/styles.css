@@ -369,11 +369,15 @@
     }
   }
 
-  /* A 32px circle in a 44px target that takes only the circle's room. */
+  /* A 32px circle. Its 44px target takes no room. */
   .chat-main > .contextual-reminder > .button.icon {
-    @apply size-[44px] min-h-[44px] rounded-full border-0 bg-clip-content;
-    margin: -6px -4px -6px -8px;
-    padding: 6px 4px 6px 8px;
+    @apply size-[32px] min-h-[32px] min-w-[32px] rounded-full border-0 p-0;
+  }
+
+  .chat-main > .contextual-reminder > .button.icon::after {
+    content: '';
+    position: absolute;
+    inset: -6px;
   }
 
   .chat-main > .contextual-reminder > .button.icon > svg {
@@ -1299,18 +1303,20 @@
   }
 
   .chat-composer-actions {
-    @apply relative shrink-0;
+    @apply relative shrink-0 p-[2.5px];
   }
 
-  /* The circle is 5px smaller than the button. */
-  .button.chat-actions-button {
-    @apply min-h-0 rounded-full bg-clip-content p-[2.5px];
-    width: var(--chat-box-line);
-    height: var(--chat-box-line);
+  /* A circle 5px smaller than the line. Its target is the whole line. */
+  .chat-composer-actions > .button.icon.chat-actions-button {
+    @apply min-h-0 min-w-0 rounded-full p-0;
+    width: calc(var(--chat-box-line) - 5px);
+    height: calc(var(--chat-box-line) - 5px);
   }
 
-  .button.chat-actions-button:focus-visible {
-    outline-offset: -4px;
+  .chat-actions-button::after {
+    content: '';
+    position: absolute;
+    inset: -2.5px;
   }
 
   .chat-actions-button > svg {
