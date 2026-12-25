@@ -17871,3 +17871,210 @@ app('a draft and the place in a conversation survive a window that crosses 1024p
   // Each width rounds by up to a pixel.
   await expect.poll(async () => Math.abs((await place()).top - before.top)).toBeLessThanOrEqual(4);
 });
+
+app('after a lost connection, Chat calls nobody free until a new crew list arrives', async ({ app, page, context, appBrowser }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const viewer: { id: number } = await (await context.request.get(`${origin}/api/me`)).json();
+  await using jordan = await appBrowser.newContext();
+  await crewPeer(context, jordan, origin, 'stale-jordan', 'Jordan Lee', { free: true, phone: '702-555-0102' });
+  const { id: jordanId } = await (await jordan.request.get(`${origin}/api/me`)).json();
+  await expect(await jordan.request.post(`${origin}/api/chat/dm/${viewer.id}/messages`, {
+    data: { body: 'Free for a call?', clientId: 'stale-crew-list' },
+  })).toBeOK();
+  const setBlock = async (method: 'PUT' | 'DELETE') =>
+    expect(await jordan.request.fetch(`${origin}/api/me/blocks/${viewer.id}`, { method, data: { ownerId: jordanId } })).toBeOK();
+
+  let answer: 'hold' | 'fail' | 'pass' = 'pass';
+  const held: Route[] = [];
+  const fail = (route: Route) => route.fulfill({ status: 500, json: { message: 'The crew list is having trouble.' } });
+  await page.route(url => url.pathname === '/api/crew', async route => {
+    if (answer === 'hold') held.push(route);
+    else if (answer === 'fail') await fail(route);
+    else await route.continue();
+  });
+  const crewAnswer = () => page.waitForResponse(response => new URL(response.url()).pathname === '/api/crew', { timeout: 5000 });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const conversations = page.getByRole('navigation', { name: 'Conversations' });
+  const jordanLink = conversations.getByRole('link', { name: 'Jordan Lee', exact: true });
+  const crewLink = conversations.getByRole('link', { name: 'Crew Chat', exact: true });
+  const { title, detail, call, profile } = conversationHeader(page);
+  const expectNobodyFree = async () => {
+    await expect(title).toHaveText('Jordan Lee');
+    await expect(jordanLink).toHaveAccessibleDescription('');
+    await expect(jordanLink.locator('.chat-free-dot')).toHaveCount(0);
+    await expect(detail).toHaveCount(0);
+    await expect(call).toHaveCount(0);
+    await expect(page.locator('a[href^="tel:"]')).toHaveCount(0);
+  };
+
+  await page.goto(`${origin}/chat/dm/${jordanId}`);
+  for (const [change, undo] of [
+    [() => setBlock('PUT'), () => setBlock('DELETE')],
+    [() => setFreeNow(jordan, origin, false), () => setFreeNow(jordan, origin, true)],
+  ]) {
+    await expect(call).toHaveAttribute('href', 'tel:+17025550102');
+    await expect(jordanLink).toHaveAccessibleDescription('Free to call now');
+    await context.setOffline(true);
+    await expect(page.getByRole('status').filter({ hasText: 'Reconnecting' })).toBeVisible();
+    await expect(call).toHaveCount(0);
+    await change();
+    answer = 'hold';
+    await context.setOffline(false);
+    await expect(page.getByRole('log').getByText('Free for a call?', { exact: true })).toBeVisible();
+    await expect.poll(() => held.length).toBeGreaterThan(0);
+    await expectNobodyFree();
+    await crewLink.click();
+    await expect(detail).toHaveText('2 members');
+    await jordanLink.click();
+
+    answer = 'fail';
+    await Promise.all(held.splice(0).map(route => fail(route).catch(() => {})));
+    await refreshCrewList(page);
+    await expectNobodyFree();
+    await expect(profile).toBeVisible();
+
+    answer = 'pass';
+    await refreshCrewList(page);
+    await expectNobodyFree();
+    await undo();
+    await refreshCrewList(page);
+  }
+  // The connection comes back after a random delay, and checks the session once more.
+  await expect(page.getByRole('status').filter({ hasText: 'Reconnecting' })).toHaveCount(0, { timeout: 15_000 });
+  await expect(call).toBeVisible();
+
+  await test.step('from another page, the saved list shows at once, with a block that arrived there', async () => {
+    const nav = page.getByRole('navigation', { name: 'Main navigation' });
+    const away = async () => {
+      await nav.getByRole('link', { name: 'Meetups', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Meetups', exact: true })).toBeVisible();
+      await page.waitForLoadState('networkidle');
+    };
+    await away();
+    answer = 'hold';
+    await nav.getByRole('link', { name: 'Chat', exact: true }).click();
+    await expect(detail).toHaveText('2 members · 1 free to call now');
+    await away();
+
+    answer = 'pass';
+    const arrived = crewAnswer();
+    await setBlock('PUT');
+    await arrived;
+    answer = 'hold';
+    await nav.getByRole('link', { name: 'Chat', exact: true }).click();
+    await expect(detail).toHaveText('2 members');
+    await expect(jordanLink).toHaveAccessibleDescription('');
+    await jordanLink.click();
+    await expectNobodyFree();
+  });
+});
+
+app('the Chat header never shows the last person’s photo beside a new name', async ({ app, page, context, appBrowser }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await using jordan = await appBrowser.newContext();
+  await using priya = await appBrowser.newContext();
+  await createViewer(context, jordan, origin, 'photo-jordan', 'Jordan Lee');
+  await createViewer(context, priya, origin, 'photo-priya', 'Priya Shah');
+  const { id: jordanId } = await (await jordan.request.get(`${origin}/api/me`)).json();
+  const { id: priyaId } = await (await priya.request.get(`${origin}/api/me`)).json();
+  for (const id of [jordanId, priyaId]) {
+    await expect(await context.request.post(`${origin}/api/chat/dm/${id}/messages`, { data: { body: 'Hello', clientId: `photo-${id}` } })).toBeOK();
+  }
+  await page.route(url => url.pathname === '/api/crew', async route => {
+    const response = await route.fetch();
+    const crew: { id: number }[] = await response.json();
+    await route.fulfill({ response, json: crew.map(person => ({ ...person, photoUrl: `/held-photo/${person.id}.svg` })) });
+  });
+  const held: Route[] = [];
+  const photo = (route: Route) => route.fulfill({
+    contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="red"/></svg>',
+  });
+  await page.route('**/held-photo/*', async route => {
+    if (route.request().url().endsWith(`/${priyaId}.svg`)) held.push(route);
+    else await photo(route);
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${origin}/chat/dm/${jordanId}`);
+  const { header, title } = conversationHeader(page);
+  const width = () => header.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth);
+  await expect.poll(width).toBe(40);
+  await page.getByRole('navigation', { name: 'Conversations' }).getByRole('link', { name: 'Priya Shah', exact: true }).click();
+  await expect(title).toHaveText('Priya Shah');
+  await expect(header.locator('img')).toHaveAttribute('src', new RegExp(`/${priyaId}\\.svg$`));
+  await expect.poll(() => held.length).toBeGreaterThan(0);
+  // A browser can keep painting an old photo while the new one loads, so compare what is on screen with no photo at all.
+  const avatar = header.locator('.avatar');
+  const waiting = await avatar.screenshot();
+  await header.locator('img').evaluate((image: HTMLImageElement) => { image.style.visibility = 'hidden'; });
+  expect(waiting.equals(await avatar.screenshot())).toBe(true);
+  await Promise.all(held.map(photo));
+  await expect.poll(width).toBe(40);
+});
+
+app('closing a profile in Chat returns to its control after a session check and when a photo moves', async ({ app, page, context, appBrowser }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const viewer: { id: number } = await (await context.request.get(`${origin}/api/me`)).json();
+  await using jordan = await appBrowser.newContext();
+  await crewPeer(context, jordan, origin, 'focus-jordan', 'Jordan Lee', { free: true, phone: '702-555-0102' });
+  const { id: jordanId } = await (await jordan.request.get(`${origin}/api/me`)).json();
+  const say = async (url: string, body: string) => {
+    const response = await jordan.request.post(`${origin}/api/chat/${url}/messages`, { data: { body, clientId: randomUUID() } });
+    await expect(response).toBeOK();
+    return page.locator(`[data-message-id="${(await response.json()).id}"]`);
+  };
+  const crewRow = await say('crew', 'Hello from Jordan');
+  const first = await say(`dm/${viewer.id}`, 'The first of a group');
+  let holdProfile = false;
+  const held: Route[] = [];
+  await page.route(url => url.pathname === `/api/crew/${jordanId}`, async route => {
+    if (holdProfile) held.push(route);
+    else await route.continue();
+  });
+  const dialog = page.getByRole('dialog', { name: 'Jordan Lee', exact: true });
+  const phone = dialog.getByRole('link', { name: /702-555-0102/ });
+  const close = async () => {
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+  };
+  const checkSession = async () => {
+    holdProfile = true;
+    await context.setOffline(true);
+    // A profile has contact details, so it is out of sight until the session is confirmed, and then loads again.
+    await expect(dialog).toHaveCount(0);
+    await context.setOffline(false);
+    await expect(dialog).toBeVisible();
+    await expect.poll(() => held.length).toBeGreaterThan(0);
+    await expect(phone).toHaveCount(0);
+    holdProfile = false;
+    await Promise.all(held.splice(0).map(route => route.continue().catch(() => {})));
+    await expect(phone).toBeVisible();
+  };
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${origin}/chat`, { waitUntil: 'networkidle' });
+
+  await crewRow.getByRole('button', { name: 'Jordan Lee', exact: true }).click();
+  await expect(phone).toBeVisible();
+  await checkSession();
+  await close();
+  await expect(crewRow.getByRole('button', { name: 'Jordan Lee', exact: true })).toBeFocused();
+
+  await page.goto(`${origin}/chat/dm/${jordanId}`, { waitUntil: 'networkidle' });
+  const { profile } = conversationHeader(page);
+  await profile.click();
+  await expect(phone).toBeVisible();
+  await checkSession();
+  await close();
+  await expect(profile).toBeFocused();
+
+  const photo = { name: 'View Jordan Lee’s profile', exact: true };
+  await first.getByRole('button', photo).click();
+  await expect(phone).toBeVisible();
+  const second = await say(`dm/${viewer.id}`, 'The second of the group');
+  await expect(second.locator('.chat-message-photo')).toBeAttached();
+  await expect(first.locator('.chat-message-photo')).toHaveCount(0);
+  await close();
+  await expect(second.getByRole('button', photo)).toBeFocused();
+});

@@ -137,7 +137,7 @@ export function ChatHeader({ title, peer, announcement, members, free, onViewPro
   return (
     <header className="chat-header">
       {title && (!peer || peer.displayName) && <ConversationPhoto free={peer?.free}>
-        {peer?.displayName ? <Avatar displayName={peer.displayName} photoUrl={peer.photoUrl} className={avatarTint(peer.id)} />
+        {peer?.displayName ? <Avatar key={peer.id} displayName={peer.displayName} photoUrl={peer.photoUrl} className={avatarTint(peer.id)} />
           : <SharedIcon announcement={announcement} />}
       </ConversationPhoto>}
       <div className="chat-header-text">

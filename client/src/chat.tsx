@@ -141,7 +141,7 @@ type ChatContext = {
   draftSession: Pick<ReturnType<typeof useChatConnection>, 'drafts' | 'setDrafts' | 'sendLifetime' | 'sendAttempts' | 'pendingSends' | 'setPendingSends'>;
 };
 type Edit = { id: number; text: string };
-type Author = ChatProfileTrigger & { fromAttendance?: true };
+type Author = ChatProfileTrigger & { fromAttendance?: true; messageId?: string };
 type Mutate = (id: number, method: 'PATCH' | 'DELETE', body?: { body?: string; reason?: string }) => Promise<void>;
 type ReactToMessage = (id: number, emoji: Emoji, selected: boolean) => Promise<void>;
 type ChangePoll = (id: number, optionId?: number | null) => Promise<void>;
@@ -176,6 +176,10 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
   }, [sendAttempts]);
   const [connected, setConnected] = useState(false);
   const [verified, setVerified] = useState(false);
+  // Who is free, and their numbers, can change while the connection is down. A list from before the last session check
+  // does not count. That check asks for a new one, so the list counts once nothing newer is on its way.
+  const [crewCurrent, setCrewCurrent] = useState(false);
+  if (verified && !crewCurrent && !crew.refreshing && !crew.error) setCrewCurrent(true);
   const [historyRevision, setHistoryRevision] = useState<string | null>(null);
   const recheck = useRef<(() => Promise<void>) | null>(null);
   const focusedPeer = useRef(peerId);
@@ -218,6 +222,7 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
     const setIdentityVerified = (value: boolean) => {
       identityVerified = value;
       setVerified(value);
+      if (!value) setCrewCurrent(false);
       reportFocus();
     };
     const notify: ChatServerEvents['chat:changed'] = (change, channel) => {
@@ -271,11 +276,12 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
           return;
         }
         if (current.isAdmin !== profile.current.isAdmin || current.isOperator !== profile.current.isOperator) setMember(current);
+        // Together, so that `crewCurrent` never sees the new check with the old list.
         setIdentityVerified(true);
+        refreshCrew();
         setConnected(socket.connected);
         if (reconnect && !socket.active) socket.connect();
         updates.dispatchEvent(new Event('reconnect'));
-        refreshCrew();
         refresh();
       } catch {
         // The authenticated API handles an expired session.
@@ -363,13 +369,13 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
     ? overview.direct.reduce((total, thread) => total + (thread.unreadCount ?? 0),
       overview.crew.unreadCount + overview.announcements.unreadCount)
     : null;
-  return { chatApi, connected, verified, historyRevision, updates, overview, error, refresh, unreadCount,
+  return { chatApi, connected, verified, crewCurrent, historyRevision, updates, overview, error, refresh, unreadCount,
     drafts, setDrafts, sendLifetime, sendAttempts, pendingSends, setPendingSends };
 }
 
 export function Chat() {
   const { chat, crew, member, setMember, focusContent, showSaveSuccess } = useOutletContext<AppContext>();
-  const { chatApi, connected, verified, historyRevision, updates, overview, error, refresh, drafts } = chat;
+  const { chatApi, connected, verified, crewCurrent, historyRevision, updates, overview, error, refresh, drafts } = chat;
   const { id: memberId, isAdmin, isOperator } = member;
   const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
   const { search } = useLocation();
@@ -426,8 +432,9 @@ export function Chat() {
   const name = announcement ? 'Announcements' : !peerId ? 'Crew Chat' : peerName ?? (peerLoading ? undefined : 'Direct message');
   const title = verified ? name ?? 'Direct message' : 'Chat';
   // Never show someone as free to call from a list that could be out of date.
-  const free = useMemo(() => new Set(!verified || crewError ? [] : crewMembers?.flatMap(person =>
-    person.availableToChat && !person.blocked && person.id !== memberId ? person.id : [])), [verified, crewError, crewMembers, memberId]);
+  const free = useMemo(() => new Set(!crewCurrent || crewError ? [] : crewMembers?.flatMap(person =>
+    person.availableToChat && !person.blocked && person.id !== memberId ? person.id : [])), [crewCurrent, crewError, crewMembers, memberId]);
+  const peerFree = Boolean(peer && free.has(peer.id) && !settings.data?.blocked);
 
   useEffect(() => {
     document.title = `${title} · Virtue Crew`;
@@ -437,17 +444,29 @@ export function Chat() {
     if (verified && peerId && !existingThread && !peer && !resolveDirectLink) refreshCrew();
   }, [verified, peerId, existingThread, peer, refreshCrew, resolveDirectLink]);
 
-  // One profile dialog for the page. It stays open while chat checks the session again.
+  // One profile dialog for the page. It steps aside while chat checks the session, and then loads the profile again.
   const page = useRef<HTMLDivElement>(null);
   const [author, setAuthor] = useState<Author | null>(null);
   const profileToast = useSaveToast();
   const { setNotice: setProfileNotice } = profileToast;
   const openProfile = useCallback((member: Author) => {
     setProfileNotice(null);
-    setAuthor(member);
+    setAuthor({ ...member, messageId: member.trigger.closest<HTMLElement>('[data-message-id]')?.dataset.messageId });
   }, [setProfileNotice]);
+  const leaveProfile = useCallback((member: Author) => {
+    const target = profileControl(page.current, member) ?? page.current?.querySelector<HTMLElement>('.chat-history');
+    if (target) target.focus({ preventScroll: true });
+    else focusContent();
+  }, [focusContent]);
   const closeAttendanceProfile = useCallback(() => setAuthor(previous => previous?.fromAttendance ? null : previous), []);
   useLayoutEffect(() => setAuthor(null), [current, memberId]);
+  // An attendance change can close the dialog without a press.
+  const opened = useRef<{ author: Author; current: string } | null>(null);
+  useLayoutEffect(() => {
+    const previous = opened.current;
+    opened.current = author && { author, current };
+    if (!author && previous?.current === current && document.activeElement === document.body) leaveProfile(previous.author);
+  }, [author, current, leaveProfile]);
 
   return (
     <div className="chat-layout" ref={page}>
@@ -464,8 +483,8 @@ export function Chat() {
       <div className="chat-main">
         {wide && <ChatHeader title={name} announcement={announcement} members={crewMembers?.length} free={free.size} onViewProfile={openProfile}
           peer={peerId === undefined ? undefined : {
-            id: Number(peerId), displayName: peerName, photoUrl: photos.get(Number(peerId)), phone: peer?.phone,
-            free: Boolean(peer && free.has(peer.id) && !settings.data?.blocked),
+            id: Number(peerId), displayName: peerName, photoUrl: photos.get(Number(peerId)), free: peerFree,
+            phone: peerFree ? peer?.phone : undefined,
           }} />}
         {!announcement && <ChatReminder api={chatApi} member={member} onDismiss={focusContent} showActionsHint={showActionsHint}
           dismissActionsHint={dismissActionsHint} />}
@@ -485,15 +504,27 @@ export function Chat() {
           peerName, openProfile, closeAttendanceProfile } satisfies ChatContext} />}
         </div>
       </div>
-      {author && <CrewProfileDialog author={author} api={chatApi} viewerId={memberId} peerId={peerId} setMember={setMember} updates={updates}
+      {verified && author && <CrewProfileDialog author={author} api={chatApi} viewerId={memberId} peerId={peerId} setMember={setMember} updates={updates}
         saveToast={profileToast}
         onClose={() => {
           setAuthor(null);
-          const trigger = author.trigger.isConnected ? author.trigger : page.current?.querySelector<HTMLElement>('.chat-history');
-          trigger?.focus({ preventScroll: true });
+          leaveProfile(author);
         }} />}
     </div>
   );
+}
+
+/** What opened a profile. A session check draws the messages again, and a photo moves to the next message in its group. */
+function profileControl(page: HTMLElement | null, { trigger, messageId }: Author) {
+  if (trigger.isConnected) return trigger;
+  const label = (button: HTMLButtonElement) => button.getAttribute('aria-label') ?? button.textContent;
+  let row = messageId === undefined ? null : page?.querySelector(`[data-message-id="${messageId}"]`);
+  while (row) {
+    const match = Array.from(row.querySelectorAll('button')).find(button => label(button) === label(trigger));
+    if (match) return match;
+    row = trigger.matches('.chat-message-photo') ? row.nextElementSibling : null;
+  }
+  return null;
 }
 
 function ChatChoiceDialog({ title, onClose, busy, className, headerClose, children }: {
