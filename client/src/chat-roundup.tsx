@@ -2,6 +2,8 @@ import { ArrowRight, CalendarPlus, ChevronRight, Lightbulb, Sunrise, Sunset } fr
 import type { Ref } from 'react';
 import { Link } from 'react-router-dom';
 import type { DailyRoundup } from '../../server/src/chat-roundup';
+import { dailyTip } from './daily-tips';
+import { tipEntry } from './daily-tip-content';
 import { quickInvitePath } from './spontaneous';
 import { addDays, pacificDate } from './time';
 
@@ -18,8 +20,11 @@ function EntryType({ proposed, isMeetup }: { proposed: boolean; isMeetup: boolea
   </span>;
 }
 
-export function ChatRoundup({ roundup, rowRef }: { roundup: DailyRoundup; rowRef?: Ref<HTMLLIElement> }) {
+export function ChatRoundup({ roundup, rowRef, tipOpen = false, onTipToggle }: {
+  roundup: DailyRoundup; rowRef?: Ref<HTMLLIElement>; tipOpen?: boolean; onTipToggle?: (open: boolean) => void;
+}) {
   const { date, today, timed, idea, createdAt, edition, snapshot } = roundup;
+  const tip = roundup.tip ? tipEntry(dailyTip(date)) : undefined;
   const label = dateLabel.format(new Date(date));
   const agenda = snapshot && !today ? 'Plans That Day' : 'Happening Today';
   const upcoming = today ? (roundup.upcoming ?? []) : [];
@@ -101,6 +106,16 @@ export function ChatRoundup({ roundup, rowRef }: { roundup: DailyRoundup; rowRef
         <Link to="/meetups/ideas/new" className="chat-roundup-idea-suggest">
           <Lightbulb size={14} aria-hidden="true" /> Suggest an activity <ArrowRight size={13} aria-hidden="true" />
         </Link>
+      </section>}
+      {tip && <section className="chat-roundup-section" aria-label="Daily Tip">
+        <h3>Daily Tip</h3>
+        <details className="chat-roundup-tip" open={tipOpen} onToggle={event => onTipToggle?.(event.currentTarget.open)}>
+          <summary className="chat-roundup-event chat-roundup-idea-link">
+            <span className="chat-roundup-title">{tip[1]}</span>
+            <ChevronRight size={16} aria-hidden="true" />
+          </summary>
+          <div className="tip-answer chat-roundup-tip-answer space-y-2">{tip[2]}</div>
+        </details>
       </section>}
       <div className="chat-roundup-footer">
         <span>{afternoon ? 'Evening roundup' : 'Morning roundup'} · {snapshot && 'As of '}<time dateTime={new Date(createdAt).toISOString()}>{pacificTime.format(createdAt)} Pacific</time></span>

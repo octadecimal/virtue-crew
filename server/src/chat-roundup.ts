@@ -1,4 +1,5 @@
 import type { EntityManager } from 'typeorm';
+import { chatPosts } from './daily-content';
 import { blockedPair } from './member-boundaries';
 import { day, legacyTimeZone, zonedDate, zonedTime } from './schedule';
 
@@ -11,7 +12,7 @@ export type RoundupEdition = 'morning' | 'afternoon';
 type RoundupMarker = { id: number; createdAt: number; date: string; edition?: 'afternoon' };
 export type DailyRoundup = RoundupMarker & {
   kind: 'daily-roundup'; today: boolean; timed: RoundupEntry[]; upcoming?: RoundupEntry[];
-  idea: RoundupIdea | null; refreshAt: number | null; snapshot?: true;
+  idea: RoundupIdea | null; refreshAt: number | null; snapshot?: true; tip?: true;
 };
 
 const meetupEntry = `
@@ -65,7 +66,7 @@ export async function recordDailyRoundup(db: EntityManager, now: number, edition
       SELECT seq + 1, ?, ?, ?, ?, ?, ? FROM sqlite_sequence WHERE name = 'chat_messages'
       ON CONFLICT(roundup_date, edition) DO NOTHING RETURNING id
     `, [new Date(date).toISOString().slice(0, 10), now, JSON.stringify(timedSources), idea?.id ?? null,
-      edition, JSON.stringify({ timed, upcoming, idea: idea ?? null })]);
+      edition, JSON.stringify({ timed, upcoming, idea: idea ?? null, ...(edition === 'morning' && !chatPosts.dailyTip && { tip: true }) })]);
     if (rows.length) await tx.query("UPDATE sqlite_sequence SET seq = seq + 1 WHERE name = 'chat_messages'");
     return rows.length > 0;
   });
@@ -120,10 +121,10 @@ export async function dailyRoundups(db: EntityManager, markers: RoundupMarker[],
   `, [...ids, todayIso, now, end, todayIso, Number(includeProposals),
     now, now, viewerId, viewerId, Number(includeProposals), viewerId, viewerId]);
   const ideas = await db.query<{
-    roundupId: number; hasSnapshot: number; capturedIdea: string | null; id: number | null; title: string;
+    roundupId: number; hasSnapshot: number; capturedIdea: string | null; tip: number | null; id: number | null; title: string;
     interestCount: number; needsOrganizer: number; expiresAt: number | null;
   }[]>(`
-    SELECT r.id AS roundupId, r.snapshot IS NOT NULL AS hasSnapshot, json_extract(r.snapshot, '$.idea') AS capturedIdea,
+    SELECT r.id AS roundupId, r.snapshot IS NOT NULL AS hasSnapshot, json_extract(r.snapshot, '$.idea') AS capturedIdea, json_extract(r.snapshot, '$.tip') AS tip,
       ${ideaDetails}, i.expires_at AS expiresAt
     FROM chat_daily_roundups r LEFT JOIN activity_ideas i ON i.id = r.idea_id AND (
       (r.snapshot IS NULL AND i.closed_reason IS NULL AND i.expires_at > ?) OR
@@ -143,7 +144,7 @@ export async function dailyRoundups(db: EntityManager, markers: RoundupMarker[],
     } : null;
     const next = Math.min(today ? end : Infinity, snapshot ? Infinity : row?.expiresAt ?? Infinity);
     const roundup: DailyRoundup = {
-      ...marker, kind: 'daily-roundup', ...(snapshot && { snapshot: true }), today, timed: [], idea,
+      ...marker, kind: 'daily-roundup', ...(snapshot && { snapshot: true }), ...(row?.tip && { tip: true as const }), today, timed: [], idea,
       refreshAt: Number.isFinite(next) ? next : null,
     };
     return [marker.id, roundup];

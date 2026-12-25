@@ -52,6 +52,8 @@ In Crew Chat or when writing an announcement, type `@` and part of a name or pub
 
 Use a handle in ordinary message text to notify a member, including inside bold or italic formatting. Handles inside code or a link are part of that code or link.
 
+Crew Chat gets one automatic post a day: the morning roundup at 7:00 am Pacific, with today’s plans, upcoming meetups, and an activity idea. It ends with the day’s **Daily Tip**, a row that opens to the full answer in place. Home switches to the same tip at 7:00 am. The separate daily tip post and the 4:00 pm roundup are off. Earlier tips and roundups stay in the history, and roundups posted next to a separate tip show no tip. To turn either post back on, set `dailyTip` or `afternoonRoundup` to `true` in `chatPosts` in `server/src/daily-content.ts` and release. With `dailyTip` on, new roundups leave the tip out.
+
 Use **Profile → Notifications** (or the final step of setup) to choose which updates this browser or Android app receives. Choose **Turn On the Essentials** for direct messages, mentions, meetup invitations, meetup times to vote on, confirmed meetup updates, and starting-soon reminders without changing any other selections, or customize individual categories. Each device needs its own opt-in. Signing out or resetting a password removes the affected device registrations. A device also stops receiving notifications when its sign-in expires.
 
 Enable **Chat mentions** to receive alerts for your handle and `@all` in either shared channel. **Crew chat** and **Announcements** have their own message alerts and conversation mutes. A mute also stops mentions and reactions from that conversation.

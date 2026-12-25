@@ -13,7 +13,7 @@ import { bodyHash, readMentions, serializeMentions } from './chat-mentions';
 import { chatPhoto, chatPhotoContentType } from './chat-photo';
 import { chatPolls, pollOptions, type ChatPoll } from './chat-polls';
 import { dailyRoundups, recordDailyRoundup, type RoundupEdition } from './chat-roundup';
-import { crewMorningHour } from './daily-content';
+import { chatPosts, crewMorningHour } from './daily-content';
 import { Database } from './database';
 import { flag, id, object, trimmed } from './input';
 import { activePeer, blockedPair, requireBoundaryOwner, requireOpenPair } from './member-boundaries';
@@ -302,7 +302,7 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   async postDailyTip(now = Date.now()) {
-    if (localClockMinute(now, legacyTimeZone) !== crewMorningHour * 60) return;
+    if (!chatPosts.dailyTip || localClockMinute(now, legacyTimeZone) !== crewMorningHour * 60) return;
     const tipDate = new Date(zonedDate(now, legacyTimeZone)).toISOString().slice(0, 10);
     const posted = await this.database.run(db => db.transaction(async tx => {
       await tx.query(`INSERT INTO sqlite_sequence(name, seq) SELECT 'chat_messages', 0
@@ -318,7 +318,7 @@ export class ChatNotices implements OnApplicationBootstrap, OnModuleDestroy {
 
   async postDailyRoundup(now = Date.now()) {
     const clock = localClockMinute(now, legacyTimeZone);
-    if (clock !== crewMorningHour * 60 && clock !== 16 * 60) return;
+    if (clock !== crewMorningHour * 60 && !(chatPosts.afternoonRoundup && clock === 16 * 60)) return;
     const posted = await this.database.run(db => recordDailyRoundup(db, now, clock === 16 * 60 ? 'afternoon' : 'morning'));
     if (posted) await this.publish([null, null, 0]);
   }
