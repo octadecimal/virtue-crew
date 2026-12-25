@@ -4777,7 +4777,7 @@ app('chat bubbles fit their text within their limits, and cards keep theirs', as
   await page.waitForLoadState('networkidle');
   for (const root of [16, 32]) {
     await page.evaluate(size => { document.documentElement.style.fontSize = `${size}px`; }, root);
-    for (const width of [320, 390, 768, 1024, 1440, 2000]) {
+    for (const width of [320, 390, 768, 1023, 1024, 1440, 2000]) {
       await page.setViewportSize({ width, height: 800 });
       const layout = await history.evaluate(log => {
         const wide = (node: Element) => node.getBoundingClientRect().width;
@@ -4794,10 +4794,10 @@ app('chat bubbles fit their text within their limits, and cards keep theirs', as
       expect(layout.clipped, at).toBe(0);
       expect(layout.bubbles, at).toHaveLength(8);
       for (const bubble of layout.bubbles) {
-        const limit = Math.min(34 * root, bubble.column * (width < 1024 ? 0.88 : 0.86));
-        expect(bubble.width, at).toBeLessThanOrEqual(limit + 1);
-        if (bubble.text.startsWith(long.slice(0, 20))) expect(bubble.width, at).toBeGreaterThan(limit * 0.8);
-        if (root === 16 && bubble.text.startsWith(short)) expect(bubble.width, at).toBeLessThan(150);
+        const limit = width < 1024 ? bubble.column * 0.88 : Math.min(34 * root, bubble.column * 0.86);
+        // Everything but the short message fills its bubble, so it shows the limit itself.
+        if (!bubble.text.startsWith(short)) expect(bubble.width, at).toBeCloseTo(limit, 0);
+        else if (root === 16) expect(bubble.width, at).toBeLessThan(150);
       }
       expect(layout.cards, at).toHaveLength(2);
       for (const card of layout.cards) expect(card.width, at).toBeCloseTo(Math.min(26 * root, card.column), 0);
@@ -4936,6 +4936,128 @@ app('Chat reactions and photos give fingers room without covering a message, and
   })).toEqual({ wide: true, tall: true });
   await profile.tap();
   await expect(page.getByRole('dialog', { name: username, exact: true })).toBeVisible();
+});
+
+app('names and meetup replies in Chat keep finger-sized targets beside reactions', async ({ app, context, appBrowser }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await using phone = await appBrowser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  await createViewer(context, phone, origin, 'chat-target-reader', 'Riley');
+  await using guest = await appBrowser.newContext();
+  await createViewer(context, guest, origin, 'chat-target-guest', 'Al');
+  const created = await context.request.post(`${origin}/api/meetups`, {
+    data: { title: 'Target Coffee', startDate: '2099-01-03', endDate: '2099-01-03', durationMinutes: 60, start: '2099-01-03T18:00:00.000Z', acknowledgeAvailability: true },
+  });
+  await expect(created).toBeOK();
+  const { id: meetupId } = await created.json() as { id: number };
+  const post = async (client: BrowserContext, data: object, clientId: string) => {
+    const response = await client.request.post(`${origin}/api/chat/crew/messages`, { data: { ...data, clientId } });
+    await expect(response).toBeOK();
+    return (await response.json()).id as number;
+  };
+  const react = async (id: number, emojis: string[]) => {
+    for (const emoji of emojis) {
+      await expect(await context.request.put(`${origin}/api/chat/crew/messages/${id}/reactions/${encodeURIComponent(emoji)}`)).toBeOK();
+    }
+  };
+  const first = await post(context, { body: 'First in the conversation' }, 'first');
+  const afterBubble = await post(guest, { body: 'After a message' }, 'after-bubble');
+  await post(phone, { body: 'A message of mine' }, 'mine');
+  const afterOwn = await post(context, { body: 'After your own message' }, 'after-own');
+  const otherCard = await post(guest, { meetupId }, 'other-card');
+  const ownCard = await post(phone, { meetupId }, 'own-card');
+  const reacted = await post(context, { body: 'With a reaction' }, 'reacted');
+  await react(reacted, ['👍']);
+  const afterReaction = await post(guest, { body: 'After a reaction' }, 'after-reaction');
+  await post(context, { body: 'Before the edited message' }, 'before-edited');
+  const edited = await post(context, { body: 'Changed later' }, 'edited');
+  await expect(await context.request.patch(`${origin}/api/chat/crew/messages/${edited}`, { data: { body: 'Changed' } })).toBeOK();
+  const afterEdited = await post(guest, { body: 'After an edited message' }, 'after-edited');
+  const page = await phone.newPage();
+  await page.goto(`${origin}/chat`);
+  const row = (id: number) => page.locator(`[data-message-id="${id}"]`);
+  await expect(row(afterEdited)).toBeVisible();
+  await expect(page.getByRole('log').getByRole('link', { name: 'Target Coffee', exact: true })).toHaveCount(2);
+  await expect(row(otherCard).getByRole('button', { name: /^Yes/ })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+
+  // How far a control's target reaches through its center, and whether anything next to it lost a press.
+  const reach = (target: Locator) => target.evaluate(node => {
+    node.scrollIntoView({ block: 'center' });
+    const box = node.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    const walk = (dx: number, dy: number) => {
+      let steps = 0;
+      while (node.contains(document.elementFromPoint(x + dx * (steps + 1) / 4, y + dy * (steps + 1) / 4))) steps++;
+      return steps / 4;
+    };
+    const item = node.closest('li')!;
+    const covers = (element: Element | null | undefined) => {
+      const range = document.createRange();
+      if (!element) return false;
+      range.selectNodeContents(element);
+      return [...range.getClientRects()].some(({ left, right, top, bottom }) => {
+        for (let at = left + 1; at < right; at += 4) {
+          if ([top + 1, bottom - 1].some(line => node.contains(document.elementFromPoint(at, line)))) return true;
+        }
+        return false;
+      });
+    };
+    return {
+      width: walk(-1, 0) + walk(1, 0), height: walk(0, -1) + walk(0, 1),
+      covers: [item, item.previousElementSibling].flatMap(element =>
+        [...element?.querySelectorAll('.chat-markdown, .chat-message-heading:not(.sr-only) time, .chat-message-stamped time') ?? []]).some(covers),
+    };
+  });
+  for (const [id, name] of [[first, username], [afterBubble, 'Al'], [afterOwn, username], [otherCard, 'Al'], [reacted, username]] as const) {
+    const target = await reach(row(id).getByRole('button', { name, exact: true }));
+    expect(target.width, name).toBeGreaterThanOrEqual(44);
+    expect(target.height, `name on ${id}`).toBeGreaterThanOrEqual(44);
+    expect(target.covers, `name on ${id}`).toBe(false);
+  }
+  // "Edited" or a reaction right above a name keeps its place, and the name takes the room that is left.
+  await expect(row(edited).locator('.chat-message-stamped')).toContainText('Edited');
+  const belowEdited = await reach(row(afterEdited).getByRole('button', { name: 'Al', exact: true }));
+  expect(belowEdited.height).toBeGreaterThanOrEqual(41);
+  expect(belowEdited.covers).toBe(false);
+  const chip = await reach(row(reacted).getByRole('button', { name: 'Thumbs up, 1 reaction', exact: true }));
+  expect(chip.width).toBeGreaterThanOrEqual(44);
+  expect(chip.height).toBeGreaterThanOrEqual(44);
+  const squeezed = await reach(row(afterReaction).getByRole('button', { name: 'Al', exact: true }));
+  expect(squeezed.height).toBeGreaterThanOrEqual(31);
+  expect(squeezed.covers).toBe(false);
+
+  for (const emojis of [['👍'], ['❤️', '🎉', '🙏']]) {
+    for (const id of [otherCard, ownCard]) {
+      await react(id, emojis);
+      await expect(row(id).locator('.chat-reaction-chips button')).toHaveCount(emojis.length === 1 ? 1 : 4);
+      for (const answer of ['Yes', 'Maybe', 'No']) {
+        const target = await reach(row(id).getByRole('button', { name: new RegExp(`^${answer}`) }));
+        expect(target.height, `${answer} with ${emojis.length}`).toBeGreaterThanOrEqual(44);
+        expect(target.width, `${answer} with ${emojis.length}`).toBeGreaterThanOrEqual(44);
+      }
+    }
+  }
+
+  // A press on the text still opens the actions, and a tap just above the name opens the profile.
+  const text = row(afterBubble).getByText('After a message', { exact: true });
+  await text.scrollIntoViewIfNeeded();
+  const actions = page.getByRole('dialog', { name: 'Message Actions' });
+  const point = await boundingBox(text);
+  const session = await phone.newCDPSession(page);
+  // Chromium hands a wide finger's press to the nearest button, which here is the name.
+  for (const down of [3, point.height / 2]) {
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: point.x + 10, y: point.y + down, radiusX: 20, radiusY: 20 }] });
+    await expect(actions).toBeVisible();
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(actions).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(actions).toHaveCount(0);
+  }
+  const name = await boundingBox(row(afterBubble).getByRole('button', { name: 'Al', exact: true }));
+  await page.touchscreen.tap(name.x + name.width / 2, name.y - 11);
+  await expect(page.getByRole('dialog', { name: 'Al', exact: true })).toBeVisible();
 });
 
 app('Crew sections link to the directory, help, and information pages', async ({ app, page }) => {

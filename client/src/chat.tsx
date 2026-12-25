@@ -2191,15 +2191,18 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
   }
 
   function startHold(event: PointerEvent<HTMLLIElement>) {
-    const control = event.target instanceof Element ? event.target.closest('button, a, input, textarea') : null;
-    const photo = control === photoTrigger.current ? photoTrigger.current : null;
     const touch = event.pointerType === 'touch';
+    let target = event.target as Element;
+    // A browser gives a finger's press to a nearby button. One on the text next to the name is still on the text.
+    if (touch && sender.current?.contains(target)) target = document.elementFromPoint(event.clientX, event.clientY) ?? target;
+    const control = target.closest('button, a, input, textarea');
+    const photo = control === photoTrigger.current ? photoTrigger.current : null;
     if (touch && !event.isPrimary) stopHold();
     if (photo && event.isPrimary) skipPhotoClick.current = false;
     const photoTouch = photo && touch ? (photoTap.current === undefined ? 'first' : 'second') : null;
     if (event.isPrimary) clearPhotoTap();
     if (!actionable || active || !event.isPrimary || event.pointerType === 'mouse'
-      || (control && !photo) || !(event.target as Element).closest('.chat-bubble, .chat-message-attachment')) return;
+      || (control && !photo) || !target.closest('.chat-bubble, .chat-message-attachment')) return;
     stopHold();
     const history = event.currentTarget.closest('.chat-history');
     if (!history) return;

@@ -806,13 +806,23 @@
 
   .chat-bubble {
     @apply relative rounded-[18px] bg-secondary;
-    max-width: min(34rem, 86%);
+    max-width: 88%;
     padding: 8px 13px;
     line-height: 1.45;
   }
 
   .chat-bubble:has(> :is(.chat-poll, .chat-message-edit)) {
-    width: min(34rem, 86%);
+    width: 88%;
+  }
+
+  @media (min-width: 1024px) {
+    .chat-bubble {
+      max-width: min(34rem, 86%);
+    }
+
+    .chat-bubble:has(> :is(.chat-poll, .chat-message-edit)) {
+      width: min(34rem, 86%);
+    }
   }
 
   .chat-message-last .chat-bubble {
@@ -1004,9 +1014,9 @@
     @apply mt-2 flex flex-wrap gap-1;
   }
 
-  /* Over the lower edge of the bubble. */
+  /* Over the lower edge of the bubble. The empty part takes no presses, so the card's buttons keep theirs. */
   .chat-reaction-chips {
-    @apply relative z-[1] -mt-[8px] ml-2.5 flex flex-wrap gap-1;
+    @apply pointer-events-none relative z-[1] -mt-[8px] ml-2.5 flex flex-wrap gap-1;
   }
 
   .own-message > .chat-reaction-chips {
@@ -1018,7 +1028,7 @@
   }
 
   .chat-reaction-chips button {
-    @apply inline-flex h-6 items-center justify-center gap-1 px-2 text-xs;
+    @apply pointer-events-auto inline-flex h-6 items-center justify-center gap-1 px-2 text-xs;
   }
 
   .chat-reaction-options button {
@@ -1135,8 +1145,23 @@
       inset: -6px -8px -6px -4px;
     }
 
+    /* From just inside the empty edge of the message above to the first line of text below. */
     .chat-sender::after {
-      inset: -12px -8px -3px;
+      @apply z-[1];
+      top: -15px;
+      right: -8px;
+      bottom: -11px;
+      width: max(100% + 16px, 44px);
+    }
+
+    /* "Edited" and "Deleted by" reach the edge of the message above. */
+    .chat-message:not(.own-message):has(> .chat-message-stamped) + .chat-message .chat-sender::after {
+      top: -12px;
+    }
+
+    /* A reaction's target ends just above the next message, and keeps its room. */
+    .chat-message:not(.own-message):has(> .chat-reaction-chips) + .chat-message .chat-sender::after {
+      top: -2px;
     }
 
     .chat-roundup-footer a::after {
@@ -2953,7 +2978,8 @@
   .chat-meetup-card .rsvp-option::after {
     content: '';
     position: absolute;
-    inset: -5px -1px;
+    /* Reactions can sit right below. */
+    inset: -7px -1px -4px;
   }
 }
 
