@@ -119,6 +119,10 @@ export const topics: { id: string; title: string; questions: [id: string, questi
       ['greet-chat', 'What can I say in Crew Chat?', <>
         Say hello in <HelpLink to="/chat">Crew Chat</HelpLink> and share an activity you’d enjoy doing with the crew.
       </>],
+      ['message-actions', 'How do I react to, reply to, edit, or delete a message?', <>
+        On a computer, point at the message in <HelpLink to="/chat">Chat</HelpLink> to add a reaction, reply, or open <strong>Message actions</strong> (the three dots).
+        On a phone, press and hold the message. <strong>Edit</strong> and <strong>Delete</strong> are in <strong>Message actions</strong> on your own messages.
+      </>],
       ['chat-photo-gestures', 'What can I do with a chat photo on mobile?', <>
         <p><strong>Tap once</strong> to open the full-size photo after a brief pause.</p>
         <p><strong>Double tap</strong> to add a heart reaction to the message. If you’ve already added a heart, it stays in place.</p>
