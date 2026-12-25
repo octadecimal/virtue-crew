@@ -1,11 +1,10 @@
 # Design refresh
 
-**Status:** active
+**Status:** complete
 
 Proposed on Dec 23, 2026, from a design and UX review of the app at `5eb5d8e`.
-The user authorized slices 1 to 13 on Dec 23, 2026, and they have merged into
-`release/2.0`. Slice 14, the rollout to members, is not authorized: it waits for
-its gate and for the user's approval of the exact revision.
+Slices 1 to 13 were built on `release/2.0`, and slice 14 rolled them out to
+members as version 2.0.0.
 
 [Planning index](../plans.md)
 
@@ -403,31 +402,18 @@ Rules:
 
 ### Slice 14: Roll out 2.0
 
-- **Status:** proposed
+- **Status:** merged in #272
 - **Depends on:** Slice 1, Slice 2, Slice 3, Slice 4, Slice 5, Slice 6, Slice 7, Slice 8, Slice 9, Slice 10, Slice 11, Slice 12
-- **Gates:** the user has tried `release/2.0` as a whole and says it is ready to roll out
 
-**Outcome** Members get the whole refresh in one release, as version 2.0.0
-(decisions 11 and 12).
+Brought the whole refresh to members in one release, version 2.0.0, by merging
+`release/2.0` into `master` with a merge commit. The refresh has no database
+migration, so a rollback to the previous release keeps all data.
 
-The slice covers:
+Rules:
 
-- Bring `release/2.0` up to date with `master`, then remove its note from
-  `AGENTS.md`. CI keeps running for `release/*`.
-- One pull request from `release/2.0` into `master`, merged with a merge commit.
-  Its description lists what members will notice, from each slice. Merging it
-  deploys the web app, so it needs the user's explicit approval of that
-  revision.
 - The installed Android app carries its own copy of the screens. It keeps
   working against the new server and gets the refresh in its next app release,
   which is not part of this plan.
-- Delete `release/2.0` once the deployment is healthy.
-
-**Verify** The full CI suite passes on the merged result, and its version is
-2.0.0. The current Android app and an open browser tab from before the release
-still sign in, reply to a meetup, chat, and change notifications against the new
-server. A rollback to the previous release works on a copy of the demo data,
-because the refresh has no database migration.
 
 ## Considered and set aside
 
