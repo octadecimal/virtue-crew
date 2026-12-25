@@ -884,7 +884,7 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
   const history = useRef<HTMLDivElement>(null);
   const messageList = useRef<HTMLUListElement>(null);
   const oldest = useRef<HTMLLIElement>(null);
-  const anchor = useRef<{ element: HTMLLIElement; edge: number; fromBottom: boolean } | null>(null);
+  const anchor = useRef<{ element: HTMLLIElement; edge: number; fromBottom: boolean; top?: number } | null>(null);
   const lastScroll = useRef<ReturnType<typeof scrollState> | null>(null);
   const previousMessages = useRef<ChatRow[] | null>(null);
   const smoothTarget = useRef<number | null>(null);
@@ -904,6 +904,10 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
     const previous = lastScroll.current;
     const reading = previous?.node === node && previous.width !== node.clientWidth ? previous.reading : undefined;
     smoothTarget.current = null;
+    // A refresh remounts roundups, so find the same row again by its id.
+    const held = anchor.current?.element;
+    const anchorRow = held?.isConnected ? held
+      : held && node.querySelector<HTMLLIElement>(`.chat-messages > [data-message-id="${held.dataset.messageId}"]`);
     const editingRow = alignEdit && touchEditId !== undefined
       && node.querySelector<HTMLElement>('.chat-message:has(.chat-message-edit)');
     if (editingRow && editingRow.parentElement) {
@@ -914,11 +918,14 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
       node.style.setProperty('--chat-edit-space', `${space}px`);
       node.scrollTop = top;
       anchor.current = null;
-    } else if (anchor.current) {
-      const { element, edge, fromBottom } = anchor.current;
-      if (element.isConnected) node.scrollTop += element.offsetTop + (fromBottom ? element.offsetHeight : 0) - edge;
+    } else if (anchor.current && (anchorRow || // A roundup that is still reloading keeps its anchor until it returns.
+      !anchor.current.element.classList.contains('chat-roundup'))) {
+      const { element, edge, fromBottom, top = node.scrollTop } = anchor.current;
+      // Unmounting the roundups moved the scroll position too, so a returning row goes back to where it was shown.
+      if (anchorRow) node.scrollTop = (anchorRow === element ? node.scrollTop : top) + anchorRow.offsetTop + (fromBottom ? anchorRow.offsetHeight : 0) - edge;
       anchor.current = null;
     } else if (follow.current) {
+      anchor.current = null;
       const bottom = node.scrollHeight - node.clientHeight;
       if (smooth && bottom - node.scrollTop > 2 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
         smoothTarget.current = bottom;
@@ -977,6 +984,8 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
     if (!previous || height !== previous.height || viewport !== previous.viewport) {
       restorePosition(node);
     } else if (top !== previous.top) {
+      // Scrolling elsewhere gives up the place held for a roundup that is still reloading.
+      anchor.current = null;
       lastScroll.current = scrollState(node);
       if (touchEditId !== undefined) return;
       if (smoothTarget.current === null) {
@@ -1008,8 +1017,10 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
   const rememberViewport = useCallback((force = false) => {
     const node = history.current;
     if (!node || anchor.current || (!force && follow.current)) return;
-    const element = firstVisibleRow(node);
-    if (element) anchor.current = { element, edge: element.offsetTop, fromBottom: false };
+    let element: HTMLLIElement | null | undefined = firstVisibleRow(node);
+    // Dividers have no id to find them by after a refresh, so hold the row after them.
+    while (element && !element.dataset.messageId) element = element.nextElementSibling as HTMLLIElement | null;
+    if (element) anchor.current = { element, edge: element.offsetTop, fromBottom: false, top: node.scrollTop };
   }, []);
 
   function jump() {
@@ -1046,7 +1057,11 @@ function useChatScroll(messages: ChatRow[] | null, hasOlder: boolean, visible: b
   }
 
   const pause = useCallback(() => followLatest(false), [followLatest]);
-  return { history, messageList, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, jumpTo, pause };
+  const resume = useCallback(() => {
+    const node = history.current;
+    if (node) followLatest(node.scrollHeight - node.clientHeight - node.scrollTop <= 2);
+  }, [followLatest]);
+  return { history, messageList, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, jumpTo, pause, resume };
 }
 
 function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew, historyRevision, updates, verified, settings, viewerId, peerId, isAdmin,
@@ -1129,7 +1144,7 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
   const original = replyToId !== null && messages?.find(message => message.id === replyToId);
   const replyDraft: ReplyQuote | null = replyToId === null ? null
     : original && isChatMessage(original) ? quoteOf(original) : { id: replyToId, deleted: true };
-  const { history, messageList, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, jumpTo, pause } =
+  const { history, messageList, oldest, following, onScroll, onWheel, onHistoryKey, rememberOldest, rememberViewport, jump, jumpTo, pause, resume } =
     useChatScroll(visibleMessages, hasOlder, verified, resumeId, dividerId, () => {
       setResumeId(null);
       setLiveDividerId(null);
@@ -1780,9 +1795,12 @@ function ChatThread({ conversation, path, api, photos, crewMembers, refreshCrew,
                         </div>
                       </li>
                     ) : message.kind === 'daily-roundup' ? (
-                      <ChatRoundup roundup={message} rowRef={index === 0 ? oldest : undefined} tipOpen={openTips.has(message.id)}
-                        onTipToggle={open => setOpenTips(tips => tips.has(message.id) === open ? tips
-                          : new Set(open ? [...tips, message.id] : [...tips].filter(id => id !== message.id)))} />
+                      <ChatRoundup roundup={message} rowRef={index === 0 ? oldest : undefined} tipOpen={openTips.has(message.id)} onTipClick={pause}
+                        onTipToggle={open => {
+                          setOpenTips(tips => tips.has(message.id) === open ? tips
+                            : new Set(open ? [...tips, message.id] : [...tips].filter(id => id !== message.id)));
+                          resume();
+                        }} />
                     ) : message.kind === 'meetup-attendance' ? (
                       <li ref={index === 0 ? oldest : null} className="chat-join-notice">
                         <CalendarCheck size={14} aria-hidden="true" />
