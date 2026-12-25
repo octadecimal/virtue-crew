@@ -73,6 +73,24 @@ two do not match, and neither says anything about a crew.
      and joins and no fill, in the app's amber `#e9a45f`.
    - The head is a circle at (256, 152) with a radius of 50, in warm white `#fbe9d2`.
    - The background is the app's dark `#101010`.
+6. **The plan is built on `release/2.1`,** as [The release branch](#the-release-branch)
+   describes. Its slices merge there, not into `master` (user, Dec 24, 2026).
+7. **How the new icons replace the old ones** (user, Dec 24, 2026):
+   - Icon files keep their names, and their addresses get `?v=2` in the manifest and
+     `client/index.html`. Chrome offers an installed app a new icon only when the
+     manifest's entry for it changes, so a new picture at the same address could go
+     unseen.
+   - The browser tab icon and the iPhone icon sit on a dark tile, because the warm
+     white head would disappear on a light tab bar. The tab icon's tile has rounded
+     corners. The iPhone file fills its square, because the iPhone rounds the corners
+     itself.
+   - The large browser notification icon gets the dark tile too. It is transparent
+     today, and notifications can be light.
+   - In the app, the drawn mark replaces the text asterisk and its gray circle beside
+     "Virtue Crew".
+   - Two old star images are removed: `client/assets/virtue-crew-starburst.png`,
+     which nothing uses, and `client/public/icons/virtue-crew-starburst-512.png`,
+     which only the two icon scripts use.
 
 The palette, tokens, system font, dark theme, and tone of voice stay, as design
 refresh decision 2 says. Its decision 13 on text sizes and layout stays too.
@@ -82,7 +100,6 @@ refresh decision 2 says. Its decision 13 on text sizes and layout stays too.
 The user has not confirmed these. Merging this plan approves them. Each slice says
 where it uses them.
 
-- **Delivery branch.** Build on `release/2.1`, as described in the next section.
 - **Version.** The rollout is version 2.1.0.
 - **Measurements.** The reading column is at most 46rem wide. A bubble is at most
   34rem or 86% of the column, whichever is smaller, and 88% below 1024px. Roundup
@@ -92,9 +109,17 @@ where it uses them.
   never more than a third of the Chat page. With 20rem at 1024px, the conversation
   would get only about 470px.
 - **Details panel width.** The panel is 20rem wide, never more than a third of the
-  Chat page, and shows from 1600px, with no button to hide it. At 1440px it would
-  leave the conversation about 568px. Below 1600px, the header has the same call and
-  profile actions.
+  Chat page, and shows from 1600px at normal text size, with no button to hide it. At
+  1440px it would leave the conversation about 568px. Larger text hides it sooner, so
+  the conversation keeps its room. Without the panel, the header has the same call
+  and profile actions.
+- **The Crew Chat header without a crew list.** While the list loads, or when it
+  cannot load, the header shows only its title and the link to Crew. It never shows
+  "0 members", and it keeps its height when the counts arrive.
+- **View Profile in the header opens today's profile dialog,** the one a name in Chat
+  opens, and does not leave Chat.
+- **The message box is about 47px high,** 1px more than in the study, because its
+  controls keep today's sizes.
 - **"Meetups Together" is left out** of the direct message panel. The study shows
   it, but the app's meetup lists do not say who is coming. The panel shows the
   photo, name, whether they are free to call, About Me, their sober date when
@@ -119,20 +144,14 @@ where it uses them.
   side rail starts.
 - **The app icon is the amber mark on the dark background.** The study also showed
   the mark on an amber tile. That version is not used.
-- **The browser tab icon and the iPhone icon sit on a dark tile,** not on a
-  transparent background as today. The warm white head would disappear on a light tab
-  bar. The tab icon's tile has rounded corners. The iPhone file fills its square,
-  because the iPhone rounds the corners itself.
 - **The notification and badge icons on Android are one color,** the same shape in
   white, because Android draws them as a silhouette.
-- **In the app, the drawn mark replaces the text asterisk and its gray circle**
-  beside "Virtue Crew". It is decoration there, hidden from screen readers as today.
+- **Icon sizes the mockup does not give.** Slice 6 lists the size of the drawing in
+  every file. The mockup shows the app icon, the round mask, and the tab icon. The
+  sizes for the maskable icon, the browser notification icon, and the Android files
+  follow from those or from today's.
 - **One drawing is the source.** A single SVG file of the mark is committed, and the
   scripts make every PNG from it, so the mark cannot drift between sizes.
-- **Icon files keep their names, and their addresses get `?v=2`** in the manifest
-  and `client/index.html`. Chrome offers an installed app a new icon only when the
-  manifest's entry for it changes, so a new picture at the same address could go
-  unseen.
 - **The Android app gets the new launcher icon, splash, and notification icon in its
   next app release,** which is not part of this plan. Slice 6 makes the files.
 
@@ -141,27 +160,37 @@ Setup, Admin, Help's layout, and the sign-in pages.
 
 ## The release branch
 
-`master` deploys to members on every merge. Under this proposal nothing from this
-plan reaches them until `release/2.1` merges into it, the way 2.0 was released:
+`master` deploys to members on every merge. Nothing from this plan reaches them until
+`release/2.1` merges into it (decision 6), the way 2.0 was released:
 
-- This plan merges into `master` first, and the build creates `release/2.1` from
-  that commit with the same branch protection as `release/2.0`. CI already runs for
-  `release/*` branches.
+- **The build's first step is the branch.** This plan merges into `master` first.
+  Before any slice starts, the build coordinator creates `release/2.1` from that merge
+  commit and gives it the same protection as `release/2.0`: pull requests only,
+  `Semantic commits` required, branches up to date before merging, no force pushes or
+  deletion, and the same rules for admins. The coordinator then reads the protection
+  back from GitHub, compares the two, and waits for CI to pass on the new branch. No
+  slice starts until all of that holds.
+- This step is not a slice, because it changes no file. In the 2.0 plan it was one
+  because it also set up CI and the version. CI already runs for `release/*` branches,
+  and slice 7 sets the version.
+- Branch protection does not require `Native build, tests, and restart`. Whoever
+  merges a slice on green checks that it passed too.
 - Wherever the workflow says "default branch", slices 1 to 6 use `release/2.1`.
   They branch from it, open their pull requests against it, and record their status
   there. The copy of this plan on `master` stays as approved until the rollout.
 - Fixes and features outside this plan still go to `master`. The build merges
   `master` into `release/2.1` through a pull request before each new group of
   slices. Nothing goes from `release/2.1` to `master` in parts.
+- Commit messages decide the version. Slices 1 to 6 all change what members see, so
+  each has at least one `feat` commit. No commit on `release/2.1` has `!` before its
+  colon or a `BREAKING CHANGE` footer, because one would make the release 3.0.0.
+  Without a `feat`, it would be only a patch. The numbers CI gives `release/2.1` itself
+  go up with each merge and are not the release's version.
 - Members see nothing until slice 7, so slices 1 to 6 merge on green and slice 7
   waits for the user's testing.
 - `release/2.1` never deploys. The build keeps a local preview of it running with
   the demo crew, so the user can try it as it grows. It never uses the live
   database.
-
-**If the user prefers `master` directly,** this section and slice 7 go, the
-`Merge` item of slices 1 to 6 becomes `after testing`, and "Delivery branch" above
-says so. Each slice then reaches members on its own, and CI sets the version.
 
 ## Working rules for every slice
 
@@ -194,7 +223,11 @@ says so. Each slice then reaches members on its own, and CI sets the version.
   4.5:1. Focus rings, the skip link, pressed states, and reduced motion keep
   working.
 - Each slice checks its screens at 320, 390, 768, 1024, 1440, 1600, and 2000px
-  wide, and with the browser's text size at 200%. No width scrolls sideways.
+  wide, and with text at 200%. No width scrolls sideways. As in today's journeys, 200%
+  text means a root font size of 32px.
+- Width checks in media queries and `matchMedia` use px. There, `rem` ignores the root
+  font size, so it does not follow that text size. A layout that gives way to larger
+  text uses `rem` in its own widths, or measures the page.
 - A slice that changes what members see or do updates `docs/operations.md` and
   `client/src/help-content.tsx`.
 - Before a pull request: `npm test`, `npm run build`, and the browser journeys for
@@ -204,7 +237,7 @@ says so. Each slice then reaches members on its own, and CI sets the version.
 
 | Can start | Slices | Why |
 | --- | --- | --- |
-| Right away | 1, 5, 6 | They need nothing else |
+| When `release/2.1` is ready | 1, 5, 6 | They need only the branch and its protection |
 | After 1 | 2 | It edits the same Chat files, after the messages are settled |
 | After 2 | 3 | It places the finished messages and message box in the new layout |
 | After 3 and 5 | 4 | It adds a column to that layout, and uses the shared width check |
@@ -258,8 +291,9 @@ The slice covers:
   `joinsPreviousGroup` for the next row. The rules for what starts a group do not
   change. The photo sits inside the group's last `li`, and moves when a new message
   joins the group.
-- One visible time per group, as proposed. "Edited" and "Deleted by" stay on the
-  message they belong to. Inside a group they show without a time.
+- One visible time per group, as proposed, in 12px text as in the mockup. "Edited" and
+  "Deleted by" stay on the message they belong to. Inside a group they show without a
+  time.
 - Opening a profile. In Crew Chat and Announcements the name is the button, and
   selecting the photo with a pointer does the same. In a direct message, which
   shows no name, the photo is the button, named "View <name>'s profile", with a
@@ -282,12 +316,38 @@ minutes, a new day, a reply, a poll, a system row, the New Messages line, and th
 last message. Replace the journey "chat uses 90% bubble width on mobile and desktop
 with compact desktop text" with one that checks that a short message is narrower
 than a long one, that no bubble passes its limit, and that cards keep theirs.
-Update the journeys that select Edit message or Delete message on hover to use
-Message actions. Run the journeys for grouping, grouped actions, loading older
-messages, message links, attendance notices in older history, editing, reactions,
-polls, photos, shared meetups, roundups, and crew profiles from Chat. Loading older
-messages and a new message joining a group both hold the scroll position. Check
-Announcements, a deleted message inside a group, and a direct message by hand.
+
+These journeys expect what the slice changes. Update them, and keep what each one
+protects:
+
+- "desktop chat reactions stay live and show who reacted" lists five hover buttons.
+  It now lists three.
+- "readable text renders at least 12px on main screens…" expects a 14px message time.
+  It now expects 12px.
+- "Chat groups one person's messages, keeps full times, and names the message box"
+  reads the name and times on the viewer's own messages. Another member now posts
+  that run. It still checks the full details for screen readers on every message, and
+  also that the viewer's own group shows no name and one time.
+- "loading older messages holds the place when the old first message joins a group"
+  posts 60 of the viewer's own messages, which no longer have a name to lose. Another
+  member now posts them, and the viewer reads them first, so that the New Messages
+  line does not split the group. It still checks that the old first message loses its
+  name and that the text does not move.
+- "a grouped message's actions stay inside its own row, and deleting it keeps focus
+  there" places the actions below the text and after the time. It now checks that they
+  stay inside the message's own `li`, never cover its neighbor, do not change its
+  height, and leave its text clear when there is room beside the bubble. Deleting
+  still leaves focus on the row.
+- Journeys that select Edit message or Delete message on hover, or that find an own
+  message by its name, use Message actions and the message's text. A check that
+  someone cannot edit or delete a message looks in the Message Actions menu. Without
+  the hover buttons, today's check would always pass.
+
+Run the journeys for message links, attendance notices in older history, editing,
+reactions, polls, photos, shared meetups, roundups, crew profiles from Chat, and the
+keyboard-focused actions button on touch. Loading older messages and a new message
+joining a group both hold the scroll position. Check Announcements, a deleted message
+inside a group, and a direct message by hand.
 
 ### Slice 2: Message box, jump button, and reminders
 
@@ -315,6 +375,9 @@ The slice covers:
   pill.
 - + inside the pill, still named Chat actions, and a round Send button with an
   arrow. While sending, the spinner replaces the arrow and nothing moves.
+- Today's control sizes. + and the empty text field stay 45px high at every width, not
+  40px as in the mockup, so the pill is about 47px high, as proposed. The visible
+  circle around + can be 40px. Send is as high as the empty pill.
 - Photo previews, the reply and edit bars, the mention list, and errors, all still
   attached to the box. The mention list and menu measure from the box, so check
   where they open.
@@ -327,11 +390,14 @@ The slice covers:
 
 **Verify** Update the journey for unread counts on both layouts, which expects "N
 new" as text, and the one that expects the menu button, box, and Send to share one
-height and lower edge. Run the journeys for composer focus, touch Enter and Send,
-retry after a failed send, drafts, the mention list on a short phone, reminders on
-touch devices, no reminder while typing on a short phone, and large text at desktop
-widths. Check a message of ten lines, a photo with text, and a reply at 320px and
-1440px by hand.
+height and lower edge. It now compares Send with the pill, and still checks that +
+and Send keep their size and stay at the lower edge as the text grows. Two checks
+stay as they are: the empty text field is 45px high, and Chat actions is at least
+44px high at 768px and 1440px. Run the journeys for the growing text field, composer
+focus, touch Enter and Send, retry after a failed send, drafts, the mention list on
+a short phone, reminders on touch devices, no reminder while typing on a short
+phone, and large text at desktop widths. Check a message of ten lines, a photo with
+text, and a reply at 320px and 1440px by hand.
 
 ### Slice 3: Chat on wide screens
 
@@ -365,8 +431,11 @@ The slice covers:
 - A new `client/src/chat-conversations.tsx`, which takes the conversation list and
   its rows out of `chat.tsx` and adds the header.
 - Rows with photos, bolder unread names and previews, and a green dot for someone
-  free to call, which screen readers hear as "Free to call now". Crew Chat and
-  Announcements have icons. The link names do not change.
+  free to call. Crew Chat and Announcements have icons. The link names do not change.
+- What screen readers hear about a row. Each link has an `aria-label`, so hidden text
+  inside it is not read. The state goes in the link's one description: "55 unread
+  messages, free to call now", or "Free to call now" with nothing unread. For anyone
+  not free, the description stays exactly as today, and is empty with nothing unread.
 - The proposed order, made in the client from the order the server sends. New
   direct messages with only a draft stay last.
 - The header. Crew Chat shows "20 members · 1 free to call now" and a link to Crew,
@@ -374,6 +443,16 @@ The slice covers:
   Crew page lists. The free count leaves out you and anyone blocked. Announcements
   shows "Posts from the Operator". A direct message shows the photo, name, "Free to
   call now" when true, View Profile, and a call button named `Call <name>`.
+- The header while the crew list loads, and when it fails, as proposed. If a later
+  refresh fails, the member count stays, and what depends on who is free goes away,
+  as on Home: the free count, "Free to call now", the green dots, and the call
+  button.
+- One profile dialog for the page. View Profile is a button that opens the dialog a
+  name in Chat opens today, as proposed, not a link to the Crew page. The dialog and
+  its state move from the conversation (`ChatThread`) up to `Chat`, so the header, the
+  messages, and slice 4's panel share them. It otherwise works as today: it
+  gives focus back to what opened it, stays open while Chat checks the session again,
+  and closes when the conversation or the signed-in member changes.
 - The call button only when the person is free and the server sent a phone number,
   as on Crew. It uses `phoneHref`.
 - Fresh availability while Chat is open, with `useCrewRefresh` as on Home. A
@@ -386,10 +465,14 @@ reserves its composer for the Operator" for the new order. A new journey checks,
 1024, 1440, and 2000px, that the list touches the side rail, the conversation
 reaches the window's edge, and messages stay within the reading column. It checks
 that the call button follows availability and a shared phone number, and is missing
-for a blocked member. Run the journeys for the pinned New Message button, unread
-badges on both layouts, focus when opening and switching conversations, the side
-rail at 1024px, readable text, and message links. Resize across 1024px with a draft
-and a scrolled conversation, and check that both survive.
+for a blocked member. It also checks a row's description for someone free with and
+without unread messages, View Profile and where focus goes when it closes, and that
+the Crew Chat header never says "0 members" while the crew list is slow or fails.
+Run the journeys for crew profiles from Chat, the pinned New Message button, unread
+badges on both layouts, with their descriptions unchanged, focus when opening and
+switching conversations, the side rail at 1024px, readable text, and message links.
+Resize across 1024px with a draft and a scrolled conversation, and check that both
+survive.
 
 ### Slice 4: Chat details panel
 
@@ -412,9 +495,13 @@ person's card with Call and Profile.
 The slice covers:
 
 - A panel named Details to the right of the conversation, in a new
-  `client/src/chat-details.tsx` (decision 2). It scrolls on its own. Its width
-  check is `100rem`, which is 1600px at normal text size, so larger browser text
-  gives the space back to the conversation.
+  `client/src/chat-details.tsx` (decision 2). It scrolls on its own.
+- When the panel shows. Both must be true: the window is at least 1600px wide, from the
+  shared width check, and the Chat page is at least 84 times the root font size wide.
+  The slice measures the second with a `ResizeObserver` on the page, because a media
+  query cannot see the root font size. At normal text size the page is about 1,368px
+  wide in a 1600px window and needs 1,344px, so only the first matters. At 200% text it
+  needs 2,688px, so the panel is gone at 1600px and 2000px.
 - Free to Call Now: up to four members, with the same rules and row behavior as
   Home. The section is missing when nobody is free.
 - Up Next: `featured` from `GET /home`, then the first of its `yourMeetups`, each
@@ -423,8 +510,8 @@ The slice covers:
 - In This Chat: a few photos, the member count, and a link to Crew.
 - The person's card, from `useCrewProfile`, because the crew list does not include
   About Me or the sober date. Call follows the same rule as the header, and Profile
-  opens the same dialog. A blocked member's card shows only what the server sends,
-  with Profile and no Call.
+  opens the page's one profile dialog from slice 3. A blocked member's card shows
+  only what the server sends, with Profile and no Call.
 - Loading only when the panel is on screen. Narrower windows make no extra
   requests. Data refreshes on the events Home and profiles already use.
 - Failures inside the panel only: an error with a retry in its section. Messages
@@ -435,9 +522,10 @@ The slice covers:
 with and without meetups, and a direct message with and without a shared phone
 number, sober date, and About Me. It switches quickly between two people and checks
 that the card matches the conversation, blocks a member, and makes one request fail
-while a message still sends. At 1599px the panel is missing and no request to
-`/api/home` is made from Chat. Run the journeys for crew profiles from Chat and
-Home's list of members free to call.
+while a message still sends. At 1599px, and at 2000px with 200% text, the panel is
+missing and no request to `/api/home` is made from Chat. It comes back when the text
+returns to normal size. Run the journeys for crew profiles from Chat and Home's list
+of members free to call.
 
 ### Slice 5: Meetups and Crew on wide screens
 
@@ -459,16 +547,19 @@ shows members in columns. Narrower screens do not change.
 The slice covers:
 
 - A shared width check in a new `client/src/media-query.ts`, taken from
-  `client/src/home.tsx`, which then uses it. Home does not change.
+  `client/src/home.tsx`, which then uses it. It stays in px, as Home's is today, and
+  Home does not change. The `rem` widths below are column widths, not width checks, so
+  they do follow larger text.
 - Meetups in two columns from 1024px, as Home has (decision 3): quick invites,
   meetups, and Meetup History on the left, and a side column on the right, 21rem
   wide but never more than two fifths of the page, so large text leaves room for the
   list. The heading, Plan a Meetup, and tabs stay above both. The page keeps its
   1,168px limit.
-- The side column: the Anyone Free? card, then Crew Chat when there are unread
-  messages, then reminders. It stays in view while the list scrolls. Anyone Free?
-  stays one link with the same name and description, drawn with a "Send a Quick
-  Invite" button.
+- The side column: the Anyone Free? card, then Crew Chat, then reminders. Crew Chat
+  shows when it does today: with unread messages, but not when viewing one series or
+  when there are no meetups at all. The column stays in view while the list scrolls.
+  Anyone Free? stays one link with the same name and description, drawn with a "Send
+  a Quick Invite" button.
 - The same columns when viewing one series, and when there are no meetups. Below
   1024px, everything keeps today's order.
 - Crew's search beside its filters from 1024px, wrapping when text is large.
@@ -482,11 +573,11 @@ The slice covers:
 **Verify** Update the journey "Plan a Meetup sits beside the Meetups heading and
 Anyone Free sits under the list": at 1280px Anyone Free? is beside the list, and at
 728px and below it is under it. A new journey checks that Crew shows three columns
-at 1440px, two at 1024px, and one at 768px, and that Tab moves in reading order. Run
-the journeys for meetup filters and history, series, install and bio reminders,
-Crew search and filters, Crew refreshes with focus and presses, long names on
-phones, and Home's two columns. Check Meetups with no meetups, with a reminder, and
-with unread messages by hand.
+at 1440px, two at 1024px, one at 768px, and one at 1440px with 200% text. It also
+checks that Tab moves in reading order. Run the journeys for meetup filters and
+history, series, install and bio reminders, Crew search and filters, Crew refreshes
+with focus and presses, long names on phones, and Home's two columns. Check Meetups
+with no meetups, with a reminder, and with unread messages by hand.
 
 ### Slice 6: New logo and icons
 
@@ -511,40 +602,60 @@ Where the mark is today:
 - `client/index.html` names the tab icon and the iPhone icon, the manifest names
   three install icons, and the notification worker names an icon and a badge.
 - `scripts/install-icons.mts` makes only the three install icons, and
-  `scripts/android-icons.mts` makes the Android files. Both start from a 512px
-  image. No script makes the other icons, and nothing in `package.json` runs
-  either script.
+  `scripts/android-icons.mts` makes the Android files. Both start from
+  `client/public/icons/virtue-crew-starburst-512.png`. No script makes the other
+  icons, and nothing in `package.json` runs either script.
 
 The slice covers:
 
 - The approved drawing (decision 5) as `client/assets/virtue-crew-mark.svg`, the
-  one source, as proposed. It replaces `client/assets/virtue-crew-starburst.png`
-  and `virtue-crew-starburst-512.png`, which only the scripts use.
-- `scripts/install-icons.mts` making every icon in `client/public/icons/`, and
-  `scripts/android-icons.mts` making every Android one, both from that drawing. They
-  are still run by hand, and the results are committed.
-- Sizes from the mockup. The drawing is 68% of the width of the app icon, 58% of the
-  circle a phone cuts from it, and 78% of the tab icon. The scripts draw today's
-  star larger, so their sizes change.
-- The amber mark on dark install icons, and the dark tile behind the tab icon and
-  the iPhone icon, as proposed. The larger notification icon gets the same tile,
-  because it is transparent today and notifications can be light.
+  one source, as proposed.
+- The two old star images removed (decision 7). Nothing the app serves names the 512px
+  one, so its address can stop working.
+- `scripts/install-icons.mts` making the seven icons that stay in
+  `client/public/icons/`, and `scripts/android-icons.mts` making every Android one,
+  both from that drawing. They are still run by hand, and the results are committed.
+- The size of the drawing in each file, listed below. A size is the width of the whole
+  512 × 512 view box, not of the mark inside it, and the view box is centered.
+- The amber mark on dark install icons, as proposed, and the dark tiles (decision 7).
+  The notification icon has the same rounded tile as the tab icon.
 - The white badge, as proposed.
-- The drawn mark beside the name, 28px wide and hidden from screen readers, from the
-  same SVG file. As in the mockup, the gray circle goes with the asterisk. The name
-  of the link to Home does not change.
-- The current names for every icon file that stays. Eight places in
-  `e2e/crew.spec.ts` upload the 32px icon as a sample photo, and one checks its
-  name, so new names would change many journeys for no gain to members. Old
-  addresses also keep working.
-- `?v=2` after the icon addresses in the manifest and `client/index.html`, as
-  proposed. The files behind them do not move.
+- The drawn mark beside the name (decision 7), 28px wide and hidden from screen
+  readers as today, from the same SVG file. The name of the link to Home does not
+  change.
+- The current names for the seven icons that stay (decision 7), at the same addresses.
+  Eight places in `e2e/crew.spec.ts` upload the 32px icon as a sample photo, and one
+  checks its name, so new names would change many journeys for no gain to members.
+- `?v=2` after the icon addresses in the manifest and `client/index.html` (decision
+  7). The files behind them do not move.
+- No change to `client/worker/notification-worker.ts`. The server makes browsers check
+  an icon again before they reuse it, so notifications show the new pictures at the
+  addresses they have now. In `client/test/notification-worker.test.ts`, only the name
+  of the badge test changes.
 - The Android launcher icon, splash, and notification icon, made again so they are
   ready for the next app release. Their names and XML files do not change. The
   launcher's one-color version uses the same shape.
 - One line in Help's answer about installing the app: the icon changed in this
   version, and how to get it. The guide and `client/android/README.md` name the new
   source and both scripts.
+
+| File | Canvas | Drawing | From |
+| --- | --- | --- | --- |
+| Install icons, 192px and 512px | The whole icon | 68% | Mockup, app icon |
+| Maskable install icon | 512px | 58%, about 297px | Mockup, round mask |
+| iPhone icon | 180px | 68% | Mockup, app icon |
+| Tab icon | 32px | 78% | Mockup, tab icon |
+| Browser notification icon | 192px | 68% | Mockup, app icon |
+| Browser badge | 96px | 100% | Proposed |
+| Android launcher, square and round | The whole icon | 68% square, 58% round | Mockup |
+| Android launcher foreground | 108dp | 42dp, 58% of the 72dp circle a launcher shows | Mockup, round mask |
+| Android splash | 288dp | 210dp | Today's size |
+| Android notification icon | 24dp | 24dp | Today's size |
+
+The mark reaches 39% of the drawing's width from its center. That is about 117px in the
+maskable icon, whose safe circle reaches 205px. It is about 17dp in the launcher
+foreground, whose safe circle reaches 33dp, and 83dp on the splash, whose circle reaches
+96dp. No mask cuts it.
 
 It depends on no other slice. The server does not change.
 
@@ -596,11 +707,18 @@ The slice covers:
 - `master` merged into `release/2.1` one last time, then a pull request from
   `release/2.1` to `master`, merged with a merge commit. The `after testing` rule
   applies to this one.
-- The version CI will give the release, checked before the merge. CI counts from
-  the commits, so a feature that reaches `master` first makes the release 2.2.0. The
-  package versions and guide then change to match.
-- Rollback: there is no database or server change, so the previous release can go
-  back in place. An installed web app may keep the new icon.
+- The version CI will give the release, checked before the merge. The release pull
+  request's own build must say `2.1.0-pr.<number>`. CI counts from the commits, so a
+  feature that reaches `master` first makes the release 2.2.0. The package versions and
+  guide then change to match. A 3.0.0 means a commit is marked as a breaking change,
+  and a 2.0 version means no `feat` commit is in the branch. Either one stops the merge
+  until it is explained.
+- Rollback, if it is needed. There is no database or server change, so the operator puts
+  the previous release back, as `deploy/gce/README.md` says. Every push to `master`
+  deploys, so that alone lasts only until the next one. A pull request that reverts the
+  release's merge commit on `master` therefore merges before anything else does, with a
+  `revert:` subject, which the commit check needs. To release again later, revert that
+  revert first. An installed web app may keep the new icon.
 
 **Verify** CI passes on the release pull request. The user tries the local preview
 on a phone-sized and a wide window: read and send in Crew Chat, Announcements, and
@@ -631,7 +749,9 @@ its next app release, which is not part of this plan.
   amber, a half star rising over a horizon, and a ship's wheel. Each worked as an
   icon, and the user chose Raised Arms.
 - **New names for the icon files.** Many journeys use the current names, and
-  `?v=2` should show browsers the change.
+  `?v=2` should show browsers the change (decision 7).
+- **A slice for setting up the release branch.** It would have no file to change. The
+  build coordinator does it as the build's first step.
 
 ## Risks
 
