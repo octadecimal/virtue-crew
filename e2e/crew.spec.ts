@@ -2908,17 +2908,16 @@ app('daily roundup tip opens in place, stays open across refreshes, and keeps it
     refreshAt: null, snapshot: true, ...extra,
   });
   const earlier = Array.from({ length: 6 }, (_, index) => card(index + 2, '2027-03-14'));
-  let refreshAt = 0;
-  let refreshed = false;
+  let loads = 0;
+  let slow = false;
   await page.route(url => url.pathname === '/api/chat/crew/messages', async route => {
+    if (route.request().method() !== 'GET') return route.fallback();
     const { searchParams } = new URL(route.request().url());
     if (searchParams.has('before') || (searchParams.has('after') && searchParams.get('after') !== '0')) return route.fulfill({ json: [] });
-    // Once the clock passes refreshAt the card asks for a refresh, which unmounts the roundups while it loads.
-    refreshAt ||= Date.now() + 6000;
-    refreshed = Date.now() >= refreshAt;
-    if (refreshed) await new Promise(resolve => setTimeout(resolve, 300));
-    return route.fulfill({ json: [...earlier, card(20, '2027-03-15'),
-      card(21, '2027-03-16', { today: true, tip: true, refreshAt: refreshed ? null : refreshAt })] });
+    loads++;
+    // A slow refresh keeps the roundups unmounted for a moment.
+    if (slow) await new Promise(resolve => setTimeout(resolve, 300));
+    return route.fulfill({ json: [...earlier, card(20, '2027-03-15'), card(21, '2027-03-16', { today: true, tip: true })] });
   });
   await page.goto(`${origin}/chat`);
 
@@ -2942,13 +2941,13 @@ app('daily roundup tip opens in place, stays open across refreshes, and keeps it
   await expect(details).toHaveJSProperty('open', true);
   await expect(answer).toBeVisible();
   await expect(tip.locator('.chat-roundup-tip-answer a').first()).toBeVisible();
-  const inView = async () => {
+  const inView = () => expect(async () => {
     const log = await boundingBox(history);
     const summary = await boundingBox(tip.locator('summary'));
     expect(summary.y, 'question stays below the top of the history').toBeGreaterThanOrEqual(log.y);
     expect((await boundingBox(answer)).y, 'the answer starts in view').toBeLessThan(log.y + log.height);
     expect(summary.y).toBeLessThan((await boundingBox(answer)).y);
-  };
+  }).toPass();
   await inView();
   await row.click();
   await expect(details).toHaveJSProperty('open', false);
@@ -2956,12 +2955,110 @@ app('daily roundup tip opens in place, stays open across refreshes, and keeps it
   await expect(answer).toBeVisible();
   await inView();
 
-  // A roundup refresh unmounts the cards while it loads; the tip must come back open.
-  await expect.poll(() => refreshed, { timeout: 10_000 }).toBe(true);
+  // A roundup refresh, started by new activity once the tip is open, unmounts the cards while it loads.
+  const before = loads;
+  slow = true;
+  await expect(await page.request.post(`${origin}/api/activity-ideas`, { data: { title: 'Refresh trigger' } })).toBeOK();
+  await expect.poll(() => loads, { message: 'a roundup refresh was requested' }).toBeGreaterThan(before);
   await expect(tip).toBeVisible();
   await expect(details).toHaveJSProperty('open', true);
   await expect(answer).toBeVisible();
   await inView();
+});
+
+for (const { name, viewport, after } of [
+  { name: 'with newer messages below it', viewport: { width: 390, height: 844 }, after: 4 },
+  { name: 'in a short window', viewport: { width: 844, height: 390 }, after: 0 },
+]) {
+  app(`daily roundup tip opens without moving its question ${name}, and following resumes once it closes`, async ({ app, page }) => {
+    const { origin } = app;
+    await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await page.setViewportSize(viewport);
+    const createdAt = Date.parse('2027-03-16T14:00:00Z');
+    const rows = [
+      ...Array.from({ length: 6 }, (_, index) => ({ kind: 'daily-roundup', id: index + 2, createdAt, date: '2027-03-14',
+        today: false, timed: [], idea: null, refreshAt: null, snapshot: true })),
+      { kind: 'daily-roundup', id: 21, createdAt, date: '2027-03-16', today: true, tip: true, timed: [], idea: null, refreshAt: null, snapshot: true },
+      ...Array.from({ length: after }, (_, index) => ({ kind: 'member-joined', id: 30 + index, createdAt, displayName: `Newer member ${index + 1}` })),
+    ];
+    let loads = 0;
+    await page.route(url => url.pathname === '/api/chat/crew/messages', route => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      const { searchParams } = new URL(route.request().url());
+      if (searchParams.has('before') || (searchParams.has('after') && searchParams.get('after') !== '0')) return route.fulfill({ json: [] });
+      loads++;
+      return route.fulfill({ json: rows });
+    });
+    await page.goto(`${origin}/chat`);
+    const tip = page.getByRole('article', { name: 'Crew roundup for Tuesday, March 16' });
+    const history = page.getByRole('log');
+    const summary = tip.locator('summary');
+    const details = tip.locator('details');
+    const answer = tip.getByText('On iPhone or iPad, open Virtue Crew in Safari');
+    await expect(summary).toBeVisible();
+    const atBottom = () => history.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop <= 2);
+    await expect.poll(atBottom).toBe(true);
+    const top = async () => (await boundingBox(summary)).y;
+    const stays = async (y: number) => expect.poll(top, { message: 'the question does not move' }).toBeCloseTo(y, -0.5);
+    const y = await top();
+    await summary.click();
+    await expect(answer).toBeVisible();
+    await stays(y);
+    await expect(summary).toBeInViewport();
+    // Keyboard and refresh leave it alone too.
+    await summary.press('Enter');
+    await expect(details).toHaveJSProperty('open', false);
+    await expect.poll(atBottom).toBe(true); // Closing at the bottom resumes following.
+    await summary.press('Enter');
+    await expect(answer).toBeVisible();
+    await stays(y);
+    // Another member's activity makes the page refresh its roundups, with the tip still open.
+    const before = loads;
+    await expect(await page.request.post(`${origin}/api/activity-ideas`, { data: { title: 'Refresh trigger' } })).toBeOK();
+    await expect.poll(() => loads, { message: 'a roundup refresh was requested' }).toBeGreaterThan(before);
+    await expect(details).toHaveJSProperty('open', true);
+    await expect(answer).toBeVisible();
+    await stays(y);
+  });
+}
+
+app('scrolling away while roundups reload keeps the new position when they return', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const createdAt = Date.parse('2027-03-16T14:00:00Z');
+  const joined = (id: number) => ({ kind: 'member-joined', id, createdAt, displayName: `Member ${id}` });
+  const rows = [
+    ...Array.from({ length: 40 }, (_, index) => joined(index + 1)),
+    { kind: 'daily-roundup', id: 50, createdAt, date: '2027-03-16', today: true, tip: true, timed: [], idea: null, refreshAt: null, snapshot: true },
+    ...Array.from({ length: 40 }, (_, index) => joined(index + 60)),
+  ];
+  let reload: Promise<void> | undefined;
+  await page.route(url => url.pathname === '/api/chat/crew/messages', async route => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const { searchParams } = new URL(route.request().url());
+    if (searchParams.has('before') || (searchParams.has('after') && searchParams.get('after') !== '0')) return route.fulfill({ json: [] });
+    await reload;
+    return route.fulfill({ json: rows });
+  });
+  await page.goto(`${origin}/chat`);
+  const tip = page.getByRole('article', { name: 'Crew roundup for Tuesday, March 16' });
+  const history = page.getByRole('log');
+  await tip.locator('summary').click();
+  await expect(tip.locator('.chat-roundup-tip-answer')).toBeVisible();
+  // The roundup is the first row in view, so its place is what a refresh holds.
+  await history.evaluate(node => { node.scrollTop = node.querySelector<HTMLElement>('.chat-roundup')!.offsetTop + 20; });
+  await expect(page.getByRole('button', { name: 'Jump to bottom' })).toBeVisible();
+  let release = () => {};
+  reload = new Promise(resolve => { release = resolve; });
+  await expect(await page.request.post(`${origin}/api/activity-ideas`, { data: { title: 'Refresh trigger' } })).toBeOK();
+  await expect(tip).toHaveCount(0);
+  await history.evaluate(node => { node.scrollTop = 100; });
+  await page.waitForTimeout(100); // Let the scroll event land before the roundup returns.
+  release();
+  await expect(tip).toHaveCount(1);
+  await page.waitForTimeout(100);
+  expect(await history.evaluate(node => node.scrollTop)).toBe(100);
 });
 
 app('daily roundup shows compact upcoming meetups only on today cards and softens empty-today copy', async ({ app, page }) => {

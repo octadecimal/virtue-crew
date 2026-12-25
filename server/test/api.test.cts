@@ -599,8 +599,8 @@ test('by default the 07:00 Pacific roundup is the only daily post and carries th
     await call.chatNotices.postDailyTip(Date.parse(value));
     await call.chatNotices.postDailyRoundup(Date.parse(value));
   };
-  for (const hour of ['2027-03-14T14:59:00Z', '2027-03-14T15:00:00Z', '2027-03-14T23:00:00Z']) await tick(hour);
-  assert.deepEqual(await history(), []); // 06:59, 08:00 and 16:00 Pacific.
+  await tick('2027-03-14T13:59:00Z'); // 06:59 Pacific, on the first day of daylight time.
+  assert.deepEqual(await history(), []);
   await tick('2027-03-14T14:00:00Z');
   const [roundup, ...rest] = await history();
   assert.deepEqual(rest, []);
@@ -608,6 +608,8 @@ test('by default the 07:00 Pacific roundup is the only daily post and carries th
   assert.equal(roundup.kind, 'daily-roundup');
   assert.equal(roundup.tip, true);
   assert.equal(roundup.edition, undefined);
+  for (const hour of ['2027-03-14T15:00:00Z', '2027-03-14T23:00:00Z']) await tick(hour); // 08:00 and 16:00 Pacific.
+  assert.deepEqual((await history()).map(row => row.id), [roundup.id]);
   Object.assign(chatPosts, { dailyTip: true });
   await tick('2027-03-15T14:00:00Z');
   assert.deepEqual((await history()).map(row => [row.kind, row.tip]), [['daily-roundup', true], ['daily-tip', undefined], ['daily-roundup', undefined]]);
@@ -618,7 +620,7 @@ test('by default the 07:00 Pacific roundup is the only daily post and carries th
     await db.onApplicationShutdown();
   }
   assert.equal((await history())[0]?.tip, undefined); // Roundups stored before the tip moved never show one.
-  Object.assign(chatPosts, { afternoonRoundup: true });
+  Object.assign(chatPosts, { dailyTip: false, afternoonRoundup: true });
   await tick('2027-03-15T23:00:00Z');
   const evening = (await history()).at(-1);
   assert.ok(evening);

@@ -20,8 +20,9 @@ function EntryType({ proposed, isMeetup }: { proposed: boolean; isMeetup: boolea
   </span>;
 }
 
-export function ChatRoundup({ roundup, rowRef, tipOpen = false, onTipToggle }: {
-  roundup: DailyRoundup; rowRef?: Ref<HTMLLIElement>; tipOpen?: boolean; onTipToggle?: (open: boolean) => void;
+export function ChatRoundup({ roundup, rowRef, tipOpen = false, onTipClick, onTipToggle }: {
+  roundup: DailyRoundup; rowRef?: Ref<HTMLLIElement>; tipOpen?: boolean; onTipClick?: () => void;
+  onTipToggle?: (open: boolean) => void;
 }) {
   const { date, today, timed, idea, createdAt, edition, snapshot } = roundup;
   const tip = roundup.tip ? tipEntry(dailyTip(date)) : undefined;
@@ -31,7 +32,7 @@ export function ChatRoundup({ roundup, rowRef, tipOpen = false, onTipToggle }: {
   const tomorrow = addDays(date, 1);
   const afternoon = edition === 'afternoon';
   const Icon = afternoon ? Sunset : Sunrise;
-  return <li ref={rowRef} className="chat-roundup">
+  return <li ref={rowRef} data-message-id={roundup.id} className="chat-roundup">
     <article aria-label={`${afternoon ? 'Evening roundup' : 'Crew roundup'} for ${label}`}>
       <div className="chat-roundup-date"><Icon size={15} aria-hidden="true" /> <time dateTime={date}>{label}</time></div>
       {(snapshot || today || timed.length > 0) && <section className="chat-roundup-section" aria-label={agenda}>
@@ -109,8 +110,9 @@ export function ChatRoundup({ roundup, rowRef, tipOpen = false, onTipToggle }: {
       </section>}
       {tip && <section className="chat-roundup-section" aria-label="Daily Tip">
         <h3>Daily Tip</h3>
-        <details className="chat-roundup-tip" open={tipOpen} onToggle={event => onTipToggle?.(event.currentTarget.open)}>
-          <summary className="chat-roundup-event chat-roundup-idea-link">
+        <details className="chat-roundup-tip" open={tipOpen} onToggle={event => event.currentTarget.open !== tipOpen && onTipToggle?.(event.currentTarget.open)}>
+          {/* A click is before the toggle, so the chat stops following while the row grows. */}
+          <summary className="chat-roundup-event chat-roundup-idea-link" onClick={onTipClick}>
             <span className="chat-roundup-title">{tip[1]}</span>
             <ChevronRight size={16} aria-hidden="true" />
           </summary>
