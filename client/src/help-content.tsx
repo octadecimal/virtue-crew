@@ -112,6 +112,7 @@ export const topics: { id: string; title: string; questions: [id: string, questi
         Crew Chat is for the group, and the Operator writes announcements. See <HelpLink to="/help#private-message">how to start a private conversation</HelpLink>.
         Messages sent close together share one name and time; point at a message to see its full date and when it was edited or deleted.
         Select a member’s name or photo to see their profile. In a direct message, select their photo.
+        When you scroll up, the round down arrow returns to the latest message. The number on it counts your new messages.
       </>],
       ['greet-chat', 'What can I say in Crew Chat?', <>
         Say hello in <HelpLink to="/chat">Crew Chat</HelpLink> and share an activity you’d enjoy doing with the crew.
@@ -130,7 +131,7 @@ export const topics: { id: string; title: string; questions: [id: string, questi
         <HelpLink to="/profile#notifications"> Notifications</HelpLink> to receive mention alerts.
       </>],
       ['create-poll', 'How do I make a poll?', <>
-        In <HelpLink to="/chat">a conversation</HelpLink> where you can post, open <strong>Chat actions</strong> (the plus button) and select <strong>Create Poll</strong>.
+        In <HelpLink to="/chat">a conversation</HelpLink> where you can post, open <strong>Chat actions</strong> (the plus in the message box) and select <strong>Create Poll</strong>.
         Enter a question and options, then create the poll. People can vote in the conversation, and you can close a poll you made to end voting.
       </>],
       ['available-to-call', 'How do I show when I’m available to call?', <>
