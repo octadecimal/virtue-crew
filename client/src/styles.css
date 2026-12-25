@@ -1547,7 +1547,7 @@
   /* Crew on a wide screen: search beside the filters, and members in columns. Home lists the same rows outside these. */
   @media (min-width: 1024px) {
     .crew-tools {
-      @apply flex flex-wrap items-center gap-3;
+      @apply mb-4 flex flex-wrap items-center gap-3;
     }
 
     .crew-tools .crew-search {
@@ -1919,7 +1919,12 @@
     }
 
     .meetup-side > .panel {
-      @apply p-3.5;
+      @apply mt-0 p-3.5;
+    }
+
+    /* An error in place of the list starts level with the side column. */
+    .meetup-columns h2 + .panel {
+      @apply mt-0;
     }
 
     .meetup-side-title, .meetup-side :is(.panel, .contextual-reminder, .setup-reminder) h2 {
@@ -1951,13 +1956,17 @@
       @apply bg-secondary;
     }
 
-    .meetup-side-chat {
-      @apply flex flex-wrap items-center justify-between gap-x-2;
+    /* The heading and link hold most of the panel's padding: a finger-sized link, clear of the heading when it wraps. */
+    .meetup-side > .meetup-side-chat {
+      @apply flex flex-wrap items-start justify-between gap-x-2 py-0.5;
     }
 
-    /* A finger-sized link in a panel as tall as its text. */
+    .meetup-side-chat > h2 {
+      @apply pt-3;
+    }
+
     .meetup-side-chat > .text-link {
-      @apply -my-3 inline-flex min-h-11 items-center py-3 text-sm;
+      @apply inline-flex min-h-11 items-center py-3 text-sm;
     }
 
     .meetup-side .text-link {

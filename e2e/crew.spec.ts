@@ -7719,7 +7719,18 @@ app('Crew says when nobody is free to call and offers Anyone Free?', async ({ ap
   await expect(main.getByRole('status')).toHaveText('');
   await expect(main.getByRole('listitem')).toHaveCount(0);
   await expect(main.getByRole('link', { name: 'Anyone Free?', exact: true })).toHaveAttribute('href', '/meetups/anyone-free/new');
+  // The gap from the search and filters to whatever comes next.
+  const gapTo = (next: Locator) => next.evaluate(node => Math.round(node.getBoundingClientRect().top -
+    Math.max(...['.crew-search', '.crew-filters'].map(part => document.querySelector(part)!.getBoundingClientRect().bottom))));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  expect(await gapTo(main.getByText('Nobody is free to call right now.', { exact: true }))).toBe(16);
+  await main.getByRole('searchbox', { name: 'Search the Crew' }).fill('zed');
   await main.getByRole('button', { name: 'Everyone · 1', exact: true }).click();
+  await expect(main.locator('.empty-state')).toHaveText('No members match “zed”.');
+  expect(await gapTo(main.locator('.empty-state'))).toBe(16);
+  await main.getByRole('searchbox', { name: 'Search the Crew' }).fill('');
+  await expect(main.getByRole('listitem')).toHaveCount(1);
+  expect(await gapTo(main.getByRole('heading', { name: 'Everyone', exact: true }))).toBe(20);
   await expect(main.getByRole('listitem')).toHaveText([/You/]);
   await expect(main.getByRole('heading', { name: 'Free to Call Now' })).toHaveCount(0);
   await expect(main.getByRole('link', { name: 'Anyone Free?', exact: true })).toHaveCount(0);
@@ -14319,14 +14330,14 @@ app('a wide screen keeps Anyone Free, unread Crew Chat, and reminders in view be
     expect(at.reminder.top).toBeGreaterThan(at.chat.bottom);
     if (text === 16) expect(at.free.width).toBeCloseTo(336, 0);
     expect(at.list.width, `the list at ${width}px with ${text}px text`).toBeGreaterThanOrEqual(at.free.width - 1);
-    // The link's words stay clear of the heading and inside the card, on one line or two.
-    const [clear, inside] = await parts.chat.evaluate(card => {
-      const words = document.createRange();
-      words.selectNodeContents(card.querySelector('a')!);
-      const [link, title, box] = [words, card.querySelector('h2')!, card].map(part => part.getBoundingClientRect());
-      return [link!.left >= title!.right || link!.top >= title!.bottom - 1, link!.bottom <= box!.bottom && link!.right <= box!.right];
+    // All of the link, not only its words, stays clear of the heading and inside the card, beside it or under it.
+    const card = await parts.chat.evaluate(card => {
+      const [link, title, box] = [card.querySelector('a')!, card.querySelector('h2')!, card].map(part => part.getBoundingClientRect());
+      return { beside: link!.left >= title!.right, under: link!.top >= title!.bottom, target: link!.height >= 44,
+        inside: link!.top >= box!.top && link!.bottom <= box!.bottom && link!.right <= box!.right, height: Math.round(box!.height) };
     });
-    expect({ clear, inside }, `Crew Chat at ${width}px with ${text}px text`).toEqual({ clear: true, inside: true });
+    expect(card, `Crew Chat at ${width}px with ${text}px text`)
+      .toEqual({ beside: text === 16, under: text === 32, target: true, inside: true, height: text === 16 ? 50 : expect.any(Number) });
   }
 
   await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
