@@ -413,7 +413,8 @@ Rules:
 - `CrewRow` with `compact` has one button: Call, or Message for someone who shares no
   number. `meetupTimeLine` with `brief` leaves out the meetup's type and how it repeats.
 - The buttons in the panel are 36px and 40px, with 44px targets from an `::after`.
-- When something with focus leaves with the panel, focus goes to the page.
+- When something with focus leaves with the panel, or with all the free rows, focus goes to
+  the page. Use `useLeavingFocus` on anything new that can leave in one piece.
 
 ### Slice 5: Meetups and Crew on wide screens
 

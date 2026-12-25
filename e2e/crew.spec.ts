@@ -18119,7 +18119,11 @@ app('from 1600px, Crew Chat shows who is free, what is next, and the crew beside
   const { id: jordanId } = await (await jordan.request.get(`${origin}/api/me`)).json();
   const { id: priyaId } = await (await priya.request.get(`${origin}/api/me`)).json();
 
+  const viewer: { id: number } = await (await context.request.get(`${origin}/api/me`)).json();
   let failHome = false;
+  let failCrew = false;
+  await page.route(url => url.pathname === '/api/crew', route => failCrew
+    ? route.fulfill({ status: 500, json: { message: 'The crew is having trouble.' } }) : route.continue());
   await page.route(url => url.pathname === '/api/home', route => failHome
     ? route.fulfill({ status: 500, json: { message: 'Meetups are having trouble.' } }) : route.continue());
   await page.setViewportSize({ width: 1600, height: 900 });
@@ -18172,6 +18176,49 @@ app('from 1600px, Crew Chat shows who is free, what is next, and the crew beside
     await expect(free.getByRole('link', { name: 'Jordan Lee', exact: true })).toBeFocused();
     await page.getByRole('textbox', { name: 'Message', exact: true }).focus();
     await expect(free.getByRole('listitem')).toHaveText([/Priya Shah/]);
+  });
+
+  await test.step('focus goes to the page when its row leaves, and stays put when it is elsewhere', async () => {
+    const main = page.locator('main');
+    const messageBox = page.getByRole('textbox', { name: 'Message', exact: true });
+    const nameLink = free.getByRole('link', { name: 'Priya Shah', exact: true });
+    for (const [control, after] of [
+      [nameLink, main], [free.getByRole('link', { name: 'Message Priya Shah' }), main], [messageBox, messageBox],
+    ] as const) {
+      await control.focus();
+      failCrew = true;
+      await refreshCrewList(page);
+      await expect(free.getByRole('alert')).toHaveText('The crew is having trouble.');
+      await expect(free.getByRole('listitem')).toHaveCount(0);
+      await expect(after).toBeFocused();
+      failCrew = false;
+      await free.getByRole('button', { name: 'Try again' }).click();
+      await expect(nameLink).toBeVisible();
+    }
+
+    // The last free person stops being free. Their row waits until focus has moved on.
+    await nameLink.focus();
+    await setFreeNow(priya, origin, false);
+    await refreshCrewList(page);
+    await expect(free.getByRole('listitem')).toContainText('Not free right now');
+    await expect(nameLink).toBeFocused();
+    await messageBox.focus();
+    await expect(free).toHaveCount(0);
+    await expect(messageBox).toBeFocused();
+
+    // A block does not wait.
+    await setFreeNow(priya, origin, true);
+    await refreshCrewList(page);
+    for (const [control, after] of [[nameLink, main], [messageBox, messageBox]] as const) {
+      await control.focus();
+      await expectChatConnected(page);
+      await expect(await priya.request.put(`${origin}/api/me/blocks/${viewer.id}`, { data: { ownerId: priyaId } })).toBeOK();
+      await expect(free).toHaveCount(0);
+      await expect(after).toBeFocused();
+      await expect(await priya.request.delete(`${origin}/api/me/blocks/${viewer.id}`, { data: { ownerId: priyaId } })).toBeOK();
+      await refreshCrewList(page);
+      await expect(nameLink).toBeVisible();
+    }
   });
 
   await test.step('Up Next is the server’s first two meetups, with where you stand', async () => {
@@ -18457,6 +18504,7 @@ app('after a lost connection, the details panel shows nobody free and nothing ol
       // A row in use usually stays in place. This one may not.
       await jordanCall.focus();
       await lose();
+      await expect(page.locator('main')).toBeFocused();
       await change!();
       answers.list = 'hold';
       await context.setOffline(false);
@@ -18471,7 +18519,8 @@ app('after a lost connection, the details panel shows nobody free and nothing ol
       await expect(free.getByRole('listitem')).toHaveCount(0);
       await expect(members).toContainText('2 members');
       answers.list = 'pass';
-      await free.getByRole('button', { name: 'Try again' }).click();
+      // Reconnecting can ask for the list again by itself, and that answer takes the button away.
+      await free.getByRole('button', { name: 'Try again' }).click({ timeout: 2000 }).catch(() => {});
       await expect(free).toHaveCount(0);
       await expect(page.locator('a[href^="tel:"]')).toHaveCount(0);
       await undo!();
@@ -18484,7 +18533,9 @@ app('after a lost connection, the details panel shows nobody free and nothing ol
       await page.goto(`${origin}/chat/dm/${jordanId}`, { waitUntil: 'networkidle' });
       await expect(call).toHaveAttribute('href', 'tel:+17025550102');
       await expect(panel).toContainText('Always up for coffee.');
+      await call.focus();
       await lose();
+      await expect(page.locator('main')).toBeFocused();
       await change!();
       await expect(await about('Something new.', false)).toBeOK();
       answers.list = answers.card = 'hold';

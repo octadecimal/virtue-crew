@@ -64,10 +64,10 @@ export function ChatDetails({ verified, peer, crew, currentCrew, api, onViewProf
   );
 }
 
-/** Moves focus to the page when what has it leaves with the rest of the panel. */
-function useLeavingFocus() {
+/** Moves focus to the page when what has it leaves with everything inside `content`. */
+function useLeavingFocus<T extends HTMLElement = HTMLDivElement>() {
   const { focusContent } = useOutletContext<AppContext>();
-  const content = useRef<HTMLDivElement>(null);
+  const content = useRef<T>(null);
   useLayoutEffect(() => {
     const node = content.current!;
     return () => { if (node.contains(document.activeElement)) focusContent(); };
@@ -100,7 +100,7 @@ function SharedDetails({ crew, currentCrew }: { crew: CrewMember[] | null; curre
 }
 
 function FreeNow({ currentCrew }: { currentCrew: CrewMember[] | null }) {
-  const { member, crew } = useOutletContext<AppContext>();
+  const { crew } = useOutletContext<AppContext>();
   const { ref, free } = useFreeToCall(currentCrew);
   if (crew.error) return <section aria-labelledby="chat-details-free">
     <h2 id="chat-details-free">Free to Call Now</h2>
@@ -108,10 +108,16 @@ function FreeNow({ currentCrew }: { currentCrew: CrewMember[] | null }) {
   </section>;
   return free.length > 0 && <section aria-labelledby="chat-details-free" ref={ref}>
     <h2 id="chat-details-free" className="chat-details-free">Free to Call Now</h2>
-    <ul className="crew-list" aria-labelledby="chat-details-free">
-      {free.map(person => <CrewRow key={person.id} person={person} viewerId={member.id} free compact />)}
-    </ul>
+    <FreeRows people={free} />
   </section>;
+}
+
+/** Apart from the section, because an error or a list that is too old takes all the rows away at once. */
+function FreeRows({ people }: { people: CrewMember[] }) {
+  const { member } = useOutletContext<AppContext>();
+  return <ul className="crew-list" aria-labelledby="chat-details-free" ref={useLeavingFocus<HTMLUListElement>()}>
+    {people.map(person => <CrewRow key={person.id} person={person} viewerId={member.id} free compact />)}
+  </ul>;
 }
 
 function UpNext() {
