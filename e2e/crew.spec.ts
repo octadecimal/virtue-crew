@@ -9071,6 +9071,8 @@ app('Android Back returns from a Profile section to the list and then to the pre
   await expect(page).toHaveURL(`${app.origin}/profile`);
   await back();
   await expect(page).toHaveURL(`${app.origin}/crew`);
+  // Drain the proxy before context teardown disposes its response bodies.
+  await page.unrouteAll({ behavior: 'wait' });
 });
 
 app('unsaved Profile changes block Back and every other way out until saved or discarded', async ({ app, page }) => {
