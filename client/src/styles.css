@@ -344,6 +344,7 @@
   .chat-main > :is(.contextual-reminder, .chat-action-hint) {
     @apply shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-[10px] rounded-[10px] border border-[#3a3122] bg-[#17150f] py-1 pl-[14px] pr-1 text-sm text-muted;
     min-height: 42px;
+    line-height: 1.33;
     container-type: inline-size;
   }
 
@@ -355,6 +356,16 @@
   @container (min-width: 20rem) {
     .chat-main > .contextual-reminder > p {
       @apply flex items-center gap-[10px];
+    }
+
+    .chat-main > .contextual-reminder > p > a {
+      @apply relative;
+    }
+
+    .chat-main > .contextual-reminder > p > a::after {
+      content: '';
+      position: absolute;
+      inset: min(0px, (100% - 44px) / 2) 0;
     }
   }
 
@@ -1469,7 +1480,7 @@
     outline: none;
     /* The margins keep the text clear of +, and the scroll bar clear of the round corners. */
     margin: 0 12px 0 1px;
-    padding: 9px 2px 9px 0;
+    padding: calc((var(--chat-box-line) - 1.375rem) / 2) 2px calc((var(--chat-box-line) - 1.375rem) / 2) 0;
     font-size: 1rem;
     line-height: 1.375;
     overflow-wrap: anywhere;

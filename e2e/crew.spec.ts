@@ -17430,9 +17430,9 @@ app('the jump button stays clear of the message box and of focused actions', asy
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   for (let index = 1; index <= 24; index++) {
-    // Long links, so that some of each one ends up behind the button.
+    // Your own messages end at the right, where the button is.
     await expect(await context.request.post(`${origin}/api/chat/crew/messages`, {
-      data: { body: `https://example.com/trail-maps/a-long-walk-around-the-lake-and-back/${index}`, clientId: `jump-${index}` },
+      data: { body: `https://example.com/trail/${index}`, clientId: `jump-${index}` },
     })).toBeOK();
   }
   const storageState = await context.storageState();
@@ -17441,6 +17441,11 @@ app('the jump button stays clear of the message box and of focused actions', asy
     { width: 1440, height: 900, touch: false, root: 16 },
   ]) {
     await using target = await appBrowser.newContext({ hasTouch: touch, isMobile: touch, viewport: { width, height }, storageState });
+    // The same reminder each time, so the messages always have the same room.
+    await target.addInitScript(() => {
+      Math.random = () => 0;
+      Object.defineProperty(Notification, 'permission', { value: 'default' });
+    });
     const page = await target.newPage();
     await page.goto(`${origin}/chat`, { waitUntil: 'networkidle' });
     const history = page.getByRole('log', { name: 'Message history' });
@@ -17502,23 +17507,22 @@ app('every Chat reminder is one slim line where it fits, and wraps in a narrow w
   ]) {
     await expect(await mobile.request.patch(`${origin}/api/me`, { data: { aboutMe, sobrietyDate } })).toBeOK();
     await page.evaluate(value => sessionStorage.setItem('reminder-test', value), JSON.stringify({ permission, roll }));
+    await page.reload({ waitUntil: 'networkidle' });
     for (const { width, root, slim } of [
       { width: 1440, root: 16, slim: true }, { width: 390, root: 16, slim: false },
       { width: 320, root: 16, slim: false }, { width: 320, root: 32, slim: false },
     ]) {
       const label = `${text} at ${width}px and ${root}px text`;
       await page.setViewportSize({ width, height: 800 });
-      await page.reload({ waitUntil: 'networkidle' });
       await expect(reminder, label).toHaveCount(1);
       await expect(reminder, label).toContainText(text);
       await page.evaluate(size => { document.documentElement.style.fontSize = `${size}px`; }, root);
       const button = reminder.getByRole('button', { name: dismiss, exact: true });
-      const missed = await button.evaluate(node => {
-        const box = node.getBoundingClientRect();
-        return [[0, 0], [-21.5, 0], [21.5, 0], [0, -21.5], [0, 21.5]].filter(([dx, dy]) =>
-          !node.contains(document.elementFromPoint(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy)));
-      });
-      expect(missed, label).toEqual([]);
+      await expectFingerTarget(button);
+      // Beside its sentence, a link is a target of its own.
+      const link = reminder.getByRole('link');
+      if (width >= 390 && await link.count()) await expectFingerTarget(link);
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
       const { height, inside, overflow } = await reminder.evaluate(node => {
         const card = node.getBoundingClientRect();
         // The lines of text, not the elements, which can be larger than what they draw.
