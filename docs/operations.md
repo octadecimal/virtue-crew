@@ -238,6 +238,19 @@ A release branch counts its own integrations. `release/2.0` starts at `2.0.0`, b
 
 Signed-in members can select **What’s New**, which shows the version, on **Profile** to open the changelog. The same history appears under **Admin → Changelog**. Releases appear newest first, with the integration’s commit date and every newly included non-merge commit subject. Version `1.0.0` includes the non-merge history through the baseline commit.
 
+## Logo and app icons
+
+`client/assets/virtue-crew-mark.svg` is the one source for the logo. The app draws it beside its name, and two scripts make every icon from it:
+
+```sh
+node scripts/install-icons.mts
+node scripts/android-icons.mts
+```
+
+The first writes `client/public/icons/`: the browser tab, iPhone, install, and notification icons. The second writes the Android launcher, splash, and notification icons, which members get with the next Android app release. Neither runs during a build, so commit the results. Running them again without a change to the logo changes no file.
+
+The icon files keep their names. When a picture changes, raise the `?v=` number after the icon addresses in `client/public/manifest.webmanifest` and `client/index.html`, because Chrome offers an installed app a new icon only when its entry in the manifest changes. An app that is already installed can keep the old icon for a while.
+
 ## UI Copy
 
 Use title case for UI headings, navigation labels, and links that repeat those labels (for example, **Free Time**).

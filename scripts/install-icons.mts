@@ -1,19 +1,17 @@
-import { fileURLToPath } from 'node:url';
-import sharp from 'sharp';
+import { writeMarkIcon } from './mark-icon.mts';
 
-const icons = new URL('../client/public/icons/', import.meta.url);
-const source = fileURLToPath(new URL('virtue-crew-starburst-512.png', icons));
-const background = '#101010';
+const icon = (name: string) => new URL(`../client/public/icons/virtue-crew-${name}.png`, import.meta.url);
 
-for (const [filename, size, markSize] of [
-  ['virtue-crew-install-192.png', 192, 192],
-  ['virtue-crew-install-512.png', 512, 512],
-  // Scale down the mark to keep it inside the maskable icon's 40%-radius safe zone.
-  ['virtue-crew-install-maskable-512.png', 512, 360],
-] as const) {
-  const mark = await sharp(source).resize(markSize, markSize).png().toBuffer();
-  await sharp({ create: { width: size, height: size, channels: 3, background } })
-    .composite([{ input: mark }])
-    .png()
-    .toFile(fileURLToPath(new URL(filename, icons)));
-}
+await writeMarkIcon(icon('install-192'), 192, 192 * 0.68, { corner: 0 });
+await writeMarkIcon(icon('install-512'), 512, 512 * 0.68, { corner: 0 });
+// Smaller, to look right in a round mask. It is well inside the maskable icon's 40%-radius safe zone.
+await writeMarkIcon(icon('install-maskable-512'), 512, 512 * 0.58, { corner: 0 });
+// The iPhone rounds the corners itself.
+await writeMarkIcon(icon('starburst-180'), 180, 180 * 0.68, { corner: 0 });
+// The browser tab and the browser notification show these as they are, on light or dark.
+// The mark is larger at 16px, where a shrunken 32px icon is dim. Chrome shrinks the 32px icon anyway.
+await writeMarkIcon(icon('starburst-16'), 16, 16 * 0.86, { corner: 4 });
+await writeMarkIcon(icon('starburst-32'), 32, 32 * 0.78, { corner: 7 });
+await writeMarkIcon(icon('starburst-192'), 192, 192 * 0.68, { corner: 42 });
+// Android draws the badge as a silhouette.
+await writeMarkIcon(icon('badge-96'), 96, 96, { white: true });
