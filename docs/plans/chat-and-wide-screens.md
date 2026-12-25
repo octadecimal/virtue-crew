@@ -469,9 +469,13 @@ Rules:
 ### Slice 7: Roll out 2.1
 
 - **Status:** authorized on Dec 24, 2026
-- **Merge:** after testing
+- **Merge:** on green
 - **Depends on:** Slice 1, Slice 2, Slice 3, Slice 4, Slice 5, Slice 6
 - **Touches:** `package.json`, `package-lock.json`, `client/package.json`, `server/package.json`, `docs/operations.md`, `client/src/help-content.tsx`
+
+The user changed this slice from `after testing` to `on green`, with "merge all on green
+applies to all." and "merge all on green, ensure it gets deployed, settle on complete"
+on Dec 24, 2026, and "go ahead, release 2.1 on green" on Dec 25, 2026.
 
 **Outcome** Members get the finished work in one release, version 2.1.0.
 
