@@ -9,7 +9,7 @@ import { phoneHref } from './crew-profile';
 import { useMinWidth, wideWindow } from './media-query';
 import { Avatar, Button, Loading, RequestError } from './ui';
 
-const memberCount = (count: number) => `${count} ${count === 1 ? 'member' : 'members'}`;
+export const memberCount = (count: number) => `${count} ${count === 1 ? 'member' : 'members'}`;
 
 export function CrewDirectory() {
   const { member, crew, focusContent } = useOutletContext<AppContext>();
@@ -139,17 +139,20 @@ export function CrewDirectory() {
   );
 }
 
-export function CrewRow({ person, viewerId, free, column }: {
+export function CrewRow({ person, viewerId, free, column, compact }: {
   person: CrewMember; viewerId: number; free?: boolean;
   // In a column on the Crew page: initials are tinted, and a name cut short shows in full on hover.
   column?: boolean;
+  // In Chat's details panel: initials are tinted, and there is one action, which is to message someone only when they share no number.
+  compact?: boolean;
 }) {
   const own = person.id === viewerId;
+  const call = free && person.availableToChat && person.phone;
   return (
     <li className="crew-member" data-member={person.id}>
       <span className="relative">
         <Avatar displayName={person.displayName} photoUrl={person.photoUrl} lazy
-          className={column ? avatarTint(person.id) : undefined} />
+          className={column || compact ? avatarTint(person.id) : undefined} />
         {free && person.availableToChat && <span className="crew-member-dot" aria-hidden="true" />}
       </span>
       <div className="crew-member-text">
@@ -163,18 +166,18 @@ export function CrewRow({ person, viewerId, free, column }: {
         </p>}
       </div>
       {!own && !person.blocked && <span className="crew-member-actions">
-        {free && person.availableToChat && person.phone && <RowAction>
-          <a className="button icon crew-action crew-call" href={phoneHref(person.phone)} data-control="call"
+        {call && <RowAction>
+          <a className="button icon crew-action crew-call" href={phoneHref(call)} data-control="call"
             aria-label={`Call ${person.displayName}`} title="Call">
             <Phone size={19} aria-hidden="true" />
           </a>
         </RowAction>}
-        <RowAction>
+        {!(compact && call) && <RowAction>
           <Link className="button icon crew-action" to={`/chat/dm/${person.id}`} data-control="message"
             aria-label={`Message ${person.displayName}`} title="Message">
             <MessageCircle size={19} aria-hidden="true" />
           </Link>
-        </RowAction>
+        </RowAction>}
       </span>}
     </li>
   );

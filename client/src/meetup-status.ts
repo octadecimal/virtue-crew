@@ -83,7 +83,11 @@ export function groupMeetupsByWeek<T extends MeetupStatusSource>(meetups: T[], n
   };
 }
 
-export function meetupTimeLine(meetup: MeetupStatusSource, { now, timeZone }: { now: number; timeZone?: string }) {
+export function meetupTimeLine(meetup: MeetupStatusSource, { now, timeZone, brief }: {
+  now: number; timeZone?: string;
+  // For a narrow column: today and tomorrow by name, and neither the type nor the series.
+  brief?: boolean;
+}) {
   const start = meetupStart(meetup);
   const { startDate, endDate } = meetup;
   const today = new Date(now);
@@ -97,10 +101,16 @@ export function meetupTimeLine(meetup: MeetupStatusSource, { now, timeZone }: { 
     // The date block already shows the month and day.
     when = /\d{4}/.test(full) ? full : full.slice(0, full.indexOf(','));
   }
+  if (brief && (start || startDate === endDate)) {
+    const day = meetupDay(meetup, timeZone);
+    const current = zonedInput(now, timeZone).date;
+    const name = day === current ? 'Today' : day === addDays(current, 1) && 'Tomorrow';
+    if (name) when = [name, ...when.split(' · ').slice(1)].join(' · ');
+  }
   return [
     when,
     !start ? 'Time to come' : !meetup.confirmedStart && 'proposed',
-    meetup.meetupType === 'virtual' && 'Virtual',
-    meetup.seriesFrequency && `Recurs ${meetup.seriesFrequency === 'daily' ? 'Daily' : 'Weekly'}`,
+    !brief && meetup.meetupType === 'virtual' && 'Virtual',
+    !brief && meetup.seriesFrequency && `Recurs ${meetup.seriesFrequency === 'daily' ? 'Daily' : 'Weekly'}`,
   ].filter(Boolean).join(' · ');
 }

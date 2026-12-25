@@ -111,6 +111,7 @@ export const topics: { id: string; title: string; questions: [id: string, questi
         <HelpLink to="/chat">Chat</HelpLink> contains Crew Chat, <HelpLink to="/chat/announcements">Announcements</HelpLink>, and your direct conversations.
         Crew Chat is for the group, and the Operator writes announcements. See <HelpLink to="/help#private-message">how to start a private conversation</HelpLink>.
         A green dot on a member’s photo means they’re free to call now. On a wide screen, the header above a direct message then has a call button if they share a phone number with you.
+        On a very wide screen, a panel beside the messages shows who is free to call and your next meetups, or the person you’re messaging.
         Messages sent close together share one name and time; point at a message to see its full date and when it was edited or deleted.
         Select a member’s name or photo to see their profile. In a direct message, select their photo, or <strong>View Profile</strong> in the header on a wide screen.
         When you scroll up, the round down arrow returns to the latest message. The number on it counts your new messages.

@@ -4,6 +4,7 @@ import { Link, NavLink } from 'react-router-dom';
 import type { CrewMember } from './app-types';
 import { avatarTint } from './avatar-tint';
 import { ChatMessagePreview, type ChatProfileTrigger } from './chat-message-body';
+import { memberCount } from './crew-directory';
 import { phoneHref } from './crew-profile';
 import { clockTime, shortDate } from './time.ts';
 import { Avatar, Button } from './ui';
@@ -18,7 +19,7 @@ export type ChatOverview = {
   crew: ChatSummary; announcements: ChatSummary; direct: Conversation[]; order: ('crew' | 'announcements' | number)[];
 };
 
-const freeNow = 'Free to call now';
+export const freeNow = 'Free to call now';
 
 export function unreadLabel(count: number) {
   return `${count} unread message${count === 1 ? '' : 's'}`;
@@ -133,7 +134,7 @@ export function ChatHeader({ title, peer, announcement, members, free, onViewPro
   const profile = useRef<HTMLButtonElement>(null);
   const detail = peer ? peer.free && freeNow
     : announcement ? 'Posts from the Operator'
-      : members !== undefined && `${members} ${members === 1 ? 'member' : 'members'}${free ? ` · ${free} ${freeNow.toLowerCase()}` : ''}`;
+      : members !== undefined && `${memberCount(members)}${free ? ` · ${free} ${freeNow.toLowerCase()}` : ''}`;
   return (
     <header className="chat-header">
       {title && (!peer || peer.displayName) && <ConversationPhoto free={peer?.free}>
@@ -145,7 +146,9 @@ export function ChatHeader({ title, peer, announcement, members, free, onViewPro
         {title && detail && <p className={peer ? 'chat-header-free' : undefined}>{detail}</p>}
       </div>
       <div className="chat-header-actions">
-        {peer?.displayName && peer.free && peer.phone && <CallLink name={peer.displayName} phone={peer.phone} fallback={profile} />}
+        {peer?.displayName && peer.free && peer.phone && <CallLink name={peer.displayName} phone={peer.phone} fallback={profile} className="button chat-round chat-header-call">
+          <Phone aria-hidden="true" />
+        </CallLink>}
         {peer && (!title || peer.displayName) && <Button ref={profile} variant="chat-round" aria-label="View Profile" title="View Profile"
           aria-haspopup="dialog" aria-disabled={!peer.displayName || undefined} onClick={event => {
             if (peer.displayName) onViewProfile({ id: peer.id, displayName: peer.displayName, trigger: event.currentTarget });
@@ -158,14 +161,14 @@ export function ChatHeader({ title, peer, announcement, members, free, onViewPro
   );
 }
 
-function CallLink({ name, phone, fallback }: { name: string; phone: string; fallback: { readonly current: HTMLElement | null } }) {
+export function CallLink({ name, phone, fallback, className, children }: {
+  name: string; phone: string; fallback: { readonly current: HTMLElement | null }; className: string; children: ReactNode;
+}) {
   const link = useRef<HTMLAnchorElement>(null);
   // A refresh can take the button away while it has focus. The one beside it takes over.
   useLayoutEffect(() => {
     const node = link.current;
     return () => { if (node && node === document.activeElement) fallback.current?.focus({ preventScroll: true }); };
   }, [fallback]);
-  return <a ref={link} className="button chat-round chat-header-call" href={phoneHref(phone)} aria-label={`Call ${name}`} title={`Call ${name}`}>
-    <Phone aria-hidden="true" />
-  </a>;
+  return <a ref={link} className={className} href={phoneHref(phone)} aria-label={`Call ${name}`} title={`Call ${name}`}>{children}</a>;
 }

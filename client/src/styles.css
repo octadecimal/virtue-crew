@@ -655,6 +655,188 @@
     }
   }
 
+  /* On very wide windows, a third column with who is free and what is next, or the person in a direct message. */
+  .chat-layout.chat-layout-details {
+    @apply grid-cols-[min(20rem,100%/3)_minmax(0,1fr)_min(20rem,100%/3)];
+  }
+
+  .chat-details {
+    @apply min-h-0 min-w-0 overflow-y-auto overscroll-contain border-l border-border bg-[#161616] p-4;
+    line-height: 1.33;
+    overflow-wrap: anywhere;
+  }
+
+  .chat-details h2 {
+    @apply mb-2 mt-[18px] text-xs font-bold uppercase text-[#8c8c8c];
+    line-height: 1.33;
+    letter-spacing: 0.08em;
+  }
+
+  .chat-details section:first-child > h2 {
+    @apply mt-1;
+  }
+
+  .chat-details h2.chat-details-free {
+    @apply text-success;
+  }
+
+  .chat-details .panel {
+    @apply mt-0;
+  }
+
+  .chat-details > div > [role="status"] {
+    @apply mt-[18px] justify-center;
+  }
+
+  .chat-details-list, .chat-details .crew-list {
+    @apply grid gap-1.5 divide-y-0 border-0 bg-transparent;
+  }
+
+  .chat-details-row, .chat-details .crew-member {
+    @apply flex min-h-0 items-center gap-[10px] rounded-xl border border-[#2c2c2c] bg-card p-2;
+  }
+
+  .chat-details-row:hover, .chat-details .crew-member:has(.crew-member-link:hover) {
+    @apply bg-secondary;
+  }
+
+  .chat-details-text {
+    @apply min-w-0 flex-1 text-xs text-muted;
+    line-height: 1.33;
+  }
+
+  .chat-details-text > * {
+    @apply block;
+  }
+
+  .chat-details-text > strong, .chat-details .crew-member-name {
+    @apply text-sm font-semibold text-foreground;
+    line-height: 1.33;
+  }
+
+  .chat-details .crew-member-detail {
+    @apply text-xs;
+    line-height: 1.33;
+  }
+
+  .chat-details .crew-member .avatar {
+    @apply size-[40px] font-bold;
+    font-size: min(0.75rem, 16px);
+  }
+
+  .chat-details .crew-member-dot {
+    @apply size-[12px] border-[#161616];
+  }
+
+  /* A 36px circle with a 44px target. */
+  .chat-details .button.crew-action {
+    @apply size-[36px] min-h-0 p-0;
+  }
+
+  .chat-details .button.crew-call {
+    @apply bg-success/[.14];
+  }
+
+  .chat-details .crew-action::after {
+    content: '';
+    position: absolute;
+    inset: -4px;
+  }
+
+  .chat-details .crew-action > svg {
+    @apply size-[20px];
+  }
+
+  .chat-details .meetup-date {
+    @apply min-h-[2.875rem] min-w-[2.75rem] place-items-center content-stretch rounded-[10px];
+  }
+
+  .chat-details .meetup-date-month {
+    letter-spacing: 0.04em;
+    line-height: 1.05;
+  }
+
+  .chat-details .meetup-date-day {
+    @apply text-base;
+    line-height: 1.05;
+  }
+
+  .chat-details-faces {
+    @apply flex shrink-0;
+  }
+
+  .chat-details-faces > .avatar {
+    @apply size-[28px] font-bold;
+    font-size: min(0.75rem, 13px);
+  }
+
+  .chat-details-faces > .avatar + .avatar {
+    @apply -ml-1;
+  }
+
+  .chat-details-person {
+    @apply pb-1 pt-3 text-center;
+  }
+
+  .chat-details-photo {
+    @apply relative mx-auto mb-[10px] block w-fit;
+  }
+
+  .chat-details-photo > .avatar {
+    @apply size-[72px] font-bold;
+    font-size: min(1.375rem, 28px);
+  }
+
+  .chat-details-person > h2 {
+    @apply m-0 text-base font-bold normal-case tracking-normal text-foreground;
+    line-height: 1.33;
+  }
+
+  .chat-details-person > p:not([role]) {
+    @apply text-sm;
+    line-height: 1.33;
+  }
+
+  .chat-details-person > .chat-details-free {
+    @apply text-success;
+  }
+
+  .chat-details-person > .chat-details-about:not([role]) {
+    @apply mt-[10px] whitespace-pre-wrap text-muted;
+    line-height: 1.45;
+  }
+
+  .chat-details-person > .panel {
+    @apply mt-3;
+  }
+
+  .chat-details-actions {
+    @apply mt-3 grid auto-cols-fr grid-flow-col gap-2;
+  }
+
+  /* 40px high with a 44px target. */
+  .chat-details-actions > .button {
+    @apply min-h-[40px] rounded-[10px] border px-3.5 py-0;
+  }
+
+  .chat-details-actions > .primary {
+    @apply border-primary;
+  }
+
+  .chat-details-actions > .quiet {
+    @apply border-border bg-transparent;
+  }
+
+  .chat-details-actions > .button::after {
+    content: '';
+    position: absolute;
+    inset: -3px -1px;
+  }
+
+  .chat-details-actions svg {
+    @apply size-[16px];
+  }
+
   .chat-unread-badge {
     @apply inline-flex min-w-[1.25rem] shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-primary px-1.5 text-xs font-bold leading-5 text-primary-foreground;
   }
