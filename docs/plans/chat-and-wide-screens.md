@@ -285,6 +285,9 @@ Rules:
   width needs no change to them.
 - The first column of a message is 2rem plus 10px, and roundup and tip cards line up with
   it from 1024px. Bubble and card limits are on the bubble and card, not on the column.
+- On touch, a sender's name is a 44px target that uses the gap above it and the bubble's
+  empty top edge. It is 42px under "Edited" or "Deleted by" and 32px under a reaction,
+  which keeps its own 44px. Keep the space around names, reactions, and card buttons.
 - `avatarTint` in `client/src/avatar-tint.ts` gives a member's initials their background
   from the member's id. Use it only in Chat and Crew. Initials on Home, in Profile, and in
   the side rail stay gray. The five classes are built from a number, so
