@@ -923,7 +923,9 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
   const brand = page.getByRole('banner').getByRole('link', { name: 'Virtue Crew', exact: true });
   const home = page.getByRole('heading', { name: 'Home', exact: true });
-  const actions = ['Anyone Free?', 'Plan a Meetup', 'Call Someone'].map(name => page.getByRole('link', { name, exact: true }));
+  // Today's Crew Tip can have a link with the same name as a quick action.
+  const quickActions = page.getByRole('link', { name: 'Call Someone', exact: true }).locator('..');
+  const actions = ['Anyone Free?', 'Plan a Meetup', 'Call Someone'].map(name => quickActions.getByRole('link', { name, exact: true }));
   const next = page.getByRole('region', { name: nextMeetup });
 
   async function expectHomeNavigation() {
@@ -968,7 +970,7 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
   await brand.press('Enter');
   await expect(page).toHaveURL(`${origin}/`);
   await expectHomeNavigation();
-  await expect(page.getByRole('link', { name: 'Anyone Free?', exact: true })).toHaveAttribute('href', '/meetups/anyone-free/new');
+  await expect(quickActions.getByRole('link', { name: 'Anyone Free?', exact: true })).toHaveAttribute('href', '/meetups/anyone-free/new');
   const date = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
   const response = await page.request.post(`${origin}/api/meetups`, { data: {
     title: 'Coffee at the library', startDate: date, endDate: date, durationMinutes: 60, meetingSpot: 'Library lobby',
