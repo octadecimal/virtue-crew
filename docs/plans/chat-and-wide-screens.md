@@ -556,113 +556,25 @@ Rules:
 
 ### Slice 6: New logo and icons
 
-- **Status:** authorized on Dec 24, 2026
+- **Status:** merged in #276
 - **Merge:** on green
 - **Touches:** `client/assets/**`, `client/public/icons/**`, `client/public/manifest.webmanifest`, `client/index.html`, `client/src/ui.tsx`, `client/src/styles.css`, `client/src/help-content.tsx`, `client/test/notification-worker.test.ts`, `client/android/README.md`, `client/android/app/src/main/res/mipmap-*/**`, `client/android/app/src/main/res/drawable-xxxhdpi/**`, `scripts/install-icons.mts`, `scripts/android-icons.mts`, `test/install-icons.test.mts`, `docs/operations.md`
 
-Mockup: [New logo and icons](mockups/chat-and-wide-screens/6.html)
+Virtue Crew has the Raised Arms mark in the app, the browser tab, notifications, and the
+installed web app. The files for the next Android app release are made too. Desktop
+Chromium 159 found the new install icons through `?v=2` and kept them as a pending update.
 
-**Outcome** Virtue Crew has its own mark, the same one everywhere it appears.
+Rules:
 
-**Changes for members** The star is replaced by a V with a head above it, like a
-person with their arms up. It is in the app beside "Virtue Crew", in the browser
-tab, on browser notifications, and on the icon of the installed web app. An app
-that is already installed can keep the old icon for a while.
-
-Where the mark is today:
-
-- One `Brand` component in `client/src/ui.tsx` draws it as a text asterisk. The
-  side rail, phone header, sign-in, invite, password reset, loading, terms, public
-  information, and setup screens all use that component.
-- `client/index.html` names the tab icon and the iPhone icon, the manifest names
-  three install icons, and the notification worker names an icon and a badge.
-- `scripts/install-icons.mts` makes only the three install icons, and
-  `scripts/android-icons.mts` makes the Android files. Both start from
-  `client/public/icons/virtue-crew-starburst-512.png`. No script makes the other
-  icons, and nothing in `package.json` runs either script.
-
-The slice covers:
-
-- The approved drawing (decision 5) as `client/assets/virtue-crew-mark.svg`, the
-  one source, as proposed.
-- The two old star images removed (decision 7). Nothing the app serves names the 512px
-  one, so its address can stop working.
-- `scripts/install-icons.mts` making the seven icons that stay in
-  `client/public/icons/`, and `scripts/android-icons.mts` making every Android one,
-  both from that drawing. They are still run by hand, and the results are committed.
-- The size of the drawing in each file, listed below. A size is the width of the whole
-  512 × 512 view box, not of the mark inside it, and the view box is centered.
-- The amber mark on dark install icons, as proposed, and the dark tiles (decision 7).
-  The notification icon has the same rounded tile as the tab icon.
-- The white badge, as proposed.
-- The drawn mark beside the name (decision 7), 28px wide and hidden from screen
-  readers as today, from the same SVG file. The name of the link to Home does not
-  change.
-- The current names for the seven icons that stay (decision 7), at the same addresses.
-  Eight places in `e2e/crew.spec.ts` upload the 32px icon as a sample photo, and one
-  checks its name, so new names would change many journeys for no gain to members.
-- `?v=2` after the icon addresses in the manifest and `client/index.html` (decision
-  7). The files behind them do not move.
-- No change to `client/worker/notification-worker.ts`. The server makes browsers check
-  an icon again before they reuse it, so notifications show the new pictures at the
-  addresses they have now. In `client/test/notification-worker.test.ts`, only the name
-  of the badge test changes.
-- The Android launcher icon, splash, and notification icon, made again so they are
-  ready for the next app release. Their names and XML files do not change. The
-  launcher's one-color version uses the same shape.
-- One line in Help's answer about installing the app: the icon changed in this
-  version, and how to get it. The guide and `client/android/README.md` name the new
-  source and both scripts.
-
-| File | Canvas | Drawing | From |
-| --- | --- | --- | --- |
-| Install icons, 192px and 512px | The whole icon | 68% | Mockup, app icon |
-| Maskable install icon | 512px | 58%, about 297px | Mockup, round mask |
-| iPhone icon | 180px | 68% | Mockup, app icon |
-| Tab icon | 32px | 78% | Mockup, tab icon |
-| Browser notification icon | 192px | 68% | Mockup, app icon |
-| Browser badge | 96px | 100% | Proposed |
-| Android launcher, square and round | The whole icon | 68% square, 58% round | Mockup |
-| Android launcher foreground | 108dp | 42dp, 58% of the 72dp circle a launcher shows | Mockup, round mask |
-| Android splash | 288dp | 210dp | Today's size |
-| Android notification icon | 24dp | 24dp | Today's size |
-
-The mark reaches 39% of the drawing's width from its center. That is about 117px in the
-maskable icon, whose safe circle reaches 205px. It is about 17dp in the launcher
-foreground, whose safe circle reaches 33dp, and 83dp on the splash, whose circle reaches
-96dp. No mask cuts it.
-
-It depends on no other slice. The server does not change.
-
-**Verify** Update `test/install-icons.test.mts`. It expects a pure white mark, and
-the new one is amber and warm white. It still checks that the icons are opaque and
-that the maskable icon keeps the mark inside the safe circle, which is 40% of the
-icon's width from its center. Add checks that the tab icon and notification icon
-have a dark tile and that the iPhone icon is opaque. The badge test keeps its rule
-of white on transparent, with a new name. Running both scripts again changes no
-file.
-
-Look at the mark at 16, 32, 180, 192, and 512px on dark and light surroundings, and
-the Android files in round and square masks. If the 32px icon is hard to read when
-the browser shrinks it to 16px, add a 16px file. The amber has a contrast of about
-9:1 with the dark background and the head about 16:1. Check that both still stand
-out on the side rail. Show a notification in a browser and check its icon, and the
-badge on Android. Run the journeys that upload the 32px icon as a sample photo and
-the one for the link to Home.
-
-Install the web app from the version before this slice, then update it, in Chrome on
-Android and on a desktop. Record what each does. What is known:
-
-- From version 144, Chrome treats an icon as changed only when its entry in the
-  manifest changes, and
-  [offers the new icon in its menu](https://developer.chrome.com/blog/improvements-to-web-app-updates)
-  as an app update. The member can ignore it. Its guide does not say whether `?v=2`
-  is enough. If the check shows that it is not, the three install icons get new file
-  names, which no journey uses.
-- It is not known when other browsers update an installed icon, or whether an
-  iPhone does so without adding the app to the Home Screen again. Help promises no
-  date.
-
+- `client/assets/virtue-crew-mark.svg` is the one source for the mark. Change it there,
+  run `node scripts/install-icons.mts` and `node scripts/android-icons.mts`, and commit
+  the results.
+- A changed icon keeps its file name and gets a higher `?v=` number in
+  `client/public/manifest.webmanifest` and `client/index.html`. The same address with a
+  new picture is not offered to installed apps.
+- `Brand` in `client/src/ui.tsx` is the only place that draws the mark beside the name:
+  28px wide, 9px from the name.
+- The tab and notification icons sit on a dark tile, because the head disappears on light.
 ### Slice 7: Roll out 2.1
 
 - **Status:** authorized on Dec 24, 2026

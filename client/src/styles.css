@@ -65,12 +65,14 @@
   }
 
   .brand {
-    @apply flex items-center gap-2 whitespace-nowrap font-bold tracking-tight;
+    @apply flex items-center gap-[9px] whitespace-nowrap font-bold;
     font-size: 17px;
+    letter-spacing: -0.01em;
+    line-height: normal;
   }
 
   .brand-mark {
-    @apply grid size-7 shrink-0 place-items-center rounded-full bg-secondary text-lg leading-none;
+    @apply size-7 shrink-0;
   }
 
   .header-profile {

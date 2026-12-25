@@ -26,6 +26,8 @@ export const topics: { id: string; title: string; questions: [id: string, questi
         <p>On Android Chrome, open the three-dot menu and look for <strong>Install and create shortcut</strong> or <strong>Add to Home Screen</strong>.
           On desktop Chrome, use the install icon or look for <strong>Install page as app</strong> in the browser menu.
           Open Virtue Crew from its new icon, then set up <HelpLink to="/profile#notifications">notifications</HelpLink> separately on this device.</p>
+        <p>The app’s icon changed in version 2.1. An app you already installed can keep the old one for a while. In Chrome, check the installed app’s three-dot menu for an update.
+          To get the new icon yourself, remove the app and install it again. You may need to sign in and turn on notifications again.</p>
       </>],
       ['enable-notifications', 'How do I turn on notifications?', <>
         Open <HelpLink to="/profile#notifications">Profile → Notifications</HelpLink> on the device where you want alerts.
