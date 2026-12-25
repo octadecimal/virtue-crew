@@ -1,6 +1,6 @@
 # Chat and wide screens
 
-**Status:** active
+**Status:** complete
 
 **Follows:** [Design refresh](design-refresh.md)
 
@@ -64,8 +64,8 @@ two do not match, and neither says anything about a crew.
      reminders. Crew on wide screens has search beside the filters, and its
      members flow into columns.
 4. **Build it through to a green pull request.** Merging to `master` and deploying
-   still need the user's hands-on testing and explicit approval (user, Dec 24,
-   2026).
+   follow on green, which the user chose later in place of hands-on testing first
+   (user, Dec 24 and 25, 2026; slice 7 has the words).
 5. **The new mark is "Raised Arms",** concept 3 of study `logo@1` (user, Dec 24,
    2026). It is a V for Virtue that is also a person with their arms up. In a
    512 × 512 view box:
@@ -186,8 +186,7 @@ Setup, Admin, Help's layout, and the sign-in pages.
   colon or a `BREAKING CHANGE` footer, because one would make the release 3.0.0.
   Without a `feat`, it would be only a patch. The numbers CI gives `release/2.1` itself
   go up with each merge and are not the release's version.
-- Members see nothing until slice 7, so slices 1 to 6 merge on green and slice 7
-  waits for the user's testing.
+- Members see nothing until slice 7. All seven slices merge on green.
 - `release/2.1` never deploys. The build keeps a local preview of it running with
   the demo crew, so the user can try it as it grows. It never uses the live
   database.
@@ -466,50 +465,37 @@ Rules:
 - `Brand` in `client/src/ui.tsx` is the only place that draws the mark beside the name:
   28px wide, 9px from the name.
 - The tab and notification icons sit on a dark tile, because the head disappears on light.
+
 ### Slice 7: Roll out 2.1
 
-- **Status:** authorized on Dec 24, 2026
+- **Status:** merged in #282 and #283
 - **Merge:** on green
 - **Depends on:** Slice 1, Slice 2, Slice 3, Slice 4, Slice 5, Slice 6
 - **Touches:** `package.json`, `package-lock.json`, `client/package.json`, `server/package.json`, `docs/operations.md`, `client/src/help-content.tsx`
+
+Brings slices 1 to 6 to members in one release, version 2.1.0. #282 set the version and
+read the guide and Help as a whole. #283 merges `release/2.1` into `master` with a merge
+commit.
 
 The user changed this slice from `after testing` to `on green`, with "merge all on green
 applies to all." and "merge all on green, ensure it gets deployed, settle on complete"
 on Dec 24, 2026, and "go ahead, release 2.1 on green" on Dec 25, 2026.
 
-**Outcome** Members get the finished work in one release, version 2.1.0.
+Rules:
 
-**Changes for members** Everything in slices 1 to 6, at once.
-
-The slice covers:
-
-- A small pull request into `release/2.1` that sets the package versions to 2.1.0,
-  updates the App version section of `docs/operations.md`, and reads the guide and
-  Help once as a whole. It changes no screens.
-- `master` merged into `release/2.1` one last time, then a pull request from
-  `release/2.1` to `master`, merged with a merge commit. The `after testing` rule
-  applies to this one.
-- The version CI will give the release, checked before the merge. The release pull
-  request's own build must say `2.1.0-pr.<number>`. CI counts from the commits, so a
-  feature that reaches `master` first makes the release 2.2.0. The package versions and
-  guide then change to match. A 3.0.0 means a commit is marked as a breaking change,
-  and a 2.0 version means no `feat` commit is in the branch. Either one stops the merge
-  until it is explained.
-- Rollback, if it is needed. There is no database or server change, so the operator puts
-  the previous release back, as `deploy/gce/README.md` says. Every push to `master`
-  deploys, so that alone lasts only until the next one. A pull request that reverts the
-  release's merge commit on `master` therefore merges before anything else does, with a
-  `revert:` subject, which the commit check needs. To release again later, revert that
-  revert first. An installed web app may keep the new icon.
-
-**Verify** CI passes on the release pull request. The user tries the local preview
-on a phone-sized and a wide window: read and send in Crew Chat, Announcements, and
-a direct message; reply, react, edit, and delete; call from a direct message; open
-Meetups and Crew; and look at the new mark in the app and the browser tab. The user
-approves that revision before it merges.
-Deployment then follows the usual path for `master`. The installed Android app
-carries its own copy of the screens, keeps working, and gets the new look and icon in
-its next app release, which is not part of this plan.
+- Check the version before the merge. The release pull request's own build must say
+  `2.1.0-pr.<number>`. CI counts from the commits, so a feature that reaches `master`
+  first makes the release 2.2.0, and the package versions and guide then change to match.
+  A 3.0.0 means a commit is marked as a breaking change, and a 2.0 version means no
+  `feat` commit is in the branch. Either one stops the merge until it is explained.
+- To roll back, the operator puts the previous release back, as `deploy/gce/README.md`
+  says. There is no database or server change. Every push to `master` deploys, so that
+  alone lasts only until the next one. A pull request that reverts the release's merge
+  commit on `master` therefore merges before anything else does, with a `revert:`
+  subject, which the commit check needs. To release again later, revert that revert
+  first. An installed web app may keep the new icon.
+- The installed Android app carries its own copy of the screens. It keeps working, and
+  gets the new look and icon in its next app release, which is not part of this plan.
 
 ## Considered and set aside
 
