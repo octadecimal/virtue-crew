@@ -286,8 +286,9 @@ Rules:
 - The first column of a message is 2rem plus 10px, and roundup and tip cards line up with
   it from 1024px. Bubble and card limits are on the bubble and card, not on the column.
 - `avatarTint` in `client/src/avatar-tint.ts` gives a member's initials their background
-  from the member's id. Use it wherever initials show. The five classes are built from a
-  number, so `client/tailwind.config.ts` lists them to keep them in the build.
+  from the member's id. Use it only in Chat and Crew. Initials on Home, in Profile, and in
+  the side rail stay gray. The five classes are built from a number, so
+  `client/tailwind.config.ts` lists them to keep them in the build.
 - `RsvpControls` shows the words Yes, Maybe, and No only with `showLabels`. Only Chat uses
   it.
 - A journey opens an action with `openMessageActions` or `chooseMessageAction`, and checks
