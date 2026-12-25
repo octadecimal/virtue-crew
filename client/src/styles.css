@@ -340,9 +340,10 @@
     @apply col-span-1 col-start-1 row-start-2;
   }
 
-  /* One slim line above the conversation, or a few when the text needs them. */
+  /* One slim line above the conversation, or a few when the text needs them.
+     It is stacked over the messages, so the dismiss button's target can reach past it. */
   .chat-main > :is(.contextual-reminder, .chat-action-hint) {
-    @apply shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-[10px] rounded-[10px] border border-[#3a3122] bg-[#17150f] py-1 pl-[14px] pr-1 text-sm text-muted;
+    @apply relative z-[1] shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-[10px] rounded-[10px] border border-[#3a3122] bg-[#17150f] py-1 pl-[14px] pr-1 text-sm text-muted;
     min-height: 42px;
     line-height: 1.33;
     container-type: inline-size;
@@ -406,53 +407,252 @@
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 
-  .chat-page {
-    @apply min-h-0 py-2;
+  /* Chat reaches the edges of what the header, side rail, and tab bar leave. */
+  .page.chat-page {
+    --page-width: 100%;
+    @apply min-h-0 max-w-none p-0;
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
   }
 
+  /* A row of conversations above the messages, or from 1024px a list beside them. */
   .chat-layout {
-    @apply grid h-full grid-cols-[minmax(min(12rem,35%),1.25fr)_minmax(0,3fr)] gap-3;
+    @apply grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)];
   }
 
   .chat-sidebar {
-    @apply flex min-h-0 min-w-0 flex-col gap-2;
+    @apply flex min-h-0 min-w-0 flex-col;
+  }
+
+  .chat-sidebar > .panel {
+    @apply m-2 max-h-[25dvh] shrink-0 overflow-auto;
   }
 
   .chat-conversation-strip {
-    @apply flex min-h-0 flex-1 flex-col gap-2;
+    @apply flex min-h-0 items-start gap-1.5 border-b border-[#2c2c2c] pr-[10px];
   }
 
   .chat-conversations {
-    @apply flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overscroll-contain border-r border-border p-1 pr-2;
+    @apply flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-contain py-2 pl-[10px];
+    scroll-padding-inline: 10px;
   }
 
   .chat-conversations a {
-    @apply flex min-h-[44px] shrink-0 items-center justify-between gap-2 rounded-lg px-3 text-sm font-semibold text-muted hover:bg-secondary hover:text-foreground;
-    overflow-wrap: anywhere;
+    @apply relative flex h-[40px] max-w-[85%] shrink-0 items-center gap-2 rounded-full pl-[6px] pr-3 text-sm font-semibold text-muted focus-visible:-outline-offset-2;
+    line-height: 1.33;
+  }
+
+  .chat-conversations a[aria-current] {
+    @apply bg-secondary text-foreground;
   }
 
   .chat-new-message {
-    @apply shrink-0;
+    @apply order-last my-2 shrink-0;
   }
 
   .chat-conversation-text {
-    @apply flex min-w-0 flex-col gap-0.5 py-2;
+    @apply min-w-0;
   }
 
-  .chat-conversation-name {
+  .chat-conversation-name, .chat-conversation-preview {
     @apply block truncate;
   }
 
-  .chat-conversation-preview {
-    @apply block truncate text-xs font-normal text-muted;
-  }
-
-  .chat-conversation-meta {
-    @apply flex shrink-0 flex-col items-end gap-0.5;
-  }
-
-  .chat-conversation-meta:empty {
+  .chat-conversation-preview,
+  .chat-conversation-meta > time,
+  .chat-conversation-meta:not(:has(> .chat-unread-badge)) {
     @apply hidden;
+  }
+
+  .chat-conversation-photo {
+    @apply relative shrink-0;
+  }
+
+  /* Sized in pixels like the circle, so initials stay inside it when text is large. */
+  .chat-conversation-photo > .avatar {
+    @apply size-[28px] font-bold;
+    font-size: min(0.75rem, 13px);
+  }
+
+  .chat-conversation-photo > .avatar:not([class*="avatar-tint"]) {
+    @apply bg-[#2f2f2f] text-[#e6e6e6];
+  }
+
+  .chat-conversation-photo > .avatar.chat-shared-icon {
+    @apply bg-primary/[.16] text-primary;
+  }
+
+  .chat-shared-icon > svg {
+    @apply size-[15px];
+  }
+
+  .chat-free-dot {
+    @apply absolute -bottom-px -right-px size-[12px] rounded-full border-2 border-[#161616] bg-success;
+  }
+
+  /* A 40px circle with a 44px target. */
+  .button.chat-round {
+    @apply relative size-[40px] min-h-0 shrink-0 rounded-full p-0 text-muted hover:bg-secondary hover:text-foreground;
+  }
+
+  .button.chat-new-message {
+    @apply bg-secondary text-foreground;
+  }
+
+  .button.chat-header-call {
+    @apply bg-success/[.14] text-success hover:bg-success/[.14] hover:text-success;
+  }
+
+  .chat-round > svg {
+    @apply size-[20px];
+  }
+
+  .chat-round::after, .chat-conversations a::after {
+    content: '';
+    position: absolute;
+    inset: -2px;
+  }
+
+  .chat-header {
+    @apply flex min-h-[60px] shrink-0 items-center gap-3 border-b border-border py-[8px] pl-[20px] pr-[16px];
+    line-height: 1.33;
+  }
+
+  .chat-header-text {
+    @apply min-w-0 break-words;
+  }
+
+  .chat-header h2 {
+    @apply text-base font-bold tracking-normal;
+    line-height: 1.33;
+  }
+
+  .chat-header p {
+    @apply text-sm text-muted;
+    line-height: 1.33;
+  }
+
+  .chat-header .chat-header-free {
+    @apply text-success;
+  }
+
+  .chat-header-actions {
+    @apply ml-auto flex shrink-0 gap-1.5;
+  }
+
+  @media (min-width: 1024px) {
+    /* Never more than a third of the page, whatever the text size. */
+    .chat-layout {
+      @apply grid-cols-[min(16rem,100%/3)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)];
+    }
+
+    .chat-sidebar {
+      @apply border-r border-border bg-[#161616];
+      container: chat-list / inline-size;
+    }
+
+    .chat-conversation-strip {
+      @apply grid flex-1 grid-cols-[minmax(0,1fr)_auto] grid-rows-[minmax(60px,auto)_minmax(0,1fr)] items-center gap-0 border-0 p-0;
+    }
+
+    .chat-conversation-strip > h1 {
+      @apply pl-5 text-[1.375rem] font-bold;
+      line-height: 1.33;
+      letter-spacing: -0.02em;
+    }
+
+    .chat-new-message {
+      @apply order-none col-start-2 row-start-1 my-0 mr-3;
+    }
+
+    .chat-conversations {
+      @apply col-span-2 row-start-2 h-full flex-col items-stretch gap-[2px] overflow-y-auto overflow-x-hidden px-2 pb-3 pt-1;
+      scroll-padding: 4px 0 12px;
+    }
+
+    .chat-conversations a {
+      @apply grid h-auto max-w-none grid-cols-[40px_minmax(0,1fr)_auto] gap-x-3 gap-y-0 rounded-xl px-3 py-[10px] text-foreground hover:bg-[#1e1e1e];
+    }
+
+    .chat-conversations a[aria-current] {
+      @apply bg-[#2a2a2a];
+    }
+
+    .chat-conversations a::after {
+      content: none;
+    }
+
+    .chat-conversations a.chat-conversation-unread {
+      @apply font-bold;
+    }
+
+    .chat-conversation-preview {
+      @apply mt-[2px] block text-xs font-normal text-muted;
+      line-height: 1.33;
+    }
+
+    .chat-conversation-unread .chat-conversation-preview {
+      @apply text-foreground;
+    }
+
+    .chat-conversation-meta, .chat-conversation-meta:not(:has(> .chat-unread-badge)) {
+      @apply flex flex-col items-end gap-1 self-start pt-[2px] text-xs font-normal text-muted;
+      line-height: 1.33;
+    }
+
+    .chat-conversation-meta > time {
+      @apply block;
+    }
+
+    .chat-conversation-unread .chat-conversation-meta > time {
+      @apply font-semibold text-primary;
+    }
+
+    .chat-conversation-label {
+      @apply px-3 pb-1.5 pt-[14px] text-xs font-bold uppercase text-[#8c8c8c];
+      line-height: 1.33;
+      letter-spacing: 0.08em;
+    }
+
+    .chat-conversation-photo > .avatar {
+      @apply size-[40px];
+      font-size: min(0.75rem, 16px);
+    }
+
+    .chat-shared-icon > svg {
+      @apply size-[20px];
+    }
+
+    /* Large text needs the width for names, so the time and count go below. */
+    @container chat-list (max-width: 12rem) {
+      .chat-conversations a {
+        @apply grid-cols-[28px_minmax(0,1fr)] gap-x-[8px] px-[8px];
+      }
+
+      .chat-conversation-strip .chat-conversation-photo > .avatar {
+        @apply size-[28px];
+        font-size: min(0.75rem, 13px);
+      }
+
+      .chat-conversation-strip .chat-shared-icon > svg {
+        @apply size-[15px];
+      }
+
+      .chat-conversation-name {
+        @apply whitespace-normal;
+        overflow-wrap: anywhere;
+      }
+
+      .chat-conversation-meta, .chat-conversation-meta:not(:has(> .chat-unread-badge)) {
+        @apply col-start-2 flex-row flex-wrap items-center gap-x-2 self-auto;
+      }
+    }
+  }
+
+  @media (min-width: 1280px) {
+    .chat-layout {
+      @apply grid-cols-[min(20rem,100%/3)_minmax(0,1fr)];
+    }
   }
 
   .chat-unread-badge {
@@ -529,37 +729,48 @@
     @apply size-4 shrink-0 accent-primary;
   }
 
-  .chat-conversations a:focus-visible {
-    @apply -outline-offset-2;
-  }
-
-  .chat-conversations a[aria-current] {
-    @apply bg-secondary text-primary;
-  }
-
-  .chat-sidebar .panel {
-    @apply mt-0 max-h-[25dvh] overflow-auto;
-  }
-
   .chat-main {
-    @apply flex min-h-0 min-w-0 flex-col gap-2;
+    @apply flex min-h-0 min-w-0 flex-col;
   }
 
   .chat-surface {
-    @apply relative flex min-h-0 min-w-0 flex-1 flex-col gap-2;
+    @apply relative flex min-h-0 min-w-0 flex-1 flex-col;
+  }
+
+  /* Messages, their notices, and the message box share one centered column. */
+  .chat-main > :is(.contextual-reminder, .chat-action-hint), .chat-surface > :is(.panel, p) {
+    margin: 8px auto 0;
+    width: min(46rem, 100% - 32px);
+  }
+
+  .chat-column {
+    @apply mx-auto;
+    width: min(46rem, 100%);
+  }
+
+  .chat-column > :not(.chat-messages) {
+    @apply mt-2;
   }
 
   .chat-timeline {
     @apply relative flex min-h-0 flex-1 flex-col;
+    container: chat-timeline / inline-size;
+  }
+
+  /* With room beside the column, a scroll bar does not move it away from the message box. */
+  @container chat-timeline (min-width: calc(46rem + 62px)) {
+    .chat-history {
+      scrollbar-gutter: stable both-edges;
+    }
   }
 
   .chat-history {
-    @apply relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-1;
+    @apply relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-[10px] focus-visible:-outline-offset-2 min-[1024px]:px-[16px];
     overflow-anchor: none;
   }
 
   .chat-messages {
-    @apply flex flex-col pb-5 pt-1;
+    @apply flex flex-col pb-5 pt-1 min-[1024px]:pt-2;
   }
 
   .home-date-divider {
@@ -1264,7 +1475,7 @@
   }
 
   .button.chat-jump {
-    @apply absolute bottom-4 right-1 z-[1] size-10 min-h-0 rounded-full border-border p-0;
+    @apply absolute bottom-4 right-[20px] z-[1] size-10 min-h-0 rounded-full border-border p-0;
     box-shadow: 0 6px 18px rgb(0 0 0 / 0.5);
   }
 
@@ -1284,7 +1495,8 @@
   .chat-composer {
     /* The text field and + are at least 45px high, and as high as a line of larger text needs. */
     --chat-box-line: max(45px, 1.375rem + 18px);
-    @apply z-[2] grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2 pb-1.5;
+    @apply z-[2] grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2;
+    padding: 8px max(16px, (100% - 46rem) / 2) 14px;
     /* The menu measures itself against the conversation, not the window. */
     container-type: inline-size;
   }
@@ -3203,20 +3415,16 @@
     max-height: min(70dvh, max(10rem, calc(100dvh - 26.5rem - env(safe-area-inset-bottom, 0px))));
   }
 
-  .chat-page {
-    padding-bottom: 8px;
-  }
-
   .chat-messages {
     @apply pb-3;
   }
 
   .chat-composer {
-    @apply -mt-0.5 pb-0.5;
+    padding: 6px max(10px, (100% - 46rem) / 2) 10px;
   }
 
   .button.chat-jump {
-    @apply bottom-3 right-0.5;
+    @apply bottom-3 right-3;
   }
 
   .chat-page + .mobile-tabbar {
@@ -3280,35 +3488,6 @@
   .member-actions > .button {
     @apply flex-col gap-1.5 px-1;
     overflow-wrap: anywhere;
-  }
-
-  .chat-layout {
-    @apply grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-2;
-  }
-
-  .chat-conversation-strip {
-    @apply flex-row items-center gap-1 border-b border-border pb-1;
-  }
-
-  .chat-conversations {
-    @apply min-w-0 flex-row overflow-x-auto overflow-y-hidden border-0 p-0;
-  }
-
-  .chat-conversation-strip .chat-new-message {
-    @apply order-last size-[44px] border-0 bg-transparent p-0 text-muted hover:bg-secondary hover:text-foreground focus-visible:-outline-offset-2;
-  }
-
-  .chat-conversations a {
-    @apply max-w-[70%];
-  }
-
-  .chat-new-message span, .chat-conversation-preview,
-  .chat-conversation-meta:not(:has(.chat-unread-badge)) {
-    @apply hidden;
-  }
-
-  .chat-conversation-text {
-    @apply block py-0;
   }
 
   .profile-fields, .invite-meta {
