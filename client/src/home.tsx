@@ -8,11 +8,9 @@ import { TipContent } from './daily-tip-content';
 import { useResource } from './api';
 import type { AppContext } from './app-types';
 import { myRemindersPath } from './connection-reminders';
-import { FreeToCall, HomeCard, otherMeetups, useCrewRefresh, useHomeCard, YourMeetups } from './home-meetups';
+import { FreeToCall, HomeCard, otherMeetups, useCrewRefresh, useHomeCard, useHomeRefresh, YourMeetups } from './home-meetups';
 import { useMinWidth, wideWindow } from './media-query';
-import { useMeetupEvents } from './meetups';
 import { LegalFooter } from './legal-footer';
-import { isAndroid, nativeResume } from './native';
 import { AnyoneFree } from './spontaneous';
 import { dateRange, durationLabel, meetupDateTime, shortDate } from './time';
 import { Intro, Loading, RelativeTime, RequestError } from './ui';
@@ -24,6 +22,8 @@ const activityLabels = {
   idea: ['Activity idea', Lightbulb], 'idea-converted': ['Meetup from an idea', Lightbulb],
   announcement: ['Announcement', Megaphone], milestone: ['Crew celebration', Sparkles],
 } as const;
+
+const homeEvents = ['activity-ideas', 'attendance', 'boundaries', 'announcements', 'quick-invites', 'change', 'message', 'reconnect'];
 
 const quickActions = [
   { path: '/meetups/anyone-free/new', label: 'Anyone Free?', Icon: UsersRound },
@@ -140,33 +140,7 @@ export function Home() {
   const refresh = useCallback(() => { refreshHome(); refreshCard(); }, [refreshHome, refreshCard]);
   const cardRow = card.row;
   useCrewRefresh(crew.refresh);
-  useMeetupEvents(refresh, member.id);
-  useEffect(refresh, [chat.historyRevision, refresh]);
-  useEffect(() => {
-    if (!data) return;
-    const now = Date.now();
-    // Meetups start, end, and come within a day; the server then picks again.
-    const deadlines = [...(data.featured ? [data.featured.meetup] : []), ...data.yourMeetups, ...(cardRow ? [cardRow] : [])]
-      .flatMap(meetup => {
-        const start = Date.parse(meetup.confirmedStart ?? meetup.proposedStart ?? '');
-        return [start - 86_400_000, start, start + meetup.durationMinutes * 60_000];
-      }).concat(data.ideasGainingInterest.map(idea => idea.expiresAt));
-    const nextDeadline = Math.min(...deadlines.filter(time => time > now));
-    if (!Number.isFinite(nextDeadline)) return;
-    const timer = window.setTimeout(refresh, Math.min(nextDeadline - now, 2_147_483_647));
-    return () => window.clearTimeout(timer);
-  }, [cardRow, data, refresh]);
-  useEffect(() => {
-    const events = ['activity-ideas', 'attendance', 'boundaries', 'announcements', 'quick-invites', 'change', 'message', 'reconnect'];
-    for (const event of events) chat.updates.addEventListener(event, refresh);
-    window.addEventListener('focus', refresh);
-    if (isAndroid) window.addEventListener(nativeResume, refresh);
-    return () => {
-      for (const event of events) chat.updates.removeEventListener(event, refresh);
-      window.removeEventListener('focus', refresh);
-      if (isAndroid) window.removeEventListener(nativeResume, refresh);
-    };
-  }, [chat.updates, refresh]);
+  useHomeRefresh(refresh, data, homeEvents, cardRow);
   const ideas = data?.ideasGainingInterest ?? [];
   const free = crew.error ? 0 : crew.data?.filter(person => person.availableToChat && person.id !== member.id && !person.blocked).length ?? 0;
   const others = data ? otherMeetups(data, cardRow) : undefined;

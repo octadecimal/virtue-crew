@@ -386,56 +386,35 @@ Rules:
 
 ### Slice 4: Chat details panel
 
-- **Status:** authorized on Dec 24, 2026
+- **Status:** merged in #281
 - **Merge:** on green
 - **Depends on:** Slice 3, Slice 5
 - **Touches:** `client/src/chat.tsx`, `client/src/chat-details.tsx`, `client/src/crew-profile.tsx`, `client/src/home-meetups.tsx`, `client/src/styles.css`, `client/src/help-content.tsx`, `e2e/crew.spec.ts`, `docs/operations.md`
 
-Mockup: [Chat details panel](mockups/chat-and-wide-screens/4.html)
+From 1600px, Chat has a Details panel beside the messages. Crew Chat and Announcements
+show who is free to call, the next two meetups, and the number of members. A direct
+message shows the person's card with Call and Profile.
 
-See `?view=chat&conv=crew&details=1` and `?view=chat&conv=dm&details=1`.
+Rules:
 
-**Outcome** On a very wide window, someone to call and what is coming up are beside
-the conversation.
-
-**Changes for members** From 1600px, Crew Chat and Announcements show who is free
-to call, your next meetups, and the number of members. A direct message shows the
-person's card with Call and Profile.
-
-The slice covers:
-
-- A panel named Details to the right of the conversation, in a new
-  `client/src/chat-details.tsx` (decision 2). It scrolls on its own.
-- When the panel shows. Both must be true: the window is at least 1600px wide, from the
-  shared width check, and the Chat page is at least 84 times the root font size wide.
-  The slice measures the second with a `ResizeObserver` on the page, because a media
-  query cannot see the root font size. At normal text size the page is about 1,368px
-  wide in a 1600px window and needs 1,344px, so only the first matters. At 200% text it
-  needs 2,688px, so the panel is gone at 1600px and 2000px.
-- Free to Call Now: up to four members, with the same rules and row behavior as
-  Home. The section is missing when nobody is free.
-- Up Next: `featured` from `GET /home`, then the first of its `yourMeetups`, each
-  with its status. The client does not pick its own. The section is missing when
-  there are none.
-- In This Chat: a few photos, the member count, and a link to Crew.
-- The person's card, from `useCrewProfile`, because the crew list does not include
-  About Me or the sober date. Call follows the same rule as the header, and Profile
-  opens the page's one profile dialog from slice 3. A blocked member's card shows
-  only what the server sends, with Profile and no Call.
-- Loading only when the panel is on screen. Narrower windows make no extra
-  requests. Data refreshes on the events Home and profiles already use.
-- Failures inside the panel only: an error with a retry in its section. Messages
-  and the message box keep working. The person's card never shows details from the
-  conversation before it.
-
-**Verify** A new journey at 1600px covers Crew Chat with and without someone free,
-with and without meetups, and a direct message with and without a shared phone
-number, sober date, and About Me. It switches quickly between two people and checks
-that the card matches the conversation, blocks a member, and makes one request fail
-while a message still sends. At 1599px, and at 2000px with 200% text, the panel is
-missing and no request to `/api/home` is made from Chat. It comes back when the text
-returns to normal size. Run the journeys for crew profiles from Chat and Home's list
-of members free to call.
+- `useDetailsPanel` in `client/src/chat-details.tsx` decides whether the panel is on the
+  page: a 1600px window, and a Chat page at least 84 root font sizes wide. The panel is not
+  rendered otherwise, so nothing in it loads.
+- Take who is free from `currentCrew` or `peer.free`, never from `crew`. `currentCrew` is
+  missing whenever slice 3's `free` is empty. `crew` is the last list that loaded, for
+  names, photos, and the member count.
+- The panel's contents are off the page until the session is confirmed, so all of it loads
+  again after a lost connection. Keep new sections inside that check.
+- `PersonDetails` has the person's id as its `key`. Its Call and Profile buttons wait for
+  the profile, so they do not move from under a pointer.
+- Home and the panel share `useFreeToCall`, `useHomeRefresh`, and the server's order of
+  meetups from `client/src/home-meetups.tsx`. A change there changes both. Without a list,
+  `useFreeToCall` shows nobody, not even a row in use.
+- `CrewRow` with `compact` has one button: Call, or Message for someone who shares no
+  number. `meetupTimeLine` with `brief` leaves out the meetup's type and how it repeats.
+- The buttons in the panel are 36px and 40px, with 44px targets from an `::after`.
+- When something with focus leaves with the panel, or with all the free rows, focus goes to
+  the page. Use `useLeavingFocus` on anything new that can leave in one piece.
 
 ### Slice 5: Meetups and Crew on wide screens
 

@@ -16,7 +16,8 @@ import { BioReminder } from './bio-reminder';
 import { dailyTip } from './daily-tips';
 import { TipContent } from './daily-tip-content';
 import { SobrietyReminder } from './sobriety-reminder';
-import { ChatConversations, ChatHeader, unreadLabel, type ChatOverview, type ChatSummary } from './chat-conversations';
+import { ChatConversations, ChatHeader, unreadLabel, type ChatOverview, type ChatPeer, type ChatSummary } from './chat-conversations';
+import { ChatDetails, useDetailsPanel } from './chat-details';
 import { ChatMessageBody, type ChatProfileTrigger } from './chat-message-body';
 import { ChatRoundup } from './chat-roundup';
 import { listenForChatSoundGestures } from './chat-sounds';
@@ -432,9 +433,14 @@ export function Chat() {
   const name = announcement ? 'Announcements' : !peerId ? 'Crew Chat' : peerName ?? (peerLoading ? undefined : 'Direct message');
   const title = verified ? name ?? 'Direct message' : 'Chat';
   // Never show someone as free to call from a list that could be out of date.
-  const free = useMemo(() => new Set(!crewCurrent || crewError ? [] : crewMembers?.flatMap(person =>
-    person.availableToChat && !person.blocked && person.id !== memberId ? person.id : [])), [crewCurrent, crewError, crewMembers, memberId]);
+  const currentCrew = crewCurrent && !crewError ? crewMembers : null;
+  const free = useMemo(() => new Set(currentCrew?.flatMap(person =>
+    person.availableToChat && !person.blocked && person.id !== memberId ? person.id : [])), [currentCrew, memberId]);
   const peerFree = Boolean(peer && free.has(peer.id) && !settings.data?.blocked);
+  const shownPeer: ChatPeer | undefined = peerId === undefined ? undefined : {
+    id: Number(peerId), displayName: peerName, photoUrl: photos.get(Number(peerId)), free: peerFree,
+    phone: peerFree ? peer?.phone : undefined,
+  };
 
   useEffect(() => {
     document.title = `${title} · Virtue Crew`;
@@ -446,6 +452,7 @@ export function Chat() {
 
   // One profile dialog for the page. It steps aside while chat checks the session, and then loads the profile again.
   const page = useRef<HTMLDivElement>(null);
+  const details = useDetailsPanel(page);
   const [author, setAuthor] = useState<Author | null>(null);
   const profileToast = useSaveToast();
   const { setNotice: setProfileNotice } = profileToast;
@@ -469,7 +476,7 @@ export function Chat() {
   }, [author, current, leaveProfile]);
 
   return (
-    <div className="chat-layout" ref={page}>
+    <div className={`chat-layout${details ? ' chat-layout-details' : ''}`} ref={page}>
       <div className="chat-sidebar">
         <ChatConversations wide={wide} verified={verified} overview={overview} drafts={draftThreads} current={current}
           photos={photos} free={free} onNewMessage={() => {
@@ -482,10 +489,7 @@ export function Chat() {
       </div>
       <div className="chat-main">
         {wide && <ChatHeader title={name} announcement={announcement} members={crewMembers?.length} free={free.size} onViewProfile={openProfile}
-          peer={peerId === undefined ? undefined : {
-            id: Number(peerId), displayName: peerName, photoUrl: photos.get(Number(peerId)), free: peerFree,
-            phone: peerFree ? peer?.phone : undefined,
-          }} />}
+          peer={shownPeer} />}
         {!announcement && <ChatReminder api={chatApi} member={member} onDismiss={focusContent} showActionsHint={showActionsHint}
           dismissActionsHint={dismissActionsHint} />}
         <div className="relative chat-surface">
@@ -504,6 +508,8 @@ export function Chat() {
           peerName, openProfile, closeAttendanceProfile } satisfies ChatContext} />}
         </div>
       </div>
+      {details && <ChatDetails verified={verified} peer={shownPeer} crew={crewMembers} currentCrew={currentCrew} api={chatApi}
+        onViewProfile={openProfile} />}
       {verified && author && <CrewProfileDialog author={author} api={chatApi} viewerId={memberId} peerId={peerId} setMember={setMember} updates={updates}
         saveToast={profileToast}
         onClose={() => {
@@ -517,6 +523,7 @@ export function Chat() {
 /** What opened a profile. A session check draws the messages again, and a photo moves to the next message in its group. */
 function profileControl(page: HTMLElement | null, { trigger, messageId }: Author) {
   if (trigger.isConnected) return trigger;
+  if (trigger.matches('.chat-details-profile')) return page?.querySelector<HTMLElement>('.chat-details-profile');
   const label = (button: HTMLButtonElement) => button.getAttribute('aria-label') ?? button.textContent;
   let row = messageId === undefined ? null : page?.querySelector(`[data-message-id="${messageId}"]`);
   while (row) {

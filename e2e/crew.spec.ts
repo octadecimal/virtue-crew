@@ -923,7 +923,9 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
   const brand = page.getByRole('banner').getByRole('link', { name: 'Virtue Crew', exact: true });
   const home = page.getByRole('heading', { name: 'Home', exact: true });
-  const actions = ['Anyone Free?', 'Plan a Meetup', 'Call Someone'].map(name => page.getByRole('link', { name, exact: true }));
+  // Today's Crew Tip can have a link with the same name as a quick action.
+  const quickActions = page.getByRole('link', { name: 'Call Someone', exact: true }).locator('..');
+  const actions = ['Anyone Free?', 'Plan a Meetup', 'Call Someone'].map(name => quickActions.getByRole('link', { name, exact: true }));
   const next = page.getByRole('region', { name: nextMeetup });
 
   async function expectHomeNavigation() {
@@ -968,7 +970,7 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
   await brand.press('Enter');
   await expect(page).toHaveURL(`${origin}/`);
   await expectHomeNavigation();
-  await expect(page.getByRole('link', { name: 'Anyone Free?', exact: true })).toHaveAttribute('href', '/meetups/anyone-free/new');
+  await expect(quickActions.getByRole('link', { name: 'Anyone Free?', exact: true })).toHaveAttribute('href', '/meetups/anyone-free/new');
   const date = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
   const response = await page.request.post(`${origin}/api/meetups`, { data: {
     title: 'Coffee at the library', startDate: date, endDate: date, durationMinutes: 60, meetingSpot: 'Library lobby',
@@ -17625,6 +17627,7 @@ app('Chat fills a wide window, and its header offers a call only when the person
     for (const [width, list] of [[1024, 256], [1279, 256], [1280, 320], [1440, 320], [2000, 320]]) {
       await page.setViewportSize({ width, height: 900 });
       await expect.poll(() => page.locator('.chat-sidebar').evaluate(node => node.getBoundingClientRect().width), `${width}px`).toBe(list);
+      await expect(page.getByRole('complementary', { name: 'Details', exact: true })).toHaveCount(width >= 1600 ? 1 : 0);
       const boxes = await page.evaluate(() => {
         const box = (selector: string) => {
           const { left, right, top, bottom } = document.querySelector(selector)!.getBoundingClientRect();
@@ -17639,9 +17642,11 @@ app('Chat fills a wide window, and its header offers a call only when the person
         };
       });
       const label = `${width}px`;
+      // From 1600px, the details panel takes the last 320px.
+      const right = width >= 1600 ? width - 320 : width;
       expect(boxes.list, label).toMatchObject({ left: boxes.rail.right, top: 0, bottom: 900 });
-      expect(boxes.pane, label).toMatchObject({ left: boxes.list.right, right: width, top: 0, bottom: 900 });
-      expect(boxes.log.right, label).toBe(width);
+      expect(boxes.pane, label).toMatchObject({ left: boxes.list.right, right, top: 0, bottom: 900 });
+      expect(boxes.log.right, label).toBe(right);
       expect(boxes.column.right - boxes.column.left, label).toBeLessThanOrEqual(46 * 16);
       expect(boxes.column.center, label).toBeCloseTo(boxes.pane.center, 0);
       expect(boxes.first, label).toBeGreaterThanOrEqual(boxes.column.left);
@@ -17970,7 +17975,7 @@ app('after a lost connection, Chat calls nobody free until a new crew list arriv
   });
 });
 
-app('the Chat header never shows the last person’s photo beside a new name', async ({ app, page, context, appBrowser }) => {
+app('Chat’s header and details panel never show the last person’s photo beside a new name', async ({ app, page, context, appBrowser }) => {
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
   await using jordan = await appBrowser.newContext();
@@ -17995,22 +18000,27 @@ app('the Chat header never shows the last person’s photo beside a new name', a
     if (route.request().url().endsWith(`/${priyaId}.svg`)) held.push(route);
     else await photo(route);
   });
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto(`${origin}/chat/dm/${jordanId}`);
   const { header, title } = conversationHeader(page);
-  const width = () => header.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth);
-  await expect.poll(width).toBe(40);
+  const { panel } = detailsPanel(page);
+  const places = [header, panel];
+  const widths = () => Promise.all(places.map(place => place.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)));
+  await expect.poll(widths).toEqual([40, 40]);
   await page.getByRole('navigation', { name: 'Conversations' }).getByRole('link', { name: 'Priya Shah', exact: true }).click();
   await expect(title).toHaveText('Priya Shah');
-  await expect(header.locator('img')).toHaveAttribute('src', new RegExp(`/${priyaId}\\.svg$`));
+  await expect(panel.getByRole('heading')).toHaveText('Priya Shah');
+  for (const place of places) await expect(place.locator('img')).toHaveAttribute('src', new RegExp(`/${priyaId}\\.svg$`));
   await expect.poll(() => held.length).toBeGreaterThan(0);
   // A browser can keep painting an old photo while the new one loads, so compare what is on screen with no photo at all.
-  const avatar = header.locator('.avatar');
-  const waiting = await avatar.screenshot();
-  await header.locator('img').evaluate((image: HTMLImageElement) => { image.style.visibility = 'hidden'; });
-  expect(waiting.equals(await avatar.screenshot())).toBe(true);
+  for (const place of places) {
+    const avatar = place.locator('.avatar');
+    const waiting = await avatar.screenshot();
+    await place.locator('img').evaluate((image: HTMLImageElement) => { image.style.visibility = 'hidden'; });
+    expect(waiting.equals(await avatar.screenshot())).toBe(true);
+  }
   await Promise.all(held.map(photo));
-  await expect.poll(width).toBe(40);
+  await expect.poll(widths).toEqual([40, 40]);
 });
 
 app('closing a profile in Chat returns to its control after a session check and when a photo moves', async ({ app, page, context, appBrowser }) => {
@@ -18077,4 +18087,478 @@ app('closing a profile in Chat returns to its control after a session check and 
   await expect(first.locator('.chat-message-photo')).toHaveCount(0);
   await close();
   await expect(second.getByRole('button', photo)).toBeFocused();
+});
+
+function detailsPanel(page: Page) {
+  const panel = page.getByRole('complementary', { name: 'Details', exact: true });
+  return {
+    panel,
+    free: panel.getByRole('region', { name: 'Free to Call Now', exact: true }),
+    next: panel.getByRole('region', { name: 'Up Next', exact: true }),
+    members: panel.getByRole('region', { name: 'In This Chat', exact: true }),
+    call: panel.getByRole('link', { name: /^Call / }),
+    profile: panel.getByRole('button', { name: 'Profile', exact: true }),
+  };
+}
+
+// Sends from the message box, which has to keep working whatever happens in the panel.
+async function sendMessage(page: Page, text: string) {
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill(text);
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.getByRole('log').getByText(text, { exact: true })).toBeVisible();
+}
+
+app('from 1600px, Crew Chat shows who is free, what is next, and the crew beside the messages', async ({ app, page, context, appBrowser }) => {
+  test.setTimeout(90_000);
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await using jordan = await appBrowser.newContext();
+  await using priya = await appBrowser.newContext();
+  await crewPeer(context, jordan, origin, 'panel-jordan', 'Jordan Lee', { phone: '702-555-0102' });
+  await crewPeer(context, priya, origin, 'panel-priya', 'Priya Shah');
+  const { id: jordanId } = await (await jordan.request.get(`${origin}/api/me`)).json();
+  const { id: priyaId } = await (await priya.request.get(`${origin}/api/me`)).json();
+
+  const viewer: { id: number } = await (await context.request.get(`${origin}/api/me`)).json();
+  let failHome = false;
+  let failCrew = false;
+  await page.route(url => url.pathname === '/api/crew', route => failCrew
+    ? route.fulfill({ status: 500, json: { message: 'The crew is having trouble.' } }) : route.continue());
+  await page.route(url => url.pathname === '/api/home', route => failHome
+    ? route.fulfill({ status: 500, json: { message: 'Meetups are having trouble.' } }) : route.continue());
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto(`${origin}/chat`, { waitUntil: 'networkidle' });
+  const { panel, free, next, members } = detailsPanel(page);
+
+  await test.step('with nobody free and no meetups, only the crew is there', async () => {
+    await expect(members.getByRole('link')).toContainText('3 members See the Crew');
+    await expect(members.getByRole('link')).toHaveAttribute('href', '/crew');
+    await expect(members.locator('.avatar')).toHaveText(['JL', 'PS']);
+    await expect(panel.getByRole('heading')).toHaveText(['In This Chat']);
+    await expect(panel.getByRole('status')).toHaveCount(0);
+  });
+
+  await test.step('the panel takes the last third column and scrolls on its own', async () => {
+    const boxes = await page.evaluate(() => {
+      const box = (selector: string) => {
+        const { left, right, top, bottom } = document.querySelector(selector)!.getBoundingClientRect();
+        return { left, right, top, bottom };
+      };
+      return { main: box('.chat-main'), panel: box('.chat-details'), sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+    });
+    expect(boxes.panel).toEqual({ left: 1280, right: 1600, top: 0, bottom: 900 });
+    expect(boxes.main.right).toBe(1280);
+    expect(boxes.sideways).toBe(0);
+    await expect(panel).toHaveCSS('overflow-y', 'auto');
+  });
+
+  await test.step('free members can be called, or messaged when they share no number', async () => {
+    await setFreeNow(jordan, origin, true);
+    await setFreeNow(priya, origin, true);
+    await refreshCrewList(page);
+    await expect(free.getByRole('listitem')).toHaveText([/Jordan Lee.*Available to call/, /Priya Shah.*Message to set up a call/]);
+    const [first, second] = [free.getByRole('listitem').first(), free.getByRole('listitem').last()];
+    await expect(first.getByRole('link')).toHaveCount(2);
+    await expect(first.getByRole('link', { name: 'Jordan Lee', exact: true })).toHaveAttribute('href', `/crew/${jordanId}`);
+    await expect(first.getByRole('link', { name: 'Call Jordan Lee' })).toHaveAttribute('href', 'tel:+17025550102');
+    await expect(second.getByRole('link')).toHaveCount(2);
+    await expect(second.getByRole('link', { name: 'Message Priya Shah' })).toHaveAttribute('href', `/chat/dm/${priyaId}`);
+  });
+
+  await test.step('a row in use stays, but no longer says the person is free', async () => {
+    const call = free.getByRole('link', { name: 'Call Jordan Lee' });
+    await call.focus();
+    await setFreeNow(jordan, origin, false);
+    await refreshCrewList(page);
+    await expect(call).toHaveCount(0);
+    await expect(free.getByRole('listitem').first()).toContainText('Not free right now');
+    await expect(free.getByRole('listitem').first().locator('.crew-member-dot')).toHaveCount(0);
+    await expect(free.getByRole('link', { name: 'Jordan Lee', exact: true })).toBeFocused();
+    await page.getByRole('textbox', { name: 'Message', exact: true }).focus();
+    await expect(free.getByRole('listitem')).toHaveText([/Priya Shah/]);
+  });
+
+  await test.step('focus goes to the page when its row leaves, and stays put when it is elsewhere', async () => {
+    const main = page.locator('main');
+    const messageBox = page.getByRole('textbox', { name: 'Message', exact: true });
+    const nameLink = free.getByRole('link', { name: 'Priya Shah', exact: true });
+    for (const [control, after] of [
+      [nameLink, main], [free.getByRole('link', { name: 'Message Priya Shah' }), main], [messageBox, messageBox],
+    ] as const) {
+      await control.focus();
+      failCrew = true;
+      await refreshCrewList(page);
+      await expect(free.getByRole('alert')).toHaveText('The crew is having trouble.');
+      await expect(free.getByRole('listitem')).toHaveCount(0);
+      await expect(after).toBeFocused();
+      failCrew = false;
+      await free.getByRole('button', { name: 'Try again' }).click();
+      await expect(nameLink).toBeVisible();
+    }
+
+    // The last free person stops being free. Their row waits until focus has moved on.
+    await nameLink.focus();
+    await setFreeNow(priya, origin, false);
+    await refreshCrewList(page);
+    await expect(free.getByRole('listitem')).toContainText('Not free right now');
+    await expect(nameLink).toBeFocused();
+    await messageBox.focus();
+    await expect(free).toHaveCount(0);
+    await expect(messageBox).toBeFocused();
+
+    // A block does not wait.
+    await setFreeNow(priya, origin, true);
+    await refreshCrewList(page);
+    for (const [control, after] of [[nameLink, main], [messageBox, messageBox]] as const) {
+      await control.focus();
+      await expectChatConnected(page);
+      await expect(await priya.request.put(`${origin}/api/me/blocks/${viewer.id}`, { data: { ownerId: priyaId } })).toBeOK();
+      await expect(free).toHaveCount(0);
+      await expect(after).toBeFocused();
+      await expect(await priya.request.delete(`${origin}/api/me/blocks/${viewer.id}`, { data: { ownerId: priyaId } })).toBeOK();
+      await refreshCrewList(page);
+      await expect(nameLink).toBeVisible();
+    }
+  });
+
+  await test.step('Up Next is the server’s first two meetups, with where you stand', async () => {
+    const days = [1, 2, 3].map(days => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10));
+    const plan = async (client: BrowserContext, title: string, date: string, hour: string) => {
+      const response = await client.request.post(`${origin}/api/meetups`, { data: {
+        title, startDate: date, endDate: date, durationMinutes: 60, start: `${date}T${hour}:00:00Z`, planningTimeZone: 'UTC', acknowledgeAvailability: true,
+      } });
+      await expect(response).toBeOK();
+      return (await response.json()).id as number;
+    };
+    const coffee = await plan(jordan, 'Library Coffee', days[1]!, '20');
+    const walk = await plan(jordan, 'Lake Walk', days[2]!, '20');
+    await plan(jordan, 'Another Walk', days[2]!, '21');
+    // No reload: a change to a meetup reaches the panel by itself.
+    await expect(next.getByRole('listitem')).toHaveCount(2);
+    await expect(next.getByRole('link').first()).toHaveAttribute('href', `/meetups/${coffee}`);
+    await expect(next.getByRole('listitem').first()).toHaveText(/^\w{3} \d+ ?Library Coffee \w+ · \d+:00 [AP]M( \w+)? · proposed · Reply needed$/);
+    await expect(next.getByRole('link').last()).toHaveAttribute('href', `/meetups/${walk}`);
+    await expect(await context.request.post(`${origin}/api/meetups/${coffee}/rsvp`, { data: { answer: 'yes', proposalVersion: 1 } })).toBeOK();
+    await expect(next.getByRole('listitem').filter({ hasText: 'Library Coffee' })).toContainText('You’re going');
+    const home: { featured: { meetup: { title: string } }; yourMeetups: { title: string }[] } = await (await context.request.get(`${origin}/api/home`)).json();
+    await expect(next.getByRole('listitem').locator('strong')).toHaveText([home.featured.meetup.title, home.yourMeetups[0]!.title]);
+    await expect(panel.getByRole('heading')).toHaveText(['Free to Call Now', 'Up Next', 'In This Chat']);
+  });
+
+  await test.step('a failed request stays in its section', async () => {
+    failHome = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(next.getByRole('alert')).toHaveText('Meetups are having trouble.');
+    await expect(next.getByRole('listitem')).toHaveCount(2);
+    await expect(free.getByRole('listitem')).toHaveCount(1);
+    await sendMessage(page, 'Still here for a chat');
+    failHome = false;
+    await next.getByRole('button', { name: 'Try again' }).click();
+    await expect(next.getByRole('alert')).toHaveCount(0);
+    await expect(next.getByRole('listitem')).toHaveCount(2);
+  });
+
+  await page.getByRole('navigation', { name: 'Conversations' }).getByRole('link', { name: 'Announcements', exact: true }).click();
+  await expect(panel.getByRole('heading')).toHaveText(['Free to Call Now', 'Up Next', 'In This Chat']);
+
+  await test.step('the controls are as easy to press on a touch screen', async () => {
+    await setFreeNow(jordan, origin, true);
+    await using tablet = await appBrowser.newContext({
+      hasTouch: true, isMobile: true, viewport: { width: 1600, height: 900 }, storageState: await context.storageState(),
+    });
+    const touch = await tablet.newPage();
+    await touch.goto(`${origin}/chat`, { waitUntil: 'networkidle' });
+    const wide = detailsPanel(touch);
+    await expectFingerTarget(wide.free.getByRole('link', { name: 'Call Jordan Lee' }));
+    await expectFingerTarget(wide.free.getByRole('link', { name: 'Message Priya Shah' }));
+    await expectFingerTarget(wide.members.getByRole('link'));
+    await wide.free.getByRole('link', { name: 'Message Priya Shah' }).tap();
+    await expect(touch).toHaveURL(`${origin}/chat/dm/${priyaId}`);
+    await touch.goto(`${origin}/chat/dm/${jordanId}`, { waitUntil: 'networkidle' });
+    await expectFingerTarget(wide.call);
+    await expectFingerTarget(wide.profile);
+  });
+});
+
+app('from 1600px, a direct message shows that person’s card, and never the one before', async ({ app, page, context, appBrowser }) => {
+  test.setTimeout(90_000);
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await using jordan = await appBrowser.newContext();
+  await using priya = await appBrowser.newContext();
+  await crewPeer(context, jordan, origin, 'card-jordan', 'Jordan Lee', { free: true, phone: '702-555-0102' });
+  await crewPeer(context, priya, origin, 'card-priya', 'Priya Shah', { free: true });
+  const viewer: { id: number } = await (await context.request.get(`${origin}/api/me`)).json();
+  const { id: jordanId } = await (await jordan.request.get(`${origin}/api/me`)).json();
+  const { id: priyaId } = await (await priya.request.get(`${origin}/api/me`)).json();
+  await expect(await jordan.request.patch(`${origin}/api/me`, {
+    data: { aboutMe: 'Always up for coffee.', sobrietyDate: '2020-02-03', showSobrietyDate: true },
+  })).toBeOK();
+  for (const id of [jordanId, priyaId]) {
+    await expect(await context.request.post(`${origin}/api/chat/dm/${id}/messages`, { data: { body: 'Hello', clientId: `card-${id}` } })).toBeOK();
+  }
+  let answer: 'hold' | 'fail' | 'pass' = 'pass';
+  const held: Route[] = [];
+  await page.route(url => /^\/api\/crew\/\d+$/.test(url.pathname), async route => {
+    if (answer === 'hold') held.push(route);
+    else if (answer === 'fail') await route.fulfill({ status: 500, json: { message: 'This profile is having trouble.' } });
+    else await route.continue();
+  });
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto(`${origin}/chat/dm/${jordanId}`, { waitUntil: 'networkidle' });
+  const conversations = page.getByRole('navigation', { name: 'Conversations' });
+  const { panel, call, profile } = detailsPanel(page);
+  const name = panel.getByRole('heading');
+
+  await test.step('a full card, and an empty one', async () => {
+    await expect(name).toHaveText(['Jordan Lee']);
+    await expect(panel).toContainText('Free to call now');
+    await expect(panel).toContainText('Always up for coffee.');
+    await expect(panel).toContainText('Sober since Feb 3, 2020');
+    await expect(call).toHaveAttribute('href', 'tel:+17025550102');
+    await expect(call).toHaveText('Call');
+    await conversations.getByRole('link', { name: 'Priya Shah', exact: true }).click();
+    await expect(name).toHaveText(['Priya Shah']);
+    await expect(profile).toBeVisible();
+    await expect(panel).toHaveText('PSPriya ShahFree to call nowProfile');
+    await expect(call).toHaveCount(0);
+  });
+
+  await test.step('switching quickly, with the answers late and out of order', async () => {
+    answer = 'hold';
+    const jordanLink = conversations.getByRole('link', { name: 'Jordan Lee', exact: true });
+    const priyaLink = conversations.getByRole('link', { name: 'Priya Shah', exact: true });
+    await jordanLink.click();
+    await expect(name).toHaveText(['Jordan Lee']);
+    await priyaLink.click();
+    await expect(name).toHaveText(['Priya Shah']);
+    await jordanLink.click();
+    await expect(name).toHaveText(['Jordan Lee']);
+    await priyaLink.click();
+    await expect(name).toHaveText(['Priya Shah']);
+    await expect.poll(() => held.length).toBeGreaterThanOrEqual(4);
+    await expect(panel).not.toContainText(/coffee|Sober/);
+    answer = 'pass';
+    await Promise.all(held.splice(0).reverse().map(route => route.continue().catch(() => {})));
+    await expect(profile).toBeVisible();
+    await expect(panel).toHaveText('PSPriya ShahFree to call nowProfile');
+    await jordanLink.click();
+    await expect(panel).toContainText('Always up for coffee.');
+  });
+
+  await test.step('Profile opens the shared dialog and takes focus back', async () => {
+    const dialog = page.getByRole('dialog', { name: 'Jordan Lee', exact: true });
+    await profile.click();
+    await expect(dialog.getByRole('link', { name: 'View Full Profile' })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(profile).toBeFocused();
+    await profile.click();
+    await context.setOffline(true);
+    await expect(dialog).toHaveCount(0);
+    await context.setOffline(false);
+    await expect(dialog.getByRole('link', { name: 'View Full Profile' })).toBeVisible();
+    await expect(profile).toBeAttached();
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(profile).toBeFocused();
+  });
+
+  await test.step('a failed profile stays in the card', async () => {
+    answer = 'fail';
+    await conversations.getByRole('link', { name: 'Crew Chat', exact: true }).click();
+    await conversations.getByRole('link', { name: 'Jordan Lee', exact: true }).click();
+    await expect(panel.getByRole('alert')).toHaveText('This profile is having trouble.');
+    await expect(panel).not.toContainText(/coffee|Sober/);
+    await expect(profile).toBeVisible();
+    await sendMessage(page, 'Sent while the card has trouble');
+    answer = 'pass';
+    await panel.getByRole('button', { name: 'Try again' }).click();
+    await expect(panel).toContainText('Always up for coffee.');
+    await expect(panel.getByRole('alert')).toHaveCount(0);
+  });
+
+  await test.step('Call follows availability, and a block takes it away at once', async () => {
+    await expect(call).toBeVisible();
+    await call.focus();
+    await setFreeNow(jordan, origin, false);
+    await refreshCrewList(page);
+    await expect(call).toHaveCount(0);
+    await expect(panel).not.toContainText('Free to call now');
+    await expect(profile).toBeFocused();
+    await setFreeNow(jordan, origin, true);
+    await refreshCrewList(page);
+    await expect(call).toBeVisible();
+    await expectChatConnected(page);
+    await expect(await jordan.request.put(`${origin}/api/me/blocks/${viewer.id}`, { data: { ownerId: jordanId } })).toBeOK();
+    await expect(call).toHaveCount(0);
+    await expect(panel).not.toContainText('Free to call now');
+    await expect(panel.locator('.chat-free-dot')).toHaveCount(0);
+    await expect(profile).toBeVisible();
+    await conversations.getByRole('link', { name: 'Crew Chat', exact: true }).click();
+    await expect(detailsPanel(page).free.getByRole('listitem')).toHaveText([/Priya Shah/]);
+  });
+});
+
+app('without room for the details panel, Chat has none and asks for nothing more', async ({ app, page, context, appBrowser }) => {
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  await using jordan = await appBrowser.newContext();
+  await crewPeer(context, jordan, origin, 'room-jordan', 'Jordan Lee', { free: true, phone: '702-555-0102' });
+  const { id: jordanId } = await (await jordan.request.get(`${origin}/api/me`)).json();
+  const asked: string[] = [];
+  page.on('request', request => {
+    const { pathname } = new URL(request.url());
+    if (pathname === '/api/home' || /^\/api\/crew\/\d+$/.test(pathname) || pathname === '/api/meetups/events') asked.push(pathname);
+  });
+  const { panel, free } = detailsPanel(page);
+  const setTextSize = (size: string) => page.evaluate(value => { document.documentElement.style.fontSize = value; }, size);
+  const layout = () => page.evaluate(() => ({
+    columns: document.querySelector('.chat-layout')!.children.length,
+    sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    gap: innerWidth - document.querySelector('.chat-main')!.getBoundingClientRect().right,
+  }));
+
+  await page.setViewportSize({ width: 1599, height: 900 });
+  for (const path of ['/chat', `/chat/dm/${jordanId}`]) {
+    await page.goto(origin + path, { waitUntil: 'networkidle' });
+    await expect(page.locator('.chat-header')).toBeVisible();
+    await expect(panel).toHaveCount(0);
+    expect(await layout()).toEqual({ columns: 2, sideways: 0, gap: 0 });
+  }
+  expect(asked).toEqual([]);
+
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('large-text')) return;
+    // Before the app starts, as a browser's own text size would be.
+    document.addEventListener('readystatechange', () => { document.documentElement.style.fontSize = '32px'; }, { once: true });
+  });
+  await page.evaluate(() => sessionStorage.setItem('large-text', '1'));
+  await page.goto(`${origin}/chat`, { waitUntil: 'networkidle' });
+  for (const width of [1600, 2000]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.reload({ waitUntil: 'networkidle' });
+    await expect(page.locator('html')).toHaveCSS('font-size', '32px');
+    await expect(panel).toHaveCount(0);
+    expect(await layout(), `${width}px`).toEqual({ columns: 2, sideways: 0, gap: 0 });
+  }
+  expect(asked).toEqual([]);
+
+  await setTextSize('');
+  await expect(free.getByRole('link', { name: 'Call Jordan Lee' })).toBeVisible();
+  expect(asked).toContain('/api/home');
+  expect(await layout()).toEqual({ columns: 3, sideways: 0, gap: 320 });
+  await free.getByRole('link', { name: 'Call Jordan Lee' }).focus();
+  await setTextSize('32px');
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator('main')).toBeFocused();
+  await setTextSize('');
+  await expect(panel).toBeVisible();
+  await page.setViewportSize({ width: 1599, height: 900 });
+  await expect(panel).toHaveCount(0);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await expect(panel).toBeVisible();
+});
+
+app('after a lost connection, the details panel shows nobody free and nothing old about a person', async ({ app, page, context, appBrowser }) => {
+  test.setTimeout(90_000);
+  const { origin } = app;
+  await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+  const viewer: { id: number } = await (await context.request.get(`${origin}/api/me`)).json();
+  await using jordan = await appBrowser.newContext();
+  await crewPeer(context, jordan, origin, 'old-jordan', 'Jordan Lee', { free: true, phone: '702-555-0102' });
+  const { id: jordanId } = await (await jordan.request.get(`${origin}/api/me`)).json();
+  const about = (aboutMe: string, showSobrietyDate: boolean) => jordan.request.patch(`${origin}/api/me`, {
+    data: { aboutMe, sobrietyDate: '2020-02-03', showSobrietyDate },
+  });
+  await expect(await jordan.request.post(`${origin}/api/chat/dm/${viewer.id}/messages`, { data: { body: 'Free for a call?', clientId: 'old-panel' } })).toBeOK();
+  const setBlock = async (method: 'PUT' | 'DELETE') =>
+    expect(await jordan.request.fetch(`${origin}/api/me/blocks/${viewer.id}`, { method, data: { ownerId: jordanId } })).toBeOK();
+
+  const answers = { list: 'pass', card: 'pass' } as Record<'list' | 'card', 'hold' | 'fail' | 'pass'>;
+  const held = { list: [] as Route[], card: [] as Route[] };
+  const fail = (route: Route) => route.fulfill({ status: 500, json: { message: 'The crew is having trouble.' } }).catch(() => {});
+  await page.route(url => /^\/api\/crew(\/\d+)?$/.test(url.pathname), async route => {
+    const kind = new URL(route.request().url()).pathname === '/api/crew' ? 'list' : 'card';
+    if (answers[kind] === 'hold') held[kind].push(route);
+    else if (answers[kind] === 'fail') await fail(route);
+    else await route.continue();
+  });
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const conversations = page.getByRole('navigation', { name: 'Conversations' });
+  const { panel, free, members, call, profile } = detailsPanel(page);
+  const lose = async () => {
+    await context.setOffline(true);
+    await expect(page.getByRole('status').filter({ hasText: 'Reconnecting' })).toBeVisible();
+    await expect(page.locator('a[href^="tel:"]')).toHaveCount(0);
+    await expect(panel).not.toContainText(/free|coffee|Sober/i);
+  };
+
+  for (const [change, undo] of [
+    [() => setBlock('PUT'), () => setBlock('DELETE')],
+    [() => setFreeNow(jordan, origin, false), () => setFreeNow(jordan, origin, true)],
+  ]) {
+    await test.step('in Crew Chat', async () => {
+      answers.list = 'pass';
+      await page.goto(`${origin}/chat`, { waitUntil: 'networkidle' });
+      const jordanCall = free.getByRole('link', { name: 'Call Jordan Lee' });
+      // A row in use usually stays in place. This one may not.
+      await jordanCall.focus();
+      await lose();
+      await expect(page.locator('main')).toBeFocused();
+      await change!();
+      answers.list = 'hold';
+      await context.setOffline(false);
+      await expect(members).toBeVisible();
+      await expect.poll(() => held.list.length).toBeGreaterThan(0);
+      await expect(free).toHaveCount(0);
+      await expect(page.locator('a[href^="tel:"]')).toHaveCount(0);
+      answers.list = 'fail';
+      await Promise.all(held.list.splice(0).map(fail));
+      await refreshCrewList(page);
+      await expect(free.getByRole('alert')).toHaveText('The crew is having trouble.');
+      await expect(free.getByRole('listitem')).toHaveCount(0);
+      await expect(members).toContainText('2 members');
+      answers.list = 'pass';
+      // Reconnecting can ask for the list again by itself, and that answer takes the button away.
+      await free.getByRole('button', { name: 'Try again' }).click({ timeout: 2000 }).catch(() => {});
+      await expect(free).toHaveCount(0);
+      await expect(page.locator('a[href^="tel:"]')).toHaveCount(0);
+      await undo!();
+      await refreshCrewList(page);
+      await expect(jordanCall).toBeVisible();
+    });
+
+    await test.step('in a direct message', async () => {
+      await expect(await about('Always up for coffee.', true)).toBeOK();
+      await page.goto(`${origin}/chat/dm/${jordanId}`, { waitUntil: 'networkidle' });
+      await expect(call).toHaveAttribute('href', 'tel:+17025550102');
+      await expect(panel).toContainText('Always up for coffee.');
+      await call.focus();
+      await lose();
+      await expect(page.locator('main')).toBeFocused();
+      await change!();
+      await expect(await about('Something new.', false)).toBeOK();
+      answers.list = answers.card = 'hold';
+      await context.setOffline(false);
+      await expect(panel.getByRole('heading')).toHaveText(['Jordan Lee']);
+      await expect.poll(() => Math.min(held.list.length, held.card.length)).toBeGreaterThan(0);
+      await expect(panel).not.toContainText(/free|coffee|Sober/i);
+      await expect(call).toHaveCount(0);
+      answers.card = 'pass';
+      await Promise.all(held.card.splice(0).map(route => route.continue().catch(() => {})));
+      // The list is still on its way, so nobody can be called.
+      await expect(panel).toContainText('Something new.');
+      await expect(panel).not.toContainText(/free|coffee|Sober/i);
+      await expect(profile).toBeVisible();
+      await expect(call).toHaveCount(0);
+      answers.list = 'pass';
+      await Promise.all(held.list.splice(0).map(route => route.continue().catch(() => {})));
+      await refreshCrewList(page);
+      await expect(page.locator('a[href^="tel:"]')).toHaveCount(0);
+      await expect(panel).not.toContainText(/free/i);
+      await undo!();
+      await refreshCrewList(page);
+      await expect(call).toBeVisible();
+    });
+  }
 });
