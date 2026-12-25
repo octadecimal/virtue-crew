@@ -17480,9 +17480,12 @@ app('the jump button stays clear of the message box and of focused actions', asy
     const history = page.getByRole('log', { name: 'Message history' });
     await expect(history.getByRole('link', { name: /\/24$/ })).toBeInViewport();
     await page.evaluate(size => { document.documentElement.style.fontSize = `${size}px`; }, root);
-    await history.evaluate(node => { node.scrollTop = 0; });
     const jump = page.getByRole('button', { name: 'Jump to bottom' });
-    await expect(jump).toBeVisible();
+    // A scroll that lands while the new text size is still resizing the chat goes back to the newest message.
+    await expect(async () => {
+      await history.evaluate(node => { node.scrollTop = 0; });
+      await expect(jump).toBeVisible({ timeout: 500 });
+    }).toPass({ timeout: 5_000 });
     await expect(jump).toHaveText('');
     if (touch) await expectFingerTarget(jump);
     const { button, box, log } = await page.locator('.chat-surface').evaluate(surface => {
