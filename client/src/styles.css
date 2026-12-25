@@ -1159,8 +1159,12 @@
       top: -12px;
     }
 
-    /* A reaction's target ends just above the next message, and keeps its room. */
-    .chat-message:not(.own-message):has(> .chat-reaction-chips) + .chat-message .chat-sender::after {
+    /* A reaction's target ends just above the next message, and keeps its room. A line below it leaves more. */
+    .chat-message:has(> .chat-reaction-chips) + .chat-message .chat-sender::after {
+      top: -10px;
+    }
+
+    .chat-message:has(> .chat-reaction-chips):not(:has(> .chat-message-stamped)) + .chat-message .chat-sender::after {
       top: -2px;
     }
 

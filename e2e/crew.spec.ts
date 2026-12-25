@@ -4973,10 +4973,14 @@ app('names and meetup replies in Chat keep finger-sized targets beside reactions
   const edited = await post(context, { body: 'Changed later' }, 'edited');
   await expect(await context.request.patch(`${origin}/api/chat/crew/messages/${edited}`, { data: { body: 'Changed' } })).toBeOK();
   const afterEdited = await post(guest, { body: 'After an edited message' }, 'after-edited');
+  const ownFive = await post(phone, { body: 'Mine with five reactions' }, 'own-five');
+  await react(ownFive, ['👍', '❤️', '😂', '🎉', '😮']);
+  const afterOwnFive = await post(context, { body: 'After five reactions' }, 'after-own-five');
+  const linked = await post(guest, { body: 'Go https://example.com/a' }, 'linked');
   const page = await phone.newPage();
   await page.goto(`${origin}/chat`);
   const row = (id: number) => page.locator(`[data-message-id="${id}"]`);
-  await expect(row(afterEdited)).toBeVisible();
+  await expect(row(linked)).toBeVisible();
   await expect(page.getByRole('log').getByRole('link', { name: 'Target Coffee', exact: true })).toHaveCount(2);
   await expect(row(otherCard).getByRole('button', { name: /^Yes/ })).toBeVisible();
   await page.waitForLoadState('networkidle');
@@ -5027,6 +5031,16 @@ app('names and meetup replies in Chat keep finger-sized targets beside reactions
   const squeezed = await reach(row(afterReaction).getByRole('button', { name: 'Al', exact: true }));
   expect(squeezed.height).toBeGreaterThanOrEqual(31);
   expect(squeezed.covers).toBe(false);
+  // Five of them reach the left side of your own message, right above the next name.
+  const reactions = row(ownFive).locator('.chat-reaction-chips button');
+  await expect(reactions).toHaveCount(5);
+  expect((await reach(reactions.first())).height).toBeGreaterThanOrEqual(44);
+  const belowOwn = row(afterOwnFive).getByRole('button', { name: username, exact: true });
+  const [chipBox, nameBox] = await Promise.all([boundingBox(reactions.first()), boundingBox(belowOwn)]);
+  expect(chipBox.x).toBeLessThan(nameBox.x + nameBox.width);
+  const underOwn = await reach(belowOwn);
+  expect(underOwn.height).toBeGreaterThanOrEqual(39);
+  expect(underOwn.covers).toBe(false);
 
   for (const emojis of [['👍'], ['❤️', '🎉', '🙏']]) {
     for (const id of [otherCard, ownCard]) {
@@ -5040,28 +5054,67 @@ app('names and meetup replies in Chat keep finger-sized targets beside reactions
     }
   }
 
-  // A press on the text still opens the actions, and a tap just above the name opens the profile.
-  const text = row(afterBubble).getByText('After a message', { exact: true });
+  // Chromium gives a wide finger's press to a button nearby, such as the name above or the reaction below.
   const actions = page.getByRole('dialog', { name: 'Message Actions' });
   const session = await phone.newCDPSession(page);
-  // Chromium hands a wide finger's press to the nearest button, which here is the name.
-  for (const share of [0.1, 0.5]) {
+  const finger = (type: 'touchStart' | 'touchMove', x: number, y: number) =>
+    session.send('Input.dispatchTouchEvent', { type, touchPoints: [{ x, y, radiusX: 20, radiusY: 20 }] });
+  const lift = () => session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  const pointOn = async (target: Locator, share: number) => {
     // A scroll ends a press and hold, and the page hears of one a frame later.
-    await text.evaluate(node => {
+    await target.evaluate(node => {
       node.scrollIntoView({ block: 'center' });
       return new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
     });
-    const point = await boundingBox(text);
-    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: point.x + 10, y: point.y + point.height * share, radiusX: 20, radiusY: 20 }] });
-    await expect(actions).toBeVisible();
-    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await expect(actions).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(actions).toHaveCount(0);
+    const box = await boundingBox(target);
+    return { x: box.x + 10, y: box.y + box.height * share };
+  };
+  const reactionCalls: string[] = [];
+  page.on('request', request => { if (request.url().includes('/reactions/')) reactionCalls.push(request.url()); });
+  // Lower down, a link in the text is nearer than the name, and it opens as links do.
+  for (const [id, body, shares] of [[afterBubble, 'After a message', [0.1, 0.5, 0.9]], [reacted, 'With a reaction', [0.1, 0.5, 0.9]], [linked, 'Go', [0.1]]] as const) {
+    const text = row(id).getByText(body);
+    for (const share of shares) {
+      const { x, y } = await pointOn(text, share);
+      for (const moved of [0, 15]) {
+        const clicked = page.evaluate(() => new Promise<void>(done => {
+          window.addEventListener('click', () => setTimeout(done), { capture: true, once: true });
+          setTimeout(done, 1000);
+        }));
+        await finger('touchStart', x, y);
+        if (moved) await finger('touchMove', x + moved, y);
+        await lift();
+        await clicked;
+        await expect(page.getByRole('dialog'), `${body} at ${share}, moved ${moved}px`).toHaveCount(0);
+      }
+      await finger('touchStart', x, y);
+      await expect(actions).toBeVisible();
+      await expect(actions.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
+      await lift();
+      await expect(actions).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(actions).toHaveCount(0);
+    }
   }
-  const name = await boundingBox(row(afterBubble).getByRole('button', { name: 'Al', exact: true }));
-  await page.touchscreen.tap(name.x + name.width / 2, name.y - 11);
-  await expect(page.getByRole('dialog', { name: 'Al', exact: true })).toBeVisible();
+  expect(reactionCalls).toEqual([]);
+
+  // The name still opens the profile right after an ignored tap: by keyboard, mouse, a screen reader's click, and touch.
+  const sender = row(afterBubble).getByRole('button', { name: 'Al', exact: true });
+  const profile = page.getByRole('dialog', { name: 'Al', exact: true });
+  for (const open of [() => sender.press('Enter'), () => sender.click(), () => sender.evaluate((node: HTMLElement) => node.click())]) {
+    const { x, y } = await pointOn(row(afterBubble).getByText('After a message', { exact: true }), 0.1);
+    await finger('touchStart', x, y);
+    await lift();
+    await expect(profile).toHaveCount(0);
+    await open();
+    await expect(profile).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(profile).toHaveCount(0);
+  }
+  const above = await pointOn(sender, 0);
+  await finger('touchStart', above.x, above.y - 11);
+  await lift();
+  await expect(profile).toBeVisible();
 });
 
 app('Crew sections link to the directory, help, and information pages', async ({ app, page }) => {

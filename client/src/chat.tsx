@@ -2122,6 +2122,7 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
     photoTouch: 'first' | 'second' | null;
   } | null>(null);
   const backdropPressed = useRef(false);
+  const fingerOn = useRef<Element | null>(null);
   const heading = useId();
   const excerpt = useId();
   const quoteExcerpt = useId();
@@ -2192,9 +2193,10 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
 
   function startHold(event: PointerEvent<HTMLLIElement>) {
     const touch = event.pointerType === 'touch';
-    let target = event.target as Element;
-    // A browser gives a finger's press to a nearby button. One on the text next to the name is still on the text.
-    if (touch && sender.current?.contains(target)) target = document.elementFromPoint(event.clientX, event.clientY) ?? target;
+    // Browsers give a finger's press to a button nearby. Keep the bubble or card that is really under the finger.
+    const under = touch ? document.elementFromPoint(event.clientX, event.clientY)?.closest('.chat-bubble, .chat-message-attachment') ?? null : null;
+    if (event.isPrimary) fingerOn.current = under;
+    const target = under && !under.contains(event.target as Element) ? under : event.target as Element;
     const control = target.closest('button, a, input, textarea');
     const photo = control === photoTrigger.current ? photoTrigger.current : null;
     if (touch && !event.isPrimary) stopHold();
@@ -2202,7 +2204,7 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
     const photoTouch = photo && touch ? (photoTap.current === undefined ? 'first' : 'second') : null;
     if (event.isPrimary) clearPhotoTap();
     if (!actionable || active || !event.isPrimary || event.pointerType === 'mouse'
-      || (control && !photo) || !target.closest('.chat-bubble, .chat-message-attachment')) return;
+      || (control && !photo) || !event.currentTarget.contains(target) || !target.closest('.chat-bubble, .chat-message-attachment')) return;
     stopHold();
     const history = event.currentTarget.closest('.chat-history');
     if (!history) return;
@@ -2215,6 +2217,16 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
     }, 500);
     history.addEventListener('scroll', stopHold, { passive: true });
     gesture.current = { timer, history, pointerId, clientX, clientY, photoTouch };
+  }
+
+  // A tap on a message's text must not open the name above it or add the reaction below it.
+  function ignoreStrayTap(event: MouseEvent<HTMLLIElement>) {
+    const { pointerType } = event.nativeEvent as globalThis.PointerEvent;
+    if (pointerType === 'touch' && fingerOn.current && !fingerOn.current.contains(event.target as Element)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    fingerOn.current = null;
   }
 
   function moveHold(event: PointerEvent<HTMLLIElement>) {
@@ -2358,7 +2370,7 @@ function ChatMessage({ message, rowRef, highlighted, photo, attachmentCard, view
   return (
     <li ref={rowRef} data-message-id={id} data-readable-id={!owned && actionable ? id : undefined} tabIndex={-1}
       className={`chat-message${own ? ' own-message' : ''}${grouped ? ' chat-message-grouped' : ''}${last ? ' chat-message-last' : ''}${actionable ? ' chat-message-actionable' : ''}${sheet ? ' chat-message-selected' : ''}${highlighted ? ' chat-message-highlighted' : ''}`}
-      onPointerDown={startHold} onPointerMove={moveHold} onPointerUp={finishHold} onPointerCancel={stopHold}
+      onPointerDown={startHold} onPointerMove={moveHold} onPointerUp={finishHold} onPointerCancel={stopHold} onClickCapture={ignoreStrayTap}
       onContextMenu={event => { if (gesture.current || sheet) event.preventDefault(); }}>
       <div ref={headingRow} className={startsOthers ? 'chat-message-heading' : 'chat-message-heading sr-only'}>
         {!named ? <span className="sr-only">{displayName}</span>
