@@ -353,11 +353,19 @@ free. Below 1024px, conversations are one row above the messages at every width.
 Rules:
 
 - `Chat` works out who is free once, in `free`. It leaves out the viewer and blocked
-  members, and is empty while the crew list loads, after a refresh fails, and while Chat
-  checks the session. Anything that shows someone as free or offers a call uses it.
-  `crewMembers` keeps the last list that loaded, so the member count can stay.
+  members. It is empty while the crew list loads, after a refresh fails, and after a lost
+  connection or a session check until a list requested after that check arrives
+  (`crewCurrent`). Anything that shows someone as free, offers a call, or shows a phone
+  number uses it. `crewMembers` keeps the last list that loaded, so take only names,
+  photos, and the member count from it. Coming to Chat from another page shows the saved
+  list at once, because blocks arrive live on every page.
 - One profile dialog lives in `Chat`. Open it with `openProfile`, and pass the control that
-  opened it as `trigger`. That control gets focus back.
+  opened it as `trigger`. It is off the page while Chat checks the session, and comes back
+  with the profile loaded again, so contact details are never older than the check. Focus
+  returns to that control. If the messages were drawn again, it goes to the same control on
+  the same message, or to the group's current photo, and otherwise to the messages.
+- An `Avatar` that stays in place while the person changes needs a `key` for the person.
+  Without one, browsers paint the last person's photo until the new one loads.
 - A direct message's name is missing until both the crew list and the conversations have
   answered, and while Chat checks the session. Leave its place empty, and keep the height.
 - `.chat-column` is the reading column, at most 46rem. The message box and the reminder
