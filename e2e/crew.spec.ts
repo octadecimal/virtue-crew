@@ -953,6 +953,17 @@ app('Home is the landing page and the brand link returns to it', async ({ page, 
   }
 
   await expectHomeNavigation();
+  // The logo's artwork starts inside its square image, so compare what is drawn.
+  const phone = await page.context().newPage();
+  await phone.setViewportSize({ width: 412, height: 800 });
+  await phone.goto(origin);
+  const phoneBrand = phone.getByRole('banner').getByRole('link', { name: 'Virtue Crew', exact: true });
+  const logo = await boundingBox(phoneBrand.locator('img'));
+  const name = await boundingBox(phoneBrand.locator('span'));
+  const title = await boundingBox(phone.getByRole('heading', { name: 'Home', exact: true }));
+  expect(Math.abs(logo.y + logo.height / 2 - (name.y + name.height / 2))).toBeLessThan(0.6);
+  expect(Math.abs(logo.x + logo.width * 90 / 512 - title.x)).toBeLessThan(0.6);
+  await phone.close();
   await expect(page.getByRole('heading', { name: 'Around the Crew' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Browse meetups' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Your Meetups' })).toHaveCount(0);
@@ -17534,9 +17545,12 @@ app('the jump button stays clear of the message box and of focused actions', asy
     const history = page.getByRole('log', { name: 'Message history' });
     await expect(history.getByRole('link', { name: /\/24$/ })).toBeInViewport();
     await page.evaluate(size => { document.documentElement.style.fontSize = `${size}px`; }, root);
-    await history.evaluate(node => { node.scrollTop = 0; });
     const jump = page.getByRole('button', { name: 'Jump to bottom' });
-    await expect(jump).toBeVisible();
+    // A scroll that lands while the new text size is still resizing the chat goes back to the newest message.
+    await expect(async () => {
+      await history.evaluate(node => { node.scrollTop = 0; });
+      await expect(jump).toBeVisible({ timeout: 500 });
+    }).toPass({ timeout: 5_000 });
     await expect(jump).toHaveText('');
     if (touch) await expectFingerTarget(jump);
     const { button, box, log } = await page.locator('.chat-surface').evaluate(surface => {
